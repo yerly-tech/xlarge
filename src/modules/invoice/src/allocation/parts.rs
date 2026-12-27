@@ -625,6 +625,32 @@ fn a_line_rounded_on_the_total_gives_its_vat_before_it_is_too_late() -> Result<(
     Ok(())
 }
 
+/// The same net on a three-place document leaves seven fils available.
+/// Only a two-place credit has taken the last amount it can name.
+#[test]
+fn only_a_credit_at_two_places_closes_the_last_fils() -> Result<()> {
+    let mut sale = Reversals::of(&[(10, 1570, 20, 5)], RoundAt::Line, 3)?.expect("one line");
+    let line = &sale.lines[0];
+    let net = Decimal::new(15, 2);
+    let (vat, withheld) = credit_taxes(&sale.credits, &sale.whole, line, net, 2)?;
+    let took = Returned { net, vat, withheld };
+    let mut old = sale.credits.clone();
+    old.add(&line.row.id, &took);
+    assert!(
+        old.stays(&sale.whole, &sale.lines, line, false, 3)?
+            .is_none()
+    );
+
+    sale.credits.add_credit(&line.row.id, &took, 2);
+    let left = sale
+        .credits
+        .stays(&sale.whole, &sale.lines, line, false, 3)?
+        .expect("the remaining fils");
+    assert_eq!(left.net, Decimal::new(7, 3));
+    assert_eq!(figures(&left), figures(&sale.whole.less(&took)));
+    Ok(())
+}
+
 /// How often a running total is off its rate, on two hundred invoices of every
 /// currency's places and each rounding: never when a line is rounded alone.
 /// `holds_to` has already refused one that was off without need.

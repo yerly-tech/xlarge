@@ -77,9 +77,7 @@ fn check_range(xml: &str) {
 }
 
 /// The file's totals are the note's own, and so are its lines added up. The
-/// authority takes two decimals in a total, so the note of an old dinar invoice,
-/// counted in thousandths, has each total rounded, and what that leaves between
-/// them is the file's own rounding amount.
+/// authority takes at most two decimals and the note must fit as issued.
 pub(super) async fn check_file(world: &World, sale: &Invoice, note: &notes::Note) -> Result<()> {
     let seller = xlarge_module_invoice::identity::get(&world.handle).await?;
     let xml = ubl::note_document(note, sale, &seller);
@@ -88,28 +86,29 @@ pub(super) async fn check_file(world: &World, sale: &Invoice, note: &notes::Note
     check_range(&xml);
     let (head, lines) = xml.split_once("<cac:InvoiceLine>").expect("a line");
     let sum = |of: &[Decimal]| of.iter().copied().sum::<Decimal>();
-    let two = |value: Decimal| {
-        value.round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
-    };
     let payable = note.net + note.vat - note.withheld;
-    let exact = [note.net, note.vat, payable]
-        .iter()
-        .all(|total| two(*total) == *total);
-    assert!(exact || sale.row.places == 3, "{xml}");
+    for total in [note.net, note.vat, note.withheld, payable] {
+        assert!(total.scale() <= 2, "{xml}");
+    }
 
     let vat = amounts(element(head, "TaxTotal"), "TaxAmount");
-    assert_eq!((vat[0], sum(&vat[1..])), (two(note.vat), note.vat), "{xml}");
+    assert_eq!((vat[0], sum(&vat[1..])), (note.vat, note.vat), "{xml}");
     let held = amounts(element(head, "WithholdingTaxTotal"), "TaxAmount");
     if note
         .lines
         .iter()
         .any(|line| line.withholding_code.is_some())
     {
-        // Two decimals each, and adding up as they are printed. Only a note
-        // counted in thousandths can be rounded there.
         assert_eq!(held[0], sum(&held[1..]), "{xml}");
-        assert!(held.iter().all(|part| two(*part) == *part), "{xml}");
-        assert!(sale.row.places == 3 || held[0] == note.withheld, "{xml}");
+        assert!(held.iter().all(|part| part.scale() <= 2), "{xml}");
+        assert_eq!(held[0], note.withheld, "{xml}");
+        let printed = lines.split("<cac:InvoiceLine>").map(|line| {
+            amounts(element(line, "WithholdingTaxTotal"), "TaxAmount")
+                .first()
+                .copied()
+                .unwrap_or_default()
+        });
+        assert_eq!(printed.sum::<Decimal>(), held[0], "{xml}");
     } else {
         assert_eq!((held.len(), note.withheld), (0, d("0")));
     }
@@ -122,22 +121,15 @@ pub(super) async fn check_file(world: &World, sale: &Invoice, note: &notes::Note
     }
     let totals = element(head, "LegalMonetaryTotal");
     for (tag, value) in [
-        ("LineExtensionAmount", two(note.net)),
-        ("TaxExclusiveAmount", two(note.net)),
-        ("TaxInclusiveAmount", two(note.net) + two(note.vat)),
-        ("PayableAmount", two(payable)),
+        ("LineExtensionAmount", note.net),
+        ("TaxExclusiveAmount", note.net),
+        ("TaxInclusiveAmount", note.net + note.vat),
+        ("PayableAmount", payable),
     ] {
         assert_eq!(amounts(totals, tag), vec![value], "{tag} in {xml}");
     }
-    // Read as printed: the gross less what is withheld, and the file's own
-    // rounding, is what is to be paid.
-    let between = sum(&amounts(totals, "PayableRoundingAmount"));
-    assert_eq!(
-        two(note.net) + two(note.vat) - held + between,
-        two(payable),
-        "{xml}"
-    );
-    assert!(sale.row.places == 3 || between.is_zero(), "{xml}");
+    assert!(amounts(totals, "PayableRoundingAmount").is_empty(), "{xml}");
+    assert_eq!(note.net + note.vat - held, payable, "{xml}");
     assert_eq!(sum(&amounts(lines, "LineExtensionAmount")), note.net);
     assert_eq!(
         note.lines.iter().map(|line| line.vat).sum::<Decimal>(),
@@ -269,80 +261,160 @@ async fn the_vat_of_many_rounded_lines_stays_in_the_file_s_range() -> Result<()>
     check_reversed(&world, &sale.row.id).await
 }
 
-/// A dinar invoice counted in thousandths, from an earlier version, at 100 lira.
-/// A note of 0.050 on it has 0.010 of VAT and half of it withheld: 5.50 lira on
-/// 120, and 0.055 off the balance. The file prints two decimals of each, the
-/// withheld part too, and they come to the 0.06 it says is to be paid.
-#[tokio::test]
-async fn a_note_of_thousandths_pays_what_its_entry_says_at_two_decimals() -> Result<()> {
+/// Each half cent rounds up on its own line, including two lines of code 604.
+async fn dinar_notes(count: usize) -> Result<()> {
     let world = ready().await?;
     prepare_withholding(&world, "KWD").await?;
-    withheld_to(
-        &world,
-        "136.01",
-        &["sale.home", "credit.price", "debit.note"],
-    )
-    .await?;
-    let lines = [("1", "1.000"), ("1", "1.000")];
-    let sale = issue_withheld(&world, "KWD", Some("100"), &lines).await?;
+    post_withheld_to(&world, "360", &["sale.home", "credit.price", "debit.note"]).await?;
+    let sale = issue_withheld(&world, "KWD", Some("100"), &[("1", "1.000"); 2]).await?;
     let id = &sale.row.id;
     let seller = xlarge_module_invoice::identity::get(&world.handle).await?;
     let start = invoices::get(&world.handle, id).await?.open;
-    for (debiting, open) in [(false, d("-0.055")), (true, d("0"))] {
-        let note = if debiting {
-            debit(&world, id, "0.050").await?
-        } else {
-            credit(&world, id, "0.050").await?
+    let units = Decimal::from(count as u32);
+    let payable = units * d("0.05");
+    let tax = units * d("0.01");
+    for debiting in [false, true] {
+        let input = notes::NewNote {
+            invoice: id.clone(),
+            lines: sale
+                .lines
+                .iter()
+                .take(count)
+                .map(|line| notes::NewNoteLine {
+                    position: line.row.position,
+                    net: d("0.050"),
+                })
+                .collect(),
+            note: None,
+            day: None,
+            credit_note: None,
+            id: None,
         };
+        let issued = if debiting {
+            notes::debit_note(&world.ctx, input).await?
+        } else {
+            notes::credit_note(&world.ctx, input).await?
+        };
+        let note = notes::get(&world.handle, &issued.id).await?;
+        assert_eq!((note.net, note.vat, note.withheld), (payable, tax, tax));
+        for line in &note.lines {
+            assert_eq!(
+                (line.net, line.vat, line.withheld),
+                (d("0.05"), d("0.01"), d("0.01"))
+            );
+            assert_eq!(
+                [line.net.scale(), line.vat.scale(), line.withheld.scale()],
+                [2; 3]
+            );
+        }
         twice(&world).await?;
-        let entry = posted(&world.handle, &format!("note:{note}")).await?;
-        let on_120 = entry
-            .iter()
-            .find(|line| line.0 == "120")
-            .map(|line| (line.1 - line.2).abs());
-        assert_eq!(on_120, Some(d("5.50")), "{entry:?}");
+        let entry = posted(&world.handle, &format!("note:{}", note.id)).await?;
+        let sign = if debiting {
+            Decimal::ONE
+        } else {
+            -Decimal::ONE
+        };
+        for (account, amount) in [("120", payable), ("360", tax), ("391", -tax)] {
+            let moved = entry
+                .iter()
+                .find(|line| line.0 == account)
+                .map(|line| line.1 - line.2);
+            assert_eq!(moved, Some(sign * amount * d("100")), "{entry:?}");
+        }
         let now = invoices::get(&world.handle, id).await?.open;
-        assert_eq!(now - start, open);
-        let note = notes::get(&world.handle, &note).await?;
+        assert_eq!(now, if debiting { start } else { start - payable });
         let xml = ubl::note_document(&note, &sale, &seller);
-        let (head, line) = xml.split_once("<cac:InvoiceLine>").expect("a line");
-        let said = |part: &str, of: &str, tag: &str| amounts(element(part, of), tag);
-        let totals = "LegalMonetaryTotal";
+        let mut pieces = xml.split("<cac:InvoiceLine>");
+        let head = pieces.next().expect("header");
+        let totals = element(head, "LegalMonetaryTotal");
+        assert_eq!(amounts(totals, "TaxInclusiveAmount"), [payable + tax]);
+        assert_eq!(amounts(totals, "PayableAmount"), [payable]);
         assert_eq!(
-            [
-                said(head, totals, "TaxInclusiveAmount")[0],
-                said(head, "WithholdingTaxTotal", "TaxAmount")[0],
-                said(head, totals, "PayableRoundingAmount")[0],
-                said(head, totals, "PayableAmount")[0],
-            ],
-            [d("0.06"), d("0.01"), d("0.01"), d("0.06")],
-            "{xml}"
+            amounts(element(head, "WithholdingTaxTotal"), "TaxAmount"),
+            [tax, tax]
         );
-        for part in [head, line] {
-            for tag in ["TaxableAmount", "TaxAmount"] {
-                for amount in said(part, "WithholdingTaxTotal", tag) {
-                    assert_eq!(amount, d("0.01"), "{tag} in {xml}");
-                }
-            }
+        assert_eq!(pieces.clone().count(), count);
+        for line in pieces {
+            let held = element(line, "WithholdingTaxTotal");
+            assert_eq!(amounts(held, "TaxableAmount"), [d("0.01")]);
+            assert_eq!(amounts(held, "TaxAmount"), [d("0.01"); 2]);
         }
         check_file(&world, &sale, &note).await?;
     }
-    // The two lines together: 0.11 is payable, and nothing is left to round.
-    let both = notes::NewNote {
-        invoice: id.clone(),
-        lines: (1..=2)
-            .map(|position| notes::NewNoteLine {
-                position,
-                net: d("0.050"),
-            })
-            .collect(),
-        note: None,
-        day: None,
-        credit_note: None,
-        id: None,
-    };
-    let note = notes::credit_note(&world.ctx, both).await?;
-    check_file(&world, &sale, &note).await
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_note_of_thousandths_pays_what_its_entry_says_at_two_decimals() -> Result<()> {
+    dinar_notes(1).await
+}
+
+#[tokio::test]
+async fn two_dinar_lines_withhold_what_the_header_says() -> Result<()> {
+    dinar_notes(2).await
+}
+
+#[tokio::test]
+async fn two_notes_and_a_return_close_a_dinar_sale_in_either_order() -> Result<()> {
+    let world = ready().await?;
+    prepare_withholding(&world, "KWD").await?;
+    post_withheld_to(&world, "360", &["sale.home", "credit.price", "return.slip"]).await?;
+    for last_return in [false, true] {
+        let sale = issue_withheld(
+            &world,
+            "KWD",
+            Some("100"),
+            &[("1", "0.153"), ("1", "0.057")],
+        )
+        .await?;
+        let id = &sale.row.id;
+        let seller = xlarge_module_invoice::identity::get(&world.handle).await?;
+        let before = ubl::document(&sale, &seller);
+        credit_at(&world, id, 1, "0.05").await?;
+        if !last_return {
+            let (line, back) = return_part(&world, id, 2, "1").await?;
+            assert_eq!(line.net, d("0.057"));
+            let sheet = collections::return_sheet(&world.handle, &back.id).await?;
+            assert_eq!(sheet["printed"]["closing"][0]["value"], "0.057 KWD");
+        }
+        let note = credit_at(&world, id, 1, "0.10").await?;
+        check_file(&world, &sale, &note).await?;
+        if last_return {
+            return_units(&world, id, 2, "1").await?;
+        }
+        check_reversed(&world, id).await?;
+        let read = invoices::get(&world.handle, id).await?;
+        assert_eq!(read.lines[0].net, d("0.153"));
+        assert_eq!(ubl::document(&read, &seller), before);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_last_whole_cent_closes_a_dinar_line_and_a_finer_net_is_refused() -> Result<()> {
+    let world = closing_world("KWD").await?;
+    let sale = issue_withheld(&world, "KWD", Some("100"), &[("1", "0.157")]).await?;
+    let id = &sale.row.id;
+    for result in [
+        credit(&world, id, "0.157").await,
+        debit(&world, id, "0.157").await,
+    ] {
+        let err = result.expect_err("the net must fit the file");
+        assert_eq!(err.code, "invoice.amount_places");
+        assert_eq!(err.params["places"], "2");
+    }
+    let err = credit_at(&world, id, 1, "0.16")
+        .await
+        .expect_err("past the line");
+    assert_eq!(err.code, "invoice.credit_exceeds_line");
+    assert_eq!(err.params["left"], "0.15");
+    let note = credit_at(&world, id, 1, "0.15").await?;
+    check_file(&world, &sale, &note).await?;
+    let closed = closed_by(&world, &sale, &format!("note:{}", note.id), 0)
+        .await?
+        .expect("a closing");
+    assert_eq!(closed.net, d("0.007"));
+    check_reversed(&world, id).await
 }
 
 /// What the file of a withheld note says, read back from the file alone, is
@@ -459,7 +531,7 @@ struct Short {
     /// The net and the VAT of each line.
     first: (&'static str, &'static str),
     second: (&'static str, &'static str),
-    /// The smallest amount of the currency, which is what the lines differ by.
+    /// The smallest amount a note can carry.
     unit: &'static str,
 }
 
@@ -487,7 +559,7 @@ const DINARS: Short = Short {
     rate: Some("135.5"),
     first: ("100.003", "20.001"),
     second: ("100.004", "20.000"),
-    unit: "0.001",
+    unit: "0.01",
 };
 
 /// The second line in two credits, before or after the whole first line,
@@ -513,17 +585,31 @@ async fn short_last_line(of: Short) -> Result<()> {
             if returned_first {
                 return_units(&world, id, 1, "1").await?;
             }
-            let most = credit_at(&world, id, 2, of.first.0).await?;
+            let rounded = |net: &str| xlarge_platform::money::Rounding::HalfUp.apply(d(net), 2);
+            let most = rounded(of.second.0) - d(of.unit);
+            let most = credit_at(&world, id, 2, &most.to_string()).await?;
             assert_eq!(most.vat, d(of.second.1), "all the VAT the line has");
             check_file(&world, &sale, &most).await?;
             let rest = credit_at(&world, id, 2, of.unit).await?;
             assert_eq!(rest.vat, d("0"), "none is left for the last unit");
-            assert_eq!(most.withheld + rest.withheld, sale.lines[1].withheld);
+            let closed = closed_by(&world, &sale, &format!("note:{}", rest.id), 1)
+                .await?
+                .unwrap_or(sum_of(&[]));
+            assert_eq!(most.net + rest.net + closed.net, sale.lines[1].net);
+            assert_eq!(
+                most.withheld + rest.withheld + closed.held,
+                sale.lines[1].withheld
+            );
+            assert_eq!(closed.vat, Decimal::ZERO);
             check_file(&world, &sale, &rest).await?;
             if !returned_first {
-                let whole = credit_at(&world, id, 1, of.first.0).await?;
+                let whole = credit_at(&world, id, 1, &rounded(of.first.0).to_string()).await?;
+                let closed = closed_by(&world, &sale, &format!("note:{}", whole.id), 0)
+                    .await?
+                    .unwrap_or(sum_of(&[]));
+                assert_eq!(whole.net + closed.net, sale.lines[0].net);
                 assert_eq!(
-                    (whole.vat, whole.withheld),
+                    (whole.vat + closed.vat, whole.withheld + closed.held),
                     (sale.lines[0].vat, sale.lines[0].withheld)
                 );
                 check_file(&world, &sale, &whole).await?;
@@ -628,22 +714,22 @@ async fn a_small_credit_after_a_void_is_posted_once() -> Result<()> {
     let sale = issue_lines(
         &world,
         "KWD",
-        Some("135.5"),
-        &[("1", "0.030"), ("1", "0.040")],
+        Some("13.55"),
+        &[("1", "0.30"), ("1", "0.40")],
         0,
     )
     .await?;
     let id = &sale.row.id;
     let (_, voiding) = return_part(&world, id, 1, "1").await?;
-    credit_at(&world, id, 2, "0.030").await?;
+    credit_at(&world, id, 2, "0.30").await?;
     collections::void_return(&world.ctx, voiding).await?;
-    let small = credit_at(&world, id, 2, "0.001").await?;
+    let small = credit_at(&world, id, 2, "0.01").await?;
     twice(&world).await?;
     let entry = posted(&world.handle, &format!("note:{}", small.id)).await?;
     let vat = entry.iter().find(|line| line.0 == "391").expect("the VAT");
     assert_eq!((vat.1, vat.2), (d("0"), d("0.01")));
-    credit_at(&world, id, 2, "0.009").await?;
-    credit_at(&world, id, 1, "0.030").await?;
+    credit_at(&world, id, 2, "0.09").await?;
+    credit_at(&world, id, 1, "0.30").await?;
     check_reversed(&world, id).await
 }
 
@@ -782,7 +868,7 @@ impl Order<'_> {
             };
             self.left[at] = self.left[at].less(took);
             let closed = self.closed_by(&format!("note:{}", note.id), at).await?;
-            self.check_taxes(at, took, closed);
+            self.check_taxes(at, took, closed, note.net.scale());
         }
         self.check().await
     }
@@ -801,7 +887,7 @@ impl Order<'_> {
         let closed = self
             .closed_by(&format!("return:{}", voiding.id), at)
             .await?;
-        self.check_taxes(at, took, closed);
+        self.check_taxes(at, took, closed, self.sale.lines[at].net.scale());
         let took = sum_of(&[took, closed.unwrap_or(sum_of(&[]))]);
         self.goods[at] -= qty;
         self.live.push((at, qty, took, voiding));
@@ -891,11 +977,11 @@ impl Order<'_> {
     /// document, or the rest of the line in one piece, further than the
     /// smallest amount from its own net's tax. `closed` is what was closed
     /// beside a document that ended the line.
-    fn check_taxes(&self, at: usize, took: Part, closed: Option<Part>) {
+    fn check_taxes(&self, at: usize, took: Part, closed: Option<Part>, places: u32) {
         let told = || format!("{took:?} and {closed:?} after {}", self.told);
         let line = &self.sale.lines[at];
         let left = self.left[at];
-        let unit = Decimal::new(1, line.net.scale());
+        let unit = Decimal::new(1, places);
         let rate = line.row.vat_rate / Decimal::ONE_HUNDRED;
         let fraction = line.row.withholding_fraction.unwrap_or_default();
         let in_range = |of: Part| {
@@ -921,7 +1007,24 @@ impl Order<'_> {
                 );
             } else {
                 assert_eq!(left, sum_of(&[]), "{}", told());
-                assert_eq!(closed.is_some(), !in_range(rest), "{}", told());
+                let finer = [rest.net, rest.vat, rest.held]
+                    .iter()
+                    .any(|x| x.normalize().scale() > places);
+                let net_difference = rest.net - took.net;
+                if !net_difference.is_zero() {
+                    assert_eq!(line.net.scale(), 3, "{}", told());
+                    assert!(
+                        net_difference > Decimal::ZERO && net_difference < d("0.01"),
+                        "{}",
+                        told()
+                    );
+                }
+                assert_eq!(
+                    closed.is_some(),
+                    finer || !net_difference.is_zero() || !in_range(rest),
+                    "{}",
+                    told()
+                );
             }
             return;
         }
@@ -943,7 +1046,7 @@ impl Order<'_> {
         ] {
             let exact = base[1] * rate;
             let wanted = exact.round_dp_with_strategy(
-                line.net.scale(),
+                places,
                 rust_decimal::RoundingStrategy::MidpointAwayFromZero,
             );
             if tax[1] == wanted {
@@ -1080,7 +1183,9 @@ async fn one_order(world: &World, currency: &str, rate: Option<&str>, seed: u64)
     };
     order.posted = order.books().await?;
     order.check().await?;
-    let unit = Decimal::new(1, places);
+    // The sale and its returns still count thousandths. The notes cannot.
+    let note_net = |left: Decimal| left.trunc_with_scale(places.min(2));
+    let unit = Decimal::new(1, places.min(2));
     for _ in 0..dice.between(2, 8) {
         let at = usize::try_from(dice.below(order.left.len() as i64)).expect("a line");
         match dice.below(7) {
@@ -1089,7 +1194,7 @@ async fn one_order(world: &World, currency: &str, rate: Option<&str>, seed: u64)
                 let mut taking = Vec::new();
                 let both = dice.below(4) == 0;
                 for (line, part) in order.left.iter().enumerate() {
-                    let left = part.net;
+                    let left = note_net(part.net);
                     if (line != at && !both) || left <= Decimal::ZERO {
                         continue;
                     }
@@ -1136,7 +1241,12 @@ async fn one_order(world: &World, currency: &str, rate: Option<&str>, seed: u64)
             order.give_back(at, order.goods[at]).await?;
         }
         if order.left[at].net > Decimal::ZERO {
-            order.credit(&[(at, order.left[at].net)]).await?;
+            let net = note_net(order.left[at].net);
+            if net.is_zero() {
+                order.give_back(at, order.goods[at]).await?;
+            } else {
+                order.credit(&[(at, net)]).await?;
+            }
         }
     }
     check_reversed(world, &order.sale.row.id).await
@@ -1249,4 +1359,39 @@ async fn a_hundred_invoices_end_at_zero_in_dinars_rounded_on_the_line() -> Resul
 #[ignore = "takes long: run it by name when the running total changes"]
 async fn a_hundred_invoices_end_at_zero_in_dinars_rounded_on_the_total() -> Result<()> {
     random_orders("KWD", Some("135.5"), 41000, &["total"], MANY).await
+}
+
+/// Both directions on a withheld sale. Only the randomly assigned id is fixed.
+#[tokio::test]
+async fn two_place_note_files_keep_their_bytes() -> Result<()> {
+    use sha2::{Digest, Sha256};
+
+    let mut files = Vec::new();
+    for (currency, rate) in [("TRY", None), ("USD", Some("41.5")), ("EUR", Some("44"))] {
+        let world = ready().await?;
+        let sale = withheld_sale(&world, currency, "1000.35", rate).await?;
+        let seller = xlarge_module_invoice::identity::get(&world.handle).await?;
+        for id in [
+            credit(&world, &sale.row.id, "100.07").await?,
+            debit(&world, &sale.row.id, "50.13").await?,
+        ] {
+            let mut note = notes::get(&world.handle, &id).await?;
+            note.id = "01ARZ3NDEKTSV4RRFFQ69G5FAV".into();
+            let xml = ubl::note_document(&note, &sale, &seller);
+            files.push(hex::encode(Sha256::digest(xml.as_bytes())));
+        }
+    }
+    // SHA-256 of the complete files at 6adb5e6a, in the order above.
+    assert_eq!(
+        files,
+        [
+            "d923b0878606b843972b8eb55b8e5a1819726a29c02c5f6ab21fe6b6f1996eb6",
+            "8632d255a1f6d9a0583bfaf0fd8eb2e02bef916b7fe187a3f4a1fbbdcd7eac09",
+            "88d0abc8672505d769be29af4dfffe8556206a6d1b57f5f598cb6d09cdc76c88",
+            "0e96bc79541281f0eac29bfb4448af853a51236a288182e8dccf87360e1e73b5",
+            "ca0579103ec4df11ff4c0022734cc7433a0038fd73befbe8a054793d601bfe8d",
+            "348579143647e4f2062dc027ae884da9734fda9cb602a71d0015bfc1f7d1a7e3",
+        ]
+    );
+    Ok(())
 }

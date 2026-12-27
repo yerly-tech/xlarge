@@ -1921,7 +1921,7 @@ async fn split_withheld_dinars() -> Result<()> {
         "KWD",
         Some("135.5"),
         "100.050",
-        &[("50.025", "5.003"), ("50.025", "5.002")],
+        &[("50.03", "5.01"), ("50.02", "5.00")],
     )
     .await
 }
@@ -2284,7 +2284,7 @@ async fn closing_parts_jpy_orders() -> Result<()> {
 
 #[tokio::test]
 async fn closing_parts_kwd_orders() -> Result<()> {
-    every_order("KWD", Some("135.5"), "33.333333", "33.334").await
+    every_order("KWD", Some("135.5"), "33.333333", "33.33").await
 }
 
 #[tokio::test]
@@ -2293,7 +2293,7 @@ async fn closing_parts_kwd_return_credit_return() -> Result<()> {
     let sale = issue_withheld(&world, "KWD", Some("135.5"), &[("3", "33.3337")]).await?;
     assert_eq!(sale.net, d("100.001"));
     return_units(&world, &sale.row.id, 1, "1").await?;
-    credit(&world, &sale.row.id, "33.334").await?;
+    credit(&world, &sale.row.id, "33.33").await?;
     return_units(&world, &sale.row.id, 1, "1").await?;
     check_reversed(&world, &sale.row.id).await
 }

@@ -16,6 +16,7 @@ use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::money::Rounding;
 use xlarge_platform::{ids, series};
 
 use crate::allocation::{Credits, Ending, KEEP_CLOSINGS, Returned, words};
@@ -240,7 +241,8 @@ pub(crate) fn credit_taxes(
     net: Decimal,
     places: u32,
 ) -> Result<(Decimal, Decimal)> {
-    within(line, net, credits.net_left(line).max(Decimal::ZERO))?;
+    let left = credits.net_left(line).max(Decimal::ZERO);
+    within(line, net, left.trunc_with_scale(places))?;
     credits.taxes_of(invoice, line, net, false, places)
 }
 
@@ -424,6 +426,13 @@ fn assemble(
     let mut out = Vec::with_capacity(lines.len());
     let (mut net, mut vat, mut withheld) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
     let keeps_vat = lines.iter().all(|line| line.vat.is_some());
+    // Schema 43 is the first to store line VAT. Earlier notes must still
+    // reconstruct it at the original precision, including on a reprint.
+    let places = if keeps_vat {
+        crate::invoices::file_places(places, &row.base_currency)
+    } else {
+        places
+    };
     for line in lines {
         let source = sources
             .iter()
@@ -614,6 +623,8 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     if invoice.row.kind != "sale" {
         return Err(AppError::new("invoice.note_on_a_sale").on_field("invoice"));
     }
+    let invoice_places = u32::try_from(invoice.row.places).unwrap_or(2);
+    let places = crate::invoices::file_places(invoice_places, &invoice.row.base_currency);
     // A debit form names the day and the reason. The lines are the sale's,
     // unless the caller already named amounts.
     let copied: Vec<NewNoteLine> = if debit && input.lines.is_empty() {
@@ -623,7 +634,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
             .filter(|line| line.row.line_kind != "down_payment" && line.net > Decimal::ZERO)
             .map(|line| NewNoteLine {
                 position: line.row.position,
-                net: line.net,
+                net: Rounding::HalfUp.apply(line.net, places),
             })
             .collect()
     } else {
@@ -632,9 +643,8 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     if copied.is_empty() {
         return Err(AppError::new("invoice.note_needs_a_line").on_field("lines"));
     }
-    let places = u32::try_from(invoice.row.places).unwrap_or(2);
     let standing = crate::allocation::standing(handle, &invoice, None).await?;
-    let sources = crate::allocation::reversible(&invoice.lines, places)?;
+    let sources = crate::allocation::reversible(&invoice.lines, invoice_places)?;
     let mut prepared = Vec::with_capacity(copied.len());
     let mut lines = Vec::with_capacity(copied.len());
     let mut seen = std::collections::BTreeSet::new();
@@ -683,9 +693,9 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
             withheld: held,
         };
         if !debit {
-            credits.add(&original.row.id, &took);
+            credits.add_credit(&original.row.id, &took, places);
             let more = at + 1 < copied.len();
-            if let Some(left) = credits.stays(&whole, &sources, original, more, places)? {
+            if let Some(left) = credits.stays(&whole, &sources, original, more, invoice_places)? {
                 credits.close(&original.row.id, &left);
                 stay.push((original, left));
             }
@@ -733,7 +743,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     } else {
         standing.credit_taxes(adding_vat, withheld)?
     };
-    let payable = crate::allocation::minor(adding - withheld, places)?;
+    let payable = crate::allocation::minor(adding - withheld, invoice_places)?;
     let (base_settled, base_gross) = if debit {
         (None, Some(standing.convert(adding)?))
     } else {
@@ -886,7 +896,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
                 },
                 words: words(ctx.language(), &invoice, &credits),
             },
-            places,
+            invoice_places,
         )?,
         None => Vec::new(),
     };
