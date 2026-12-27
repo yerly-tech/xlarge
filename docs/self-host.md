@@ -1,24 +1,13 @@
 # Running Yerly XL on your own server
 
-This is the path a workshop takes from an empty machine to its first day's
-work, and on through its first backup and its first upgrade. Any of the fifteen
-kinds a community build knows can take the same path. The laboratory is the
-hosted edition `xlarge-lims`: a community build does not carry it and refuses
-`--vertical laboratory`.
-
-The install, the backup and the upgrade are the steps
-`scripts/rehearse/self-host.sh` takes against the Docker images this repository
-builds — `just rehearse self-host` — so a step that stops working stops the
-rehearsal before it stops a workshop. It installs an earlier build first and
-upgrades it in the middle, because an upgrade is only proved on a workshop that
-already holds something. `deploy/README.md` is the reference behind it: every
-setting, running without Docker, and running behind a proxy. The install was
-last run by hand on a clean Linux machine on 2026-11-27, and it ended with a
-working instance.
+Install a workshop from source with Compose. Signed images are pending. See
+[the installer](installer.md) for preflight checks. [Deployment settings](../deploy/README.md)
+cover proxies and running without Docker. `just rehearse self-host` exercises
+an upgrade with sample data.
 
 ## What you need
 
-One machine with Docker and Docker Compose, 4 GB of memory for the database and
+Git, OpenSSL, Docker with Compose v2, 4 GB of memory for the database and
 the server, and a few gigabytes of disk. Building the image needs more: on a
 clean machine with 8 GB of memory and no swap the build was killed for want of
 memory; with a 4 GB swap file it finished, at 6.9 GB of memory and 1.5 GB of
@@ -71,20 +60,26 @@ own model keeps it and its own level.
 
 ```sh
 git clone https://github.com/yerly-tech/xlarge && cd xlarge
+(
+set -eu
+umask 077
 [ -e deploy/.env ] || {
+  root=$(openssl rand -hex 32)
   sed '/^XLARGE_DB_PASSWORD=/d' deploy/.env.example > deploy/.env
-  chmod 600 deploy/.env && openssl rand -hex 32 | sed 's/^/XLARGE_DB_PASSWORD=/' >> deploy/.env
+  echo "XLARGE_DB_PASSWORD=$root" >> deploy/.env
 }
 mkdir -p deploy/secrets
 chmod 700 deploy/secrets
-openssl rand -hex 32 > deploy/secrets/db_password
-printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\n" "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
+[ -s deploy/secrets/db_password ] || openssl rand -hex 32 > deploy/secrets/db_password
+printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\n" \
+  "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
 [ -e deploy/secrets/smtp_url ] || : > deploy/secrets/smtp_url
 chmod 644 deploy/secrets/*
 docker compose -f deploy/docker-compose.yml up -d --build
+)
 ```
 
-First install only: an existing deploy/.env is kept.
+The example keeps an existing `.env` and database password.
 
 The database imports `namespace.surql` every time it starts, so the server signs
 in as the namespace user `xlarge`, not as root. The root password in `.env` is
@@ -96,22 +91,32 @@ on this machine, and the database and the server run there as users of their
 own: with 0600 the database stops at `Permission denied`. The folder stays 0700,
 so no other local user can list it or open a file in it.
 
-The port is published on `127.0.0.1` only. To reach the server from another
-machine, put a proxy that holds the certificate in front (`deploy/README.md`,
-"Behind a proxy") and open the `https://` address it serves; do not publish the
-plain port on another interface.
+For local use open http://127.0.0.1:3001 after step 2. Keep this port on
+loopback. For HTTPS point your DNS record at the host, allow TCP 80 and
+443 and run Caddy on the host with this Caddyfile (replace the domain).
 
-The first build compiles the server: about nine minutes on four cores, a
-quarter of an hour on fewer. Later builds reuse what did not change. The server comes up with no workspace and
-waits for one.
+```caddyfile
+xl.example.com {
+    reverse_proxy 127.0.0.1:3001
+}
+```
 
+Caddy obtains and renews the certificate. Set `XLARGE_PUBLIC_URL` to
+your HTTPS URL, `XLARGE_CLIENT_ADDRESS_HEADER=X-Forwarded-For` and
+`XLARGE_TRUSTED_PROXY` to the proxy address **as seen by the container**
+in `deploy/.env`. Recreate with `docker compose -f deploy/docker-compose.yml up -d`.
+Check `curl -f https://xl.example.com/health` after setup.
 
-## 2. The first workspace, by one command
+## 2. The first workspace
+
+Skip creation if you followed the README. Otherwise enter your address.
 
 ```sh
+printf 'E-mail: '
+read -r owner
 docker compose -f deploy/docker-compose.yml exec server \
   xlarge-server admin tenant create --tenant acme --name "Acme Workshop" \
-    --owner you@example.com --vertical workshop
+    --owner "${owner:?set owner to your address}" --vertical workshop
 ```
 
 `--vertical` names the kind of business, and the workspace is given that kind's
@@ -122,11 +127,12 @@ modules and what they depend on: `manufacturing`, `retail`, `cafe`,
 refusal names the ones it does. Leave the flag out and the workspace has every
 community module. Either way the owner switches modules on and off later from
 **Modules**, under System in the menu. The command prints a sign-in
-code. Set `XLARGE_TENANT` in `deploy/.env` to the same key (`acme`) and start
-the server again so it reads the change —
-`docker compose -f deploy/docker-compose.yml up -d` (a `restart` does not read
-`.env` again) — then open the server's address, choose "I have a code", and
-sign in with the address and the code. Then choose a password from "Password" in the menu.
+code. The example sets `XLARGE_TENANT=acme`. Wait for
+`curl -f http://127.0.0.1:3001/health` to print `ok`. Open the address
+above, choose "I have a code", and enter your address and code. Set a
+password under "Password" in the menu.
+For another code run `docker compose -f deploy/docker-compose.yml exec server
+xlarge-server admin user code --tenant acme --email "$owner"` with your address.
 
 Colleagues are invited from the "People" screen — with a mail server set, the
 invitation is e-mailed and they ask for their own code at the door — or from
@@ -134,7 +140,7 @@ the command line, which prints a code to hand them:
 
 ```sh
 docker compose -f deploy/docker-compose.yml exec server \
-  xlarge-server admin user invite --tenant acme --email technician@example.com --role operator
+  xlarge-server admin user invite --tenant acme --email "${colleague:?set colleague to their address}" --role operator
 ```
 
 ## 3. What the workshop already keeps, from spreadsheets
@@ -196,46 +202,44 @@ Around that day, what a workshop moving from the previous system expects:
 
 ## 5. Backups
 
-The workspace's owner can take the same file without a terminal: **System,
-Takeout**, made in the background and kept seven days (spec 082). For a copy
-every night, off this machine, the command:
+**System > Takeout** keeps a copy for seven days. For an independent
+backup pause writes, save the audit head off-host and export rows and
+uploaded files. Use a private off-machine mount for `backups`. Keep the
+configuration, secrets and platform erasure records separately.
 
 ```sh
-docker compose -f deploy/docker-compose.yml exec server \
-  xlarge-server admin tenant export --tenant acme --out /srv/xlarge/files/acme-$(date +%F).xlarge
-docker compose -f deploy/docker-compose.yml cp \
-  server:/srv/xlarge/files/acme-$(date +%F).xlarge /somewhere/that/is/not/this/machine/
+dc() { docker compose -f deploy/docker-compose.yml "$@"; }
+admin() { dc exec -T server xlarge-server admin "$@"; }
+admin audit --tenant acme
+backup="${backups:?set backups to the mounted directory}/acme-$(date -u +%Y%m%dT%H%M%SZ).xlarge"
+(umask 077 && set -C && admin tenant export --tenant acme > "$backup.partial" &&
+  mv -n "$backup.partial" "$backup")
 ```
 
-One file holds the workspace's rows and its files. Put it back under a new name
-to check it, while the original goes on working:
+On an isolated empty machine run step 1 only. Define the same functions
+and set `backup` to the saved file. Use the original workspace name. Disable mail and outgoing integrations.
+**Stop the server before import.** The workspace is temporarily suspended,
+which can restart the serving container and interrupt an import inside it.
+Run the checks and import in a separate container. Start serving only on
+success. Keep the original copy if anything fails.
 
 ```sh
-docker compose -f deploy/docker-compose.yml exec server \
-  xlarge-server admin tenant import --tenant acme_restored --file /srv/xlarge/files/acme-2026-09-24.xlarge
-docker compose -f deploy/docker-compose.yml exec server xlarge-server admin user list --tenant acme_restored
-docker compose -f deploy/docker-compose.yml exec server xlarge-server admin audit --tenant acme_restored
+dc stop server &&
+dc run --rm -T --entrypoint sh server -ec '
+  umask 077
+  cat > /tmp/check.xlarge
+  xlarge-server admin tenant restore-check --file /tmp/check.xlarge
+  xlarge-server admin tenant import --tenant acme --name "Acme Workshop" --file /tmp/check.xlarge
+' < "$backup" &&
+dc up -d &&
+admin user list --tenant acme &&
+admin audit --tenant acme
 ```
 
-A takeout made by an older build is brought up to this one as it is restored.
-
-Both `admin audit` and `restore-check` print the entry count and the chain's
-head (the newest entry's number and hash), or `no head` for an empty chain.
-
-The same check in one command, which takes the newest takeout of a workspace
-from a folder (named `<key>-<YYYY-MM-DD>.xlarge`, as the export above names
-them), restores it under a throwaway name, reads its people, files and chain,
-and removes it again:
-
-```sh
-docker compose -f deploy/docker-compose.yml exec server \
-  xlarge-server admin tenant restore-check --tenant acme --dir /srv/xlarge/files
-```
-
-Without `--tenant` it takes one of the newest night's takeouts, whoever's, a
-different workspace's each day in the order of their keys: for a server with
-many workspaces and none of them the one to check. `--file <path>` tries one
-takeout, whatever it is called.
+`restore-check` removes its temporary copy. Import keeps `acme`.
+Compare customers, invoice lines and totals, and
+download and compare a file byte for byte. Check erasures and legal holds
+before reopening. A workspace export alone cannot recover platform state.
 
 ### Comparing a saved audit head
 
@@ -255,7 +259,7 @@ SELECT VALUE hash FROM audit WHERE seq = 2;
 Expect one value equal to the saved hash. Investigate an empty result or a
 different hash, even if the current head has a higher number.
 
-To check a backup, use the retained import above (`t_acme_restored`) and a
+To check a backup, use the retained import above (`t_acme`) and a
 head saved from the original workspace before the backup. Import adds a new
 entry. `restore-check` deletes its temporary copy before you can query it.
 
@@ -293,20 +297,25 @@ werden getrennt gezählt. Rückgabecode 0 bedeutet gleich, 1 unterschiedlich,
 
 ### Ordinary upgrades
 
+Pause writes and complete step 5 first. Keep the old image and commit,
+a consistent offline snapshot of **both** volumes, and the matching
+configuration and secrets. From the source checkout on main run
+
 ```sh
-git pull
-docker compose -f deploy/docker-compose.yml up -d --build
+git rev-parse HEAD
+git pull --ff-only && docker compose -f deploy/docker-compose.yml up -d --build &&
+  curl --retry 12 --retry-connrefused --retry-delay 5 -f http://127.0.0.1:3001/health
 ```
 
-The same volumes, a new image. The server brings every workspace up to its own
-schema as it starts, including the rows an older build wrote; there are no
-migration files to run and nothing to undo by hand. Sessions survive it: people
-signed in before are still signed in after. Take a backup first anyway.
+Wait for health, sign in and repeat the comparisons before allowing writes.
+Startup migrates schemas. To go back, stop the new stack, retain its volumes
+and restore the snapshot with the old image and configuration on an isolated
+host. Never point old code at migrated data. Recheck before switching traffic.
+Reconcile any later writes first. `xlarge rollback` only knows installer updates.
 
 ## What this install cannot verify yet
 
-The install and upgrade above track the source at whatever commit `git clone`
-or `git pull` brings. The image bases are pinned by digest, but the source is
+The source follows main. The image bases are pinned by digest, but the source is
 not signed, and there is no signed release to check: the release keys (`src/harbor/src/update.rs`,
 `RELEASE_PUBLIC_KEY` for Ed25519 and `RELEASE_MLDSA_PUBLIC_KEY` for ML-DSA-87, each
 with a standby) are empty until the maintainer's key day (spec 234), and the
@@ -340,4 +349,5 @@ not the provenance of the code.
 - A workspace's incoming mailbox is read only from the public network: a mail
   server of your own inside it is refused until you name it in
   `XLARGE_MAILBOX_INSIDE` as `host:port` (`deploy/README.md`).
-- Without Docker: `deploy/README.md`, "Without Docker".
+- Without Docker, restrict inbound traffic to the HTTPS proxy before startup.
+  See `deploy/README.md`, "Without Docker".

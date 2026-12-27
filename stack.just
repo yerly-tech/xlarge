@@ -1069,10 +1069,10 @@ module action key="":
       XLARGE_MODULE="{{key}}" cargo test -p xlarge-platform --test it -- --nocapture --test-threads=1 invariants:: module_boundary::
       # And its menu entries: each in a group, with an icon the client draws
       # (spec 007). Read from every manifest, as the menu is.
-      cargo test -p xlarge-server --bin xlarge-server modules::tests::every_menu_entry_has_an_icon_the_client_draws -- --quiet
+      cargo test -p xlarge-server --lib modules::tests::every_menu_entry_has_an_icon_the_client_draws -- --quiet
       # And a field's article id: one this build ships, or the check refuses
       # it (spec 153), the way an icon the client cannot draw is refused.
-      cargo test -p xlarge-server --bin xlarge-server modules::tests::every_named_article_is_one_this_build_ships -- --quiet
+      cargo test -p xlarge-server --lib modules::tests::every_named_article_is_one_this_build_ships -- --quiet
       exit 0
     fi
     if [ "{{action}}" != "new" ]; then echo "Usage: just module new <key>  |  just module check [<key>]"; exit 1; fi
