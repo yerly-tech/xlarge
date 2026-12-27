@@ -118,3 +118,5 @@
 "audit.kind.kb_article" = "Makale"
 "audit.kind.ticket" = "Destek talebi"
 "helpdesk.similar.title" = "Benzer yazılar"
+"erasure.kind.ticket" = "Destek talebi"
+"erasure.kind.ticket_message" = "Destek mesajı"

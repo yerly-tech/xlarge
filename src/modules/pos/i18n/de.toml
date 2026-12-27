@@ -333,3 +333,5 @@
 "pos.no_discount_product" = "Dieses Rabattprodukt gibt es nicht."
 "pos.bad_sms_template" = "Ein SMS-Beleg darf die Belegnummer, den Betrag, die Währung und die Kasse in geschweiften Klammern nennen und ist höchstens 500 Zeichen lang."
 "pos.example.sms_template" = "Belegnummer, Betrag, Währung und Kasse"
+"erasure.kind.pos_cashier" = "Kassenpersonal"
+"approvals.subject.pos.discount" = "Rabatt an der Kasse"

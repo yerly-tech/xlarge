@@ -265,3 +265,6 @@
 "trainings.outside.quiz_error" = "The quiz could not be kept."
 
 "erasure.kind.course_learner" = "Course learner"
+"erasure.kind.training_record" = "Training record"
+"erasure.kind.attempt" = "Exam attempt"
+"erasure.kind.course_learner_session" = "Course session"

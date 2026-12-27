@@ -328,16 +328,23 @@ pub(super) fn merged_dictionary(
         }
     }
     // Each write gated as itself (spec 134) is named in the tiers and the
-    // inbox by the words for any write, with its own name.
+    // inbox by its audit label unless the module supplies a specific title.
     if let Some(serde_json::Value::String(any)) = merged.get("approvals.subject.any_write").cloned()
     {
         for subject in xlarge_platform::tiers::known_writes() {
             let action = subject
                 .strip_prefix(xlarge_platform::approval::ANY_WRITE)
                 .unwrap_or(&subject);
-            merged
-                .entry(format!("approvals.subject.{subject}"))
-                .or_insert_with(|| any.replace("{action}", action).into());
+            // A partial dictionary may not carry this module's audit labels.
+            if let Some(label) = merged
+                .get(&format!("audit.action.{action}"))
+                .and_then(|v| v.as_str())
+            {
+                let title = any.replace("{action}", label);
+                merged
+                    .entry(format!("approvals.subject.{subject}"))
+                    .or_insert(title.into());
+            }
         }
     }
     Ok(serde_json::Value::Object(merged))

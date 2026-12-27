@@ -55,3 +55,4 @@
 
 # The audit log names each record this module wrote.
 "audit.kind.visit" = "Besuch"
+"erasure.kind.visit" = "Besuch"

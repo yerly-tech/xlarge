@@ -163,3 +163,6 @@
 "erasure.field.family_name" = "Nachname"
 "partners.bad_district" = "Ein Bezirk hat höchstens 80 Zeichen."
 "partners.bad_person_name" = "Ein Vor- oder Nachname hat höchstens 80 Zeichen."
+"erasure.kind.partner_bank" = "Bankkonto des Geschäftspartners"
+"approvals.subject.action:partners.add_bank" = "Bankkonto eines Geschäftspartners hinzufügen"
+"approvals.subject.action:partners.archive_bank" = "Bankkonto eines Geschäftspartners archivieren"

@@ -216,3 +216,5 @@
 "audit.kind.complaint" = "Şikâyet"
 "audit.kind.incident" = "Olay"
 "audit.kind.nonconformity" = "Uygunsuzluk"
+"erasure.kind.complaint" = "Şikâyet"
+"erasure.kind.complaint_message" = "Şikâyet mesajı"

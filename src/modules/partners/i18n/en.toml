@@ -163,3 +163,6 @@
 "erasure.field.family_name" = "Family name"
 "partners.bad_district" = "A district is at most 80 characters."
 "partners.bad_person_name" = "A first or family name is at most 80 characters."
+"erasure.kind.partner_bank" = "Partner bank account"
+"approvals.subject.action:partners.add_bank" = "Add a partner bank account"
+"approvals.subject.action:partners.archive_bank" = "Archive a partner bank account"

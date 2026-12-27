@@ -216,3 +216,5 @@
 "audit.kind.complaint" = "Beschwerde"
 "audit.kind.incident" = "Vorfall"
 "audit.kind.nonconformity" = "Abweichung"
+"erasure.kind.complaint" = "Beschwerde"
+"erasure.kind.complaint_message" = "Nachricht zur Beschwerde"

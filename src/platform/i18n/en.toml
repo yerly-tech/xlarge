@@ -2532,7 +2532,7 @@
 "audit.action.rules.change_row" = "Rule row changed"
 "audit.action.rules.remove_row" = "Rule row removed"
 "approvals.field.first_step_from" = "Or first decides as the rule table answers"
-"approvals.subject.any_write" = "Any time somebody does {action}"
+"approvals.subject.any_write" = "Every occurrence of “{action}”"
 "approvals.write_waiting" = "This waits for a second person's yes, and is done once it is given."
 "approvals.write_refused" = "Approved, but it could not be done now: {code}"
 "approvals.write_waits_again" = "Approved. It now waits for the next approval and is not done yet."

@@ -100,3 +100,5 @@
 "personnel.accrual_source.daily" = "Günlük görev"
 "personnel.accrual_source.manual" = "Elle çalıştırma"
 "personnel.accrual_source.catch_up" = "Geçmiş yıl tahsisi"
+"erasure.kind.personnel_card" = "Özlük kartı"
+"erasure.kind.personnel_school" = "Öğrenim kaydı"

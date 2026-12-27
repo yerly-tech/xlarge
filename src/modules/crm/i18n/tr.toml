@@ -426,3 +426,7 @@
 "audit.action.crm.apply_activity_plan" = "Bir faaliyet planı fırsata uygulandı"
 "audit.action.crm.add_recurring_plan" = "Bir yinelenen plan eklendi"
 "audit.action.crm.set_recurring_plan" = "Fırsatın yinelenen planı ayarlandı"
+"erasure.kind.crm_whatsapp_thread" = "WhatsApp görüşmesi"
+"erasure.kind.crm_whatsapp_message" = "WhatsApp mesajı"
+"erasure.kind.crm_whatsapp_reply" = "WhatsApp yanıtı"
+"erasure.kind.crm_whatsapp_intent" = "Planlanan WhatsApp mesajı"
