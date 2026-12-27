@@ -372,7 +372,9 @@ pub async fn drain(
             let carried = u32::try_from(event.script_depth)
                 .unwrap_or(0)
                 .max(script_depth());
-            let ctx_for_run = ctx.clone();
+            // Its own call: what a subscriber asks an approval for is not
+            // what the pass that delivers the event waits for.
+            let ctx_for_run = ctx.for_one_call();
             let event_for_run = event.clone();
             let handler = def.handler;
             let running = tokio::spawn(async move {

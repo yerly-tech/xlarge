@@ -3,6 +3,7 @@ use std::time::Instant;
 
 use super::super::provider::{Asked, Call, Provider, Reply, Said};
 use super::super::{Level, company, effective_model, guard, load, open, prompt, redact};
+use super::card;
 use super::references::References;
 use super::told::{records_in, refused, report_told, told};
 use super::tools::{allow_tools, apply_load, tools_for_loaded};
@@ -13,7 +14,12 @@ use super::{
 use crate::context::Ctx;
 use crate::error::{AppError, Result};
 use crate::lending::Lent;
-use crate::registry::Registry;
+use crate::registry::{ActionDef, ActionKind, Registry};
+
+/// Only in the application. Outside callers use the registry directly.
+pub fn waits(def: &ActionDef) -> bool {
+    def.kind == ActionKind::Write
+}
 
 /// Carry out one request in words, under the person's lending of `rights`.
 ///
@@ -96,7 +102,14 @@ pub async fn ask_after(
         rights: rights.to_string(),
     });
     // Loaded modules are this ask's. The next ask starts from the three tools.
-    let mut loaded = BTreeSet::new();
+    let mut loaded: BTreeSet<_> = before
+        .completed
+        .iter()
+        .filter(|step| {
+            step.outcome == "done" && step.action != open::NAME && step.action != load::NAME
+        })
+        .map(|step| crate::entitlement::module_of(&step.action).to_owned())
+        .collect();
     let tools = tools_for_loaded(registry, &agent, set, &loaded);
     // The tool list is this build's own text, never a workspace's value. The
     // provider's wire exempts it too; saying it here keeps a scripted or
@@ -120,6 +133,7 @@ pub async fn ask_after(
                     steps: vec![choosing(candidates)],
                     stopped: None,
                     conversation: None,
+                    resume: None,
                     sent: None,
                     sent_record: None,
                     labels: None,
@@ -135,6 +149,7 @@ pub async fn ask_after(
                 steps: vec![choosing(candidates)],
                 stopped: None,
                 conversation: None,
+                resume: None,
                 sent: None,
                 sent_record: None,
                 labels: None,
@@ -144,6 +159,63 @@ pub async fn ask_after(
     said.push(Said::Person {
         words: sent.clone(),
     });
+    // Reissue references from verified records only. Never replay old inputs,
+    // display values, provider state or an answer from a more permissive level.
+    let mut blocked = None;
+    for step in &before.completed {
+        let decision = match step.outcome.as_str() {
+            "approval_waiting" => {
+                blocked = Some("agents.approval_waiting");
+                Some(
+                    serde_json::json!({"waiting":"another person must approve this write; it has not run"}),
+                )
+            }
+            "approval_refused" => {
+                blocked.get_or_insert("agents.approval_refused");
+                Some(serde_json::json!({"refused":"the requested write did not run"}))
+            }
+            "done" => None,
+            _ => continue,
+        };
+        if step.action == open::NAME
+            || step.action == load::NAME
+            || step.action == crate::report_run::NAME
+            || crate::similar::is_set(&step.action)
+        {
+            continue;
+        }
+        let def = registry.authorize(&agent, &step.action)?;
+        let reported = match decision {
+            Some(decision) => decision,
+            None => {
+                let answer = serde_json::json!({"id":step.record});
+                let reference = references.keep(def.name, &answer);
+                // The name is the person's, for the next card. It was not
+                // kept with the conversation, so it is read again as them.
+                if let Some(id) = &step.record
+                    && let Some(name) = card::name_of(registry, ctx, id, Some(def.name)).await
+                {
+                    references.learn(id, &name);
+                }
+                told(registry, def, Level::Blind, &answer, &reference)
+            }
+        };
+        let call = format!("call_step_{}", said.len());
+        run.allow_call_id(&call);
+        said.push(Said::Model {
+            words: None,
+            calls: vec![Call {
+                id: call.clone(),
+                tool: step.action.clone(),
+                input: serde_json::json!({}),
+                carried: None,
+            }],
+        });
+        said.push(Said::Tool {
+            call,
+            told: reported,
+        });
+    }
     // The person's own words (after part C) are already the model's: a tool
     // answer that repeats one is not a value the model learned from the tool.
     run.seen(&sent);
@@ -172,17 +244,39 @@ pub async fn ask_after(
         said,
         guard: Some(run.clone()),
     };
+    // A status report cannot start another tool call. Use the product's
+    // own words on the card even if the provider claims success.
+    if let Some(code) = blocked {
+        asked.tools.clear();
+        let sent_record = Some(SentRecord::of(&asked, prompt_used));
+        called(provider, &asked).await?;
+        return Ok(Answered {
+            words: None,
+            steps: Vec::new(),
+            stopped: Some(code.into()),
+            conversation: None,
+            resume: None,
+            sent: Some(sent),
+            sent_record,
+            labels: Some(references.labels()),
+        });
+    }
     let mut steps = Vec::new();
+    let mut review_company = None;
     // One screen.open per ask (spec 150). A second call, even on a later
     // turn of the same ask, is refused and the first result stays.
-    let mut opened = false;
+    let mut opened = before
+        .completed
+        .iter()
+        .any(|step| step.action == open::NAME);
     let mut sent_record = None;
-    let max_steps = max_steps();
+    let max_steps = max_steps().saturating_sub(before.completed.len());
     // The same call with the same input failing twice ends the ask: retrying
     // a refusal that cannot change spends the person's time and money, and a
     // model that cannot tell why will keep trying (spec 148, test 3).
     let mut failed: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut stopped: Option<String> = None;
+    let mut lending_ended = false;
     'turns: for _ in 0..MOST_TURNS {
         // What this call carries, exactly: the same value the provider is
         // handed below. Part F keeps it for the person, never the wire's
@@ -216,6 +310,7 @@ pub async fn ask_after(
                 steps,
                 stopped: None,
                 conversation: None,
+                resume: None,
                 sent: Some(sent),
                 sent_record,
                 labels: Some(references.labels()),
@@ -239,6 +334,8 @@ pub async fn ask_after(
             words: reply.words.clone(),
             calls: reply.calls.clone(),
         });
+        // Finish this batch of independent calls only. A dependent call
+        // needs the reference that exists only after a successful press.
         for call in reply.calls {
             if steps.len() >= max_steps {
                 stopped = Some("agent.too_many_steps".into());
@@ -248,6 +345,7 @@ pub async fn ask_after(
             // here, before a reference is put back or anything is called.
             if let Err(err) = still_lent(&agent).await {
                 stopped = Some(err.code);
+                lending_ended = true;
                 break 'turns;
             }
             let refused_call = call.tool.clone();
@@ -261,6 +359,7 @@ pub async fn ask_after(
             } else {
                 let (step, told) = one_tool(
                     registry,
+                    ctx,
                     &agent,
                     level,
                     &mut references,
@@ -273,7 +372,31 @@ pub async fn ask_after(
                 (step, told, false)
             };
             let refused = told.get("refused").is_some();
-            if let Some(step) = step {
+            if let Some(mut step) = step {
+                if matches!(step.outcome, Outcome::Waiting) {
+                    if review_company.is_none() {
+                        let company = ctx
+                            .current_company()
+                            .ok_or_else(|| AppError::conflict("agents.review_ended"))?;
+                        let name = if crate::identity::companies(ctx.handle()).await?.len() > 1 {
+                            Some(
+                                crate::identity::company_of(ctx.handle(), &company)
+                                    .await?
+                                    .name,
+                            )
+                        } else {
+                            None
+                        };
+                        review_company = Some((company, name));
+                    }
+                    let (company, company_name) = review_company.clone().expect("prepared company");
+                    let key = crate::once::review_key(ctx.now(), &company, &crate::ids::new_id());
+                    step.review = Some(super::Review {
+                        review_key: step.key_of(&key),
+                        company,
+                        company_name,
+                    });
+                }
                 steps.push(step);
             }
             run.told(&told);
@@ -296,6 +419,29 @@ pub async fn ask_after(
                 }
             }
         }
+        if steps.iter().any(waiting) {
+            break;
+        }
+    }
+    // Nothing could continue a card whose lending has ended: it is not shown.
+    if lending_ended {
+        steps.retain(|step| !waiting(step));
+    }
+    // A batch that prepared a write ends with the person, however it ended:
+    // no model is asked again before they press, so a limit reached or a call
+    // refused twice in it stops nothing further. The cards are whole ones,
+    // with a key the conversation can check and a time limit.
+    if steps.iter().any(waiting) {
+        return Ok(Answered {
+            words: None,
+            steps,
+            stopped: None,
+            conversation: None,
+            resume: None,
+            sent: Some(sent),
+            sent_record,
+            labels: Some(references.labels()),
+        });
     }
     let code = stopped.unwrap_or_else(|| "agent.too_many_turns".into());
     tracing::warn!(
@@ -308,17 +454,25 @@ pub async fn ask_after(
         steps,
         stopped: Some(code),
         conversation: None,
+        resume: None,
         sent: Some(sent),
         sent_record,
         labels: Some(references.labels()),
     })
 }
 
+fn waiting(step: &Step) -> bool {
+    matches!(step.outcome, Outcome::Waiting)
+}
+
 /// The card that asks the person which record they meant (spec 148, part C):
 /// a step in the answer, as a confirm is, and no model was called.
 fn choosing(candidates: Vec<redact::Candidate>) -> Step {
     Step {
+        review: None,
         preview: Default::default(),
+        blocked: None,
+        shown: None,
         action: CHOOSE.to_string(),
         input: serde_json::json!({}),
         outcome: Outcome::Choosing { candidates },
@@ -368,11 +522,13 @@ async fn called(provider: &dyn Provider, asked: &Asked) -> Result<Reply> {
 /// One tool the model asked for: the step for the person, if anything was
 /// asked of the registry, and what the model is told.
 ///
-/// `words` are the person's, before a name became a reference. A draft is
-/// judged against them. They are not put on the model's wire.
+/// `person` is who asked, without the lending: only what their own card shows
+/// is read with it. `words` are theirs, before a name became a reference. A
+/// draft is judged against them. They are not put on the model's wire.
 #[allow(clippy::too_many_arguments)]
 async fn one_tool(
     registry: &Registry,
+    person: &Ctx,
     agent: &Ctx,
     level: Level,
     references: &mut References,
@@ -393,7 +549,10 @@ async fn one_tool(
         Ok(def) => def,
         Err(err) => {
             let step = Step {
+                review: None,
                 preview: Default::default(),
+                blocked: None,
+                shown: None,
                 action: call.tool.clone(),
                 input: crate::registry::redact(call.input.clone()),
                 outcome: Outcome::Refused {
@@ -414,21 +573,23 @@ async fn one_tool(
         Err(err) => return (None, refused(run, &err)),
     };
     let shown_input = crate::registry::redact(input.clone());
-    // A gated write (spec 211 §3) waits for the person as a confirm does: the
-    // person is here and runs it from their own session. The registry would
-    // keep it as a proposal for an agent under a lending, never run it.
-    if registry.is_gated(def) {
+    if waits(def) {
+        let input = card::as_its_form_sends(registry, def, input);
+        let card = card::prepare(registry, person, def, &input, references).await;
         let step = Step {
-            preview: references.preview(registry, def, &shown_input),
+            review: None,
+            preview: card.preview,
+            blocked: card.blocked,
+            shown: card.shown,
             action: def.name.to_string(),
-            input: shown_input,
+            input: card.input,
             outcome: Outcome::Waiting,
             record: None,
             open: None,
             panels: Vec::new(),
             guide: None,
         };
-        let told = serde_json::json!({ "waiting": "the person confirms this themselves" });
+        let told = serde_json::json!({ "waiting": "prepared, awaiting the person’s press" });
         return (Some(step), told);
     }
     match registry.call(agent, def.name, input).await {
@@ -495,7 +656,10 @@ async fn one_tool(
                     })
             });
             let step = Step {
+                review: None,
                 preview: Default::default(),
+                blocked: None,
+                shown: None,
                 action: def.name.to_string(),
                 input: shown_input,
                 outcome: Outcome::Done { answer },
@@ -509,7 +673,10 @@ async fn one_tool(
         Err(err) => {
             let told = refused(run, &err);
             let step = Step {
+                review: None,
                 preview: Default::default(),
+                blocked: None,
+                shown: None,
                 action: def.name.to_string(),
                 input: shown_input,
                 outcome: Outcome::Refused {

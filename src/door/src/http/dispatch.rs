@@ -1,6 +1,7 @@
 //! One door for every action, and the context a request opens.
 
 use super::*;
+use xlarge_platform::registry::{Became, Dispatched};
 
 /// One door. A button, an agent and a script all arrive here.
 ///
@@ -91,6 +92,22 @@ pub async fn dispatch_from(
     request: ClientAction,
     caller: &Client,
 ) -> Result<Response, ApiError> {
+    let keyed = retry_key(&headers).is_some();
+    let mut response = answered(api, headers, request, caller).await?;
+    // Whoever sends a key asks to be told what became of it. A read, and a
+    // sign-in the door answers itself, keep no key: answered, they are done.
+    if keyed && !response.headers().contains_key(OUTCOME) {
+        says(response.headers_mut(), Became::Done, false, None);
+    }
+    Ok(response)
+}
+
+async fn answered(
+    api: Api,
+    headers: HeaderMap,
+    request: ClientAction,
+    caller: &Client,
+) -> Result<Response, ApiError> {
     let client = caller.address.as_str();
     // The second step's code, for a product that has one (spec 031): the
     // door's, once, for every product, before the product's own doors.
@@ -137,7 +154,7 @@ pub async fn dispatch_from(
         let ctx = context_of(&api, &headers).await?;
         let answered =
             xlarge_platform::agents::ask_in_words(&api.registry, &ctx, request.context).await?;
-        return Ok(Json(with_their_screens(answered)).into_response());
+        return Ok(Json(with_their_screens(&api.registry, answered)).into_response());
     }
 
     // A first version of one field (spec 095): answered here too, because the
@@ -192,16 +209,38 @@ pub async fn dispatch_from(
     let unnamed = xlarge_platform::registry::is_unnamed(&request.name);
     let ctx = context_recorded(&api, &headers, !unnamed).await?;
     count_a_guest(&ctx).await?;
+    if request.name == "agents.review_status" {
+        let did =
+            xlarge_platform::once::review_status(&api.registry, &ctx, request.context).await?;
+        return Ok(answer_of(did));
+    }
+    if request.name == "agents.review_again" {
+        let card =
+            xlarge_platform::agents::turn::review_again(&api.registry, &ctx, request.context)
+                .await?;
+        return Ok(answer_json(card));
+    }
+    // Legacy standalone cards sent ordinary retry keys. In a workspace
+    // with several companies there is no safe way to infer their origin.
+    if request.source_component_id.as_deref() == Some("steps")
+        && !retry_key(&headers).is_some_and(|key| key.starts_with("review."))
+        && xlarge_platform::identity::companies(ctx.handle())
+            .await?
+            .len()
+            > 1
+    {
+        return Err(ApiError(AppError::conflict("agents.review_ended")));
+    }
     // A list action writes its page into chunks instead of a value (spec 176).
     // Any other action leaves the sink unused and is answered from its value.
     let (result, chunks) = xlarge_platform::page::with_sink(async {
         // A write sent again with the same key lands once (spec 032).
         if unnamed {
             api.registry
-                .call(&ctx, &request.name, request.context)
+                .dispatch(&ctx, &request.name, request.context)
                 .await
         } else {
-            xlarge_platform::once::call(
+            xlarge_platform::once::dispatch(
                 &api.registry,
                 &ctx,
                 &request.name,
@@ -212,17 +251,16 @@ pub async fn dispatch_from(
         }
     })
     .await;
-    let result = result?;
+    let did = result?;
     if let Some(chunks) = chunks {
         return Ok(answer_chunks(chunks));
     }
+    let is_a_write = api
+        .registry
+        .get(&request.name)
+        .is_ok_and(|def| def.kind == xlarge_platform::registry::ActionKind::Write);
     // A write that went through is one act of the product's traffic record.
-    if !unnamed
-        && api
-            .registry
-            .get(&request.name)
-            .is_ok_and(|def| def.kind == xlarge_platform::registry::ActionKind::Write)
-    {
+    if !unnamed && is_a_write {
         let act = crate::Traffic {
             tenant: ctx.tenant().clone(),
             account: Some(ctx.principal().user.clone()),
@@ -233,7 +271,57 @@ pub async fn dispatch_from(
         };
         product().traffic(&api.db, act, None).await;
     }
-    Ok(answer_json(result))
+    Ok(if is_a_write {
+        answer_of(did)
+    } else {
+        answer_json(did.answer)
+    })
+}
+
+/// A write's answer, and beside it what became of the write.
+pub(super) fn answer_of(did: Dispatched) -> Response {
+    let mut response = answer_json(did.answer);
+    let request = did.approval.as_deref();
+    says(response.headers_mut(), did.became, did.repeat, request);
+    response
+}
+
+/// What became of a write (`registry::Became`): `done`, `waiting`, `approved`
+/// or `refused`, and `; repeat` after it on the answer of one that was sent
+/// again with its key and ran nothing. On the answer of every write, and of
+/// everything sent with a key. An error's answer has none: its status and code
+/// say what it is. Beside the answer and not in it, because an action may call
+/// its own fields by the same words. The clients read the same names
+/// (`write-key.ts`).
+pub const OUTCOME: HeaderName = HeaderName::from_static("x-xl-outcome");
+
+/// Names the approval request behind a write that asked for one.
+pub const APPROVAL: HeaderName = HeaderName::from_static("x-xl-approval");
+
+fn says(headers: &mut HeaderMap, became: Became, repeat: bool, request: Option<&str>) {
+    use axum::http::HeaderValue;
+    let said = became.as_str();
+    let said = if repeat {
+        HeaderValue::from_str(&format!("{said}; repeat"))
+    } else {
+        Ok(HeaderValue::from_static(said))
+    };
+    match (said, request.map(HeaderValue::from_str).transpose()) {
+        (Ok(said), Ok(request)) => {
+            headers.insert(OUTCOME, said);
+            if let Some(request) = request {
+                headers.insert(APPROVAL, request);
+            }
+        }
+        // Left without an outcome, which no client takes for done.
+        _ => tracing::error!("what became of a write is not a header's text"),
+    }
+    // An app with an origin of its own (spec 073) reads a header only when the
+    // answer says it may.
+    headers.insert(
+        axum::http::header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("x-xl-approval, x-xl-outcome"),
+    );
 }
 
 /// A list answer whose page was written straight into one buffer (spec 176).
@@ -289,7 +377,10 @@ fn answer_json(value: serde_json::Value) -> Response {
 /// What a request in words came to, with each record a step made linked to
 /// its own screen: `<module>.<kind>`, about its id, where the product has one
 /// (spec 033). A kind with no screen of that name is not linked.
-fn with_their_screens(answered: xlarge_platform::agents::turn::Answered) -> serde_json::Value {
+fn with_their_screens(
+    registry: &xlarge_platform::registry::Registry,
+    answered: xlarge_platform::agents::turn::Answered,
+) -> serde_json::Value {
     let mut steps: Vec<serde_json::Value> = Vec::new();
     for step in &answered.steps {
         let mut shown = serde_json::to_value(step).unwrap_or(serde_json::Value::Null);
@@ -303,16 +394,17 @@ fn with_their_screens(answered: xlarge_platform::agents::turn::Answered) -> serd
                 });
             }
         }
-        // A quote draft is already saved. The bubble puts that step in front
-        // of the person. The action is not confirm-flagged, and the client
-        // does not name it.
         if matches!(
             step.outcome,
-            xlarge_platform::agents::turn::Outcome::Done { .. }
-        ) && step.action.ends_with("create_quote")
-            && let Some(object) = shown.as_object_mut()
+            xlarge_platform::agents::turn::Outcome::Waiting
+        ) && let Some(subject) = registry.subject_of(&step.action)
         {
-            object.insert("needsConfirm".to_string(), serde_json::Value::Bool(true));
+            let module = xlarge_platform::entitlement::module_of(&step.action);
+            let screen = format!("{module}.{}", subject.kind);
+            if product().surface(&screen).is_ok() {
+                shown["opensAfter"] =
+                    serde_json::json!({"screen":format!("screen:{screen}"),"field":subject.id});
+            }
         }
         steps.push(shown);
     }
@@ -321,6 +413,7 @@ fn with_their_screens(answered: xlarge_platform::agents::turn::Answered) -> serd
         "steps": steps,
         "stopped": answered.stopped,
         "conversation": answered.conversation,
+        "resume": answered.resume,
     });
     // What the model was sent, and what each reference means for the person
     // (spec 148). A choosing card has neither: no model was called.

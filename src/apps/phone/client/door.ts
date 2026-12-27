@@ -3,7 +3,7 @@ import { NetFault, type Ask } from "./net";
 import { MEDIA_TYPE, PROTOCOL_VERSION, isObject, refusalOf, type Json, type Refusal } from "./protocol";
 import { digest } from "./unresolved";
 import type { Names, SessionVault } from "./vault";
-import { newKey, withRetryKey } from "../../web/src/write-key";
+import { learnt, newKey, outcomeOf, withRetryKey, type Outcome } from "../../web/src/write-key";
 
 /** A file of the server's by its id, which is what a record holds. */
 const FILE_ID = /^[\w-]+$/;
@@ -57,7 +57,7 @@ function base64(bytes: Uint8Array): string {
 
 export type Answer =
   | { readonly kind: "screen"; readonly messages: readonly unknown[] }
-  | { readonly kind: "record"; readonly record: Json }
+  | { readonly kind: "record"; readonly record: Json; readonly outcome: Outcome }
   | { readonly kind: "refused"; readonly status: number; readonly refusal: Refusal };
 
 export interface Sent {
@@ -208,7 +208,7 @@ export class Door {
 
   async #send(sent: Sent, token: string | null): Promise<Answer> {
     const headers = this.#headers(token);
-    const response = await this.#ask(`${this.place.origin}/api/v1/action`, {
+    const ask = () => this.#ask(`${this.place.origin}/api/v1/action`, {
       method: "POST",
       headers: sent.key === undefined ? headers : withRetryKey(headers, sent.key),
       body: JSON.stringify({
@@ -222,6 +222,7 @@ export class Door {
         },
       }),
     });
+    const response = await ask();
     let body: unknown;
     try {
       body = await response.json();
@@ -235,7 +236,8 @@ export class Door {
       throw new NetFault(response.status === 429 || response.status === 503 ? "busy" : "off");
     }
     if (Array.isArray(body)) return { kind: "screen", messages: body };
-    return { kind: "record", record: isObject(body) ? body : {} };
+    const outcome = sent.key === undefined ? outcomeOf(response) : await learnt(response, ask);
+    return { kind: "record", record: isObject(body) ? body : {}, outcome };
   }
 
   /**

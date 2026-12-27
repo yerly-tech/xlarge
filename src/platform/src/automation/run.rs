@@ -140,14 +140,21 @@ async fn apply_inside(
         &registry, &ctx, &author, &rule, &id, &key, &record, &actions,
     )
     .await;
-    if let Err(err) = ran {
-        let detail = clip(&err.code, 200);
-        let _ = set_outcome(&ctx, &rule.id, &key, "refused", Some(&detail)).await;
-        audit(&ctx, &rule, &id, &key, "refused").await?;
-        return Ok(true);
-    }
-    set_outcome(&ctx, &rule.id, &key, "done", None).await?;
-    audit(&ctx, &rule, &id, &key, "done").await?;
+    let waits = match ran {
+        Ok(waits) => waits,
+        Err(err) => {
+            let detail = clip(&err.code, 200);
+            let _ = set_outcome(&ctx, &rule.id, &key, "refused", Some(&detail)).await;
+            audit(&ctx, &rule, &id, &key, "refused").await?;
+            return Ok(true);
+        }
+    };
+    // The rule has done its part and is not run again for this event. A write
+    // of it that waits for an approval is said to wait, not to be made.
+    let detail = waits.then_some("approvals.write_waiting");
+    set_outcome(&ctx, &rule.id, &key, "done", detail).await?;
+    let said = if waits { "waiting" } else { "done" };
+    audit(&ctx, &rule, &id, &key, said).await?;
     Ok(true)
 }
 
@@ -161,10 +168,11 @@ async fn run_actions(
     key: &str,
     record: &Value,
     actions: &[ActionRow],
-) -> Result<()> {
+) -> Result<bool> {
+    let mut waits = false;
     for action in actions {
         match action.kind.as_str() {
-            "write" => write_field(registry, ctx, author, rule, id, action).await?,
+            "write" => waits |= write_field(registry, ctx, author, rule, id, action).await?,
             "mail" => send_mail(ctx, author, rule, id, key, record, action).await?,
             "activity" => add_activity(registry, ctx, rule, id, action).await?,
             "webhook" => call_webhook(ctx, rule, id, record, action).await?,
@@ -172,7 +180,7 @@ async fn run_actions(
             _ => {}
         }
     }
-    Ok(())
+    Ok(waits)
 }
 async fn schedule_due(registry: &Registry, ctx: &Ctx, rule: &RuleRow) -> Result<i64> {
     if registry.rule_table(&rule.model).is_none() {

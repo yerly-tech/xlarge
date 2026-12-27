@@ -28,7 +28,17 @@ test("a document is registered with its file, handed out, read and acknowledged"
   await page.getByRole("button", { name: text("documents.action.register"), exact: true }).click();
   const registering = page.getByRole("dialog");
   await registering.getByLabel(text("documents.field.title"), { exact: true }).fill(title);
-  await registering.getByLabel(text("documents.field.file")).setInputFiles("tests/fixtures/procedure.pdf");
+  // An upload that waits for an approval, as an older server answers it: no
+  // word of what became of it, so nothing is attached and the person is told.
+  const picker = registering.getByLabel(text("documents.field.file"));
+  await page.route("**/api/v1/files", (route) =>
+    route.fulfill({ headers: { "x-xl-approval": "one" }, json: { waiting: true, request: "one" } }), { times: 1 });
+  await picker.setInputFiles("tests/fixtures/procedure.pdf");
+  await expect(registering.getByRole("alert")).toContainText(text("shell.write_unknown"));
+  await expect(registering.getByText("procedure.pdf")).toHaveCount(0);
+  await expect(picker).toHaveValue("");
+  await picker.setInputFiles("tests/fixtures/procedure.pdf");
+  await expect(registering.getByText("procedure.pdf")).toBeVisible();
   await registering.getByRole("button", { name: text("documents.action.register"), exact: true }).click();
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
   await expect(page.getByText(/^DOK-\d{4}-\d{4}$/).first()).toBeVisible();

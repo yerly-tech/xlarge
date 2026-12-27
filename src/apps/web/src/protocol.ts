@@ -125,9 +125,9 @@ type Answered = { ok: boolean; status: number; json(): Promise<unknown> };
  *  back, is `shell.failed` — the same notice `ask` already shows. A JSON
  *  `null` is an answer (an action that did its work and has nothing to say),
  *  not a failure. */
-export async function askedBody(
-  send: () => Promise<Answered>,
-): Promise<{ response: Answered; body: unknown } | { failed: "shell.failed" }> {
+export async function askedBody<A extends Answered>(
+  send: () => Promise<A>,
+): Promise<{ response: A; body: unknown } | { failed: "shell.failed" }> {
   try {
     const response = await send();
     return { response, body: await response.json() };

@@ -161,3 +161,11 @@ quantities = [
 507 = "a record is never deleted (spec 120, decision 2): a wrong one is corrected by a new record naming it, which marks it replaced"
 517 = "a badge is never deleted (contract rule 16): it is put away, and its awards stay as what was given"
 987 = "a request that names no workspace opens no database (ADR 0008): there is no query that runs with no tenant, or an empty one, and could return rows; another workspace's rows are 989"
+
+# The fields of a write that hold a record where no form says so (ADR 0033): a
+# card shows the record's name, and has no press when nobody can name it.
+[records]
+"trainings.archive" = ["id"]
+"trainings.lesson_remove" = ["course", "id"]
+"trainings.question_remove" = ["course", "id"]
+"trainings.restore" = ["id"]

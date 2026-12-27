@@ -22,7 +22,7 @@ use surrealdb::types::SurrealValue;
 use crate::context::Ctx;
 use crate::error::{AppError, Result};
 use crate::identity;
-use crate::registry::Registry;
+use crate::registry::{Dispatched, Registry};
 
 mod actions;
 mod core;
@@ -363,7 +363,8 @@ pub async fn save(registry: &Registry, ctx: &Ctx, owner: &str, input: Put) -> Re
 }
 
 /// Change a field as the rule's author, through the action that owns it: its
-/// rules, its hooks, its approvals and its own entry in the chain.
+/// rules, its hooks, its approvals and its own entry in the chain. Whether it
+/// waits for an approval, and so has changed nothing yet.
 async fn write_field(
     registry: &Registry,
     ctx: &Ctx,
@@ -371,7 +372,7 @@ async fn write_field(
     rule: &RuleRow,
     id: &str,
     action: &ActionRow,
-) -> Result<()> {
+) -> Result<bool> {
     let refused = || AppError::new("automation.needs_field").on_field("field");
     let owned_by = writer(registry, rule, action).ok_or_else(refused)?;
     let field = action.field.as_deref().ok_or_else(refused)?;
@@ -385,19 +386,20 @@ async fn write_field(
         .ok_or_else(|| AppError::forbidden("automation.outside_company"))?;
     let mut input = serde_json::json!({ "id": id, "version": now["version"] });
     input[snake_to_camel(field)] = Value::String(value);
-    called(registry, author, owned_by, input).await?;
-    Ok(())
+    let did = called(registry, author, owned_by, input).await?;
+    Ok(did.approval.is_some())
 }
 
 /// A call from inside the write that set the rule off. Its type is said, so
-/// the compiler does not look for it inside itself.
+/// the compiler does not look for it inside itself. The person's write is made
+/// whatever the rule's waits for, so this is `dispatch`.
 fn called<'a>(
     registry: &'a Registry,
     author: &'a Ctx,
     action: &'a str,
     input: Value,
-) -> Pin<Box<dyn Future<Output = Result<Value>> + Send + 'a>> {
-    Box::pin(registry.call(author, action, input))
+) -> Pin<Box<dyn Future<Output = Result<Dispatched>> + Send + 'a>> {
+    Box::pin(registry.dispatch(author, action, input))
 }
 
 async fn date_due(

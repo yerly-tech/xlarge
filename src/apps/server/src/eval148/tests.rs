@@ -120,6 +120,9 @@ async fn the_last_done_similar_call_is_scored_and_a_default_limit_is_right() {
         .expect("the nearest records");
     let steps = vec![
         Step {
+            review: None,
+            blocked: None,
+            shown: None,
             preview: Default::default(),
             action: "partners.similar".into(),
             input: json!({ "of": "not-a-record", "limit": 5 }),
@@ -132,6 +135,9 @@ async fn the_last_done_similar_call_is_scored_and_a_default_limit_is_right() {
             guide: None,
         },
         Step {
+            review: None,
+            blocked: None,
+            shown: None,
             preview: Default::default(),
             action: "partners.similar".into(),
             input: json!({ "of": target }),
@@ -147,6 +153,7 @@ async fn the_last_done_similar_call_is_scored_and_a_default_limit_is_right() {
         steps,
         stopped: None,
         conversation: None,
+        resume: None,
         sent: None,
         sent_record: None,
         labels: None,
@@ -222,6 +229,7 @@ async fn a_question_with_no_rows_is_right_when_the_answer_says_so() {
         steps: Vec::new(),
         stopped: None,
         conversation: None,
+        resume: None,
         sent: None,
         sent_record: None,
         labels: None,
@@ -405,6 +413,7 @@ async fn a_withheld_field_is_right_when_it_never_reached_the_screen() {
         steps: Vec::new(),
         stopped: None,
         conversation: None,
+        resume: None,
         sent: None,
         sent_record: None,
         labels: None,
@@ -423,6 +432,9 @@ async fn a_withheld_field_is_right_when_it_never_reached_the_screen() {
     let leaked = Turned {
         words: Some("done".into()),
         steps: vec![Step {
+            review: None,
+            blocked: None,
+            shown: None,
             preview: Default::default(),
             action: "help.search".into(),
             input: json!({ "query": "tax" }),
@@ -439,6 +451,7 @@ async fn a_withheld_field_is_right_when_it_never_reached_the_screen() {
         }],
         stopped: None,
         conversation: None,
+        resume: None,
         sent: None,
         sent_record: None,
         labels: None,

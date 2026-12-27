@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
+use crate::approval::Standing;
 use crate::company;
 use crate::context::Ctx;
 use crate::db::Handle;
@@ -100,6 +101,10 @@ pub struct Job {
     pub done: i64,
     pub failed: i64,
     pub unknown: i64,
+    /// Sent, and asked for an approval instead of being made: nothing is
+    /// stored until somebody decides, and the row is not sent again. Counted
+    /// as done or refused once they have.
+    pub awaiting_approval: i64,
     pub dropped: i64,
     /// The file's columns that fed no field, said where the job is listed: a
     /// column nobody read is a value nobody loaded.
@@ -238,6 +243,11 @@ pub(super) async fn counted(handle: &Handle, rows: Vec<JobRow>) -> Result<Vec<Jo
         .map_err(AppError::from)?
         .take(0)
         .map_err(AppError::from)?;
+    let asked = asked_for(
+        handle,
+        &rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>(),
+    )
+    .await?;
     Ok(rows
         .into_iter()
         .map(|row| {
@@ -263,8 +273,69 @@ pub(super) async fn counted(handle: &Handle, rows: Vec<JobRow>) -> Result<Vec<Jo
                     _ => job.dropped += tally.n,
                 }
             }
+            for (_, _, standing) in asked.iter().filter(|(of, ..)| *of == job.id) {
+                job.unknown -= 1;
+                match standing {
+                    Standing::Waiting => job.awaiting_approval += 1,
+                    Standing::Done(_) => job.done += 1,
+                    Standing::Refused => job.failed += 1,
+                }
+            }
+            // The file is made once nothing waits. While something still waits
+            // for this reader, it is in another company and the file says what
+            // became of it there.
+            if job.awaiting_approval > 0 {
+                job.rejected_file = None;
+            }
             job
         })
+        .collect())
+}
+
+/// The code of a row whose write asked for an approval. The schema lets a row
+/// that was sent end as done, failed or unknown, and it is not known yet
+/// whether this one goes in: it is kept `unknown` under this code, with the
+/// request in `field`, and what became of it is read from the request.
+pub(super) const WAITS_APPROVAL: &str = "imports.waits_approval";
+/// The approval was refused, or the write was when it ran.
+pub(super) const NOT_APPROVED: &str = "imports.not_approved";
+
+/// The rows of these jobs that asked for an approval: the job, the row's
+/// number and where its request stands. One this reader may not see waits.
+pub(super) async fn asked_for(
+    handle: &Handle,
+    jobs: &[String],
+) -> Result<Vec<(String, i64, Standing)>> {
+    #[derive(Debug, Deserialize, SurrealValue)]
+    struct Asked {
+        job: String,
+        n: i64,
+        field: Option<String>,
+    }
+    let rows: Vec<Asked> = handle
+        .conn()
+        .query(
+            "SELECT record::id(job) AS job, n, field FROM import_row
+             WHERE record::id(job) IN $jobs AND state = 'unknown' AND code = $code",
+        )
+        .bind(("jobs", jobs.to_vec()))
+        .bind(("code", WAITS_APPROVAL))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let requests: Vec<String> = rows
+        .iter()
+        .map(|row| row.field.clone().unwrap_or_default())
+        .collect();
+    let standings = crate::approval::standings(handle, &requests).await?;
+    Ok(rows
+        .into_iter()
+        .zip(standings)
+        .map(|(row, standing)| (row.job, row.n, standing.unwrap_or(Standing::Waiting)))
         .collect())
 }
 

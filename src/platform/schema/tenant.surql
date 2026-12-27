@@ -397,6 +397,7 @@ DEFINE FIELD OVERWRITE speaker ON agent_turn TYPE string READONLY ASSERT $value 
 DEFINE FIELD OVERWRITE words ON agent_turn TYPE string READONLY;
 DEFINE FIELD OVERWRITE tool_steps ON agent_turn TYPE array DEFAULT [] READONLY;
 DEFINE FIELD OVERWRITE tool_steps.* ON agent_turn TYPE object;
+DEFINE FIELD OVERWRITE tool_steps.*.company ON agent_turn TYPE option<string>;
 DEFINE FIELD OVERWRITE tool_steps.*.action ON agent_turn TYPE string;
 DEFINE FIELD OVERWRITE tool_steps.*.outcome ON agent_turn TYPE string;
 DEFINE FIELD OVERWRITE tool_steps.*.code ON agent_turn TYPE option<string>;
@@ -487,6 +488,7 @@ DEFINE FIELD OVERWRITE action ON retry_key TYPE string;
 DEFINE FIELD OVERWRITE at ON retry_key TYPE datetime;
 DEFINE FIELD OVERWRITE at_ns ON retry_key TYPE int VALUE fn::at_ns(at);
 DEFINE FIELD OVERWRITE done ON retry_key TYPE bool DEFAULT false;
+DEFINE FIELD OVERWRITE approval ON retry_key TYPE option<string>;
 DEFINE FIELD OVERWRITE written ON retry_key TYPE option<string>;
 
 DEFINE INDEX OVERWRITE retry_key_at ON retry_key FIELDS at_ns;
@@ -2345,6 +2347,10 @@ DEFINE FIELD OVERWRITE first_step_from ON approval_policy TYPE option<string>;
 -- that went — `done`, or the code it was refused with: written once, on a
 -- request already approved, and nothing else of it changes with it (the
 -- event `approval_request_is_resolved_once` above lets that one write by).
+DEFINE FIELD OVERWRITE written ON approval_request TYPE option<string>;
+-- A digest of what the asker's card showed, when an assistant's card asked:
+-- the approved write is refused when it would write something else.
+DEFINE FIELD OVERWRITE reviewed ON approval_request TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE ran ON approval_request TYPE option<string>;
 
 -- Version 46 (spec 135): a workspace's own scripts. The engine is a crate;

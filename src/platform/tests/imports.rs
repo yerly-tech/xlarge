@@ -138,6 +138,9 @@ fn test_registry() -> Result<Registry> {
     let mut registry = Registry::new();
     registry.add(xlarge_platform::actions::definitions())?;
     registry.add(things())?;
+    registry.add(xlarge_platform::approval::definitions(
+        crate::approvals::effects(),
+    ))?;
     registry.add_hooks([HookDef {
         name: "things.refuses_by_name",
         action: "things.create",
@@ -1678,4 +1681,307 @@ fn a_workbook_bytes(code: &str) -> Vec<u8> {
     sheet.write_string(1, 0, code).expect("a cell");
     sheet.write_string(1, 1, "Somewhere").expect("a cell");
     workbook.save_to_buffer().expect("a workbook")
+}
+
+/// **A gated row waits, and is counted as waiting** (review of 2026-12-26,
+/// 07:35): with the form's own write behind an approval, a row loaded has
+/// stored nothing. It is not done, it is not sent again, and once somebody
+/// decides it counts as what the decision made of it.
+#[tokio::test]
+async fn a_row_that_asks_for_an_approval_waits_and_is_not_done() -> Result<()> {
+    let world = World::new("acme").await?;
+    let manager = world.as_("manager").await?;
+    let second = world.as_("second").await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE approval_policy SET subject = 'action:things.create', from_amount = 0dec,
+                 steps = ['manager']",
+        )
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let file = world
+        .upload(&manager, "two.csv", "code,name\nW-1,One\nW-2,Two\n")
+        .await?;
+    let started = world
+        .registry
+        .call(
+            &manager,
+            "imports.start",
+            serde_json::json!({ "file": file, "action": "things.create", "partial": true }),
+        )
+        .await?;
+    let id = id_of(&started);
+    let counts = |job: &serde_json::Value| {
+        ["awaitingApproval", "done", "failed", "waiting", "unknown"].map(|key| job[key].as_i64())
+    };
+    for _ in 0..2 {
+        let job = world.commit(&manager, &id).await?;
+        assert_eq!(
+            counts(&job),
+            [Some(2), Some(0), Some(0), Some(0), Some(0)],
+            "{job}"
+        );
+        assert!(job["rejectedFile"].is_null(), "nothing was refused: {job}");
+    }
+    assert!(world.things().await?.is_empty());
+    let problems = async || {
+        let input = serde_json::json!({ "job": id });
+        let answer = world
+            .registry
+            .call(&manager, "imports.problems", input)
+            .await?;
+        let rows = answer["rows"].as_array().expect("rows").clone();
+        Ok::<_, AppError>(
+            rows.iter()
+                .map(|row| (row["state"].clone(), row["code"].clone()))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let waits = (
+        serde_json::json!("approval"),
+        serde_json::json!("imports.waits_approval"),
+    );
+    assert_eq!(problems().await?, vec![waits.clone(), waits]);
+
+    for decision in ["approved", "rejected"] {
+        let inbox = world
+            .registry
+            .call(&second, "approvals.inbox", serde_json::json!({}))
+            .await?;
+        world
+            .registry
+            .call(
+                &second,
+                "approvals.decide",
+                serde_json::json!({
+                    "step": inbox["rows"][0]["id"], "decision": decision, "reason": "So",
+                }),
+            )
+            .await?;
+    }
+    assert_eq!(world.things().await?.len(), 1);
+    let job = world.commit(&manager, &id).await?;
+    assert_eq!(
+        counts(&job),
+        [Some(0), Some(1), Some(1), Some(0), Some(0)],
+        "{job}"
+    );
+    let left = problems().await?;
+    assert_eq!(left.len(), 1, "{left:?}");
+    assert_eq!(left[0].0, "failed");
+    Ok(())
+}
+
+/// **A row refused after the load is handed back like any other** (review of
+/// 2026-12-26, 16:23): with a load stopped at each row and carried on, the row
+/// whose approval was refused is the first page of what did not go in, where
+/// the one that went in took its place, and it is in the file handed back.
+#[tokio::test]
+async fn a_row_refused_after_the_load_is_on_the_first_page_and_in_the_file() -> Result<()> {
+    let world = World::new("acme").await?;
+    let manager = world.as_("manager").await?;
+    let second = world.as_("second").await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE approval_policy SET subject = 'action:things.create', from_amount = 0dec,
+                 steps = ['manager']",
+        )
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let file = world
+        .upload(&manager, "two.csv", "code,name\nW-1,One\nW-2,Two\n")
+        .await?;
+    let call = async |who: &Ctx, action: &str, input: serde_json::Value| {
+        world.registry.call(who, action, input).await
+    };
+    let start = serde_json::json!({
+        "file": file, "action": "things.create", "partial": true, "language": "en",
+    });
+    let id = id_of(&call(&manager, "imports.start", start).await?);
+    for left in [1, 0] {
+        let one = serde_json::json!({ "id": id, "limit": 1 });
+        let job = call(&manager, "imports.commit", one).await?;
+        assert_eq!(job["waiting"], left, "{job}");
+    }
+    for decision in ["approved", "rejected"] {
+        let inbox = call(&second, "approvals.inbox", serde_json::json!({})).await?;
+        let step = inbox["rows"][0]["id"].clone();
+        let said = serde_json::json!({ "step": step, "decision": decision, "reason": "So" });
+        call(&second, "approvals.decide", said).await?;
+    }
+    let refused = if world.things().await? == ["W-1"] {
+        "W-2,Two"
+    } else {
+        "W-1,One"
+    };
+    let first = serde_json::json!({ "job": id, "limit": 1 });
+    let page = call(&manager, "imports.problems", first).await?;
+    assert_eq!(page["rows"].as_array().map(Vec::len), Some(1), "{page}");
+    assert_eq!(page["rows"][0]["code"], "imports.not_approved", "{page}");
+    assert!(page["nextCursor"].is_null(), "{page}");
+
+    let job = world.commit(&manager, &id).await?;
+    let rejected = job["rejectedFile"].as_str().expect("a file handed back");
+    let (_, bytes) = files::read(&world.handle, &world.store, rejected).await?;
+    let text = String::from_utf8(bytes).expect("UTF-8");
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "a header and the refused row: {text}");
+    assert!(lines[1].starts_with(refused), "{text}");
+    assert!(
+        files::read(&world.handle, &world.store, &file)
+            .await
+            .is_err(),
+        "the file goes once nothing waits"
+    );
+    Ok(())
+}
+
+/// **What one company decided is not told to another** (review of 2026-12-26,
+/// 16:55). A load is the workspace's, and each row asked in the company of the
+/// person who loaded it: a manager of the second company, whose inbox is empty,
+/// was told that the first one had refused a row. To them it waits still, in the
+/// problems, the counts and the list, and the file handed back is not theirs. An
+/// old request without a company is the first company's.
+#[tokio::test]
+async fn another_company_is_not_told_what_became_of_a_row() -> Result<()> {
+    told_to_its_own_company_alone(false).await
+}
+
+#[tokio::test]
+async fn an_old_request_is_told_to_the_first_company_alone() -> Result<()> {
+    told_to_its_own_company_alone(true).await
+}
+
+async fn told_to_its_own_company_alone(old: bool) -> Result<()> {
+    let world = World::new("acme").await?;
+    let query = async |sql: &str| {
+        let done = world.handle.conn().query(sql).await;
+        done.and_then(|response| response.check())
+            .map_err(AppError::from)
+            .map(|_| ())
+    };
+    query(
+        "CREATE company:south SET name = 'South';
+         CREATE approval_policy SET subject = 'action:things.create', from_amount = 0dec,
+             steps = ['manager']",
+    )
+    .await?;
+    for (who, company) in [("manager", "the"), ("second", "the"), ("operator", "south")] {
+        let context = world.as_(who).await?;
+        identity::add_company_member(&world.handle, company, &context.principal().user).await?;
+    }
+    query("UPDATE app_user SET role = 'manager' WHERE email = 'operator@example.com'").await?;
+    let manager = world.as_("manager").await?;
+    let second = world.as_("second").await?;
+    let south = world.as_("operator").await?;
+    assert_eq!(south.companies(), ["south"]);
+    let call = async |who: &Ctx, action: &str, input: serde_json::Value| {
+        world.registry.call(who, action, input).await
+    };
+    let file = world
+        .upload(&manager, "two.csv", "code,name\nW-1,One\nW-2,Two\n")
+        .await?;
+    let start = serde_json::json!({
+        "file": file, "action": "things.create", "partial": true, "language": "en",
+    });
+    let id = id_of(&call(&manager, "imports.start", start).await?);
+    world.commit(&manager, &id).await?;
+    if old {
+        query("UPDATE approval_request SET company = NONE").await?;
+    }
+    for decision in ["approved", "rejected"] {
+        let inbox = call(&second, "approvals.inbox", serde_json::json!({})).await?;
+        let step = inbox["rows"][0]["id"].clone();
+        let said = serde_json::json!({ "step": step, "decision": decision, "reason": "So" });
+        call(&second, "approvals.decide", said).await?;
+    }
+    let done = world.commit(&manager, &id).await?;
+    assert!(done["rejectedFile"].is_string(), "{done}");
+
+    let empty = call(&south, "approvals.inbox", serde_json::json!({})).await?;
+    assert_eq!(empty["rows"].as_array().map(Vec::len), Some(0));
+    for (who, codes, counts, handed_back) in [
+        (&manager, vec!["imports.not_approved"], [0, 1, 1], true),
+        (&south, vec!["imports.waits_approval"; 2], [2, 0, 0], false),
+    ] {
+        let about = serde_json::json!({ "job": id });
+        let problems = call(who, "imports.problems", about.clone()).await?;
+        let rows = problems["rows"].as_array().expect("rows");
+        let said: Vec<_> = rows.iter().filter_map(|row| row["code"].as_str()).collect();
+        assert_eq!(said, codes, "{problems}");
+        assert_eq!(problems["rejectedFile"].is_string(), handed_back);
+        let list = call(who, "imports.list", serde_json::json!({})).await?;
+        let again = world.commit(who, &id).await?;
+        for job in [&list["rows"][0], &again] {
+            let found = ["awaitingApproval", "done", "failed"].map(|key| job[key].as_i64());
+            assert_eq!(found, counts.map(Some), "{job}");
+            assert_eq!(job["rejectedFile"].is_string(), handed_back, "{job}");
+        }
+        let printed = call(who, "imports.rejected", about).await;
+        assert_eq!(printed.is_ok(), handed_back, "{printed:?}");
+    }
+    Ok(())
+}
+
+/// The same for a write sent again with its key, which is also how a card asks,
+/// and at every step of the way: the approval the write asked for next may be
+/// another company's.
+#[tokio::test]
+async fn a_repeat_is_not_told_what_another_company_decided() -> Result<()> {
+    use xlarge_platform::registry::Became;
+    let world = World::new("acme").await?;
+    let query = async |sql: &str| {
+        let done = world.handle.conn().query(sql).await;
+        done.and_then(|response| response.check())
+            .map_err(AppError::from)
+            .map(|_| ())
+    };
+    query(
+        "CREATE company:south SET name = 'South';
+         CREATE approval_policy SET subject = 'action:things.create', from_amount = 0dec,
+             steps = ['manager']",
+    )
+    .await?;
+    for who in ["manager", "second"] {
+        let context = world.as_(who).await?;
+        identity::add_company_member(&world.handle, "the", &context.principal().user).await?;
+    }
+    let manager = world.as_("manager").await?;
+    let press = async |key: &'static str| {
+        let input = serde_json::json!({ "code": key, "name": "One" });
+        let action = "things.create";
+        xlarge_platform::once::dispatch(&world.registry, &manager, action, input, Some(key)).await
+    };
+    // A request is changed before it is decided: the table holds it afterwards.
+    let decided = async |company: &str, key: &'static str| -> Result<(Became, String)> {
+        let request = press(key).await?.approval.expect("a request");
+        query(&format!(
+            "UPDATE approval_request:⟨{request}⟩ SET company = company:{company};
+             UPDATE approval_request:⟨{request}⟩ SET state = 'rejected'"
+        ))
+        .await?;
+        Ok((press(key).await?.became, request))
+    };
+    let (ours, refused_here) = decided("the", "ours").await?;
+    let (theirs, refused_there) = decided("south", "theirs").await?;
+    assert_eq!((ours, theirs), (Became::Refused, Became::Waiting));
+    for (key, next, became) in [
+        ("then-ours", refused_here, Became::Refused),
+        ("then-theirs", refused_there, Became::Waiting),
+    ] {
+        let request = press(key).await?.approval.expect("a request");
+        query(&format!(
+            "UPDATE approval_request:⟨{request}⟩ SET state = 'approved';
+             UPDATE approval_request:⟨{request}⟩ SET ran = 'waiting', written = '{next}'"
+        ))
+        .await?;
+        assert_eq!(press(key).await?.became, became, "{key}");
+    }
+    Ok(())
 }

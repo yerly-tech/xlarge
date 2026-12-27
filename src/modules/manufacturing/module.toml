@@ -205,3 +205,8 @@ quantities = [
 278 = "a consumption is costed at the product's moving average of its moment, the cost the books use (spec 079), whatever batch it came from; a batch names which goods were used, not a price of its own"
 279 = "completing is three whole writes, not one, because the moves are stock's and stock writes them: the order out of progress at the version read, the components and the goods through stock, the order done; a step refused puts back what was taken and the order in progress (spec 092)"
 1009 = "this edition has no engineering change orders (parked as never): a bill is edited in place, and an order keeps the copy it took when it was confirmed"
+
+# The fields of a write that hold a record where no form says so (ADR 0033): a
+# card shows the record's name, and has no press when nobody can name it.
+[records]
+"manufacturing.take_equipment" = ["id", "equipment"]

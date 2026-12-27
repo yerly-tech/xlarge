@@ -7,8 +7,10 @@
 
 use std::sync::{Arc, Mutex};
 
+use futures::future::BoxFuture;
+
 use xlarge_platform::agents::memory::{self, Drafting};
-use xlarge_platform::agents::provider::{Asked, Line, Reply, Scripted};
+use xlarge_platform::agents::provider::{Asked, Line, Provider, Reply, Said, Scripted};
 use xlarge_platform::agents::{self, LocalModel, Settings, Shape};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
@@ -369,6 +371,148 @@ async fn a_persons_conversations_are_theirs_listed_newest_first_continued_and_de
         0,
         "its turns went with it"
     );
+    Ok(())
+}
+
+/// Answers only once every question it was made for has reached the model, so
+/// two asks are in flight at the same moment however the machine is loaded.
+struct Together {
+    met: tokio::sync::Barrier,
+}
+
+impl Provider for Together {
+    fn reply<'a>(&'a self, asked: &'a Asked) -> BoxFuture<'a, Result<Reply>> {
+        Box::pin(async move {
+            self.met.wait().await;
+            let words = match asked.said.last() {
+                Some(Said::Person { words }) => words.as_str(),
+                other => panic!("not a question: {other:?}"),
+            };
+            Ok(Reply::saying(&format!("answer to {words}")))
+        })
+    }
+}
+
+/// **Two questions at once in one conversation are both answered and both
+/// kept**, each beside its own answer: the second to finish does not lose what
+/// the model was already paid to say.
+#[tokio::test]
+async fn two_questions_at_once_in_one_conversation_are_both_kept() -> Result<()> {
+    let ready = ready().await?;
+    ready.with_a_model().await?;
+    let first = ready
+        .ask(
+            &ready.staff,
+            &Scripted::new(vec![Reply::saying("started")]),
+            "start",
+            None,
+        )
+        .await?;
+    let provider = Together {
+        met: tokio::sync::Barrier::new(2),
+    };
+    let ask = |words: &'static str| {
+        memory::converse(
+            &ready.registry,
+            &ready.staff,
+            &provider,
+            words,
+            HELPER,
+            Some(&first),
+        )
+    };
+    let (left, right) = tokio::join!(ask("left"), ask("right"));
+    assert_eq!(left?.words.as_deref(), Some("answer to left"));
+    assert_eq!(right?.words.as_deref(), Some("answer to right"));
+
+    let opened = memory::opened(&ready.handle, ready.staff.actor(), &first).await?;
+    let turns: Vec<(&str, &str)> = opened
+        .turns
+        .iter()
+        .map(|turn| (turn.speaker.as_str(), turn.words.as_str()))
+        .collect();
+    assert_eq!(turns.len(), 6, "{turns:?}");
+    assert_eq!(turns[..2], [("person", "start"), ("model", "started")]);
+    let mut asked = Vec::new();
+    for pair in turns[2..].chunks(2) {
+        assert_eq!((pair[0].0, pair[1].0), ("person", "model"), "{turns:?}");
+        assert_eq!(pair[1].1, format!("answer to {}", pair[0].1), "{turns:?}");
+        asked.push(pair[0].1);
+    }
+    asked.sort_unstable();
+    assert_eq!(asked, ["left", "right"]);
+    assert!(
+        opened.turns.windows(2).all(|two| two[0].at < two[1].at),
+        "each turn has its own moment"
+    );
+    Ok(())
+}
+
+/// A question that lands while a review is being continued ends the review,
+/// and says so: the conversation is still there.
+#[tokio::test]
+async fn a_question_beside_a_continued_review_ends_it_in_words() -> Result<()> {
+    let ready = ready().await?;
+    ready.with_a_model().await?;
+    let prepared = memory::converse(
+        &ready.registry,
+        &ready.operator,
+        &Scripted::new(vec![Reply::calling(
+            "book.note",
+            serde_json::json!({ "text": "one" }),
+        )]),
+        "a note",
+        HELPER,
+        None,
+    )
+    .await?;
+    let review = prepared.resume.expect("a card");
+    xlarge_platform::once::call(
+        &ready.registry,
+        &ready.operator,
+        "book.note",
+        prepared.steps[0].input.clone(),
+        Some(&review.keys[0]),
+    )
+    .await?;
+
+    let reached = tokio::sync::Notify::new();
+    let asked = tokio::sync::Notify::new();
+    struct Held<'n>(&'n tokio::sync::Notify, &'n tokio::sync::Notify);
+    impl Provider for Held<'_> {
+        fn reply<'a>(&'a self, _: &'a Asked) -> BoxFuture<'a, Result<Reply>> {
+            Box::pin(async move {
+                self.0.notify_one();
+                self.1.notified().await;
+                Ok(Reply::saying("continued"))
+            })
+        }
+    }
+    let held = Held(&reached, &asked);
+    let continued = memory::resume(&ready.registry, &ready.operator, &held, &review);
+    let between = async {
+        reached.notified().await;
+        let provider = Scripted::new(vec![Reply::saying("in between")]);
+        let answered = ready
+            .ask(
+                &ready.operator,
+                &provider,
+                "something else",
+                Some(&review.conversation),
+            )
+            .await;
+        asked.notify_one();
+        answered
+    };
+    let (continued, between) = tokio::join!(continued, between);
+    between?;
+    assert_eq!(
+        continued.expect_err("overtaken").code,
+        "agents.review_ended"
+    );
+    let opened =
+        memory::opened(&ready.handle, ready.operator.actor(), &review.conversation).await?;
+    assert_eq!(opened.turns.len(), 4);
     Ok(())
 }
 

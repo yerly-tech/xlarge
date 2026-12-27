@@ -162,6 +162,24 @@ pub struct LineView {
     pub draft: bool,
 }
 
+/// What a line would be written with where nobody typed it, before it is: the
+/// quote's number, what is offered by its code and name, its unit, VAT rate and
+/// unit price, and the currency that is in.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinePrice {
+    pub quote_label: String,
+    pub product_label: Option<String>,
+    pub panel_label: Option<String>,
+    /// The variant's code, when the line names one.
+    pub variant_label: Option<String>,
+    pub unit: Option<String>,
+    pub vat_code: Option<String>,
+    pub vat_rate: Option<Decimal>,
+    pub unit_price: Option<Decimal>,
+    pub currency: String,
+}
+
 /// A quote, named: where a line's screen leads back to.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

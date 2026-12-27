@@ -2,11 +2,13 @@
 id = "accounting.books"
 module = "accounting"
 lang = "de"
-title = "e-Defter, Umsatzsteuererklärung und Ba-Bs entstehen außerhalb von XL"
+title = "Die e-Defter-Datei und die Umsatzsteuererklärung werden außerhalb von XL erstellt"
 screens = ["accounting.trial_balance"]
 asks = ["Berat herunterladen", "E-Ledger eines geschlossenen Monats", "Berat signieren"]
 +++
-XL erstellt weder die e-Defter-Datei (E-Ledger) noch die Umsatzsteuererklärung (KDV-1) noch die Ba-Bs-Formulare und sendet nichts davon. Die e-Defter-Datei und ihr Berat erstellt ein zugelassener Anbieter. XL führt das Journal, und für einen Monat gibt dieser Bildschirm die Saldenliste.
+XL erstellt und übermittelt weder die e-Defter-Datei (E-Ledger) noch die Umsatzsteuererklärung (KDV-1). Die e-Defter-Datei und ihr Berat erstellt ein zugelassener Anbieter. XL führt das Journal, und für einen Monat gibt dieser Bildschirm die Saldenliste.
+
+Ab dem Meldezeitraum September 2024 entfällt die Abgabe der Ba-Bs-Formulare.
 
 ## So geht es
 1. Öffnen Sie die **Summen- und Saldenliste**.

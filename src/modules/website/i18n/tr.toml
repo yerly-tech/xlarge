@@ -120,6 +120,7 @@
 "audit.action.website.update_post" = "Blog yazısı değiştirildi"
 "audit.action.website.moderate_comment" = "Blog yorumu denetlendi"
 "website.editor.title" = "Sayfayı düzenle"
+"website.editor.waiting" = "Değişiklikleriniz onaya gönderildi. Onaylanınca sayfa değişir."
 "website.editor.add" = "Blok ekle"
 "website.editor.up" = "Yukarı"
 "website.editor.down" = "Aşağı"

@@ -617,7 +617,7 @@ static EFFECTS: [approval::EffectDef; 3] = [
     },
 ];
 
-fn effects() -> &'static [approval::EffectDef] {
+pub fn effects() -> &'static [approval::EffectDef] {
     &EFFECTS
 }
 

@@ -90,9 +90,77 @@ export function withRetryKey(base: Record<string, string>, key: string): Record<
   return { ...base, "idempotency-key": key };
 }
 
-/** A repeat: the first call landed, and the door kept only its id (spec 032). */
-export function isRepeated(body: unknown): boolean {
-  return body !== null && typeof body === "object" && (body as { repeated?: unknown }).repeated === true;
+/** The door's header on the answer of a write: what became of it, and
+ *  `; repeat` after it when the write was sent again and ran nothing
+ *  (`dispatch.rs`). It stands beside the answer. An action may call its own
+ *  fields by the same words, so no field of an answer is ever read for this
+ *  (tests/outcome.mjs). */
+export const OUTCOME = "x-xl-outcome";
+/** The door's header that names the approval request behind a write. */
+export const APPROVAL = "x-xl-approval";
+
+/** What became of a write. `unknown` is an answer that did not say, and is
+ *  never taken for done. */
+export type Became = "done" | "waiting" | "approved" | "refused" | "unknown";
+
+export type Outcome = {
+  readonly became: Became;
+  /** The write had been sent before with this key, and this time ran nothing. */
+  readonly repeat: boolean;
+  readonly request?: string;
+};
+
+export const UNKNOWN: Outcome = { became: "unknown", repeat: false };
+
+const SAID: readonly string[] = ["done", "waiting", "approved", "refused"] satisfies Became[];
+
+type Answered = { readonly ok: boolean; readonly headers: { get(name: string): string | null } };
+
+/** What the door said of a write it answered. */
+export function outcomeOf(answer: Answered): Outcome {
+  const [became = "", ...more] = (answer.headers.get(OUTCOME) ?? "").split(";").map((part) => part.trim());
+  if (!answer.ok || !SAID.includes(became)) return UNKNOWN;
+  const request = answer.headers.get(APPROVAL);
+  return { became: became as Became, repeat: more.includes("repeat"), ...(request ? { request } : {}) };
+}
+
+/** What became of a write sent with a key. When its answer does not say, the
+ *  door is asked once more with `again`, the same write under the same key,
+ *  which writes nothing twice. That answer is about this very press, so it is
+ *  no repeat to the person. Still unsaid, it is unknown. */
+export async function learnt(answer: Answered, again: () => Promise<Answered>): Promise<Outcome> {
+  const said = outcomeOf(answer);
+  if (said.became !== "unknown") return said;
+  try {
+    return { ...outcomeOf(await again()), repeat: false };
+  } catch {
+    return UNKNOWN;
+  }
+}
+
+/** Whether a write is made: by itself, or once somebody approved it. */
+export function isMade({ became }: Outcome): boolean {
+  return became === "done" || became === "approved";
+}
+
+/** What a person is told of a write that was answered and is not made. */
+export function whyNotMade({ became }: Outcome): string {
+  if (became === "waiting") return "shell.write_waiting";
+  return became === "refused" ? "shell.write_refused" : "shell.write_unknown";
+}
+
+/** The id of a file that was sent, or the error a person is told. A file is
+ *  one the door says it kept, with a text for an id: an upload that waits for
+ *  an approval answers with its request, and is no file yet. An upload has no
+ *  key to ask again with, so an answer that does not say is refused as unknown,
+ *  an older server's too: that one answers a waiting upload with 200. */
+export async function fileOf(response: Response): Promise<string> {
+  const body = (await response.json().catch(() => null)) as { id?: unknown; code?: unknown } | null;
+  if (!response.ok) throw typeof body?.code === "string" ? body : { code: "shell.failed" };
+  const outcome = outcomeOf(response);
+  if (!isMade(outcome)) throw { code: whyNotMade(outcome) };
+  if (typeof body?.id !== "string" || body.id.trim() === "") throw { code: whyNotMade(UNKNOWN) };
+  return body.id;
 }
 
 /** Actions whose answer is a secret the door does not send again. The caller

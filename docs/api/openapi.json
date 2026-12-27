@@ -3827,6 +3827,14 @@
       "confirm": false
     },
     {
+      "name": "crm.whatsapp_recipient",
+      "module": "crm",
+      "summary": "Who a WhatsApp reply on a lead or its deal would go to, before it is sent",
+      "permission": "crm.read",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "crm.whatsapp_status",
       "module": "crm",
       "summary": "The WhatsApp window and the old link on a lead, or on the deal that lead opened",
@@ -9531,6 +9539,14 @@
       "confirm": true
     },
     {
+      "name": "partners.merge_card",
+      "module": "partners",
+      "summary": "The two partners a merge would join, and which one stays",
+      "permission": "partners.read",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "partners.places",
       "module": "partners",
       "summary": "The contacts and addresses under a company",
@@ -13454,6 +13470,14 @@
       "name": "sales.line",
       "module": "sales",
       "summary": "One line of a quote, what it comes to, and its quote",
+      "permission": "sales.read",
+      "kind": "read",
+      "confirm": false
+    },
+    {
+      "name": "sales.line_price",
+      "module": "sales",
+      "summary": "What a line would be priced at on a draft quote, before it is added",
       "permission": "sales.read",
       "kind": "read",
       "confirm": false

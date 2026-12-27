@@ -30,10 +30,15 @@ pub(super) async fn run(
     }
     let planned = plan(registry, model, method, args, kwargs)?;
     let mut answers = Vec::with_capacity(planned.calls.len());
+    let mut waits = false;
     for (name, input) in planned.calls {
-        answers.push(registry.call(ctx, &name, input).await?);
+        let did = registry.dispatch(ctx, &name, input).await?;
+        waits |= did.approval.is_some();
+        answers.push(did.answer);
     }
-    if planned.many_are_true && answers.len() > 1 {
+    // `true` says that all of them are done. Where one waits for an approval
+    // the answers are given instead, and each says its own.
+    if planned.many_are_true && answers.len() > 1 && !waits {
         return Ok(Value::Bool(true));
     }
     if answers.len() == 1 {

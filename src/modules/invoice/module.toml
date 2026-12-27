@@ -450,3 +450,10 @@ company = "company"
 [[automation]]
 table = "invoice_payment"
 company = "invoice.company"
+
+# The fields of a write that hold a record where no form says so (ADR 0033): a
+# card shows the record's name, and has no press when nobody can name it.
+[records]
+"invoice.delete_draft" = ["id"]
+"invoice.void_payment" = ["id"]
+"invoice.void_return" = ["id"]

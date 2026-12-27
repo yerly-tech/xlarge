@@ -2,7 +2,11 @@
 //
 // Each sale carries an idempotency key. Replay sends one till at a time, in
 // the order the sales were queued, and drops a sale only after the door
-// accepts that till's batch. A second replay of an empty queue sends nothing.
+// has made that till's batch. A second replay of an empty queue sends nothing.
+// A batch that waits for somebody's approval is not made: it stays here, says
+// so, and is asked about again under the same key, which books nothing twice.
+
+import { UNKNOWN, isMade, learnt, withRetryKey, type Became, type Outcome } from "./write-key.ts";
 
 /** One line of a sale the till has not sent yet. Money is a decimal string. */
 export interface QueuedLine {
@@ -69,6 +73,12 @@ export interface QueuedSale {
 export interface StoredSale extends QueuedSale {
   till: string;
   seq: number;
+  /** The batch it was first sent in. That batch keeps its sales, so the door
+   *  knows it again; a sale rung up later goes in one of its own. */
+  batch?: string;
+  /** What became of that batch while it is not made. A refused one is not
+   *  sent again: a person said no to it. */
+  stands?: "waiting" | "refused";
 }
 
 /** What one till sends when the line is back. */
@@ -78,61 +88,151 @@ export interface FlushBody {
 }
 
 /** A sale that does not yet have its place in the queue. */
-export type NewSale = Omit<StoredSale, "seq" | "key" | "localCode"> & {
+export type NewSale = Omit<StoredSale, "seq" | "key" | "localCode" | "batch" | "stands"> & {
   key?: string;
   localCode?: string;
 };
 
+/** A queued sale as another writer may name it: its place, and the key that
+ *  says it is still that sale. */
+export type Sent = Pick<StoredSale, "seq" | "key">;
+
+/** What a till remembers of a batch it sent. */
+export type Mark = { batch: string; stands: NonNullable<StoredSale["stands"]> };
+
+/** The queue. Two tabs of one browser share it, and an answer may come late,
+ *  so a sale that was sent is changed only while its place still holds it, and
+ *  looked at in the same step. */
 export interface QueueStore {
-  put(sale: StoredSale): Promise<void>;
   /** Every waiting sale, earliest first. */
   list(): Promise<StoredSale[]>;
-  remove(seqs: number[]): Promise<void>;
-  /** Keep a sale at the next seq in one step, so a second writer cannot take the same one. */
-  append?(sale: NewSale): Promise<StoredSale>;
+  /** Keep a sale at the next number, in one step. A number is used once. */
+  append(sale: NewSale): Promise<StoredSale>;
+  /** Mark the sales of a batch, all of them or none. */
+  mark(sent: readonly Sent[], mark: Mark): Promise<void>;
+  /** Drop the sales of a batch, all of them or none. */
+  remove(sent: readonly Sent[]): Promise<void>;
 }
 
-const DB_NAME = "pos-offline";
-const STORE_NAME = "sales";
+const becameOf = (made: boolean): Became => (made ? "done" : "unknown");
+
+const DB_NAME = "pos-offline-2";
+/** The queue of a client before this one, which knows a sale by its place
+ *  alone. A tab may still run it, so its database is read here and never
+ *  written, not even to a newer version, and this client's own is another. */
+const OLDER_DB = "pos-offline";
+const SALES = "sales";
+const STATE = "state";
+
+/** The last number given out, and the keys of the older queue's sales that
+ *  were taken over. A key is kept for good: its row stays where it was. */
+type State = { last: number; taken: string[] };
 
 /** A queue that lives in memory. The walk uses this; the till uses IndexedDB. */
-export function memoryStore(seed: StoredSale[] = []): QueueStore {
-  const rows = seed.slice();
+export function memoryStore(): QueueStore {
+  let rows: StoredSale[] = [];
+  let last = 0;
+  const holds = (sent: readonly Sent[], row: StoredSale) =>
+    sent.some((each) => each.seq === row.seq && each.key === row.key);
   return {
-    async put(sale) {
-      const at = rows.findIndex((row) => row.seq === sale.seq);
-      if (at >= 0) rows[at] = sale;
-      else rows.push(sale);
-    },
     async list() {
-      return rows.slice().sort((left, right) => left.seq - right.seq);
+      return rows.slice();
     },
-    async remove(seqs) {
-      const drop = new Set(seqs);
-      const kept = rows.filter((row) => !drop.has(row.seq));
-      rows.splice(0, rows.length, ...kept);
+    async append(sale) {
+      last += 1;
+      const stored = withSeq(sale, last);
+      rows.push(stored);
+      return stored;
+    },
+    async mark(sent, mark) {
+      rows = rows.map((row) => (holds(sent, row) ? { ...row, ...mark } : row));
+    },
+    async remove(sent) {
+      rows = rows.filter((row) => !holds(sent, row));
     },
   };
 }
 
-function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const factory = globalThis.indexedDB;
-    if (!factory) {
-      reject(new Error("indexedDB is missing"));
-      return;
-    }
-    const request = factory.open(DB_NAME, 1);
-    request.onupgradeneeded = () => {
-      const db = request.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        db.createObjectStore(STORE_NAME, { keyPath: "seq" });
+/** One transaction: over when all of it is kept, or none of it. */
+async function inOne<T>(
+  name: string,
+  make: (opening: IDBOpenDBRequest) => void,
+  stores: string[],
+  mode: IDBTransactionMode,
+  work: (tx: IDBTransaction, say: (value: T) => void) => void,
+): Promise<T> {
+  const db = await new Promise<IDBDatabase>((resolve, reject) => {
+    const opening = globalThis.indexedDB.open(name, 1);
+    opening.onupgradeneeded = () => make(opening);
+    opening.onsuccess = () => resolve(opening.result);
+    opening.onerror = () => reject(opening.error);
+  });
+  try {
+    return await new Promise<T>((resolve, reject) => {
+      const tx = db.transaction(stores, mode);
+      let said: T;
+      tx.oncomplete = () => resolve(said);
+      tx.onabort = () => reject(tx.error ?? new Error("indexedDB did not keep the change"));
+      work(tx, (value) => { said = value; });
+    });
+  } finally {
+    db.close();
+  }
+}
+
+function makeQueue({ result: db }: IDBOpenDBRequest): void {
+  db.createObjectStore(SALES, { keyPath: "seq" });
+  db.createObjectStore(STATE);
+}
+
+const own = <T>(work: (tx: IDBTransaction, say: (value: T) => void) => void) =>
+  inOne(DB_NAME, makeQueue, [SALES, STATE], "readwrite", work);
+
+/** What the older queue holds. None when the browser does not give it, or when
+ *  there is none: opening it would make one, so that is taken back. */
+const olderSales = () =>
+  inOne<StoredSale[]>(OLDER_DB, (opening) => opening.transaction?.abort(), [SALES], "readonly", (tx, say) => {
+    const request = tx.objectStore(SALES).getAll();
+    request.onsuccess = () => say(request.result);
+  }).catch(() => []);
+
+/** Take over what the older queue holds and this one has not had, then go on
+ *  in the same transaction with the next number. A sale keeps the code it was
+ *  printed with, and every number after it is above that. */
+async function takingOver<T>(
+  then: (sales: IDBObjectStore, next: () => number, say: (value: T) => void) => void,
+): Promise<T> {
+  const older = await olderSales();
+  return own<T>((tx, say) => {
+    const sales = tx.objectStore(SALES);
+    const request = tx.objectStore(STATE).get(STATE);
+    request.onsuccess = () => {
+      const { last, taken }: State = request.result ?? { last: 0, taken: [] };
+      const state = { last, taken: [...taken] };
+      for (const sale of older) {
+        if (state.taken.includes(sale.key)) continue;
+        state.taken.push(sale.key);
+        state.last = Math.max(state.last + 1, Number(/^L-(\d+)$/.exec(sale.localCode)?.[1] ?? 0));
+        sales.add(withSeq(sale, state.last));
       }
+      then(sales, () => (state.last += 1), say);
+      if (state.last !== last) tx.objectStore(STATE).put(state, STATE);
     };
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error("indexedDB did not open"));
   });
 }
+
+/** Do something to each sale that still stands where it was sent from. */
+const toSent = (sent: readonly Sent[], change: (sales: IDBObjectStore, row: StoredSale) => void) =>
+  own<void>((tx) => {
+    const sales = tx.objectStore(SALES);
+    for (const { seq, key } of sent) {
+      const request = sales.get(seq);
+      request.onsuccess = () => {
+        const row = request.result as StoredSale | undefined;
+        if (row?.key === key) change(sales, row);
+      };
+    }
+  });
 
 function withSeq(sale: NewSale, seq: number): StoredSale {
   const stored: StoredSale = {
@@ -149,59 +249,20 @@ function withSeq(sale: NewSale, seq: number): StoredSale {
   return stored;
 }
 
-/** The till's queue: database `pos-offline`, store `sales`, key `seq`. */
+/** The till's queue, in the browser. */
 export function browserStore(): QueueStore {
   return {
-    async append(sale) {
-      const db = await openDb();
-      return new Promise((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const objectStore = tx.objectStore(STORE_NAME);
-        const request = objectStore.getAll();
-        let stored: StoredSale | undefined;
-        request.onsuccess = () => {
-          const rows = (request.result as StoredSale[]) ?? [];
-          const seq = rows.reduce((max, row) => (row.seq > max ? row.seq : max), 0) + 1;
-          stored = withSeq(sale, seq);
-          objectStore.put(stored);
-        };
-        request.onerror = () => reject(request.error ?? new Error("indexedDB did not list"));
-        tx.oncomplete = () => {
-          if (stored) resolve(stored);
-          else reject(new Error("indexedDB did not keep the sale"));
-        };
-        tx.onerror = () => reject(tx.error ?? new Error("indexedDB did not keep the sale"));
-      });
-    },
-    async put(sale) {
-      const db = await openDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        tx.objectStore(STORE_NAME).put(sale);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error ?? new Error("indexedDB did not keep the sale"));
-      });
-    },
-    async list() {
-      const db = await openDb();
-      const rows = await new Promise<StoredSale[]>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readonly");
-        const request = tx.objectStore(STORE_NAME).getAll();
-        request.onsuccess = () => resolve((request.result as StoredSale[]) ?? []);
-        request.onerror = () => reject(request.error ?? new Error("indexedDB did not list"));
-      });
-      return rows.slice().sort((left, right) => left.seq - right.seq);
-    },
-    async remove(seqs) {
-      const db = await openDb();
-      await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(STORE_NAME, "readwrite");
-        const store = tx.objectStore(STORE_NAME);
-        for (const seq of seqs) store.delete(seq);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error ?? new Error("indexedDB did not drop the sales"));
-      });
-    },
+    list: () => takingOver<StoredSale[]>((sales, _, say) => {
+      const request = sales.getAll();
+      request.onsuccess = () => say(request.result);
+    }),
+    append: (sale) => takingOver<StoredSale>((sales, next, say) => {
+      const stored = withSeq(sale, next());
+      sales.add(stored);
+      say(stored);
+    }),
+    mark: (sent, mark) => toSent(sent, (sales, row) => sales.put({ ...row, ...mark })),
+    remove: (sent) => toSent(sent, (sales, row) => sales.delete(row.seq)),
   };
 }
 
@@ -228,62 +289,65 @@ export function badgeText(count: number, phrase: (n: string) => string): string 
   return phrase(String(count));
 }
 
-/** One writer per store. Two `enqueue` calls used to both read the list, both
- *  take the same seq, and the second `put` replaced the first. The till's
- *  store also allocates the seq inside one IndexedDB transaction, so two tabs
- *  cannot take it either. */
-const writers = new WeakMap<QueueStore, Promise<void>>();
-
-function oneWriter<T>(store: QueueStore, work: () => Promise<T>): Promise<T> {
-  const earlier = writers.get(store) ?? Promise.resolve();
-  const run = earlier.then(work, work);
-  writers.set(
-    store,
-    run.then(
-      () => undefined,
-      () => undefined,
-    ),
-  );
-  return run;
-}
-
+/** Keep a sale. The store gives it its number in one step, so two at once, or
+ *  two tabs, cannot take the same one. */
 export function enqueue(store: QueueStore, sale: NewSale): Promise<StoredSale> {
-  return oneWriter(store, async () => {
-    if (store.append) return store.append(sale);
-    const existing = await store.list();
-    const seq = existing.reduce((max, row) => (row.seq > max ? row.seq : max), 0) + 1;
-    const stored = withSeq(sale, seq);
-    await store.put(stored);
-    return stored;
-  });
+  return store.append(sale);
 }
 
 interface Batch {
+  /** The retry key the batch goes under, made of its sales' own keys: the same
+   *  sales are the same batch, and one more is another. */
+  key: string;
   till: string;
-  seqs: number[];
+  sent: Sent[];
   sales: QueuedSale[];
 }
 
-/** One batch per till: tills in the order first seen, sales in queue order. */
+/** One batch per till, and one for what a till has already sent: in the order
+ *  first seen, sales in queue order. A refused one is not among them. */
 export function batches(rows: StoredSale[]): Batch[] {
-  const order: string[] = [];
-  const byTill = new Map<string, StoredSale[]>();
+  const groups = new Map<string, StoredSale[]>();
   for (const row of rows) {
-    const found = byTill.get(row.till);
-    if (found) found.push(row);
-    else {
-      order.push(row.till);
-      byTill.set(row.till, [row]);
-    }
+    if (row.stands === "refused") continue;
+    const slot = JSON.stringify([row.till, row.batch ?? ""]);
+    groups.set(slot, [...(groups.get(slot) ?? []), row]);
   }
-  return order.map((till) => {
-    const group = byTill.get(till) ?? [];
+  return [...groups.values()].map((group) => {
     return {
-      till,
-      seqs: group.map((row) => row.seq),
+      key: keyOf(group),
+      till: group[0]?.till ?? "",
+      sent: group.map(({ seq, key }) => ({ seq, key })),
       sales: group.map(withoutPlace),
     };
   });
+}
+
+function keyOf(group: StoredSale[]): string {
+  const all = group.reduce((sum, row) => sum ^ BigInt(`0x${row.key}`), 0n);
+  return all.toString(16).padStart(32, "0");
+}
+
+/** How many sales wait for an approval, and how many were refused one. */
+export function standing(rows: StoredSale[]): { waiting: number; refused: number } {
+  const of = (stands: StoredSale["stands"]) => rows.filter((row) => row.stands === stands).length;
+  return { waiting: of("waiting"), refused: of("refused") };
+}
+
+/** One batch sent, and what the door said became of it: an error or an answer
+ *  that never came is unknown, and the batch goes again with the next flush. */
+export async function sendBatch(
+  key: string,
+  headers: Record<string, string>,
+  post: (headers: Record<string, string>) => Promise<Response>,
+): Promise<Outcome> {
+  const send = () => post(withRetryKey(headers, key));
+  try {
+    const response = await send();
+    return response.ok ? await learnt(response, send) : UNKNOWN;
+  } catch {
+    return UNKNOWN;
+  }
 }
 
 function withoutPlace(row: StoredSale): QueuedSale {
@@ -300,20 +364,26 @@ function withoutPlace(row: StoredSale): QueuedSale {
 }
 
 /**
- * Send the queue. `send` answers true when the door accepted that till.
- * A false answer stops the walk and leaves that till, and every till after
- * it, where they are. Returns how many sales were accepted.
+ * Send the queue. `send` answers what became of the batch, or true when it was
+ * made. A batch nobody can say of, or false, stops the walk and leaves that
+ * till, and every till after it, where they are. One that waits for an approval
+ * or was refused one stays too, marked, and the walk goes on. Returns how many
+ * sales were made.
  */
 export async function replay(
   store: QueueStore,
-  send: (body: FlushBody) => Promise<boolean>,
+  send: (body: FlushBody, key: string) => Promise<boolean | Outcome>,
 ): Promise<number> {
-  const rows = await store.list();
   let sent = 0;
-  for (const batch of batches(rows)) {
-    const accepted = await send({ till: batch.till, sales: batch.sales });
-    if (!accepted) break;
-    await store.remove(batch.seqs);
+  for (const batch of batches(await store.list())) {
+    const said = await send({ till: batch.till, sales: batch.sales }, batch.key);
+    const outcome = typeof said === "boolean" ? { became: becameOf(said), repeat: false } : said;
+    if (outcome.became === "waiting" || outcome.became === "refused") {
+      await store.mark(batch.sent, { batch: batch.key, stands: outcome.became });
+      continue;
+    }
+    if (!isMade(outcome)) break;
+    await store.remove(batch.sent);
     sent += batch.sales.length;
   }
   return sent;

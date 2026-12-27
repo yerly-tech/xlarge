@@ -33,6 +33,36 @@ pub fn new_id() -> String {
         .to_string()
 }
 
+/// Whether a text is an identifier as [`new_id`] writes one, with or without
+/// its table before it (`product:01J…`).
+pub fn is_id(text: &str) -> bool {
+    let bare = text.split_once(':').map_or(text, |(_, bare)| bare);
+    bare.len() == 26 && Ulid::from_string(bare).is_ok()
+}
+
+/// A record's id as a write may be given it for a person to confirm: the bare
+/// id, or `table:id` once. None for any other spelling, a space round it or a
+/// second table before it: an action may tidy those away, and would then write
+/// about a record nobody was shown.
+pub fn spelled(text: &str) -> Option<(Option<&str>, &str)> {
+    let (table, bare) = match text.split_once(':') {
+        Some((table, bare)) => (Some(table), bare),
+        None => (None, text),
+    };
+    let plain = |part: &str| {
+        !part.is_empty()
+            && !part.contains(|c: char| c == ':' || c.is_whitespace() || c.is_control())
+    };
+    (plain(bare) && table.is_none_or(plain)).then_some((table, bare))
+}
+
+/// Whether a text is an id under a spelling [`spelled`] does not take.
+pub fn hides_an_id(text: &str) -> bool {
+    let last = text.rsplit(':').next().unwrap_or(text);
+    let tidied = last.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    is_id(tidied) && !(is_id(text) && spelled(text).is_some())
+}
+
 /// A name nobody can work out: 128 bits from the operating system's random
 /// source, in lower-case hex, so it is at home in an address and in a column.
 ///
@@ -48,7 +78,32 @@ pub fn unguessable() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{new_id, unguessable};
+    use super::{hides_an_id, new_id, spelled, unguessable};
+
+    #[test]
+    fn a_record_s_id_has_two_spellings_and_no_other() {
+        let id = new_id();
+        let with = format!("partner:{id}");
+        assert_eq!(spelled(&id), Some((None, id.as_str())));
+        assert_eq!(spelled(&with), Some((Some("partner"), id.as_str())));
+        assert_eq!(spelled("main"), Some((None, "main")));
+        assert!(!hides_an_id(&id) && !hides_an_id(&with));
+        for other in [
+            format!(" {id}"),
+            format!("{id} "),
+            format!("{id}\n"),
+            format!("partner: {id}"),
+            format!("partner:{with}"),
+            format!(":{id}"),
+            format!("partner:⟨{id}⟩"),
+        ] {
+            assert!(hides_an_id(&other), "{other:?}");
+        }
+        for other in ["", " ", "a:b:c", "two words", "partner:"] {
+            assert_eq!(spelled(other), None, "{other:?}");
+        }
+        assert!(!hides_an_id(&format!("ask {id}")), "words are words");
+    }
 
     #[test]
     fn an_unguessable_name_does_not_count_on_from_the_last() {

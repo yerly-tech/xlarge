@@ -425,9 +425,11 @@ async fn not_one_canary_leaves_for_a_model_in_any_question() -> Result<()> {
                 serde_json::json!({ "rights": "canary.all" }),
             )
             .await?;
-        let provider =
-            agents::provider_for_person(&workspace.handle, Some(workspace.owner.actor())).await?;
+        // A provider owns one request's budget.
         for question in &questions {
+            let provider =
+                agents::provider_for_person(&workspace.handle, Some(workspace.owner.actor()))
+                    .await?;
             match turn::ask(
                 &registry,
                 &workspace.owner,
@@ -448,6 +450,8 @@ async fn not_one_canary_leaves_for_a_model_in_any_question() -> Result<()> {
         // the name with a reference first, so the guard has nothing to refuse.
         // turkish-on-purpose: the question is the Turkish one the demo asks.
         let named = format!("{} için not", workspace.name);
+        let provider =
+            agents::provider_for_person(&workspace.handle, Some(workspace.owner.actor())).await?;
         let named = turn::ask(
             &registry,
             &workspace.owner,

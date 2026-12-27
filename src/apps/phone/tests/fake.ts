@@ -62,6 +62,10 @@ export class FakeServer {
   /** Set to make a write be done and its answer be lost: a proxy answers for
    *  the server, or nobody does. */
   loses: "nothing" | "to a proxy" | "for good" = "nothing";
+  /** What becomes of a write: done, or asked for and then what was decided. */
+  becomes: "done" | "waiting" | "refused" = "done";
+  /** How many of the next answers lose what the door said of them. */
+  unsaid = 0;
   readonly #keys = new Map<string, unknown>();
   /** The sessions this server gave and still honours. */
   readonly sessions = new Set<string>();
@@ -118,8 +122,14 @@ export class FakeServer {
   #write(name: string, input: Row, sent: string | undefined, work: () => Row): StubResponse {
     const key = sent === undefined ? undefined : `${this.email}\0${sent}`;
     let body: Row;
-    if (key !== undefined && this.#keys.has(key)) {
-      body = { id: this.#keys.get(key), repeated: true };
+    const repeat = key !== undefined && this.#keys.has(key);
+    if (repeat) {
+      body = { id: this.becomes === "done" ? this.#keys.get(key) : null, repeated: true };
+    } else if (this.becomes !== "done") {
+      // Asked for, and nothing is written. The answer calls its own fields as
+      // the door calls an outcome, which says nothing to anybody.
+      body = { id: "request-1", approved: true };
+      if (key !== undefined) this.#keys.set(key, null);
     } else {
       body = work();
       this.did.push({ name, input });
@@ -128,16 +138,32 @@ export class FakeServer {
     if (this.loses === "to a proxy") {
       return { status: 502, headers: { "content-type": "text/html" }, body: "<html>Bad Gateway</html>" };
     }
-    return this.loses === "for good" ? { delay: 3_600_000 } : { body };
+    if (this.loses === "for good") return { delay: 3_600_000 };
+    // A request is refused after it was asked for, so on a repeat alone.
+    const became = this.becomes === "refused" && !repeat ? "waiting" : this.becomes;
+    return { headers: { "x-xl-outcome": repeat ? `${became}; repeat` : became }, body };
   }
 
   answer(request: StubRequest): StubResponse {
-    const answer = this.#answer(request);
+    const answer = this.#outcomeOf(request, this.#answer(request));
     const { action } = (request.body?.startsWith("{") === true ? JSON.parse(request.body) : {}) as {
       action?: { name: string };
     };
     const delay = this.slow.get(action?.name ?? "");
     return delay === undefined ? answer : { ...answer, delay };
+  }
+
+  /** The door says what became of whatever was sent with a key, a read too
+   *  (src/door/src/http/dispatch.rs), unless something on the way drops it. */
+  #outcomeOf(request: StubRequest, answer: StubResponse): StubResponse {
+    if (request.headers["idempotency-key"] === undefined || !("body" in answer)) return answer;
+    if ("status" in answer && Number(answer.status ?? 200) >= 400) return answer;
+    const { "x-xl-outcome": said = "done", ...headers } = { ...answer.headers } as Record<string, string>;
+    if (this.unsaid > 0) {
+      this.unsaid -= 1;
+      return { ...answer, headers };
+    }
+    return { ...answer, headers: { ...headers, "x-xl-outcome": said } };
   }
 
   #answer(request: StubRequest): StubResponse {

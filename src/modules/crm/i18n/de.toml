@@ -286,6 +286,7 @@
 "crm.title.whatsapp_thread" = "WhatsApp"
 "crm.action.whatsapp_send" = "Senden"
 "crm.field.whatsapp" = "Nachricht"
+"crm.field.whatsapp_to" = "An"
 "crm.field.whatsapp_direction" = "Richtung"
 "crm.field.whatsapp_state" = "Zustand"
 "crm.field.whatsapp_at" = "Zeit"

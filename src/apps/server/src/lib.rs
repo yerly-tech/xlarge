@@ -181,6 +181,8 @@ mod takeout_walks;
 mod talk;
 #[cfg(test)]
 mod talk_walks;
+#[cfg(test)]
+mod till_walks;
 mod trace;
 mod trial;
 #[cfg(test)]
