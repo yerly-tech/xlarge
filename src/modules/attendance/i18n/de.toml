@@ -288,3 +288,4 @@
 "attendance.correction_reason_needed" = "Geben Sie einen Grund für die Korrektur mit höchstens 500 Zeichen an."
 "attendance.accrual_no_change" = "Wählen Sie eine andere Tageszahl oder 0, um die Zuweisung zurückzunehmen."
 "attendance.accrual_correction_not_written" = "Die Jahresurlaubskorrektur konnte nach dem Schreiben nicht gelesen werden."
+"erasure.kind.leave_request" = "Urlaubsantrag"

@@ -186,3 +186,4 @@
 "audit.kind.expense_category" = "Expense category"
 "audit.kind.expense_claim" = "Expense claim"
 "audit.kind.expense_line" = "Expense"
+"erasure.kind.expense_line" = "Expense item"

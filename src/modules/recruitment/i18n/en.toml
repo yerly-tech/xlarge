@@ -236,3 +236,6 @@
 "audit.kind.applicant_survey" = "Applicant's survey link"
 "recruitment.action.answer_survey" = "Send the answers"
 "recruitment.survey_thank_you" = "Thank you; your answers were sent."
+"erasure.kind.applicant" = "Job applicant"
+"erasure.kind.applicant_survey" = "Applicant questionnaire"
+"erasure.kind.applicant_reply" = "Applicant response"

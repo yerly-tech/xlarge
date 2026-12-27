@@ -168,7 +168,16 @@ test("a dollar invoice keeps its own currency on the list, its card and its paym
     version: now.version,
     rate: "40.1234",
   });
-  const today = new Date().toISOString().slice(0, 10);
+  // The payment uses the latest published rate on or before its day.
+  // The rate entered on the invoice belongs only to that invoice.
+  const paymentDay = new Date();
+  const today = paymentDay.toISOString().slice(0, 10);
+  paymentDay.setUTCDate(paymentDay.getUTCDate() - 1);
+  await call("currency.set_rate", {
+    currency: "USD",
+    day: paymentDay.toISOString().slice(0, 10),
+    rate: "40.1234",
+  });
   await call("invoice.record_payment", {
     id: draft.id,
     paidOn: today,

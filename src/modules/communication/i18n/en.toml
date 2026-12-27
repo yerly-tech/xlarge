@@ -143,3 +143,4 @@
 "communication.sms_no_credits" = "This workspace has no credits left, so the message was not sent."
 
 "erasure.kind.sms_opt_out" = "SMS opt-out"
+"erasure.kind.sms_message" = "SMS message"

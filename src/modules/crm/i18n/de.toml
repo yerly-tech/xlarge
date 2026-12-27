@@ -427,3 +427,7 @@
 "audit.action.crm.apply_activity_plan" = "Ein Aktivitätsplan wurde auf eine Chance angewendet"
 "audit.action.crm.add_recurring_plan" = "Ein wiederkehrender Plan wurde hinzugefügt"
 "audit.action.crm.set_recurring_plan" = "Der wiederkehrende Plan einer Chance wurde gesetzt"
+"erasure.kind.crm_whatsapp_thread" = "WhatsApp-Unterhaltung"
+"erasure.kind.crm_whatsapp_message" = "WhatsApp-Nachricht"
+"erasure.kind.crm_whatsapp_reply" = "WhatsApp-Antwort"
+"erasure.kind.crm_whatsapp_intent" = "Geplante WhatsApp-Nachricht"

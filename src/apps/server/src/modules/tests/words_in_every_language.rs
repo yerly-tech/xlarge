@@ -504,6 +504,41 @@ fn error_calls(text: &str, code: &str) -> Vec<String> {
     out
 }
 
+/// The approval picker and the erasure log name records from across modules.
+/// A translated sentence containing a raw action name is still a missing label.
+#[test]
+fn approval_subjects_and_erasure_kinds_have_words_in_every_language() {
+    let registry = registry().expect("the registry");
+    let catalog = read_personal().expect("the personal declarations");
+    let mut keys = BTreeSet::new();
+    for effect in effects() {
+        keys.insert(format!("approvals.subject.{}", effect.subject));
+    }
+    for (_, action) in registry.gateable_writes() {
+        let subject = xlarge_platform::approval::any_write(action);
+        keys.insert(format!("approvals.subject.{subject}"));
+    }
+    for record in catalog.erasable() {
+        keys.insert(format!("erasure.kind.{}", record.table));
+        if let Some(day) = &record.kept_from {
+            keys.insert(format!("erasure.from.{}", day.field));
+        }
+    }
+    for language in xlarge_platform::i18n::LANGUAGES {
+        let words = dictionary(language).expect("a dictionary");
+        for key in &keys {
+            let label = words[key].as_str().unwrap_or_default();
+            let name = key
+                .rsplit_once(':')
+                .map_or(key.as_str(), |(_, action)| action);
+            assert!(
+                !label.trim().is_empty() && !label.contains(name),
+                "{language}: {key} = {label}"
+            );
+        }
+    }
+}
+
 /// The audit log says what each entry did in words (spec 008): a write
 /// with none is shown to an owner as `stock.set_reorder`, and the log
 /// is read by the person least likely to know what that means.

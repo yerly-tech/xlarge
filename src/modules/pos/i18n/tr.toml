@@ -333,3 +333,5 @@
 "pos.no_discount_product" = "Bu indirim ürünü yok."
 "pos.bad_sms_template" = "Bir SMS fişi fiş numarasını, tutarı, para birimini ve kasayı süslü parantez içinde adlandırabilir ve en çok 500 karakterdir."
 "pos.example.sms_template" = "Fiş numarası, tutar, para birimi ve kasa"
+"erasure.kind.pos_cashier" = "Kasiyer"
+"approvals.subject.pos.discount" = "Kasa indirimi"

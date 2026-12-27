@@ -163,3 +163,6 @@
 "erasure.field.family_name" = "Soyadı"
 "partners.bad_district" = "İlçe en çok 80 karakter olabilir."
 "partners.bad_person_name" = "Ad ya da soyad en çok 80 karakter olabilir."
+"erasure.kind.partner_bank" = "Cari banka hesabı"
+"approvals.subject.action:partners.add_bank" = "Cari banka hesabı ekleme"
+"approvals.subject.action:partners.archive_bank" = "Cari banka hesabı arşivleme"

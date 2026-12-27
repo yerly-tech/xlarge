@@ -142,3 +142,4 @@
 "customer_portal.example.address_id" = "address"
 
 "erasure.field.portal_code.email" = "E-mail"
+"erasure.kind.portal_code" = "Customer portal verification code"

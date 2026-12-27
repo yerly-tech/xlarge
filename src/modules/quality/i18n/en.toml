@@ -216,3 +216,5 @@
 "audit.kind.complaint" = "Complaint"
 "audit.kind.incident" = "Incident"
 "audit.kind.nonconformity" = "Nonconformity"
+"erasure.kind.complaint" = "Complaint"
+"erasure.kind.complaint_message" = "Complaint message"
