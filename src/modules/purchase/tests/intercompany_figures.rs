@@ -1118,29 +1118,173 @@ async fn left_behind(world: &World, id: &str, books: bool) -> Result<()> {
     lost(world, id).await
 }
 
-/// The bill stays a draft without figures, says why and is not posted: before
-/// the invoice's own upgrade fills its lines, after it, and at every boot since.
+/// A line of one, with half its 20% VAT withheld.
+async fn half_withheld(world: &World, id: &str, name: &str, price: &str) -> Result<()> {
+    invoices::add_line(
+        &world.owner,
+        xlarge_module_invoice::model::NewLine {
+            id: id.to_string(),
+            product: None,
+            description: Some(name.into()),
+            qty: d("1"),
+            unit: None,
+            unit_price: d(price),
+            discount: None,
+            vat_code: "KDV20".into(),
+            withholding_code: Some("604".into()),
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, SurrealValue)]
+struct Books {
+    base_net: Option<i64>,
+    base_vat: Option<i64>,
+    base_owed: Option<i64>,
+}
+
+/// What the invoice stored at issue of what its own books took.
+async fn books(world: &World, id: &str) -> Result<Books> {
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT base_net, base_vat, base_owed FROM type::record('invoice', $id)")
+        .bind(("id", id.to_string()))
+        .await?;
+    let found: Option<Books> = response.take(0)?;
+    Ok(found.expect("the invoice"))
+}
+
+/// The bill stays a draft without figures, says why and is not posted.
+async fn gives_none(world: &World, id: &str, when: &str) -> Result<()> {
+    upgrade(world).await?;
+    let bill = the_bill(world, id).await?;
+    assert_eq!(
+        (bill.state.as_str(), bill.version, bill.net, bill.payable),
+        ("draft", 1, None, None),
+        "{when}"
+    );
+    let read = json!(intercompany::get(world.owner.handle(), &bill.id).await?);
+    assert_eq!(read["warning"], json!("purchase.intercompany_no_figures"));
+    let err = post(world, id).await.expect_err("no proven figures");
+    assert_eq!(err.code, "purchase.intercompany_no_figures", "{when}");
+    assert_eq!(the_bill(world, id).await?, bill);
+    assert!(told(world, &bill.id).await?.is_empty());
+    Ok(())
+}
+
+/// None before the invoice's own upgrade, none after it, and none when the
+/// lines hold today's figures all the same. The upgrade fills the lines of an
+/// invoice that stored nothing, and leaves one alone whose amounts say otherwise.
 async fn gives_no_figures(world: &World, id: &str) -> Result<()> {
     // As in a workspace the invoice's upgrade has not been to.
     run(&world.handle, "DELETE invoice_figures_backfill;", "").await?;
-    for filled in [None, Some(1), Some(0)] {
-        if let Some(filled) = filled {
-            assert_eq!(invoices::backfill_figures(&world.handle).await?, filled);
-        }
-        upgrade(world).await?;
-        let bill = the_bill(world, id).await?;
-        assert_eq!(
-            (bill.state.as_str(), bill.version, bill.net, bill.payable),
-            ("draft", 1, None, None),
-            "{filled:?}"
-        );
-        let read = json!(intercompany::get(world.owner.handle(), &bill.id).await?);
-        assert_eq!(read["warning"], json!("purchase.intercompany_no_figures"));
-        let err = post(world, id).await.expect_err("no proven figures");
-        assert_eq!(err.code, "purchase.intercompany_no_figures", "{filled:?}");
-        assert_eq!(the_bill(world, id).await?, bill);
-        assert!(told(world, &bill.id).await?.is_empty());
+    gives_none(world, id, "before the backfill").await?;
+    let stored = books(world, id).await?;
+    let filled = u32::from(stored.base_net.is_none());
+    assert_eq!(invoices::backfill_figures(&world.handle).await?, filled);
+    gives_none(world, id, "after the backfill").await?;
+    assert_eq!(invoices::backfill_figures(&world.handle).await?, 0, "once");
+    if filled == 0 {
+        run(
+            &world.handle,
+            "DELETE invoice_figures_backfill;
+             OPTION IMPORT;
+             UPDATE type::record('invoice', $id) SET
+                 base_net = NONE, base_vat = NONE, base_owed = NONE;",
+            id,
+        )
+        .await?;
+        assert_eq!(invoices::backfill_figures(&world.handle).await?, 1);
+        world
+            .handle
+            .conn()
+            .query(
+                "OPTION IMPORT;
+                 UPDATE type::record('invoice', $id) SET base_net = $books.base_net,
+                     base_vat = $books.base_vat, base_owed = $books.base_owed;",
+            )
+            .bind(("id", id.to_string()))
+            .bind(("books", stored.clone()))
+            .await?
+            .check()?;
+        assert_eq!(books(world, id).await?, stored);
+        gives_none(world, id, "with the lines filled").await?;
     }
+    Ok(())
+}
+
+/// What the seller's invoice asks for once the upgrade has run under another
+/// setting, then once the one it was issued with is back, and how many invoices
+/// the upgrade wrote. `forgotten` clears what the invoice stored at issue.
+async fn asked_after_the_backfill(
+    (inside, withheld): (bool, bool),
+    changed: &str,
+    forgotten: &str,
+) -> Result<(u32, Decimal, Decimal)> {
+    let world = ready().await?;
+    policy(&world, inside, "line").await?;
+    let (id, _) = draft(&world).await?;
+    if withheld {
+        half_withheld(&world, &id, "Advice", "1000.04").await?;
+    }
+    issue(&world, &id).await?;
+    let asked = d(if withheld { "1272.84" } else { "144.00" });
+    assert_eq!(invoices::get(&world.handle, &id).await?.open, asked);
+    lost(&world, &id).await?;
+    if !forgotten.is_empty() {
+        let body = format!("OPTION IMPORT; UPDATE type::record('invoice', $id) SET {forgotten};");
+        run(&world.handle, &body, &id).await?;
+    }
+    run(&world.handle, "DELETE invoice_figures_backfill;", "").await?;
+    policy(&world, false, changed).await?;
+    let written = invoices::backfill_figures(&world.handle).await?;
+    assert_eq!(invoices::backfill_figures(&world.handle).await?, 0, "once");
+    let then = invoices::get(&world.handle, &id).await?.open;
+    policy(&world, inside, "line").await?;
+    let back = invoices::get(&world.handle, &id).await?.open;
+    Ok((written, then, back))
+}
+
+/// The upgrade writes nothing the invoice's own stored amounts contradict, all
+/// three of them or those that are there: the line reads as before, and once
+/// the setting is back the customer owes what they owed.
+#[tokio::test]
+async fn the_backfill_writes_nothing_the_stored_amounts_contradict() -> Result<()> {
+    let included = (true, false);
+    let withheld = (false, true);
+    let mut seen = Vec::new();
+    for (sale, changed, forgotten) in [
+        (included, "line", ""),
+        (withheld, "total", ""),
+        (included, "line", "base_owed = NONE"),
+    ] {
+        seen.push(asked_after_the_backfill(sale, changed, forgotten).await?);
+    }
+    assert_eq!(
+        seen,
+        [
+            (0, d("172.80"), d("144.00")),
+            (0, d("1272.85"), d("1272.84")),
+            (0, d("172.80"), d("144.00")),
+        ]
+    );
+    Ok(())
+}
+
+/// What agrees is written, and so is an invoice that stored nothing, as it
+/// always was: there is nothing to compare it with.
+#[tokio::test]
+async fn the_backfill_writes_what_nothing_contradicts() -> Result<()> {
+    let nothing = "base_net = NONE, base_vat = NONE, base_owed = NONE";
+    for forgotten in ["", "base_owed = NONE", nothing] {
+        let same = asked_after_the_backfill((false, true), "line", forgotten).await?;
+        assert_eq!(same, (1, d("1272.84"), d("1272.84")), "{forgotten}");
+    }
+    let old = asked_after_the_backfill((true, false), "line", nothing).await?;
+    assert_eq!(old, (1, d("172.80"), d("172.80")));
     Ok(())
 }
 
@@ -1160,8 +1304,8 @@ async fn an_invoice_that_proves_nothing_gives_no_figures() -> Result<()> {
     gives_no_figures(&world, &id).await
 }
 
-/// The same with the amounts stored, once the upgrade has filled the lines by
-/// the setting of today: its books took 144.00, and the lines say 172.80.
+/// The same with the amounts stored: its books took 144.00 and its screen says
+/// 172.80, also on lines an earlier version filled by the setting of today.
 #[tokio::test]
 async fn lines_filled_by_another_setting_give_no_figures() -> Result<()> {
     let world = ready().await?;
@@ -1182,21 +1326,7 @@ async fn a_withheld_part_that_moved_gives_no_figures() -> Result<()> {
     policy(&world, false, "line").await?;
     let (id, small) = draft(&world).await?;
     for name in ["Advice", "More advice"] {
-        invoices::add_line(
-            &world.owner,
-            xlarge_module_invoice::model::NewLine {
-                id: id.clone(),
-                product: None,
-                description: Some(name.into()),
-                qty: d("1"),
-                unit: None,
-                unit_price: d("1000.05"),
-                discount: None,
-                vat_code: "KDV20".into(),
-                withholding_code: Some("604".into()),
-            },
-        )
-        .await?;
+        half_withheld(&world, &id, name, "1000.05").await?;
     }
     for line in small {
         invoices::remove_line(&world.owner, &line).await?;
@@ -1232,21 +1362,7 @@ async fn one_withheld_line_among_others_is_proven_too() -> Result<()> {
     let world = ready().await?;
     policy(&world, false, "line").await?;
     let (id, _) = draft(&world).await?;
-    invoices::add_line(
-        &world.owner,
-        xlarge_module_invoice::model::NewLine {
-            id: id.clone(),
-            product: None,
-            description: Some("Advice".into()),
-            qty: d("1"),
-            unit: None,
-            unit_price: d("1000.04"),
-            discount: None,
-            vat_code: "KDV20".into(),
-            withholding_code: Some("604".into()),
-        },
-    )
-    .await?;
+    half_withheld(&world, &id, "Advice", "1000.04").await?;
     let issued = issue(&world, &id).await?;
     assert_eq!(
         (issued.net, issued.vat, issued.withheld),

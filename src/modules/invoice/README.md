@@ -337,7 +337,10 @@ name it (spec 020).
   of the line it reverses; a price note on a formula line charges the line's
   own share of VAT. A draft, or a line an older build issued before its
   upgrade's one-time backfill, is worked out with the platform's
-  `fn::money_line_gross` and `fn::money_line_withheld`, as before.
+  `fn::money_line_gross` and `fn::money_line_withheld`, as before. The backfill
+  writes nothing that contradicts an amount the invoice stored at issue
+  (`base_net`, `base_vat`, `base_owed`): such a line stays without figures. An
+  invoice that stored none is written as its screen shows it.
   A counter sale draft carries the sale line,
   receipt and loyalty discounts, so its gross is what the customer paid. A
   counter sale already collected that amount (the gross less any withholding),

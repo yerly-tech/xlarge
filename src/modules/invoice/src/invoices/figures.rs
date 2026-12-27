@@ -67,6 +67,24 @@ pub(crate) struct Base {
 }
 
 impl Base {
+    /// What this invoice stored at issue, or nothing when it is out of reach.
+    async fn of(handle: &Handle, id: &str) -> Result<Option<Self>> {
+        let (open, companies) = company::bound(handle);
+        let mut response = handle
+            .company_read()
+            .conn()
+            .query(format!(
+                "SELECT base_net, base_vat, base_owed FROM type::record('invoice', $id)
+                 WHERE {READ_IN}"
+            ))
+            .bind(("id", id.to_string()))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies))
+            .await
+            .map_err(AppError::from)?;
+        response.take(0).map_err(AppError::from)
+    }
+
     /// Whether these figures are proven to be the issued ones: all three
     /// amounts were stored at issue, and these come to all three as the issue
     /// works them out, the cash rounding apart. Nothing stored proves nothing.
@@ -78,12 +96,27 @@ impl Base {
         rate: Option<Decimal>,
         places: u32,
     ) -> Result<bool> {
-        let (Some(base_net), Some(base_vat), Some(base_owed)) =
-            (self.base_net, self.base_vat, self.base_owed)
-        else {
-            return Ok(false);
-        };
-        Ok((base_net, base_vat, base_owed) == based(net, vat, withheld, rate, places)?)
+        let all = self.base_net.is_some() && self.base_vat.is_some() && self.base_owed.is_some();
+        Ok(all && self.agrees(net, vat, withheld, rate, places)?)
+    }
+
+    /// Whether no amount stored at issue contradicts these figures. One that
+    /// was not stored says nothing against them.
+    fn agrees(
+        self,
+        net: Decimal,
+        vat: Decimal,
+        withheld: Decimal,
+        rate: Option<Decimal>,
+        places: u32,
+    ) -> Result<bool> {
+        if self.base_net.is_none() && self.base_vat.is_none() && self.base_owed.is_none() {
+            return Ok(true);
+        }
+        let (net, vat, owed) = based(net, vat, withheld, rate, places)?;
+        Ok(self.base_net.is_none_or(|stored| stored == net)
+            && self.base_vat.is_none_or(|stored| stored == vat)
+            && self.base_owed.is_none_or(|stored| stored == owed))
     }
 }
 
@@ -116,21 +149,7 @@ pub async fn keep_figures(handle: &Handle, id: &str) -> Result<bool> {
     let Ok(invoice) = get(handle, id).await else {
         return Ok(false);
     };
-    let (open, companies) = company::bound(handle);
-    let mut response = handle
-        .company_read()
-        .conn()
-        .query(format!(
-            "SELECT base_net, base_vat, base_owed FROM type::record('invoice', $id)
-             WHERE {READ_IN}"
-        ))
-        .bind(("id", invoice.row.id.clone()))
-        .bind(("xl_open", open))
-        .bind(("xl_companies", companies))
-        .await
-        .map_err(AppError::from)?;
-    let base: Option<Base> = response.take(0).map_err(AppError::from)?;
-    let Some(base) = base else {
+    let Some(base) = Base::of(handle, &invoice.row.id).await? else {
         return Ok(false);
     };
     let at = places_of(handle, &invoice.row.base_currency).await?;
@@ -161,10 +180,13 @@ struct BackfillMark {
 /// to takes, now, the amounts its screen showed — the same arithmetic, the
 /// tax policy, the rate's formula and the loyalty discount — so the
 /// database's `owed` and `total`, the book and a return read them too. An
-/// invoice that cannot be read keeps reading as before. What another company's
-/// bill takes is asked for a proof of its own ([`Base::proves`]). A workspace that
-/// already ran this keeps the marker and skips. Returns how many invoices
-/// kept their lines' figures.
+/// invoice that cannot be read keeps reading as before, and so does one that
+/// stored at issue an amount these contradict: the tax policy has changed since,
+/// and today's figures are not what it was issued with. One that stored none has
+/// nothing to compare with and is written. What another company's bill takes is
+/// asked for a proof of its own ([`Base::proves`]). A workspace that already ran
+/// this keeps the marker and skips. Returns how many invoices kept their lines'
+/// figures.
 pub async fn backfill_figures(handle: &Handle) -> Result<u32> {
     let mut response = handle
         .conn()
@@ -190,6 +212,18 @@ pub async fn backfill_figures(handle: &Handle) -> Result<u32> {
         let Ok(invoice) = get(handle, &id).await else {
             continue;
         };
+        let Some(base) = Base::of(handle, &id).await? else {
+            continue;
+        };
+        let row = &invoice.row;
+        let at = places_of(handle, &row.base_currency).await?;
+        // Figures that cannot be converted are not shown to agree.
+        if !base
+            .agrees(invoice.net, invoice.vat, invoice.withheld, row.rate, at)
+            .unwrap_or(false)
+        {
+            continue;
+        }
         handle
             .guarded(KEEP_FIGURES)
             .bind("id", invoice.row.id.clone())
