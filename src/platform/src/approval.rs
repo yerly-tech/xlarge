@@ -32,8 +32,9 @@ pub use policy::{
 };
 pub(crate) use request::ran_with_record;
 pub use request::{
-    ApprovedWrite, Asking, Requests, approved_write, ask, asked_for_any, assign_companies,
-    belongs_to, ran, requests_in, waiting_under,
+    ApprovedWrite, Asking, RequestOutcome, Requests, WaitingRequest, approved_write, ask,
+    asked_for_any, assign_companies, belongs_to, outcomes, ran, requests_in, waiting_under,
+    waiting_under_with_company,
 };
 pub(crate) use standing::{Standing, standings};
 pub use waiting::{Pending, Waiting, inbox, inbox_page, pending_asked_by, waiting_for, waiting_on};

@@ -118,6 +118,7 @@ impl Ctx {
         remember_companies(&handle, &principal).await?;
         let workspace = entitlement::live(db, tenant.as_str()).await?;
         let entitled = reachable(&workspace, &principal);
+        let handle = approval_reader(handle, &principal, &entitled);
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
@@ -153,6 +154,7 @@ impl Ctx {
         remember_companies(&handle, &principal).await?;
         let workspace = entitlement::live(db, tenant.as_str()).await?;
         let entitled = reachable(&workspace, &principal);
+        let handle = approval_reader(handle, &principal, &entitled);
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
@@ -234,7 +236,7 @@ impl Ctx {
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle,
+            handle: handle.for_approvals(BTreeSet::new()),
             db: db.clone(),
             files: files.clone(),
             principal: Principal::stranger(),
@@ -283,6 +285,7 @@ impl Ctx {
         // draw is narrowed to the person it is drawn for.
         let handle = self.handle.with_its_own_companies();
         remember_companies(&handle, &principal).await?;
+        let handle = approval_reader(handle, &principal, &self.workspace);
         Ok(Self {
             principal,
             handle,
@@ -303,6 +306,7 @@ impl Ctx {
         let principal = Principal::rules_author(person)?;
         let handle = self.handle.with_its_own_companies();
         remember_companies(&handle, &principal).await?;
+        let handle = approval_reader(handle, &principal, &self.workspace);
         Ok(Self {
             entitled: Arc::new(reachable(&self.workspace, &principal)),
             principal,
@@ -470,6 +474,19 @@ impl Ctx {
         &self.principal.user
     }
 
+    /// The registry supplies the owner of this call, never an input field.
+    pub(crate) fn for_action(&self, action: &str) -> Self {
+        let mut call = self.for_one_call();
+        let module = entitlement::module_of(action);
+        let allowed = self.may_use(action)
+            && self.principal.reaches(module)
+            && crate::permission::allows_for(&self.principal, "approvals.read");
+        call.handle = call
+            .handle
+            .for_approvals(allowed.then(|| module.to_owned()).into_iter().collect());
+        call
+    }
+
     /// The same context with an empty before-image and no approval asked, for
     /// one call.
     ///
@@ -617,7 +634,7 @@ pub async fn door(db: &Db, tenant_key: &str) -> Result<Handle> {
     // job that runs every few seconds does not keep a workspace from going
     // idle (spec 154).
     handle.note_request();
-    Ok(handle)
+    Ok(handle.for_approvals(BTreeSet::new()))
 }
 
 /// A tenant that exists, is open for business, and has a database to work in.
@@ -634,6 +651,17 @@ async fn open_tenant(db: &Db, tenant_key: &str) -> Result<(TenantId, Handle, Str
     // companies. A database that does not yet is left alone.
     identity::use_workspace_name(&handle, &record.name).await?;
     Ok((id, handle, record.timezone.clone()))
+}
+
+/// A direct read outside a handler still has the person's module limits.
+/// Guest and public handles have no membership, even when company scope is open.
+fn approval_reader(handle: Handle, principal: &Principal, workspace: &BTreeSet<String>) -> Handle {
+    let modules = if crate::permission::allows_for(principal, "approvals.read") {
+        reachable(workspace, principal)
+    } else {
+        BTreeSet::new()
+    };
+    handle.for_approvals(modules)
 }
 
 /// Put this principal's companies on the handle (spec 189).

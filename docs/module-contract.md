@@ -976,6 +976,28 @@ Whoever counts what was done (a job, an import, a runner) uses `dispatch` and
 counts `approval` as waiting. A call made in a context of its own
 (`Ctx::for_one_call`, or a task of its own) is not the caller's to wait for.
 
+Use `approval::outcomes(ctx.handle(), &ids)` to read the requests your
+module raised. One query follows further approvals, with a budget of 200
+distinct ids including follow-ups. Only the requested ids appear in the map.
+A missing, inaccessible, cyclic or incomplete chain has no entry. Treat an
+absent entry as unknown.
+
+- `Waiting` means a decision is still outstanding.
+- `Rejected` means a person said no.
+- `Ran { record }` names the record if its id was saved. An older row or
+  an effect that supplied no id gives `None`.
+- `Refused { code }` carries the reason the approved write failed.
+- `ExecutionUnknown` means a person approved the write and no result is
+  recorded. It may still be running, or the server may have stopped before
+  or after the write. Check what happened before attempting it again.
+
+For pending inputs under one subject, `approval::waiting_under_with_company`
+adds the company to the id and input available through `approval::waiting_under`.
+Both reads and each link in an outcome chain respect the calling module,
+the person's access and the inbox's company rule. A write gated as itself
+is visible only in the current company. A create without an id can name
+the company in `input.company`. A guest or stranger sees no requests.
+
 **What the card of a prepared write shows** (ADR 0033). The person reads the
 write's own fields before they press. Where one of them is an id, or a figure
 the action works out was left out, the module names a read that answers the

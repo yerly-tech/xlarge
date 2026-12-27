@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::request::{RequestOutcome, outcome};
 use crate::db::Handle;
 use crate::error::{AppError, Result};
 
@@ -96,22 +97,13 @@ fn of_one(
     found: &BTreeMap<String, serde_json::Value>,
     row: &serde_json::Value,
 ) -> Option<Standing> {
-    let written = row["written"].as_str();
-    let done = Standing::Done(written.map(str::to_string));
-    // A request that is not for a write runs its effect inside the decision. A
-    // write runs after it, and an approved one without a result has not run.
-    let of_a_write = row["subject"]
-        .as_str()
-        .and_then(super::gated_write)
-        .is_some();
-    Some(match (row["state"].as_str(), row["ran"].as_str()) {
-        (Some("rejected"), _) => Standing::Refused,
-        (Some("approved"), _) if !of_a_write => done,
-        (Some("approved"), Some("done")) => done,
-        // The approved write asked for the next approval.
-        (Some("approved"), Some("waiting")) => return together(found, written?),
-        (Some("approved"), Some(_)) => Standing::Refused,
-        _ => Standing::Waiting,
+    Some(match outcome(row) {
+        RequestOutcome::Ran { record } => Standing::Done(record),
+        RequestOutcome::Rejected | RequestOutcome::Refused { .. } => Standing::Refused,
+        RequestOutcome::Waiting if row["ran"] == "waiting" => {
+            return together(found, row["written"].as_str()?);
+        }
+        RequestOutcome::Waiting | RequestOutcome::ExecutionUnknown => Standing::Waiting,
     })
 }
 
