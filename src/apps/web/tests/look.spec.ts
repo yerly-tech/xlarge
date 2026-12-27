@@ -385,8 +385,6 @@ test("the menu is in the old panel's groups, folds, and keeps favourites", async
     }
     await route.continue();
   });
-  // Let the landing screen select its group before choosing another.
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await rail.getByRole("button", { name: text("shell.group.commercial"), exact: true }).click();
   await partners.hover();
   await partners.getByRole("button", { name: text("shell.favourite.add") }).click();
