@@ -1,0 +1,1 @@
+- A PayTR order whose money was given back in PayTR's panel is asked about to its last turn, also when PayTR's notice of it, a success or a refusal, comes meanwhile. Before, the notice ended the asking, so one more return made at PayTR was never listed. What is on the invoice and in the ledger does not change.
