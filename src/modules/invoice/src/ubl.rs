@@ -1053,17 +1053,7 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
     if !credit && note.keeps_vat {
         taxes = spread(taxes, &each);
     }
-    // On the note of an invoice counted in thousandths what is withheld has two
-    // decimals as the totals have, so that they add up as they are printed.
-    let mut withheld = withheld_by_code(lines.iter(), true);
-    for share in withheld
-        .iter_mut()
-        .chain(lines.iter_mut().filter_map(|line| line.withheld.as_mut()))
-    {
-        share.taxable = two(share.taxable);
-        share.withheld = two(share.withheld);
-    }
-    let printed: Decimal = withheld.iter().map(|share| share.withheld).sum();
+    let withheld = withheld_by_code(lines.iter(), true);
     let exempted = row.profile.as_deref() == Some("export")
         || exempts(note.lines.iter().map(|line| line.exemption_code.as_deref()));
     // A note moves a price, not goods: nothing passes customs with it, so one
@@ -1131,7 +1121,7 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
         transport_mode: row.transport_mode.as_deref(),
         net: note.net,
         vat: note.vat,
-        rounding: printed - note.withheld,
+        rounding: Decimal::ZERO,
         gross: note.gross,
         payable: note.gross - note.withheld,
         taxes,

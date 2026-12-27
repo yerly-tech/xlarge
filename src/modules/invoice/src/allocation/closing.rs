@@ -178,6 +178,9 @@ impl Credits {
         let did = self.documents_of(line);
         line.row.line_kind == "down_payment"
             || did.took.net >= line.net
+            // A credit cannot exceed the net left or name a fraction of
+            // its smallest unit. Close that fraction in the sale's units.
+            || did.note_places.is_some_and(|places| line.net - did.took.net < Decimal::new(1, places))
             || did.goods >= line.row.qty
     }
 

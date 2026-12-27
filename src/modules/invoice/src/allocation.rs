@@ -344,6 +344,8 @@ impl Returned {
 #[derive(Debug, Clone, Default)]
 struct Documents {
     took: Returned,
+    /// A new price credit can finish an old line only to the last whole cent.
+    note_places: Option<u32>,
     /// How much its live returns brought back.
     goods: Decimal,
     /// The same of the returns recorded before schema 43.
@@ -371,6 +373,11 @@ impl Credits {
     pub(crate) fn add(&mut self, line: &str, of: &Returned) {
         self.documents.entry(line.into()).or_default().took.add(of);
         self.close(line, of);
+    }
+
+    pub(crate) fn add_credit(&mut self, line: &str, of: &Returned, places: u32) {
+        self.add(line, of);
+        self.documents.entry(line.into()).or_default().note_places = Some(places);
     }
 
     /// A difference closed beside a document of a line.
@@ -620,7 +627,12 @@ pub(crate) async fn standing(
             )?;
             credits.older |= note.older;
             for (line, amounts) in note.lines {
-                credits.add(&line, &amounts);
+                if note.older {
+                    credits.add(&line, &amounts);
+                } else {
+                    let at = crate::invoices::file_places(places, &row.base_currency);
+                    credits.add_credit(&line, &amounts, at);
+                }
             }
             settled = plus(settled, payable)?;
             taken = plus(taken, lira)?;

@@ -87,7 +87,9 @@ fn share_of(
     } else if asked < low {
         down(due)
     } else {
-        asked
+        // A sale or an earlier return can leave a fraction of the
+        // smallest amount this note can carry.
+        Rounding::HalfUp.apply(asked, places)
     })
 }
 
