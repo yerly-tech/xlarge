@@ -76,16 +76,27 @@ fn check_range(xml: &str) {
     assert!(seen >= 2, "{xml}");
 }
 
-/// The file's totals are the note's own, and so are its lines added up.
+/// The file's totals are the note's own, and so are its lines added up. The
+/// authority takes two decimals in a total, so the note of an old dinar invoice,
+/// counted in thousandths, has each total rounded, and what that leaves between
+/// them is the file's own rounding amount.
 pub(super) async fn check_file(world: &World, sale: &Invoice, note: &notes::Note) -> Result<()> {
     let seller = xlarge_module_invoice::identity::get(&world.handle).await?;
     let xml = ubl::note_document(note, sale, &seller);
     check_range(&xml);
     let (head, lines) = xml.split_once("<cac:InvoiceLine>").expect("a line");
     let sum = |of: &[Decimal]| of.iter().copied().sum::<Decimal>();
+    let two = |value: Decimal| {
+        value.round_dp_with_strategy(2, rust_decimal::RoundingStrategy::MidpointAwayFromZero)
+    };
+    let payable = note.net + note.vat - note.withheld;
+    let exact = [note.net, note.vat, payable]
+        .iter()
+        .all(|total| two(*total) == *total);
+    assert!(exact || sale.row.places == 3, "{xml}");
 
     let vat = amounts(element(head, "TaxTotal"), "TaxAmount");
-    assert_eq!((vat[0], sum(&vat[1..])), (note.vat, note.vat), "{xml}");
+    assert_eq!((vat[0], sum(&vat[1..])), (two(note.vat), note.vat), "{xml}");
     let held = amounts(element(head, "WithholdingTaxTotal"), "TaxAmount");
     if note
         .lines
@@ -108,13 +119,19 @@ pub(super) async fn check_file(world: &World, sale: &Invoice, note: &notes::Note
     }
     let totals = element(head, "LegalMonetaryTotal");
     for (tag, value) in [
-        ("LineExtensionAmount", note.net),
-        ("TaxExclusiveAmount", note.net),
-        ("TaxInclusiveAmount", note.net + note.vat),
-        ("PayableAmount", note.net + note.vat - note.withheld),
+        ("LineExtensionAmount", two(note.net)),
+        ("TaxExclusiveAmount", two(note.net)),
+        ("TaxInclusiveAmount", two(note.net) + two(note.vat)),
+        ("PayableAmount", two(payable)),
     ] {
         assert_eq!(amounts(totals, tag), vec![value], "{tag} in {xml}");
     }
+    let between = two(payable) - (two(note.net) + two(note.vat) - two(note.withheld));
+    assert_eq!(
+        sum(&amounts(totals, "PayableRoundingAmount")),
+        if exact { Decimal::ZERO } else { between },
+        "{xml}"
+    );
     assert_eq!(sum(&amounts(lines, "LineExtensionAmount")), note.net);
     assert_eq!(
         note.lines.iter().map(|line| line.vat).sum::<Decimal>(),

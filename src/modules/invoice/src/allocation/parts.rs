@@ -74,6 +74,7 @@ pub(super) fn issued_at(
                     vat_code: "KDV".into(),
                     vat_rate: Decimal::from(rate),
                     exemption_code: None,
+                    exemption_reason: None,
                     customs_code: None,
                     withholding_code: None,
                     withholding_fraction: fraction,

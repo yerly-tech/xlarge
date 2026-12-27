@@ -1,5 +1,5 @@
 //! Invoices whose first returns and price credits an older build recorded,
-//! each rounded on its own (before invoice schema 39). What those took stays
+//! each rounded on its own (before invoice schema 43). What those took stays
 //! as it was. The document that ends such a line says the tax of its own net
 //! and posts what they left as an entry of its own, once, so 120, the withheld
 //! account and 391 end at nought.
@@ -331,20 +331,39 @@ async fn an_invoice_with_no_old_reversal_closes_no_difference() -> Result<()> {
     Ok(())
 }
 
-/// The upgrade to schema 39 is applied once. Offered again it does nothing,
-/// and neither time touches an old document, an old entry or what is open.
+/// The upgrade to schema 43 is applied once, from the version before it and
+/// from an older one, which has none of the file's fields either. Offered again
+/// it does nothing, and neither time touches an old document, an old entry or
+/// what is open.
 #[tokio::test]
 async fn the_upgrade_runs_once_and_moves_nothing_old() -> Result<()> {
+    upgraded_from(42, "").await?;
+    upgraded_from(
+        38,
+        "REMOVE FIELD file_rules ON invoice;
+         REMOVE FIELD sold_abroad ON invoice;
+         REMOVE FIELD post_refused ON invoice;
+         REMOVE FIELD file_rules ON invoice_note;
+         REMOVE FIELD seller_party ON invoice_note;",
+    )
+    .await
+}
+
+async fn upgraded_from(older: i64, without: &str) -> Result<()> {
     let world = closing_world("TRY").await?;
     let sale = two_old_returns(&world).await?;
     let conn = world.handle.conn();
-    conn.query(
+    conn.query(format!(
         "REMOVE EVENT invoice_keeps_reversal_closings ON invoice;
          REMOVE FIELD reversal_closings.* ON invoice;
          REMOVE FIELD reversal_closings ON invoice;
-         UPDATE type::record('_schema_version', 'invoice') SET version = 38,
+         REMOVE FIELD withheld ON invoice_note_line;
+         REMOVE FIELD base_withheld ON invoice_note;
+         {without}
+         UPDATE type::record('_schema_version', 'invoice') SET version = $older,
              definitions_version = NONE, fingerprint = 'an older build';",
-    )
+    ))
+    .bind(("older", older))
     .await
     .map_err(AppError::from)?
     .check()
@@ -373,7 +392,35 @@ async fn the_upgrade_runs_once_and_moves_nothing_old() -> Result<()> {
             applied
         );
         let version = xlarge_platform::schema::current_version(&world.handle, "invoice").await?;
-        assert_eq!(version, Some(39));
+        assert_eq!(version, Some(43));
+        let mut fields = conn
+            .query(
+                "RETURN object::keys((INFO FOR TABLE invoice).fields);
+                 RETURN object::keys((INFO FOR TABLE invoice_note).fields);
+                 RETURN object::keys((INFO FOR TABLE invoice_note_line).fields);",
+            )
+            .await?;
+        for (at, names) in [
+            (
+                0,
+                &[
+                    "reversal_closings",
+                    "file_rules",
+                    "sold_abroad",
+                    "post_refused",
+                ][..],
+            ),
+            (1, &["base_withheld", "file_rules", "seller_party"]),
+            (2, &["withheld", "vat"]),
+        ] {
+            let there: Vec<String> = fields.take(at)?;
+            for name in names {
+                assert!(
+                    there.iter().any(|field| field == name),
+                    "{name} from {older}"
+                );
+            }
+        }
         twice(&world).await?;
         assert_eq!(stored().await?, rows);
         assert_eq!(journal(&world).await?, entries);

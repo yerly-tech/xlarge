@@ -29,7 +29,7 @@
 //!   that stay may come back as one, and 0.02 on 0.04 is 0.012 from the rate.
 //! - What the last document's range leaves on the line, or has taken past it,
 //!   `closing` posts on its own. That is so of a line the total rounded too far
-//!   from its rate, and of one a build before schema 39 reversed in part. Until
+//!   from its rate, and of one a build before schema 43 reversed in part. Until
 //!   the line ends its documents can have taken more tax than it has.
 use xlarge_platform::formula;
 

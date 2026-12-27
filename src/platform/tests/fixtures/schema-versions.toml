@@ -180,13 +180,8 @@ extends_sha256 = "91e0b46503eff99a790bed631ee6a61a55ccf3fbbed14c3e7d1e3c2d9aac4a
 
 [[module]]
 key = "invoice"
-<<<<<<< HEAD
-schema_version = 39
-schema_sha256 = "18792105afbfb4a9a4718be0c2e9f6eb334191f943972682cf4490fbb9a39877"
-=======
-schema_version = 42
-schema_sha256 = "460291fb2f3ba65a7f6c3e817127deb47ce832f3e75a8d2fd58eea504eb8fd91"
->>>>>>> refs/desk/main-with-343
+schema_version = 43
+schema_sha256 = "92807533c2a32f5bd48e72aa8c0dafbf3fe373a35764a9357ad8b52dd4e19a1c"
 extends_sha256 = "4c83e7343596ba5547c1e14f2b505504592c991a05c3d89b1d3d1e3aa83c0322"
 
 [[module]]

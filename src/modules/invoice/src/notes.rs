@@ -63,13 +63,10 @@ pub struct NoteLine {
     pub vat_code: String,
     pub vat_rate: Decimal,
     pub exemption_code: Option<String>,
-<<<<<<< HEAD
     pub withholding_code: Option<String>,
     pub withholding_fraction: Option<Decimal>,
-=======
     #[serde(default)]
     pub exemption_reason: Option<String>,
->>>>>>> refs/desk/main-with-343
     pub net: Decimal,
     pub vat: Decimal,
     pub gross: Decimal,
@@ -161,12 +158,9 @@ struct LineRow {
     vat_code: String,
     vat_rate: Decimal,
     exemption_code: Option<String>,
-<<<<<<< HEAD
     vat: Option<Decimal>,
     withheld: Option<Decimal>,
-=======
     exemption_reason: Option<String>,
->>>>>>> refs/desk/main-with-343
     net: Decimal,
 }
 
@@ -262,7 +256,7 @@ pub(crate) fn credit_taxes(
 #[derive(Debug, Clone)]
 pub(crate) struct Noted {
     pub lines: Vec<(String, Returned)>,
-    /// The lines it named before schema 39 kept what a note takes of each.
+    /// The lines it named before schema 43 kept what a note takes of each.
     pub older: Vec<String>,
     pub base_vat: Option<i64>,
     pub direction: String,
@@ -496,6 +490,14 @@ fn assemble(
     })
 }
 
+/// One line as it is stored: the invoice line, and what the note takes of it.
+struct Prepared {
+    id: String,
+    net: String,
+    vat: String,
+    withheld: String,
+}
+
 /// The two writes. The direction is a literal this file wrote: a caller's
 /// word never chooses it. `{take}` is the series statement, vouched beside
 /// this file; the heads and the line write are this file's own constants.
@@ -508,14 +510,11 @@ const CREDIT_HEAD: &str = "
         company = type::record('company', $company),
         issued_on = $today, note = $note ?? NONE,
         base_settled = $base_settled ?? NONE, base_vat = $base_vat ?? NONE,
-<<<<<<< HEAD
         base_withheld = $base_withheld,
-=======
         customer_district = $district ?? NONE, customer_first_name = $first_name ?? NONE,
         customer_family_name = $family_name ?? NONE, file_rules = $file_rules,
         customer_tax_number = $tax_number ?? NONE, customer_address = $address ?? NONE,
         customer_city = $city ?? NONE, seller_party = $seller_party,
->>>>>>> refs/desk/main-with-343
         created_by = type::record('app_user', $by);";
 const DEBIT_HEAD: &str = "
     LET $number = $letters + $year + $sequence;
@@ -526,14 +525,11 @@ const DEBIT_HEAD: &str = "
         company = type::record('company', $company),
         issued_on = $on, note = $note ?? NONE,
         base_gross = $base_gross ?? NONE, base_vat = $base_vat ?? NONE,
-<<<<<<< HEAD
         base_withheld = $base_withheld,
-=======
         customer_district = $district ?? NONE, customer_first_name = $first_name ?? NONE,
         customer_family_name = $family_name ?? NONE, file_rules = $file_rules,
         customer_tax_number = $tax_number ?? NONE, customer_address = $address ?? NONE,
         customer_city = $city ?? NONE, seller_party = $seller_party,
->>>>>>> refs/desk/main-with-343
         created_by = type::record('app_user', $by);";
 const DEBIT_WITH_ORIGIN: &str = "
     LET $number = $letters + $year + $sequence;
@@ -545,14 +541,11 @@ const DEBIT_WITH_ORIGIN: &str = "
         issued_on = $on, note = $note ?? NONE,
         origin_note = type::record('invoice_note', $origin),
         base_gross = $base_gross ?? NONE, base_vat = $base_vat ?? NONE,
-<<<<<<< HEAD
         base_withheld = $base_withheld,
-=======
         customer_district = $district ?? NONE, customer_first_name = $first_name ?? NONE,
         customer_family_name = $family_name ?? NONE, file_rules = $file_rules,
         customer_tax_number = $tax_number ?? NONE, customer_address = $address ?? NONE,
         customer_city = $city ?? NONE, seller_party = $seller_party,
->>>>>>> refs/desk/main-with-343
         created_by = type::record('app_user', $by);";
 const NOTE_LINES: &str = "
     FOR $line IN $lines {
@@ -635,12 +628,9 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         return Err(AppError::new("invoice.note_needs_a_line").on_field("lines"));
     }
     let places = u32::try_from(invoice.row.places).unwrap_or(2);
-<<<<<<< HEAD
     let standing = crate::allocation::standing(handle, &invoice, None).await?;
     let sources = crate::allocation::reversible(&invoice.lines, places)?;
-=======
     let mut prepared = Vec::with_capacity(copied.len());
->>>>>>> refs/desk/main-with-343
     let mut lines = Vec::with_capacity(copied.len());
     let mut seen = std::collections::BTreeSet::new();
     let mut adding = Returned::default();
@@ -665,9 +655,9 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
             .iter()
             .find(|found| found.row.position == line.position)
             .ok_or_else(|| AppError::not_found("invoice.no_such_line").on_field("position"))?;
-<<<<<<< HEAD
-        let net = line.net;
-        let (vat, held) = if debit {
+        let mut net = line.net;
+        net.rescale(places);
+        let (mut vat, mut held) = if debit {
             let (_, vat) = amounts(net, original, places)?;
             (
                 vat,
@@ -676,6 +666,8 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         } else {
             credit_taxes(&credits, &whole, original, net, places)?
         };
+        vat.rescale(places);
+        held.rescale(places);
         let took = Returned {
             net,
             vat,
@@ -689,16 +681,11 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
             }
         }
         adding.add(&took);
-        lines.push(serde_json::json!({
-            "id": original.row.id, "net": line.net.to_string(), "vat": vat.to_string(), "withheld": held.to_string()
-        }));
-=======
-        let (net, vat) = amounts(line.net, original, places)?;
-        adding += net + vat;
-        adding_vat += vat;
         prepared.push(Prepared {
             id: original.row.id.clone(),
-            net: line.net.to_string(),
+            net: net.to_string(),
+            vat: vat.to_string(),
+            withheld: held.to_string(),
         });
         lines.push(NoteLine {
             id: original.row.id.clone(),
@@ -709,21 +696,24 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
             vat_rate: original.row.vat_rate,
             exemption_code: original.row.exemption_code.clone(),
             exemption_reason: original.row.exemption_reason.clone(),
+            withholding_code: original.row.withholding_code.clone(),
+            withholding_fraction: original.row.withholding_fraction,
             net,
             vat,
             gross: net + vat,
+            withheld: held,
         });
->>>>>>> refs/desk/main-with-343
     }
     let took = adding.clone();
     let Returned {
         net,
         vat: mut adding_vat,
-        withheld,
+        mut withheld,
     } = adding;
     let mut adding = net + adding_vat;
     adding.rescale(places);
     adding_vat.rescale(places);
+    withheld.rescale(places);
     // What the note comes to in the workspace's currency, at the invoice's
     // rate, VAT and withholding converted separately. A debit adds what
     // is owed. A credit takes its share of 120, the last cent of the invoice
@@ -853,6 +843,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         net: adding - adding_vat,
         vat: adding_vat,
         gross: adding,
+        withheld,
         lines,
     };
     crate::needs::for_note(&about_to_be, &invoice, &identity, ctx.today().date)?;
@@ -877,7 +868,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
             &Ending {
                 document: format!("note:{id}"),
                 day: on.clone(),
-                profile: if profile == "export" {
+                profile: if invoice.row.customer_country != "TR" {
                     "credit.price.abroad"
                 } else {
                     "credit.price"
@@ -888,6 +879,14 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         )?,
         None => Vec::new(),
     };
+    let lines: Vec<serde_json::Value> = prepared
+        .iter()
+        .map(|line| {
+            serde_json::json!({
+                "id": line.id, "net": line.net, "vat": line.vat, "withheld": line.withheld
+            })
+        })
+        .collect();
     // The invoice's version moves only from the one what the note settles was
     // worked out at ($seen): a payment or a note recorded in between refuses
     // this one as stale. It moves first, so that refusal comes before the

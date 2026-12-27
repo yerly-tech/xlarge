@@ -1447,7 +1447,7 @@ async fn prepare_withholding(world: &World, currency: &str) -> Result<()> {
     world
         .handle
         .conn()
-        .query("CREATE invoice_withholding SET code = 'HALF', name = 'Half', fraction = 0.5dec")
+        .query("CREATE invoice_withholding SET code = '604', name = 'Half', fraction = 0.5dec")
         .await
         .map_err(AppError::from)?
         .check()
@@ -1478,6 +1478,65 @@ async fn issue_withheld(
     issue_lines(world, currency, rate, lines, lines.len()).await
 }
 
+/// A dinar invoice as a version before the file's two places
+/// issued it: counted in thousandths, with the figures it kept then and no
+/// mark of the file's rules. A new one is counted at two from its draft on.
+async fn issued_in_thousandths(
+    world: &World,
+    id: &str,
+    rate: Decimal,
+    lines: &[(&str, &str)],
+) -> Result<Invoice> {
+    let prices: Vec<&str> = lines.iter().map(|line| line.1).collect();
+    // The lines keep nothing, so they are worked out at three places.
+    world
+        .handle
+        .conn()
+        .query(
+            "OPTION IMPORT;
+             UPDATE type::record('invoice', $id) SET places = 3, file_rules = NONE;
+             UPDATE invoice_line SET unit_price = type::decimal($prices[position - 1]),
+                     issued_net = NONE, issued_vat = NONE, issued_withheld = NONE
+                 WHERE invoice = type::record('invoice', $id);",
+        )
+        .bind(("id", id.to_string()))
+        .bind(("prices", prices))
+        .await?
+        .check()?;
+    let then = invoices::get(&world.handle, id).await?;
+    let lira = |amount: Decimal| {
+        xlarge_platform::money::Rounding::HalfUp.apply(amount * rate * d("100"), 0)
+    };
+    let (gross, vat) = (lira(then.gross), lira(then.vat));
+    let figures: Vec<serde_json::Value> = then
+        .lines
+        .iter()
+        .map(|line| json!([line.net, line.vat, line.withheld]))
+        .collect();
+    world
+        .handle
+        .conn()
+        .query(
+            "OPTION IMPORT;
+             UPDATE type::record('invoice', $id) SET base_net = <int> $net,
+                 base_vat = <int> $vat, base_owed = <int> $owed;
+             UPDATE invoice_line SET issued_net = type::decimal($figures[position - 1][0]),
+                     issued_vat = type::decimal($figures[position - 1][1]),
+                     issued_withheld = type::decimal($figures[position - 1][2])
+                 WHERE invoice = type::record('invoice', $id);",
+        )
+        .bind(("id", id.to_string()))
+        .bind(("net", gross - vat))
+        .bind(("vat", vat))
+        .bind(("owed", gross - lira(then.withheld)))
+        .bind(("figures", figures))
+        .await?
+        .check()?;
+    let now = invoices::get(&world.handle, id).await?;
+    assert_eq!((now.row.places, now.gross), (3, then.gross));
+    Ok(now)
+}
+
 async fn issue_lines(
     world: &World,
     currency: &str,
@@ -1485,6 +1544,7 @@ async fn issue_lines(
     lines: &[(&str, &str)],
     withheld_lines: usize,
 ) -> Result<Invoice> {
+    let thousandths = currency == "KWD";
     let draft = invoices::create(
         &world.ctx,
         NewInvoice {
@@ -1504,10 +1564,10 @@ async fn issue_lines(
                 description: Some("Analysis".into()),
                 qty: d(qty),
                 unit: None,
-                unit_price: d(net),
+                unit_price: if thousandths { d("100") } else { d(net) },
                 discount: None,
                 vat_code: "KDV20".into(),
-                withholding_code: (index < withheld_lines).then(|| "HALF".into()),
+                withholding_code: (index < withheld_lines).then(|| "604".into()),
             },
         )
         .await?;
@@ -1522,6 +1582,10 @@ async fn issue_lines(
         },
     )
     .await?;
+    if thousandths {
+        let rate = d(rate.expect("a dinar's rate"));
+        return issued_in_thousandths(world, &sale.row.id, rate, lines).await;
+    }
     Ok(sale)
 }
 
@@ -1594,12 +1658,14 @@ async fn check_withheld_price(
         r#"<cac:WithholdingTaxTotal><cbc:TaxAmount currencyID="{currency}">{held}</cbc:TaxAmount>"#
     );
     assert_eq!(xml.matches(&total).count(), 2, "{xml}");
-    let kind = if debiting { "TEVKIFAT" } else { "TEVKIFATIADE" };
+    // The authority takes a withholding total on IADE and refuses it on
+    // TEVKIFATIADE, so a credit that shows what it withholds is an IADE.
+    let kind = if debiting { "TEVKIFAT" } else { "IADE" };
     assert!(xml.contains(&format!(
         "<cbc:InvoiceTypeCode>{kind}</cbc:InvoiceTypeCode>"
     )));
     assert_eq!(
-        xml.matches("<cbc:TaxTypeCode>HALF</cbc:TaxTypeCode>")
+        xml.matches("<cbc:TaxTypeCode>604</cbc:TaxTypeCode>")
             .count(),
         2
     );

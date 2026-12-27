@@ -329,7 +329,7 @@ pub(crate) struct Credits {
     /// What the price credits took, with the differences they closed.
     pub priced: Returned,
     pub total: Returned,
-    /// How many reversals recorded before schema 39 each line has.
+    /// How many reversals recorded before schema 43 each line has.
     pub older: BTreeMap<String, i64>,
     base_vat: i64,
     base_withheld: i64,

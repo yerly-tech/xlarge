@@ -1,11 +1,11 @@
-<<<<<<< HEAD
--- invoice, schema version 39: keep allocated net and taxes on return lines,
+-- invoice, schema version 43: keep allocated net and taxes on return lines,
 -- VAT and withholding on price note lines and base withholding on notes.
 -- The invoice version orders reversals even when a return was opened
 -- before its lines were added. Missing amounts retain the previous rules.
 -- What the documents of a line leave of its taxes, or took too much, is kept
--- in `reversal_closings` when a note or return ends it.
-=======
+-- in `reversal_closings` when a note or return ends it. Only fields are added.
+-- Versions 1 to 42 stay.
+--
 -- invoice, schema version 42: the seller and either party's GLN are kept on the
 -- invoice, and the customer's whole address and the seller on a price note, so
 -- that an issued file is the same bytes for ever. Only fields are added; an
@@ -26,7 +26,6 @@
 -- in words. `file_rules` marks a document issued since; one without it keeps
 -- the file it had. Only fields are added.
 -- Versions 1 to 38 stay.
->>>>>>> refs/desk/main-with-343
 --
 -- invoice, schema version 38: `rate_kind` also takes `typed`, for a rate a
 -- person entered at issue. Issued invoices keep the kind they have.
@@ -416,7 +415,7 @@ DEFINE FIELD OVERWRITE owed ON invoice COMPUTED {
         <decimal> math::sum(SELECT VALUE issued_withheld FROM invoice_line
             WHERE invoice = $invoice AND issued_withheld != NONE)
     ELSE $withheld END;
-    -- What the reversals of a line left of it when it ended (schema 39).
+    -- What the reversals of a line left of it when it ended (schema 43).
     LET $closings = $this.reversal_closings ?? [];
     LET $closed = <decimal> (math::sum($closings.net) + math::sum($closings.vat)
         - math::sum($closings.withheld)) / ([1dec, 10dec, 100dec, 1000dec, 10000dec][$places] ?? 100dec);
@@ -600,8 +599,8 @@ DEFINE EVENT OVERWRITE invoice_keeps_settlement_fx ON invoice
     WHEN $event = "UPDATE" AND $before.settlement_fx != NONE
         AND array::slice($after.settlement_fx ?? [], 0, array::len($before.settlement_fx)) != $before.settlement_fx
     THEN { THROW '{"code":"invoice.kept","field":"state"}' };
--- Schema 39. Every note and return says the tax of its own net. Rounding on
--- the invoice's total, and reversals from before schema 39, which rounded each
+-- Schema 43. Every note and return says the tax of its own net. Rounding on
+-- the invoice's total, and reversals from before schema 43, which rounded each
 -- document alone, can leave a line with a little more or less. When a note or
 -- a return ends such a line, that is kept here beside the document, never
 -- written into one: signed, in whole minor units, in the invoice's currency
@@ -1362,9 +1361,7 @@ DEFINE FIELD OVERWRITE created_at ON invoice_note TYPE datetime DEFAULT time::no
 DEFINE FIELD OVERWRITE base_settled ON invoice_note TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE base_gross ON invoice_note TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE base_vat ON invoice_note TYPE option<int> READONLY;
-<<<<<<< HEAD
 DEFINE FIELD OVERWRITE base_withheld ON invoice_note TYPE option<int> READONLY;
-=======
 -- Schema 39: the customer's district and a person's two names when the note
 -- was issued, and which rules its file is written to. A note from before has
 -- none, and its file stays as it was.
@@ -1379,7 +1376,6 @@ DEFINE FIELD OVERWRITE customer_address ON invoice_note TYPE option<string> READ
 DEFINE FIELD OVERWRITE customer_city ON invoice_note TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE customer_tax_number ON invoice_note TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE seller_party ON invoice_note TYPE option<object> FLEXIBLE READONLY;
->>>>>>> refs/desk/main-with-343
 -- One number is one note of one company, from that company's invoice series.
 DEFINE INDEX OVERWRITE invoice_note_number ON invoice_note FIELDS company, number UNIQUE;
 DEFINE INDEX OVERWRITE invoice_note_of ON invoice_note FIELDS invoice;
@@ -1415,7 +1411,7 @@ DEFINE FIELD OVERWRITE line ON invoice_note_line TYPE record<invoice_line>
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE allocation_version ON invoice_note_line TYPE option<int> READONLY;
 DEFINE FIELD OVERWRITE net ON invoice_note_line TYPE decimal ASSERT $value > 0dec;
--- NONE on notes issued before version 39. The code and fraction live on
+-- NONE on notes issued before version 43. The code and fraction live on
 -- the immutable invoice line. Only new notes carry them.
 DEFINE FIELD OVERWRITE withheld ON invoice_note_line TYPE option<decimal>
     ASSERT $value = NONE OR ($value >= 0dec AND $value < 1000000000000000dec) READONLY;

@@ -554,8 +554,8 @@ async fn a_price_note_rounds_withholding_per_line_before_grouping_by_code() -> R
     let world = ready().await?;
     direct(
         &world.handle,
-        "CREATE invoice_withholding SET code = 'HALF', name = 'Half', fraction = 0.5dec;
-         CREATE invoice_withholding SET code = 'FIFTH', name = 'Fifth', fraction = 0.2dec;",
+        "CREATE invoice_withholding SET code = '604', name = 'Half', fraction = 0.5dec;
+         CREATE invoice_withholding SET code = '624', name = 'Fifth', fraction = 0.2dec;",
         "",
     )
     .await?;
@@ -571,9 +571,9 @@ async fn a_price_note_rounds_withholding_per_line_before_grouping_by_code() -> R
     .await?;
     let mut lines = Vec::new();
     for (position, code, net) in [
-        (1, Some("HALF"), "0.05"),
-        (2, Some("HALF"), "0.05"),
-        (3, Some("FIFTH"), "100"),
+        (1, Some("604"), "0.05"),
+        (2, Some("604"), "0.05"),
+        (3, Some("624"), "100"),
         (4, None, "100"),
     ] {
         invoices::add_line(
@@ -624,7 +624,7 @@ async fn a_price_note_rounds_withholding_per_line_before_grouping_by_code() -> R
     assert_eq!(note.lines[3].withholding_code, None);
     let xml = ubl::note_document(&note, &sale, &fiscal::get(&world.handle).await?);
     let head = xml.split("<cac:InvoiceLine>").next().expect("header");
-    for code in ["HALF", "FIFTH"] {
+    for code in ["604", "624"] {
         assert_eq!(
             head.matches(&format!("<cbc:TaxTypeCode>{code}</cbc:TaxTypeCode>"))
                 .count(),

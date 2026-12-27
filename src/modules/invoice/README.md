@@ -257,8 +257,8 @@ name it (spec 020).
   takes the original withholding code and fraction. The balance falls by
   net plus VAT less withholding. The UBL file shows the withholding on
   each affected line and in the totals, and deducts it from the payable
-  amount. Notes issued before schema 39 keep their original amounts.
-  From schema 39 every credit note and return says the tax of its own net:
+  amount. Notes issued before schema 43 keep their original amounts.
+  From schema 43 every credit note and return says the tax of its own net:
   its VAT is its net times the line's rate and its withholding that VAT times
   the line's fraction, each to within one smallest amount of the currency
   (0.01 in lira, 1 in yen), and the withholding is never more than the VAT.
@@ -282,19 +282,22 @@ name it (spec 020).
   above its VAT, those smallest amounts come back with the invoice's other
   lines. Base amounts use the same difference on converted totals, as the
   invoice converts each tax once.
-  The UBL-TR file uses TEVKIFATIADE with withholding and IADE otherwise.
+  The UBL-TR file is an IADE, with withholding too: GİB takes a
+  `WithholdingTaxTotal` on that type and refuses it on TEVKIFATIADE. A note
+  issued before the file's rules (`file_rules`) keeps the file it had.
   It names the original invoice in BillingReference and writes quantity 1 because
   UBL requires a quantity; the stored line has none. The withholding of its
-  lines is added up by code, as on the invoice; a line whose rounding would
-  take that sum out of the range has a subtotal of its own.
+  lines is added up by code, as on the invoice, and their VAT by rate; a line
+  whose rounding would take either sum out of the range has a subtotal of its
+  own.
 - **What is left of a line is closed on its own** (`reversal_closings`,
-  schema 39). When the last part of a line comes back and the taxes of its
+  schema 43). When the last part of a line comes back and the taxes of its
   notes and returns do not add up to the line's, the difference is an entry
   of its own and no document is bent to hide it. There are two causes. The
   invoice was rounded on its total, and the line carries more or less VAT than
   any file may say on its net: of four lines of 0.02 at 20% the last has 0.02
   of VAT, its credit note says 0.01, and 0.01 is closed. Or a build before
-  schema 39 took part of the line, when each return rounded its own share and
+  schema 43 took part of the line, when each return rounded its own share and
   a price credit gave back no withholding: after such a credit of 80 out of
   100, the note for the last 20 gives back its own 2 of withholding, and the 8
   the old one left out are closed.
@@ -309,7 +312,7 @@ name it (spec 020).
   as it is when nothing follows. What an older build credited and took back
   twice is no rounding: it stays the customer's credit. An invoice whose
   documents add up to its lines gets no such entry, so one rounded line by
-  line and taken back from schema 39 on never does.
+  line and taken back from schema 43 on never does.
 - **Price debit notes** (the same tables, `direction = debit`, spec 178): a
   price difference or late interest that raises an issued sale. The lines
   are amounts, as on a credit note, so stock does not move. There is no
@@ -317,7 +320,8 @@ name it (spec 020).
   (600, or 601 on an export) and the output VAT (391). Each debit
   calculates its own VAT and withholding. The balance rises by net plus
   VAT less withholding. The UBL-TR file names the original in a note
-  and uses TEVKIFAT with withholding and SATIS otherwise.
+  and uses TEVKIFAT with withholding, ISTISNA with an exempt line,
+  IHRACKAYITLI on a registered export and SATIS otherwise.
 - **Cash rounding** (`invoice_rounding`, spec 178): off until a manager turns
   it on, with a step of 0.01, 0.05, 0.10, 0.50 or 1.00 and an account. On,
   a sale's total is rounded to the step, half up, in the invoice's own
@@ -356,7 +360,7 @@ name it (spec 020).
   the invoice, never more than was invoiced less what came back; a mistake is
   voided with a reason. The seller never takes back its own sale with a return
   invoice of its own (2026-10-02).
-  From schema 39 a return line stores net, VAT and withholding. Older
+  From schema 43 a return line stores net, VAT and withholding. Older
   rows keep their quantity-based amounts where a field is absent.
   A return's net is its part of the line, rounded. Its VAT and withholding
   come from the running total the line shares with its price credits, above.

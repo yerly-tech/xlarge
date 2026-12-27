@@ -4,7 +4,7 @@
 //! Every note and return says the tax of its own net (`running`), the last one
 //! too, so together they can end a little off the line. There are two causes.
 //! Rounding on the invoice's total can put more or less tax on a line than any
-//! file may carry on its net. And before schema 39 each return rounded its own
+//! file may carry on its net. And before schema 43 each return rounded its own
 //! share and a price credit gave back no withholding; those documents and
 //! their entries stay as they are. What is still missing when the line ends,
 //! or was taken too much, is stored here beside the document that ended it and

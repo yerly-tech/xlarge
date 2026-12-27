@@ -246,6 +246,26 @@ struct Tax {
     vat: Decimal,
 }
 
+/// Whether the authority still takes a tax for its base at this rate: within
+/// one smallest amount. Rounded lines can add up past it.
+fn in_range(tax: Decimal, base: Decimal, rate: Decimal) -> bool {
+    (tax - base * rate).abs() <= Decimal::new(1, tax.scale())
+}
+
+impl Tax {
+    /// Whether a note's line is added up here. One that would take the subtotal
+    /// out of the range has a subtotal of its own. A formula's VAT is not its
+    /// rate's to begin with, and a debit's line without VAT stays with the
+    /// others: alone it would be asked for an exemption.
+    fn takes(&self, net: Decimal, vat: Decimal, credit: bool) -> bool {
+        let rate = self.rate / Decimal::ONE_HUNDRED;
+        in_range(self.vat + vat, self.base + net, rate)
+            || !in_range(self.vat, self.base, rate)
+            || !in_range(vat, net, rate)
+            || (!credit && (vat.is_zero() || self.vat.is_zero()))
+    }
+}
+
 fn tax_total(vat: Decimal, taxes: &[Tax], currency: &str) -> String {
     let mut out = String::from("<cac:TaxTotal>");
     out += &amount("TaxAmount", vat, currency);
@@ -274,7 +294,53 @@ struct Withheld {
     withheld: Decimal,
 }
 
-/// One block, a subtotal per code; nothing when nothing is withheld.
+impl Withheld {
+    /// What one line withholds, of an invoice or of a price note.
+    fn of(
+        code: Option<&String>,
+        fraction: Option<Decimal>,
+        taxable: Decimal,
+        withheld: Decimal,
+    ) -> Option<Self> {
+        Some(Self {
+            code: code?.clone(),
+            fraction: fraction.unwrap_or(Decimal::ZERO),
+            taxable,
+            withheld,
+        })
+    }
+}
+
+/// The document's withholding: a subtotal per code and fraction. On a note
+/// (`within`) a line that would take its subtotal out of the authority's range
+/// has one of its own.
+fn withheld_by_code<'a>(
+    lines: impl Iterator<Item = &'a PaperLine<'a>>,
+    within: bool,
+) -> Vec<Withheld> {
+    let mut out: Vec<Withheld> = Vec::new();
+    for line in lines.filter_map(|line| line.withheld.as_ref()) {
+        match out.iter_mut().find(|known| {
+            known.code == line.code
+                && known.fraction == line.fraction
+                && (!within
+                    || in_range(
+                        known.withheld + line.withheld,
+                        known.taxable + line.taxable,
+                        line.fraction,
+                    ))
+        }) {
+            Some(known) => {
+                known.taxable += line.taxable;
+                known.withheld += line.withheld;
+            }
+            None => out.push(line.clone()),
+        }
+    }
+    out
+}
+
+/// One block, a subtotal per share; nothing when nothing is withheld.
 fn withholding_total(shares: &[Withheld], currency: &str) -> String {
     if shares.is_empty() {
         return String::new();
@@ -510,29 +576,6 @@ fn line_written(line: &PaperLine<'_>, paper: &Paper<'_>, export: bool) -> String
     x
 }
 
-<<<<<<< HEAD
-/// The UBL-TR type (spec 178): a withheld return is TEVKIFATIADE, a return is
-/// IADE, a registered export is IHRACKAYITLI, a sale that withholds is
-/// TEVKIFAT, an export is ISTISNA, anything else is SATIS.
-fn type_code(invoice: &Invoice) -> &'static str {
-    if invoice.row.kind == "return" {
-        sale_or_return(true, withholds(invoice))
-    } else if invoice.row.registered_export {
-        "IHRACKAYITLI"
-    } else if !withholds(invoice) && invoice.row.profile.as_deref() == Some("export") {
-        "ISTISNA"
-    } else {
-        sale_or_return(false, withholds(invoice))
-    }
-}
-
-fn sale_or_return(returning: bool, withheld: bool) -> &'static str {
-    match (returning, withheld) {
-        (true, true) => "TEVKIFATIADE",
-        (true, false) => "IADE",
-        (false, true) => "TEVKIFAT",
-        (false, false) => "SATIS",
-=======
 /// The scenario. A return and a credit are IADE, which the commercial and the
 /// export scenarios do not take: the first goes as a basic invoice, the second
 /// as an e-Archive one.
@@ -543,7 +586,6 @@ fn profile_of(profile: Option<&str>, back: bool) -> &'static str {
         (Some("kamu"), _) => "KAMU",
         (Some("export"), false) => "IHRACAT",
         _ => "EARSIVFATURA",
->>>>>>> refs/desk/main-with-343
     }
 }
 
@@ -558,108 +600,6 @@ fn exempts<'a>(mut codes: impl Iterator<Item = Option<&'a str>>) -> bool {
     codes.any(|code| code.is_some_and(crate::exemption::exempts))
 }
 
-<<<<<<< HEAD
-impl WithholdingShare {
-    fn invoice_line(line: &crate::model::Line) -> Option<Self> {
-        Some(Self {
-            code: line.row.withholding_code.clone()?,
-            fraction: line.row.withholding_fraction?,
-            taxable: line.vat,
-            withheld: line.withheld,
-        })
-    }
-
-    fn note_line(line: &crate::notes::NoteLine) -> Option<Self> {
-        Some(Self {
-            code: line.withholding_code.clone()?,
-            fraction: line.withholding_fraction?,
-            taxable: line.vat,
-            withheld: line.withheld,
-        })
-    }
-}
-
-fn withholding_percent(fraction: Decimal) -> Decimal {
-    (fraction * Decimal::ONE_HUNDRED).normalize()
-}
-
-/// The tax category of one withholding code: the code copied from the table
-/// is the TaxTypeCode the revenue administration names.
-fn withholding_category(code: &str) -> String {
-    format!(
-        "<cac:TaxCategory><cac:TaxScheme><cbc:Name>KDV Tevkifat</cbc:Name><cbc:TaxTypeCode>{}</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory>",
-        esc(code)
-    )
-}
-
-fn withholding_subtotal(share: &WithholdingShare, currency: &str) -> String {
-    let mut out = String::from("<cac:TaxSubtotal>");
-    out += &amount("TaxableAmount", share.taxable, currency);
-    out += &amount("TaxAmount", share.withheld, currency);
-    out += &format!(
-        "<cbc:Percent>{}</cbc:Percent>",
-        withholding_percent(share.fraction)
-    );
-    out += &withholding_category(&share.code);
-    out += "</cac:TaxSubtotal>";
-    out
-}
-
-impl WithholdingShare {
-    /// Whether the two add up to a tax the revenue administration still takes
-    /// for its base: within one smallest amount. Rounded lines can add up past it.
-    fn adds_up_with(&self, other: &Self) -> bool {
-        let due = (self.taxable + other.taxable) * self.fraction;
-        let unit = Decimal::new(1, other.withheld.scale());
-        (self.withheld + other.withheld - due).abs() <= unit
-    }
-}
-
-/// Document-level WithholdingTaxTotal: one block, a subtotal per code. On a
-/// note (`within`) a line that would take its code's subtotal out of the range
-/// has one of its own, as each line's VAT has.
-fn withholding_total(
-    lines: impl Iterator<Item = WithholdingShare>,
-    withheld: Decimal,
-    currency: &str,
-    within: bool,
-) -> String {
-    let mut shares: Vec<WithholdingShare> = Vec::new();
-    for line in lines {
-        match shares.iter_mut().find(|share| {
-            share.code == line.code
-                && share.fraction == line.fraction
-                && (!within || share.adds_up_with(&line))
-        }) {
-            Some(share) => {
-                share.taxable += line.taxable;
-                share.withheld += line.withheld;
-            }
-            None => shares.push(line),
-        }
-    }
-    if shares.is_empty() {
-        return String::new();
-    }
-    let mut out = String::from("<cac:WithholdingTaxTotal>");
-    out += &amount("TaxAmount", withheld, currency);
-    for share in &shares {
-        out += &withholding_subtotal(share, currency);
-    }
-    out += "</cac:WithholdingTaxTotal>";
-    out
-}
-
-fn line_withholding(share: Option<WithholdingShare>, currency: &str) -> String {
-    let Some(share) = share else {
-        return String::new();
-    };
-    let mut out = String::from("<cac:WithholdingTaxTotal>");
-    out += &amount("TaxAmount", share.withheld, currency);
-    out += &withholding_subtotal(&share, currency);
-    out += "</cac:WithholdingTaxTotal>";
-    out
-=======
 /// The UBL-TR type (spec 178): a withheld return is TEVKIFATIADE, a return is
 /// IADE, a registered export is IHRACKAYITLI, a sale that withholds is
 /// TEVKIFAT, an export or a sale with an exempt line is ISTISNA, anything
@@ -769,15 +709,6 @@ pub(crate) fn unexplained(invoice: &Invoice) -> Option<&str> {
         .map(|line| line.row.description.as_str())
 }
 
-fn withheld_of(line: &Line) -> Option<Withheld> {
-    Some(Withheld {
-        code: line.row.withholding_code.clone()?,
-        fraction: line.row.withholding_fraction.unwrap_or(Decimal::ZERO),
-        taxable: line.vat,
-        withheld: line.withheld,
-    })
-}
-
 fn seller_of<'a>(seller: &'a Identity, gln: Option<&'a str>) -> PartyOf<'a> {
     PartyOf {
         tax_number: seller.tax_number.as_deref(),
@@ -824,7 +755,6 @@ fn buyer_number<'a>(
     } else {
         number
     }
->>>>>>> refs/desk/main-with-343
 }
 
 /// The whole file, without a GLN. Callers that already hold the file's shape
@@ -844,138 +774,10 @@ pub fn document_with_gln(
     if row.file_rules.is_none() {
         return before::document_with_gln(invoice, seller, supplier_gln, customer_gln);
     }
-<<<<<<< HEAD
-    x += &format!(
-        "<cbc:DocumentCurrencyCode>{}</cbc:DocumentCurrencyCode>",
-        esc(currency)
-    );
-    let rounding = invoice.row.rounding;
-    let line_count = invoice.lines.len() + usize::from(!rounding.is_zero());
-    x += &format!("<cbc:LineCountNumeric>{line_count}</cbc:LineCountNumeric>",);
-    // The supplier's own invoice a return undoes, as GIB asks of an IADE.
-    if let (true, Some(number), Some(day)) = (returned, &row.refers_to_number, &row.refers_to_date)
-    {
-        x += &format!(
-            "<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>{}</cbc:ID><cbc:IssueDate>{}</cbc:IssueDate></cac:InvoiceDocumentReference></cac:BillingReference>",
-            esc(number),
-            esc(day)
-        );
-    }
-    if let (Some(rate), Some(day)) = (row.rate, &row.rate_day) {
-        x += &format!(
-            "<cac:PricingExchangeRate><cbc:SourceCurrencyCode>{}</cbc:SourceCurrencyCode><cbc:TargetCurrencyCode>{}</cbc:TargetCurrencyCode><cbc:CalculationRate>{}</cbc:CalculationRate><cbc:Date>{}</cbc:Date></cac:PricingExchangeRate>",
-            esc(currency),
-            esc(&row.base_currency),
-            rate.normalize(),
-            esc(day)
-        );
-    }
-    x += "<cac:AccountingSupplierParty>";
-    x += &party(&PartyOf {
-        tax_number: seller.tax_number.as_deref(),
-        gln: supplier_gln,
-        name: seller.legal_name.as_deref().unwrap_or(""),
-        address: seller.address.as_deref(),
-        city: seller.city.as_deref(),
-        country: "TR",
-        tax_office: seller.tax_office.as_deref(),
-    });
-    x += "</cac:AccountingSupplierParty><cac:AccountingCustomerParty>";
-    x += &party(&PartyOf {
-        tax_number: row.customer_tax_number.as_deref(),
-        gln: customer_gln,
-        name: &row.customer_name,
-        address: row.customer_address.as_deref(),
-        city: row.customer_city.as_deref(),
-        country: &row.customer_country,
-        tax_office: row.customer_tax_office.as_deref(),
-    });
-    x += "</cac:AccountingCustomerParty>";
-    x += &format!(
-        "<cac:PaymentTerms><cbc:PaymentDueDate>{}</cbc:PaymentDueDate></cac:PaymentTerms>",
-        esc(&row.due_on)
-    );
-    if let Some(term) = &row.incoterm {
-        x += &format!(
-            "<cac:DeliveryTerms><cbc:ID>{}</cbc:ID></cac:DeliveryTerms>",
-            esc(term)
-        );
-    }
-    x += "<cac:TaxTotal>";
-    x += &amount("TaxAmount", invoice.vat, currency);
-    for share in &invoice.vat_by_rate {
-        x += "<cac:TaxSubtotal>";
-        x += &amount("TaxableAmount", share.base, currency);
-        x += &amount("TaxAmount", share.vat, currency);
-        x += &format!("<cbc:Percent>{}</cbc:Percent>", share.rate.normalize());
-        x += &category(if exempt { Some("301") } else { None });
-        x += "</cac:TaxSubtotal>";
-    }
-    x += "</cac:TaxTotal>";
-    // WithholdingTaxTotal from the codes the lines already carry, copied from
-    // the withholding table. PayableAmount is the gross less that withheld VAT
-    // (spec 163, spec 178).
-    x += &withholding_total(
-        invoice
-            .lines
-            .iter()
-            .filter_map(WithholdingShare::invoice_line),
-        invoice.withheld,
-        currency,
-        false,
-    );
-    // The cash-rounding plug is part of the extension and of what is payable,
-    // and it carries no VAT (spec 178).
-    let extension = invoice.net + rounding;
-    x += "<cac:LegalMonetaryTotal>";
-    x += &amount("LineExtensionAmount", extension, currency);
-    x += &amount("TaxExclusiveAmount", extension, currency);
-    x += &amount("TaxInclusiveAmount", invoice.gross, currency);
-    x += &amount("PayableAmount", invoice.gross - invoice.withheld, currency);
-    x += "</cac:LegalMonetaryTotal>";
-    for line in &invoice.lines {
-        let l = &line.row;
-        x += "<cac:InvoiceLine>";
-        x += &format!("<cbc:ID>{}</cbc:ID>", l.position);
-        x += &format!(
-            r#"<cbc:InvoicedQuantity unitCode="{}">{}</cbc:InvoicedQuantity>"#,
-            unit_code(l.unit.as_deref()),
-            l.qty.normalize()
-        );
-        x += &amount("LineExtensionAmount", line.net, currency);
-        x += "<cac:TaxTotal>";
-        x += &amount("TaxAmount", line.vat, currency);
-        x += "<cac:TaxSubtotal>";
-        x += &amount("TaxableAmount", line.net, currency);
-        x += &amount("TaxAmount", line.vat, currency);
-        x += &format!("<cbc:Percent>{}</cbc:Percent>", l.vat_rate.normalize());
-        x += &category(l.exemption_code.as_deref());
-        x += "</cac:TaxSubtotal></cac:TaxTotal>";
-        x += &line_withholding(WithholdingShare::invoice_line(line), currency);
-        x += &format!("<cac:Item><cbc:Name>{}</cbc:Name>", esc(&l.description));
-        if let Some(code) = &l.customs_code {
-            x += &format!(
-                r#"<cac:CommodityClassification><cbc:ItemClassificationCode listID="GTIP">{}</cbc:ItemClassificationCode></cac:CommodityClassification>"#,
-                esc(code)
-            );
-=======
     let back = row.kind == "return";
     // The rules keep WithholdingTaxTotal off a withheld return: its VAT is
     // what is left of it.
     let less = back && withholds(invoice);
-    let mut withheld: Vec<Withheld> = Vec::new();
-    if !less {
-        for share in invoice.lines.iter().filter_map(withheld_of) {
-            match withheld.iter_mut().find(|known| known.code == share.code) {
-                Some(known) => {
-                    known.taxable += share.taxable;
-                    known.withheld += share.withheld;
-                }
-                None => withheld.push(share),
-            }
->>>>>>> refs/desk/main-with-343
-        }
-    }
     let taken = if less {
         invoice.withheld
     } else {
@@ -997,7 +799,12 @@ pub fn document_with_gln(
             },
             rate: line.row.vat_rate,
             exempt: exempt_of(line),
-            withheld: if less { None } else { withheld_of(line) },
+            withheld: Withheld::of(
+                line.row.withholding_code.as_ref().filter(|_| !less),
+                line.row.withholding_fraction,
+                line.vat,
+                line.withheld,
+            ),
             name: &line.row.description,
             customs: line.row.customs_code.as_deref(),
         })
@@ -1085,19 +892,13 @@ pub fn document_with_gln(
         gross: invoice.gross - taken - apart,
         payable: invoice.gross - invoice.withheld,
         taxes: taxes_of(invoice, less),
-        withheld,
+        withheld: withheld_by_code(lines.iter(), false),
         lines,
     }))
 }
 
 /// A price note as UBL-TR (spec 178).
 ///
-<<<<<<< HEAD
-/// A credit uses the return type and names the invoice in BillingReference.
-/// A debit uses the sale type and names the original in a note.
-/// Both carry withholding at line and document level when applicable.
-/// Only the payable amount deducts it from the tax-inclusive total.
-=======
 /// A credit is type IADE and names the original invoice in BillingReference.
 /// Turkey's invoice types have no separate price-credit code; IADE is the
 /// one that points back.
@@ -1105,11 +906,15 @@ pub fn document_with_gln(
 /// A debit is a sale. GIB's InvoiceTypeCode list has no debit-note type: the
 /// codes are SATIS, IADE, TEVKIFAT, TEVKIFATIADE, ISTISNA, OZELMATRAH and
 /// IHRACKAYITLI. A price difference or late interest that raises the original
-/// is therefore an ordinary sale invoice (ISTISNA when its line is exempt,
-/// IHRACKAYITLI when the original is a registered export), and the original is
-/// named in a note. BillingReference is how an IADE
-/// points back; a SATIS does not carry one.
->>>>>>> refs/desk/main-with-343
+/// is therefore an ordinary sale invoice (TEVKIFAT when it withholds, ISTISNA
+/// when its line is exempt, IHRACKAYITLI when the original is a registered
+/// export), and the original is named in a note. BillingReference is how an
+/// IADE points back; a SATIS does not carry one.
+///
+/// Both carry the VAT their lines withhold, on the line and in the totals, and
+/// only the payable amount is less by it. A credit that withholds is IADE too:
+/// the rules take a WithholdingTaxTotal on that type and refuse it on
+/// TEVKIFATIADE, whose VAT is only what was not withheld.
 ///
 /// The stored lines have no quantity. UBL requires InvoicedQuantity, so the
 /// file writes quantity 1 and unit C62, with the price equal to the net.
@@ -1134,10 +939,11 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
             line.exemption_code.as_deref(),
             line.exemption_reason.as_deref(),
         );
-        match taxes
-            .iter_mut()
-            .find(|tax| tax.rate == line.vat_rate && tax.exempt == exempt)
-        {
+        match taxes.iter_mut().find(|tax| {
+            tax.rate == line.vat_rate
+                && tax.exempt == exempt
+                && tax.takes(line.net, line.vat, credit)
+        }) {
             Some(tax) => {
                 tax.base += line.net;
                 tax.vat += line.vat;
@@ -1158,7 +964,12 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
             vat: line.vat,
             rate: line.vat_rate,
             exempt,
-            withheld: None,
+            withheld: Withheld::of(
+                line.withholding_code.as_ref(),
+                line.withholding_fraction,
+                line.vat,
+                line.withheld,
+            ),
             name: &line.description,
             customs: invoice
                 .lines
@@ -1175,130 +986,19 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
         "IHRACAT" => "EARSIVFATURA",
         profile => profile,
     };
-<<<<<<< HEAD
-    let mut x = String::from(r#"<?xml version="1.0" encoding="UTF-8"?>"#);
-    x += r#"<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">"#;
-    x += "<cbc:UBLVersionID>2.1</cbc:UBLVersionID><cbc:CustomizationID>TR1.2</cbc:CustomizationID>";
-    x += &format!("<cbc:ProfileID>{profile}</cbc:ProfileID>");
-    x += &format!("<cbc:ID>{}</cbc:ID>", esc(&note.number));
-    x += "<cbc:CopyIndicator>false</cbc:CopyIndicator>";
-    x += &format!("<cbc:UUID>{}</cbc:UUID>", uuid_of(&note.id));
-    x += &format!("<cbc:IssueDate>{}</cbc:IssueDate>", esc(&note.issued_on));
-    let debit = note.direction == "debit";
-    let original_number = invoice.row.number.as_deref().unwrap_or("");
-    let kind = sale_or_return(
-        !debit,
-        note.lines
-            .iter()
-            .any(|line| line.withholding_code.is_some()),
-    );
-    x += &format!("<cbc:InvoiceTypeCode>{kind}</cbc:InvoiceTypeCode>");
-    if debit {
-        x += &format!(
-            "<cbc:Note>{}</cbc:Note>",
-            esc(&format!("Debit note for invoice {original_number}"))
-        );
-    }
-    if let Some(text) = &note.note {
-        x += &format!("<cbc:Note>{}</cbc:Note>", esc(text));
-    }
-    x += &format!(
-        "<cbc:DocumentCurrencyCode>{}</cbc:DocumentCurrencyCode>",
-        esc(currency)
-    );
-    x += &format!(
-        "<cbc:LineCountNumeric>{}</cbc:LineCountNumeric>",
-        note.lines.len()
-    );
-    let original_day = invoice
-        .row
-        .issued_on
-        .as_deref()
-        .unwrap_or(&invoice.row.written_on);
-    if !debit {
-        x += &format!(
-            "<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>{}</cbc:ID><cbc:IssueDate>{}</cbc:IssueDate></cac:InvoiceDocumentReference></cac:BillingReference>",
-            esc(original_number),
-            esc(original_day)
-        );
-    }
-    x += "<cac:AccountingSupplierParty>";
-    x += &party(&PartyOf {
-        tax_number: seller.tax_number.as_deref(),
-        gln: None,
-        name: seller.legal_name.as_deref().unwrap_or(""),
-        address: seller.address.as_deref(),
-        city: seller.city.as_deref(),
-        country: "TR",
-        tax_office: seller.tax_office.as_deref(),
-    });
-    x += "</cac:AccountingSupplierParty><cac:AccountingCustomerParty>";
-    x += &party(&PartyOf {
-        tax_number: invoice.row.customer_tax_number.as_deref(),
-        gln: None,
-        name: &invoice.row.customer_name,
-        address: invoice.row.customer_address.as_deref(),
-        city: invoice.row.customer_city.as_deref(),
-        country: &invoice.row.customer_country,
-        tax_office: invoice.row.customer_tax_office.as_deref(),
-    });
-    x += "</cac:AccountingCustomerParty>";
-    x += "<cac:TaxTotal>";
-    x += &amount("TaxAmount", note.vat, currency);
-    for line in &note.lines {
-        x += "<cac:TaxSubtotal>";
-        x += &amount("TaxableAmount", line.net, currency);
-        x += &amount("TaxAmount", line.vat, currency);
-        x += &format!("<cbc:Percent>{}</cbc:Percent>", line.vat_rate.normalize());
-        x += &category(line.exemption_code.as_deref());
-        x += "</cac:TaxSubtotal>";
-    }
-    x += "</cac:TaxTotal>";
-    x += &withholding_total(
-        note.lines.iter().filter_map(WithholdingShare::note_line),
-        note.withheld,
-        currency,
-        true,
-    );
-    x += "<cac:LegalMonetaryTotal>";
-    x += &amount("LineExtensionAmount", note.net, currency);
-    x += &amount("TaxExclusiveAmount", note.net, currency);
-    x += &amount("TaxInclusiveAmount", note.gross, currency);
-    x += &amount("PayableAmount", note.gross - note.withheld, currency);
-    x += "</cac:LegalMonetaryTotal>";
-    for line in &note.lines {
-        x += "<cac:InvoiceLine>";
-        x += &format!("<cbc:ID>{}</cbc:ID>", line.position);
-        x += r#"<cbc:InvoicedQuantity unitCode="C62">1</cbc:InvoicedQuantity>"#;
-        x += &amount("LineExtensionAmount", line.net, currency);
-        x += "<cac:TaxTotal>";
-        x += &amount("TaxAmount", line.vat, currency);
-        x += "<cac:TaxSubtotal>";
-        x += &amount("TaxableAmount", line.net, currency);
-        x += &amount("TaxAmount", line.vat, currency);
-        x += &format!("<cbc:Percent>{}</cbc:Percent>", line.vat_rate.normalize());
-        x += &category(line.exemption_code.as_deref());
-        x += "</cac:TaxSubtotal></cac:TaxTotal>";
-        x += &line_withholding(WithholdingShare::note_line(line), currency);
-        x += &format!(
-            "<cac:Item><cbc:Name>{}</cbc:Name></cac:Item>",
-            esc(&line.description)
-        );
-        x += "<cac:Price>";
-        x += &amount("PriceAmount", line.net, currency);
-        x += "</cac:Price></cac:InvoiceLine>";
-    }
-    x += "</Invoice>";
-    x
-=======
     written(&carried(Paper {
         profile,
-        type_code: match (credit, exempted) {
-            (true, _) => "IADE",
+        type_code: if credit {
+            "IADE"
+        } else if row.registered_export {
             // It raises a sale that was one, and its lines say so (7xx).
-            (false, _) if row.registered_export => "IHRACKAYITLI",
-            (false, true) => "ISTISNA",
-            (false, false) => "SATIS",
+            "IHRACKAYITLI"
+        } else if lines.iter().any(|line| line.withheld.is_some()) {
+            "TEVKIFAT"
+        } else if exempted {
+            "ISTISNA"
+        } else {
+            "SATIS"
         },
         number: &note.number,
         id: &note.id,
@@ -1347,12 +1047,11 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
         vat: note.vat,
         rounding: Decimal::ZERO,
         gross: note.gross,
-        payable: note.gross,
+        payable: note.gross - note.withheld,
         taxes,
-        withheld: Vec::new(),
+        withheld: withheld_by_code(lines.iter(), true),
         lines,
     }))
->>>>>>> refs/desk/main-with-343
 }
 
 /// The file the action and the mailing hand out, the same bytes each time:

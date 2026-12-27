@@ -176,7 +176,7 @@ async fn return_stored(
 }
 
 /// A credit stores its share of 120, a debit its gross. Notes before
-/// schema 39 withheld nothing, even when their sale did.
+/// schema 43 withheld nothing, even when their sale did.
 async fn note_stored(
     handle: &Handle,
     id: &str,
@@ -697,7 +697,6 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         let places = places_of(&note.base_currency).await?;
         // Stored when it was issued; a note an older build issued converts
         // its net and its VAT each.
-<<<<<<< HEAD
         let (net, vat, withheld, gross) =
             match note_stored(handle, &id, &note.direction, places).await? {
                 Some(found) => found,
@@ -707,18 +706,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
                     (net, vat, Decimal::ZERO, net + vat)
                 }
             };
-        let abroad = note.profile == "export";
-=======
-        let (net, vat, gross) = match note_stored(handle, &id, &note.direction, places).await? {
-            Some(found) => found,
-            None => {
-                let net = in_base(note.net, note.rate, places);
-                let vat = in_base(note.vat, note.rate, places);
-                (net, vat, net + vat)
-            }
-        };
         let abroad = note.customer_country != "TR";
->>>>>>> refs/desk/main-with-343
         let profile = match (note.direction.as_str(), abroad) {
             ("debit", true) => "debit.note.abroad",
             ("debit", false) => "debit.note",
