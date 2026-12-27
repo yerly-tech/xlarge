@@ -1250,3 +1250,38 @@ async fn a_hundred_invoices_end_at_zero_in_dinars_rounded_on_the_line() -> Resul
 async fn a_hundred_invoices_end_at_zero_in_dinars_rounded_on_the_total() -> Result<()> {
     random_orders("KWD", Some("135.5"), 41000, &["total"], MANY).await
 }
+
+/// Both directions on a withheld sale. Only the randomly assigned id is fixed.
+#[tokio::test]
+async fn two_place_note_files_keep_their_bytes() -> Result<()> {
+    use sha2::{Digest, Sha256};
+
+    let mut files = Vec::new();
+    for (currency, rate) in [("TRY", None), ("USD", Some("41.5")), ("EUR", Some("44"))] {
+        let world = ready().await?;
+        let sale = withheld_sale(&world, currency, "1000.35", rate).await?;
+        let seller = xlarge_module_invoice::identity::get(&world.handle).await?;
+        for id in [
+            credit(&world, &sale.row.id, "100.07").await?,
+            debit(&world, &sale.row.id, "50.13").await?,
+        ] {
+            let mut note = notes::get(&world.handle, &id).await?;
+            note.id = "01ARZ3NDEKTSV4RRFFQ69G5FAV".into();
+            let xml = ubl::note_document(&note, &sale, &seller);
+            files.push(hex::encode(Sha256::digest(xml.as_bytes())));
+        }
+    }
+    // SHA-256 of the complete files at 6adb5e6a, in the order above.
+    assert_eq!(
+        files,
+        [
+            "d923b0878606b843972b8eb55b8e5a1819726a29c02c5f6ab21fe6b6f1996eb6",
+            "8632d255a1f6d9a0583bfaf0fd8eb2e02bef916b7fe187a3f4a1fbbdcd7eac09",
+            "88d0abc8672505d769be29af4dfffe8556206a6d1b57f5f598cb6d09cdc76c88",
+            "0e96bc79541281f0eac29bfb4448af853a51236a288182e8dccf87360e1e73b5",
+            "ca0579103ec4df11ff4c0022734cc7433a0038fd73befbe8a054793d601bfe8d",
+            "348579143647e4f2062dc027ae884da9734fda9cb602a71d0015bfc1f7d1a7e3",
+        ]
+    );
+    Ok(())
+}
