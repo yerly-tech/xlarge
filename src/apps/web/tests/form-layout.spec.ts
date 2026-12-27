@@ -29,7 +29,7 @@ async function openNewPartner(page: Page, width: number, height: number): Promis
   await openEntry(page, text("partners.nav.partners"));
   await expect(page.getByRole("heading", { name: text("partners.title.list") })).toBeVisible();
   await page.getByRole("button", { name: text("partners.action.create"), exact: true }).click();
-  await expect(page.getByLabel(text("partners.field.name"))).toBeVisible();
+  await expect(page.getByLabel(text("partners.field.name"), { exact: true })).toBeVisible();
   return text;
 }
 
@@ -108,7 +108,7 @@ for (const language of ["tr", "en"] as const) {
     const turkish = await openNewPartner(page, 1280, 800);
     if (language !== "tr") await pickLanguage(page, language, turkish("shell.settings"));
     const text = await wordsOf(page, language);
-    const name = page.getByLabel(text("partners.field.name"));
+    const name = page.getByLabel(text("partners.field.name"), { exact: true });
     await expect(name).toBeVisible();
     await expect(name).toHaveAttribute("aria-required", "true");
     // The name stays the label's words; the description says "required".
@@ -120,7 +120,7 @@ for (const language of ["tr", "en"] as const) {
 test("a required field sent empty shows its refusal with a mark, not colour alone", async ({ page }) => {
   const text = await openNewPartner(page, 1280, 800);
   await page.getByRole("button", { name: text("action.save"), exact: true }).click();
-  const name = page.getByLabel(text("partners.field.name"));
+  const name = page.getByLabel(text("partners.field.name"), { exact: true });
   await expect(name).toHaveAttribute("aria-invalid", "true");
   const refusal = page.getByRole("alert").filter({ hasText: text("field.required") });
   await expect(refusal).toBeVisible();

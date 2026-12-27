@@ -361,7 +361,8 @@ test("the menu is in the old panel's groups, folds, and keeps favourites", async
   expect(groups[0]).toBe(text("shell.group.daily_work"));
 
   // A group's place shows its screens in the panel beside the rail.
-  const partners = menu.getByRole("button", { name: text("partners.nav.partners"), exact: true });
+  const partnerButton = page.getByRole("button", { name: text("partners.nav.partners"), exact: true });
+  const partners = menu.locator("[data-menu-row]").filter({ has: partnerButton });
   await rail.getByRole("button", { name: text("shell.group.commercial"), exact: true }).click();
   await expect(partners).toBeVisible();
 
@@ -384,21 +385,22 @@ test("the menu is in the old panel's groups, folds, and keeps favourites", async
     }
     await route.continue();
   });
-  const pinned = menu.getByRole("button", { name: text("partners.nav.partners"), exact: true });
-  await revealEntry(page, pinned);
-  await pinned.hover();
-  await menu.getByRole("button", { name: text("shell.favourite.add") }).first().click();
+  // Let the landing screen select its group before choosing another.
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await rail.getByRole("button", { name: text("shell.group.commercial"), exact: true }).click();
+  await partners.hover();
+  await partners.getByRole("button", { name: text("shell.favourite.add") }).click();
   const favourites = rail.getByRole("button", { name: text("shell.favourites"), exact: true });
   await expect(favourites).toBeVisible();
   await favourites.click();
-  await expect(pinned).toHaveCount(1);
+  await expect(partners).toHaveCount(1);
   await page.keyboard.press("ControlOrMeta+k");
   const palette = page.getByRole("dialog", { name: text("shell.palette") });
   await expect(palette.getByRole("option").first()).toContainText(text("partners.nav.partners"));
   await page.keyboard.press("Escape");
   await expect(palette).toBeHidden();
-  await pinned.hover();
-  await menu.getByRole("button", { name: text("shell.favourite.remove") }).first().click();
+  await partners.hover();
+  await partners.getByRole("button", { name: text("shell.favourite.remove") }).click();
   await expect(favourites).toHaveCount(0);
 });
 

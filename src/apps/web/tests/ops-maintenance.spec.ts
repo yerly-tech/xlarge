@@ -135,12 +135,19 @@ for (const [width, height, name] of [
     await page.getByLabel(text("equipment.field.next_due_on"), { exact: true }).fill(firstOfThisMonth());
     await page.getByRole("button", { name: text("action.save"), exact: true }).click();
     await expect(page.getByRole("row").filter({ hasText: planTitle })).toBeVisible();
+    // The plans heading is already visible. Wait for the write before
+    // asking the calendar for the requests it created.
+    const raised = page.waitForResponse((response) =>
+      response.url().endsWith("/api/v1/action") &&
+      response.request().postDataJSON()?.action?.name === "equipment.raise_due_requests",
+    );
     await press(page.getByRole("button", { name: text("equipment.action.raise_due"), exact: true }));
+    expect((await raised).ok()).toBeTruthy();
     await expect(page.getByRole("heading", { level: 1, name: text("equipment.title.plans"), exact: true })).toBeVisible();
 
     await menu(page, text("equipment.nav.calendar"));
     const chip = page.getByRole("button", { name: new RegExp(planTitle) }).filter({ visible: true });
-    await expect(chip.first()).toBeVisible();
+    await expect(chip).toBeVisible();
     await fits();
     await page.screenshot({ path: test.info().outputPath(`calendar-${name}.png`), fullPage: true });
 
