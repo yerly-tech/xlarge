@@ -34,7 +34,7 @@ docker run -d --name "$server" --network "$net" --group-add "$(id -g)" \
   -v "$binary:/server:ro" -v "$fixture:/backup:ro" -v "$dir/password:/password:ro" \
   -e XLARGE_DB="ws://$db:8000" -e XLARGE_NS=yerly -e XLARGE_DB_LEVEL=namespace \
   -e XLARGE_DB_USER=xlarge -e XLARGE_DB_PASS_FILE=/password -e XLARGE_FILES=/files \
-  -e XLARGE_TENANT=acme debian:trixie-slim /server serve >/dev/null
+  -e XLARGE_LISTEN=0.0.0.0 -e XLARGE_TENANT=acme debian:trixie-slim /server serve >/dev/null
 docker exec "$server" mkdir -p /files
 docker exec "$server" touch /files/maintenance
 docker exec "$server" /server admin tenant import --tenant acme --file /backup --over-deleted || {

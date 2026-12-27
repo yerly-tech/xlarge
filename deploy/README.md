@@ -103,6 +103,8 @@ Four pieces, installed the usual way for the machine.
 2. **The server.** `cargo build --release --bin xlarge-server` and copy
    `target/release/xlarge-server` to `/usr/local/bin`. It is one binary; the templates
    and the fonts it prints with are inside it.
+   Leave the server on `127.0.0.1` for a proxy on this machine, or set
+   `XLARGE_LISTEN` to the server’s private IP address for a proxy on another machine.
 3. **A folder for files.** Anything the server user can write to; tell it where
    with `XLARGE_FILES`.
 4. **The web client.** `npm ci && npm run build` in `src/apps/web`, copy `dist`
@@ -159,6 +161,7 @@ The environment the server reads:
 | `XLARGE_GUARD` | the door's own guard (spec 169): `on` when unset, holding 300 ordinary and 30 costly requests a minute by address or proven session. `testing` leaves the counts effectively off for the browser walks, which all come from one address; it is a development build's alone, and a release build refuses to start with it |
 | `XLARGE_WEB` | the built web client's folder, served at every address the API does not answer |
 | `XLARGE_BUCKET` | a bucket instead of a folder; then `XLARGE_BUCKET_REGION` and, for anything that is not Amazon, `XLARGE_BUCKET_ENDPOINT` |
+| `XLARGE_LISTEN` | IPv4 or IPv6 address for the server and the company door, `127.0.0.1` by default, `0.0.0.0` in Docker |
 | `XLARGE_PORT` | the port to serve on, 3001 |
 | `XLARGE_SHUTDOWN_SECONDS` | how long a server asked to stop (SIGTERM, as `docker stop` sends, or Ctrl-C) gives the requests it is answering, 20 when unset. It takes no new connection, ends open event streams at once so browsers connect again, starts no new background pass and lets the one running finish, then exits with 0; what is still running at the bound is cut off. A second signal exits at once. Keep the container's stop timeout above it: the Compose file gives 60 seconds |
 | `XLARGE_CLIENT_ADDRESS_HEADER` | only behind a proxy: the header it writes the caller's address into, such as `X-Forwarded-For` |
