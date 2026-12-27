@@ -1225,6 +1225,47 @@ async fn a_withheld_part_that_moved_gives_no_figures() -> Result<()> {
     gives_no_figures(&world, &id).await
 }
 
+/// Two lines without withholding and one of 1,000.04 with half of it: 100.01 is
+/// withheld and 1,272.84 owed per line, 100.00 and 1,272.85 per document.
+#[tokio::test]
+async fn one_withheld_line_among_others_is_proven_too() -> Result<()> {
+    let world = ready().await?;
+    policy(&world, false, "line").await?;
+    let (id, _) = draft(&world).await?;
+    invoices::add_line(
+        &world.owner,
+        xlarge_module_invoice::model::NewLine {
+            id: id.clone(),
+            product: None,
+            description: Some("Advice".into()),
+            qty: d("1"),
+            unit: None,
+            unit_price: d("1000.04"),
+            discount: None,
+            vat_code: "KDV20".into(),
+            withholding_code: Some("604".into()),
+        },
+    )
+    .await?;
+    let issued = issue(&world, &id).await?;
+    assert_eq!(
+        (issued.net, issued.vat, issued.withheld),
+        (d("1144.04"), d("228.81"), d("100.01"))
+    );
+    left_behind(&world, &id, true).await?;
+    upgrade(&world).await?;
+    assert_eq!(the_bill(&world, &id).await?.payable, Some(d("1272.84")));
+
+    left_behind(&world, &id, true).await?;
+    policy(&world, false, "total").await?;
+    let shown = invoices::get(&world.handle, &id).await?;
+    assert_eq!(
+        (shown.net, shown.vat, shown.withheld),
+        (d("1144.04"), d("228.81"), d("100.00"))
+    );
+    gives_no_figures(&world, &id).await
+}
+
 /// From 28 and from 29: a draft takes the figures its invoice kept, a
 /// cancelled and a posted bill stay as they are, and a second boot changes
 /// nothing.
