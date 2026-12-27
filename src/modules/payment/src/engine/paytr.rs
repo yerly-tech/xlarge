@@ -947,7 +947,8 @@ pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
         };
         match taken {
             Ok(Some(_)) => {
-                // One that keeps its turns has used this one.
+                // One that keeps its turns has used this one. A refused order PayTR
+                // now says it took the money of is settled as by its notice.
                 ask_later(ctx, one, now, None).await?;
                 if one.state == "paid" {
                     came_to.waiting += 1;

@@ -1182,6 +1182,36 @@ async fn an_answer_of_success_is_one_turn_of_a_closed_return() -> Result<()> {
     Ok(())
 }
 
+/// PayTR refused by its notice, and its status page then says that it took the
+/// money: the money wins, as it does when two notices say so, and an order PayTR
+/// gave money back of still takes no payment and lists nothing a person closed.
+#[tokio::test]
+async fn a_success_the_status_page_says_after_a_refusal_wins_as_a_notice_does() -> Result<()> {
+    let mut ends = Vec::new();
+    for by_notice in [true, false] {
+        let (road, ctx, order, began) = returned_order().await?;
+        engine::dealt_with(road.ctx(), &order).await?;
+        engine::paytr_told(&ctx, &fake::refused(&order, AMOUNT)).await?;
+        assert_eq!(kept(&road).await?[0]["state"], "refused");
+        if by_notice {
+            engine::paytr_told(&ctx, &fake::paid(&order, AMOUNT)).await?;
+        } else {
+            road.paytr.knows(&order, NO_RETURN);
+            road.at(began + Duration::minutes(6));
+            assert_eq!(job(&road, &ctx).await?.asked, 1);
+        }
+        assert!(road.unplaced().await?.is_empty(), "by notice {by_notice}");
+        assert_eq!(road.payments().await?, 0, "by notice {by_notice}");
+        ends.push(
+            road.rows("SELECT state, unplaced, reason, dealt_at != NONE AS dealt FROM payment_try")
+                .await?,
+        );
+    }
+    assert_eq!(ends[0], ends[1]);
+    assert_eq!(ends[0][0]["state"], "paid");
+    Ok(())
+}
+
 /// PayTR named no return before its notice: the notice ends the asking.
 #[tokio::test]
 async fn a_notice_ends_the_asking_about_an_order_with_no_return() -> Result<()> {
