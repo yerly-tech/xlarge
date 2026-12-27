@@ -1,6 +1,10 @@
 # Contributing
 
-Yerly XL is an ERP for small companies. The first signed release is pending.
+Thank you for looking. This is an ERP for small companies, rewritten from an
+earlier system that never ran for real users but taught us what goes wrong.
+This one has not run for real users yet either: its source opens first;
+0.1.0, its first signed release, comes later. Most of what is written down here
+is a scar.
 
 ## Reporting a bug
 
@@ -18,27 +22,34 @@ step 5).
 
 ## Your first run
 
-Install Git, [stable Rust](https://rustup.rs) with rustfmt and clippy,
-a C compiler, [Node.js](https://nodejs.org) 22.12 or newer with npm and
-[just](https://just.systems) (`cargo install just --locked`).
-No write access is needed to check an existing module.
+You need git, [Rust](https://rustup.rs) (`rust-toolchain.toml` picks the
+version), a C compiler, [Node.js](https://nodejs.org) 22.12 or newer with npm,
+and [just](https://just.systems) (`cargo install just --locked`). To try one
+module first, which needs far less time and disk than the whole workspace:
 
 ```bash
-git clone https://github.com/yerly-tech/xlarge
-cd xlarge
-git switch -c docs/try-module
+git clone https://github.com/yerly-tech/xlarge && cd xlarge
 just module check uom
+RUST_MIN_STACK=16777216 cargo test -p xlarge-module-uom --test it
 ```
 
-This checks invariants, module boundaries and menu entries. It compiles
-the server too. For the module's own tests run
-`RUST_MIN_STACK=16777216 cargo test -p xlarge-module-uom --test it`.
-For the full gate allow 120 GB free and run `just contributor-check`.
-See `target/contributor-check.log` for failures.
+The first line of the two checks the module's boundaries, invariants and menu
+entries, and compiles the server for it; the second runs the module's own tests.
 
-To submit without write access, fork on GitHub, push your branch to your
-fork and choose `yerly-tech/xlarge` main as the pull request base.
-The clone above points `origin` at the upstream repository.
+For everything, keep 120 GB of disk free and run:
+
+```bash
+just contributor-check
+```
+
+It checks those tools first and says, in a sentence each, what is missing and
+where to get it. Then it builds the workspace, runs the core's tests, clippy
+and rustfmt, and ends with `contributor check passed`. Each step's output goes
+to `target/contributor-check.log`; a failing step prints its last lines and
+stops there. The first run compiles everything and takes a while.
+
+To send a change you need no write access: fork the repository on GitHub, push
+your branch to your fork, and open the pull request against `main` here.
 
 ## Running the tests
 
@@ -70,9 +81,19 @@ the audit chain, files, jobs and notifications; a set of **modules** under
 whichever modules this build contains; and a web client that draws screens the
 server sends as data.
 
-Each workspace has its own database. See
-[ADR 0007](docs/adr/0007-cross-cutting-rules.md) and
-`src/platform/tests/tenant_boundary.rs`.
+A tenant is a database. Not a column on every row — a database. So one
+workspace's rows are not reachable from another's by a query that forgot a
+filter, and there is no filter to forget.
+
+The previous system put the tenant in a column and guarded it with row-level
+security on twenty-six of two hundred and forty-three tables. Those twenty-six
+did **not** leak: they were measured on the old schema, and they
+fail closed, raising `22P02` rather than returning another workspace's rows. The
+argument here is not that they were broken. It is that a guarantee resting on a
+predicate somebody has to add to two hundred and forty-three tables is a
+guarantee somebody eventually does not add, and that the remaining two hundred
+and seventeen had nothing at all. `docs/adr/0007` is the decision;
+`src/platform/tests/tenant_boundary.rs` is what keeps it true.
 
 ## Adding a module
 

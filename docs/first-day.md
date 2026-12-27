@@ -1,7 +1,10 @@
 # Your first day in Yerly XL
 
-Start in the [README](../README.md) workspace. Use test data for a
-rehearsal. Issuing an invoice assigns a number.
+This page is for the person who runs a small company and has just opened
+Yerly XL for the first time. It follows one afternoon: sign in, put the
+company's details on its documents, add a customer and a product, take stock
+in, sell, invoice, collect the money, see what is still owed, and invite a
+colleague. Every name and address below is invented.
 
 Your menu may open in **Simple** mode. If a group named here is not on the
 screen, click **Advanced** at the bottom of the menu. On a phone, open the

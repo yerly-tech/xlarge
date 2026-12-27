@@ -1,9 +1,20 @@
 # Running Yerly XL on your own server
 
-Install a workshop from source with Compose. Signed images are pending. See
-[the installer](installer.md) for preflight checks. [Deployment settings](../deploy/README.md)
-cover proxies and running without Docker. `just rehearse self-host` exercises
-an upgrade with sample data.
+This is the path a workshop takes from an empty machine to its first day's
+work, and on through its first backup and its first upgrade. Any of the fifteen
+kinds a community build knows can take the same path. The laboratory is the
+hosted edition `xlarge-lims`: a community build does not carry it and refuses
+`--vertical laboratory`.
+
+The install, the backup and the upgrade are the steps
+`scripts/rehearse/self-host.sh` takes against the Docker images this repository
+builds — `just rehearse self-host` — so a step that stops working stops the
+rehearsal before it stops a workshop. It installs an earlier build first and
+upgrades it in the middle, because an upgrade is only proved on a workshop that
+already holds something. `deploy/README.md` is the reference behind it: every
+setting, running without Docker, and running behind a proxy. The install was
+last run by hand on a clean Linux machine on 2026-11-27, and it ended with a
+working instance.
 
 ## What you need
 
@@ -91,6 +102,10 @@ on this machine, and the database and the server run there as users of their
 own: with 0600 the database stops at `Permission denied`. The folder stays 0700,
 so no other local user can list it or open a file in it.
 
+The first build compiles the server: about nine minutes on four cores, a
+quarter of an hour on fewer. Later builds reuse what did not change. The server
+comes up with no workspace and waits for one.
+
 For local use open http://127.0.0.1:3001 after step 2. Keep this port on
 loopback. For HTTPS point your DNS record at the host, allow TCP 80 and
 443 and run Caddy on the host with this Caddyfile (replace the domain).
@@ -127,7 +142,9 @@ modules and what they depend on: `manufacturing`, `retail`, `cafe`,
 refusal names the ones it does. Leave the flag out and the workspace has every
 community module. Either way the owner switches modules on and off later from
 **Modules**, under System in the menu. The command prints a sign-in
-code. The example sets `XLARGE_TENANT=acme`. Wait for
+code. The example sets `XLARGE_TENANT=acme`; with another key, change it there
+and run `docker compose -f deploy/docker-compose.yml up -d` again (a `restart`
+does not read `.env`). Wait for
 `curl -f http://127.0.0.1:3001/health` to print `ok`. Open the address
 above, choose "I have a code", and enter your address and code. Set a
 password under "Password" in the menu.
@@ -202,26 +219,65 @@ Around that day, what a workshop moving from the previous system expects:
 
 ## 5. Backups
 
-**System > Takeout** keeps a copy for seven days. For an independent
-backup pause writes, save the audit head off-host and export rows and
-uploaded files. Use a private off-machine mount for `backups`. Keep the
-configuration, secrets and platform erasure records separately.
+The workspace's owner can take the same file without a terminal: **System,
+Takeout**, made in the background and kept seven days (spec 082). For a copy
+every night, off this machine, the command:
 
 ```sh
-dc() { docker compose -f deploy/docker-compose.yml "$@"; }
-admin() { dc exec -T server xlarge-server admin "$@"; }
-admin audit --tenant acme
-backup="${backups:?set backups to the mounted directory}/acme-$(date -u +%Y%m%dT%H%M%SZ).xlarge"
-(umask 077 && set -C && admin tenant export --tenant acme > "$backup.partial" &&
-  mv -n "$backup.partial" "$backup")
+docker compose -f deploy/docker-compose.yml exec server \
+  xlarge-server admin tenant export --tenant acme --out /srv/xlarge/files/acme-$(date +%F).xlarge
+docker compose -f deploy/docker-compose.yml cp \
+  server:/srv/xlarge/files/acme-$(date +%F).xlarge /somewhere/that/is/not/this/machine/
 ```
 
-On an isolated empty machine run step 1 only. Define the same functions
-and set `backup` to the saved file. Use the original workspace name. Disable mail and outgoing integrations.
+One file holds the workspace's rows and its files. Put it back under a new name
+to check it, while the original goes on working:
+
+```sh
+docker compose -f deploy/docker-compose.yml exec server \
+  xlarge-server admin tenant import --tenant acme_restored --file /srv/xlarge/files/acme-2026-09-24.xlarge
+docker compose -f deploy/docker-compose.yml exec server xlarge-server admin user list --tenant acme_restored
+docker compose -f deploy/docker-compose.yml exec server xlarge-server admin audit --tenant acme_restored
+```
+
+A takeout made by an older build is brought up to this one as it is restored.
+
+Both `admin audit` and `restore-check` print the entry count and the chain's
+head (the newest entry's number and hash), or `no head` for an empty chain.
+
+The same check in one command, which takes the newest takeout of a workspace
+from a folder (named `<key>-<YYYY-MM-DD>.xlarge`, as the export above names
+them), restores it under a throwaway name, reads its people, files and chain,
+and removes it again:
+
+```sh
+docker compose -f deploy/docker-compose.yml exec server \
+  xlarge-server admin tenant restore-check --tenant acme --dir /srv/xlarge/files
+```
+
+Without `--tenant` it takes one of the newest night's takeouts, whoever's, a
+different workspace's each day in the order of their keys: for a server with
+many workspaces and none of them the one to check. `--file <path>` tries one
+takeout, whatever it is called.
+
+### Putting it back on an empty server
+
+Rehearse this once before you need it. Keep `deploy/.env`, `deploy/secrets` and
+the platform's own erasure records somewhere else too: a workspace's file does
+not hold them.
+
+On an empty machine, run step 1 only. Define these two functions and set
+`backup` to the saved file. Use the original workspace name, and leave mail and
+outgoing integrations off until you have compared the result.
 **Stop the server before import.** The workspace is temporarily suspended,
 which can restart the serving container and interrupt an import inside it.
 Run the checks and import in a separate container. Start serving only on
 success. Keep the original copy if anything fails.
+
+```sh
+dc() { docker compose -f deploy/docker-compose.yml "$@"; }
+admin() { dc exec -T server xlarge-server admin "$@"; }
+```
 
 ```sh
 dc stop server &&
@@ -249,7 +305,7 @@ head number and hash from `admin audit` outside the database.
 
 On the next check, compare the hash at the saved number, even if the chain
 has grown. The audit screen omits hashes. In the workspace's SurrealDB
-database (`t_acme` for `acme`), run this read-only query, replacing `2` with
+database (`t_acme_restored` for `acme`), run this read-only query, replacing `2` with
 the saved number.
 
 ```sql
@@ -259,7 +315,7 @@ SELECT VALUE hash FROM audit WHERE seq = 2;
 Expect one value equal to the saved hash. Investigate an empty result or a
 different hash, even if the current head has a higher number.
 
-To check a backup, use the retained import above (`t_acme`) and a
+To check a backup, use the retained import above (`t_acme_restored`) and a
 head saved from the original workspace before the backup. Import adds a new
 entry. `restore-check` deletes its temporary copy before you can query it.
 
@@ -297,21 +353,23 @@ werden getrennt gezählt. Rückgabecode 0 bedeutet gleich, 1 unterschiedlich,
 
 ### Ordinary upgrades
 
-Pause writes and complete step 5 first. Keep the old image and commit,
-a consistent offline snapshot of **both** volumes, and the matching
-configuration and secrets. From the source checkout on main run
-
 ```sh
-git rev-parse HEAD
+git rev-parse HEAD   # note it: it is the build you go back to
 git pull --ff-only && docker compose -f deploy/docker-compose.yml up -d --build &&
   curl --retry 12 --retry-connrefused --retry-delay 5 -f http://127.0.0.1:3001/health
 ```
 
-Wait for health, sign in and repeat the comparisons before allowing writes.
-Startup migrates schemas. To go back, stop the new stack, retain its volumes
-and restore the snapshot with the old image and configuration on an isolated
-host. Never point old code at migrated data. Recheck before switching traffic.
-Reconcile any later writes first. `xlarge rollback` only knows installer updates.
+The same volumes, a new image. The server brings every workspace up to its own
+schema as it starts, including the rows an older build wrote; there are no
+migration files to run and nothing to undo by hand. Sessions survive it: people
+signed in before are still signed in after. Take a backup first anyway.
+
+**Going back.** An older build cannot read what a newer one migrated. So before
+an upgrade you may want to undo, pause writes, stop the stack and copy both
+volumes, and keep that copy with the old image, commit, `deploy/.env` and
+`deploy/secrets`. To go back, stop the new stack, keep its volumes, and start
+the old build on the copy. What was written after the upgrade is not in it.
+`xlarge rollback` knows only the updates the installer made.
 
 ## What this install cannot verify yet
 

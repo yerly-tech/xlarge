@@ -19,6 +19,10 @@
   <a href="https://ratatui.rs/"><img alt="Built With Ratatui" src="https://img.shields.io/badge/Built_With_Ratatui-000?logo=ratatui&logoColor=fff"></a>
 </p>
 
+Destek: GitHub Issues, GitHub Discussions ve
+[info@yerly.tech](mailto:info@yerly.tech). Laboratuvar dikeyi gibi ücretli
+parçalar yalnız barındırılan hizmette çalışır.
+
 ## Neden Yerly XL
 
 - **Türkiye için yapıldı.** e-Fatura ve e-Arşiv belgeleri (UBL-TR), tekdüzen
@@ -50,16 +54,20 @@ değil: yalnız barındırılan hizmette çalışan, kapalı `xlarge-lims` dikey
 
 ## Ne durumda
 
-Henüz 0.1 aşamasında. Günlük işlerinde kullanan şirket, imzalı sürüm ve
-bağımsız güvenlik denetimi henüz yok. Kodun çoğunu tek geliştiricinin
-yönetiminde ajanlar yazdı. 4.900'den fazla test var. Bordro beta.
-1.0'a kadar şema ve API değişebilir. Bkz. `CHANGELOG.md` ve `docs/adr/`.
+Erken (0.1): bugün hiçbir şirket günlük işini bunun üzerinde yürütmüyor, ilk
+imzalı sürüm daha çıkmadı ve bağımsız bir güvenlik denetiminden geçmedi. Kodun
+büyük bölümünü, tek bir geliştiricinin yönetiminde yapay zekâ kodlama ajanları
+yazdı; kod 4.900'ü aşkın test ve otomatik kontrollerle denetleniyor. Bir sorunu
+nasıl bildireceğinizi [`SECURITY.md`](SECURITY.md) anlatıyor. Bordro modülü
+beta olarak işaretli. 1.0'a kadar bir sürüm veritabanı yapısını ve API'yi
+değiştirebilir; her sürümde neyin değiştiği `CHANGELOG.md` içinde yazılı;
+alınan kararlar `docs/adr/` altında.
 
 ## Deneyin
 
-İlk kurulum için depoyu klonlayın. Kök dizinde Docker Compose v2 ve
-OpenSSL gerekir. Çalıştırmak için 4 GB, derlemek için 12 GB bellek
-(veya 8 GB ve 4 GB takas alanı) ayırın.
+Çalıştırmak için Docker (Compose v2 ile), OpenSSL ve 4 GB bellek yeterli.
+Programı derlemek daha çok bellek ister: 12 GB, ya da 8 GB bellek ve 4 GB takas
+alanı (ayrıntısı `docs/self-host.md` içinde). Deponun bir kopyasında:
 
 ```sh
 (
@@ -78,16 +86,20 @@ printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' R
 [ -e deploy/secrets/smtp_url ] || : > deploy/secrets/smtp_url
 chmod 644 deploy/secrets/*
 docker compose -f deploy/docker-compose.yml up -d --build
-printf 'E-mail: '
+printf 'E-posta: '
 read -r owner
 docker compose -f deploy/docker-compose.yml exec server \
   xlarge-server admin tenant create --tenant acme --name Acme --owner "${owner:?}"
 )
 ```
 
-Tüm topluluk modülleri açılır. `/health` yanıtı `ok` olunca aynı makinede http://127.0.0.1:3001
-adresinde **Kodum var** seçin. Girdiğiniz adresi ve ekrandaki tek
-kullanımlık kodu yazın. [İlk gün](docs/first-day.md) · [Kurulum](docs/self-host.md)
+Son komut e-posta adresinizi sorar, bütün topluluk modülleriyle bir çalışma
+alanı açar ve bir giriş kodu yazar. Aynı makinede http://127.0.0.1:3001
+adresini açın, "Kodum var" seçeneğine tıklayın
+(tarayıcınız İngilizceyse "I have a code") ve e-posta adresinizle bu kodu
+girin. Arayüzün dilini sonra menüden değiştirebilirsiniz. Sonrasını
+[`docs/first-day.md`](docs/first-day.md), her satırın ne yaptığını
+[`docs/self-host.md`](docs/self-host.md) anlatıyor.
 
 ## Buradan başlayın
 
@@ -103,29 +115,39 @@ kullanımlık kodu yazın. [İlk gün](docs/first-day.md) · [Kurulum](docs/self
 
 ## Kendi sunucunuzda, ücretsiz
 
-İlk imzalı sürüme kadar [kaynaktan kurun](docs/self-host.md).
-[`xlarge`](docs/installer.md) makineyi denetler, doğrulayamadığı sürümü
-reddeder. Terminal arayüzü, `--json` ve MCP ile kurulum, durum, günlük,
-yedek ve güncelleme sunar. `xlarge fleet` birden çok sunucuyu izler.
+Çekirdeği herkes kendi şirketi için, kendi sunucusunda ücretsiz
+çalıştırabilir.
+[`docs/self-host.md`](docs/self-host.md), boş bir makineden ilk yedeğe ve ilk
+güncellemeye kadar yolu anlatır.
+
+[`xlarge`](docs/installer.md) bu iş için yazılmış bir kurulum aracı: makineyi
+denetler, programı Docker ile kurar; durumu, kayıtları, yedekleri ve
+güncellemeleri gösterir. İmzalı ilk sürüm henüz çıkmadı. Çıkana kadar
+`docs/self-host.md`'de anlatıldığı gibi kaynaktan kurun; araç, doğrulayamadığı
+bir sürümü kurmayı reddeder.
 
 ## Barındırılan hizmet
 
-Aboneliğe işletim, yedek ve güncelleme dahildir. [Kayıt kapalı](docs/plans.md).
-[Laboratuvar demosu](https://xl.yerly.app) ertesi gün silinir.
-İşletim ve sektörel eklentiler kapalı kaynaklıdır ve hizmete özeldir.
-İstisna, kendi sunucunuzdaki e-belge eklentisidir (spec 184).
+Yerly Tech aynı kodu sizin için de çalıştırır: sunucu, yedek ve güncelleme
+bizden, küçük bir abonelik karşılığında. Hukuki metinler yayımlanana kadar
+kayıt kapalıdır ([`docs/plans.md`](docs/plans.md)). Bugün
+[xl.yerly.app](https://xl.yerly.app) herkese açık demodur: ertesi gün silinen
+bir laboratuvar deneme alanı, saklanacak bir çalışma alanı değil. Barındırılan
+hizmet için [info@yerly.tech](mailto:info@yerly.tech) adresine yazın; daha
+fazlası [xl.yerly.app](https://xl.yerly.app) sayfasında.
 
 ## Destek ve katkı
 
-Destek için GitHub Issues, Discussions veya Lisans bölümündeki adresi kullanın. Açıkları `SECURITY.md`
-uyarınca özel olarak bildirin. İlk katkı için `CLA.md` kabulü gerekir.
+Soru ve hata bildirimleri için GitHub Issues ve GitHub Discussions'ı
+kullanabilir ya da [info@yerly.tech](mailto:info@yerly.tech) adresine
+yazabilirsiniz. Bir güvenlik açığını herkese açık bir kayıtla bildirmeyin;
+[`SECURITY.md`](SECURITY.md)'deki yolu izleyin.
 
-## Derleme ve test
-
-Git, kararlı Rust (rustfmt ve clippy), C derleyicisi, Node.js 22.12+ ve
-just gerekir. Tek modül için `just module check uom`, tam denetim için
-`just contributor-check` (120 GB boş disk). Testler bellekte çalışır.
-[Ayrıntılar](CONTRIBUTING.md).
+Katkı yapmak isterseniz [`CONTRIBUTING.md`](CONTRIBUTING.md) ile başlayın.
+İlk pull request'iniz, Yerly XL Katkıcı Lisans Sözleşmesi'ni (`CLA.md`)
+kabul ettiğinizde birleştirilir.
+Geliştirici belgeleri İngilizcedir; bir çeviri katkısı da memnuniyetle
+karşılanır.
 
 ## Teşekkürler
 
