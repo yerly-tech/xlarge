@@ -351,6 +351,223 @@ async fn a_return_made_again_leaves_nothing_open_for_goods_that_came_back() -> R
     Ok(())
 }
 
+/// The same two of 100, and now the second return is the mistake. The 24 its
+/// line could not take stood closed beside the first line's return. The
+/// customer has the second line again, so the whole 120 of it is open.
+#[tokio::test]
+async fn a_void_opens_what_another_document_closed_at_the_invoice_s_end() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let sale = issue_lines(&world, "TRY", None, &[("1", "100"), ("1", "100")], 0).await?;
+    let id = &sale.row.id;
+    old_credit(&world, &sale, "20", (2_400, 400)).await?;
+    let old = old_return(&world, &sale, 1, "1", (12_000, 2_000, 0)).await?;
+    let (second, of_second) = return_part(&world, id, 2, "1").await?;
+    assert_eq!((second.net, second.vat), (d("80"), d("16")));
+    collections::void_return(&world.ctx, old).await?;
+    let (first, of_first) = return_part(&world, id, 1, "1").await?;
+    assert_eq!((first.net, first.vat), (d("80"), d("16")));
+    check_reversed(&world, id).await?;
+    collections::void_return(&world.ctx, of_second).await?;
+    twice(&world).await?;
+    check_note_balance(&world, id, d("120")).await?;
+    let on = books(&world).await?;
+    assert_eq!((on.receivable, on.output_vat), (d("120"), d("20")));
+    assert_profit(&world, d("100")).await?;
+    // The first return stands, and voiding it has nothing more to open.
+    collections::void_return(&world.ctx, of_first).await?;
+    twice(&world).await?;
+    check_note_balance(&world, id, d("216")).await?;
+    assert_eq!(stored_closings(&world, &sale).await?.len(), 2);
+    // Whichever line comes back last now, the invoice ends and closes once.
+    assert_eq!(return_units(&world, id, 2, "1").await?.net, d("100"));
+    assert_eq!(return_units(&world, id, 1, "1").await?.net, d("80"));
+    check_reversed(&world, id).await?;
+    assert_eq!(stored_closings(&world, &sale).await?.len(), 2);
+    Ok(())
+}
+
+/// A return of one line on a day of its own.
+async fn return_on(world: &World, sale: &Invoice, position: i64, day: &str) -> Result<()> {
+    let back = collections::start_return(
+        &world.ctx,
+        NewReturn {
+            id: sale.row.id.clone(),
+            document_kind: "return_form".into(),
+            document_number: None,
+            document_on: day.into(),
+            note: None,
+        },
+    )
+    .await?;
+    let line = NewReturnLine {
+        id: back.row.id,
+        position,
+        qty: d("1"),
+    };
+    collections::add_return_line(&world.ctx, line).await?;
+    Ok(())
+}
+
+/// Three of 100 dollars, and a price credit ends the invoice. The 24 closed
+/// beside it is what the second line's return could not take. The third line's
+/// void leaves that closed, because the second is back; the second's opens it.
+#[tokio::test]
+async fn a_void_opens_what_a_price_credit_closed_for_the_whole_invoice() -> Result<()> {
+    let world = closing_world("USD").await?;
+    let lines = [("1", "100"), ("1", "100"), ("1", "100")];
+    let sale = issue_lines(&world, "USD", Some("41.5"), &lines, 0).await?;
+    let id = &sale.row.id;
+    old_credit(&world, &sale, "20", (99_600, 16_600)).await?;
+    let old = old_return(&world, &sale, 1, "1", (498_000, 83_000, 0)).await?;
+    let (_, third) = return_part(&world, id, 3, "1").await?;
+    let (second, of_second) = return_part(&world, id, 2, "1").await?;
+    assert_eq!(second.net, d("80"));
+    collections::void_return(&world.ctx, old).await?;
+    let note = credit_at(&world, id, 1, "80").await?;
+    check_reversed(&world, id).await?;
+    let closed = stored_closings(&world, &sale).await?;
+    assert_eq!((closed.len(), closed[0].0, closed[0].1), (1, 2_000, 400));
+    let entries = journal(&world).await?;
+    assert_eq!(
+        closings(&entries)[0].0,
+        format!("closing:note:{}:1", note.id)
+    );
+
+    collections::void_return(&world.ctx, third).await?;
+    twice(&world).await?;
+    check_note_balance(&world, id, d("120")).await?;
+    let on = books(&world).await?;
+    assert_eq!((on.receivable, on.output_vat), (d("4980"), d("830")));
+    assert_eq!(stored_closings(&world, &sale).await?.len(), 1);
+    collections::void_return(&world.ctx, of_second).await?;
+    twice(&world).await?;
+    check_note_balance(&world, id, d("240")).await?;
+    let on = books(&world).await?;
+    assert_eq!((on.receivable, on.output_vat), (d("9960"), d("1660")));
+    assert_profit(&world, d("8300")).await?;
+    let read = notes::get(&world.handle, &note.id).await?;
+    assert_eq!((read.net, read.vat), (note.net, note.vat));
+
+    credit_at(&world, id, 3, "60").await?;
+    credit_at(&world, id, 2, "100").await?;
+    credit_at(&world, id, 3, "40").await?;
+    check_reversed(&world, id).await?;
+    let closed = stored_closings(&world, &sale).await?;
+    let nets: Vec<i64> = closed.iter().map(|row| row.0).collect();
+    assert_eq!(nets, [2_000, -2_000], "opened once");
+    Ok(())
+}
+
+/// The document the 24 was closed beside is of August, and August is closed
+/// when the other return is voided. Posted already, the 24 is reversed on the
+/// run's day and August keeps what it had. Not posted yet, it never is, while
+/// the return it stood beside still waits for its month.
+#[tokio::test]
+async fn a_void_opens_what_stood_in_a_closed_month_on_its_own_day() -> Result<()> {
+    for posted_before in [true, false] {
+        let world = closing_world("TRY").await?;
+        let sale = issue_lines(&world, "TRY", None, &[("1", "100"), ("1", "100")], 0).await?;
+        let id = &sale.row.id;
+        old_credit(&world, &sale, "20", (2_400, 400)).await?;
+        let old = old_return(&world, &sale, 1, "1", (12_000, 2_000, 0)).await?;
+        let (_, second) = return_part(&world, id, 2, "1").await?;
+        collections::void_return(&world.ctx, old).await?;
+        twice(&world).await?;
+        let august = || "2026-08".to_string();
+        if posted_before {
+            return_on(&world, &sale, 1, "2026-08-31").await?;
+            twice(&world).await?;
+        }
+        ledger::close(&world.ctx, Closing { id: august() }).await?;
+        if !posted_before {
+            return_on(&world, &sale, 1, "2026-08-31").await?;
+            let ran = posting::run(&world.ctx).await?;
+            assert_eq!((ran.posted, ran.waiting), (0, 2), "{ran:?}");
+        }
+        check_note_balance(&world, id, d("0")).await?;
+        let of_august = async || -> Result<Vec<String>> {
+            let mut found = world
+                .handle
+                .conn()
+                .query(
+                    "SELECT VALUE document FROM journal_entry WHERE (ledger ?? 'VUK') = 'VUK'
+                     AND day < '2026-09-01' ORDER BY document",
+                )
+                .await
+                .map_err(AppError::from)?;
+            found.take(0).map_err(AppError::from)
+        };
+        let before = of_august().await?;
+        assert_eq!(before.len(), if posted_before { 2 } else { 0 });
+
+        collections::void_return(&world.ctx, second).await?;
+        let ran = posting::run(&world.ctx).await?;
+        assert_eq!(
+            (ran.posted, ran.reversed, ran.waiting),
+            if posted_before { (0, 2, 0) } else { (0, 1, 1) },
+            "{ran:?}"
+        );
+        assert_eq!(of_august().await?, before, "a closed month keeps its own");
+        check_note_balance(&world, id, d("120")).await?;
+        if !posted_before {
+            let reopening = Reopening {
+                id: august(),
+                reopen_reason: "The return belongs to it".into(),
+            };
+            ledger::reopen(&world.ctx, reopening).await?;
+        }
+        twice(&world).await?;
+        let on = books(&world).await?;
+        assert_eq!((on.receivable, on.output_vat), (d("120"), d("20")));
+        return_units(&world, id, 2, "1").await?;
+        twice(&world).await?;
+        check_note_balance(&world, id, d("0")).await?;
+        let on = books(&world).await?;
+        assert_eq!((on.receivable, on.output_vat), (d("0"), d("0")));
+    }
+    Ok(())
+}
+
+/// Two people void the second line's return at one moment, while a third voids
+/// another. Who comes late is refused, and a stale one asks again. What stands
+/// beside the first line's return is opened once.
+#[tokio::test]
+async fn two_voids_at_one_moment_open_a_difference_once() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let lines = [("1", "100"), ("1", "100"), ("1", "100")];
+    let sale = issue_lines(&world, "TRY", None, &lines, 0).await?;
+    let id = &sale.row.id;
+    old_credit(&world, &sale, "20", (2_400, 400)).await?;
+    let old = old_return(&world, &sale, 1, "1", (12_000, 2_000, 0)).await?;
+    let (_, second) = return_part(&world, id, 2, "1").await?;
+    let (_, third) = return_part(&world, id, 3, "1").await?;
+    collections::void_return(&world.ctx, old).await?;
+    return_units(&world, id, 1, "1").await?;
+    check_reversed(&world, id).await?;
+    let void = |of: &Voiding| collections::void_return(&world.ctx, of.clone());
+    let (one, again, other) = tokio::join!(void(&second), void(&second), void(&third));
+    assert!(one.is_err() || again.is_err(), "one return is voided once");
+    let voided = [one.is_ok() || again.is_ok(), other.is_ok()];
+    for refused in [one, again, other].into_iter().filter_map(Result::err) {
+        println!("refused: {}", refused.code);
+        let late = ["invoice.stale", "invoice.already_voided"];
+        assert!(late.contains(&refused.code.as_str()), "{refused:?}");
+    }
+    for (done, of) in voided.into_iter().zip([&second, &third]) {
+        if !done {
+            void(of).await?;
+        }
+    }
+    twice(&world).await?;
+    check_note_balance(&world, id, d("240")).await?;
+    let nets = stored_closings(&world, &sale).await?;
+    let nets: Vec<i64> = nets.iter().map(|row| row.0).collect();
+    assert_eq!(nets, [2_000, -2_000]);
+    return_units(&world, id, 3, "1").await?;
+    return_units(&world, id, 2, "1").await?;
+    check_reversed(&world, id).await
+}
+
 /// 3 x 1.006 is 3.02. Three old returns took 1.01 each, so the 100 beside it
 /// came back for 99.99. The last of the three is made again for the 1.00 left.
 #[tokio::test]

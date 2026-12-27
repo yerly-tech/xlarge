@@ -16,6 +16,10 @@ const GOODS: [(i64, i64); 5] = [(10, 10), (10, 20), (20, 15), (30, 20), (30, 30)
 /// took 2, and of 2 x 1.3 and 3 x 1.3 each took 1. The two of 2 x 1.3 bring all
 /// its goods back and leave 1 of its net.
 const ROUNDED: [(i64, i64); 4] = [(10, 10), (20, 15), (20, 13), (30, 13)];
+/// Nets of 100, 101 and 100, dear enough that a rounding is not a price.
+const DEAR: [(i64, i64); 3] = [(10, 1_000), (20, 505), (30, 334)];
+/// What a document rounds at most of what is owed, in smallest amounts.
+const ROUNDING: i64 = 1;
 /// VAT per cent, and tenths of it withheld.
 const TAXES: [(i64, i64); 10] = [
     (0, 0),
@@ -42,6 +46,8 @@ struct Counts {
     closed: u64,
     documents: u64,
     voids: u64,
+    /// Differences a void opened beside a document that stands.
+    opened: u64,
     /// Orders that left the customer a net a person had typed past the invoice.
     typed: u64,
     /// Documents after which the invoice had more VAT or withholding back than
@@ -57,6 +63,7 @@ impl Counts {
         self.closed += other.closed;
         self.documents += other.documents;
         self.voids += other.voids;
+        self.opened += other.opened;
         self.typed += other.typed;
         self.past += other.past;
         self.ahead += other.ahead;
@@ -69,10 +76,12 @@ struct Sale {
     drawn: Vec<Drawn>,
     places: u32,
     round_at: RoundAt,
+    /// The sizes a credit has: every so many smallest amounts, and the rest.
+    step: i64,
 }
 
 /// An invoice part of the way back.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 struct Way {
     now: Standing,
     goods: Vec<Decimal>,
@@ -88,10 +97,14 @@ struct Way {
     voids: usize,
     voided: bool,
     next: usize,
+    /// What the credits a person typed took off what is owed on each line, and
+    /// what the returns that stand did.
+    typed: Vec<i64>,
+    returned: Vec<i64>,
 }
 
 /// A return as it was recorded.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 struct Back {
     id: String,
     goods: Decimal,
@@ -133,6 +146,7 @@ impl Sale {
             drawn: drawn.to_vec(),
             places,
             round_at,
+            step: 1,
         }))
     }
 
@@ -161,6 +175,8 @@ impl Sale {
             voids: 0,
             voided: false,
             next: 0,
+            typed: vec![0; self.lines.len()],
+            returned: vec![0; self.lines.len()],
         })
     }
 
@@ -289,6 +305,8 @@ impl Sale {
         next.now.taken += base_settled;
         for closing in &closings {
             assert_ne!((closing.net, closing.vat, closing.withheld), (0, 0, 0));
+            // Only an older build's document leaves some of the net.
+            assert!(way.now.credits.older || closing.net == 0, "{}", told());
             next.now
                 .credits
                 .add_base(closing.base_vat, closing.base_withheld)?;
@@ -333,7 +351,7 @@ impl Sale {
             return Ok(());
         };
         let id = document.trim_start_matches("return:");
-        let back = now.reopen(id, "", self.places)?;
+        let back = now.reopen(id, &self.lines, "", self.places)?;
         assert_eq!(back.len(), closings.len(), "{}", told());
         assert_eq!(books(&now), books(&before.now), "{}", told());
         Ok(())
@@ -383,7 +401,7 @@ impl Sale {
 
     /// Voids the last document of a line, an old return or a new one. None when
     /// there is none, or when it is a credit.
-    fn undo(&self, way: &Way, at: usize) -> Result<Option<Way>> {
+    fn undo(&self, way: &Way, at: usize, counts: &mut Counts) -> Result<Option<Way>> {
         let mut next = way.clone();
         let Some(Some(back)) = next.documents[at].pop() else {
             return Ok(None);
@@ -403,17 +421,82 @@ impl Sale {
         credits.add(id, &took);
         credits.came_back(id, -back.goods, back.old.then_some(&took));
         credits.add_base(-back.base.0, -back.base.1)?;
-        let opened = next.now.reopen(&back.id, "", places)?;
+        let opened = next.now.reopen(&back.id, &self.lines, "", places)?;
         for closing in &opened {
             let line = next.now.credits.lines.entry(closing.line.clone());
             line.or_default().add(&closing.amounts(places));
         }
+        // An invoice with no old document opens what the return closed itself.
+        let own = format!("return:{}:void", back.id);
+        let others = opened.iter().filter(|closing| closing.document != own);
+        let others = others.count() as u64;
+        assert!(next.now.credits.older || others == 0, "{opened:?}");
+        counts.opened += others;
         next.closed -= opened.len();
         next.now.closed.extend(opened);
+        next.returned[at] -= payable(&back.took, places)?;
         next.voids -= 1;
         next.voided = true;
         next.waits = true;
+        self.still_open(&next)?;
+        // Each is posted once and reversed once, whatever opened it.
+        let live = entries(next.now.closed.clone());
+        let live = live.iter().filter(|(_, opened)| opened.is_none());
+        assert_eq!(live.count(), next.closed, "{next:?}");
         Ok(Some(next))
+    }
+
+    /// After a void, in whole numbers and never by asking `closing`. What is
+    /// open is no less than what the goods the customer still has cost by the
+    /// invoice, less what people typed into the credits of each line, as far as
+    /// its returns have not made up for that by taking less than their goods
+    /// cost, and less the rounding of the documents that stand. Nor is it more,
+    /// but for what those returns took less.
+    fn still_open(&self, way: &Way) -> Result<()> {
+        let mut all = 1;
+        for line in &self.lines {
+            all *= minor(line.row.qty, 1)?;
+        }
+        let (mut cost, mut credit, mut less) = (0, 0, 0);
+        for (at, line) in self.lines.iter().enumerate() {
+            let (due, qty) = (
+                payable(&Returned::of_line(line), self.places)?,
+                minor(line.row.qty, 1)?,
+            );
+            let goods = minor(way.goods[at], 1)?;
+            cost += due * goods * (all / qty);
+            let back = due * (qty - goods) * (all / qty);
+            let short = (back - way.returned[at] * all).max(0);
+            credit += (way.typed[at] * all - short).max(0);
+            less += short;
+        }
+        let stand: usize = way.documents.iter().map(Vec::len).sum();
+        let rounding = i64::try_from(stand).expect("a few") * ROUNDING * all;
+        let open = (way.now.owed - way.now.settled) * all;
+        assert!(
+            open >= cost - credit - rounding && open <= cost + less + rounding,
+            "open {} of {cost} less {credit}, in 1/{all}: {:?} {:?} {way:?}",
+            way.now.owed - way.now.settled,
+            self.drawn,
+            self.round_at
+        );
+        Ok(())
+    }
+
+    /// The lines that have not ended. One does by its net or by its goods.
+    fn open(&self, way: &Way) -> Vec<usize> {
+        (0..self.lines.len())
+            .filter(|&at| {
+                let net = way.now.credits.net_left(&self.lines[at]);
+                net > Decimal::ZERO && !way.goods[at].is_zero()
+            })
+            .collect()
+    }
+
+    fn credits(&self, left: i64) -> Vec<Take> {
+        let sizes = (1..).map(|times| times * self.step);
+        let less = sizes.take_while(|&size| size < left);
+        less.chain([left]).map(Take::Credit).collect()
     }
 
     /// Every way on from here with `documents` more, the first `old` of which
@@ -421,19 +504,14 @@ impl Sale {
     fn walk(&self, way: &Way, documents: usize, old: usize, counts: &mut Counts) -> Result<()> {
         if way.voids > 0 {
             for at in 0..self.lines.len() {
-                if let Some(next) = self.undo(way, at)? {
+                if let Some(next) = self.undo(way, at, counts)? {
                     counts.voids += 1;
-                    self.walk(&next, documents.max(1), 0, counts)?;
+                    let open = self.open(&next).len();
+                    self.walk(&next, documents.max(open), 0, counts)?;
                 }
             }
         }
-        // A line ends by its net or by its goods.
-        let open: Vec<usize> = (0..self.lines.len())
-            .filter(|&at| {
-                let net = way.now.credits.net_left(&self.lines[at]);
-                net > Decimal::ZERO && !way.goods[at].is_zero()
-            })
-            .collect();
+        let open = self.open(way);
         if open.is_empty() {
             if !way.waits {
                 return self.ended_well(way, counts);
@@ -459,7 +537,7 @@ impl Sale {
             let mut takes: Vec<Take> = if ending {
                 vec![Take::Credit(left)]
             } else {
-                (1..=left).map(Take::Credit).collect()
+                self.credits(left)
             };
             let mut qty = if ending { goods } else { Decimal::ONE };
             while qty <= goods && qty > Decimal::ZERO {
@@ -536,8 +614,12 @@ impl Way {
         let net = minor(took.net, places)?;
         self.did[at].net += net;
         let back = match how {
-            Take::Credit(_) => None,
+            Take::Credit(_) => {
+                self.typed[at] += payable(took, places)?;
+                None
+            }
             Take::Return(goods) => {
+                self.returned[at] += payable(took, places)?;
                 if old {
                     self.did[at].old += net;
                     self.did[at].old_goods += minor(goods, 1)?;
@@ -625,7 +707,7 @@ impl Sale {
     fn walk_upgraded(&self, start: &Way, counts: &mut Counts) -> Result<()> {
         for at in 0..self.lines.len() {
             let left = minor(self.lines[at].net, self.places)?;
-            let mut takes: Vec<Take> = (1..=left).map(Take::Credit).collect();
+            let mut takes = self.credits(left);
             let mut qty = Decimal::ONE;
             while qty <= start.goods[at] {
                 takes.push(Take::Return(qty));
@@ -715,6 +797,55 @@ fn nothing_is_left_to_pay_and_no_typed_credit_is_erased() {
     }
     println!("{counts:?}");
     assert!(counts.orders > 0 && counts.closed > 0 && counts.typed > 0 && counts.voids > 0);
+}
+
+/// Each invoice rounded both ways, with two returns voided anywhere. `undo`
+/// holds `still_open` after each void and `ended_well` comes at each end.
+fn voided_twice(invoices: &[Vec<Drawn>], step: i64, old: bool) -> Result<Counts> {
+    let mut counts = Counts::default();
+    for drawn in invoices {
+        for round_at in [RoundAt::Line, RoundAt::Total] {
+            let Some(mut sale) = Sale::of(drawn, Price::Excluded, round_at, 2)? else {
+                continue;
+            };
+            sale.step = step;
+            let mut start = sale.start(None)?;
+            start.voids = 2;
+            counts.invoices += 1;
+            if old {
+                sale.walk_upgraded(&start, &mut counts)?;
+            } else {
+                sale.walk(&start, 4, 0, &mut counts)?;
+            }
+        }
+    }
+    Ok(counts)
+}
+
+/// Dear lines an older build began, taxed alike and not.
+#[test]
+fn two_voids_leave_open_what_the_customer_still_has() -> Result<()> {
+    let two = lists(2, &DEAR[..2], &[TAXES[0], TAXES[7], TAXES[8]]);
+    let three = lists(3, &DEAR[..1], &[TAXES[0], TAXES[7]]);
+    for invoices in [two, three] {
+        let counts = voided_twice(&invoices, 50, true)?;
+        println!("{counts:?}");
+        assert!(counts.orders > 0 && counts.closed > 0 && counts.typed > 0);
+        assert!(counts.opened > 0);
+    }
+    Ok(())
+}
+
+/// With no old document a void opens what its own return closed: `undo` refuses
+/// anything else, and `take` a closed net.
+#[test]
+fn a_void_opens_nothing_more_where_no_document_is_old() -> Result<()> {
+    let invoices = lists(4, &GOODS[1..2], &TAXES[8..9]);
+    let counts = voided_twice(&invoices, 1, false)?;
+    println!("{counts:?}");
+    assert!(counts.orders > 0 && counts.closed > 0 && counts.voids > 0);
+    assert_eq!((counts.opened, counts.typed), (0, 0));
+    Ok(())
 }
 
 #[test]

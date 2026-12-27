@@ -395,7 +395,8 @@ pub async fn void_return(ctx: &Ctx, input: Voiding) -> Result<Return> {
         .ok_or_else(|| AppError::new("invoice.void_needs_a_reason").on_field("voidReason"))?;
     let mut standing = crate::allocation::standing(handle, &invoice, Some(&found.id)).await?;
     let places = u32::try_from(invoice.row.places).unwrap_or(2);
-    let closings = standing.reopen(&found.id, &ctx.today().to_string(), places)?;
+    let sources = crate::allocation::reversible(&invoice.lines, places)?;
+    let closings = standing.reopen(&found.id, &sources, &ctx.today().to_string(), places)?;
     let differences = standing.closing_fx(
         0,
         0,

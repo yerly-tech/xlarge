@@ -320,6 +320,14 @@ impl Returned {
         }
     }
 
+    /// Whether each amount lies between nought and what `all` has of it.
+    fn part_of(&self, all: &Returned) -> bool {
+        let part = |own: Decimal, all: Decimal| {
+            own >= all.min(Decimal::ZERO) && own <= all.max(Decimal::ZERO)
+        };
+        part(self.net, all.net) && part(self.vat, all.vat) && part(self.withheld, all.withheld)
+    }
+
     /// Each amount no further above nought than what `left` still has of it.
     fn at_most(&self, left: &Returned) -> Returned {
         let most = |own: Decimal, left: Decimal| own.min(left.max(Decimal::ZERO));

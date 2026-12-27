@@ -22,8 +22,18 @@
 //!
 //! Both are worked out from the documents alone, so what is closed already is
 //! never closed again. It is stored here beside the document that ended the
-//! line and posted as an entry of its own. A void takes back what its return
-//! closed. An invoice whose documents add up to its lines never gets one.
+//! line and posted as an entry of its own. An invoice whose documents add up to
+//! its lines never gets one.
+//!
+//! A void opens again what its return closed. When it gives a line back to the
+//! customer, the invoice has not ended any more, so it also opens what was
+//! closed at the invoice's end, whichever document that stands beside, and the
+//! document that next ends the invoice closes what is left then. A difference
+//! stays closed only where the lines that are still ended leave that much
+//! themselves: their goods are back whatever becomes of the others. On an invoice with no document
+//! from before schema 43 all there is to close is the smallest amounts of tax
+//! that rounding on the total put on a line, so there a void opens what its
+//! return closed and nothing else.
 
 use xlarge_platform::formula;
 
@@ -34,8 +44,8 @@ use super::*;
 /// signed as a price credit's: above nought is taken off the invoice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SurrealValue)]
 pub(crate) struct Closing {
-    /// The document that ended the line: `note:<id>`, `return:<id>`, or
-    /// `void_return:<id>`, which takes back what its return had closed.
+    /// The document that ended the line: `note:<id>` or `return:<id>`. With
+    /// `:void` after it, the row that opens again what it had closed there.
     pub document: String,
     pub line: String,
     pub position: i64,
@@ -67,9 +77,9 @@ impl Closing {
     }
 
     /// The same difference the other way round.
-    fn undone(&self, document: String, day: &str) -> Result<Closing> {
+    fn undone(&self, day: &str) -> Result<Closing> {
         Ok(Closing {
-            document,
+            document: format!("{}{OPENED}", self.document),
             line: self.line.clone(),
             position: self.position,
             day: day.to_string(),
@@ -85,21 +95,24 @@ impl Closing {
     }
 }
 
+/// What the document of a row that opens a difference again ends with.
+const OPENED: &str = ":void";
+
 /// The differences as the posting run and a profit read them: each with the day
-/// its return was voided, when it was. What took one back is not an entry of its
+/// a void opened it again, when one did. What opened it is not an entry of its
 /// own. So a difference is posted, waits for a closed month and is reversed as
-/// its return is.
+/// a return is.
 pub(crate) fn entries(closings: Vec<Closing>) -> Vec<(Closing, Option<String>)> {
     let undone: BTreeMap<(String, i64), String> = closings
         .iter()
         .filter_map(|back| {
-            let closed = back.document.strip_prefix("void_")?;
+            let closed = back.document.strip_suffix(OPENED)?;
             Some(((closed.to_string(), back.position), back.day.clone()))
         })
         .collect();
     closings
         .into_iter()
-        .filter(|closing| !closing.document.starts_with("void_"))
+        .filter(|closing| !closing.document.ends_with(OPENED))
         .map(|closing| {
             let of = (closing.document.clone(), closing.position);
             let day = undone.get(&of).cloned();
@@ -192,6 +205,29 @@ impl Credits {
         })
     }
 
+    /// What the documents of a line leave of it: what it closes for itself once
+    /// it has ended.
+    fn own(&self, line: &Line, places: u32) -> Result<Returned> {
+        let mut left = Returned::of_line(line).less(&self.documents_of(line).took);
+        let past = Returned::default().less(&left);
+        left.add(&typed(&past, &self.rounded_up(line, places)?));
+        Ok(left)
+    }
+
+    /// What the lines that have ended leave together. A down payment leaves what
+    /// it took off the invoice.
+    fn ended_leave(&self, lines: &[Line], places: u32) -> Result<Returned> {
+        let mut leave = Returned::default();
+        for line in lines.iter().filter(|line| self.ended(line)) {
+            if line.row.line_kind == "down_payment" {
+                leave.add(&Returned::of_line(line));
+            } else {
+                leave.add(&self.own(line, places)?);
+            }
+        }
+        Ok(leave)
+    }
+
     /// What a document counted here closes, now that it has ended `line` or the
     /// whole invoice: none when it ended neither, or when nothing is left.
     /// `lines` are `reversible` ones, and `more` says the document still has
@@ -215,11 +251,9 @@ impl Credits {
             left.add(&typed(&took.less(invoice), &rounded));
             left
         } else if self.ended(line) {
-            let own = Returned::of_line(line);
-            let past = self.documents_of(line).took.less(&own);
-            let mut left = own.less(&self.lines.get(&line.row.id).cloned().unwrap_or_default());
-            left.add(&typed(&past, &self.rounded_up(line, places)?));
-            left.at_most(&whole)
+            let counted = self.lines.get(&line.row.id).cloned().unwrap_or_default();
+            let closed = counted.less(&self.documents_of(line).took);
+            self.own(line, places)?.less(&closed).at_most(&whole)
         } else {
             return Ok(None);
         };
@@ -286,15 +320,30 @@ impl Standing {
         Ok(out)
     }
 
-    /// Takes back what a return closed, now that the return is voided.
-    pub(crate) fn reopen(&mut self, id: &str, day: &str, places: u32) -> Result<Vec<Closing>> {
-        let closed = format!("return:{id}");
+    /// Opens again what the voided return `id` closed and, unless every line has
+    /// ended without it, what the lines that have do not leave themselves. This
+    /// leaves the return out already; `lines` are `reversible` ones.
+    pub(crate) fn reopen(
+        &mut self,
+        id: &str,
+        lines: &[Line],
+        day: &str,
+        places: u32,
+    ) -> Result<Vec<Closing>> {
+        let own = format!("return:{id}");
+        let given_back = self.credits.older && !self.credits.all_ended(lines);
+        let mut leave = self.credits.ended_leave(lines, places)?;
         let mut out = Vec::new();
-        for closing in self.closed.clone() {
-            if closing.document != closed {
+        for (closing, opened) in entries(self.closed.clone()) {
+            if opened.is_some() {
                 continue;
             }
-            let back = closing.undone(format!("void_return:{id}"), day)?;
+            let of = closing.amounts(places);
+            if closing.document != own && (!given_back || of.part_of(&leave)) {
+                leave = leave.less(&of);
+                continue;
+            }
+            let back = closing.undone(day)?;
             self.count(
                 back.payable()?,
                 back.base_settled,

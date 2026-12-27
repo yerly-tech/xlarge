@@ -322,6 +322,10 @@ name it (spec 020).
   which of the two it closes. 120, the withheld account and 391 then end at
   nought, but for such a typed credit. Voiding that return reverses the entry
   with the return's own, and one of a closed month waits as the return does.
+  A void that gives a line back also opens what was closed at the invoice's
+  end, whichever document it was closed beside, and the document that next ends
+  the invoice closes what is left then. It stays closed only where the lines
+  that are still ended leave that much themselves.
   Documents already issued never change. When old documents alone ended every
   line, what they left stays until another document follows. An invoice whose
   documents add up to its lines gets no such entry, so one rounded line by
