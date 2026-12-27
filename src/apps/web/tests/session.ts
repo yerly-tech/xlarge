@@ -86,6 +86,15 @@ export async function labels(page: Page): Promise<(code: string) => string> {
  * seed data through the API rather than through a form.
  */
 export async function signIn(page: Page): Promise<string> {
+  // Keep the full report, including the component path and source location.
+  // A soft assertion lets the walk exercise the rest of the screen too.
+  page.on("console", (message) => {
+    if (message.type() === "warning" || message.type() === "error") {
+      expect.soft(message.text()).not.toMatch(
+        /^\[(STRICT_READ_UNTRACKED|PENDING_ASYNC_UNTRACKED_READ|UNTRACKED_READ_AFTER_AWAIT|CAUGHT_REACTIVE_READ)\]/,
+      );
+    }
+  });
   await page.goto("/");
   const text = await labels(page);
 

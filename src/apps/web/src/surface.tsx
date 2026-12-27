@@ -466,7 +466,8 @@ export function createSurface(
     lang?: string,
   ): { headers: Record<string, string>; atTheDoor: boolean; finish: (attempt: Attempt) => void } {
     const base = headers(lang);
-    const atTheDoor = workspace() === null && action.startsWith("auth.");
+    // Only an authentication attempt needs to know whether it began before sign-in.
+    const atTheDoor = action.startsWith("auth.") && workspace() === null;
     if (isRead(action)) return { headers: base, atTheDoor, finish: () => {} };
     const slot = intentSlot(action, from);
     const payload = payloadOf(context ?? {});
