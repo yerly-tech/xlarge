@@ -584,7 +584,7 @@ async fn switch_before_the_advance(
     places: i64,
 ) -> Result<()> {
     let mut turn = xlarge_platform::series::hold(&world.handle).await;
-    loop {
+    for _ in 0..30 {
         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
         match drafted_for(world, order).await? {
             Some((id, 1)) => {
@@ -601,6 +601,7 @@ async fn switch_before_the_advance(
             }
         }
     }
+    panic!("the order {order} got no draft with its one line before the advance");
 }
 
 /// An advance is asked whether it fits the draft and then waits its turn. When
