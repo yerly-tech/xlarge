@@ -1,15 +1,31 @@
-//! What the documents of a line did not take back, or took too much, closed once
-//! the line is wholly taken back.
+//! What the documents of an invoice did not take back, or took too much, closed
+//! once.
 //!
 //! Every note and return says the tax of its own net (`running`), the last one
-//! too, so together they can end a little off the line. There are two causes.
-//! Rounding on the invoice's total can put more or less tax on a line than any
-//! file may carry on its net. And before schema 43 each return rounded its own
-//! share and a price credit gave back no withholding; those documents and
-//! their entries stay as they are. What is still missing when the line ends,
-//! or was taken too much, is stored here beside the document that ended it and
-//! posted as an entry of its own. An invoice whose documents add up to its
-//! lines never gets one.
+//! too, so together they can end a little off their line. Rounding on the
+//! invoice's total can put more or less tax on a line than any file may carry
+//! on its net. And before schema 43 each return rounded its own share and a
+//! price credit gave back no withholding; those documents and their entries
+//! stay as they are.
+//!
+//! The rule. A line has ended when all its net or all its goods are back. Once
+//! every line has, nobody can take anything back any more, and the document
+//! that ended the last one closes what is left:
+//! - What is still to pay, all of it, whichever line it stands on. The goods are
+//!   back, so nobody owes it.
+//! - Of what was taken too much, only what old returns rounded up: what they
+//!   took of a line, less the exact share of their goods. The rest is a net a
+//!   person typed into an old price credit. It stays the customer's.
+//!
+//! A line that ends while others stand closes its own difference by the same
+//! two, read for that line, and never more than the invoice has left.
+//!
+//! Both are worked out from the documents alone, so what is closed already is
+//! never closed again. It is stored here beside the document that ended the
+//! line and posted as an entry of its own. A void takes back what its return
+//! closed. An invoice whose documents add up to its lines never gets one.
+
+use xlarge_platform::formula;
 
 use super::*;
 
@@ -69,6 +85,29 @@ impl Closing {
     }
 }
 
+/// The differences as the posting run and a profit read them: each with the day
+/// its return was voided, when it was. What took one back is not an entry of its
+/// own. So a difference is posted, waits for a closed month and is reversed as
+/// its return is.
+pub(crate) fn entries(closings: Vec<Closing>) -> Vec<(Closing, Option<String>)> {
+    let undone: BTreeMap<(String, i64), String> = closings
+        .iter()
+        .filter_map(|back| {
+            let closed = back.document.strip_prefix("void_")?;
+            Some(((closed.to_string(), back.position), back.day.clone()))
+        })
+        .collect();
+    closings
+        .into_iter()
+        .filter(|closing| !closing.document.starts_with("void_"))
+        .map(|closing| {
+            let of = (closing.document.clone(), closing.position);
+            let day = undone.get(&of).cloned();
+            (closing, day)
+        })
+        .collect()
+}
+
 /// Sets the invoice's differences from `$closings`. With none, the row stays
 /// without the field.
 pub(crate) const KEEP_CLOSINGS: &str = "reversal_closings = IF array::len($closings) = 0
@@ -89,58 +128,102 @@ pub(crate) fn words(language: &str, invoice: &Invoice, credits: &Credits) -> Str
     xlarge_platform::i18n::say_from(
         crate::dictionary,
         language,
-        if credits.older.is_empty() {
-            "invoice.closes_a_difference"
-        } else {
+        if credits.older {
             "invoice.closes_an_old_difference"
+        } else {
+            "invoice.closes_a_difference"
         },
         &[("number", invoice.row.number.as_deref().unwrap_or_default())],
     )
 }
 
+/// What stays with the customer of what the documents took `past` a line or the
+/// invoice, once the rounding of old returns is off it: a net a person typed,
+/// with its VAT. An old price credit gave back no withholding.
+fn typed(past: &Returned, rounded: &Returned) -> Returned {
+    let more = |past: Decimal, rounded: Decimal| (past - rounded).max(Decimal::ZERO);
+    let net = more(past.net, rounded.net);
+    Returned {
+        net,
+        vat: if net.is_zero() {
+            net
+        } else {
+            more(past.vat, rounded.vat)
+        },
+        withheld: Decimal::ZERO,
+    }
+}
+
 impl Credits {
-    /// What stays of `line`, or of the whole invoice, when a document counted
-    /// here has just ended it: none when it did not, or when nothing stays.
-    /// `lines` are `reversible` ones.
+    fn documents_of(&self, line: &Line) -> Documents {
+        let found = self.documents.get(&line.row.id);
+        found.cloned().unwrap_or_default()
+    }
+
+    /// Whether nothing of a line can come back any more.
+    fn ended(&self, line: &Line) -> bool {
+        let did = self.documents_of(line);
+        line.row.line_kind == "down_payment"
+            || did.took.net >= line.net
+            || did.goods >= line.row.qty
+    }
+
+    /// Whether nothing of the invoice can.
+    pub(crate) fn all_ended(&self, lines: &[Line]) -> bool {
+        lines.iter().all(|line| self.ended(line))
+    }
+
+    /// What old returns rounded up on a line, as far as it is past the line.
+    fn rounded_up(&self, line: &Line, places: u32) -> Result<Returned> {
+        let did = self.documents_of(line);
+        let up = |took: Decimal, of: Decimal, all: Decimal| -> Result<Decimal> {
+            if did.old_goods.is_zero() {
+                return Ok(Decimal::ZERO);
+            }
+            let share = formula::divide(formula::multiply(of, did.old_goods)?, line.row.qty)?
+                .round_dp_with_strategy(places, RoundingStrategy::ToPositiveInfinity);
+            Ok((took - share).min(all - of).max(Decimal::ZERO))
+        };
+        Ok(Returned {
+            net: up(did.old.net, line.net, did.took.net)?,
+            vat: up(did.old.vat, line.vat, did.took.vat)?,
+            withheld: Decimal::ZERO,
+        })
+    }
+
+    /// What a document counted here closes, now that it has ended `line` or the
+    /// whole invoice: none when it ended neither, or when nothing is left.
+    /// `lines` are `reversible` ones, and `more` says the document still has
+    /// lines to come.
     pub(crate) fn stays(
         &self,
         invoice: &Returned,
         lines: &[Line],
         line: &Line,
+        more: bool,
         places: u32,
-    ) -> Option<Returned> {
-        // Each old reversal rounded its net by half a unit at most. More than
-        // that past a line is an old credit a person meant. This build never
-        // takes more net than a line has.
-        let rounded = |net: Decimal, rows: i64| {
-            net <= Decimal::ZERO && -net <= Decimal::new(rows, places) / Decimal::TWO
-        };
-        let net_of = |line: &Line| {
-            self.lines
-                .get(&line.row.id)
-                .map_or(Decimal::ZERO, |taken| taken.net)
-        };
+    ) -> Result<Option<Returned>> {
         let whole = invoice.less(&self.total);
-        let ended = || {
-            lines
-                .iter()
-                .all(|line| line.row.line_kind == "down_payment" || net_of(line) >= line.net)
+        let left = if whole.net.is_zero() || (!more && self.all_ended(lines)) {
+            let (mut took, mut rounded) = (Returned::default(), Returned::default());
+            for line in lines {
+                took.add(&self.documents_of(line).took);
+                rounded.add(&self.rounded_up(line, places)?);
+            }
+            let mut left = whole;
+            left.add(&typed(&took.less(invoice), &rounded));
+            left
+        } else if self.ended(line) {
+            let own = Returned::of_line(line);
+            let past = self.documents_of(line).took.less(&own);
+            let mut left = own.less(&self.lines.get(&line.row.id).cloned().unwrap_or_default());
+            left.add(&typed(&past, &self.rounded_up(line, places)?));
+            left.at_most(&whole)
+        } else {
+            return Ok(None);
         };
-        // The invoice first: an old document can have ended a line alone, and
-        // then the one that ends the last line closes what that one left.
-        let left =
-            if whole.net.is_zero() || (rounded(whole.net, self.older.values().sum()) && ended()) {
-                whole
-            } else {
-                let id = &line.row.id;
-                let rows = self.older.get(id).copied().unwrap_or_default();
-                let own = Returned::of_line(line).less(self.lines.get(id)?);
-                if !rounded(own.net, rows) {
-                    return None;
-                }
-                own
-            };
-        (!(left.net.is_zero() && left.vat.is_zero() && left.withheld.is_zero())).then_some(left)
+        let nothing = left.net.is_zero() && left.vat.is_zero() && left.withheld.is_zero();
+        Ok((!nothing).then_some(left))
     }
 }
 

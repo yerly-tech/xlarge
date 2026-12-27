@@ -113,6 +113,10 @@ pub struct Note {
     /// before: that one keeps its old file.
     #[serde(default)]
     pub file_rules: Option<String>,
+    /// Whether its lines keep the VAT they said. Those of a note issued before
+    /// schema 43 do not, and its file adds them up as it did then.
+    #[serde(default, skip_serializing)]
+    pub keeps_vat: bool,
     /// The seller as it was when the note was issued. None on one from before.
     #[serde(default, skip_serializing)]
     pub seller: Option<crate::model::Identity>,
@@ -236,18 +240,19 @@ pub(crate) fn credit_taxes(
     net: Decimal,
     places: u32,
 ) -> Result<(Decimal, Decimal)> {
-    let before = credits
-        .lines
-        .get(&line.row.id)
-        .map_or(Decimal::ZERO, |line| line.net);
-    let net_left = (line.net - before).max(Decimal::ZERO);
-    if net > net_left {
-        return Err(AppError::new("invoice.credit_exceeds_line")
-            .with("position", line.row.position.to_string())
-            .with("left", net_left.normalize().to_string())
-            .on_field("net"));
-    }
+    within(line, net, credits.net_left(line).max(Decimal::ZERO))?;
     credits.taxes_of(invoice, line, net, false, places)
+}
+
+/// Refuses a credit of more than there is `left` to take of a line.
+fn within(line: &crate::model::Line, net: Decimal, left: Decimal) -> Result<()> {
+    if net <= left {
+        return Ok(());
+    }
+    Err(AppError::new("invoice.credit_exceeds_line")
+        .with("position", line.row.position.to_string())
+        .with("left", left.normalize().to_string())
+        .on_field("net"))
 }
 
 /// One price note of an invoice as what it settles is worked out: its net and
@@ -256,8 +261,8 @@ pub(crate) fn credit_taxes(
 #[derive(Debug, Clone)]
 pub(crate) struct Noted {
     pub lines: Vec<(String, Returned)>,
-    /// The lines it named before schema 43 kept what a note takes of each.
-    pub older: Vec<String>,
+    /// Whether it was issued before schema 43 kept what a note takes of a line.
+    pub older: bool,
     pub base_vat: Option<i64>,
     pub direction: String,
     pub net: Decimal,
@@ -309,7 +314,7 @@ pub(crate) async fn of_invoice(
     let rows: Vec<Row> = response.take(1).map_err(AppError::from)?;
     let mut out = Vec::with_capacity(heads.len());
     for head in heads {
-        let (mut parts, mut older) = (Vec::new(), Vec::new());
+        let (mut parts, mut older) = (Vec::new(), false);
         let (mut net, mut vat, mut withheld) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
         for row in rows.iter().filter(|row| row.document == head.id) {
             let line = lines
@@ -317,9 +322,7 @@ pub(crate) async fn of_invoice(
                 .find(|line| line.row.id == row.line)
                 .ok_or_else(|| AppError::internal("invoice.no_such_line"))?;
             let (line_net, line_vat) = amounts(row.net, line, places)?;
-            if row.vat.is_none() {
-                older.push(row.line.clone());
-            }
+            older |= row.vat.is_none();
             let line_vat = row.vat.unwrap_or(line_vat);
             parts.push((
                 row.line.clone(),
@@ -420,6 +423,7 @@ fn assemble(
 ) -> Result<Note> {
     let mut out = Vec::with_capacity(lines.len());
     let (mut net, mut vat, mut withheld) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
+    let keeps_vat = lines.iter().all(|line| line.vat.is_some());
     for line in lines {
         let source = sources
             .iter()
@@ -478,6 +482,7 @@ fn assemble(
         customer_family_name: row.customer_family_name,
         customer_country: row.customer_country,
         file_rules: row.file_rules,
+        keeps_vat,
         seller: row
             .seller_party
             .map(serde_json::from_value)
@@ -639,7 +644,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     let mut stay = Vec::new();
     let mut credits = standing.credits.clone();
     let whole = Returned::whole(&invoice);
-    for line in &copied {
+    for (at, line) in copied.iter().enumerate() {
         if !seen.insert(line.position) {
             return Err(AppError::new("invoice.note_line_twice").on_field("position"));
         }
@@ -664,6 +669,10 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
                 crate::invoices::withheld_of(vat, original.row.withholding_fraction, places)?,
             )
         } else {
+            // Once every line has ended nobody can take more than the invoice has.
+            if credits.all_ended(&sources) {
+                within(original, net, credits.left(&whole, original).net)?;
+            }
             credit_taxes(&credits, &whole, original, net, places)?
         };
         vat.rescale(places);
@@ -675,8 +684,9 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         };
         if !debit {
             credits.add(&original.row.id, &took);
-            if let Some(left) = credits.stays(&whole, &sources, original, places) {
-                credits.add(&original.row.id, &left);
+            let more = at + 1 < copied.len();
+            if let Some(left) = credits.stays(&whole, &sources, original, more, places)? {
+                credits.close(&original.row.id, &left);
                 stay.push((original, left));
             }
         }
@@ -839,6 +849,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         customer_family_name: buyer.customer_family_name.clone(),
         customer_country: invoice.row.customer_country.clone(),
         file_rules: Some(crate::ubl::RULES.into()),
+        keeps_vat: true,
         seller: None,
         net: adding - adding_vat,
         vat: adding_vat,

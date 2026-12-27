@@ -259,8 +259,15 @@ fn exchange_difference(of: &ToPost, id: &str, difference: Decimal) -> ToPost {
 }
 
 /// What the reversals of a line left of it, as its own document: a price credit's
-/// amounts, signed, on the day the line ended.
-fn closing_entry(of: Closing, partner: &str, company: &str, places: u32) -> ToPost {
+/// amounts, signed, on the day the line ended. It stands and falls with the
+/// return beside it: `undone_on` is the day that was voided.
+fn closing_entry(
+    of: Closing,
+    undone_on: Option<String>,
+    partner: &str,
+    company: &str,
+    places: u32,
+) -> ToPost {
     let withheld = amount(of.base_withheld, places);
     let gross = amount(of.base_settled, places) + withheld;
     let vat = amount(of.base_vat, places);
@@ -270,8 +277,8 @@ fn closing_entry(of: Closing, partner: &str, company: &str, places: u32) -> ToPo
         day: of.day,
         partner: partner.to_string(),
         reference: of.words,
-        live: true,
-        undone_on: None,
+        live: undone_on.is_none(),
+        undone_on,
         net: gross - vat,
         vat,
         other: Decimal::ZERO,
@@ -395,8 +402,8 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         if !closings.is_empty() {
             let company = crate::invoices::company_of(handle, &id).await?;
             let places = places_of(&base_currency).await?;
-            for closing in closings {
-                out.push(closing_entry(closing, &partner, &company, places));
+            for (closing, undone) in crate::allocation::entries(closings) {
+                out.push(closing_entry(closing, undone, &partner, &company, places));
             }
         }
         // A counter sale already posted the revenue, the VAT and the money
@@ -857,19 +864,21 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
             });
         }
     }
-    // What the reversals of a line left of its net, on the day it ended.
+    // What the reversals of a line left of its net, on the day it ended. A
+    // voided return is left out above, and so is what it closed.
     for id in closed {
         let invoice = crate::invoices::get(handle, &id).await?;
         let places = crate::invoices::places_of(handle, &invoice.row.base_currency).await?;
-        for closing in crate::allocation::closings_of(handle, &id).await? {
-            if closing.day.as_str() < from || closing.day.as_str() > to {
+        let closings = crate::allocation::closings_of(handle, &id).await?;
+        for (closing, undone) in crate::allocation::entries(closings) {
+            if undone.is_some() || closing.day.as_str() < from || closing.day.as_str() > to {
                 continue;
             }
             let line = invoice
                 .lines
                 .iter()
                 .find(|line| line.row.id == closing.line);
-            let entry = closing_entry(closing, &invoice.row.partner, "", places);
+            let entry = closing_entry(closing, None, &invoice.row.partner, "", places);
             if entry.net.is_zero() {
                 continue;
             }

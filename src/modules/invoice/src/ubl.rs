@@ -239,6 +239,7 @@ fn exempt(code: Option<&str>, reason: Option<&str>) -> Option<Exempt> {
 }
 
 /// One VAT subtotal: a rate, and the exemption that goes with it.
+#[derive(Clone)]
 struct Tax {
     rate: Decimal,
     exempt: Option<Exempt>,
@@ -256,7 +257,7 @@ impl Tax {
     /// Whether a note's line is added up here. One that would take the subtotal
     /// out of the range has a subtotal of its own. A formula's VAT is not its
     /// rate's to begin with, and a debit's line without VAT stays with the
-    /// others: alone it would be asked for an exemption.
+    /// others (`spread`).
     fn takes(&self, net: Decimal, vat: Decimal, credit: bool) -> bool {
         let rate = self.rate / Decimal::ONE_HUNDRED;
         in_range(self.vat + vat, self.base + net, rate)
@@ -264,6 +265,71 @@ impl Tax {
             || !in_range(vat, net, rate)
             || (!credit && (vat.is_zero() || self.vat.is_zero()))
     }
+
+    fn within(&self) -> bool {
+        in_range(self.vat, self.base, self.rate / Decimal::ONE_HUNDRED)
+    }
+
+    fn with(&self, other: &Tax) -> Tax {
+        Tax {
+            base: self.base + other.base,
+            vat: self.vat + other.vat,
+            ..self.clone()
+        }
+    }
+
+    fn same(&self, other: &Tax) -> bool {
+        self.rate == other.rate && self.exempt == other.exempt
+    }
+}
+
+/// A debit's lines without VAT, added to the ones with some, can take their
+/// subtotal out of the range. Then each line with VAT begins a subtotal, and
+/// the others go where there is most room. `lines` are the note's, one by one.
+///
+/// Where there is no room for them all, the one subtotal stays as it was, out
+/// of the range: the authority asks an exemption of a subtotal without VAT
+/// (TaxExemptionReasonCheck), and these lines have none.
+fn spread(taxes: Vec<Tax>, lines: &[Tax]) -> Vec<Tax> {
+    let mut out: Vec<Tax> = Vec::new();
+    for tax in &taxes {
+        if out.iter().any(|known| known.same(tax)) {
+            continue;
+        }
+        let as_it_was = || taxes.iter().filter(|other| other.same(tax));
+        let apart = if as_it_was().all(Tax::within) {
+            None
+        } else {
+            apart(lines.iter().filter(|line| line.same(tax)))
+        };
+        match apart {
+            Some(apart) => out.extend(apart),
+            None => out.extend(as_it_was().cloned()),
+        }
+    }
+    out
+}
+
+/// Lines of one rate in as few subtotals as `spread` finds with VAT in each and
+/// all in the range, or none.
+fn apart<'a>(lines: impl Iterator<Item = &'a Tax>) -> Option<Vec<Tax>> {
+    let (mut free, mut parts): (Vec<Tax>, Vec<Tax>) =
+        lines.cloned().partition(|line| line.vat.is_zero());
+    free.sort_by_key(|line| std::cmp::Reverse(line.base));
+    for line in free {
+        let roomy = parts
+            .iter_mut()
+            .max_by_key(|part| part.vat * Decimal::ONE_HUNDRED - part.base * part.rate)?;
+        *roomy = roomy.with(&line);
+    }
+    let mut out: Vec<Tax> = Vec::new();
+    for part in parts {
+        match out.iter_mut().find(|known| known.with(&part).within()) {
+            Some(known) => *known = known.with(&part),
+            None => out.push(part),
+        }
+    }
+    out.iter().all(Tax::within).then_some(out)
 }
 
 fn tax_total(vat: Decimal, taxes: &[Tax], currency: &str) -> String {
@@ -410,6 +476,14 @@ struct Paper<'a> {
     lines: Vec<PaperLine<'a>>,
 }
 
+/// An amount at the file's two decimals, half up. One with no more stays as it is.
+fn two(value: Decimal) -> Decimal {
+    if value.scale() <= 2 {
+        return value;
+    }
+    xlarge_platform::money::Rounding::HalfUp.apply(value, 2)
+}
+
 /// The totals with two decimals, which is all the rules take. An invoice in a
 /// currency of thousandths is counted at two from its draft on
 /// (`invoices::file_places_of`), so this changes only one that an earlier
@@ -417,7 +491,6 @@ struct Paper<'a> {
 /// and what that leaves between them is said where a rounding is
 /// (`PayableRoundingAmount`), as the European files do it.
 fn carried(mut paper: Paper<'_>) -> Paper<'_> {
-    let two = |value: Decimal| xlarge_platform::money::Rounding::HalfUp.apply(value, 2);
     let exact = [paper.net, paper.vat, paper.gross, paper.payable]
         .into_iter()
         .all(|total| two(total) == total);
@@ -933,28 +1006,27 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
     }
     notes.extend(note.note.iter().cloned());
     let mut taxes: Vec<Tax> = Vec::new();
+    let mut each = Vec::new();
     let mut lines = Vec::new();
     for line in &note.lines {
         let exempt = exempt(
             line.exemption_code.as_deref(),
             line.exemption_reason.as_deref(),
         );
+        let own = Tax {
+            rate: line.vat_rate,
+            exempt: exempt.clone(),
+            base: line.net,
+            vat: line.vat,
+        };
+        // A note from before its lines kept their VAT has one subtotal a rate.
         match taxes.iter_mut().find(|tax| {
-            tax.rate == line.vat_rate
-                && tax.exempt == exempt
-                && tax.takes(line.net, line.vat, credit)
+            tax.same(&own) && (!note.keeps_vat || tax.takes(line.net, line.vat, credit))
         }) {
-            Some(tax) => {
-                tax.base += line.net;
-                tax.vat += line.vat;
-            }
-            None => taxes.push(Tax {
-                rate: line.vat_rate,
-                exempt: exempt.clone(),
-                base: line.net,
-                vat: line.vat,
-            }),
+            Some(tax) => *tax = tax.with(&own),
+            None => taxes.push(own.clone()),
         }
+        each.push(own);
         lines.push(PaperLine {
             id: line.position.to_string(),
             qty: Decimal::ONE,
@@ -978,6 +1050,20 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
                 .and_then(|sold| sold.row.customs_code.as_deref()),
         });
     }
+    if !credit && note.keeps_vat {
+        taxes = spread(taxes, &each);
+    }
+    // On the note of an invoice counted in thousandths what is withheld has two
+    // decimals as the totals have, so that they add up as they are printed.
+    let mut withheld = withheld_by_code(lines.iter(), true);
+    for share in withheld
+        .iter_mut()
+        .chain(lines.iter_mut().filter_map(|line| line.withheld.as_mut()))
+    {
+        share.taxable = two(share.taxable);
+        share.withheld = two(share.withheld);
+    }
+    let printed: Decimal = withheld.iter().map(|share| share.withheld).sum();
     let exempted = row.profile.as_deref() == Some("export")
         || exempts(note.lines.iter().map(|line| line.exemption_code.as_deref()));
     // A note moves a price, not goods: nothing passes customs with it, so one
@@ -1045,11 +1131,11 @@ pub fn note_document(note: &crate::notes::Note, invoice: &Invoice, seller: &Iden
         transport_mode: row.transport_mode.as_deref(),
         net: note.net,
         vat: note.vat,
-        rounding: Decimal::ZERO,
+        rounding: printed - note.withheld,
         gross: note.gross,
         payable: note.gross - note.withheld,
         taxes,
-        withheld: withheld_by_code(lines.iter(), true),
+        withheld,
         lines,
     }))
 }

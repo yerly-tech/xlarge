@@ -291,9 +291,8 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
             .find(|line| line.row.position == back.row.position)
         {
             credits.add(&line.row.id, &took);
-            if back.row.allocated_net.is_none() {
-                *credits.older.entry(line.row.id.clone()).or_default() += 1;
-            }
+            let old = back.row.allocated_net.is_none().then_some(&took);
+            credits.came_back(&line.row.id, back.row.qty, old);
         }
     }
     let charged = Returned::whole(&invoice);
@@ -307,8 +306,9 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
     )?;
     whole.add(&took);
     credits.add(&source.row.id, &took);
+    credits.came_back(&source.row.id, input.qty, None);
     let stay = credits
-        .stays(&charged, &sources, source, places)
+        .stays(&charged, &sources, source, false, places)?
         .map(|left| (source, left));
     let (base_vat, base_withheld) = standing.credit_taxes(whole.vat, whole.withheld)?;
     let base_settled = standing.takes(crate::allocation::minor(
@@ -322,7 +322,8 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
         stay.into_iter().collect(),
         &Ending {
             document: format!("return:{}", found.row.id),
-            day: ctx.today().to_string(),
+            // The day its own entry has.
+            day: found.row.document_on.clone(),
             profile: if found.row.document_kind == "return_invoice" {
                 "return.invoice"
             } else {

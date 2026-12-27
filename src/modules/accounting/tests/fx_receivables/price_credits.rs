@@ -105,14 +105,15 @@ pub(super) async fn check_file(world: &World, sale: &Invoice, note: &notes::Note
         .iter()
         .any(|line| line.withholding_code.is_some())
     {
-        assert_eq!(
-            (held[0], sum(&held[1..])),
-            (note.withheld, note.withheld),
-            "{xml}"
-        );
+        // Two decimals each, and adding up as they are printed. Only a note
+        // counted in thousandths can be rounded there.
+        assert_eq!(held[0], sum(&held[1..]), "{xml}");
+        assert!(held.iter().all(|part| two(*part) == *part), "{xml}");
+        assert!(sale.row.places == 3 || held[0] == note.withheld, "{xml}");
     } else {
         assert_eq!((held.len(), note.withheld), (0, d("0")));
     }
+    let held = held.first().copied().unwrap_or_default();
     for line in &note.lines {
         assert!(
             Decimal::ZERO <= line.withheld && line.withheld <= line.vat,
@@ -128,12 +129,15 @@ pub(super) async fn check_file(world: &World, sale: &Invoice, note: &notes::Note
     ] {
         assert_eq!(amounts(totals, tag), vec![value], "{tag} in {xml}");
     }
-    let between = two(payable) - (two(note.net) + two(note.vat) - two(note.withheld));
+    // Read as printed: the gross less what is withheld, and the file's own
+    // rounding, is what is to be paid.
+    let between = sum(&amounts(totals, "PayableRoundingAmount"));
     assert_eq!(
-        sum(&amounts(totals, "PayableRoundingAmount")),
-        if exact { Decimal::ZERO } else { between },
+        two(note.net) + two(note.vat) - held + between,
+        two(payable),
         "{xml}"
     );
+    assert!(sale.row.places == 3 || between.is_zero(), "{xml}");
     assert_eq!(sum(&amounts(lines, "LineExtensionAmount")), note.net);
     assert_eq!(
         note.lines.iter().map(|line| line.vat).sum::<Decimal>(),
@@ -263,6 +267,82 @@ async fn the_vat_of_many_rounded_lines_stays_in_the_file_s_range() -> Result<()>
     assert_eq!(note.vat, d("0.05"));
     check_file(&world, &sale, &note).await?;
     check_reversed(&world, &sale.row.id).await
+}
+
+/// A dinar invoice counted in thousandths, from an earlier version, at 100 lira.
+/// A note of 0.050 on it has 0.010 of VAT and half of it withheld: 5.50 lira on
+/// 120, and 0.055 off the balance. The file prints two decimals of each, the
+/// withheld part too, and they come to the 0.06 it says is to be paid.
+#[tokio::test]
+async fn a_note_of_thousandths_pays_what_its_entry_says_at_two_decimals() -> Result<()> {
+    let world = ready().await?;
+    prepare_withholding(&world, "KWD").await?;
+    withheld_to(
+        &world,
+        "136.01",
+        &["sale.home", "credit.price", "debit.note"],
+    )
+    .await?;
+    let lines = [("1", "1.000"), ("1", "1.000")];
+    let sale = issue_withheld(&world, "KWD", Some("100"), &lines).await?;
+    let id = &sale.row.id;
+    let seller = xlarge_module_invoice::identity::get(&world.handle).await?;
+    let start = invoices::get(&world.handle, id).await?.open;
+    for (debiting, open) in [(false, d("-0.055")), (true, d("0"))] {
+        let note = if debiting {
+            debit(&world, id, "0.050").await?
+        } else {
+            credit(&world, id, "0.050").await?
+        };
+        twice(&world).await?;
+        let entry = posted(&world.handle, &format!("note:{note}")).await?;
+        let on_120 = entry
+            .iter()
+            .find(|line| line.0 == "120")
+            .map(|line| (line.1 - line.2).abs());
+        assert_eq!(on_120, Some(d("5.50")), "{entry:?}");
+        let now = invoices::get(&world.handle, id).await?.open;
+        assert_eq!(now - start, open);
+        let note = notes::get(&world.handle, &note).await?;
+        let xml = ubl::note_document(&note, &sale, &seller);
+        let (head, line) = xml.split_once("<cac:InvoiceLine>").expect("a line");
+        let said = |part: &str, of: &str, tag: &str| amounts(element(part, of), tag);
+        let totals = "LegalMonetaryTotal";
+        assert_eq!(
+            [
+                said(head, totals, "TaxInclusiveAmount")[0],
+                said(head, "WithholdingTaxTotal", "TaxAmount")[0],
+                said(head, totals, "PayableRoundingAmount")[0],
+                said(head, totals, "PayableAmount")[0],
+            ],
+            [d("0.06"), d("0.01"), d("0.01"), d("0.06")],
+            "{xml}"
+        );
+        for part in [head, line] {
+            for tag in ["TaxableAmount", "TaxAmount"] {
+                for amount in said(part, "WithholdingTaxTotal", tag) {
+                    assert_eq!(amount, d("0.01"), "{tag} in {xml}");
+                }
+            }
+        }
+        check_file(&world, &sale, &note).await?;
+    }
+    // The two lines together: 0.11 is payable, and nothing is left to round.
+    let both = notes::NewNote {
+        invoice: id.clone(),
+        lines: (1..=2)
+            .map(|position| notes::NewNoteLine {
+                position,
+                net: d("0.050"),
+            })
+            .collect(),
+        note: None,
+        day: None,
+        credit_note: None,
+        id: None,
+    };
+    let note = notes::credit_note(&world.ctx, both).await?;
+    check_file(&world, &sale, &note).await
 }
 
 /// What the file of a withheld note says, read back from the file alone, is
@@ -806,8 +886,8 @@ impl Order<'_> {
     /// A document's taxes are its own net's, and its line's running total is
     /// what the rate gives for all the net taken back, rounded once. Rounding
     /// on the total can put a line further from its rate than half the smallest
-    /// amount. Its running total then lies between that and the line's own
-    /// difference, and is off only where meeting the rate would put this
+    /// amount. Its running total is then never further off than the line itself or
+    /// than that half, and is off only where meeting the rate would put this
     /// document, or the rest of the line in one piece, further than the
     /// smallest amount from its own net's tax. `closed` is what was closed
     /// beside a document that ended the line.
@@ -866,17 +946,17 @@ impl Order<'_> {
                 line.net.scale(),
                 rust_decimal::RoundingStrategy::MidpointAwayFromZero,
             );
-            let own = tax[0] - base[0] * rate;
             if tax[1] == wanted {
                 continue;
             }
-            let leaning = exact + own;
-            // A document whose own tax is rounded towards the line can say no
-            // less, or no more, whatever the ones before it took.
-            let away = tax[2] - base[2] * rate;
+            // A document that cannot reach the rate rounds its own tax towards
+            // it, so it never leaves the total further off than it found it. Past
+            // the line's own VAT its withholding is all there is to take.
+            let (off, half) = (tax[1] - exact, unit / Decimal::TWO);
+            let most = tax[0] - base[0] * rate;
+            let least = tax[0] - base[0].max(base[1]) * rate;
             assert!(
-                (tax[1] >= wanted.min(leaning) - room || away >= Decimal::ZERO)
-                    && (tax[1] <= wanted.max(leaning) + room || away <= Decimal::ZERO),
+                off <= most.max(half) + room && off >= least.min(-half) - room,
                 "{} is further from {exact} than the line: {}",
                 tax[1],
                 told()

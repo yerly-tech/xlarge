@@ -683,6 +683,198 @@ async fn an_old_note_on_a_withheld_sale_keeps_its_file() -> Result<()> {
     Ok(())
 }
 
+/// The VAT subtotals of a file's head: each base with its tax.
+fn vat_subtotals(xml: &str) -> Vec<(Decimal, Decimal)> {
+    let (head, _) = xml.split_once("<cac:InvoiceLine>").expect("a line");
+    let (_, rest) = head.split_once("<cac:TaxTotal>").expect("a tax total");
+    let (total, _) = rest.split_once("</cac:TaxTotal>").expect("its end");
+    let of = |part: &str, tag: &str| {
+        let (_, rest) = part.split_once(&format!("<cbc:{tag} ")).expect("the tag");
+        let (_, rest) = rest.split_once('>').expect("its value");
+        d(rest.split_once('<').expect("its end").0)
+    };
+    total
+        .split("<cac:TaxSubtotal>")
+        .skip(1)
+        .map(|part| (of(part, "TaxableAmount"), of(part, "TaxAmount")))
+        .collect()
+}
+
+/// A note of a sale's every line, each for its whole net.
+fn whole_note(sale: &Invoice) -> notes::NewNote {
+    notes::NewNote {
+        invoice: sale.row.id.clone(),
+        lines: sale
+            .lines
+            .iter()
+            .map(|line| notes::NewNoteLine {
+                position: line.row.position,
+                net: line.net,
+            })
+            .collect(),
+        note: None,
+        day: None,
+        credit_note: None,
+        id: None,
+    }
+}
+
+/// Three lines of 0.03 have 0.01 of VAT each. A note issued on schema 42 added
+/// them up in one subtotal, and stored no VAT on its lines: read again now it
+/// is the same bytes. One issued today says them in two, each in the range.
+#[tokio::test]
+async fn a_note_of_the_schema_before_keeps_the_bytes_it_was_issued_with() -> Result<()> {
+    let world = ready().await?;
+    let sale = held(&world, &[(None, "0.03"); 3]).await?;
+    let seller = fiscal::get(&world.handle).await?;
+    for (direction, kind, original) in [
+        (
+            "credit",
+            "<cbc:InvoiceTypeCode>IADE</cbc:InvoiceTypeCode>",
+            concat!(
+                r#"<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>EAR2026000000001"#,
+                r#"</cbc:ID><cbc:IssueDate>2026-09-30</cbc:IssueDate><cbc:DocumentTypeCode>IADE"#,
+                r#"</cbc:DocumentTypeCode></cac:InvoiceDocumentReference></cac:BillingReference>"#
+            ),
+        ),
+        (
+            "debit",
+            "<cbc:InvoiceTypeCode>SATIS</cbc:InvoiceTypeCode><cbc:Note>Debit note for invoice EAR2026000000001</cbc:Note>",
+            "",
+        ),
+    ] {
+        direct(
+            &world.handle,
+            &format!(
+                "OPTION IMPORT;
+                 DELETE invoice_note_line; DELETE invoice_note;
+                 LET $sale = type::record('invoice', $id);
+                 CREATE invoice_note:old SET invoice = $sale, partner = $sale.partner,
+                     company = $sale.company, direction = '{direction}',
+                     number = 'EAR2026000000009', profile = 'earsiv',
+                     issued_on = '2026-09-30', file_rules = '2026-12',
+                     created_by = app_user:owner;
+                 FOR $line IN (SELECT VALUE id FROM invoice_line WHERE invoice = $sale) {{
+                     CREATE invoice_note_line SET document = invoice_note:old, invoice = $sale,
+                         line = $line, net = 0.03dec;
+                 }};"
+            ),
+            &sale.row.id,
+        )
+        .await?;
+        let note = notes::get(&world.handle, "old").await?;
+        assert_eq!((note.lines.len(), note.vat), (3, d("0.03")));
+        let xml = ubl::note_document(&note, &sale, &seller);
+        assert_eq!(vat_subtotals(&xml), [(d("0.09"), d("0.03"))], "{direction}");
+        // What the version before wrote. `line` is one of its three.
+        let line = |number: usize| {
+            [
+                format!("<cac:InvoiceLine><cbc:ID>{number}</cbc:ID>").as_str(),
+                r#"<cbc:InvoicedQuantity unitCode="C62">1</cbc:InvoicedQuantity>"#,
+                r#"<cbc:LineExtensionAmount currencyID="TRY">0.03</cbc:LineExtensionAmount>"#,
+                r#"<cac:TaxTotal><cbc:TaxAmount currencyID="TRY">0.01</cbc:TaxAmount><cac:TaxSubtotal>"#,
+                r#"<cbc:TaxableAmount currencyID="TRY">0.03</cbc:TaxableAmount>"#,
+                r#"<cbc:TaxAmount currencyID="TRY">0.01</cbc:TaxAmount><cbc:Percent>20</cbc:Percent>"#,
+                r#"<cac:TaxCategory><cac:TaxScheme><cbc:Name>KDV</cbc:Name><cbc:TaxTypeCode>0015"#,
+                r#"</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>"#,
+                r#"</cac:TaxTotal><cac:Item><cbc:Name>Analysis</cbc:Name></cac:Item><cac:Price>"#,
+                r#"<cbc:PriceAmount currencyID="TRY">0.03</cbc:PriceAmount></cac:Price>"#,
+                r#"</cac:InvoiceLine>"#,
+            ]
+            .concat()
+        };
+        // turkish-on-purpose: the country's name as the authority's file has it.
+        let kept = [
+            r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+            r#"<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">"#,
+            r#"<cbc:UBLVersionID>2.1</cbc:UBLVersionID><cbc:CustomizationID>TR1.2"#,
+            r#"</cbc:CustomizationID><cbc:ProfileID>EARSIVFATURA</cbc:ProfileID>"#,
+            r#"<cbc:ID>EAR2026000000009</cbc:ID><cbc:CopyIndicator>false</cbc:CopyIndicator>"#,
+            r#"<cbc:UUID>00000000-0000-0000-0000-000000000000</cbc:UUID><cbc:IssueDate>2026-09-30"#,
+            r#"</cbc:IssueDate>"#,
+            kind,
+            r#"<cbc:DocumentCurrencyCode>TRY</cbc:DocumentCurrencyCode><cbc:LineCountNumeric>3"#,
+            r#"</cbc:LineCountNumeric>"#,
+            original,
+            r#"<cac:AccountingSupplierParty><cac:Party><cac:PartyIdentification>"#,
+            r#"<cbc:ID schemeID="VKN">1234567890</cbc:ID></cac:PartyIdentification><cac:PartyName>"#,
+            r#"<cbc:Name>Acme</cbc:Name></cac:PartyName><cac:PostalAddress>"#,
+            r#"<cbc:CitySubdivisionName></cbc:CitySubdivisionName><cbc:CityName></cbc:CityName>"#,
+            r#"<cac:Country><cbc:IdentificationCode>TR</cbc:IdentificationCode><cbc:Name>Türkiye"#,
+            r#"</cbc:Name></cac:Country></cac:PostalAddress></cac:Party>"#,
+            r#"</cac:AccountingSupplierParty><cac:AccountingCustomerParty><cac:Party>"#,
+            r#"<cac:PartyIdentification><cbc:ID schemeID="VKN">1234567890</cbc:ID>"#,
+            r#"</cac:PartyIdentification><cac:PartyName><cbc:Name>Deniz Su</cbc:Name>"#,
+            r#"</cac:PartyName><cac:PostalAddress><cbc:StreetName>Kordon 1</cbc:StreetName>"#,
+            r#"<cbc:CitySubdivisionName></cbc:CitySubdivisionName><cbc:CityName>Izmir"#,
+            r#"</cbc:CityName><cac:Country><cbc:IdentificationCode>TR</cbc:IdentificationCode>"#,
+            r#"<cbc:Name>Türkiye</cbc:Name></cac:Country></cac:PostalAddress></cac:Party>"#,
+            r#"</cac:AccountingCustomerParty>"#,
+            r#"<cac:TaxTotal><cbc:TaxAmount currencyID="TRY">0.03</cbc:TaxAmount><cac:TaxSubtotal>"#,
+            r#"<cbc:TaxableAmount currencyID="TRY">0.09</cbc:TaxableAmount>"#,
+            r#"<cbc:TaxAmount currencyID="TRY">0.03</cbc:TaxAmount><cbc:Percent>20</cbc:Percent>"#,
+            r#"<cac:TaxCategory><cac:TaxScheme><cbc:Name>KDV</cbc:Name><cbc:TaxTypeCode>0015"#,
+            r#"</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>"#,
+            r#"</cac:TaxTotal><cac:LegalMonetaryTotal>"#,
+            r#"<cbc:LineExtensionAmount currencyID="TRY">0.09</cbc:LineExtensionAmount>"#,
+            r#"<cbc:TaxExclusiveAmount currencyID="TRY">0.09</cbc:TaxExclusiveAmount>"#,
+            r#"<cbc:TaxInclusiveAmount currencyID="TRY">0.12</cbc:TaxInclusiveAmount>"#,
+            r#"<cbc:PayableAmount currencyID="TRY">0.12</cbc:PayableAmount>"#,
+            r#"</cac:LegalMonetaryTotal>"#,
+            &line(1),
+            &line(2),
+            &line(3),
+            "</Invoice>",
+        ]
+        .concat();
+        assert_eq!(xml, kept, "{direction}");
+    }
+    let today = notes::credit_note(&world.ctx, whole_note(&sale)).await?;
+    let xml = ubl::note_document(&today, &sale, &seller);
+    assert_eq!(
+        vat_subtotals(&xml),
+        [(d("0.06"), d("0.02")), (d("0.03"), d("0.01"))]
+    );
+    Ok(())
+}
+
+/// A debit's lines without VAT stand with ones that have some, in as many
+/// subtotals as keep each within a kurus. A subtotal of theirs alone would be
+/// asked for an exemption, so where the lines with VAT have no room for them
+/// they stay in one.
+#[tokio::test]
+async fn a_debit_s_lines_without_vat_are_spread_over_the_ones_with_some() -> Result<()> {
+    let world = ready().await?;
+    let seller = fiscal::get(&world.handle).await?;
+    let (five, two) = ((None, "0.05"), (None, "0.02"));
+    for (lines, expected) in [
+        (
+            vec![five, five, two, two, two, two],
+            vec![("0.09", "0.01"), ("0.09", "0.01")],
+        ),
+        (
+            vec![two, two, two, two, five, five],
+            vec![("0.09", "0.01"), ("0.09", "0.01")],
+        ),
+        // In the range together, so one is enough.
+        (vec![five, five, two, two], vec![("0.14", "0.02")]),
+        // One line with VAT, and room beside it for two of the four.
+        (vec![five, two, two, two, two], vec![("0.13", "0.01")]),
+    ] {
+        let sale = held(&world, &lines).await?;
+        let note = notes::debit_note(&world.ctx, whole_note(&sale)).await?;
+        let xml = ubl::note_document(&note, &sale, &seller);
+        let refused = xlarge_module_invoice::rules::broken(&xml)?;
+        assert!(refused.is_empty(), "{refused:?} in {xml}");
+        let expected: Vec<(Decimal, Decimal)> = expected
+            .iter()
+            .map(|&(base, tax)| (d(base), d(tax)))
+            .collect();
+        assert_eq!(vat_subtotals(&xml), expected, "{lines:?}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_price_note_rounds_withholding_per_line_before_grouping_by_code() -> Result<()> {
     let world = ready().await?;

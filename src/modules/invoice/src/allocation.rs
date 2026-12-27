@@ -19,7 +19,7 @@
 
 use std::collections::BTreeMap;
 
-use rust_decimal::Decimal;
+use rust_decimal::{Decimal, RoundingStrategy};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 use xlarge_platform::company::{self, READ_IN};
@@ -32,7 +32,7 @@ use crate::model::{Invoice, Line};
 
 mod closing;
 mod running;
-pub(crate) use closing::{Closing, Ending, KEEP_CLOSINGS, words};
+pub(crate) use closing::{Closing, Ending, KEEP_CLOSINGS, entries, words};
 pub(crate) use running::reversible;
 
 fn too_large() -> AppError {
@@ -319,6 +319,28 @@ impl Returned {
             withheld: self.withheld - other.withheld,
         }
     }
+
+    /// Each amount no further above nought than what `left` still has of it.
+    fn at_most(&self, left: &Returned) -> Returned {
+        let most = |own: Decimal, left: Decimal| own.min(left.max(Decimal::ZERO));
+        Returned {
+            net: most(self.net, left.net),
+            vat: most(self.vat, left.vat),
+            withheld: most(self.withheld, left.withheld),
+        }
+    }
+}
+
+/// What the documents of one line did, the differences closed beside them left
+/// out.
+#[derive(Debug, Clone, Default)]
+struct Documents {
+    took: Returned,
+    /// How much its live returns brought back.
+    goods: Decimal,
+    /// The same of the returns recorded before schema 43.
+    old: Returned,
+    old_goods: Decimal,
 }
 
 /// Tax already reversed by live returns and price credits. The sale rounded
@@ -329,8 +351,9 @@ pub(crate) struct Credits {
     /// What the price credits took, with the differences they closed.
     pub priced: Returned,
     pub total: Returned,
-    /// How many reversals recorded before schema 43 each line has.
-    pub older: BTreeMap<String, i64>,
+    /// Whether any of them was recorded before schema 43.
+    pub older: bool,
+    documents: BTreeMap<String, Documents>,
     base_vat: i64,
     base_withheld: i64,
 }
@@ -338,17 +361,36 @@ pub(crate) struct Credits {
 impl Credits {
     /// A document's amounts on a line, counted with the ones before it.
     pub(crate) fn add(&mut self, line: &str, of: &Returned) {
-        self.add_line(line.to_string(), of.net, of.vat, of.withheld);
+        self.documents.entry(line.into()).or_default().took.add(of);
+        self.close(line, of);
     }
 
-    fn add_line(&mut self, id: String, net: Decimal, vat: Decimal, held: Decimal) {
-        let line = self.lines.entry(id).or_default();
-        line.net += net;
-        line.vat += vat;
-        line.withheld += held;
-        self.total.net += net;
-        self.total.vat += vat;
-        self.total.withheld += held;
+    /// A difference closed beside a document of a line.
+    pub(crate) fn close(&mut self, line: &str, of: &Returned) {
+        self.lines.entry(line.into()).or_default().add(of);
+        self.total.add(of);
+    }
+
+    /// The goods a return brought back of a line. `old` is what it took, when
+    /// it was recorded before schema 43.
+    pub(crate) fn came_back(&mut self, line: &str, goods: Decimal, old: Option<&Returned>) {
+        let line = self.documents.entry(line.into()).or_default();
+        line.goods += goods;
+        if let Some(took) = old {
+            line.old.add(took);
+            line.old_goods += goods;
+            self.older = true;
+        }
+    }
+
+    /// The net a line has left. What was closed beside it can have been for
+    /// another line, whose return was voided since: that gives this one nothing
+    /// back to take again.
+    pub(crate) fn net_left(&self, line: &Line) -> Decimal {
+        let id = &line.row.id;
+        let counted = self.lines.get(id).map_or(Decimal::ZERO, |all| all.net);
+        let took = self.documents.get(id).map_or(counted, |did| did.took.net);
+        line.net - counted.max(took)
     }
 
     /// What a line has left after the live returns and credits. An older
@@ -360,7 +402,7 @@ impl Credits {
         let left =
             |on_line: Decimal, on_invoice: Decimal| on_line.min(on_invoice).max(Decimal::ZERO);
         Returned {
-            net: left(line.net - prior.net, invoice.net - self.total.net),
+            net: left(self.net_left(line), invoice.net - self.total.net),
             vat: left(line.vat - prior.vat, invoice.vat - self.total.vat),
             withheld: left(
                 line.withheld - prior.withheld,
@@ -424,17 +466,14 @@ async fn returned(
             .find(|line| line.row.id == row.line)
             .ok_or_else(|| AppError::internal("invoice.no_such_line"))?;
         let (net, vat, withheld) = crate::collections::returned_part(line, row.qty, places)?;
-        if row.net.is_none() {
-            *credits.older.entry(row.line.clone()).or_default() += 1;
-        }
-        let net = row.net.unwrap_or(net);
-        let vat = row.vat.unwrap_or(vat);
-        let withheld = row.withheld.unwrap_or(withheld);
-        credits.add_line(row.line, net, vat, withheld);
-        let sum = out.entry(row.document).or_default();
-        sum.net += net;
-        sum.vat += vat;
-        sum.withheld += withheld;
+        let took = Returned {
+            net: row.net.unwrap_or(net),
+            vat: row.vat.unwrap_or(vat),
+            withheld: row.withheld.unwrap_or(withheld),
+        };
+        credits.add(&row.line, &took);
+        credits.came_back(&row.line, row.qty, row.net.is_none().then_some(&took));
+        out.entry(row.document).or_default().add(&took);
     }
     for sum in out.values_mut() {
         sum.net.rescale(places);
@@ -571,11 +610,9 @@ pub(crate) async fn standing(
                 },
                 note.base_withheld.unwrap_or_default(),
             )?;
-            for line in note.older {
-                *credits.older.entry(line).or_default() += 1;
-            }
+            credits.older |= note.older;
             for (line, amounts) in note.lines {
-                credits.add_line(line, amounts.net, amounts.vat, amounts.withheld);
+                credits.add(&line, &amounts);
             }
             settled = plus(settled, payable)?;
             taken = plus(taken, lira)?;
@@ -593,7 +630,7 @@ pub(crate) async fn standing(
         if closing.document.starts_with("note:") {
             credits.priced.add(&of);
         }
-        credits.add_line(closing.line.clone(), of.net, of.vat, of.withheld);
+        credits.close(&closing.line, &of);
         credits.add_base(closing.base_vat, closing.base_withheld)?;
         settled = plus(settled, closing.payable()?)?;
         taken = plus(taken, closing.base_settled)?;

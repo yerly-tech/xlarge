@@ -3,7 +3,7 @@
 //! Each tax is held to the revenue administration's range in whole numbers,
 //! never by asking `running`, and 120, the withheld account and 391 are counted
 //! as the posting run would post them.
-use super::parts::{Drawn, issued_at};
+use super::parts::{ByHand, Drawn, issued_at, kept};
 use super::*;
 use crate::collections::return_taxes;
 use crate::notes::credit_taxes;
@@ -12,6 +12,9 @@ use crate::tax_engine::{Price, RoundAt};
 /// Quantity in tenths and unit price in tenths of the smallest amount: nets
 /// of 1, 2, 3, 6 and 9, one of them a rounded half.
 const GOODS: [(i64, i64); 5] = [(10, 10), (10, 20), (20, 15), (30, 20), (30, 30)];
+/// Nets of 1, 3 and 4 whose old returns rounded up and down: of 2 x 1.5 each
+/// took 2, and of 3 x 1.3 each took 1.
+const ROUNDED: [(i64, i64); 3] = [(10, 10), (20, 15), (30, 13)];
 /// VAT per cent, and tenths of it withheld.
 const TAXES: [(i64, i64); 10] = [
     (0, 0),
@@ -38,6 +41,8 @@ struct Counts {
     closed: u64,
     documents: u64,
     voids: u64,
+    /// Orders that left the customer a net a person had typed past the invoice.
+    typed: u64,
     /// Documents after which the invoice had more VAT or withholding back than
     /// it charged, or the customer more than was owed, until the line ended.
     past: u64,
@@ -51,6 +56,7 @@ impl Counts {
         self.closed += other.closed;
         self.documents += other.documents;
         self.voids += other.voids;
+        self.typed += other.typed;
         self.past += other.past;
         self.ahead += other.ahead;
     }
@@ -71,8 +77,27 @@ struct Way {
     goods: Vec<Decimal>,
     /// Differences closed so far, one for a line at most.
     closed: usize,
-    /// The last document was an older build's.
-    by_older: bool,
+    /// No document of this build has come since an older one's, or since a void.
+    waits: bool,
+    did: Vec<ByHand>,
+    /// The documents of each line in their order. Only the last can be voided,
+    /// and only a return.
+    documents: Vec<Vec<Option<Back>>>,
+    /// How many returns may still be voided, and the number of the next.
+    voids: usize,
+    voided: bool,
+    next: usize,
+}
+
+/// A return as it was recorded.
+#[derive(Clone)]
+struct Back {
+    id: String,
+    goods: Decimal,
+    took: Returned,
+    settled: i64,
+    base: (i64, i64),
+    old: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -129,7 +154,12 @@ impl Sale {
             },
             goods: self.lines.iter().map(|line| line.row.qty).collect(),
             closed: 0,
-            by_older: false,
+            waits: false,
+            did: vec![ByHand::default(); self.lines.len()],
+            documents: vec![Vec::new(); self.lines.len()],
+            voids: 0,
+            voided: false,
+            next: 0,
         })
     }
 
@@ -178,13 +208,17 @@ impl Sale {
         counts.documents += 1;
 
         credits.add(&line.row.id, &took);
-        let stay = credits.stays(&self.whole, &self.lines, line, places);
+        if let Take::Return(qty) = how {
+            credits.came_back(&line.row.id, qty, None);
+        }
+        let stay = credits.stays(&self.whole, &self.lines, line, false, places)?;
         if let Some(left) = &stay {
-            credits.add(&line.row.id, left);
+            credits.close(&line.row.id, left);
         }
         let base_settled = way.now.takes(payable(&took, places)?)?;
         let base = way.now.credit_taxes(took.vat, took.withheld)?;
-        let id = format!("return:{at}");
+        let id = format!("return:{}", way.next);
+        next.record(at, how, &took, base_settled, base, false, places)?;
         let closings = way.now.closings(
             &took,
             base_settled,
@@ -226,8 +260,20 @@ impl Sale {
             }
             None => false,
         };
-        assert_eq!(closings.len(), usize::from(needed), "{}", told());
-        if way.now.credits.older.is_empty() {
+        // Where old documents passed a line or left goods without their net, and
+        // after a void, how much stays is checked once the invoice has ended
+        // (`ended_well`).
+        let mut plain = !way.voided;
+        for (other, line) in self.lines.iter().enumerate() {
+            let net = minor(line.net, places)?;
+            let took = next.did[other].net;
+            plain &= took <= net && (took == net || !next.goods[other].is_zero());
+        }
+        if plain {
+            assert_eq!(closings.len(), usize::from(needed), "{}", told());
+        }
+        assert!(closings.len() <= 1, "{}", told());
+        if !way.now.credits.older {
             assert!(
                 closings.is_empty() || self.round_at == RoundAt::Total,
                 "{}",
@@ -235,7 +281,7 @@ impl Sale {
             );
         }
 
-        next.by_older = false;
+        next.waits = false;
         next.now.credits = credits;
         next.now.credits.add_base(base.0, base.1)?;
         next.now.settled += payable(&took, places)?;
@@ -309,49 +355,103 @@ impl Sale {
             }
         };
         let took = Returned { net, vat, withheld };
-        let rows = way.now.credits.older.get(&line.row.id);
-        let rows = rows.copied().unwrap_or_default() + 1;
-        let past = net - self.left(way, at).net;
-        if past > Decimal::new(rows, places) / Decimal::TWO {
+        // It took no more than the line's net into a credit, but goods came back
+        // whatever had been credited of them.
+        if matches!(how, Take::Credit(_)) && net > self.left(way, at).net {
             return Ok(None);
         }
         let rate = way.now.rate;
-        next.now.taken += match how {
+        let settled = match how {
             Take::Credit(_) => way.now.takes(payable(&took, places)?)?,
             Take::Return(_) => legacy_return(&took, rate, 2)?,
         };
+        let base = (converted(vat, rate, 2)?, converted(withheld, rate, 2)?);
+        next.record(at, how, &took, settled, base, true, places)?;
+        next.now.taken += settled;
         next.now.settled += payable(&took, places)?;
         let credits = &mut next.now.credits;
         credits.add(&line.row.id, &took);
-        credits.add_base(converted(vat, rate, 2)?, converted(withheld, rate, 2)?)?;
-        credits.older.insert(line.row.id.clone(), rows);
-        next.by_older = true;
+        credits.add_base(base.0, base.1)?;
+        credits.older = true;
+        if let Take::Return(qty) = how {
+            credits.came_back(&line.row.id, qty, Some(&took));
+        }
+        next.waits = true;
+        Ok(Some(next))
+    }
+
+    /// Voids the last document of a line, an old return or a new one. None when
+    /// there is none, or when it is a credit.
+    fn undo(&self, way: &Way, at: usize) -> Result<Option<Way>> {
+        let mut next = way.clone();
+        let Some(Some(back)) = next.documents[at].pop() else {
+            return Ok(None);
+        };
+        let (id, places) = (&self.lines[at].row.id, self.places);
+        let took = Returned::default().less(&back.took);
+        next.goods[at] += back.goods;
+        let net = minor(back.took.net, places)?;
+        next.did[at].net -= net;
+        if back.old {
+            next.did[at].old -= net;
+            next.did[at].old_goods -= minor(back.goods, 1)?;
+        }
+        next.now.settled -= payable(&back.took, places)?;
+        next.now.taken -= back.settled;
+        let credits = &mut next.now.credits;
+        credits.add(id, &took);
+        credits.came_back(id, -back.goods, back.old.then_some(&took));
+        credits.add_base(-back.base.0, -back.base.1)?;
+        let opened = next.now.reopen(&back.id, "", places)?;
+        for closing in &opened {
+            let line = next.now.credits.lines.entry(closing.line.clone());
+            line.or_default().add(&closing.amounts(places));
+        }
+        next.closed -= opened.len();
+        next.now.closed.extend(opened);
+        next.voids -= 1;
+        next.voided = true;
+        next.waits = true;
         Ok(Some(next))
     }
 
     /// Every way on from here with `documents` more, the first `old` of which
-    /// an older build may have recorded.
+    /// an older build may have recorded. A void is not one of them.
     fn walk(&self, way: &Way, documents: usize, old: usize, counts: &mut Counts) -> Result<()> {
+        if way.voids > 0 {
+            for at in 0..self.lines.len() {
+                if let Some(next) = self.undo(way, at)? {
+                    counts.voids += 1;
+                    self.walk(&next, documents.max(1), 0, counts)?;
+                }
+            }
+        }
+        // A line ends by its net or by its goods.
         let open: Vec<usize> = (0..self.lines.len())
-            .filter(|&at| self.left(way, at).net > Decimal::ZERO)
+            .filter(|&at| {
+                let net = way.now.credits.net_left(&self.lines[at]);
+                net > Decimal::ZERO && !way.goods[at].is_zero()
+            })
             .collect();
         if open.is_empty() {
-            let told = || format!("{:?} {:?}", self.drawn, self.round_at);
-            // Nothing new ended it, so there is nothing to close it with.
-            if way.by_older {
-                return Ok(());
+            if !way.waits {
+                return self.ended_well(way, counts);
             }
-            assert!(self.at_nought(way)?, "{:?}: {}", way.now, told());
-            assert!(way.closed <= self.lines.len(), "{}", told());
-            counts.orders += 1;
-            counts.closed += u64::from(way.closed > 0);
+            // Nothing new has closed it yet. Goods that still come back do, for
+            // nothing.
+            for at in 0..self.lines.len() {
+                if !way.goods[at].is_zero() {
+                    let next = self.take(way, at, Take::Return(way.goods[at]), counts)?;
+                    self.ended_well(&next, counts)?;
+                }
+            }
             return Ok(());
         }
         if documents < open.len() {
             return Ok(());
         }
         for &at in &open {
-            let left = minor(self.left(way, at).net, self.places)?;
+            let left = minor(way.now.credits.net_left(&self.lines[at]), self.places)?;
             let goods = way.goods[at];
             // The last documents end a line each.
             let ending = documents == open.len();
@@ -378,6 +478,29 @@ impl Sale {
         Ok(())
     }
 
+    /// Every line has ended. Nothing is left to pay, whatever came back and in
+    /// whatever order. And no credit a person typed is erased: what the documents
+    /// took past the invoice stays the customer's, less what old returns rounded
+    /// up. With neither, every account ends at nought.
+    fn ended_well(&self, way: &Way, counts: &mut Counts) -> Result<()> {
+        let (now, places) = (&way.now, self.places);
+        let told = || format!("{:?} {:?} {:?} {now:?}", self.drawn, self.round_at, way.did);
+        assert!(now.settled >= now.owed, "left to pay: {}", told());
+        let typed = kept(&self.lines, &way.did, places)?;
+        let past = now.credits.total.less(&self.whole);
+        assert_eq!(minor(past.net, places)?, typed, "typed: {}", told());
+        assert!(now.settled - now.owed >= typed, "erased: {}", told());
+        assert!(past.withheld.is_zero(), "{}", told());
+        if typed == 0 {
+            assert!(self.at_nought(way)?, "{}", told());
+        }
+        assert!(way.closed <= self.lines.len(), "{}", told());
+        counts.orders += 1;
+        counts.closed += u64::from(way.closed > 0);
+        counts.typed += u64::from(typed > 0);
+        Ok(())
+    }
+
     /// The invoice, 120, the withheld account and 391 all end at nought.
     fn at_nought(&self, way: &Way) -> Result<bool> {
         let now = &way.now;
@@ -391,6 +514,44 @@ impl Sale {
                     now.convert(self.whole.withheld)?,
                 ],
             ))
+    }
+}
+
+impl Way {
+    /// Writes a document down as its line's last.
+    #[allow(clippy::too_many_arguments)]
+    fn record(
+        &mut self,
+        at: usize,
+        how: Take,
+        took: &Returned,
+        settled: i64,
+        base: (i64, i64),
+        old: bool,
+        places: u32,
+    ) -> Result<()> {
+        let net = minor(took.net, places)?;
+        self.did[at].net += net;
+        let back = match how {
+            Take::Credit(_) => None,
+            Take::Return(goods) => {
+                if old {
+                    self.did[at].old += net;
+                    self.did[at].old_goods += minor(goods, 1)?;
+                }
+                Some(Back {
+                    id: self.next.to_string(),
+                    goods,
+                    took: took.clone(),
+                    settled,
+                    base,
+                    old,
+                })
+            }
+        };
+        self.documents[at].push(back);
+        self.next += 1;
+        Ok(())
     }
 }
 
@@ -520,6 +681,31 @@ fn told_at(name: &str, invoices: &[Vec<Drawn>], price: Price) {
             assert_eq!((new.closed, new.past, new.ahead), (0, 0, 0), "{name}");
         }
     }
+}
+
+/// Up to three lines, each history begun by an older build and one return of it
+/// voided anywhere, then every way on to where nothing can come back any more.
+/// `ended_well` holds both sentences of the rule after each.
+#[test]
+fn nothing_is_left_to_pay_and_no_typed_credit_is_erased() {
+    let mut counts = Counts::default();
+    for (lines, taxes) in [(1, &TAXES[7..9]), (2, &TAXES[7..9]), (3, &TAXES[7..8])] {
+        for drawn in taxes
+            .iter()
+            .flat_map(|&taxed| lists(lines, &ROUNDED, &[taxed]))
+        {
+            let sale = Sale::of(&drawn, Price::Excluded, RoundAt::Line, 2).and_then(|sale| {
+                let sale = sale.expect("a sale");
+                let mut start = sale.start(None)?;
+                start.voids = 1;
+                counts.invoices += 1;
+                sale.walk_upgraded(&start, &mut counts)
+            });
+            sale.expect("nothing still there is refused");
+        }
+    }
+    println!("{counts:?}");
+    assert!(counts.orders > 0 && counts.closed > 0 && counts.typed > 0 && counts.voids > 0);
 }
 
 #[test]
