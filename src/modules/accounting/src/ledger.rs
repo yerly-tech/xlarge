@@ -213,6 +213,7 @@ struct UnmirroredEntry {
 }
 
 /// Label the pre-ledger journal VUK and mirror every base into TFRS/IFRS.
+/// Adjustments and their reversals deliberately belong to one ledger.
 /// Each write is transactional; a repeat selects only work still missing.
 pub(crate) async fn backfill_ledgers(handle: &Handle) -> Result<()> {
     handle
@@ -230,7 +231,8 @@ pub(crate) async fn backfill_ledgers(handle: &Handle) -> Result<()> {
             .conn()
             .query(
                 "SELECT record::id(id) AS id FROM journal_entry
-                 WHERE ledger = 'VUK'
+                 WHERE ledger = 'VUK' AND source != 'adjustment'
+                   AND (reverses = NONE OR reverses.source != 'adjustment')
                    AND id NOT IN (SELECT VALUE base FROM journal_entry
                        WHERE ledger = 'TFRS_IFRS' AND base != NONE)
                    AND (reverses = NONE OR reverses IN (SELECT VALUE base FROM journal_entry
@@ -278,7 +280,8 @@ pub(crate) async fn backfill_ledgers(handle: &Handle) -> Result<()> {
         .conn()
         .query(
             "SELECT record::id(id) AS id FROM journal_entry
-             WHERE ledger = 'VUK'
+             WHERE ledger = 'VUK' AND source != 'adjustment'
+               AND (reverses = NONE OR reverses.source != 'adjustment')
                AND id NOT IN (SELECT VALUE base FROM journal_entry
                    WHERE ledger = 'TFRS_IFRS' AND base != NONE)
              ORDER BY id LIMIT 1",

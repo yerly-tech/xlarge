@@ -1,0 +1,1 @@
+- Restarting a workspace skips the ledger scan once its journal has been repaired. Restoring a workspace checks the journal again.

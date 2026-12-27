@@ -83,6 +83,9 @@ pub async fn step(ctx: &Ctx, input: Continuing) -> Result<Job> {
         .take(0)
         .map_err(AppError::from)?;
 
+    if !waiting.is_empty() {
+        crate::schema::reset_backfills(handle).await?;
+    }
     for n in waiting {
         // Claimed on the row's own key: a second person carrying the same job
         // on at the same moment finds it already sent and moves past it.

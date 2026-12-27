@@ -184,6 +184,11 @@ async fn loyalty_minor_units(handle: &Handle, row: &OldLoyaltyDiscount) -> Resul
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
     let applied = schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await?;
+    schema::backfill(handle, &manifest, 1, convert_discounts(handle)).await?;
+    Ok(applied)
+}
+
+async fn convert_discounts(handle: &Handle) -> Result<()> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .company_read()
@@ -205,7 +210,7 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
             .query(format!(
                 "UPDATE type::record('quote', $id)
                  SET loyalty_discount = $discount, version = version + 1
-                 WHERE {READ_IN}"
+                 WHERE type::is_decimal(loyalty_discount) AND {READ_IN}"
             ))
             .bind(("id", row.id))
             .bind(("discount", discount))
@@ -237,7 +242,7 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
             .query(format!(
                 "UPDATE type::record('sales_order', $id)
                  SET loyalty_discount = $discount, version = version + 1
-                 WHERE {READ_IN}"
+                 WHERE type::is_decimal(loyalty_discount) AND {READ_IN}"
             ))
             .bind(("id", row.id))
             .bind(("discount", discount))
@@ -248,7 +253,7 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
             .check()
             .map_err(AppError::from)?;
     }
-    Ok(applied)
+    Ok(())
 }
 
 /// Apply what this module adds to other modules' tables.

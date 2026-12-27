@@ -732,8 +732,25 @@ async fn an_import_is_this_workspace_s_alone() -> Result<()> {
             "code,name\nD-1,One\nD-2,Two\nD-3,Three\n",
         )
         .await?;
+    for world in [&acme, &globex] {
+        world
+            .handle
+            .conn()
+            .query("UPDATE _schema_version:identity SET backfill = 1")
+            .await?
+            .check()?;
+    }
     let job = id_of(&acme.start(&in_acme, &file).await?);
     acme.commit(&in_acme, &job).await?;
+    for (world, expected) in [(&acme, None), (&globex, Some(1))] {
+        let done: Option<i64> = world
+            .handle
+            .conn()
+            .query("RETURN _schema_version:identity.backfill")
+            .await?
+            .take(0)?;
+        assert_eq!(done, expected);
+    }
 
     let listed = globex
         .registry
@@ -1584,7 +1601,7 @@ async fn a_partial_load_hands_back_the_rows_that_did_not_go_in() -> Result<()> {
 /// a replacement character.
 #[test]
 fn a_windows_1254_file_keeps_every_turkish_letter_and_refuses_a_bad_byte() {
-    // The six lower-case letters, then the six upper-case ones.
+    // turkish-on-purpose: Windows-1254 must preserve all twelve letters below.
     let bytes = b"code,name\nT-1,\xE7\xF0\xFD\xF6\xFE\xFC \xC7\xD0\xDD\xD6\xDE\xDC\n";
     let sheet = import::parse(bytes).expect("a Windows-1254 file");
     assert_eq!(sheet.encoding, "windows-1254");

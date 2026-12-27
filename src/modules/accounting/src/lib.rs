@@ -263,7 +263,7 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     let applied = schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA)
         .await
         .map_err(|err| err.with("migration", "accounting schema"))?;
-    ledger::backfill_ledgers(handle)
+    schema::backfill(handle, &manifest, 1, ledger::backfill_ledgers(handle))
         .await
         .map_err(|err| err.with("migration", "ledger backfill"))?;
     Ok(applied)

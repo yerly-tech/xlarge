@@ -92,6 +92,7 @@ pub async fn commit(ctx: &Ctx, input: Value) -> Result<Value> {
     // already made must still be what the screen reads back.
     let kept: Vec<String> = loaded.iter().map(|held| held.role.clone()).collect();
     keep_screen(ctx, &loaded, &kept).await?;
+    xlarge_platform::schema::reset_backfills(ctx.handle()).await?;
     let mut rows = Vec::new();
     let mut unmapped = Vec::new();
     for item in planned {

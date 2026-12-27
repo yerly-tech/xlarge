@@ -292,10 +292,22 @@ async fn an_opening_entry_is_one_and_a_difference_writes_nothing() -> Result<()>
         "{preview}"
     );
 
+    let completion = || async {
+        world
+            .handle
+            .conn()
+            .query("RETURN _schema_version:accounting.backfill")
+            .await?
+            .take::<Option<i64>>(0)
+    };
+    assert_eq!(completion().await?, Some(1), "preview keeps the mark");
     let report = world
         .registry
         .call(&owner, "erp_import.commit", body.clone())
         .await?;
+    assert_eq!(completion().await?, None);
+    xlarge_module_accounting::migrate(&world.handle).await?;
+    assert_eq!(completion().await?, Some(1));
     quiet(&report);
     assert_eq!(row(&report, "opening", "2026-01-31")["outcome"], "created");
     assert_eq!(

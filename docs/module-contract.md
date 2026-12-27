@@ -286,6 +286,22 @@ there stops the apply before the fingerprint is written, so a fold that makes
 two rows collide leaves the workspace refusing to come up to date and naming
 them, rather than holding a duplicate nobody can see.
 
+**A repair after the schema.** When a module needs Rust to finish an
+upgrade, call `schema::backfill(handle, &manifest, 1, work)` after applying
+its file. One module has one pass. Raise the pass number when its work
+changes. Two servers can both start the pass, so each write must be safe
+to repeat, including after a partial failure. A pass that can leave work
+for a later boot, such as copying names from records still missing, must
+keep checking those rows.
+
+The workspace's `_schema_version` row records completion after success.
+Replacing the schema, restoring a takeout, or loading a spreadsheet or ERP
+export makes the next start check again. To repair one workspace now, run
+`xlarge-server admin schema apply --tenant KEY`. The release command with
+`--all` respects completed passes. Run the single-workspace command after
+an out-of-band data load or after retiring a writer old enough to post a
+journal entry without its mirror.
+
 **Index upgrades.** On the first application after a 3.x upgrade, the
 platform runs a separate `REBUILD INDEX` for each index a module's file
 defines, written `OVERWRITE`, `IF NOT EXISTS` or plain, unless the database

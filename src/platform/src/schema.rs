@@ -106,6 +106,9 @@ struct StoredVersion {
     definitions_version: Option<u32>,
     // Only on a restore's version-zero row. Replacing it after apply clears this hint.
     restored_from: Option<u32>,
+    // Replacing the schema row invalidates its post-schema work too.
+    backfill: Option<u32>,
+    backfill_epoch: Option<i64>,
 }
 
 impl StoredVersion {
@@ -123,6 +126,8 @@ impl AppliedVersion {
             index_format: Some(4),
             definitions_version: None,
             restored_from: None,
+            backfill: None,
+            backfill_epoch: None,
         }
     }
 }
@@ -151,6 +156,69 @@ pub async fn apply_leaving(
     by_code: &[(&str, &str)],
 ) -> Result<bool> {
     apply_file(handle, module, Some(version), surql, by_code, None).await
+}
+
+/// One independently versioned, restartable pass after a module's schema.
+/// Schema CONTENT replaces the whole row, so an upgrade or a restore also
+/// forgets completion. Concurrent starters may both do work: each write must
+/// be idempotent. No claim or lease survives a dropped future.
+pub async fn backfill(
+    handle: &Handle,
+    module: &crate::manifest::ModuleManifest,
+    version: u32,
+    work: impl Future<Output = Result<()>>,
+) -> Result<()> {
+    let key = module.key.as_str();
+    let row: StoredVersion = handle
+        .conn()
+        .select((VERSION_TABLE, key))
+        .await?
+        .ok_or_else(|| contended(handle, key))?;
+    if row.defined() > module.schema_version || row.backfill.is_some_and(|done| done >= version) {
+        return Ok(());
+    }
+
+    work.await?;
+    // Never certify a partial company view, or a different application of
+    // the schema. A pending index build replaces this row when it finishes.
+    if handle.company_scope().restricted || row.definitions_version.is_some() {
+        return Ok(());
+    }
+    crate::db::again_on_conflict(|| async {
+        handle
+            .conn()
+            .query(
+                "UPDATE type::record('_schema_version', $module) SET backfill = $step
+                 WHERE applied_at = $at AND definitions_version = NONE
+                   AND (backfill_epoch ?? 0) = $epoch AND (backfill ?? 0) < $step;",
+            )
+            .bind(("module", key.to_owned()))
+            .bind(("step", version))
+            .bind(("at", row.applied.applied_at))
+            .bind(("epoch", row.backfill_epoch.unwrap_or_default()))
+            .await?
+            .check()?;
+        Ok(())
+    })
+    .await
+}
+
+/// An import or an operator can request another pass without replaying DDL.
+/// Advance the epoch even for an unfinished pass: its late completion cannot
+/// certify rows it never saw.
+pub async fn reset_backfills(handle: &Handle) -> Result<()> {
+    crate::db::again_on_conflict(|| async {
+        handle
+            .conn()
+            .query(
+                "UPDATE _schema_version SET backfill = NONE,
+                    backfill_epoch = (backfill_epoch ?? 0) + 1 RETURN NONE;",
+            )
+            .await?
+            .check()?;
+        Ok(())
+    })
+    .await
 }
 
 /// An extension counts changes to its own file instead of sharing the
@@ -592,6 +660,8 @@ async fn ensure_version_table(handle: &Handle) -> Result<()> {
              DEFINE FIELD IF NOT EXISTS restored_from ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS definitions_version ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS index_format ON {VERSION_TABLE} TYPE option<int>;
+             DEFINE FIELD IF NOT EXISTS backfill ON {VERSION_TABLE} TYPE option<int>;
+             DEFINE FIELD IF NOT EXISTS backfill_epoch ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS fingerprint ON {VERSION_TABLE} TYPE option<string>;"
         ),
     )
@@ -696,6 +766,7 @@ async fn apply_file(
                     .clone()
                     .ok_or_else(|| AppError::busy("db.busy"))?;
                 ready.definitions_version = Some(work.record.version);
+                ready.backfill = None;
                 match record_applied(handle, work.before.as_ref(), ready, "")
                     .await?
                     .as_str()
@@ -936,6 +1007,33 @@ fn fingerprint(surql: &str) -> String {
 mod tests {
     use super::*;
     use crate::db::{Db, TenantId};
+
+    #[tokio::test]
+    async fn a_new_pass_is_due_until_it_finishes_on_the_same_import() -> Result<()> {
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        let module = crate::manifest()?;
+        apply(&handle, &module.key, module.schema_version, "").await?;
+        backfill(&handle, &module, 1, async { Ok(()) }).await?;
+        let mut runs = 0;
+        for version in [1, 2, 1, 2] {
+            backfill(&handle, &module, version, async {
+                runs += 1;
+                Ok(())
+            })
+            .await?;
+        }
+        assert_eq!(runs, 1);
+        // The pass started before an import. Its answer arrived afterwards.
+        backfill(&handle, &module, 3, reset_backfills(&handle)).await?;
+        backfill(&handle, &module, 3, async {
+            runs += 1;
+            Ok(())
+        })
+        .await?;
+        assert_eq!(runs, 2);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn a_late_record_cannot_replace_another_file_or_a_newer_version() -> Result<()> {

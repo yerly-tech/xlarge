@@ -3,7 +3,8 @@ use super::*;
 #[derive(Subcommand)]
 pub(crate) enum SchemaAction {
     Apply {
-        /// One workspace. Leave it out and pass --all for every one of them.
+        /// One workspace, including a fresh pass over its completed backfills.
+        /// Use --all for a normal upgrade of every workspace.
         #[arg(long, conflicts_with = "all", required_unless_present = "all")]
         tenant: Option<String>,
         /// Every workspace this server knows, in one pass: what a release
@@ -65,6 +66,11 @@ pub(crate) async fn schema_command(db: &Db, tenant: Option<String>, all: bool) -
     for key in &keys {
         let id = TenantId::parse(key.clone())?;
         let handle = db.tenant_as_server(&id).await?;
+        if !all {
+            // An explicit repair may be the first command on an old database.
+            xlarge_platform::schema::current_version(&handle, "identity").await?;
+            xlarge_platform::schema::reset_backfills(&handle).await?;
+        }
         let applied = bring_up_to_date(&handle).await?;
         // An existing workspace with no country moves onto Turkiye, and the
         // package loads in that same pass. The mark stays in the platform
