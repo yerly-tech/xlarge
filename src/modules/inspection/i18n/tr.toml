@@ -167,3 +167,4 @@
 "audit.action.inspection.review_retention" = "Bir denetim raporunun saklamasını inceledi"
 
 "audit.action.inspection.sweep_retention" = "Süresi dolan denetim raporlarını kaldırdı"
+"erasure.kind.inspection_report" = "Muayene raporu"

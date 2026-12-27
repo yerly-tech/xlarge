@@ -2529,7 +2529,7 @@
 "audit.action.rules.change_row" = "Kural satırı değiştirildi"
 "audit.action.rules.remove_row" = "Kural satırı kaldırıldı"
 "approvals.field.first_step_from" = "Ya da ilk kararı kural tablosunun yanıtı verir"
-"approvals.subject.any_write" = "Biri {action} yaptığında"
+"approvals.subject.any_write" = "Her “{action}” işlemi"
 "approvals.write_waiting" = "Bu, ikinci bir kişinin onayını bekliyor; onay gelince yapılır."
 "approvals.write_refused" = "Onaylandı ama şimdi yapılamadı: {code}"
 "approvals.write_waits_again" = "İzin verildi; şimdi bir sonraki onayı bekliyor, henüz yapılmadı."

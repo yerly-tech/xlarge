@@ -477,3 +477,5 @@
 "invoice.file_state.kept" = "Tam; her indirişte aynı dosya"
 "invoice.file_state.incomplete" = "Tam değil ve saklanmıyor: bu fatura, Gelir İdaresi'nin kuralları her faturaya sorulmadan önce kesildi ve idare dosyasını reddederdi. Kendi şirketinizde eksik olanı doldurduğunuzda dosyaya yansır. Kesilmiş fatura başka değişiklik almaz: aşağıdakileri düzeltin; fatura gönderilmediyse iptal edip yeniden yazın."
 "invoice.file_breaks" = "Dosya Gelir İdaresi'nin {rule} kuralına uymuyor; ilgili yer: “{about}”."
+"erasure.kind.invoice_sent" = "Gönderilen fatura"
+"erasure.kind.invoice_product_sent" = "Gönderilen fatura kalemi"

@@ -185,3 +185,4 @@
 "audit.kind.expense_category" = "Spesenart"
 "audit.kind.expense_claim" = "Spesenabrechnung"
 "audit.kind.expense_line" = "Ausgabe"
+"erasure.kind.expense_line" = "Ausgabenposition"

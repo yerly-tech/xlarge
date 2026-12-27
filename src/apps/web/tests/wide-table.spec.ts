@@ -128,7 +128,11 @@ async function seen(page: Page) {
       const cell = badge.closest("td")!;
       return badge.getBoundingClientRect().right > cell.getBoundingClientRect().right + 0.5 || cell.scrollWidth > cell.clientWidth + 1;
     });
-    const astray = heads.filter((head, index) => getComputedStyle(head).textAlign !== getComputedStyle(cells[index]!).textAlign);
+    const astray = heads.filter((head, index) => {
+      const heading = getComputedStyle(head);
+      const cell = getComputedStyle(cells[index]!);
+      return heading.textAlign !== cell.textAlign || heading.paddingInline !== cell.paddingInline;
+    });
     return {
       over: box.scrollWidth - box.clientWidth,
       scrolls: getComputedStyle(box).overflowX,

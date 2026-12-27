@@ -236,3 +236,6 @@
 "audit.kind.applicant_survey" = "Adayın anket bağlantısı"
 "recruitment.action.answer_survey" = "Cevapları gönder"
 "recruitment.survey_thank_you" = "Teşekkürler; cevaplarınız gönderildi."
+"erasure.kind.applicant" = "İş başvurusu yapan aday"
+"erasure.kind.applicant_survey" = "Aday anketi"
+"erasure.kind.applicant_reply" = "Aday yanıtı"

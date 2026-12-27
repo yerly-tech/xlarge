@@ -336,6 +336,11 @@ export async function sweepEdition(page: Page, edition: Edition): Promise<void> 
       });
     };
 
+    // A click can leave the previous list visible until the new screen arrives.
+    // The client records the step only after applying the screen's messages.
+    const opened = (screen: string) =>
+      page.waitForFunction((name) => window.history.state?.screen === name, screen, { timeout: 20_000 });
+
     /** Click a menu entry. The caller decides whether this opening is checked. */
     const showEntry = async (index: number): Promise<string> => {
       const entry = nav[index];
@@ -343,6 +348,7 @@ export async function sweepEdition(page: Page, edition: Edition): Promise<void> 
       const button = await menuButton(index);
       await button.scrollIntoViewIfNeeded();
       await button.click();
+      await opened(entry.screen);
       return entry.screen;
     };
 
@@ -367,6 +373,7 @@ export async function sweepEdition(page: Page, edition: Edition): Promise<void> 
         const opens = (await row.getAttribute("data-opens")) ?? "row";
         watch.start(DECLARED[opens] ?? []);
         await row.click();
+        await opened(opens);
         await inspect(opens, size, theme);
         await backTo(index);
       }

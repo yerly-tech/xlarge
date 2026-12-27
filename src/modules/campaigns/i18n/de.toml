@@ -185,3 +185,6 @@
 "campaigns.reason.refused" = "İYS-Einwilligung abgelehnt"
 "campaigns.reason.stale_evidence" = "İYS-Nachweis abgelaufen"
 "campaigns.reason.opted_out" = "SMS abbestellt"
+"erasure.kind.campaign_recipient" = "Kampagnenempfänger"
+"erasure.kind.sms_campaign_recipient" = "Empfänger der SMS-Kampagne"
+"erasure.kind.iys_evidence" = "İYS-Einwilligungsnachweis"

@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { namesTheSeller, taxNumber } from "./filing";
 import { labels, openEntry, signIn, unique } from "./session";
 
 // A payment somebody saved and does not see is a payment they enter again. The
@@ -21,7 +22,8 @@ async function openInvoice(page: Page): Promise<{ id: string; text: Text; call: 
     return response.json();
   };
   const customer = `Customer ${unique()}`;
-  const partner = await call("partners.create", { name: customer, kind: "customer" });
+  await namesTheSeller(call);
+  const partner = await call("partners.create", { name: customer, kind: "customer", taxNumber: taxNumber() });
   const draft = await call("invoice.create", { partner: partner.id, paymentDays: "30" });
   await call("invoice.add_line", {
     id: draft.id,

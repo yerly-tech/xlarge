@@ -143,3 +143,4 @@
 "communication.sms_no_credits" = "Dieser Arbeitsbereich hat kein Guthaben mehr, daher wurde die Nachricht nicht gesendet."
 
 "erasure.kind.sms_opt_out" = "SMS-Abmeldung"
+"erasure.kind.sms_message" = "SMS-Nachricht"

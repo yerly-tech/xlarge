@@ -167,3 +167,4 @@
 "audit.action.inspection.review_retention" = "Reviewed an inspection report's retention"
 
 "audit.action.inspection.sweep_retention" = "Expired due inspection reports"
+"erasure.kind.inspection_report" = "Inspection report"

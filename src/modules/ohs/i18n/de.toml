@@ -170,3 +170,5 @@
 "audit.kind.ohs_health_card" = "Gesundheitskarte"
 "audit.kind.ohs_incident" = "Vorfall"
 "audit.kind.ohs_risk" = "Gefährdung"
+"erasure.kind.ohs_incident" = "Vorfall am Arbeitsplatz"
+"erasure.kind.ohs_health_card" = "Gesundheitsakte"

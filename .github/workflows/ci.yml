@@ -9,7 +9,9 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-  # The browser walk and the extra checks that would slow down a pull request.
+  # The whole browser walk every night, in five parts, and the checks that
+  # would slow a pull request down. Every other job says it is not for this
+  # event, so a schedule starts those two and nothing else.
   schedule:
     - cron: "30 1 * * *"
 
@@ -711,16 +713,19 @@ jobs:
           echo "a module costs its own folder, two lines, and Cargo.lock"
 
   browser:
-    # The whole walk on a tag and by hand; every night in four parts. A
-    # schedule starts this job alone (the other jobs say so in their `if`).
+    # The whole walk on a tag, by hand and every night, in five parts. A
+    # schedule starts this job and `nightly` (the others say so in their `if`).
+    # Four parts share the project `walks`; the projects that depend on it are
+    # the fifth. --shard does not divide a project another one depends on:
+    # without --project, part 1 got all 530 walks and ran out of time every
+    # night, and the others got none and were green (Playwright 1.64.1).
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        # One unsharded run for a tag or a manual run; four parts for the night.
-        shard: ${{ github.event_name == 'schedule' && fromJSON('[1,2,3,4]') || fromJSON('[0]') }}
+        part: [1, 2, 3, 4, after]
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
       # until this step has run, so the fetch is a script and not an action.
@@ -750,12 +755,25 @@ jobs:
           git log -1 --oneline
       - uses: ./.github/actions/browser
         with:
-          command: ${{ github.event_name == 'schedule' && format('npx playwright test --shard={0}/4 --reporter=line,html', matrix.shard) || 'npx playwright test --reporter=line,html' }}
+          command: |
+            part="${{ matrix.part }}"
+            if [ "$part" != after ]; then
+              # A part with no walk in it is a mistake here, not a pass.
+              npx playwright test --project=walks --shard="$part/4" --list | tail -n 1 | tee /dev/stderr | grep -qv 'Total: 0 '
+              exec npx playwright test --project=walks --shard="$part/4" --reporter=line,html
+            fi
+            # Each on a server of its own, one after another; a red one stops no other.
+            red=0
+            for project in blind sweep company companies; do
+              PLAYWRIGHT_HTML_OUTPUT_DIR="playwright-report/$project" \
+                npx playwright test --project="$project" --no-deps --reporter=line,html || red=1
+            done
+            exit "$red"
       - name: upload the Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-${{ matrix.shard }}
+          name: playwright-report-${{ matrix.part }}
           path: src/apps/web/playwright-report
           if-no-files-found: warn
           overwrite: true
@@ -804,7 +822,8 @@ jobs:
           command: npx vite build && XLARGE_E2E_WEB="$PWD/dist" npx playwright test --grep @path --reporter=line
 
   nightly:
-    if: github.event_name == 'schedule'
+    # Every night, and by hand.
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:

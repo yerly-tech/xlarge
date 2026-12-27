@@ -265,3 +265,6 @@
 "trainings.outside.quiz_error" = "Sınav kaydedilemedi."
 
 "erasure.kind.course_learner" = "Kurs katılımcısı"
+"erasure.kind.training_record" = "Eğitim kaydı"
+"erasure.kind.attempt" = "Sınav denemesi"
+"erasure.kind.course_learner_session" = "Kurs oturumu"

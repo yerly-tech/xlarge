@@ -1,0 +1,1 @@
+- The setup guides now preserve database credentials on a retry, show how to restore into an empty server and roll back a source upgrade, and list the customer details needed to issue the first invoice.
