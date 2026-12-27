@@ -546,11 +546,12 @@ async fn issued(server: &Fixture, owner: &str) -> (Value, String) {
 
 /// The same at this price without its 20% of tax.
 async fn issued_for(server: &Fixture, owner: &str, price: &str) -> (Value, String) {
+    server.sells().await;
     let partner = call(
         server,
         owner,
         "partners.create",
-        json!({ "name": "Deniz Su", "kind": "customer" }),
+        json!({ "name": "Deniz Su", "kind": "customer", "firstName": "Deniz", "familyName": "Su" }),
     )
     .await["id"]
         .clone();

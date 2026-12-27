@@ -77,19 +77,23 @@ async fn ready() -> Result<World> {
     let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
     let customer = xlarge_module_partners::actions::create(
         &handle,
-        serde_json::from_value(json!({ "name": "Deniz Su", "kind": "customer" }))
-            .expect("a partner"),
+        serde_json::from_value(json!({
+            "name": "Deniz Su", "kind": "customer", "taxNumber": "1234567890",
+        }))
+        .expect("a partner"),
     )
     .await?
     .id;
     handle
         .conn()
         .query(
-            "CREATE invoice_withholding SET code = 'HALF', name = 'half, for a test',
+            "CREATE invoice_withholding SET code = '604', name = 'half, for a test',
                  fraction = 0.5dec;",
         )
         .await?
         .check()?;
+    crate::filing::seller(&ctx).await?;
+    crate::filing::untaxed(&ctx, &customer).await?;
     Ok(World {
         handle,
         ctx,
@@ -400,7 +404,7 @@ async fn a_loyalty_discounted_invoice_paid_in_full_is_closed() -> Result<()> {
 #[tokio::test]
 async fn withholding_is_on_the_vat_after_a_loyalty_discount() -> Result<()> {
     let world = ready().await?;
-    let draft = draft(&world, "1", "100", "KDV20", Some("HALF"), 1200).await?;
+    let draft = draft(&world, "1", "100", "KDV20", Some("604"), 1200).await?;
     // 120 less 12: 90 net and 18 VAT, of which half is withheld.
     assert_eq!(
         (draft.net, draft.vat, draft.withheld),

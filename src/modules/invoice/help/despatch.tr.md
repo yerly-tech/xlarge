@@ -14,6 +14,6 @@ Mali kimlik, bir teslimatın dosyalarının numaralanacağı seriyi ve kapalı g
 3. Carinin kartında **e-İrsaliye kullanıcısı** kapalıdır. İşaretlemeden önce vergi dairesinin listesine bakın. Kimin ne zaman değiştirdiği kayıtta tutulur. Bu sürüm cariyi sorgulamaz.
 
 ## Bilmeniz gerekenler
-- İrsaliyenin kendi dosyası bu ürünün adlarını kullanır. E-irsaliye dosyası spec 184'ün adlandırdığı UBL-TR 1.2 adlarını kullanır: profil TEMELIRSALIYE, tür SEVK ve dorse plakası.
+- İrsaliyenin kendi dosyası bu ürünün adlarını kullanır. E-irsaliye dosyası spec 184'ün adlandırdığı UBL-TR 1.2 adlarını kullanır: profil TEMELIRSALIYE, tür SEVK, şoför ya da taşıyıcı ve plaka. Numara almadan önce eksik olanı ister: müşterinin vergi numarası, ilçesi, şehri ve posta kodu ile malı kimin taşıdığı.
 - İrsaliye IRS numarasını ve PDF'ini korur. Bunlar anahtarı beklemez.
 - Bu depoda yayımlanmış bir yükleme yolu yoktur, bu yüzden hiçbir şey gönderilmez ve kontör satırı yazılmaz.

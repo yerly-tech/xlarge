@@ -2626,3 +2626,35 @@ async fn the_size_fill_does_not_raise_the_quantity_check() -> Result<()> {
     );
     Ok(())
 }
+
+/// The order is cancelled while its goods are being shipped, after the last
+/// look at it: no note is written for it, and no number is taken.
+#[tokio::test]
+async fn an_order_cancelled_while_it_ships_has_no_note() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "2").await?;
+    delivery::reserve_order(&world.handle, &order.row.id, "2026-10-02").await?;
+    let turn = xlarge_platform::series::hold(&world.handle).await;
+    let (shipped, cancelled) =
+        tokio::join!(delivery::ship_order(&world.ctx, &order.row.id), async {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            let cancelled = orders::cancel(
+                &world.ctx,
+                At {
+                    id: order.row.id.clone(),
+                    version: order.row.version,
+                },
+            )
+            .await;
+            drop(turn);
+            cancelled
+        });
+    cancelled?;
+    let refused = shipped.expect_err("a cancelled order");
+    assert_eq!(refused.code, "stock.order_not_confirmed");
+    let next = an_order(&world, "1").await?;
+    delivery::reserve_order(&world.handle, &next.row.id, "2026-10-02").await?;
+    let note = delivery::ship_order(&world.ctx, &next.row.id).await?;
+    assert!(note.code.ends_with("0001"), "{}", note.code);
+    Ok(())
+}

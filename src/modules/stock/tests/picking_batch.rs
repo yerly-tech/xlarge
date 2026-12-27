@@ -306,3 +306,35 @@ async fn a_pick_list_names_its_vehicle_driver_and_dock_and_how_full_it_is() -> R
     assert_eq!(late.expect_err("finished").code, "stock.pick_batch_closed");
     Ok(())
 }
+
+/// Two lists of the same transfer at once, both past their checks when the
+/// first takes its number: the second is refused and spends none.
+#[tokio::test]
+async fn of_two_lists_of_one_transfer_at_once_one_is_written() -> Result<()> {
+    let world = world().await?;
+    let acid = picking(&world.handle, "SO-1", "ACID", "1").await?;
+    let list = |picking: &str| Opening {
+        kind: "batch".into(),
+        pickings: vec![picking.to_string()],
+        responsible: world.keeper.clone(),
+    };
+    let turn = xlarge_platform::series::hold(&world.handle).await;
+    let (first, second, ()) = tokio::join!(
+        picking_batch::open(&world.ctx, list(&acid)),
+        picking_batch::open(&world.ctx, list(&acid)),
+        async {
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+            drop(turn);
+        }
+    );
+    let (written, refused) = match (first, second) {
+        (Ok(written), Err(refused)) | (Err(refused), Ok(written)) => (written, refused),
+        other => panic!("one of the two: {other:?}"),
+    };
+    assert_eq!(refused.code, "stock.pick_grouped");
+    let base = picking(&world.handle, "SO-2", "BASE", "1").await?;
+    let next = picking_batch::open(&world.ctx, list(&base)).await?;
+    assert!(written.code.ends_with("0001"), "{}", written.code);
+    assert!(next.code.ends_with("0002"), "{}", next.code);
+    Ok(())
+}

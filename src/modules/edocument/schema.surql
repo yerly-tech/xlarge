@@ -1,3 +1,17 @@
+-- edocument, schema version 8: the despatch file as it was first written
+-- (`xml`). Only a field is added; a row from before is given it by its next
+-- download.
+-- Versions 1 to 7 stay.
+--
+-- edocument, schema version 7: whether the person said the plate is a foreign one
+-- (`foreign_plate`). Only a field is added; a row from before has no answer.
+-- Versions 1 to 6 stay.
+--
+-- edocument, schema version 6: what the tax authority asks of a despatch
+-- advice beside its number and plate: the hour, the driver and the carrier.
+-- Only fields are added; a row from before keeps its number and plate.
+-- Versions 1 to 5 stay.
+--
 -- edocument, schema version 5: new UBL-TR drafts keep the scale of their amounts.
 -- Version 4 drafts and Peppol file amounts are in hundredths.
 --
@@ -55,7 +69,7 @@ DEFINE FIELD OVERWRITE vat_kurus ON edocument_draft_line TYPE int ASSERT $value 
 
 DEFINE INDEX OVERWRITE edocument_draft_line_of ON edocument_draft_line FIELDS draft, position UNIQUE;
 
--- The number of one delivery's e-İrsaliye file (spec 178). The delivery's id
+-- The number of one delivery's e-despatch file (spec 178). The delivery's id
 -- is the record id, so a second download keeps the number and the plate.
 -- No amounts are stored. Sending the file stays enterprise.
 DEFINE TABLE OVERWRITE edocument_despatch SCHEMAFULL PERMISSIONS FOR select FULL;
@@ -64,6 +78,28 @@ DEFINE FIELD OVERWRITE number ON edocument_despatch TYPE string
 DEFINE FIELD OVERWRITE plate ON edocument_despatch TYPE option<string>
     ASSERT $value = NONE OR (
         string::len(string::trim($value)) > 0 AND string::len($value) <= 20);
+-- Schema 5. Typed when the file is first written, then kept: a second write is
+-- the same file. A driver has all three, or none.
+DEFINE FIELD OVERWRITE shipped_at ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR string::matches($value, '^([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]$');
+DEFINE FIELD OVERWRITE driver_first_name ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 80);
+DEFINE FIELD OVERWRITE driver_family_name ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 80);
+DEFINE FIELD OVERWRITE driver_number ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 40);
+DEFINE FIELD OVERWRITE carrier_name ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR (string::len(string::trim($value)) > 0 AND string::len($value) <= 200);
+DEFINE FIELD OVERWRITE carrier_tax_number ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR string::matches($value, '^[0-9]{10,11}$');
+-- Schema 6. What the person said of a plate that is not shaped like a Turkish
+-- one. NONE on a row written before anybody was asked.
+DEFINE FIELD OVERWRITE foreign_plate ON edocument_despatch TYPE option<bool>;
+-- Schema 7. The file as it was first written, so that a later change to a card
+-- does not reach it. NONE on a row written before: its next download keeps it.
+DEFINE FIELD OVERWRITE xml ON edocument_despatch TYPE option<string>
+    ASSERT $value = NONE OR string::len($value) > 0;
+DEFINE FIELD OVERWRITE written_at ON edocument_despatch TYPE option<datetime>;
 
 -- ─────────────────────── Peppol documents ───────────────────────
 --

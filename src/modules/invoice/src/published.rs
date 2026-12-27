@@ -10,9 +10,13 @@ use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
-pub use crate::down::issue_down_payment;
-pub use crate::intercompany::{Bills, Mirror, MirrorLine};
-pub use crate::model::{Invoice, PaymentInstallment, PaymentSchedule};
+pub use crate::down::{check_down_payment, issue_down_payment};
+pub use crate::exemption::ExemptionList;
+pub use crate::intercompany::{
+    AS_ISSUED, Billed, Bills, Mirror, MirrorLine, Standing, standing as intercompany_standing,
+};
+pub use crate::invoices::keep_figures;
+pub use crate::model::{Identity, Invoice, PaymentInstallment, PaymentSchedule};
 pub use crate::purchases::{Bought, Purchases, SentBack};
 pub use crate::terms::PaymentTerm;
 
@@ -39,6 +43,42 @@ pub async fn seller(handle: &Handle) -> Result<Seller> {
         city: found.city,
     })
 }
+
+/// The tax authority's rules, which edocument's checks read as well.
+pub use crate::rules;
+
+/// The writer of a party and an address on the tax authority's files, for the
+/// module that writes the despatch advice: one shape for both files.
+pub use crate::ubl::{PartyOf, address as party_address, party_parts};
+
+/// The seller as those files name it: the whole fiscal identity.
+pub async fn seller_identity(handle: &Handle) -> Result<crate::model::Identity> {
+    crate::identity::get(handle).await
+}
+
+/// Refuse, naming what is missing, when the seller or this customer lacks
+/// something the tax authority's files cannot go without. Answers the
+/// customer as the file names them, with their country.
+pub async fn file_parties(
+    handle: &Handle,
+    partner: &str,
+) -> Result<(xlarge_module_partners::published::Fiscal, String)> {
+    crate::needs::parties(handle, partner).await
+}
+
+/// The same customer with nothing asked, for a file whose number was taken
+/// before anything was: what is on the card now, or none when the partner is
+/// gone.
+pub async fn file_parties_as_they_are(
+    handle: &Handle,
+    partner: &str,
+) -> Result<Option<(xlarge_module_partners::published::Fiscal, String)>> {
+    crate::needs::known(handle, partner).await
+}
+
+/// What an old document's file lacks, in the words a new one is refused with:
+/// one shape for the invoice's file and the despatch advice's.
+pub use crate::needs::{Missing, each_once, parties_lack, state_of};
 
 /// The three letters a delivery note's file number starts with. `EIR` until
 /// the workspace changes them (spec 163).
@@ -538,7 +578,11 @@ pub struct InvoiceToPay {
     /// What the payer knows it by, once issued.
     pub number: Option<String>,
     pub currency: String,
+    /// The currency's own places: the minor units a card is charged in.
     pub places: i64,
+    /// The places the invoice counts at, never more than `places`: a part
+    /// paid or given back that is finer cannot be recorded on it.
+    pub counted: i64,
     pub open: Decimal,
     pub issued: bool,
     pub cancelled: bool,
@@ -548,11 +592,13 @@ pub struct InvoiceToPay {
 /// raises. The open amount is what a person can still record.
 pub async fn invoice_to_pay(handle: &Handle, id: &str) -> Result<InvoiceToPay> {
     let invoice = crate::invoices::get(handle, id).await?;
+    let places = crate::invoices::places_of(handle, &invoice.row.currency).await?;
     Ok(InvoiceToPay {
         id: invoice.row.id,
         number: invoice.row.number,
         currency: invoice.row.currency,
-        places: invoice.row.places,
+        places: i64::from(places),
+        counted: invoice.row.places,
         open: invoice.open,
         issued: invoice.issued,
         cancelled: invoice.row.state == "cancelled",

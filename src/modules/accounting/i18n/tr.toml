@@ -164,6 +164,8 @@
 "accounting.profile.supplier.dearer" = "Tedarikçi faturası, kabul değerinin üstünde"
 "accounting.profile.supplier.cheaper" = "Tedarikçi faturası, kabul değerinin altında"
 "accounting.profile.supplier.debit" = "Tedarikçi borç dekontu: net tutar ve indirilecek KDV"
+"accounting.profile.supplier.rounding.up" = "Tedarikçi faturasının kuruş yuvarlaması, yukarı"
+"accounting.profile.supplier.rounding.down" = "Tedarikçi faturasının kuruş yuvarlaması, aşağı"
 "accounting.intake_is_kept" = "Hareket eden mallar için deftere düşecek kayıt geldiği gibi saklanır."
 "accounting.title.profitability" = "Kârlılık"
 "accounting.profitability.books_from" = "Toplamlar defterdendir; ürün ve müşteri satırları faturalardan ve teslimatlardan okunur, gece kaydı çalıştıktan sonra toplamlarla tutar. Satılan malın maliyeti, bu sürümün çalışma alanına geldiği günden itibaren defterdedir; daha önceki teslimatlar geriye dönük kaydedilmez, açılış kaydını mali müşaviriniz yapar."

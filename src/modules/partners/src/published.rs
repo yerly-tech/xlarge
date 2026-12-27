@@ -15,6 +15,9 @@ use surrealdb::types::SurrealValue;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
+/// What says whether a partner's drafts may be posted by themselves.
+pub use crate::autopost::Card;
+
 /// A partner, as much of it as another module needs to name it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SurrealValue)]
 pub struct PartnerRef {
@@ -90,7 +93,7 @@ pub use crate::model::{NewPlace, Partner, PartnerEdit};
 
 /// A partner as an invoice names it (spec 020): its name, tax number and
 /// address, read by the module that keeps them.
-#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct Fiscal {
     pub id: String,
@@ -98,6 +101,12 @@ pub struct Fiscal {
     pub tax_number: Option<String>,
     pub address: Option<String>,
     pub city: Option<String>,
+    /// The district of that city, and a person's names apart: what the tax
+    /// authority's file asks for beside the rest.
+    pub district: Option<String>,
+    pub first_name: Option<String>,
+    pub family_name: Option<String>,
+    pub zip: Option<String>,
     pub email: Option<String>,
 }
 
@@ -105,7 +114,8 @@ pub async fn fiscal_of(handle: &Handle, id: &str) -> Result<Option<Fiscal>> {
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(id) AS id, name, tax_number, address, city, email
+            "SELECT record::id(id) AS id, name, tax_number, address, city, district,
+                    first_name, family_name, zip, email
              FROM type::record('partner', $id)",
         )
         .bind(("id", id.trim().to_string()))
@@ -123,8 +133,8 @@ fn one_gln(found: Vec<Option<String>>) -> Option<String> {
         .find(|gln| !gln.is_empty())
 }
 
-/// The GS1 GLN stored on a partner, or none. An invoice writes it on the
-/// UBL-TR file when that file is made, and does not keep a copy (spec 178).
+/// The GS1 GLN stored on a partner, or none. An invoice keeps a copy when it is
+/// issued, for its UBL-TR file (spec 178).
 pub async fn gln_of(handle: &Handle, id: &str) -> Result<Option<String>> {
     let mut response = handle
         .conn()

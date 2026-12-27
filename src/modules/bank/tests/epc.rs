@@ -80,6 +80,12 @@ async fn ready() -> Result<World> {
     .await?;
     let grant = users::sign_in(&handle, "owner@example.com", "a long enough password").await?;
     let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
+    xlarge_module_invoice::identity::set(
+        &ctx,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("a seller"),
+    )
+    .await?;
     let customer = xlarge_module_partners::actions::create(
         &handle,
         serde_json::from_value(json!({
@@ -204,6 +210,14 @@ async fn a_euro_invoice_prints_the_one_euro_account_as_text() -> Result<()> {
     assert_eq!(euro.row.currency, "EUR");
     assert_eq!(euro.row.number.as_deref(), Some("EAR2026000000001"));
     assert_eq!(euro.open, d("120.00"));
+    world
+        .handle
+        .conn()
+        .query("UPDATE invoice_identity SET legal_name = NONE, version = version + 1")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
     let unnamed = invoices::sheet(&world.handle, &euro.row.id, None).await?;
     assert!(payload_of(&unnamed).is_none(), "no seller name, so no code");
 

@@ -91,10 +91,11 @@ async fn ready() -> Result<World> {
     .await?;
     // Deniz Su is the customer the other invoice tests use, and has no e-mail.
     let silent = partner(json!({
-        "name": "Deniz Su", "kind": "customer",
+        "name": "Deniz Su", "kind": "customer", "taxNumber": "1111111114",
         "address": "Kordon 2", "city": "Izmir",
     }))
     .await?;
+    crate::filing::seller(&ctx).await?;
     Ok(World {
         ctx,
         customer,

@@ -1,29 +1,42 @@
 # The general kind's working day: invented customers, suppliers, products,
 # deals and to-dos, beside the first rows in general.toml. Names, addresses and
-# numbers are invented; every address is at example.com and no tax number is kept.
+# numbers are invented; every address is at example.com and no tax number is kept: the customers
+# who are invoiced are shops of one owner, known by the owner's two names.
 # turkish-on-purpose: sample data a visitor reads in Turkish, beside its English and its German.
 [[customer]]
 name = { tr = "Papatya Kırtasiye Ltd. Şti.", en = "Daisy Stationery Ltd", de = "Gänseblümchen Schreibwaren GmbH" }
+firstName = "Papatya"
+familyName = "Kaya"
 email = "daisy.stationery@example.com"
 city = { tr = "İstanbul", en = "Istanbul", de = "Istanbul" }
 [[customer]]
 name = { tr = "Mavi Defter Ticaret Ltd.", en = "Blue Notebook Trading Ltd", de = "Blaues Heft Handel GmbH" }
+firstName = "Deniz"
+familyName = "Arslan"
 email = "blue.notebook@example.com"
 city = { tr = "Ankara", en = "Ankara", de = "Ankara" }
 [[customer]]
 name = { tr = "Kuzey Işık Büro Ltd.", en = "Northlight Office Ltd", de = "Nordlicht Büro GmbH" }
+firstName = "Kuzey"
+familyName = "Aydin"
 email = "northlight.office@example.com"
 city = { tr = "İzmir", en = "Izmir", de = "Izmir" }
 [[customer]]
 name = { tr = "Elma Şekeri Ticaret Ltd.", en = "Candy Apple Trading Ltd", de = "Liebesapfel Handel GmbH" }
+firstName = "Elif"
+familyName = "Koc"
 email = "candy.apple@example.com"
 city = { tr = "Bursa", en = "Bursa", de = "Bursa" }
 [[customer]]
 name = { tr = "Yağmur Ofis Malzemeleri Ltd.", en = "Rain Office Supplies Ltd", de = "Regen Bürobedarf GmbH" }
+firstName = "Baran"
+familyName = "Yalcin"
 email = "rain.office@example.com"
 city = { tr = "Antalya", en = "Antalya", de = "Antalya" }
 [[customer]]
 name = { tr = "Limon Fidanı Ticaret Ltd.", en = "Lemon Sapling Trading Ltd", de = "Zitronenbaum Handel GmbH" }
+firstName = "Melis"
+familyName = "Ozer"
 email = "lemon.sapling@example.com"
 city = { tr = "Konya", en = "Konya", de = "Konya" }
 [[customer]]

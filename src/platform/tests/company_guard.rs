@@ -477,10 +477,38 @@ const EXCEPTIONS: &[Exception] = &[
     },
     Exception {
         file: "purchase/src/intercompany.rs",
-        item: "insert_bill",
+        item: "WRITTEN_WITH_THE_ISSUE",
         reason: "the bill is written into the other company's books while the issuer \
-                 is working in their own. The unique index on the source invoice is \
-                 the second-bill wall, and the editor connection is what can write it",
+                 is working in their own, in the transaction that issues the invoice. \
+                 The unique index on the source invoice is the second-bill wall. The \
+                 one thing read of the old bill is its version, which goes onto the new \
+                 one; nothing is answered to the issuer. \
+                 neither_company_is_told_the_other_s_figures checks it",
+    },
+    Exception {
+        file: "purchase/src/intercompany.rs",
+        item: "CANCELLED_WITH_THE_INVOICE",
+        reason: "cancel_source found this draft by the invoice being cancelled, whose own \
+                 row the cancel moves only through READ_IN. It sets the other company's \
+                 draft to cancelled and answers nothing of it. \
+                 neither_company_is_told_the_other_s_figures checks it",
+    },
+    Exception {
+        file: "invoice/src/intercompany.rs",
+        item: "AS_ISSUED",
+        reason: "it reads one issued invoice into the bill of the company that invoice is \
+                 addressed to, inside the transaction that writes the bill. The issuer \
+                 passed the wall on the invoice; the buyer reads the bill through its own, \
+                 with what the invoice says to its customer and not the seller's note. \
+                 neither_company_is_told_the_other_s_figures checks it",
+    },
+    Exception {
+        file: "invoice/src/intercompany.rs",
+        item: "standing",
+        reason: "the buyer's bill asks where its invoice stands, and the invoice is the \
+                 seller's. It answers the state, the customer and whether figures were \
+                 kept, never an amount, and purchase says none of them to the person. \
+                 neither_company_is_told_the_other_s_figures checks it",
     },
     Exception {
         file: "payment/src/approvals.rs",

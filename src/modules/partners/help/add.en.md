@@ -14,7 +14,7 @@ Partners are the workspace's customers and suppliers. Quotes, orders, invoices a
 3. Fill in **Name**. It is required.
 4. Choose the **Type**: **Customer**, **Supplier** or **Customer and supplier**.
 5. If you already give your customers numbers of your own, type the number into **Code**. Left empty, the next number (such as C-000001) is given.
-6. If you wish, fill in **Tax number**, **E-mail**, **Telephone**, **Address** and **City**.
+6. If you wish, fill in **Tax number**, **E-mail**, **Telephone**, **Address**, **District** and **City**. For a person who receives e-invoices, fill in **First name** and **Family name** too.
 7. Click **Save**. You are back on the list of partners, with the new one at the top.
 
 ## Good to know

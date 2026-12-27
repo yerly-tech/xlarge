@@ -1224,3 +1224,54 @@ async fn one_tax_number_is_one_partner_even_without_the_count_event() -> Result<
     assert_eq!(first.tax_number.as_deref(), Some("1234567890"));
     Ok(())
 }
+
+/// The district, and a person's name in the two parts an e-invoice writes:
+/// each is optional, kept trimmed, cleared by an empty box, and what another
+/// module reads for the file.
+#[tokio::test]
+async fn a_partner_keeps_a_district_and_a_persons_two_names() -> Result<()> {
+    let handle = ready().await?;
+    let made = actions::create(
+        &handle,
+        NewPartner {
+            district: Some(" Konak ".into()),
+            first_name: Some("Ada".into()),
+            family_name: Some("Kaya".into()),
+            ..named("Ada Kaya")
+        },
+    )
+    .await?;
+    let read = xlarge_module_partners::published::fiscal_of(&handle, &made.id)
+        .await?
+        .expect("the partner");
+    assert_eq!(read.district.as_deref(), Some("Konak"));
+    assert_eq!(read.first_name.as_deref(), Some("Ada"));
+    assert_eq!(read.family_name.as_deref(), Some("Kaya"));
+
+    let long = "x".repeat(81);
+    for (field, code) in [
+        ("district", "partners.bad_district"),
+        ("firstName", "partners.bad_person_name"),
+        ("familyName", "partners.bad_person_name"),
+    ] {
+        let err = actions::update(
+            &handle,
+            &made.id,
+            serde_json::from_value(serde_json::json!({ "version": made.version, field: long }))
+                .expect("a change"),
+        )
+        .await
+        .expect_err(field);
+        assert_eq!(err.code, code, "{field}");
+    }
+    let cleared = actions::update(
+        &handle,
+        &made.id,
+        serde_json::from_value(serde_json::json!({ "version": made.version, "district": "" }))
+            .expect("a change"),
+    )
+    .await?;
+    assert_eq!(cleared.district, None);
+    assert_eq!(cleared.first_name.as_deref(), Some("Ada"));
+    Ok(())
+}

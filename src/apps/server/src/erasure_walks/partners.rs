@@ -17,6 +17,7 @@ async fn erasing_a_partner_clears_their_fields_and_files_and_keeps_what_the_law_
     let id = partner["id"].as_str().expect("an id").to_string();
 
     // An invoice issued to them, which keeps its copy of who they were.
+    fixture.sells().await;
     let invoice = call(
         &fixture,
         &owner,

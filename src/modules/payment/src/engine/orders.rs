@@ -5,7 +5,8 @@ use surrealdb::types::SurrealValue;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::{AppError, Result};
 
-use super::{Attempt, begin_with_key, collect, finish};
+use super::rows::settled;
+use super::{Attempt, begin_with_key, collect, finish, settle_the_order};
 
 /// The first enabled provider, in the order demo, transfer, iyzico.
 async fn enabled_provider(ctx: &Ctx) -> Result<String> {
@@ -26,7 +27,9 @@ async fn enabled_provider(ctx: &Ctx) -> Result<String> {
 
 /// Take a prepayment on an order: begin it, and collect it when it is still
 /// pending. One order has one transaction. A finished one settles again,
-/// which issues the down-payment invoice once.
+/// which issues the down-payment invoice once. When that invoice is refused
+/// after the money was taken, the refusal is the answer and the money stays
+/// marked `unrecorded`: asking again finishes it.
 pub async fn take_order(
     ctx: &Ctx,
     order: &str,
@@ -58,13 +61,18 @@ async fn take_order_inner(
     let provider = enabled_provider(ctx).await?;
     let attempt =
         begin_with_key(ctx, &provider, "order", order, amount_kurus, currency, key).await?;
-    if attempt.state == "pending" {
-        collect(ctx, &attempt.id).await
-    } else if attempt.state == "done" {
-        finish(ctx, &attempt.id).await
-    } else {
-        Ok(attempt)
+    let attempt = match attempt.state.as_str() {
+        "pending" => collect(ctx, &attempt.id).await?,
+        "done" => finish(ctx, &attempt.id).await?,
+        _ => return Ok(attempt),
+    };
+    if attempt.unrecorded.is_none() {
+        return Ok(attempt);
     }
+    // The money is there and its invoice is not. Whoever asks is told why, in
+    // the refusal's own words and names, which the mark alone does not keep.
+    settle_the_order(ctx, &settled(ctx.handle(), &attempt.id).await?).await?;
+    finish(ctx, &attempt.id).await
 }
 
 /// One attempt with the link and the document it belongs to. The shop and a

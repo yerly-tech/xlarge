@@ -42,6 +42,12 @@ pub mod kind {
     pub const SUPPLIER_CHEAPER: &str = "supplier.cheaper";
     /// A supplier's debit note: its net and input VAT, owed to the supplier.
     pub const SUPPLIER_DEBIT: &str = "supplier.debit";
+    /// The cash rounding on a supplier's invoice, when it raised what is owed:
+    /// the buyer's side of the seller's `sale.rounding.up`, to the document's
+    /// own account. Never folded into the cost or the VAT.
+    pub const SUPPLIER_ROUNDING_UP: &str = "supplier.rounding.up";
+    /// The same rounding, when it lowered what is owed.
+    pub const SUPPLIER_ROUNDING_DOWN: &str = "supplier.rounding.down";
     /// A counter sale paid in cash: its revenue, its VAT, the cash (spec 088).
     pub const COUNTER_CASH: &str = "counter.cash";
     /// A counter sale paid by card.
@@ -125,7 +131,7 @@ pub mod kind {
     /// the intercompany payable (336). The pair is one payment.
     pub const INTERCOMPANY_PAYMENT_BILL: &str = "intercompany.payment.bill";
 
-    pub const ALL: [&str; 47] = [
+    pub const ALL: [&str; 49] = [
         DELIVERY_COST,
         RETURN_COST,
         STOCKTAKE_SURPLUS,
@@ -136,6 +142,8 @@ pub mod kind {
         SUPPLIER_DEARER,
         SUPPLIER_CHEAPER,
         SUPPLIER_DEBIT,
+        SUPPLIER_ROUNDING_UP,
+        SUPPLIER_ROUNDING_DOWN,
         COUNTER_CASH,
         COUNTER_CARD,
         COUNTER_TRANSFER,

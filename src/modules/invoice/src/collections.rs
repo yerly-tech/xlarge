@@ -249,6 +249,23 @@ pub async fn alert_rules(handle: &Handle) -> Result<()> {
         },
     )
     .await?;
+    // A draft the daily job left: nobody was there to see the refusal.
+    ensure_rule(
+        handle,
+        NewRule {
+            key: "invoice.post_refused".into(),
+            name: "Invoice not issued on its day".into(),
+            query: "SELECT record::id(id) AS id, customer_name AS customer, \
+                    post_on AS postOn FROM invoice \
+                    WHERE state = 'draft' AND post_refused != NONE"
+                .into(),
+            code: "invoice.alert.post_refused".into(),
+            level: Some(Level::Warning),
+            role: Some(Role::Manager),
+            link: Some("screen:invoice.invoice".into()),
+        },
+    )
+    .await?;
     Ok(())
 }
 

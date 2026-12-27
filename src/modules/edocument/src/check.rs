@@ -2,7 +2,9 @@
 //!
 //! This module does not number an invoice again and it does not write
 //! `invoice`'s tables. It reads the file: the profile, the type, the parties'
-//! amounts, and the lines of an incoming one.
+//! amounts, and the lines of an incoming one. A file this product writes is
+//! also held to GIB's own rules (`rules`); an incoming one is somebody
+//! else's, already passed by the integrator, and is only read.
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -68,9 +70,12 @@ pub struct Incoming {
 }
 
 /// Check the file. A profile or a type the invoice file does not write is
-/// refused. The day is not compared with today: a check is of the file.
+/// refused, and so is a file that breaks one of GIB's rules, with what is
+/// missing named. The day is not compared with today: a check is of the file.
 pub fn check(xml: &str) -> Result<Checked> {
-    header(xml)
+    let checked = header(xml)?;
+    crate::rules::keeps(xml)?;
+    Ok(checked)
 }
 
 /// Read an incoming file into the parts a draft keeps. A day after `today`
@@ -88,7 +93,18 @@ pub fn read_incoming(xml: &str, today: NaiveDate) -> Result<Incoming> {
         "</cac:AccountingSupplierParty>",
     )
     .ok_or_else(|| AppError::new("edocument.bad_file"))?;
-    let supplier_name = first_text(supplier, "Name")
+    // A company has its name; a person may have the two names and no other, and
+    // the next `Name` in the party is the country's.
+    let supplier_name = between(supplier, "<cac:PartyName>", "</cac:PartyName>")
+        .and_then(|name| first_text(name, "Name"))
+        .or_else(|| {
+            let person = between(supplier, "<cac:Person>", "</cac:Person>")?;
+            Some(format!(
+                "{} {}",
+                first_text(person, "FirstName")?,
+                first_text(person, "FamilyName")?
+            ))
+        })
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
         .ok_or_else(|| AppError::new("edocument.bad_file").on_field("supplierName"))?;
@@ -123,7 +139,7 @@ fn header(xml: &str) -> Result<Checked> {
     let head = slice_before(xml, "<cac:AccountingSupplierParty>")
         .ok_or_else(|| AppError::new("edocument.bad_file"))?;
     let customization = required(head, "CustomizationID")?;
-    if customization != "TR1.2" {
+    if !matches!(customization.as_str(), "TR1.2" | "TR1.2.1") {
         return Err(AppError::new("edocument.bad_file").on_field("customization"));
     }
     let profile = required(head, "ProfileID")?;

@@ -12181,6 +12181,7 @@ dependencies = [
  "chrono",
  "lopdf",
  "proptest",
+ "roxmltree",
  "rust_decimal",
  "serde",
  "serde_json",

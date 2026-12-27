@@ -403,3 +403,29 @@ async fn a_draft_already_written_is_not_posted_twice() -> Result<()> {
     assert_eq!(autopost::post_drafts(&ctx).await?, 0);
     Ok(())
 }
+
+/// One draft whose account was archived meanwhile is left; the rest are
+/// posted, and the refusal is still the run's answer.
+#[tokio::test]
+async fn a_refused_draft_does_not_hold_the_others() -> Result<()> {
+    let ctx = ready().await?;
+    let broken = autopost::hold_simple(&ctx, rent("10")).await?;
+    autopost::hold_simple(&ctx, rent("20")).await?;
+    ctx.handle()
+        .conn()
+        .query(
+            "UPDATE type::record('journal_draft', $id) SET
+                 lines[0].debit = 11dec, version += 1",
+        )
+        .bind(("id", broken.id))
+        .await?
+        .check()?;
+    ctx.db()
+        .set_clock(Clock::fixed("2026-12-01T09:00:00Z").expect("due day"));
+    let err = autopost::run(&ctx).await.expect_err("one is unbalanced");
+    assert!(err.status < 500, "{err:?}");
+    let posted = entries(&ctx).await?;
+    assert_eq!(posted.len(), 1);
+    assert_eq!(posted[0].debit, d("20"));
+    Ok(())
+}

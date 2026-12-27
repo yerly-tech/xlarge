@@ -14,6 +14,6 @@ Die steuerlichen Angaben halten die Serie, aus der die Dateien einer Lieferung n
 3. Auf der Karte eines Partners ist **e-Despatch-Nutzer** aus. Prüfen Sie die Liste der Steuerbehörde, bevor Sie es setzen. Wer es wann geändert hat, steht im Protokoll. Diese Fassung schlägt den Partner nicht nach.
 
 ## Gut zu wissen
-- Die eigene Datei des Scheins nutzt die Namen dieses Produkts. Die Advice-Datei nutzt die UBL-TR-1.2-Namen, die Spec 184 nennt: Profil TEMELIRSALIYE, Typ SEVK und das Kennzeichen.
+- Die eigene Datei des Scheins nutzt die Namen dieses Produkts. Die Advice-Datei nutzt die UBL-TR-1.2-Namen, die Spec 184 nennt: Profil TEMELIRSALIYE, Typ SEVK, Fahrer oder Frachtführer und das Kennzeichen. Bevor eine Nummer vergeben wird, fragt sie nach dem, was fehlt: Steuernummer, Bezirk, Stadt und Postleitzahl des Kunden und wer die Ware befördert.
 - Der Lieferschein behält seine IRS-Nummer und sein PDF. Die warten nicht auf den Schalter.
 - In diesem Repository liegt kein veröffentlichter Upload-Pfad, also wird nichts gesendet und keine Kontör-Zeile geschrieben.

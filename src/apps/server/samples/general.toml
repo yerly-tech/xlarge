@@ -5,10 +5,10 @@
 # turkish-on-purpose: sample data a visitor reads in Turkish, beside its English and its German.
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Yıldız Ticaret A.Ş.", en = "Star Trading Ltd", de = "Stern Handel GmbH" }, kind = "customer", email = "yildiz.trading@example.com", country = "TR" }
+context = { name = { tr = "Yıldız Ticaret A.Ş.", en = "Star Trading Ltd", de = "Stern Handel GmbH" }, kind = "customer", firstName = "Selin", familyName = "Aksoy", email = "yildiz.trading@example.com", country = "TR" }
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Ahmet Yılmaz", en = "Ahmet Yılmaz", de = "Ahmet Yılmaz" }, kind = "customer", email = "ahmet.yilmaz@example.com", country = "TR" }
+context = { name = { tr = "Ahmet Yılmaz", en = "Ahmet Yılmaz", de = "Ahmet Yılmaz" }, kind = "customer", firstName = "Ahmet", familyName = "Yılmaz", email = "ahmet.yilmaz@example.com", country = "TR" }
 [[step]]
 action = "partners.create"
 context = { name = { tr = "Deniz Tedarik Ltd.", en = "Sea Supply Ltd", de = "Seehandel GmbH" }, kind = "supplier", email = "deniz.supply@example.com", country = "TR" }

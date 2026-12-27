@@ -58,8 +58,9 @@ pub struct Attempt {
     pub provider: String,
     pub version: i64,
     /// Why money taken is not yet recorded against its invoice: the code the
-    /// invoice refused the payment with, until a later delivery records it.
-    /// None when nothing waits to be reconciled.
+    /// invoice refused the payment with, until a later delivery records it. On
+    /// an order's prepayment, what its own invoice was refused with. None when
+    /// nothing waits to be reconciled.
     pub unrecorded: Option<String>,
 }
 
@@ -157,6 +158,7 @@ async fn begin_with_key(
     if kind == "demo" && !xlarge_platform::plan::trial_is_open(ctx).await? {
         return Err(AppError::new("payment.demo_live"));
     }
+    can_be_recorded(ctx, document_kind, document_id, amount_kurus).await?;
     let id = key.map(str::to_string).unwrap_or_else(ids::new_id);
     // Whoever has the link has the payer's page, so no other id leads to it.
     let link = ids::unguessable();
@@ -214,6 +216,49 @@ async fn begin_with_key(
     load(ctx.handle(), &id).await
 }
 
+/// Asked wherever a payer is about to be asked for money: when a payment is
+/// opened, and before a provider is asked for its page.
+async fn can_be_recorded(ctx: &Ctx, kind: &str, id: &str, minor_units: i64) -> Result<()> {
+    invoice_needs(ctx, kind, id, minor_units).await?;
+    invoice_counts(ctx, kind, id, minor_units).await
+}
+
+/// What the invoice of an order's prepayment will need, asked before anybody
+/// is charged: the money cannot be taken for an invoice that cannot be
+/// issued. Any other document has its invoice already, or needs none.
+async fn invoice_needs(ctx: &Ctx, kind: &str, id: &str, amount_kurus: i64) -> Result<()> {
+    if kind != "order" {
+        return Ok(());
+    }
+    xlarge_module_invoice::published::check_down_payment(ctx, id, amount_kurus).await
+}
+
+/// Money an invoice cannot record is not asked for. It is asked before
+/// the money and not when it lands: what has been paid is taken in, and can be
+/// given back whole.
+async fn invoice_counts(ctx: &Ctx, kind: &str, id: &str, minor_units: i64) -> Result<()> {
+    if kind != "invoice" {
+        return Ok(());
+    }
+    // An invoice that cannot be read is not judged here, as it never was.
+    match xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), id).await {
+        Ok(invoice) if !counts(&invoice, minor_units)? => {
+            Err(AppError::new("payment.amount_places").on_field("amountKurus"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Whether the invoice can record this many of its currency's minor units: it
+/// may count at fewer places than the currency has.
+fn counts(
+    invoice: &xlarge_module_invoice::published::InvoiceToPay,
+    minor_units: i64,
+) -> Result<bool> {
+    let amount = decimal_of(minor_units, invoice.places)?;
+    Ok(i64::from(amount.normalize().scale()) <= invoice.counted)
+}
+
 /// The company a payment for this document is made to: the company of the
 /// invoice, quote or sales order, read through the company wall. A document
 /// of a kind every company shares (a shop cart, a course, an event), and one
@@ -264,6 +309,8 @@ pub async fn collect(ctx: &Ctx, id: &str) -> Result<Attempt> {
     if attempt.provider == "demo" && !xlarge_platform::plan::trial_is_open(ctx).await? {
         return Err(AppError::new("payment.demo_live"));
     }
+    let row = settled(ctx.handle(), &attempt.id).await?;
+    invoice_needs(ctx, &row.document_kind, &row.document_id, row.amount_kurus).await?;
     let taken = match provider_for(&attempt.provider)?.take(attempt.amount_kurus)? {
         Reply::Settled(taken) => taken,
         Reply::Holding => return Ok(attempt),
@@ -292,7 +339,8 @@ pub async fn collect(ctx: &Ctx, id: &str) -> Result<Attempt> {
 /// is already `done` changes nothing. Any other provider is refused. The
 /// invoice payment it records is checked first: one the invoice refuses by
 /// name (no rate for the day) refuses the confirmation, and the transfer
-/// stays pending until it can be recorded.
+/// stays pending until it can be recorded. So does a prepayment whose own
+/// invoice still lacks something.
 pub async fn confirm(ctx: &Ctx, id: &str) -> Result<Attempt> {
     let attempt = load(ctx.handle(), id).await?;
     if attempt.provider == "transfer" && attempt.state == "done" {
@@ -313,6 +361,7 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> Result<Attempt> {
     {
         return Err(err);
     }
+    invoice_needs(ctx, &row.document_kind, &row.document_id, row.amount_kurus).await?;
     ctx.handle()
         .guarded(
             "UPDATE type::record('payment_transaction', $id) SET
@@ -352,6 +401,13 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
                 .with("currency", &invoice.currency)
                 .on_field("currency"));
         }
+        // Before the provider is asked: a refund the invoice cannot record
+        // would leave the money given back and the invoice still paid.
+        // A payment taken finer than that was never recorded on it, so it is
+        // given back to its last minor unit, beside the invoice.
+        if counts(&invoice, attempt.amount_kurus)? && !counts(&invoice, asked_kurus)? {
+            return Err(AppError::new("payment.amount_places").on_field("amount"));
+        }
         Some(invoice)
     } else {
         None
@@ -369,14 +425,17 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
                 // Only continue an unlinked refund with a known refusal.
                 // A later correction must never attach the gross payment.
                 refused = match attempt.unrecorded.as_deref() {
-                    Some(code @ ("invoice.not_issued" | "invoice.pays_more_than_open")) => {
-                        Some(code)
-                    }
+                    Some(
+                        code @ ("invoice.not_issued"
+                        | "invoice.pays_more_than_open"
+                        | "invoice.amount_places"),
+                    ) => Some(code),
                     _ => return Err(unrecorded()),
                 };
                 None
             }
             None if invoice.cancelled
+                || !counts(&invoice, attempt.amount_kurus)?
                 || (invoice.issued
                     && decimal_of(attempt.amount_kurus, invoice.places)? > invoice.open) =>
             {
@@ -384,6 +443,8 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
                 // across partial refunds even if the invoice later reopens.
                 refused = Some(if invoice.cancelled {
                     "invoice.not_issued"
+                } else if !counts(&invoice, attempt.amount_kurus)? {
+                    "invoice.amount_places"
                 } else {
                     "invoice.pays_more_than_open"
                 });
@@ -565,13 +626,39 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
             .await?;
     }
     if row.document_kind == "order" {
-        settle_the_order(ctx, &row).await?;
+        settle_or_mark(ctx, &row).await?;
     }
     if row.document_kind == "credit" {
         xlarge_module_partners::published::payment::settle_purchase(ctx.handle(), &row.document_id)
             .await?;
     }
     load(ctx.handle(), id).await
+}
+
+/// Settle the order, or keep the money marked as waiting for its invoice: it
+/// was taken, and a refusal does not undo that. Confirming the order again
+/// says what is missing, and finishes it once that is there. A failure of the
+/// database is still the caller's to see.
+async fn settle_or_mark(ctx: &Ctx, row: &Settled) -> Result<()> {
+    match settle_the_order(ctx, row).await {
+        Ok(()) => {
+            ctx.handle()
+                .guarded(
+                    "UPDATE type::record('payment_transaction', $id) SET
+                         unrecorded = NONE, version = version + 1
+                     WHERE unrecorded != NONE",
+                )
+                .bind("id", row.id.clone())
+                .run()
+                .await?;
+            Ok(())
+        }
+        Err(refused) => {
+            let failed = (refused.status >= 500).then(|| refused.clone());
+            mark_unrecorded(ctx, row, refused).await?;
+            failed.map_or(Ok(()), Err)
+        }
+    }
 }
 
 /// The prepayment is done: issue its down-payment invoice and confirm the order.

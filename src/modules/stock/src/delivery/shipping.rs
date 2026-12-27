@@ -137,6 +137,11 @@ async fn ship(
     // transaction, so the cost of the sale cannot be lost or posted for a
     // note that was not written.
     let books = books::statement();
+    // Named in capitals so the tenant-boundary scan can see this is the SQL
+    // sales publishes, not a caller's text.
+    #[allow(non_snake_case)]
+    let ORDER_CONFIRMED = xlarge_module_sales::published::order_confirmed_statement();
+    let (open, companies) = company::bound(handle);
     let writer = company::write_company(handle, None)?;
     let restricted = handle.company_scope().restricted;
     handle
@@ -144,6 +149,11 @@ async fn ship(
             "LET $to = (SELECT VALUE id FROM stock_location
                         WHERE kind = 'customer' AND archived = false ORDER BY code LIMIT 1)[0];
              IF $to = NONE {{ THROW '{{\"code\":\"stock.no_customer_place\"}}' }};
+             -- Cancelled since it was read: no note, and no number.
+             {ORDER_CONFIRMED}
+             IF !$order_confirmed {{
+                 THROW '{{\"code\":\"stock.order_not_confirmed\",\"field\":\"order\"}}'
+             }};
              {take}
              CREATE type::record('stock_delivery', $id) SET
                  code = $code, sales_order = type::record('sales_order', $order),
@@ -224,6 +234,8 @@ async fn ship(
         .bind("books_day", ctx.today().to_string())
         .bind("books_partner", Some(order.partner.clone()))
         .bind("order", order.id.clone())
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
         .bind("partner_name", order.partner_name.clone())
         .bind("today", ctx.today().to_string())
         .bind("by", ctx.principal().user.clone())

@@ -82,7 +82,7 @@ pub(super) async fn ready() -> Result<World> {
         &handle,
         serde_json::from_value(json!({
             "name": "Deniz Su", "kind": "customer", "taxNumber": "1234567890",
-            "address": "Kordon 1", "city": "Izmir",
+            "address": "Kordon 1", "city": "Izmir", "district": "Konak",
         }))
         .expect("a partner"),
     )
@@ -134,6 +134,19 @@ pub(super) async fn ready() -> Result<World> {
         },
     )
     .await?;
+    xlarge_module_products::actions::create(
+        &handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "ADVICE".into(),
+            name: "Method advice".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "PCS".into(),
+            kind: Some("service".into()),
+        },
+    )
+    .await?;
+    crate::filing::seller(&ctx).await?;
     Ok(World {
         db,
         handle,
@@ -141,6 +154,38 @@ pub(super) async fn ready() -> Result<World> {
         customer,
         abroad,
     })
+}
+
+/// The seller an e-invoice names: its file has no gap the issue asks about.
+async fn a_whole_seller(ctx: &Ctx) -> Result<()> {
+    fiscal::set(
+        ctx,
+        serde_json::from_value::<IdentityChange>(json!({
+            "legalName": "Acme Lab", "taxNumber": "1234567890",
+            "city": "Istanbul", "district": "Kadikoy", "taxOffice": "Kozyatagi",
+        }))
+        .expect("an identity"),
+    )
+    .await
+    .map(|_| ())
+}
+
+/// The company's one account, as the bank module would answer.
+struct Account;
+
+impl xlarge_module_invoice::payee::SellerAccount for Account {
+    fn module(&self) -> &'static str {
+        "bank"
+    }
+
+    fn seller_iban<'a>(
+        &'a self,
+        _handle: &'a Handle,
+        _company: &'a str,
+        _currency: &'a str,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
+        Box::pin(async { Ok(Some("TR330006100519786457841326".to_string())) })
+    }
 }
 
 async fn acting(db: &Db, handle: &Handle) -> Result<Ctx> {
@@ -303,6 +348,19 @@ fn at(invoice: &Invoice) -> At {
         id: invoice.row.id.clone(),
         version: invoice.row.version,
     }
+}
+
+/// How an export leaves: what its draft must say before it is issued.
+async fn leaving(world: &World, draft: &Invoice) -> Result<Invoice> {
+    xlarge_module_invoice::rounding::set_incoterm(
+        &world.ctx,
+        serde_json::from_value(json!({
+            "id": draft.row.id, "version": draft.row.version,
+            "incoterm": "CIF", "transportMode": "3",
+        }))
+        .expect("the terms"),
+    )
+    .await
 }
 
 /// A write straight to the database, past every action.
@@ -649,6 +707,7 @@ async fn each_profile_counts_on_its_own_without_a_gap() -> Result<()> {
 
     // The customer becomes an e-invoice user: their next invoice is e-Fatura,
     // first of its own series.
+    a_whole_seller(&world.ctx).await?;
     let found = fiscal::partner_fiscal(&world.handle, &world.customer).await?;
     fiscal::set_partner_fiscal(
         &world.ctx,
@@ -985,7 +1044,9 @@ async fn an_export_invoice_carries_no_vat_and_its_customs_codes() -> Result<()> 
     assert_eq!(charged.row.vat_code, "KDV0");
     assert_eq!(charged.row.vat_rate, d("0"));
     assert_eq!(charged.row.exemption_code.as_deref(), Some("301"));
+    a_whole_seller(&world.ctx).await?;
     let draft = invoices::get(&world.handle, &draft.row.id).await?;
+    let draft = leaving(&world, &draft).await?;
     let invoice = issued(&world, &draft, Some("47.5")).await?;
     assert_eq!(invoice.row.profile.as_deref(), Some("export"));
     assert_eq!(invoice.row.number.as_deref(), Some("EXP2026000000001"));
@@ -1660,7 +1721,11 @@ async fn the_portal_shows_a_customer_only_their_issued_invoices() -> Result<()> 
         },
     )
     .await?;
-    invoices::add_line(&world.ctx, a_line(&theirs, None, "1", "10", "KDV0")).await?;
+    invoices::add_line(
+        &world.ctx,
+        a_line(&theirs, Some("ADVICE"), "1", "10", "KDV0"),
+    )
+    .await?;
     let theirs = invoices::get(&world.handle, &theirs.row.id).await?;
     issued(&world, &theirs, None).await?;
     let shown = published::issued_for_customer(&world.handle, &world.customer).await?;
@@ -1772,7 +1837,7 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
         .handle
         .conn()
         .query(
-            "CREATE invoice_withholding SET code = 'NOT-A-GIB-CODE', \
+            "CREATE invoice_withholding SET code = '604', \
              name = 'half for a test', fraction = 0.5dec;",
         )
         .await
@@ -1781,12 +1846,9 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
         .map_err(AppError::from)?;
 
     let mut held = a_line(&draft, None, "1", "100", "KDV20");
-    held.withholding_code = Some("NOT-A-GIB-CODE".into());
+    held.withholding_code = Some("604".into());
     let added = invoices::add_line(&world.ctx, held).await?;
-    assert_eq!(
-        added.row.withholding_code.as_deref(),
-        Some("NOT-A-GIB-CODE")
-    );
+    assert_eq!(added.row.withholding_code.as_deref(), Some("604"));
     assert_eq!(added.row.withholding_fraction, Some(d("0.5")));
     assert_eq!(added.withheld, d("10.00"));
 
@@ -1794,13 +1856,13 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
         (
             "CREATE invoice_line SET invoice = type::record('invoice', $id), position = 50, \
              description = 'bad', qty = 1dec, unit_price = 10dec, vat_code = 'KDV20', \
-             vat_rate = 20dec, withholding_code = 'NOT-A-GIB-CODE', withholding_fraction = 0.2dec",
+             vat_rate = 20dec, withholding_code = '604', withholding_fraction = 0.2dec",
             "invoice.unknown_withholding",
         ),
         (
             "CREATE invoice_line SET invoice = type::record('invoice', $id), position = 51, \
              description = 'bad', qty = 1dec, unit_price = 10dec, vat_code = 'KDV20', \
-             vat_rate = 20dec, withholding_code = 'NOT-A-GIB-CODE', withholding_fraction = NONE",
+             vat_rate = 20dec, withholding_code = '604', withholding_fraction = NONE",
             "invoice.withholding_needs_both",
         ),
         (
@@ -1819,7 +1881,7 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
     }
 
     let mut edge = a_line(&draft, None, "1", "0.05", "KDV20");
-    edge.withholding_code = Some("NOT-A-GIB-CODE".into());
+    edge.withholding_code = Some("604".into());
     let edge = invoices::add_line(&world.ctx, edge).await?;
     // VAT on 0.05 at 20% is 0.01. Half of that is 0.005, which rounds half up
     // to 0.01, the same way the invoice rounds VAT.
@@ -1845,7 +1907,7 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
         "document-level withholding: {xml}"
     );
     assert!(
-        xml.contains("<cbc:TaxTypeCode>NOT-A-GIB-CODE</cbc:TaxTypeCode>"),
+        xml.contains("<cbc:TaxTypeCode>604</cbc:TaxTypeCode>"),
         "the table's code is the TaxTypeCode: {xml}"
     );
     assert!(
@@ -1879,7 +1941,7 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
     )
     .await?;
     let mut export = a_line(&abroad, Some("BUFFER"), "1", "10", "KDV0");
-    export.withholding_code = Some("NOT-A-GIB-CODE".into());
+    export.withholding_code = Some("604".into());
     invoices::add_line(&world.ctx, export).await?;
     let abroad = invoices::get(&world.handle, &abroad.row.id).await?;
     let err = issued(&world, &abroad, Some("47.5"))
@@ -1893,14 +1955,7 @@ async fn withholding_comes_only_from_the_table_and_the_ubl_carries_it() -> Resul
 #[tokio::test]
 async fn ticari_kamu_ihrackayitli_and_tevkifat_iade_are_written() -> Result<()> {
     let world = ready().await?;
-    fiscal::set(
-        &world.ctx,
-        serde_json::from_value::<IdentityChange>(json!({
-            "legalName": "Acme Lab", "taxNumber": "1234567890",
-        }))
-        .expect("an identity"),
-    )
-    .await?;
+    a_whole_seller(&world.ctx).await?;
     let seller = fiscal::get(&world.handle).await?;
 
     let found = fiscal::partner_fiscal(&world.handle, &world.customer).await?;
@@ -1944,6 +1999,17 @@ async fn ticari_kamu_ihrackayitli_and_tevkifat_iade_are_written() -> Result<()> 
     )
     .await?;
     let kamu = a_draft(&world, &world.customer, None, &[("1", "10", "KDV20")]).await?;
+    // A public body is told which account to pay, so the file is not written
+    // without one.
+    let err = issued(&world, &kamu, None).await.expect_err("no account");
+    assert_eq!(err.code, "invoice.file_needs_iban");
+    assert_eq!(err.params["partner"], "Deniz Su");
+    xlarge_module_invoice::payee::wire(&Account);
+    xlarge_platform::entitlement::grant(&world.db, "acme", "bank", None, None).await?;
+    let world = World {
+        ctx: acting(&world.db, &world.handle).await?,
+        ..world
+    };
     let kamu = issued(&world, &kamu, None).await?;
     assert_eq!(kamu.row.profile.as_deref(), Some("kamu"));
     let xml = ubl::document(&kamu, &seller);
@@ -1979,7 +2045,7 @@ async fn ticari_kamu_ihrackayitli_and_tevkifat_iade_are_written() -> Result<()> 
         .conn()
         .query(
             "CREATE invoice_withholding SET code = '601', \
-             name = 'nine tenths', fraction = 0.9dec;",
+             name = 'four tenths', fraction = 0.4dec;",
         )
         .await
         .map_err(AppError::from)?
@@ -2001,11 +2067,13 @@ async fn ticari_kamu_ihrackayitli_and_tevkifat_iade_are_written() -> Result<()> 
         xml.contains("<cbc:InvoiceTypeCode>TEVKIFATIADE</cbc:InvoiceTypeCode>"),
         "{xml}"
     );
-    assert!(xml.contains("<cac:WithholdingTaxTotal>"), "{xml}");
-    assert!(
-        xml.contains("<cbc:TaxTypeCode>601</cbc:TaxTypeCode>"),
-        "{xml}"
-    );
+    // GeneralWithholdingTaxTotalCheck: the withheld part is on the sale's own
+    // file, and a withheld return may not carry it.
+    assert!(!xml.contains("<cac:WithholdingTaxTotal>"), "{xml}");
+    assert!(!xml.contains("<cbc:TaxTypeCode>601<"), "{xml}");
+    let sold = ubl::document(&held, &seller);
+    assert!(sold.contains("<cac:WithholdingTaxTotal>"), "{sold}");
+    assert!(sold.contains("<cbc:TaxTypeCode>601<"), "{sold}");
 
     let found = fiscal::partner_fiscal(&world.handle, &world.customer).await?;
     let err = fiscal::set_partner_fiscal(

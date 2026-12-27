@@ -22,6 +22,17 @@ schema-versions:
 schema-versions-check:
     cargo test -p xlarge-platform --test it -- --exact schema_versions::every_schema_change_raises_its_module_s_schema_version
 
+# Hold the e-invoice and e-despatch files the product issues to GİB's own XSD.
+# The test writes them to target/gib with a placeholder for the signature and
+# UBLExtensions, which the integrator adds. GİB's package is not in this
+# repository: unpack UBL-TR 1.2.1 and give its xsdrt folder.
+[group('modules')]
+[doc("Check the issued e-invoice and e-despatch files with xmllint against GİB's XSD")]
+gib-xsd xsdrt:
+    env RUST_MIN_STACK=16777216 cargo test -p xlarge-module-edocument --test it gib::the_files
+    xmllint --noout --nonet --schema {{quote(xsdrt / "maindoc/UBL-Invoice-2.1.xsd")}} target/gib/invoice-*.xml
+    xmllint --noout --nonet --schema {{quote(xsdrt / "maindoc/UBL-DespatchAdvice-2.1.xsd")}} target/gib/despatch-*.xml
+
 [group('release')]
 [doc("Fold changes/ into the unreleased version of CHANGELOG.md")]
 changelog-fold:

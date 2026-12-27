@@ -45,7 +45,8 @@ pub const SEARCH_FILTER_WITH_OWN_FIELDS: &str = "(name @@ $query OR code @@ $que
 /// The fields a read returns. `record::id` turns the record link into the plain
 /// identifier the wire carries.
 pub(crate) const FIELDS: &str = "record::id(id) AS id, code, name, kind, tax_number, email, \
-     phone, address, city, street, street_number, unit, zip, country, province, gln, \
+     phone, address, city, street, street_number, unit, zip, country, province, district, \
+     first_name, family_name, gln, \
      leitweg_id, endpoint_scheme, endpoint_id, latitude, longitude, \
      IF parent = NONE THEN NONE ELSE record::id(parent) END AS parent, relation, \
      IF preferred = NONE THEN false ELSE preferred END AS preferred, \
@@ -105,6 +106,15 @@ pub async fn update(handle: &Handle, id: &str, edit: PartnerEdit) -> Result<Part
     }
     if edit.province.is_some() {
         assignments.push("province = $province");
+    }
+    if edit.district.is_some() {
+        assignments.push("district = $district");
+    }
+    if edit.first_name.is_some() {
+        assignments.push("first_name = $first_name");
+    }
+    if edit.family_name.is_some() {
+        assignments.push("family_name = $family_name");
     }
     if edit.gln.is_some() {
         assignments.push("gln = $gln");
@@ -190,6 +200,24 @@ pub async fn update(handle: &Handle, id: &str, edit: PartnerEdit) -> Result<Part
         query = query.bind((
             "province",
             depth::text_box(province, 80, "partners.bad_province", "province")?,
+        ));
+    }
+    if let Some(district) = edit.district.clone() {
+        query = query.bind((
+            "district",
+            depth::text_box(district, 80, "partners.bad_district", "district")?,
+        ));
+    }
+    if let Some(first) = edit.first_name.clone() {
+        query = query.bind((
+            "first_name",
+            depth::text_box(first, 80, "partners.bad_person_name", "firstName")?,
+        ));
+    }
+    if let Some(family) = edit.family_name.clone() {
+        query = query.bind((
+            "family_name",
+            depth::text_box(family, 80, "partners.bad_person_name", "familyName")?,
         ));
     }
     if let Some(gln) = edit.gln.clone() {

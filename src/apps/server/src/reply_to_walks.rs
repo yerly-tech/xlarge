@@ -69,11 +69,13 @@ async fn drained(fixture: &Fixture) -> Vec<Letter> {
 /// An invoice issued to a customer and mailed to them, as this person, in the
 /// company they work in.
 async fn an_invoice_mailed(fixture: &Fixture, token: &str, email: &str) {
+    fixture.sells().await;
     let partner = call(
         fixture,
         token,
         "partners.create",
-        serde_json::json!({ "name": "Acme Kimya", "kind": "customer", "email": email }),
+        serde_json::json!({ "name": "Acme Kimya", "kind": "customer", "email": email,
+                            "taxNumber": "1234567890" }),
     )
     .await;
     let invoice = call(

@@ -41,6 +41,12 @@ context = { id = { saved = "order_last_month" }, product = { sample_sku = 1 }, q
 action = "sales.confirm_order"
 context = { id = { saved = "order_last_month" }, version = { saved = "order_last_month", field = "version" } }
 
+# ── Who sells: the name and the invented number every invoice carries ───────
+# turkish-on-purpose: the seller of a Turkish demo, beside its English and its German.
+[[step]]
+action = "invoice.set_identity"
+context = { legalName = { tr = "Örnek İşletme", en = "Sample Business", de = "Musterbetrieb" }, taxNumber = "1234567890" }
+
 # ── Invoices: open, paid last month, paid yesterday and today, overdue ──────
 # turkish-on-purpose: the customer a Turkish demo's ready question names.
 [[step]]
