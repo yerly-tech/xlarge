@@ -143,3 +143,4 @@
 "communication.sms_no_credits" = "Bu çalışma alanında kredi kalmadı, bu yüzden mesaj gönderilmedi."
 
 "erasure.kind.sms_opt_out" = "SMS reddi"
+"erasure.kind.sms_message" = "SMS mesajı"

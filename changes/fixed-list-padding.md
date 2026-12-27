@@ -1,0 +1,1 @@
+- Desktop lists now give cells the same horizontal padding as their headings, so a list that fits no longer needs a horizontal scrollbar.

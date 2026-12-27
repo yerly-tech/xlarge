@@ -265,3 +265,6 @@
 "trainings.outside.quiz_error" = "Die Prüfung konnte nicht gespeichert werden."
 
 "erasure.kind.course_learner" = "Kursteilnehmer"
+"erasure.kind.training_record" = "Schulungsnachweis"
+"erasure.kind.attempt" = "Prüfungsversuch"
+"erasure.kind.course_learner_session" = "Kurssitzung"

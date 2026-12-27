@@ -40,33 +40,37 @@ async function signInAs(page: Page, email: string, password: string, language = 
   await expect(page.getByRole("button", { name: text("shell.account"), exact: true })).toBeVisible({
     timeout: 20_000,
   });
+  await expect(page.getByLabel(text("auth.field.email"))).toHaveCount(0);
   await showFullMenu(page, text);
 }
 
 async function signOut(page: Page, text: Words): Promise<void> {
+  // Sign-out reloads the document. A sign-in form still visible while
+  // the previous home screen loads belongs to the outgoing document.
+  const reloaded = page.waitForEvent("load");
   await leave(page, text);
+  await reloaded;
   await expect(page.getByRole("button", { name: text("auth.action.passkey_sign_in"), exact: true })).toBeVisible();
 }
 
 /** Open a menu entry in whatever language this person reads. */
 async function openEntryAs(page: Page, label: string): Promise<void> {
   const entry = page.getByRole("button", { name: label, exact: true });
-  // A redraw can close the panel between finding the entry and pressing it
-  // under a full run; find it again when that happens.
-  await expect(async () => {
-    await revealEntry(page, entry, label);
-    await entry.click({ timeout: 10_000, noWaitAfter: true });
-  }).toPass({ timeout: 30_000 });
+  // The shell appears before its landing screen selects a menu group.
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await revealEntry(page, entry, label);
+  await entry.click();
 }
 
 async function openPasskeys(page: Page, text: Words): Promise<void> {
   const add = page.getByRole("button", { name: text("auth.action.passkey_add"), exact: true });
   if ((await add.count()) === 0) {
     await openEntryAs(page, text("auth.nav.account"));
+    await expect(page.getByRole("heading", { level: 1, name: text("auth.title.account"), exact: true })).toBeVisible();
     await press(page.getByRole("button", { name: text("auth.title.passkeys"), exact: true }));
   }
-  // The passkeys screen's own buttons may be after the first fold on a phone.
-  await expect(await unfold(add)).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: text("auth.title.passkeys"), exact: true })).toBeVisible();
+  await expect(add).toBeVisible();
 }
 
 async function addPasskey(page: Page, text: Words, name: string): Promise<void> {
@@ -88,7 +92,9 @@ async function openAdminPasskeys(page: Page, text: Words, email: string): Promis
       response.request().method() === "POST" &&
       (response.request().postData() ?? "").includes("identity.person-passkeys"),
   );
-  await press(page.getByRole("button", { name: text("auth.title.passkeys"), exact: true }));
+  // This account has no second step to reset, so Passkeys is the
+  // first action. The list's More toggle disappears as the record opens.
+  await page.getByRole("button", { name: text("auth.title.passkeys"), exact: true }).click();
   const response = await opened;
   expect(response.ok(), `${response.status()} ${await response.text()}`).toBeTruthy();
 }
@@ -98,6 +104,7 @@ async function passkeySignIn(page: Page, text: Words): Promise<void> {
   await expect(page.getByRole("button", { name: text("shell.account"), exact: true })).toBeVisible({
     timeout: 20_000,
   });
+  await expect(page.getByLabel(text("auth.field.email"))).toHaveCount(0);
 }
 
 async function revoke(page: Page, text: Words, name: string): Promise<void> {

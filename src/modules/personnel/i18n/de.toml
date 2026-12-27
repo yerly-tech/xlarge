@@ -100,3 +100,5 @@
 "personnel.accrual_source.daily" = "Täglicher Auftrag"
 "personnel.accrual_source.manual" = "Manueller Lauf"
 "personnel.accrual_source.catch_up" = "Nachholung"
+"erasure.kind.personnel_card" = "Personalakte"
+"erasure.kind.personnel_school" = "Ausbildungsnachweis"

@@ -118,3 +118,5 @@
 "audit.kind.kb_article" = "Article"
 "audit.kind.ticket" = "Support ticket"
 "helpdesk.similar.title" = "Similar articles"
+"erasure.kind.ticket" = "Support ticket"
+"erasure.kind.ticket_message" = "Support message"

@@ -288,3 +288,4 @@
 "attendance.correction_reason_needed" = "Düzeltme gerekçesini en çok 500 karakterle yazın."
 "attendance.accrual_no_change" = "Farklı bir gün sayısı seçin veya tahsisi geri almak için 0 yazın."
 "attendance.accrual_correction_not_written" = "Yıllık izin düzeltmesi yazıldıktan sonra okunamadı."
+"erasure.kind.leave_request" = "İzin talebi"

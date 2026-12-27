@@ -170,3 +170,5 @@
 "audit.kind.ohs_health_card" = "Health card"
 "audit.kind.ohs_incident" = "Incident"
 "audit.kind.ohs_risk" = "Risk"
+"erasure.kind.ohs_incident" = "Workplace incident"
+"erasure.kind.ohs_health_card" = "Health record"

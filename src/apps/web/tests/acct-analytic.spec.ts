@@ -69,12 +69,18 @@ test("an invoice line is distributed to an analytic account and the report shows
   await expect(page.getByRole("heading", { name: text("invoice.title.analytic") })).toBeVisible();
   await page.getByRole("combobox", { name: text("accounting.field.analytic_account") }).selectOption({ label: account });
   await page.getByLabel(text("accounting.field.base_kurus"), { exact: true }).fill("10000");
+  const distributed = page.waitForResponse((response) =>
+    response.url().endsWith("/api/v1/action") &&
+    response.request().postDataJSON()?.action?.name === "accounting.set_distribution",
+  );
   await page.getByRole("button", { name: text("accounting.action.distribute"), exact: true }).click();
 
+  expect((await distributed).ok()).toBeTruthy();
   await openEntry(page, text("accounting.nav.profiles"));
   await page.getByRole("button", { name: text("accounting.action.post"), exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: text("action.yes_go_ahead"), exact: true }).click();
 
+  await expect(page.getByRole("heading", { level: 1, name: text("accounting.title.entries"), exact: true })).toBeVisible();
   await openEntry(page, text("accounting.nav.analytic_report"));
   await expect(page.getByRole("heading", { name: text("accounting.title.analytic_report") })).toBeVisible();
   // turkish-on-purpose: the lira's hundredth, the unit these amounts are written in, is named in Turkish.
