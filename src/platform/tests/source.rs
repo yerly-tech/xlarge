@@ -2006,6 +2006,31 @@ fn no_adr_number_is_promised_twice_or_already_taken() {
 }
 
 #[test]
+fn a_filtered_cargo_run_needs_a_pass_and_a_successful_exit() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let empty = "test result: ok. 0 passed; 0 failed; 1 ignored";
+    let one = "test result: ok. 1 passed; 0 failed; 0 ignored";
+    for (report, status, expected) in [
+        (String::new(), 0, false),
+        (empty.to_string(), 0, false),
+        (format!("{empty}\n{one}"), 0, true),
+        (one.to_string(), 1, false),
+    ] {
+        let out = hermetic("bash", &root)
+            .args([
+                "-c",
+                r#"cargo() { echo "$REPORT"; return "$STATUS"; }
+                source scripts/test-nonempty.sh"#,
+            ])
+            .env("REPORT", &report)
+            .env("STATUS", status.to_string())
+            .output()
+            .expect("bash runs the filter guard");
+        assert_eq!(out.status.success(), expected, "{report}, exit {status}");
+    }
+}
+
+#[test]
 fn every_test_file_runs() {
     // Each crate's integration tests are one binary, `tests/it.rs`, but for
     // the few that need a process of their own, and its manifest says
