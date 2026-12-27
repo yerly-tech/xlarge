@@ -1,3 +1,5 @@
+-- okr, schema version 4: look up history by key result before removing it.
+--
 -- okr, schema version 3 (spec 124): objectives for a period with an owner,
 -- their key results each with a start, a target and the value now, and the
 -- values written over time. Progress is read from them, never kept.
@@ -76,7 +78,10 @@ DEFINE EVENT OVERWRITE key_result_version_moves ON TABLE key_result
 DEFINE EVENT OVERWRITE key_result_takes_its_history ON TABLE key_result
     WHEN $event = "DELETE"
     THEN {
-        DELETE key_result_value WHERE key_result = $before.id;
+        LET $result = $before.id;
+        FOR $row IN (SELECT VALUE id FROM key_result_value WHERE key_result = $result) {
+            DELETE type::record('key_result_value', record::id($row));
+        };
     };
 
 -- Every value written, with its day: the history, kept as written while

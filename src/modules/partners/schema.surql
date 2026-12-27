@@ -1,3 +1,5 @@
+-- partners, schema version 15: look up a tax number by its indexed key.
+--
 -- partners, schema version 14.
 --
 -- Written to be applied twice with no effect the second time: the server brings
@@ -104,8 +106,9 @@ DEFINE INDEX OVERWRITE partner_name_key ON partner FIELDS name_key;
 DEFINE EVENT OVERWRITE partner_tax_number_is_one_partner_s ON TABLE partner
     WHEN $event != "DELETE" AND $after.tax_number != NONE
     THEN {
+        LET $tax_number = $after.tax_number;
         IF count(SELECT id FROM partner
-                 WHERE tax_number = $after.tax_number AND id != $after.id) > 0 {
+                 WHERE tax_number = $tax_number AND id != $after.id) > 0 {
             THROW '{"code":"partners.tax_number_taken","field":"taxNumber"}'
         };
     };

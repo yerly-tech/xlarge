@@ -8,7 +8,7 @@ person (spec 107).
 | Edition | community (the core's since spec 207 step 3.B) |
 | Group | quality |
 | Depends on | nothing |
-| Schema version | 1 |
+| Schema version | 2 |
 
 It came from the old commercial tier with amendment 1 of spec 207 ("what two
 or more verticals can use belongs to the core"). A controlled procedure and
