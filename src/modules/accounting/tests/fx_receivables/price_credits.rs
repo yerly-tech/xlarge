@@ -83,6 +83,8 @@ fn check_range(xml: &str) {
 pub(super) async fn check_file(world: &World, sale: &Invoice, note: &notes::Note) -> Result<()> {
     let seller = xlarge_module_invoice::identity::get(&world.handle).await?;
     let xml = ubl::note_document(note, sale, &seller);
+    let refused = xlarge_module_invoice::rules::broken(&xml)?;
+    assert!(refused.is_empty(), "{refused:?} in {xml}");
     check_range(&xml);
     let (head, lines) = xml.split_once("<cac:InvoiceLine>").expect("a line");
     let sum = |of: &[Decimal]| of.iter().copied().sum::<Decimal>();
@@ -232,6 +234,141 @@ async fn the_withholding_of_many_rounded_lines_stays_in_the_file_s_range() -> Re
     assert_eq!((note.vat, note.withheld), (d("0.05"), d("0.05")));
     check_file(&world, &sale, &note).await?;
     check_reversed(&world, &sale.row.id).await
+}
+
+/// Five lines of 0.03, each with 0.006 of VAT rounded up to 0.01: together 0.05
+/// on 0.15, where the rate gives 0.03. The VAT is said in as many subtotals too.
+#[tokio::test]
+async fn the_vat_of_many_rounded_lines_stays_in_the_file_s_range() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let sale = issue_lines(&world, "TRY", None, &[("1", "0.03"); 5], 0).await?;
+    let lines = (1..=5)
+        .map(|position| notes::NewNoteLine {
+            position,
+            net: d("0.03"),
+        })
+        .collect();
+    let note = notes::credit_note(
+        &world.ctx,
+        notes::NewNote {
+            invoice: sale.row.id.clone(),
+            lines,
+            note: None,
+            day: None,
+            credit_note: None,
+            id: None,
+        },
+    )
+    .await?;
+    assert_eq!(note.vat, d("0.05"));
+    check_file(&world, &sale, &note).await?;
+    check_reversed(&world, &sale.row.id).await
+}
+
+/// What the file of a withheld note says, read back from the file alone, is
+/// what its entry takes: the net, the VAT, the withheld part and what is
+/// payable, each in lira at the rate the file names.
+async fn the_file_is_what_is_posted(currency: &str, rate: Option<&str>) -> Result<()> {
+    let world = ready().await?;
+    let sale = withheld_sale(&world, currency, "1000.35", rate).await?;
+    withheld_to(
+        &world,
+        "136.01",
+        &["sale.home", "credit.price", "debit.note"],
+    )
+    .await?;
+    let seller = xlarge_module_invoice::identity::get(&world.handle).await?;
+    let mut raised = [Decimal::ZERO; 3];
+    for (debiting, net) in [(false, "100.07"), (true, "50.13"), (false, "900.28")] {
+        let id = if debiting {
+            debit(&world, &sale.row.id, net).await?
+        } else {
+            credit(&world, &sale.row.id, net).await?
+        };
+        let note = notes::get(&world.handle, &id).await?;
+        check_file(&world, &sale, &note).await?;
+        let xml = ubl::note_document(&note, &sale, &seller);
+        let kind = if debiting { "TEVKIFAT" } else { "IADE" };
+        assert!(
+            xml.contains(&format!("<cbc:InvoiceTypeCode>{kind}<")),
+            "{xml}"
+        );
+        let (head, line) = xml.split_once("<cac:InvoiceLine>").expect("a line");
+        let said = |part: &str, of: &str, tag: &str| amounts(element(part, of), tag)[0];
+        for total in ["TaxTotal", "WithholdingTaxTotal"] {
+            assert_eq!(
+                said(head, total, "TaxAmount"),
+                said(line, total, "TaxAmount")
+            );
+        }
+        let at = xml
+            .split_once("<cbc:CalculationRate>")
+            .map_or(Decimal::ONE, |(_, rest)| {
+                d(rest.split_once('<').expect("a closed rate").0)
+            });
+        assert_eq!(Some(at), rate.map(d).or(Some(Decimal::ONE)));
+        let lira = |amount: Decimal| xlarge_platform::money::Rounding::HalfUp.apply(amount * at, 2);
+        let vat = lira(said(head, "TaxTotal", "TaxAmount"));
+        let held = lira(said(head, "WithholdingTaxTotal", "TaxAmount"));
+        let gross = lira(said(head, "LegalMonetaryTotal", "TaxInclusiveAmount"));
+        let payable = lira(said(head, "LegalMonetaryTotal", "PayableAmount"));
+        twice(&world).await?;
+        let entry = posted(&world.handle, &format!("note:{id}")).await?;
+        let on = |account: &str| {
+            let line = entry
+                .iter()
+                .find(|line| line.0 == account)
+                .unwrap_or_else(|| panic!("{account} in {entry:?}"));
+            if debiting {
+                line.1 - line.2
+            } else {
+                line.2 - line.1
+            }
+        };
+        // A debit puts its gross on 120 less what is withheld, a credit takes
+        // its payable off it. The credit that ends the invoice takes what is
+        // left on each account, a kurus more or less than its own amount comes
+        // to: the totals below are exact.
+        let owed = if debiting { gross - held } else { payable };
+        let ends = !debiting && net == "900.28";
+        for (account, posted, said) in [
+            ("120", on("120"), owed),
+            ("136.01", on("136.01"), held),
+            ("391", -on("391"), vat),
+        ] {
+            let away = (posted - said).abs();
+            assert!(
+                away.is_zero() || (ends && away <= d("0.01")),
+                "{currency} {net} on {account}: {posted}, and {said} in {xml}"
+            );
+        }
+        assert_eq!(
+            -on("600"),
+            on("120") + on("136.01") + on("391"),
+            "{entry:?}"
+        );
+        if debiting {
+            raised = [gross - held, held, vat];
+        }
+    }
+    // What is left is the debit's own, to the kurus.
+    let left = books(&world).await?;
+    assert_eq!([left.receivable, left.withheld, left.output_vat], raised);
+    let left = invoices::get(&world.handle, &sale.row.id).await?.open;
+    pay(&world, &sale.row.id, &left.to_string()).await?;
+    twice(&world).await?;
+    closed_at_zero(&world, &sale.row.id).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_withheld_note_s_file_is_what_is_posted_in_lira() -> Result<()> {
+    the_file_is_what_is_posted("TRY", None).await
+}
+
+#[tokio::test]
+async fn a_withheld_note_s_file_is_what_is_posted_in_dollars() -> Result<()> {
+    the_file_is_what_is_posted("USD", Some("41.5")).await
 }
 
 /// Two lines whose VAT is rounded on the total: the second holds one unit

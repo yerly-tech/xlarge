@@ -406,6 +406,29 @@ async fn files(world: &World) -> Result<Vec<(&'static str, String)>> {
     .await?;
     let withheld = issue(world, &withheld, None).await?;
     out.push(("withheld", file(world, &withheld).await?));
+    // A price note on it withholds the same part of its own VAT, either way.
+    let own = identity::get(&world.handle).await?;
+    for name in ["withheld_credit", "withheld_debit"] {
+        let asked = NewNote {
+            invoice: withheld.row.id.clone(),
+            id: None,
+            lines: (1..=2)
+                .map(|position| NewNoteLine {
+                    position,
+                    net: d("10"),
+                })
+                .collect(),
+            note: None,
+            day: None,
+            credit_note: None,
+        };
+        let note = if name == "withheld_credit" {
+            notes::credit_note(&world.ctx, asked).await?
+        } else {
+            notes::debit_note(&world.ctx, asked).await?
+        };
+        out.push((name, ubl::note_document(&note, &withheld, &own)));
+    }
 
     let back = sent_back(world, &buyer, "SUP2026000000001").await?;
     let back = issue(world, &back, None).await?;
@@ -624,6 +647,8 @@ async fn the_files_the_product_issues_keep_the_rules_and_a_broken_one_is_named()
         ("return", "TEMELFATURA", "IADE"),
         ("withheld_return", "TEMELFATURA", "TEVKIFATIADE"),
         ("credit_note", "TEMELFATURA", "IADE"),
+        ("withheld_credit", "TEMELFATURA", "IADE"),
+        ("withheld_debit", "TICARIFATURA", "TEVKIFAT"),
         ("zero_rated", "TEMELFATURA", "ISTISNA"),
         ("code_555", "TEMELFATURA", "SATIS"),
         ("registered_export", "TEMELFATURA", "IHRACKAYITLI"),
@@ -751,6 +776,14 @@ async fn the_files_the_product_issues_keep_the_rules_and_a_broken_one_is_named()
             "withheld",
             ">TEVKIFAT<",
             ">SATIS<",
+            &said::WITHHOLDING_TYPE,
+            "GeneralWithholdingTaxTotalCheck",
+        ),
+        // Why a credit that withholds is an IADE.
+        (
+            "withheld_credit",
+            "<cbc:InvoiceTypeCode>IADE<",
+            "<cbc:InvoiceTypeCode>TEVKIFATIADE<",
             &said::WITHHOLDING_TYPE,
             "GeneralWithholdingTaxTotalCheck",
         ),
