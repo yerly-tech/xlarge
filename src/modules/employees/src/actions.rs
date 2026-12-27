@@ -24,7 +24,7 @@ const FIELDS: &str = "record::id(id) AS id, name, phone, \
      leaving_reason.name AS leaving_reason_name, \
      IF user = NONE THEN NONE ELSE record::id(user) END AS user, \
      user.email AS user_email, \
-     record::id(created_by) AS created_by, created_by.email AS created_by_email, \
+     record::id(created_by) AS created_by, fn::named(created_by) AS created_by_email, \
      archived, version, \
      { LET $card = id; (SELECT VALUE record::id(tag) FROM employee_tag_link WHERE employee = $card) } AS tags";
 

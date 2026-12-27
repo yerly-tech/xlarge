@@ -182,7 +182,7 @@ rows = [
   { field = "state", label = "qms.field.state", enum_prefix = "qms.state." },
   { field = "sourceKind", label = "qms.field.source", enum_prefix = "qms.source." },
   { field = "title", label = "qms.field.title" },
-  { field = "openedBy", label = "qms.field.opened_by" },
+  { field = "openedBy", label = "qms.field.opened_by", enum_prefix = "" },
   { field = "openedAt", label = "qms.field.opened_at", format = "datetime" },
 ]
 

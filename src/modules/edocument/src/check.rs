@@ -2,7 +2,9 @@
 //!
 //! This module does not number an invoice again and it does not write
 //! `invoice`'s tables. It reads the file: the profile, the type, the parties'
-//! amounts, and the lines of an incoming one.
+//! amounts, and the lines of an incoming one. A file this product writes is
+//! also held to GIB's own rules (`rules`); an incoming one is somebody
+//! else's, already passed by the integrator, and is only read.
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -61,15 +63,19 @@ pub struct Incoming {
     pub supplier_name: String,
     pub supplier_tax: Option<String>,
     pub currency: String,
+    pub places: u32,
     pub net_kurus: i64,
     pub vat_kurus: i64,
     pub lines: Vec<IncomingLine>,
 }
 
 /// Check the file. A profile or a type the invoice file does not write is
-/// refused. The day is not compared with today: a check is of the file.
+/// refused, and so is a file that breaks one of GIB's rules, with what is
+/// missing named. The day is not compared with today: a check is of the file.
 pub fn check(xml: &str) -> Result<Checked> {
-    header(xml)
+    let checked = header(xml)?;
+    crate::rules::keeps(xml)?;
+    Ok(checked)
 }
 
 /// Read an incoming file into the parts a draft keeps. A day after `today`
@@ -87,7 +93,18 @@ pub fn read_incoming(xml: &str, today: NaiveDate) -> Result<Incoming> {
         "</cac:AccountingSupplierParty>",
     )
     .ok_or_else(|| AppError::new("edocument.bad_file"))?;
-    let supplier_name = first_text(supplier, "Name")
+    // A company has its name; a person may have the two names and no other, and
+    // the next `Name` in the party is the country's.
+    let supplier_name = between(supplier, "<cac:PartyName>", "</cac:PartyName>")
+        .and_then(|name| first_text(name, "Name"))
+        .or_else(|| {
+            let person = between(supplier, "<cac:Person>", "</cac:Person>")?;
+            Some(format!(
+                "{} {}",
+                first_text(person, "FirstName")?,
+                first_text(person, "FamilyName")?
+            ))
+        })
         .map(|name| name.trim().to_string())
         .filter(|name| !name.is_empty())
         .ok_or_else(|| AppError::new("edocument.bad_file").on_field("supplierName"))?;
@@ -95,13 +112,14 @@ pub fn read_incoming(xml: &str, today: NaiveDate) -> Result<Incoming> {
     let before_lines = slice_before(xml, "<cac:InvoiceLine").unwrap_or(xml);
     let (currency, net_text) = tagged(before_lines, "TaxExclusiveAmount")
         .ok_or_else(|| AppError::new("edocument.bad_money").on_field("net"))?;
+    let places = xlarge_module_currency::published::iso_places(&currency);
     let (_, vat_text) = tagged(before_lines, "TaxAmount")
         .ok_or_else(|| AppError::new("edocument.bad_money").on_field("vat"))?;
-    let net_kurus =
-        kurus(&net_text).map_err(|_| AppError::new("edocument.bad_money").on_field("net"))?;
-    let vat_kurus =
-        kurus(&vat_text).map_err(|_| AppError::new("edocument.bad_money").on_field("vat"))?;
-    let lines = lines_of(xml)?;
+    let net_kurus = minor(&net_text, places)
+        .map_err(|_| AppError::new("edocument.bad_money").on_field("net"))?;
+    let vat_kurus = minor(&vat_text, places)
+        .map_err(|_| AppError::new("edocument.bad_money").on_field("vat"))?;
+    let lines = lines_of(xml, places)?;
     if lines.is_empty() {
         return Err(AppError::new("edocument.bad_file").on_field("lines"));
     }
@@ -110,6 +128,7 @@ pub fn read_incoming(xml: &str, today: NaiveDate) -> Result<Incoming> {
         supplier_name,
         supplier_tax,
         currency,
+        places,
         net_kurus,
         vat_kurus,
         lines,
@@ -120,7 +139,7 @@ fn header(xml: &str) -> Result<Checked> {
     let head = slice_before(xml, "<cac:AccountingSupplierParty>")
         .ok_or_else(|| AppError::new("edocument.bad_file"))?;
     let customization = required(head, "CustomizationID")?;
-    if customization != "TR1.2" {
+    if !matches!(customization.as_str(), "TR1.2" | "TR1.2.1") {
         return Err(AppError::new("edocument.bad_file").on_field("customization"));
     }
     let profile = required(head, "ProfileID")?;
@@ -154,7 +173,7 @@ fn required(xml: &str, tag: &str) -> Result<String> {
         .ok_or_else(|| AppError::new("edocument.bad_file").on_field(tag))
 }
 
-fn lines_of(xml: &str) -> Result<Vec<IncomingLine>> {
+fn lines_of(xml: &str, places: u32) -> Result<Vec<IncomingLine>> {
     let mut rest = xml;
     let mut lines = Vec::new();
     let mut index = 0i64;
@@ -181,12 +200,11 @@ fn lines_of(xml: &str) -> Result<Vec<IncomingLine>> {
         }
         let (_, net_text) = tagged(body, "LineExtensionAmount")
             .ok_or_else(|| AppError::new("edocument.bad_money").on_field("net"))?;
-        let net_kurus =
-            kurus(&net_text).map_err(|_| AppError::new("edocument.bad_money").on_field("net"))?;
+        let net_kurus = minor(&net_text, places)
+            .map_err(|_| AppError::new("edocument.bad_money").on_field("net"))?;
         let vat_kurus = match tagged(body, "TaxAmount") {
-            Some((_, text)) => {
-                kurus(&text).map_err(|_| AppError::new("edocument.bad_money").on_field("vat"))?
-            }
+            Some((_, text)) => minor(&text, places)
+                .map_err(|_| AppError::new("edocument.bad_money").on_field("vat"))?,
             None => 0,
         };
         lines.push(IncomingLine {
@@ -201,14 +219,16 @@ fn lines_of(xml: &str) -> Result<Vec<IncomingLine>> {
     Ok(lines)
 }
 
-/// Whole kuruş, half up at two places. A negative amount is refused.
-fn kurus(text: &str) -> std::result::Result<i64, ()> {
+/// Whole minor units of the invoice currency. A negative amount is refused.
+fn minor(text: &str, places: u32) -> std::result::Result<i64, ()> {
     let amount = Decimal::from_str(text.trim()).map_err(|_| ())?;
     if amount.is_sign_negative() {
         return Err(());
     }
-    let rounded = amount.round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero);
-    let minor = rounded * Decimal::from(100);
+    let rounded = amount.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
+    let minor = rounded
+        .checked_mul(Decimal::from(10_i64.pow(places)))
+        .ok_or(())?;
     minor.to_i64().ok_or(())
 }
 

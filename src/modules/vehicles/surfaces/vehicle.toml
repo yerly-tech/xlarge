@@ -354,7 +354,7 @@ rows = [
   { field = "registered_on", label = "vehicles.field.registered_on", format = "date", edit = { input = "date", example = "2026-11-17" } },
   { field = "next_driver_name", label = "vehicles.field.next_driver", edit = { input = "record", field = "next_driver", from = "employees.directory", show = "name", value = "id" } },
   { field = "asset_code", label = "vehicles.field.asset", edit = { input = "text", field = "asset", example = "DB-001" } },
-  { field = "manager", label = "vehicles.field.manager", edit = { input = "record", from = "vehicles.people", show = "email", value = "email" } },
+  { field = "manager", label = "vehicles.field.manager", enum_prefix = "", edit = { input = "record", from = "vehicles.people", show = "email", value = "email" } },
   { field = "driver_name", label = "vehicles.field.driver" },
   { field = "odometer", label = "vehicles.field.odometer", format = "number" },
   { field = "capacity_kg", label = "vehicles.field.capacity_kg", edit = { input = "decimal", example = "1500" } },

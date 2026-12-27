@@ -7,6 +7,8 @@ fn books(kind: &str) -> &'static str {
         | "supplier.dearer"
         | "supplier.cheaper"
         | "supplier.debit"
+        | "supplier.rounding.up"
+        | "supplier.rounding.down"
         | "subcontract.fee"
         | "dropship.cost"
         | "intercompany.payment.bill" => "purchase",

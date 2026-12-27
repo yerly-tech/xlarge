@@ -158,6 +158,9 @@ pub struct Outcome {
     pub log: Vec<String>,
     pub ended: Ended,
     pub elapsed: Duration,
+    /// How many approvals its calls asked for. What they would have written is
+    /// not stored until somebody decides.
+    pub waits: usize,
 }
 
 /// Who `call` reaches: the registry, as the script, with its grants.
@@ -368,6 +371,7 @@ fn run_here(
                 log,
                 ended: Ended::Ok,
                 elapsed,
+                waits: 0,
             })
         }
         Err(err) => {
@@ -388,6 +392,7 @@ fn run_here(
                 },
                 ended,
                 elapsed,
+                waits: 0,
             })
         }
     }

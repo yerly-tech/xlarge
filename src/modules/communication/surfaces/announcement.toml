@@ -51,5 +51,5 @@ rows = [
   { field = "fromOn", label = "communication.field.from_on", format = "date" },
   { field = "untilOn", label = "communication.field.until_on", format = "date" },
   { field = "pinned", label = "communication.field.pinned", format = "flag", edit = { input = "flag" } },
-  { field = "writerEmail", label = "communication.field.writer" },
+  { field = "writerEmail", label = "communication.field.writer", enum_prefix = "" },
 ]

@@ -6,7 +6,7 @@ use crate::model::{
 };
 
 use super::{
-    QUOTE_TAKES, accept, add_line, create, figures, get, include_line, line, line_row,
+    QUOTE_TAKES, accept, add_line, create, figures, get, include_line, line, line_price, line_row,
     lines::leading_to, list, out, price::read_price, price_of, reject, remove_line, revise, row,
     send, set_price, sheet, shown, shown_line, update, update_line,
 };
@@ -121,6 +121,21 @@ pub(super) fn quotes() -> Vec<ActionDef> {
                     let change: QuoteChange = xlarge_platform::wire::read(input)?;
                     ctx.remember(&row(ctx.handle(), &change.id).await?);
                     out(shown(&ctx, update(&ctx, change).await?).await?)
+                })
+            },
+        },
+        ActionDef {
+            name: "sales.line_price",
+            permission: "sales.read",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: true,
+            summary: "What a line would be priced at on a draft quote, before it is added",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let input: NewLine = xlarge_platform::wire::read(input)?;
+                    out(line_price(&ctx, input).await?)
                 })
             },
         },

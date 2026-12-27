@@ -14,7 +14,7 @@ Partner sind die Kunden und Lieferanten des Arbeitsbereichs. Angebote, Aufträge
 3. Füllen Sie **Name** aus. Das Feld ist Pflicht.
 4. Wählen Sie den **Typ**: **Kunde**, **Lieferant** oder **Kunde und Lieferant**.
 5. Wenn Sie Ihren Kunden schon eigene Nummern geben, tragen Sie die Nummer unter **Code** ein. Bleibt das Feld leer, wird die nächste Nummer (etwa C-000001) vergeben.
-6. Füllen Sie nach Bedarf **Steuernummer**, **E-Mail**, **Telefon**, **Adresse** und **Stadt** aus.
+6. Füllen Sie nach Bedarf **Steuernummer**, **E-Mail**, **Telefon**, **Adresse**, **Bezirk** und **Stadt** aus. Bei einer Person, die E-Rechnungen empfängt, auch **Vorname** und **Nachname**.
 7. Klicken Sie auf **Speichern**. Sie kehren zur Partnerliste zurück; der neue Partner steht ganz oben.
 
 ## Gut zu wissen

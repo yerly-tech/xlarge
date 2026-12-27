@@ -30,6 +30,17 @@ pub struct Partner {
     /// ISO 3166-1 alpha-2, capitals.
     pub country: Option<String>,
     pub province: Option<String>,
+    /// The district of the city. An e-invoice and a despatch advice name it
+    /// for both parties.
+    #[serde(default)]
+    pub district: Option<String>,
+    /// A person's first and family name, apart, which the tax authority's
+    /// file asks for when the tax number is a person's. `name` stays as
+    /// every screen shows it.
+    #[serde(default)]
+    pub first_name: Option<String>,
+    #[serde(default)]
+    pub family_name: Option<String>,
     /// GS1 GLN, thirteen digits.
     pub gln: Option<String>,
     /// XRechnung buyer reference (BT-10), checked by its digits.
@@ -109,6 +120,12 @@ pub struct NewPartner {
     pub country: Option<String>,
     #[serde(default)]
     pub province: Option<String>,
+    #[serde(default)]
+    pub district: Option<String>,
+    #[serde(default)]
+    pub first_name: Option<String>,
+    #[serde(default)]
+    pub family_name: Option<String>,
     #[serde(default)]
     pub gln: Option<String>,
     #[serde(default)]
@@ -192,6 +209,12 @@ pub struct PartnerEdit {
     #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]
     pub province: Option<Option<String>>,
     #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]
+    pub district: Option<Option<String>>,
+    #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]
+    pub first_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]
+    pub family_name: Option<Option<String>>,
+    #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]
     pub gln: Option<Option<String>>,
     #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]
     pub leitweg_id: Option<Option<String>>,
@@ -222,6 +245,9 @@ impl Default for NewPartner {
             zip: None,
             country: None,
             province: None,
+            district: None,
+            first_name: None,
+            family_name: None,
             gln: None,
             leitweg_id: None,
             endpoint_scheme: None,

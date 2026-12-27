@@ -1,0 +1,1 @@
+- `just start-memory` now fails above 130 MiB on Linux. Five release starts on a 16 GiB Linux VM with a Xeon Platinum 8573C peaked at 95.11 to 96.14 MiB, well below the old 1,200 MiB limit.

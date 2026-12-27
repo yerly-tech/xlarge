@@ -37,12 +37,11 @@ pub(super) async fn asked_first(
         },
     )
     .await?;
-    Ok(Some(serde_json::json!({
-        "id": person.id,
-        "email": person.email,
-        "request": request,
-        "waiting": true,
-    })))
+    Ok(Some(crate::approval::waiting_answer(
+        ctx,
+        &request,
+        serde_json::json!({ "id": person.id, "email": person.email }),
+    )))
 }
 
 pub(super) fn guard_authority(

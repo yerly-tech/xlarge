@@ -98,7 +98,11 @@ pub async fn stage_robot(ctx: &Ctx) -> Result<usize> {
                     .bind("today", &day)
                     .run()
                     .await?;
-                acted += 1;
+                // Asked for an approval: marked, so that tomorrow does not ask
+                // again for the same stay, and not counted as acted.
+                if outcome.waits == 0 {
+                    acted += 1;
+                }
             }
             Ok(outcome) => {
                 let code = outcome

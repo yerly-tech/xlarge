@@ -107,6 +107,9 @@ const PERSONAL: &[&str] = &[
     "zip",
     "country",
     "province",
+    "district",
+    "firstName",
+    "familyName",
     "gln",
     "leitwegId",
     "endpointScheme",
@@ -274,6 +277,21 @@ pub fn definitions() -> Vec<ActionDef> {
             },
         },
         ActionDef {
+            name: "partners.merge_card",
+            permission: "partners.read",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "The two partners a merge would join, and which one stays",
+            personal: &["one", "other", "kept"],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let args: MergeArgs = xlarge_platform::wire::read(input)?;
+                    to_output(&crate::merge::decision(ctx.handle(), &args.id, &args.other).await?)
+                })
+            },
+        },
+        ActionDef {
             name: "partners.merge",
             permission: "partners.write",
             kind: ActionKind::Write,
@@ -374,6 +392,9 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let args: AutoPostArgs = xlarge_platform::wire::read(input)?;
                     ctx.remember(&get(ctx.handle(), &args.id).await?);
+                    if args.auto_post {
+                        crate::autopost::whole(&ctx, &args.id).await?;
+                    }
                     let partner =
                         set_auto_post(ctx.handle(), &args.id, args.version, args.auto_post).await?;
                     to_output(&partner)

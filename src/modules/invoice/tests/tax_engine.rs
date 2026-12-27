@@ -68,12 +68,13 @@ async fn ready() -> Result<World> {
     let customer = xlarge_module_partners::actions::create(
         &handle,
         serde_json::from_value(serde_json::json!({
-            "name": "Deniz Su", "kind": "customer",
+            "name": "Deniz Su", "kind": "customer", "taxNumber": "1234567890",
         }))
         .expect("a partner"),
     )
     .await?
     .id;
+    crate::filing::seller(&ctx).await?;
     Ok(World { ctx, customer })
 }
 

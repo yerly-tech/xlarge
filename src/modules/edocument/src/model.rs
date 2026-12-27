@@ -1,6 +1,6 @@
 //! An incoming e-document draft as it crosses the wire (spec 184).
 //!
-//! Money is whole kuruş. The file itself is not kept: the draft is the
+//! Header and line amounts share the draft’s scale. The file itself is not kept: the draft is the
 //! supplier, the number, the day, the lines and the tax.
 
 use rust_decimal::Decimal;
@@ -17,6 +17,8 @@ pub struct Draft {
     pub number: String,
     pub day: String,
     pub currency: String,
+    /// Two for drafts received before the scale was recorded and for Peppol.
+    pub places: u32,
     pub net_kurus: i64,
     pub vat_kurus: i64,
     pub uuid: String,

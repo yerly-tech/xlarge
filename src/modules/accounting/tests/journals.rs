@@ -71,6 +71,12 @@ async fn ready() -> Result<World> {
     .await?;
     let grant = identity::sign_in(&handle, "owner@example.com", "a long enough password").await?;
     let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
+    xlarge_module_invoice::identity::set(
+        &ctx,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("a seller"),
+    )
+    .await?;
     let partner = |body: serde_json::Value| async {
         Ok::<String, AppError>(
             xlarge_module_partners::actions::create(
@@ -81,7 +87,10 @@ async fn ready() -> Result<World> {
             .id,
         )
     };
-    let customer = partner(json!({ "name": "Deniz Su", "kind": "customer" })).await?;
+    let customer = partner(json!({
+        "name": "Deniz Su", "kind": "customer", "taxNumber": "1234567890",
+    }))
+    .await?;
     let supplier = partner(json!({ "name": "Reagent Co", "kind": "supplier" })).await?;
     Ok(World {
         handle,

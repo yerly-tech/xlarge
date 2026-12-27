@@ -76,8 +76,10 @@ pub async fn an_invoice(
     }
     let customer = xlarge_module_partners::actions::create(
         handle,
-        serde_json::from_value(json!({ "name": "Deniz Su", "kind": "customer" }))
-            .expect("a partner"),
+        serde_json::from_value(json!({
+            "name": "Deniz Su", "kind": "customer", "taxNumber": "1234567890",
+        }))
+        .expect("a partner"),
     )
     .await?
     .id;
@@ -91,6 +93,27 @@ pub async fn an_invoice(
         )
         .await?
         .check()?;
+    // What every file carries: the seller, and why a line has no VAT.
+    xlarge_module_invoice::identity::set(
+        ctx,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("a seller"),
+    )
+    .await?;
+    let untaxed = xlarge_module_invoice::fiscal::save(
+        handle,
+        serde_json::from_value(json!({ "name": "Without VAT", "exemptionCode": "351" }))
+            .expect("a position"),
+    )
+    .await?;
+    xlarge_module_invoice::identity::set_partner_fiscal(
+        ctx,
+        serde_json::from_value(json!({
+            "id": customer, "version": 0, "fiscalPosition": untaxed.id,
+        }))
+        .expect("a change"),
+    )
+    .await?;
     let draft = invoices::create(
         ctx,
         NewInvoice {

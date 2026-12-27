@@ -1,0 +1,1 @@
+- A printed page whose title, name or logo holds words such as "4 0 obj" is written so that a viewer never takes them for a part of the file. It looks the same, its title, author and keywords read the same in its metadata, and a signature on it can be checked. A JPEG logo with such words in its comments loses the comments and keeps its colours and the way up.

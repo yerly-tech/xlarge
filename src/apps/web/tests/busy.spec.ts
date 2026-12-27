@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { labels, openEntry, signIn, unique } from "./session";
+import { DEVELOPER_EMAIL, DEVELOPER_PASSWORD, labels, openEntry, signIn, unique } from "./session";
 
 // Busy (spec 141): a write that outlasted a crowd of writers on one row is
 // answered 503 `db.busy`. The save carries an Idempotency-Key (spec 032), so
@@ -82,4 +82,55 @@ test("a busy read waits as Retry-After says, says so, and asks once more", async
     timeout: 10_000,
   });
   expect(attempts).toBe(2);
+});
+
+test("a save whose answer was lost keeps its key past a session that ended, and saves once", async ({ page }) => {
+  await signIn(page);
+  const text = await labels(page);
+  const stamp = unique();
+  const code = `L${stamp}`;
+  const name = `Lost ${stamp}`;
+
+  const keys: string[] = [];
+  await page.route("**/api/v1/action", async (route) => {
+    const sent = route.request().postDataJSON() as { action?: { name?: string } } | null;
+    if (sent?.action?.name !== "departments.create") return route.continue();
+    keys.push(route.request().headers()["idempotency-key"] ?? "");
+    if (keys.length === 1) {
+      // The server does it, and nobody hears so.
+      await route.fetch();
+      return route.abort();
+    }
+    // Then the session is over, which the door says before it reads the key.
+    if (keys.length === 2) return route.fulfill({ status: 401, json: { code: "identity.no_session" } });
+    return route.continue();
+  });
+  const fill = async () => {
+    await openEntry(page, text("departments.nav.departments"));
+    await page.getByRole("button", { name: text("departments.action.create") }).click();
+    await page.getByLabel(text("departments.field.code")).fill(code);
+    await page.getByLabel(text("departments.field.name")).fill(name);
+  };
+  const save = page.getByRole("button", { name: text("action.save") });
+
+  await fill();
+  await save.click();
+  await expect.poll(() => keys.length).toBe(1);
+  await expect(save).toBeEnabled();
+  await save.click();
+
+  // The same person signs in again, on the page as it is, and enters it again.
+  await page.getByLabel(text("auth.field.email")).fill(DEVELOPER_EMAIL);
+  await page.getByLabel(text("auth.field.password")).fill(DEVELOPER_PASSWORD);
+  await page.getByRole("button", { name: text("auth.action.sign_in"), exact: true }).click();
+  await expect(page.getByRole("button", { name: text("shell.account"), exact: true })).toBeVisible({ timeout: 15_000 });
+  await fill();
+  const answered = page.waitForResponse((response) =>
+    (response.request().postData() ?? "").includes('"departments.create"'),
+  );
+  await save.click();
+  expect(await (await answered).json()).toMatchObject({ repeated: true });
+  expect(keys.length).toBe(3);
+  expect(keys[0]).toMatch(/^[0-9a-f]{32}$/);
+  expect(new Set(keys).size).toBe(1);
 });

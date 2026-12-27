@@ -8,7 +8,8 @@ use rust_decimal::Decimal;
 
 /// The amount as a sentence a leaf can print.
 pub fn amount_in_words(amount: Decimal, currency: &str, language: &str) -> String {
-    amount_in_words_at_places(amount, currency, language, 2)
+    let places = xlarge_module_currency::published::iso_places(currency);
+    amount_in_words_at_places(amount, currency, language, places)
 }
 
 pub fn amount_in_words_at_places(
@@ -397,5 +398,16 @@ mod tests {
             amount_in_words(d("21"), "EUR", "de"),
             "einundzwanzig Euro und null Cent"
         );
+    }
+
+    #[test]
+    fn the_currency_code_alone_sets_the_cheque_fraction() {
+        for (code, expected) in [
+            ("TRY", "one lira and twenty-three kuru\u{15f}"),
+            ("JPY", "one JPY"),
+            ("KWD", "one KWD and two hundred thirty-four thousandths"),
+        ] {
+            assert_eq!(amount_in_words(d("1.234"), code, "en"), expected);
+        }
     }
 }

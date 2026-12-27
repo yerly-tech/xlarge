@@ -29,6 +29,11 @@ pub const SUBJECTS: &[SubjectDef] = &[
         id: "id",
     },
     SubjectDef {
+        action: "payment.open_paytr_link",
+        kind: "payment_transaction",
+        id: "id",
+    },
+    SubjectDef {
         action: "payment.confirm",
         kind: "payment_transaction",
         id: "id",
@@ -100,6 +105,78 @@ pub fn definitions() -> Vec<ActionDef> {
                 })
             },
         },
+        // PayTR's status page, asked about the orders whose notice has not come:
+        // by the job every five minutes, and by a person from the settings.
+        ActionDef {
+            name: "payment.ask_paytr",
+            permission: "payment.write",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Ask PayTR about the payments it has not told us the end of",
+            personal: &[],
+            handler: |ctx, _input| {
+                Box::pin(async move {
+                    let came_to = engine::paytr_ask(&ctx).await?;
+                    let nothing = came_to.is_nothing();
+                    let answer = serde_json::to_value(came_to)
+                        .map_err(|_| AppError::internal("action.bad_output"))?;
+                    Ok(if nothing {
+                        xlarge_platform::registry::unchanged(answer)
+                    } else {
+                        answer
+                    })
+                })
+            },
+        },
+        ActionDef {
+            name: "payment.to_deal_with",
+            permission: "payment.read",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "The PayTR payments a person may mark as dealt with",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let page: xlarge_platform::page::Page =
+                        serde_json::from_value(input).map_err(|err| AppError::bad_input(&err))?;
+                    // Up to this page's end and one more, which says there is
+                    // another page.
+                    let from = page
+                        .cursor
+                        .as_deref()
+                        .and_then(|cursor| cursor.parse::<u32>().ok())
+                        .unwrap_or(0);
+                    let most = from.saturating_add(page.probe()) as usize;
+                    let rows = engine::may_be_dealt_with(&ctx, page.searched().unwrap_or(""), most)
+                        .await?;
+                    serde_json::to_value(xlarge_platform::page::Listing::of_all(rows, &page))
+                        .map_err(|_| AppError::internal("action.bad_output"))
+                })
+            },
+        },
+        ActionDef {
+            name: "payment.dealt_with",
+            permission: "payment.write",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Mark a PayTR payment that is on no invoice as dealt with",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    #[derive(serde::Deserialize)]
+                    struct Of {
+                        order: String,
+                    }
+                    let of: Of =
+                        serde_json::from_value(input).map_err(|err| AppError::bad_input(&err))?;
+                    engine::dealt_with(&ctx, &of.order).await?;
+                    Ok(serde_json::json!({ "order": of.order.trim() }))
+                })
+            },
+        },
         ActionDef {
             name: "payment.for_document",
             permission: "payment.read",
@@ -134,6 +211,44 @@ pub fn definitions() -> Vec<ActionDef> {
                         &input.document_id,
                     )
                     .await?;
+                    serde_json::to_value(attempt)
+                        .map_err(|_| AppError::internal("action.bad_output"))
+                })
+            },
+        },
+        ActionDef {
+            name: "payment.offers",
+            permission: "payment.read",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "Whether a PayTR pay link can be opened for one quote or invoice",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let offers = engine::offers(&ctx, &input).await?;
+                    serde_json::to_value(offers)
+                        .map_err(|_| AppError::internal("action.bad_output"))
+                })
+            },
+        },
+        ActionDef {
+            name: "payment.open_paytr_link",
+            permission: "payment.write",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Open the PayTR pay link for the quote or invoice on screen",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    #[derive(serde::Deserialize)]
+                    struct At {
+                        id: String,
+                    }
+                    let at: At =
+                        serde_json::from_value(input).map_err(|err| AppError::bad_input(&err))?;
+                    let attempt = engine::open_paytr_link(&ctx, &at.id).await?;
                     serde_json::to_value(attempt)
                         .map_err(|_| AppError::internal("action.bad_output"))
                 })

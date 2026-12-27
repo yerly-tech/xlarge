@@ -11286,7 +11286,9 @@ dependencies = [
  "serde_json",
  "surrealdb",
  "ulid 3.0.0",
+ "xlarge-module-currency",
  "xlarge-module-invoice",
+ "xlarge-module-partners",
  "xlarge-module-purchase",
  "xlarge-module-stock",
  "xlarge-platform",
@@ -11441,6 +11443,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "lopdf",
+ "roxmltree",
  "rust_decimal",
  "serde",
  "serde_json",
@@ -11999,6 +12002,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "xlarge-pdf-words"
+version = "0.1.0"
+
+[[package]]
 name = "xlarge-platform"
 version = "0.1.0"
 dependencies = [
@@ -12060,6 +12067,7 @@ dependencies = [
  "ulid 3.0.0",
  "webauthn-rs",
  "webpki-roots 1.0.12",
+ "xlarge-pdf-words",
  "zip",
 ]
 

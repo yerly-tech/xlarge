@@ -5,7 +5,7 @@
 # turkish-on-purpose: sample data a visitor reads in Turkish, beside its English and its German.
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Mehmet Demir", en = "Mehmet Demir", de = "Mehmet Demir" }, kind = "customer" }
+context = { name = { tr = "Mehmet Demir", en = "Mehmet Demir", de = "Mehmet Demir" }, kind = "customer", firstName = "Mehmet", familyName = "Demir" }
 [[step]]
 action = "partners.create"
 context = { name = { tr = "Oto Parça Merkezi", en = "Auto Parts Centre", de = "Autoteile-Zentrum" }, kind = "supplier" }

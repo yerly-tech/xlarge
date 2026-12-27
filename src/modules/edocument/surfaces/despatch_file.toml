@@ -1,5 +1,5 @@
 # The e-İrsaliye just written (spec 178). Opening it again writes the same
-# bytes. The download is that file, with nothing drawn around it.
+# bytes, once the file is whole. The download is that file, with nothing drawn around it.
 
 surface = "edocument.despatch_file"
 title = "edocument.title.despatch_file"
@@ -24,7 +24,25 @@ record = "/file"
 rows = [
   { field = "number", label = "edocument.field.number" },
   { field = "filename", label = "edocument.field.filename" },
+  { field = "state", label = "edocument.field.file_state", enum_prefix = "edocument.file_state." },
 ]
+
+# One whose number is older than the tax authority's rules is given as it can
+# be written. This is what it lacks, and where each is put right.
+[[components]]
+id = "missing"
+type = "Table"
+parent = "root"
+title = "edocument.title.file_missing"
+rows = "/file/missing"
+when = "/file/missing"
+
+[[components.columns]]
+field = "code"
+label = "edocument.field.file_missing"
+enum_prefix = ""
+params_field = "params"
+grow = true
 
 [[components]]
 id = "download"

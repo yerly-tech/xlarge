@@ -253,6 +253,32 @@ pub(crate) async fn map_rates(
     Ok(rates)
 }
 
+/// Why an advance without VAT has none, from the position its customer has. Its
+/// rate is the one the money was paid at, so nothing else of the position is
+/// taken: the price was agreed on the order.
+pub(crate) async fn exempt_advance(handle: &Handle, invoice: &mut Invoice) -> Result<()> {
+    let without =
+        |line: &crate::model::Line| line.vat.is_zero() && line.row.exemption_code.is_none();
+    if !invoice.lines.iter().any(without) {
+        return Ok(());
+    }
+    let position =
+        for_document(handle, &invoice.row.partner, &invoice.row.customer_country).await?;
+    let Some(position) = position else {
+        return Ok(());
+    };
+    for line in invoice.lines.iter_mut().filter(|line| without(line)) {
+        line.row.exemption_code = position
+            .taxes
+            .iter()
+            .filter(|map| map.to_code == line.row.vat_code)
+            .find_map(|map| map.exemption_code.clone())
+            .filter(|code| code != "555")
+            .or_else(|| reason_of(&position));
+    }
+    Ok(())
+}
+
 /// Rewrite a sale draft's lines to the position. A return is left as it was
 /// written. A line that withholds cannot also take an exemption.
 pub async fn apply_draft(handle: &Handle, invoice: &Invoice) -> Result<()> {
@@ -266,12 +292,37 @@ pub async fn apply_draft(handle: &Handle, invoice: &Invoice) -> Result<()> {
     };
     let mut lines = Vec::new();
     for line in &invoice.lines {
-        let (dest, exemption) = apply_position(
+        let (dest, mut exemption) = apply_position(
             handle,
             &position,
             sale_rate(handle, &line.row.vat_code).await?,
         )
         .await?;
+        // A line this position already moved is at the rate it moves to. It
+        // has no map of its own there, and keeps the exemption it was given.
+        let moved = !position
+            .taxes
+            .iter()
+            .any(|map| map.from_code == line.row.vat_code)
+            && position.taxes.iter().any(|map| {
+                map.to_code == line.row.vat_code
+                    && map
+                        .exemption_code
+                        .as_ref()
+                        .or(position.exemption_code.as_ref())
+                        == line.row.exemption_code.as_ref()
+            });
+        if moved {
+            exemption = line.row.exemption_code.clone();
+        }
+        // A free sample or a full discount: a rate whose VAT comes to nought
+        // on the whole invoice says why, as a zero rate does.
+        if exemption.is_none()
+            && dest.code == line.row.vat_code
+            && comes_to_no_vat(invoice, &line.row.vat_code)
+        {
+            exemption = reason_of(&position);
+        }
         if line.row.withholding_code.is_some() && exemption.is_some() {
             return Err(
                 AppError::new("invoice.withholding_and_exemption").on_field("withholdingCode")
@@ -541,7 +592,29 @@ async fn apply_position(
         }
         return Ok((sale_rate(handle, "KDV0").await?, exemption));
     }
-    Ok((vat, None))
+    // A line already at zero is moved nowhere, and still has to say why.
+    let exemption = if vat.rate.is_zero() {
+        reason_of(position)
+    } else {
+        None
+    };
+    Ok((vat, exemption))
+}
+
+/// Whether none of the lines of one rate is charged any VAT. An advance that
+/// takes back all that was charged is not that: its lines have VAT.
+fn comes_to_no_vat(invoice: &Invoice, code: &str) -> bool {
+    invoice
+        .lines
+        .iter()
+        .filter(|line| line.row.vat_code == code)
+        .all(|line| line.vat.is_zero())
+}
+
+/// The position's own reason for a line without VAT. 555 is none: it goes on a
+/// line that has VAT.
+fn reason_of(position: &Position) -> Option<String> {
+    position.exemption_code.clone().filter(|code| code != "555")
 }
 
 async fn load(handle: &Handle, id: &str) -> Result<Option<Position>> {

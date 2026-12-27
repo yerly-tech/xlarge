@@ -28,3 +28,5 @@ Der Scheckbestand hält erhaltene und ausgestellte Schecks mit Status und Fälli
 - Derselbe Scheck kann nicht zweimal erfasst werden. Ein Scheck wird nie gelöscht.
 - **Scheckblatt drucken** lädt den Scheck als PDF herunter, mit Nummer, Empfänger, Betrag und Fälligkeit.
 - Das Weiterbewegen eines Schecks bucht nichts. Dass eine Rechnung per Scheck bezahlt wurde, erfassen Sie auf der Rechnung mit **Zahlung erfassen** und **Scheck** unter **Zahlungsart**.
+
+Der Scheckbetrag in Worten richtet sich nach der Währung. Yen stehen ohne Bruchteil auf dem Scheck, türkische Lira mit Hundertsteln und kuwaitische Dinar mit Tausendsteln.

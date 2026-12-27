@@ -14,7 +14,7 @@ use crate::model::{At, ById, ConfirmIn, Draft, DraftLine, FileIn, Filter};
 use crate::provider::{self, Document, Kind};
 
 const FIELDS: &str = "record::id(id) AS id, supplier_name, supplier_tax, number, day, \
-     currency, net_kurus, vat_kurus, uuid, order_id, confirmed, purchase_invoice, \
+     currency, places ?? 2 AS places, net_kurus, vat_kurus, uuid, order_id, confirmed, purchase_invoice, \
      archived, version";
 
 const LINE_FIELDS: &str = "record::id(id) AS id, position, name, qty, net_kurus, vat_kurus";
@@ -45,6 +45,7 @@ pub async fn receive(handle: &Handle, file: &str, today: NaiveDate) -> Result<Dr
                  number = $number,
                  day = $day,
                  currency = $currency,
+                 places = $places,
                  net_kurus = $net_kurus,
                  vat_kurus = $vat_kurus,
                  uuid = $uuid,
@@ -70,6 +71,7 @@ pub async fn receive(handle: &Handle, file: &str, today: NaiveDate) -> Result<Dr
         .bind("number", incoming.header.number.clone())
         .bind("day", incoming.header.day.clone())
         .bind("currency", incoming.currency.clone())
+        .bind("places", i64::from(incoming.places))
         .bind("net_kurus", incoming.net_kurus)
         .bind("vat_kurus", incoming.vat_kurus)
         .bind("uuid", incoming.header.uuid.clone())
@@ -162,8 +164,8 @@ pub async fn confirm(ctx: &Ctx, id: &str, version: i64, order_id: Option<&str>) 
         &order,
         &draft.number,
         &draft.day,
-        lira(draft.net_kurus),
-        lira(draft.vat_kurus),
+        Decimal::new(draft.net_kurus, draft.places),
+        Decimal::new(draft.vat_kurus, draft.places),
     )
     .await;
     let invoice = match entered {
@@ -239,10 +241,6 @@ pub async fn confirm(ctx: &Ctx, id: &str, version: i64, order_id: Option<&str>) 
         return Ok(current);
     }
     Err(stale(id))
-}
-
-fn lira(kurus: i64) -> Decimal {
-    Decimal::from(kurus) / Decimal::from(100)
 }
 
 /// Put one away. There is no delete.
@@ -392,7 +390,25 @@ pub fn definitions() -> Vec<ActionDef> {
                     let page: Page = xlarge_platform::wire::read(input.clone())?;
                     let filter: Filter = xlarge_platform::wire::read(input)?;
                     let listing = list(ctx.handle(), page, filter.include_archived).await?;
-                    xlarge_platform::page::answer(listing).await
+                    #[derive(Serialize)]
+                    struct Listed {
+                        #[serde(flatten)]
+                        draft: Draft,
+                        net: Decimal,
+                    }
+                    let rows = listing
+                        .rows
+                        .into_iter()
+                        .map(|draft| Listed {
+                            net: Decimal::new(draft.net_kurus, draft.places),
+                            draft,
+                        })
+                        .collect();
+                    xlarge_platform::page::answer(Listing {
+                        rows,
+                        next_cursor: listing.next_cursor,
+                    })
+                    .await
                 })
             },
         },
@@ -445,10 +461,11 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: false,
             summary: "Check an e-invoice file",
             personal: &[],
-            handler: |_ctx, input| {
+            handler: |ctx, input| {
                 Box::pin(async move {
                     let file: FileIn = xlarge_platform::wire::read(input)?;
                     let checked = crate::check::check(&file.file)?;
+                    crate::rules::keeps_on(&file.file, ctx.today().date)?;
                     serde_json::to_value(checked)
                         .map_err(|_| AppError::internal("action.bad_output"))
                 })
@@ -614,12 +631,22 @@ pub fn definitions() -> Vec<ActionDef> {
             confirm: false,
             script_safe: false,
             summary: "Write the UBL-TR 1.2 despatch advice for a delivery. Sending stays enterprise",
-            personal: &[],
+            personal: &[
+                "driverFirstName",
+                "driverFamilyName",
+                "driverNumber",
+                "carrierName",
+                "carrierTaxNumber",
+            ],
             handler: |ctx, input| {
                 Box::pin(async move {
                     let ask: crate::despatch::Ask = xlarge_platform::wire::read(input)?;
                     let file = crate::despatch::file(&ctx, ask).await?;
-                    ctx.remember(&file);
+                    // The file itself names the driver and the carrier, so the
+                    // chain says which file it was and not what is in it.
+                    ctx.remember(&serde_json::json!({
+                        "id": file.id, "number": file.number, "filename": file.filename,
+                    }));
                     let mut answer = serde_json::to_value(&file)
                         .map_err(|_| AppError::internal("action.bad_output"))?;
                     answer["printed"] = serde_json::json!({

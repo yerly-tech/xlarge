@@ -66,5 +66,5 @@ record = "/note"
 rows = [
   { field = "text", label = "module_notes.field.text" },
   { field = "audience", label = "module_notes.field.audience", enum_prefix = "module_notes.audience." },
-  { field = "writtenByEmail", label = "module_notes.field.written_by" },
+  { field = "writtenByEmail", label = "module_notes.field.written_by", enum_prefix = "" },
 ]

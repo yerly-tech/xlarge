@@ -40,6 +40,7 @@ enum_prefix = "approvals.subject."
 [[components.columns]]
 field = "requestedBy"
 label = "approvals.field.requested_by"
+enum_prefix = ""
 grow = true
 
 [[components.columns]]

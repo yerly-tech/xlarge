@@ -191,7 +191,15 @@ pub fn is_this_machine(host: &str) -> bool {
         Some((name, port)) if port.chars().all(|c| c.is_ascii_digit()) => name,
         _ => host,
     };
-    name == "localhost" || name.ends_with(".localhost") || name == "127.0.0.1" || name == "[::1]"
+    // A caller writes this header. `evil.example/.localhost` ends like a name
+    // of this machine, and in an address it is another's.
+    let plain = name
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_'));
+    name == "localhost"
+        || (plain && name.ends_with(".localhost"))
+        || name == "127.0.0.1"
+        || name == "[::1]"
 }
 
 /// The origin a request reached this workspace at, from its host: what the

@@ -165,7 +165,7 @@ update = "meetings.update"
 rows = [
   { field = "code", label = "meetings.field.code" },
   { field = "place", label = "meetings.field.place", edit = { input = "text", example = "meetings.example.place" } },
-  { field = "organiserEmail", label = "meetings.field.organiser" },
+  { field = "organiserEmail", label = "meetings.field.organiser", enum_prefix = "" },
   { field = "agenda", label = "meetings.field.agenda", edit = { input = "note", example = "meetings.example.agenda" } },
   { field = "minutes", label = "meetings.field.minutes", edit = { input = "note", example = "meetings.example.minutes" } },
   { field = "reason", label = "meetings.field.reason" },

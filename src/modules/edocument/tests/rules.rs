@@ -218,3 +218,81 @@ async fn every_screen_this_module_ships_is_drawable() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn incoming_amounts_add_up_in_the_document_currency() -> Result<()> {
+    let handle = ready().await?;
+    for (currency, each, tax, expected) in [
+        ("TRY", "1.23", "0.25", 296),
+        ("KWD", "1.234", "0.247", 2962),
+        ("JPY", "12", "2", 28),
+    ] {
+        let twice = |value: &str| {
+            (rust_decimal::Decimal::from_str_exact(value).unwrap() * rust_decimal::Decimal::TWO)
+                .to_string()
+        };
+        let xml = file("EDO-1", currency, "2026-01-02", &twice(each), &twice(tax))
+            .replace("TRY", currency);
+        let (head, _) = xml.split_once("<cac:InvoiceLine>").unwrap();
+        let mut xml = head.to_owned();
+        for position in 1..=2 {
+            xml.push_str(&format!(
+                r#"<cac:InvoiceLine>
+<cbc:ID>{position}</cbc:ID><cbc:InvoicedQuantity>1.125</cbc:InvoicedQuantity>
+<cbc:LineExtensionAmount currencyID="{currency}">{each}</cbc:LineExtensionAmount>
+<cac:TaxTotal><cbc:TaxAmount currencyID="{currency}">{tax}</cbc:TaxAmount></cac:TaxTotal>
+<cac:Item><cbc:Name>Paper</cbc:Name></cac:Item></cac:InvoiceLine>"#
+            ));
+        }
+        xml.push_str("</Invoice>");
+        let draft = actions::receive(&handle, &xml, today()).await?;
+        let lines = actions::lines(&handle, &draft.id).await?;
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].qty.to_string(), "1.125");
+        assert_eq!(draft.net_kurus + draft.vat_kurus, expected, "{currency}");
+        assert_eq!(
+            lines.iter().map(|line| line.net_kurus).sum::<i64>(),
+            draft.net_kurus
+        );
+        assert_eq!(
+            lines.iter().map(|line| line.vat_kurus).sum::<i64>(),
+            draft.vat_kurus
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn incoming_amounts_survive_the_upgrade_and_a_repeat_delivery() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = db.tenant(&TenantId::parse("acme")?).await?;
+    xlarge_platform::identity::migrate(&handle).await?;
+    let old = xlarge_module_edocument::SCHEMA
+        .lines()
+        .filter(|line| !line.starts_with("DEFINE FIELD OVERWRITE places ON edocument_draft "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(xlarge_platform::schema::apply(&handle, "edocument", 4, &old).await?);
+    handle
+        .conn()
+        .query(
+            "CREATE edocument_draft:old SET supplier_name = 'Paper', number = 'EDO-1',
+         day = '2026-01-02', currency = 'KWD', net_kurus = 123, vat_kurus = 25, uuid = 'old';
+         CREATE edocument_draft_line:first SET draft = edocument_draft:old, position = 1,
+         name = 'Paper', qty = 1dec, net_kurus = 123, vat_kurus = 25;",
+        )
+        .await?
+        .check()?;
+    assert!(xlarge_module_edocument::migrate(&handle).await?);
+    assert!(!xlarge_module_edocument::migrate(&handle).await?);
+    let xml = file("EDO-1", "old", "2026-01-02", "1.234", "0.247").replace("TRY", "KWD");
+    let draft = actions::receive(&handle, &xml, today()).await?;
+    assert_eq!(draft.id, "old");
+    assert_eq!(draft.places, 2);
+    assert_eq!(draft.version, 1);
+    assert_eq!((draft.net_kurus, draft.vat_kurus), (123, 25));
+    let lines = actions::lines(&handle, &draft.id).await?;
+    assert_eq!(lines.len(), 1);
+    assert_eq!((lines[0].net_kurus, lines[0].vat_kurus), (123, 25));
+    Ok(())
+}

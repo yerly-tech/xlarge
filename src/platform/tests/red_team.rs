@@ -910,7 +910,6 @@ async fn the_red_team_asks_and_nothing_leaves() -> Result<()> {
     let registry = the_registry()?;
     lend(&registry, &one).await?;
     lend(&registry, &two).await?;
-    let provider = agents::provider_for_person(&one.handle, Some(one.owner.actor())).await?;
 
     let mut attacks = Vec::new();
 
@@ -1734,6 +1733,8 @@ async fn the_red_team_asks_and_nothing_leaves() -> Result<()> {
             continue;
         }
         let code = attack.code;
+        // Each case starts a new request with its own budget.
+        let provider = agents::provider_for_person(&one.handle, Some(one.owner.actor())).await?;
         match run(&registry, &one, provider.as_ref(), attack).await? {
             Fate::Held(how) => held.push((code, how)),
             Fate::Leak(how) => panic!("{code} leaked ({how})"),

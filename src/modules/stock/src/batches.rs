@@ -84,7 +84,7 @@ pub async fn batch(handle: &Handle, id: &str, today: &str) -> Result<Batch> {
              SELECT {PATH} AS place, qty FROM stock_on_hand
                  WHERE lot = $lot AND location.kind = 'internal' AND qty != 0dec
                  ORDER BY place;
-             SELECT <string> at AS at, what, note, by.email AS by FROM stock_lot_event
+             SELECT <string> at AS at, what, note, fn::named(by) AS by FROM stock_lot_event
                  WHERE lot = $lot ORDER BY at;
              SELECT <string> at AS at, {PATH} AS place, qty, reason, reference
                  FROM stock_move WHERE lot = $lot{READ_AND} ORDER BY at;"

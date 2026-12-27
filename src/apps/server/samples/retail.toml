@@ -8,10 +8,10 @@ action = "partners.create"
 context = { name = { tr = "Mavi Toptan", en = "Blue Wholesale", de = "Blau Großhandel" }, kind = "supplier" }
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Ayşe Kaya", en = "Ayse Kaya", de = "Ayşe Kaya" }, kind = "customer" }
+context = { name = { tr = "Ayşe Kaya", en = "Ayse Kaya", de = "Ayşe Kaya" }, kind = "customer", firstName = "Ayşe", familyName = "Kaya" }
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Ahmet Yılmaz", en = "Ahmet Yılmaz", de = "Ahmet Yılmaz" }, kind = "customer" }
+context = { name = { tr = "Ahmet Yılmaz", en = "Ahmet Yılmaz", de = "Ahmet Yılmaz" }, kind = "customer", firstName = "Ahmet", familyName = "Yılmaz" }
 [[step]]
 action = "products.create"
 context = { sku = "TSHIRT-M", name = { tr = "Tişört, M beden", en = "T-shirt, size M", de = "T-Shirt, Größe M" }, unit = "PCS", barcode = "8690123456789" }

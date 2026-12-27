@@ -23,6 +23,15 @@ tokio::task_local! {
     /// (spec 178) can call that list through the same door. A handler is a
     /// plain function and cannot see the registry otherwise.
     static CALLING: Registry;
+    /// What the call whose handler is running waits for. A call made from
+    /// inside the handler adds what it asked for. Outside a handler, in a hook
+    /// for one, it is nobody's.
+    static ASKED: crate::context::Asked;
+}
+
+/// Say that the handler running now called something that asked for these.
+fn the_handler_waits_for(requests: &str) {
+    let _ = ASKED.try_with(|asked| asked.add(requests));
 }
 
 /// Whether the registry running this call declares `permission`.
@@ -74,8 +83,9 @@ mod unchanged;
 pub use crate::gate::Gate;
 pub use answers::Answers;
 pub use defs::{
-    ActionDef, ActionHandler, ActionKind, ActionResult, ComponentFact, DraftField, HookDef,
-    HookHandler, HookResult, PolicyGate, ReadPolicy, ReviewField, ScreenFact, SubjectDef, When,
+    ActionDef, ActionHandler, ActionKind, ActionResult, Became, ComponentFact, Dispatched,
+    DraftField, Holds, HookDef, HookHandler, HookResult, PolicyGate, ReadPolicy, ReviewField,
+    ScreenFact, SubjectDef, When,
 };
 pub use redact::{PERSONAL, PERSONAL_UNCHANGED, conceal, folded, redact};
 pub use unchanged::{CHANGE_AGAIN, PREFERENCE, UNCHANGED, is_unnamed, preference, unchanged};
@@ -208,6 +218,10 @@ struct Tables {
     /// The approval class of each gated write, as the manifests' `[gates]`
     /// say (spec 211 §3). An action not here is `Gate::None`.
     gates: BTreeMap<&'static str, Gate>,
+    /// What the card of a prepared write shows beside its input, by write.
+    reviews: BTreeMap<&'static str, crate::manifest::ReviewDecl>,
+    /// The fields a module says hold a record, by action and path.
+    records: std::collections::BTreeSet<(&'static str, String)>,
     spoken: BTreeMap<&'static str, crate::manifest::SpokenDecl>,
     spoken_phrases: BTreeMap<&'static str, Vec<spoken::Phrase>>,
     inputs: BTreeMap<String, BTreeSet<String>>,

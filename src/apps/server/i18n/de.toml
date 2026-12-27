@@ -236,6 +236,7 @@
 "eval.no_workspace" = "Eine Frage nennt eine Art ohne eingesäten Arbeitsbereich."
 "eval.out_unwritable" = "Die Ausgabe der Auswertung konnte nicht geschrieben werden."
 "eval.record_missing" = "Ein eingesäter Datensatz, den die Frage nennt, ist nicht im Arbeitsbereich."
+"eval.inputs" = "Die Auswertung konnte die ursprünglichen Eingaben nicht aufzeichnen."
 "eval.unreadable" = "Die Auswertungsmenge konnte nicht gelesen werden."
 "eval.unwritable" = "Die Antwort der Auswertung konnte nicht als JSON geschrieben werden."
 "eval.bad_budget" = "Das Budget ist kein Dollarbetrag wie 1.25."

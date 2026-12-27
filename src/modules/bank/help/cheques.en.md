@@ -28,3 +28,5 @@ The cheque portfolio keeps the cheques you receive and issue, with their state a
 - The same cheque cannot be recorded twice. A cheque is never deleted; it stays on the record.
 - **Print the cheque leaf** downloads the issued or received cheque as a PDF, with its number, payee, amount and due day.
 - Moving a cheque writes nothing to the ledger. To record that an invoice was paid by cheque, use **Record a payment** on the invoice and choose **Cheque** under **How**.
+
+Cheque amounts in words use the currency’s own fractions. Yen have no fractional part, Turkish lira use hundredths and Kuwaiti dinars use thousandths.

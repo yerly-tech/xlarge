@@ -136,3 +136,16 @@ company = "company"
 
 [automation.writes]
 stage = "project.move_task"
+
+# The fields of a write that hold a record where no form says so (ADR 0033): a
+# card shows the record's name, and has no press when nobody can name it.
+[records]
+"project.add_dependency" = ["task", "waitsOn"]
+"project.move_task" = ["stage"]
+"project.remove_dependency" = ["task", "waitsOn"]
+"project.remove_hours" = ["id"]
+"project.set_assignees" = ["assignees"]
+"project.share" = ["project"]
+"project.tag_task" = ["task", "tag"]
+"project.unshare" = ["project"]
+"project.untag_task" = ["task", "tag"]

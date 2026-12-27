@@ -60,7 +60,14 @@ pub fn tools_for_loaded(
         .filter(|def| loaded.contains(crate::entitlement::module_of(def.name)))
         .map(|def| Tool {
             name: def.name.to_string(),
-            summary: def.summary.to_string(),
+            summary: if super::waits(def) {
+                format!(
+                    "Prepare only. Wait for the person to press. {}",
+                    def.summary
+                )
+            } else {
+                def.summary.to_string()
+            },
             input: serde_json::json!({ "type": "object" }),
         })
         .collect();
@@ -129,7 +136,10 @@ pub(super) fn apply_load(
             // It is not a workspace value, so it is not recorded.
             run.allow(&told.to_string());
             let step = Step {
+                review: None,
                 preview: Default::default(),
+                blocked: None,
+                shown: None,
                 action: load::NAME.to_string(),
                 input,
                 outcome: Outcome::Done {
@@ -144,7 +154,10 @@ pub(super) fn apply_load(
         }
         Err(err) => {
             let step = Step {
+                review: None,
                 preview: Default::default(),
+                blocked: None,
+                shown: None,
                 action: load::NAME.to_string(),
                 input,
                 outcome: Outcome::Refused {

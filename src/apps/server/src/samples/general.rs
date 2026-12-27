@@ -201,6 +201,8 @@ async fn sow_day(
                 json!({
                     "name": say_field(row, "name", language),
                     "kind": "customer",
+                    "firstName": field(row, "firstName").and_then(toml::Value::as_str),
+                    "familyName": field(row, "familyName").and_then(toml::Value::as_str),
                     "email": say_field(row, "email", language),
                     "city": say_field(row, "city", language),
                     "country": "TR",

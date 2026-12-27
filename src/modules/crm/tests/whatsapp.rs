@@ -1484,6 +1484,59 @@ async fn a_reply_goes_to_the_user_id_when_known_or_else_the_digits() -> Result<(
     Ok(())
 }
 
+/// A to-do of the robot's that waits for somebody's yes is not a deal it acted
+/// on, and the next night does not ask for it again.
+#[tokio::test]
+async fn a_robot_whose_write_waits_for_an_approval_has_not_acted() -> Result<()> {
+    let _gate = meta_gate().await;
+    let (ready, system) = opened().await?;
+    arrive(
+        &ready,
+        &system,
+        "wamid.IN.waits",
+        Some(USER),
+        Some(FROM),
+        "the to-do of this one waits",
+        &recent_stamp(),
+    )
+    .await?;
+    let deal = deal_of(&ready, &only_lead(&ready.handle).await?).await?;
+    let conn = ready.handle.conn();
+    conn.query(
+        "UPDATE type::record('crm_deal', $deal).stage SET days = 0, robot = 'todo',
+             version += 1;
+         CREATE approval_policy SET subject = 'action:crm.robot_todo', from_amount = 0dec,
+             steps = ['manager']",
+    )
+    .bind(("deal", deal.clone()))
+    .await
+    .and_then(|response| response.check())
+    .map_err(AppError::from)?;
+    know_crm();
+    for night in ["the first", "the next"] {
+        let ran = ready
+            .call(&system, "crm.stage_robot", serde_json::json!({}))
+            .await?;
+        assert_eq!(ran["acted"], 0, "{night}");
+        let mut found = conn
+            .query("SELECT VALUE subject FROM approval_request")
+            .await
+            .map_err(AppError::from)?;
+        let asked: Vec<String> = found.take(0).map_err(AppError::from)?;
+        assert_eq!(asked, ["action:crm.robot_todo"], "{night}");
+    }
+    let after = ready
+        .call(&ready.owner, "crm.deal", serde_json::json!({ "id": deal }))
+        .await?;
+    assert!(
+        after["items"]
+            .as_array()
+            .is_none_or(|items| items.iter().all(|item| item["kind"] != "todo")),
+        "{after}"
+    );
+    Ok(())
+}
+
 /// The night still writes its to-do, and nothing that night posts to Meta.
 /// A job, the robot, a person without crm.write, and an agent are refused
 /// the same send, and Meta is not called.

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { taxNumber } from "./filing";
 import { labels, openEntry, signIn, unique, valueBeside } from "./session";
 
 // turkish-on-purpose: the Turkish e-despatch document is called by its own name.
@@ -126,7 +127,24 @@ test("an e-despatch UBL downloads from the delivery", async ({ page }) => {
   const tag = unique();
   const customer = `Despatch ${tag}`;
   const sku = `DSP-${tag}`.slice(0, 24);
-  const partner = await call("partners.create", { name: customer, kind: "customer" });
+  // What the tax authority asks of a despatch advice: who sends, who receives
+  // and where, and who carries.
+  await call("invoice.set_identity", {
+    legalName: "ACME",
+    taxNumber: "1234567890",
+    address: "Ataturk Cad. 12",
+    city: "Istanbul",
+    district: "Kadikoy",
+  });
+  const partner = await call("partners.create", {
+    name: customer,
+    kind: "customer",
+    taxNumber: taxNumber(),
+    address: "Kordon 1",
+    city: "Izmir",
+    district: "Konak",
+    zip: "35250",
+  });
   await call("products.create", { sku, name: "Despatch goods", unit: "PCS" });
   await call("stock.receive", { sku, from: "SUPPLIER", to: "STOCK", qty: "5" });
   const order = await call("sales.create_order", { partner: partner.id });
@@ -162,6 +180,9 @@ test("an e-despatch UBL downloads from the delivery", async ({ page }) => {
   ).toBeVisible();
   await page.getByLabel(text("edocument.field.delivery")).fill(delivery?.id ?? "");
   await page.getByLabel(text("edocument.field.plate")).fill("34 ABC 34");
+  await page.getByLabel(text("edocument.field.driver_first_name")).fill("Mehmet");
+  await page.getByLabel(text("edocument.field.driver_family_name")).fill("Demir");
+  await page.getByLabel(text("edocument.field.driver_number")).fill("10000000146");
   await page.getByRole("button", { name: text("edocument.action.write_despatch"), exact: true }).click();
   await expect(page.getByRole("heading", { name: /EIR2026/ })).toBeVisible();
 
@@ -185,5 +206,6 @@ test("an e-despatch UBL downloads from the delivery", async ({ page }) => {
   expect(fetched.ok(), xml).toBeTruthy();
   expect(xml).toContain("DespatchAdvice");
   expect(xml).toContain("TR1.2");
-  expect(xml).toContain("34 ABC 34");
+  // A Turkish plate is written without spaces.
+  expect(xml).toContain('schemeID="PLAKA">34ABC34<');
 });

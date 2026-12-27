@@ -1,0 +1,1 @@
+- The assistant no longer stops with a refusal when a customer has a short name whose letters happen to stand at the end of one word and the start of the next.

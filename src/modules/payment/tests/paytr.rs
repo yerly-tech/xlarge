@@ -338,7 +338,7 @@ const PAID: &str = "qa7EnZOVDohyFm8hK82lLH9SlKmk822z5TlgLS/rWX8=";
 const PAID_MORE: &str = "mTi3T5t8NaFcnnP5jNibkyRtR2dxAw+7WKNXghHvWO8=";
 const PAID_LESS: &str = "fOGvIidWBb//PV51JsT1/6o8Fv1/Ptf9s/ZMkvlJgNU=";
 const FAILED: &str = "Zavk30lRx/pI8tAwd/ttmYlj42tGyMEIw2xjbKk9BCw=";
-const ASKED: &str = "&payment_amount=1234&currency=TL";
+const ASKED: &str = "&payment_amount=1234&currency=TL&test_mode=1";
 
 async fn standing(ready: &Ready) -> Result<(String, i64)> {
     let found = rows(ready, "SELECT state, version FROM payment_transaction").await?;
@@ -388,18 +388,32 @@ async fn only_a_notice_signed_for_this_amount_pays_and_only_once() -> Result<()>
             notice(
                 "success",
                 "1233",
-                "&payment_amount=1233&currency=TL",
+                "&payment_amount=1233&currency=TL&test_mode=1",
                 PAID_LESS,
             ),
             "payment.not_settled",
         ),
         (
-            notice("success", "1234", "&payment_amount=1234&currency=USD", PAID),
+            notice(
+                "success",
+                "1234",
+                "&payment_amount=1234&currency=USD&test_mode=1",
+                PAID,
+            ),
             "payment.not_settled",
         ),
         (
             notice("success", "1234", "", PAID),
             "payment.provider_bad_answer",
+        ),
+        // The test mark: none, and this store is a test's.
+        (
+            notice("success", "1234", "&payment_amount=1234&currency=TL", PAID),
+            "payment.not_settled",
+        ),
+        (
+            notice("failed", "1234", "&failed_reason_code=6", FAILED),
+            "payment.not_settled",
         ),
     ] {
         let why = engine::paytr_notice(&ready.owner, &body)
@@ -408,7 +422,12 @@ async fn only_a_notice_signed_for_this_amount_pays_and_only_once() -> Result<()>
         assert_eq!(why.code, code, "{}", String::from_utf8_lossy(&body));
         assert_eq!(standing(&ready).await?, pending);
     }
-    let failed = notice("failed", "1234", "&failed_reason_code=6", FAILED);
+    let failed = notice(
+        "failed",
+        "1234",
+        "&failed_reason_code=6&test_mode=1",
+        FAILED,
+    );
     assert_eq!(
         engine::paytr_notice(&ready.owner, &failed).await?.state,
         "pending"
@@ -475,7 +494,7 @@ async fn a_test_notice_pays_nothing_on_a_live_store() -> Result<()> {
         "ORDER1",
     )
     .await?;
-    let tried = notice("success", "1234", &format!("{ASKED}&test_mode=1"), PAID);
+    let tried = notice("success", "1234", ASKED, PAID);
     let why = engine::paytr_notice(&ready.owner, &tried)
         .await
         .expect_err("no money came");

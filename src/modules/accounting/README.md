@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 39 |
+| Schema version | 40 |
 
 ## What it holds
 
@@ -128,7 +128,9 @@ the ledger's card on the management overview.
   delivery's cost goes to 621 against 153, a
   customer's goods back on a shelf put it back, a receipt goes to 153 against
   320, and a supplier's invoice adds its VAT (191 against 320) and any price
-  difference (153). A supplier's debit note posts one balanced document
+  difference (153). The cash rounding on another company's bill is posted
+  apart (`supplier.rounding.up`, `supplier.rounding.down`), on the account of
+  the seller's setting against 320. A supplier's debit note posts one balanced document
   (`supplier.debit`): net to 153, input VAT to 191 and gross to 320, once.
   A payment to a supplier debits 320 and credits 100, 102
   or 103 (a cheque given; 101 stays cheques received), and voiding it writes
@@ -241,7 +243,7 @@ ledger the same way. The net-style figures are that one ledger's; a TFRS-only
 reclassification or a VUK-only reversal shows on its own screen and never on
 the other, and both stay in the audit chain.
 
-The trial balance says that XL makes no e-Defter file, VAT return or Ba-Bs form
+The trial balance says that XL makes no e-Defter file or VAT return
 (spec 186), and that an approved provider makes the e-Defter file. No module
 here writes a berat or sends one. The journal stays, and the download on that
 screen stays the trial balance. Nothing is signed, and this build holds no

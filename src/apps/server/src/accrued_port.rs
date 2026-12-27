@@ -43,6 +43,7 @@ async fn read(handle: &Handle, line: &CutoffLine, cutoff: &str) -> Result<Cutoff
                            AND unit_price = $unit_price AND discount = $discount
                        )
                    ));
+             LET $matched = $matches.map(|$row| $row.id);
              LET $ambiguous = (SELECT VALUE id FROM invoice_line
                  WHERE invoice.state = 'issued' AND invoice.issued_on <= $cutoff
                    AND (line_kind ?? 'product') != 'down_payment' AND order_line = NONE
@@ -63,12 +64,12 @@ async fn read(handle: &Handle, line: &CutoffLine, cutoff: &str) -> Result<Cutoff
              RETURN <decimal> math::sum(SELECT VALUE qty FROM $matches);
              RETURN <decimal> math::sum(
                  SELECT VALUE qty FROM invoice_return_line
-                 WHERE line IN $matches.map(|$row| $row.id)
+                 WHERE line IN $matched
                    AND document.voided_at = NONE AND document.document_on <= $cutoff
              );
              RETURN <decimal> math::sum(
                  SELECT VALUE net FROM invoice_note_line
-                 WHERE line IN $matches.map(|$row| $row.id)
+                 WHERE line IN $matched
                    AND document.direction = 'credit' AND document.issued_on <= $cutoff
              );",
         )
@@ -84,10 +85,10 @@ async fn read(handle: &Handle, line: &CutoffLine, cutoff: &str) -> Result<Cutoff
         .map_err(AppError::from)?
         .check()
         .map_err(AppError::from)?;
-    let delivered: Option<Decimal> = response.take(4).map_err(AppError::from)?;
-    let invoiced: Option<Decimal> = response.take(5).map_err(AppError::from)?;
-    let returned: Option<Decimal> = response.take(6).map_err(AppError::from)?;
-    let credited: Option<Decimal> = response.take(7).map_err(AppError::from)?;
+    let delivered: Option<Decimal> = response.take(5).map_err(AppError::from)?;
+    let invoiced: Option<Decimal> = response.take(6).map_err(AppError::from)?;
+    let returned: Option<Decimal> = response.take(7).map_err(AppError::from)?;
+    let credited: Option<Decimal> = response.take(8).map_err(AppError::from)?;
     Ok(CutoffFacts {
         delivered: delivered.unwrap_or(Decimal::ZERO),
         invoiced: invoiced.unwrap_or(Decimal::ZERO),

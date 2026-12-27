@@ -249,3 +249,11 @@ quantities = [
 [[automation]]
 table = "maintenance_request"
 company = "company"
+
+# The fields of a write that hold a record where no form says so (ADR 0033): a
+# card shows the record's name, and has no press when nobody can name it.
+[records]
+"equipment.add_team_member" = ["team", "employee"]
+"equipment.archive_stage" = ["id"]
+"equipment.assign" = ["employee"]
+"equipment.restore_stage" = ["id"]

@@ -330,7 +330,7 @@ fn colons_tight(text: &str) -> String {
 ///
 /// The later entries are not named in the spec's list. A secret-shaped field
 /// on each one is why they are here.
-pub const PRIVATE: [&str; 70] = [
+pub const PRIVATE: [&str; 71] = [
     "app_user",
     "session",
     "login_code",
@@ -390,6 +390,9 @@ pub const PRIVATE: [&str; 70] = [
     // A card provider's token, the only thing that can charge the kept card
     // (spec 192, group F). The payment module owns the table.
     "stored_card",
+    // One order asked of PayTR: the address of its payment page, sealed, is on
+    // the row while it may still be opened. The payment module owns the table.
+    "payment_try",
     "portal_link",
     "portal_code",
     // One row per spent decision code. Two presses at once both wrote

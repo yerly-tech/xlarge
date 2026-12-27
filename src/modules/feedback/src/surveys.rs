@@ -51,7 +51,7 @@ fn answer_cap() -> usize {
 const STALE: &str = "{\"code\":\"feedback.stale\",\"field\":\"version\"}";
 
 const FIELDS: &str = "record::id(id) AS id, title, questions, opens_on, closes_on, \
-     created_by.email AS created_by_email, \
+     fn::named(created_by) AS created_by_email, \
      { LET $survey = $this.id; \
          count((SELECT VALUE id FROM survey_answer WHERE survey = $survey)) } AS answers, version";
 

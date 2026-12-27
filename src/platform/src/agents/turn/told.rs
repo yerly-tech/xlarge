@@ -75,7 +75,7 @@ pub(super) fn records_in(answer: &serde_json::Value) -> Option<usize> {
 }
 
 /// The id a reference stands for: the answer's own, or its one record's.
-pub(super) fn id_of(answer: &serde_json::Value) -> Option<String> {
+pub(crate) fn id_of(answer: &serde_json::Value) -> Option<String> {
     if let Some(id) = answer.get("id").and_then(serde_json::Value::as_str) {
         return Some(id.to_string());
     }

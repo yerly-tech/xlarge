@@ -25,7 +25,8 @@ use xlarge_platform::error::{AppError, Result};
 use crate::invoices::tidy;
 use crate::model::{Identity, IdentityChange, PartnerFiscal, PartnerFiscalChange};
 
-const FIELDS: &str = "legal_name, tax_number, tax_office, address, city, efatura_letters, \
+const FIELDS: &str = "legal_name, tax_number, tax_office, address, city, district, \
+     first_name, family_name, efatura_letters, \
      earsiv_letters, export_letters, eirsaliye_letters ?? 'EIR' AS eirsaliye_letters, \
      e_despatch ?? false AS e_despatch, version";
 
@@ -37,19 +38,73 @@ pub async fn get(handle: &Handle) -> Result<Identity> {
         .await
         .map_err(AppError::from)?;
     let found: Option<Identity> = response.take(0).map_err(AppError::from)?;
-    Ok(found.unwrap_or(Identity {
-        legal_name: None,
-        tax_number: None,
-        tax_office: None,
-        address: None,
-        city: None,
-        efatura_letters: "EFT".into(),
-        earsiv_letters: "EAR".into(),
-        export_letters: "EXP".into(),
-        eirsaliye_letters: "EIR".into(),
-        e_despatch: false,
-        version: 0,
+    Ok(found.unwrap_or_default())
+}
+
+/// Who an issued document names beside its customer, as it was that day.
+#[derive(Debug, Clone)]
+pub(crate) struct Kept {
+    pub seller: Identity,
+    pub seller_gln: Option<String>,
+    pub customer_gln: Option<String>,
+}
+
+/// What this invoice kept of its parties when it was issued. None on a draft
+/// and on an invoice issued before they were kept.
+pub(crate) async fn kept_on(handle: &Handle, invoice: &str) -> Result<Option<Kept>> {
+    #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+    struct Row {
+        seller_party: Option<serde_json::Value>,
+        seller_gln: Option<String>,
+        customer_gln: Option<String>,
+    }
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT seller_party, seller_gln, customer_gln
+             FROM ONLY type::record('invoice', $id)",
+        )
+        .bind(("id", invoice.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let row: Option<Row> = response.take(0).map_err(AppError::from)?;
+    let Some(row) = row else { return Ok(None) };
+    let Some(seller) = row.seller_party else {
+        return Ok(None);
+    };
+    Ok(Some(Kept {
+        seller: serde_json::from_value(seller)
+            .map_err(|_| AppError::internal("invoice.bad_identity"))?,
+        seller_gln: row.seller_gln,
+        customer_gln: row.customer_gln,
     }))
+}
+
+/// The parties of a document that has none kept, as they are now: the
+/// customer's GLN, and that of a partner who carries the seller's tax number.
+pub(crate) async fn now_of(handle: &Handle, partner: &str, seller: &Identity) -> Result<Kept> {
+    let tax = seller
+        .tax_number
+        .as_deref()
+        .map(str::trim)
+        .filter(|number| !number.is_empty());
+    let seller_gln = match tax {
+        Some(tax) => xlarge_module_partners::published::gln_for_tax_number(handle, tax).await?,
+        None => None,
+    };
+    Ok(Kept {
+        seller: seller.clone(),
+        seller_gln,
+        customer_gln: xlarge_module_partners::published::gln_of(handle, partner).await?,
+    })
+}
+
+/// The seller an issued invoice names: the one it kept, or today's.
+pub async fn of_invoice(handle: &Handle, invoice: &str) -> Result<Identity> {
+    match kept_on(handle, invoice).await? {
+        Some(kept) => Ok(kept.seller),
+        None => get(handle).await,
+    }
 }
 
 fn letters(given: Option<String>) -> Result<Option<String>> {
@@ -95,6 +150,9 @@ pub async fn set(ctx: &Ctx, change: IdentityChange) -> Result<Identity> {
                  tax_office = IF $set_office THEN $office ?? NONE ELSE tax_office END,
                  address = IF $set_address THEN $address ?? NONE ELSE address END,
                  city = IF $set_city THEN $city ?? NONE ELSE city END,
+                 district = IF $set_district THEN $district ?? NONE ELSE district END,
+                 first_name = IF $set_first THEN $first ?? NONE ELSE first_name END,
+                 family_name = IF $set_family THEN $family ?? NONE ELSE family_name END,
                  efatura_letters = $efatura ?? efatura_letters ?? 'EFT',
                  earsiv_letters = $earsiv ?? earsiv_letters ?? 'EAR',
                  export_letters = $export ?? export_letters ?? 'EXP',
@@ -112,6 +170,12 @@ pub async fn set(ctx: &Ctx, change: IdentityChange) -> Result<Identity> {
         .bind("address", tidy(change.address.flatten()))
         .bind("set_city", change.city.is_some())
         .bind("city", tidy(change.city.flatten()))
+        .bind("set_district", change.district.is_some())
+        .bind("district", tidy(change.district.flatten()))
+        .bind("set_first", change.first_name.is_some())
+        .bind("first", tidy(change.first_name.flatten()))
+        .bind("set_family", change.family_name.is_some())
+        .bind("family", tidy(change.family_name.flatten()))
         .bind("efatura", efatura)
         .bind("earsiv", earsiv)
         .bind("export", export)

@@ -122,6 +122,7 @@ fn kept_first(left: &Card, right: &Card) -> bool {
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
 struct Card {
     id: String,
+    code: String,
     name: String,
     tax_number: Option<String>,
     email: Option<String>,
@@ -134,6 +135,9 @@ struct Card {
     zip: Option<String>,
     country: Option<String>,
     province: Option<String>,
+    district: Option<String>,
+    first_name: Option<String>,
+    family_name: Option<String>,
     gln: Option<String>,
     leitweg_id: Option<String>,
     endpoint_scheme: Option<String>,
@@ -146,8 +150,9 @@ struct Card {
     merged_into: Option<String>,
 }
 
-const CARD: &str = "record::id(id) AS id, name, tax_number, email, phone, \
-     address, city, street, street_number, unit, zip, country, province, gln, \
+const CARD: &str = "record::id(id) AS id, code, name, tax_number, email, phone, \
+     address, city, street, street_number, unit, zip, country, province, district, \
+     first_name, family_name, gln, \
      leitweg_id, endpoint_scheme, endpoint_id, latitude, longitude, auto_post, created_at, \
      archived, IF merged_into = NONE THEN NONE ELSE record::id(merged_into) END AS merged_into";
 
@@ -201,6 +206,58 @@ pub async fn kept_of(handle: &Handle, id: &str, other: &str) -> Result<String> {
     Ok(pair(handle, id, other).await?.0.id)
 }
 
+/// Whether the two can still be joined: neither is archived nor joined
+/// already.
+fn joinable(kept: &Card, gone: &Card) -> Result<()> {
+    for partner in [kept, gone] {
+        if partner.merged_into.is_some() {
+            return Err(AppError::new("partners.merged_already")
+                .with("id", &partner.id)
+                .on_field("other"));
+        }
+        if partner.archived {
+            return Err(AppError::new("partners.merge_archived")
+                .with("id", &partner.id)
+                .on_field("other"));
+        }
+    }
+    Ok(())
+}
+
+/// What a person decides about on the card of a merge: the two partners in the
+/// order they were named, and which of them stays. Duplicates often share a
+/// name, so each is its name and its code.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Decision {
+    pub one: String,
+    pub other: String,
+    pub kept: String,
+}
+
+impl Decision {
+    fn on(id: &str, kept: &Card, gone: &Card) -> Self {
+        let called = |partner: &Card| format!("{} ({})", partner.name, partner.code);
+        let (one, other) = if kept.id == id.trim() {
+            (kept, gone)
+        } else {
+            (gone, kept)
+        };
+        Self {
+            one: called(one),
+            other: called(other),
+            kept: called(kept),
+        }
+    }
+}
+
+/// The card of a merge, refused as the merge would be.
+pub async fn decision(handle: &Handle, id: &str, other: &str) -> Result<Decision> {
+    let (kept, gone) = pair(handle, id, other).await?;
+    joinable(&kept, &gone)?;
+    Ok(Decision::on(id, &kept, &gone))
+}
+
 /// The ids of a partner's bank accounts, live or archived.
 async fn bank_ids(handle: &Handle, partner: &str) -> Result<Vec<String>> {
     let mut response = handle
@@ -226,18 +283,10 @@ async fn bank_ids(handle: &Handle, partner: &str) -> Result<Vec<String>> {
 /// other's move to it. The answer names each account either way.
 pub async fn merge(handle: &Handle, by: &str, id: &str, other: &str) -> Result<Merged> {
     let (kept, gone) = pair(handle, id, other).await?;
-    for partner in [&kept, &gone] {
-        if partner.merged_into.is_some() {
-            return Err(AppError::new("partners.merged_already")
-                .with("id", &partner.id)
-                .on_field("other"));
-        }
-        if partner.archived {
-            return Err(AppError::new("partners.merge_archived")
-                .with("id", &partner.id)
-                .on_field("other"));
-        }
-    }
+    joinable(&kept, &gone)?;
+    // Pressed on an assistant's card: these are the two it named, and the one
+    // it said stays.
+    xlarge_platform::review::agree("partners.merge", &Decision::on(id, &kept, &gone))?;
 
     // Files move first, and move back if the database refuses the join, so a
     // failed merge does not leave them on the partner that was not kept.
@@ -287,6 +336,9 @@ pub async fn merge(handle: &Handle, by: &str, id: &str, other: &str) -> Result<M
                  zip = $zip ?? zip,
                  country = $country ?? country,
                  province = $province ?? province,
+                 district = $district ?? district,
+                 first_name = $first_name ?? first_name,
+                 family_name = $family_name ?? family_name,
                  gln = $gln ?? gln,
                  leitweg_id = $leitweg_id ?? leitweg_id,
                  endpoint_scheme = $endpoint_scheme ?? endpoint_scheme,
@@ -340,6 +392,9 @@ pub async fn merge(handle: &Handle, by: &str, id: &str, other: &str) -> Result<M
         .bind("zip", fill(&kept.zip, &gone.zip))
         .bind("country", fill(&kept.country, &gone.country))
         .bind("province", fill(&kept.province, &gone.province))
+        .bind("district", fill(&kept.district, &gone.district))
+        .bind("first_name", fill(&kept.first_name, &gone.first_name))
+        .bind("family_name", fill(&kept.family_name, &gone.family_name))
         .bind("gln", fill(&kept.gln, &gone.gln))
         .bind("leitweg_id", fill(&kept.leitweg_id, &gone.leitweg_id))
         .bind("endpoint_scheme", endpoint_scheme)

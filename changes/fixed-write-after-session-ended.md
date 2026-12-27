@@ -1,0 +1,1 @@
+- In the browser, a save whose answer was lost could be done twice when the session had also ended: signing in again and saving the same thing sent it as a new write. It is now sent as the same write for the same person, and is done once.

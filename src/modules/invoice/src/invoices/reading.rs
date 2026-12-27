@@ -327,7 +327,29 @@ pub async fn presented(handle: &Handle, id: &str) -> Result<serde_json::Value> {
     {
         object.insert("emvQr".into(), serde_json::Value::String(picture.svg));
     }
+    let missing = file_lacks(handle, &invoice).await?;
+    if !missing.is_empty()
+        && let Some(object) = answer.as_object_mut()
+    {
+        object.insert("fileState".into(), crate::needs::state_of(&missing).into());
+        object.insert(
+            "fileMissing".into(),
+            serde_json::to_value(missing).map_err(|_| AppError::internal("action.bad_output"))?,
+        );
+    }
     Ok(answer)
+}
+
+/// What the UBL-TR file of an invoice from before the tax authority's rules
+/// lacks. One issued since was held to them, and its file is not written here.
+async fn file_lacks(handle: &Handle, invoice: &Invoice) -> Result<Vec<crate::needs::Missing>> {
+    let row = &invoice.row;
+    if row.number.is_none() || row.file_rules.is_some() {
+        return Ok(Vec::new());
+    }
+    let seller = crate::identity::of_invoice(handle, &row.id).await?;
+    let file = crate::ubl::file(handle, invoice, &seller).await?;
+    Ok(crate::needs::lacks(invoice, &seller, &file))
 }
 
 pub(crate) async fn emv_picture(

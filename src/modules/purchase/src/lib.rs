@@ -168,6 +168,9 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
     // Declared, not sown: a material request past its day tells its asker
     // (spec 117), in a workspace made before it too.
     requests::overdue_rule(handle).await?;
+    // Asked again at every boot: a draft bill of another company takes the
+    // figures its invoice kept (spec 189).
+    intercompany::take_figures(handle).await?;
     xlarge_platform::seed::once(handle, "purchase", || actions::seed(handle)).await
 }
 

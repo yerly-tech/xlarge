@@ -110,7 +110,8 @@ pub async fn hold(ctx: &Ctx, input: NewSupplierInvoice) -> Result<HeldBill> {
 }
 
 /// Enter every held bill whose day has arrived and whose supplier still
-/// opts in. One that `enter` refuses stops the run.
+/// opts in. One that `enter` refuses is left, the rest are entered, and the
+/// first refusal is the answer.
 pub async fn post_due(ctx: &Ctx) -> Result<u32> {
     let handle = ctx.handle();
     let today = ctx.today().to_string();
@@ -131,11 +132,12 @@ pub async fn post_due(ctx: &Ctx) -> Result<u32> {
         .map_err(AppError::from)?;
     let waiting: Vec<Waiting> = response.take(0).map_err(AppError::from)?;
     let mut posted = 0u32;
+    let mut first = None;
     for row in waiting {
         if !xlarge_module_partners::published::auto_post(handle, &row.partner).await? {
             continue;
         }
-        let invoice = supplier_invoices::enter(
+        let entered = supplier_invoices::enter(
             ctx,
             NewSupplierInvoice {
                 id: row.order.clone(),
@@ -145,7 +147,15 @@ pub async fn post_due(ctx: &Ctx) -> Result<u32> {
                 vat: Some(row.vat),
             },
         )
-        .await?;
+        .await;
+        let invoice = match entered {
+            Ok(invoice) => invoice,
+            Err(err) if err.status >= 500 => return Err(err),
+            Err(err) => {
+                first.get_or_insert(err);
+                continue;
+            }
+        };
         let (open, companies) = company::bound(handle);
         let written = handle
             .conn()
@@ -165,7 +175,7 @@ pub async fn post_due(ctx: &Ctx) -> Result<u32> {
         written.check().map_err(AppError::from)?;
         posted += 1;
     }
-    Ok(posted)
+    first.map_or(Ok(posted), Err)
 }
 
 async fn partner_of(handle: &Handle, order: &str) -> Result<String> {

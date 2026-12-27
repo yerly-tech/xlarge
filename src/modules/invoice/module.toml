@@ -2,7 +2,11 @@ key = "invoice"
 name = "Invoice"
 group = "commercial"
 edition = "community"
+<<<<<<< HEAD
 schema_version = 39
+=======
+schema_version = 42
+>>>>>>> refs/desk/main-with-343
 # A customer is a partner, lines are products at a selling VAT rate in a
 # currency the workspace offers, and a draft is written from a sales order.
 depends_on = ["partners", "products", "tax", "currency", "sales"]
@@ -456,3 +460,10 @@ company = "company"
 [[automation]]
 table = "invoice_payment"
 company = "invoice.company"
+
+# The fields of a write that hold a record where no form says so (ADR 0033): a
+# card shows the record's name, and has no press when nobody can name it.
+[records]
+"invoice.delete_draft" = ["id"]
+"invoice.void_payment" = ["id"]
+"invoice.void_return" = ["id"]

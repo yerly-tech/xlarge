@@ -35,8 +35,31 @@ pub async fn from_order(ctx: &Ctx, order: &str) -> Result<Invoice> {
         Drafted::FromOrder(&found.id, &found.salesperson, &found.company),
     )
     .await?;
+    if let Err(err) = filled_from_order(ctx, &id, &found).await {
+        // The order is free again: nothing of it was invoiced.
+        drafts::discard_draft(ctx, &id).await;
+        return Err(err);
+    }
+    get(handle, &id).await
+}
+
+/// The order's lines and its advances, written to the draft just made for it.
+/// The order's prices are in the draft's currency as it was made, so one
+/// somebody changed before its lines are on it is refused.
+async fn filled_from_order(
+    ctx: &Ctx,
+    id: &str,
+    found: &xlarge_module_sales::published::OrderToInvoice,
+) -> Result<()> {
+    let handle = ctx.handle();
     let mut lines = Vec::new();
+    let drafted = row(handle, id).await?;
+    if drafted.currency != found.currency {
+        return Err(AppError::conflict("invoice.stale").on_field("version"));
+    }
     for (at, line) in found.lines.iter().enumerate() {
+        let loyalty_discount =
+            loyalty_at(handle, &drafted, line.loyalty_discount, &line.description).await?;
         let (set_tag, tag) = tag_copied(handle, &line.vat_code).await?;
         let (set_formula, formula) = formula_column(
             xlarge_module_tax::published::by_code(handle, &line.vat_code)
@@ -49,13 +72,14 @@ pub async fn from_order(ctx: &Ctx, order: &str) -> Result<Invoice> {
             "qty": line.qty.to_string(), "unit": line.unit,
             "unit_price": line.unit_price.to_string(), "discount": line.discount.to_string(),
             "vat_code": line.vat_code, "vat_rate": line.vat_rate.to_string(),
-            "loyalty_discount": line.loyalty_discount,
+            "loyalty_discount": loyalty_discount,
             "set_tag": set_tag, "declaration_tag": tag,
             "set_formula": set_formula, "vat_formula": formula,
         }));
     }
-    handle
-        .guarded(
+    let turn = xlarge_platform::series::hold(handle).await;
+    onto(handle, &drafted)
+        .and(
             "FOR $line IN $lines {
                  CREATE invoice_line SET invoice = type::record('invoice', $id),
                      position = $line.position,
@@ -72,14 +96,15 @@ pub async fn from_order(ctx: &Ctx, order: &str) -> Result<Invoice> {
                      vat_formula = IF $line.set_formula THEN $line.vat_formula ELSE NONE END;
              };",
         )
-        .bind("id", id.clone())
+        .bind("id", id.to_string())
         .bind("lines", lines)
         .run()
         .await?;
-    let drafted = get(handle, &id).await?;
+    drop(turn);
+    let drafted = get(handle, id).await?;
     crate::fiscal::apply_draft(handle, &drafted).await?;
-    crate::down::deduct_down_payments(ctx, &id, &found.id).await?;
-    get(handle, &id).await
+    // A draft without its advances would ask for them twice.
+    crate::down::deduct_down_payments(ctx, id, &found.id).await
 }
 
 /// A confirmed order a draft may be written from: its number and customer.
@@ -147,6 +172,9 @@ async fn supplier_named(handle: &Handle, id: &str) -> Result<Customer> {
         tax_office: own.tax_office,
         address: fiscal.address,
         city: fiscal.city,
+        district: fiscal.district,
+        first_name: fiscal.first_name,
+        family_name: fiscal.family_name,
         country: own.country,
         e_invoice: own.e_invoice,
     })

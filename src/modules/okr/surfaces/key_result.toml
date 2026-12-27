@@ -94,3 +94,4 @@ grow = true
 [[components.columns]]
 field = "writtenBy"
 label = "okr.field.written_by"
+enum_prefix = ""

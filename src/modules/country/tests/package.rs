@@ -181,7 +181,7 @@ async fn tr_loads_the_package_and_a_second_load_adds_nothing() -> Result<()> {
 
 // turkish-on-purpose: The official source's own name is measured here.
 /// The screen's choose stores `tr` and loads the package in that same call.
-/// The chart, the rates, the export position and the GİB rows are asserted
+/// The chart, the rates, the export position and the GIB rows are asserted
 /// through `country.choose`. Choosing `tr` again adds nothing already stored.
 #[tokio::test]
 async fn choosing_tr_on_the_screen_loads_the_package() -> Result<()> {
@@ -323,7 +323,7 @@ async fn an_existing_book_is_marked_tr_and_keeps_its_chart() -> Result<()> {
 }
 
 // turkish-on-purpose: The list's official title is checked verbatim.
-/// GİB UBL-TR Kod Listeleri V1.43 (file date 2026-07-27, in force 2026-09-14).
+/// GIB UBL-TR Kod Listeleri V1.43 (file date 2026-07-27, in force 2026-09-14).
 /// 301 and 233 are the list's own rows. 601 withholds 4/10. 339 is on page
 /// 11/22 of this version, so the package keeps it. A second load adds nothing.
 #[tokio::test]
@@ -440,6 +440,39 @@ async fn only_compiled_country_packages_supply_exemption_codes() -> Result<()> {
     .await
     .expect_err("a three-digit code outside the package is not official");
     assert_eq!(invented.code, "invoice.not_an_exemption");
+
+    // 555 is on the list beside the exemptions, so a position may name it.
+    // 308 and 339 are on the list too, and are for an invoice under an
+    // investment incentive certificate only: a position is not given one.
+    let input = |name: &str, code: &str| xlarge_module_invoice::fiscal::PositionInput {
+        id: None,
+        version: None,
+        name: name.into(),
+        country: None,
+        abroad: Some(false),
+        exemption_code: Some(Some(code.into())),
+        archived: None,
+    };
+    let fixed = xlarge_module_invoice::fiscal::save(&handle, input("Fixed assets", "555")).await?;
+    assert_eq!(fixed.exemption_code.as_deref(), Some("555"));
+    for code in ["308", "339"] {
+        let refused = xlarge_module_invoice::fiscal::save(&handle, input("Incentive", code))
+            .await
+            .expect_err("no incentive certificate");
+        assert_eq!(refused.code, "invoice.only_for_incentive");
+        let refused = xlarge_module_invoice::fiscal::map_tax(
+            &handle,
+            xlarge_module_invoice::fiscal::TaxMapInput {
+                position: fixed.id.clone(),
+                from_code: "KDV20".into(),
+                to_code: "KDV0".into(),
+                exemption_code: Some(Some(code.into())),
+            },
+        )
+        .await
+        .expect_err("no incentive certificate");
+        assert_eq!(refused.code, "invoice.only_for_incentive");
+    }
 
     let uploaded = xlarge_platform::country::remember(&handle, "workspace")
         .await

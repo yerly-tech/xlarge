@@ -68,6 +68,8 @@ pub struct Conversation {
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct StepKept {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub company: Option<String>,
     pub action: String,
     pub outcome: String,
     pub code: Option<String>,
@@ -486,6 +488,10 @@ fn told_again(turns: &[Turn], now: &str) -> Vec<Said> {
 
 /// A run's steps as a turn keeps them.
 fn kept(answered: &Answered) -> Vec<serde_json::Value> {
+    let paused = answered
+        .steps
+        .iter()
+        .any(|step| matches!(step.outcome, Outcome::Waiting));
     answered
         .steps
         .iter()
@@ -499,8 +505,19 @@ fn kept(answered: &Answered) -> Vec<serde_json::Value> {
             // Nothing stays nothing: a field left out, never a null the
             // table would refuse.
             let mut kept = serde_json::json!({ "action": step.action, "outcome": outcome });
+            if let Some(review) = &step.review {
+                kept["company"] = review.company.clone().into();
+            }
             if let Some(code) = code {
                 kept["code"] = code.into();
+            }
+            if paused
+                && step.action != crate::report_run::NAME
+                && !crate::similar::is_set(&step.action)
+                && let Outcome::Done { answer } = &step.outcome
+                && let Some(id) = turn::id_of(answer)
+            {
+                kept["record"] = id.into();
             }
             if let Some(record) = &step.record {
                 kept["kind"] = record.kind.clone().into();
@@ -564,34 +581,201 @@ pub async fn converse_choosing(
     choices: &[String],
     language: Option<&str>,
 ) -> Result<Answered> {
+    converse_part(
+        registry,
+        ctx,
+        provider,
+        words,
+        rights,
+        conversation,
+        choices,
+        language,
+        None,
+    )
+    .await
+}
+
+/// The browser holds only the identity of the review and retry keys. A
+/// continuation never accepts a record id or a step count from the browser.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Resume {
+    pub conversation: String,
+    pub rights: String,
+    pub keys: Vec<String>,
+    language: Option<String>,
+    choices: Vec<String>,
+}
+
+fn review_keys(
+    company: &str,
+    conversation: &str,
+    at: DateTime<Utc>,
+    lending: &str,
+    indexes: impl Iterator<Item = usize>,
+) -> Vec<String> {
+    indexes
+        .map(|index| {
+            let digest =
+                crate::identity::digest_of(&format!("{conversation}\0{at}\0{lending}\0{index}"));
+            crate::once::review_key(at, company, &digest)
+        })
+        .collect()
+}
+
+pub async fn resume(
+    registry: &Registry,
+    ctx: &Ctx,
+    provider: &dyn Provider,
+    review: &Resume,
+) -> Result<Answered> {
+    converse_part(
+        registry,
+        ctx,
+        provider,
+        "",
+        &review.rights,
+        Some(&review.conversation),
+        &review.choices,
+        review.language.as_deref(),
+        Some(review),
+    )
+    .await
+}
+
+/// Where an answer was kept: its conversation, and the moment of its turn.
+#[derive(Debug, Deserialize, SurrealValue)]
+struct Written {
+    id: String,
+    at: DateTime<Utc>,
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn converse_part(
+    registry: &Registry,
+    ctx: &Ctx,
+    provider: &dyn Provider,
+    words: &str,
+    rights: &str,
+    conversation: Option<&str>,
+    choices: &[String],
+    language: Option<&str>,
+    review: Option<&Resume>,
+) -> Result<Answered> {
     let person = me(ctx)?.to_string();
     let handle = ctx.handle();
     let earlier = match conversation {
         Some(id) => Some(opened(handle, &person, id).await?),
         None => None,
     };
+    fn waiting(steps: &[StepKept]) -> impl Iterator<Item = usize> {
+        steps
+            .iter()
+            .enumerate()
+            .filter(|(_, step)| step.outcome == "waiting")
+            .map(|(i, _)| i)
+    }
+    let mut history = earlier
+        .as_ref()
+        .map_or(&[][..], |opened| opened.turns.as_slice());
+    let mut completed = Vec::new();
+    let mut words = words;
+    let lending = crate::lending::live(ctx, rights)
+        .await?
+        .ok_or_else(|| AppError::forbidden("agent.not_lent").with("rights", rights))?;
+    if let Some(review) = review {
+        let stale = || AppError::conflict("agents.review_ended");
+        let company = ctx.current_company().ok_or_else(stale)?;
+        let start = history
+            .iter()
+            .rposition(|t| t.speaker == "person")
+            .ok_or_else(stale)?;
+        words = &history[start].words;
+        let parts = &history[start + 1..];
+        let last = parts.last().ok_or_else(stale)?;
+        for step in parts
+            .iter()
+            .flat_map(|part| &part.steps)
+            .filter(|s| s.outcome == "waiting")
+        {
+            if step.company.as_deref().ok_or_else(stale)? != company {
+                return Err(AppError::forbidden("agents.review_company"));
+            }
+        }
+        // Compared without what each card showed: a fresh card of a step is
+        // the same step.
+        let cards = review_keys(
+            &company,
+            &review.conversation,
+            last.at,
+            &lending.id,
+            waiting(&last.steps),
+        );
+        if review.keys.is_empty()
+            || !review
+                .keys
+                .iter()
+                .map(|key| crate::once::card_of(key))
+                .eq(cards.iter())
+        {
+            return Err(stale());
+        }
+        for part in parts {
+            let keys = review_keys(
+                &company,
+                &review.conversation,
+                part.at,
+                &lending.id,
+                waiting(&part.steps),
+            );
+            let mut keys = keys.iter();
+            for step in &part.steps {
+                let mut step = step.clone();
+                if step.outcome == "waiting" {
+                    use crate::once::Receipt;
+                    let receipt =
+                        crate::once::receipt(ctx, keys.next().ok_or_else(stale)?, &step.action)
+                            .await?;
+                    step.outcome = match receipt {
+                        Receipt::Done(id) => {
+                            step.record = id;
+                            "done"
+                        }
+                        Receipt::Waiting => "approval_waiting",
+                        Receipt::Refused => "approval_refused",
+                    }
+                    .into();
+                }
+                completed.push(step);
+            }
+        }
+        history = &history[..start];
+    }
     let model = super::effective_model(handle)
         .await?
         .ok_or_else(|| AppError::new("agents.no_model"))?;
     let now_shown = shown_as(turn::level_of(&model), &model);
     let (workspace, version) = workspace(handle, &person).await?;
     let before = Before {
-        said: earlier
-            .as_ref()
-            .map(|opened| told_again(&opened.turns, &now_shown))
-            .unwrap_or_default(),
+        said: told_again(history, &now_shown),
+        completed,
         workspace,
         choices: choices.to_vec(),
         language: language.map(str::to_string),
     };
+    let previous = earlier.as_ref().map(|opened| opened.conversation.last_at);
     let asked_at = ctx.now();
     let mut answered = turn::ask_after(registry, ctx, provider, words, rights, before).await?;
+    // Keep the last batch resumable while a decision is outstanding.
+    if answered.stopped.as_deref() == Some("agents.approval_waiting") {
+        answered.conversation = conversation.map(str::to_owned);
+        answered.resume = review.cloned();
+        return Ok(answered);
+    }
     // A card is not an answer from the model: nothing was sent, so nothing is
     // written into a conversation until the person chooses and the ask runs.
     if answered.sent.is_none() {
         return Ok(answered);
     }
-    let answered_at = ctx.now().max(asked_at + Duration::milliseconds(1));
     let said = answered
         .words
         .clone()
@@ -603,22 +787,40 @@ pub async fn converse_choosing(
         .and_then(|record| serde_json::to_string(record).ok());
     let mut written = handle
         .guarded(
-            "LET $c = IF !$id {
-                 (CREATE agent_conversation SET person = type::record('app_user', $me),
-                     title = $title, created_at = <datetime>$asked_at,
-                     last_at = <datetime>$answered_at RETURN VALUE id)[0]
-             } ELSE {
-                 (UPDATE type::record('agent_conversation', $id) SET last_at = <datetime>$answered_at
-                     WHERE person = type::record('app_user', $me) RETURN VALUE id)[0]
+            // Another question may have been answered here while the model
+            // was thinking. Both are kept, in the order they finished, each
+            // answer beside its own question: the times are settled here,
+            // after whatever was written last. Only a continued review has to
+            // find the conversation as it left it.
+            "LET $was = IF !$id { NONE } ELSE {
+                 (SELECT VALUE last_at FROM type::record('agent_conversation', $id)
+                     WHERE person = type::record('app_user', $me))[0]
              };
-             IF $c = NONE { THROW '{\"code\":\"agents.no_such_conversation\",\"status\":404}' };
-             CREATE agent_turn SET conversation = $c, speaker = 'person', words = $words,
+             IF $id AND $was = NONE {
+                 THROW '{\"code\":\"agents.no_such_conversation\",\"status\":404}'
+             };
+             IF $resuming AND $was != <datetime>$previous {
+                 THROW '{\"code\":\"agents.review_ended\",\"status\":409}'
+             };
+             LET $asked = IF $was != NONE AND <datetime>$asked_at <= $was { $was + 1ms }
+                 ELSE { <datetime>$asked_at };
+             LET $answered = IF <datetime>$answered_at <= $asked { $asked + 1ms }
+                 ELSE { <datetime>$answered_at };
+             LET $c = IF !$id {
+                 (CREATE agent_conversation SET person = type::record('app_user', $me),
+                     title = $title, created_at = $asked,
+                     last_at = $answered RETURN VALUE id)[0]
+             } ELSE {
+                 (UPDATE type::record('agent_conversation', $id) SET last_at = $answered
+                     RETURN VALUE id)[0]
+             };
+             IF !$resuming { CREATE agent_turn SET conversation = $c, speaker = 'person', words = $words,
                  sent = $sent, sent_record = $sent_record, instructions = $version ?? NONE,
-                 at = <datetime>$asked_at;
+                 at = $asked; };
              CREATE agent_turn SET conversation = $c, speaker = 'model', words = $said,
                  tool_steps = $steps, instructions = $version ?? NONE, shown = $shown,
-                 at = <datetime>$answered_at;
-             RETURN record::id($c);",
+                 at = $answered;
+             RETURN { id: record::id($c), at: $answered };",
         )
         .bind("id", conversation)
         .bind("me", &person)
@@ -630,12 +832,55 @@ pub async fn converse_choosing(
         .bind("steps", kept(&answered))
         .bind("version", version)
         .bind("shown", &now_shown)
+        .bind("resuming", review.is_some())
+        .bind("previous", previous)
         .bind("asked_at", asked_at)
-        .bind("answered_at", answered_at)
+        .bind("answered_at", ctx.now())
         .run()
         .await?;
-    let id: Option<String> = written.answer()?;
-    answered.conversation = id;
+    let written: Written = written
+        .answer::<Option<Written>>()?
+        .ok_or_else(|| AppError::internal("agents.not_kept"))?;
+    if answered.stopped.is_none()
+        && answered
+            .steps
+            .iter()
+            .any(|s| matches!(s.outcome, Outcome::Waiting))
+    {
+        let steps = answered
+            .steps
+            .iter()
+            .enumerate()
+            .filter(|(_, step)| matches!(step.outcome, Outcome::Waiting))
+            .map(|(i, _)| i);
+        let company = ctx
+            .current_company()
+            .ok_or_else(|| AppError::conflict("agents.review_ended"))?;
+        let mut keys = review_keys(&company, &written.id, written.at, &lending.id, steps);
+        for (step, key) in answered
+            .steps
+            .iter_mut()
+            .filter(|step| step.review.is_some())
+            .zip(&mut keys)
+        {
+            *key = step.key_of(key);
+            if let Some(card) = &mut step.review {
+                card.review_key.clone_from(key);
+            }
+        }
+        // A batch with a card nobody can press can never be finished, so the
+        // assistant does not go on after it. Its other cards can be pressed.
+        if answered.steps.iter().all(|step| step.blocked.is_none()) {
+            answered.resume = Some(Resume {
+                conversation: written.id.clone(),
+                rights: rights.into(),
+                keys,
+                language: language.map(str::to_owned),
+                choices: choices.to_vec(),
+            });
+        }
+    }
+    answered.conversation = Some(written.id);
     Ok(answered)
 }
 

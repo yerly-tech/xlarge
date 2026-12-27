@@ -8,10 +8,10 @@ action = "partners.create"
 context = { name = { tr = "Çelik Hammadde A.Ş.", en = "Steel Raw Materials Ltd", de = "Stahlrohstoffe GmbH" }, kind = "supplier" }
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Ege Makine", en = "Aegean Machinery", de = "Ägäis Maschinen" }, kind = "customer" }
+context = { name = { tr = "Ege Makine", en = "Aegean Machinery", de = "Ägäis Maschinen" }, kind = "customer", firstName = "Can", familyName = "Aydin" }
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Ahmet Yılmaz", en = "Ahmet Yılmaz", de = "Ahmet Yılmaz" }, kind = "customer" }
+context = { name = { tr = "Ahmet Yılmaz", en = "Ahmet Yılmaz", de = "Ahmet Yılmaz" }, kind = "customer", firstName = "Ahmet", familyName = "Yılmaz" }
 [[step]]
 action = "products.create"
 context = { sku = "SAC-2MM", name = { tr = "Sac levha 2 mm", en = "Steel sheet 2 mm", de = "Stahlblech 2 mm" }, unit = "PCS" }

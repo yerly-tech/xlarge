@@ -1632,3 +1632,37 @@ async fn once_returns_a_refused_key_and_replays_a_success_without_an_id() -> Res
     assert_eq!(audit::all(ctx.handle()).await?.len(), 1);
     Ok(())
 }
+
+/// **A retry key is one person's, whoever else sends it** (spec 032): the
+/// server names a retry by the person and the key together. So a client may
+/// keep the key of a write whose answer was lost past the session it was sent
+/// in: the same person, signed in again, is answered with what was done, and
+/// another person's write with that key is a write of their own.
+#[tokio::test]
+async fn once_a_key_is_its_persons_in_every_session_and_a_new_one_for_anybody_else() -> Result<()> {
+    use xlarge_platform::once;
+    let (db, manager) = signed_in_as(Role::Manager).await?;
+    let registry = registry();
+    let session = async |email: &str| -> Result<Ctx> {
+        let grant = identity::sign_in(manager.handle(), email, "a long enough password").await?;
+        Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await
+    };
+    let send = async |ctx: &Ctx| {
+        let input = serde_json::json!({ "text": "call back on Monday" });
+        once::call(&registry, ctx, "notes.write", input, Some("k-1")).await
+    };
+
+    assert!(send(&manager).await?.get("repeated").is_none());
+    let later = session("manager@example.com").await?;
+    assert_eq!(send(&later).await?["repeated"], true);
+
+    let owner = session("owner@example.com").await?;
+    assert!(send(&owner).await?.get("repeated").is_none());
+    assert_eq!(send(&owner).await?["repeated"], true);
+    assert_eq!(send(&later).await?["repeated"], true);
+
+    let entries = audit::all(manager.handle()).await?;
+    let actors: Vec<&str> = entries.iter().map(|entry| entry.actor.as_str()).collect();
+    assert_eq!(actors, [manager.actor(), owner.actor()], "one write each");
+    Ok(())
+}

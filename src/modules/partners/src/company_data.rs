@@ -216,6 +216,114 @@ fn encode(text: &str) -> String {
     out
 }
 
+/// The domain of an e-mail address, if it has one. `None` for a malformed
+/// address, so the caller falls back to the name rather than asking the
+/// registry about a box somebody typed badly.
+pub fn domain_of(email: &str) -> Option<String> {
+    let (_, domain) = email.trim().rsplit_once('@')?;
+    let domain = domain.trim().trim_end_matches('.').to_string();
+    (!domain.is_empty() && domain.contains('.')).then_some(domain)
+}
+
+/// What a person sends to fill one partner: which one, and the version they
+/// read.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Filling {
+    pub id: String,
+    pub version: i64,
+}
+
+/// Fill one partner from the registry, at the version this person read.
+///
+/// The lookup uses the tax number already on the partner, then the domain of
+/// its e-mail address, then its name. The wallet is charged before the
+/// registry is asked, so an empty wallet makes no call. A miss, a refusal or
+/// a write that does not land gives those credits back: nothing is kept for a
+/// card that did not change.
+pub async fn fill(
+    handle: &xlarge_platform::db::Handle,
+    id: &str,
+    version: i64,
+) -> Result<crate::model::Partner> {
+    let partner = crate::actions::get(handle, id).await?;
+    if partner.version != version {
+        return Err(AppError::new("partners.stale").on_field("version"));
+    }
+    let name = partner.name.trim().to_string();
+    let tax_number = partner
+        .tax_number
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let domain = partner
+        .email
+        .as_deref()
+        .and_then(domain_of)
+        .filter(|_| tax_number.is_none());
+    let asked = match (tax_number, domain, name.is_empty()) {
+        (Some(tax), _, _) => Asked::TaxNumber(tax.to_string()),
+        (None, Some(domain), _) => Asked::Domain(domain),
+        (None, None, false) => Asked::Name(name),
+        (None, None, true) => {
+            return Err(AppError::new("partners.company_needs_a_name").on_field("name"));
+        }
+    };
+    let owed = crate::credits::cost_of("enrichment")?;
+    crate::credits::charge(handle, "enrichment", Some("company_data")).await?;
+    let found = match lookup().lookup(&asked).await {
+        Ok(Some(found)) => found,
+        Ok(None) => {
+            return Err(give_back(
+                handle,
+                owed,
+                AppError::new("partners.company_not_found").with(
+                    "query",
+                    match &asked {
+                        Asked::TaxNumber(value) | Asked::Name(value) | Asked::Domain(value) => {
+                            value.clone()
+                        }
+                    },
+                ),
+            )
+            .await);
+        }
+        Err(err) => return Err(give_back(handle, owed, err).await),
+    };
+    match crate::actions::update(
+        handle,
+        id,
+        crate::model::PartnerEdit {
+            version,
+            name: Some(found.name),
+            tax_number: found.tax_number.map(Some),
+            address: found.address.map(Some),
+            city: found.city.map(Some),
+            country: found
+                .country
+                .map(|code| code.trim().to_ascii_uppercase())
+                .filter(|code| code.len() == 2)
+                .map(Some),
+            ..Default::default()
+        },
+    )
+    .await
+    {
+        Ok(partner) => Ok(partner),
+        Err(err) => Err(give_back(handle, owed, err).await),
+    }
+}
+
+/// The charge did not buy a write. Put the credits back, then answer with the
+/// reason the fill stopped. A refund that itself fails is the answer, because
+/// the credits are then still gone.
+async fn give_back(handle: &xlarge_platform::db::Handle, owed: i64, err: AppError) -> AppError {
+    match crate::credits::refund(handle, owed, Some("company_data")).await {
+        Ok(_) => err,
+        Err(refund_err) => refund_err,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -334,113 +442,5 @@ mod tests {
             "partners.company_data_bad_answer"
         );
         Ok(())
-    }
-}
-
-/// The domain of an e-mail address, if it has one. `None` for a malformed
-/// address, so the caller falls back to the name rather than asking the
-/// registry about a box somebody typed badly.
-pub fn domain_of(email: &str) -> Option<String> {
-    let (_, domain) = email.trim().rsplit_once('@')?;
-    let domain = domain.trim().trim_end_matches('.').to_string();
-    (!domain.is_empty() && domain.contains('.')).then_some(domain)
-}
-
-/// What a person sends to fill one partner: which one, and the version they
-/// read.
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Filling {
-    pub id: String,
-    pub version: i64,
-}
-
-/// Fill one partner from the registry, at the version this person read.
-///
-/// The lookup uses the tax number already on the partner, then the domain of
-/// its e-mail address, then its name. The wallet is charged before the
-/// registry is asked, so an empty wallet makes no call. A miss, a refusal or
-/// a write that does not land gives those credits back: nothing is kept for a
-/// card that did not change.
-pub async fn fill(
-    handle: &xlarge_platform::db::Handle,
-    id: &str,
-    version: i64,
-) -> Result<crate::model::Partner> {
-    let partner = crate::actions::get(handle, id).await?;
-    if partner.version != version {
-        return Err(AppError::new("partners.stale").on_field("version"));
-    }
-    let name = partner.name.trim().to_string();
-    let tax_number = partner
-        .tax_number
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    let domain = partner
-        .email
-        .as_deref()
-        .and_then(domain_of)
-        .filter(|_| tax_number.is_none());
-    let asked = match (tax_number, domain, name.is_empty()) {
-        (Some(tax), _, _) => Asked::TaxNumber(tax.to_string()),
-        (None, Some(domain), _) => Asked::Domain(domain),
-        (None, None, false) => Asked::Name(name),
-        (None, None, true) => {
-            return Err(AppError::new("partners.company_needs_a_name").on_field("name"));
-        }
-    };
-    let owed = crate::credits::cost_of("enrichment")?;
-    crate::credits::charge(handle, "enrichment", Some("company_data")).await?;
-    let found = match lookup().lookup(&asked).await {
-        Ok(Some(found)) => found,
-        Ok(None) => {
-            return Err(give_back(
-                handle,
-                owed,
-                AppError::new("partners.company_not_found").with(
-                    "query",
-                    match &asked {
-                        Asked::TaxNumber(value) | Asked::Name(value) | Asked::Domain(value) => {
-                            value.clone()
-                        }
-                    },
-                ),
-            )
-            .await);
-        }
-        Err(err) => return Err(give_back(handle, owed, err).await),
-    };
-    match crate::actions::update(
-        handle,
-        id,
-        crate::model::PartnerEdit {
-            version,
-            name: Some(found.name),
-            tax_number: found.tax_number.map(Some),
-            address: found.address.map(Some),
-            city: found.city.map(Some),
-            country: found
-                .country
-                .map(|code| code.trim().to_ascii_uppercase())
-                .filter(|code| code.len() == 2)
-                .map(Some),
-            ..Default::default()
-        },
-    )
-    .await
-    {
-        Ok(partner) => Ok(partner),
-        Err(err) => Err(give_back(handle, owed, err).await),
-    }
-}
-
-/// The charge did not buy a write. Put the credits back, then answer with the
-/// reason the fill stopped. A refund that itself fails is the answer, because
-/// the credits are then still gone.
-async fn give_back(handle: &xlarge_platform::db::Handle, owed: i64, err: AppError) -> AppError {
-    match crate::credits::refund(handle, owed, Some("company_data")).await {
-        Ok(_) => err,
-        Err(refund_err) => refund_err,
     }
 }

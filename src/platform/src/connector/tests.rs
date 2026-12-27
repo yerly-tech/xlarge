@@ -59,6 +59,35 @@ fn only_https_and_loopback_are_addresses_to_send_somebody_back_to() {
     assert!(!may_be_sent_back_to("javascript:alert(1)"));
 }
 
+/// A host is a header anybody writes. One that only ends like this machine's,
+/// and would be read as another's once it is in an address, is not.
+#[test]
+fn a_host_that_only_ends_like_this_machine_s_is_not() {
+    for host in [
+        "localhost",
+        "localhost:3000",
+        "acme.localhost:3000",
+        "127.0.0.1:1",
+        "[::1]:80",
+    ] {
+        assert!(is_this_machine(host), "{host}");
+    }
+    for host in [
+        "",
+        "evil.example",
+        "evil.example/.localhost",
+        "evil.example#.localhost",
+        "evil.example?.localhost",
+        "evil.example\\.localhost",
+        "me@evil.example",
+        "a b.localhost",
+        "evil.example:80/.localhost",
+        "localhost:80:80",
+    ] {
+        assert!(!is_this_machine(host), "{host}");
+    }
+}
+
 #[test]
 fn an_address_on_this_machine_is_http_and_any_other_https() {
     assert_eq!(

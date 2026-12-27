@@ -28,15 +28,18 @@ pub async fn jobs(handle: &Handle, ids: &[String]) -> Result<Vec<JobRef>> {
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, code, title, state FROM work_order
-                 WHERE id INSIDE $ids.map(|$id| type::record('work_order', $id)) {READ_AND}"
+            "LET $jobs = $ids.map(|$id| type::record('work_order', $id));
+             SELECT record::id(id) AS id, code, title, state FROM work_order
+                 WHERE id INSIDE $jobs {READ_AND}"
         ))
         .bind(("ids", ids.to_vec()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    let found: Vec<JobRef> = response.take(0).map_err(AppError::from)?;
+    let found: Vec<JobRef> = response.take(1).map_err(AppError::from)?;
     Ok(ids
         .iter()
         .filter_map(|id| found.iter().find(|job| &job.id == id).cloned())

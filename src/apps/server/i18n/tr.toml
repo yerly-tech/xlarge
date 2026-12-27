@@ -232,6 +232,7 @@
 "eval.no_workspace" = "Bir soru, tohumlanmış çalışma alanı olmayan bir türü adlandırıyor."
 "eval.out_unwritable" = "Değerlendirmenin çıktısı yazılamadı."
 "eval.record_missing" = "Sorunun adlandırdığı tohumlanmış kayıt çalışma alanında yok."
+"eval.inputs" = "Değerlendirme, özgün girdileri kaydedemedi."
 "eval.unreadable" = "Değerlendirme kümesi okunamadı."
 "eval.unwritable" = "Değerlendirmenin yanıtı JSON olarak yazılamadı."
 "eval.bad_budget" = "Bütçe 1.25 gibi bir dolar tutarı değil."

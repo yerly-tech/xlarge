@@ -3,6 +3,7 @@ use surrealdb::types::SurrealValue;
 
 use std::collections::BTreeMap;
 
+use crate::approval::Standing;
 use crate::context::Ctx;
 use crate::db::Handle;
 use crate::error::{AppError, Result};
@@ -10,8 +11,8 @@ use crate::page::{Cursor, Listing, SortKey, Source};
 use crate::report::defused;
 
 use super::job::{
-    Asking, ById, Continuing, JOB_FIELDS, Job, JobRow, PROBLEM_FIELDS, Problem, SEEN, Stored,
-    counted, job, seen_binds, stored,
+    Asking, ById, Continuing, JOB_FIELDS, Job, JobRow, NOT_APPROVED, PROBLEM_FIELDS, Problem, SEEN,
+    Stored, WAITS_APPROVAL, asked_for, counted, job, seen_binds, stored,
 };
 use super::reading::{parse, parse_with};
 use super::value::row_input;
@@ -90,14 +91,21 @@ pub async fn step(ctx: &Ctx, input: Continuing) -> Result<Job> {
         }
         let outcome = match by_number.get(&n) {
             Some(cells) => match row_input(cells, &mapping, &target, sheet.delimiter) {
-                Ok(row) => registry.call(ctx, &target.action, row).await,
+                Ok(row) => registry.dispatch(ctx, &target.action, row).await,
                 Err(why) => Err(why),
             },
             None => Err(AppError::new("imports.row_gone")),
         };
         match outcome {
-            Ok(made) => {
-                let made = made.get("id").and_then(|v| v.as_str()).map(str::to_string);
+            // Asked and stored nothing: neither made nor refused, and not to
+            // be sent again, or the next step would ask a second time.
+            Ok(did) if did.approval.is_some() => {
+                let mut why = AppError::new(WAITS_APPROVAL);
+                why.field = did.approval;
+                settle(ctx, &input.id, n, "unknown", Some(&why), None, &target).await?;
+            }
+            Ok(did) => {
+                let made = did.answer["id"].as_str().map(str::to_string);
                 settle(ctx, &input.id, n, "done", None, made, &target).await?;
             }
             Err(why) if why.status >= 500 => {
@@ -201,6 +209,12 @@ pub(super) async fn finish(ctx: &Ctx, id: &str) -> Result<Job> {
     let Some(file) = kept.file.clone() else {
         return Ok(now);
     };
+    // A row that waits for an approval may still be refused, and its cells are
+    // then handed back too: the file stays until the load is asked for again
+    // after the last decision, or given up.
+    if kept.partial && !kept.cancelled && now.awaiting_approval > 0 {
+        return Ok(now);
+    }
     // The rows that did not go in, handed back with their reasons before the
     // file they are read from goes (spec 133).
     let now = if kept.partial && kept.rejected.is_none() && now.failed + now.unknown > 0 {
@@ -296,18 +310,31 @@ async fn hand_back(ctx: &Ctx, id: &str, file: &str, kept: &Stored) -> Result<()>
         code: Option<String>,
         field_label: Option<String>,
     }
-    let refused: Vec<Refused> = handle
+    let mut refused: Vec<Refused> = handle
         .conn()
         .query(
             "SELECT n, code, field_label ?? field AS field_label FROM import_row
              WHERE job = type::record('import_job', $job) AND state IN ['failed', 'unknown']
+                   AND code != $asked
              ORDER BY n",
         )
         .bind(("job", id.to_string()))
+        // What a decision made of these is read below.
+        .bind(("asked", WAITS_APPROVAL))
         .await
         .map_err(AppError::from)?
         .take(0)
         .map_err(AppError::from)?;
+    for (_, n, standing) in asked_for(handle, &[id.to_string()]).await? {
+        if standing == Standing::Refused {
+            refused.push(Refused {
+                n,
+                code: Some(NOT_APPROVED.into()),
+                field_label: None,
+            });
+        }
+    }
+    refused.sort_by_key(|row| row.n);
     let language = kept.language.clone().unwrap_or_else(|| "tr".into());
     let words = (build()?.words)(&language)?;
     let say = |code: &str| {
@@ -504,6 +531,11 @@ pub async fn problems(handle: &Handle, asking: &Asking) -> Result<Listing<Proble
         .clone()
         .ok_or_else(|| AppError::new("field.required").on_field("job"))?;
     super::job::job(handle, &job).await?;
+    let asked: BTreeMap<i64, Standing> = asked_for(handle, std::slice::from_ref(&job))
+        .await?
+        .into_iter()
+        .map(|(_, n, standing)| (n, standing))
+        .collect();
     let page = asking.page();
     let after: i64 = match page.cursor.as_deref() {
         None => 0,
@@ -512,22 +544,43 @@ pub async fn problems(handle: &Handle, asking: &Asking) -> Result<Listing<Proble
             .and_then(|n| n.parse().ok())
             .ok_or_else(|| AppError::new("page.bad_cursor").on_field("cursor"))?,
     };
+    // Asked for one of these and got it: it went in, so it takes no place on a
+    // page either.
+    let went_in: Vec<i64> = asked
+        .iter()
+        .filter(|(_, standing)| matches!(standing, Standing::Done(_)))
+        .map(|(n, _)| *n)
+        .collect();
     let rows: Vec<Problem> = handle
         .conn()
         .query(format!(
             "SELECT {PROBLEM_FIELDS} FROM import_row
              WHERE job = type::record('import_job', $job) AND state IN ['failed', 'unknown']
-                   AND n > $after
+                   AND n > $after AND n NOT IN $went_in
              ORDER BY n LIMIT $probe"
         ))
         .bind(("job", job))
         .bind(("after", after))
+        .bind(("went_in", went_in))
         .bind(("probe", i64::from(page.limit()) + 1))
         .await
         .map_err(AppError::from)?
         .take(0)
         .map_err(AppError::from)?;
-    Ok(Listing::from_probe(rows, &page, |row: &Problem| {
+    let mut listing = Listing::from_probe(rows, &page, |row: &Problem| {
         Cursor::at(row.n.to_string(), row.id.clone())
-    }))
+    });
+    // A row that asked for an approval is what the decision made of it.
+    for row in &mut listing.rows {
+        let (state, code) = match asked.get(&row.n) {
+            None | Some(Standing::Done(_)) => continue,
+            Some(Standing::Waiting) => ("approval", WAITS_APPROVAL),
+            Some(Standing::Refused) => ("failed", NOT_APPROVED),
+        };
+        row.state = state.into();
+        row.code = Some(code.into());
+        row.field = None;
+        row.field_label = None;
+    }
+    Ok(listing)
 }

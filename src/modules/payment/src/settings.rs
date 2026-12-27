@@ -22,6 +22,10 @@ const MOST_STORE_NUMBER: usize = 64;
 
 const PROVIDER_FIELDS: &str = "kind, enabled, live, fee_profile, store_number, version";
 
+/// Where PayTR posts its notice, on the workspace's own address. The server
+/// answers there, and the owner copies it into PayTR's panel.
+pub const PAYTR_NOTICE_PATH: &str = "/pay/paytr/notice";
+
 /// What a change of a transfer IBAN already named is approved under: a
 /// changed IBAN sends the money elsewhere. A workspace that has not said otherwise asks a manager.
 /// The request and the effect write it out, as the boundary check asks.
@@ -111,12 +115,29 @@ pub async fn shown(ctx: &Ctx) -> Result<Shown> {
             });
         providers.push(shown_of(row, keys.as_ref()));
     }
+    let (look_at, look_at_cut) = crate::engine::newest_to_look_at(ctx).await?;
+    let dealt_with = crate::engine::dealt(ctx).await?;
     Ok(Shown {
+        any_dealt_with: !dealt_with.is_empty(),
+        dealt_with,
+        any_to_deal_with: !crate::engine::may_be_dealt_with(ctx, "", 1)
+            .await?
+            .is_empty(),
+        look_at_cut,
+        any_to_look_at: !look_at.is_empty(),
+        look_at,
+        paytr_notice_address: address_at(ctx, PAYTR_NOTICE_PATH),
         providers,
         ibans,
         waiting: None,
         can_keep_a_secret: second_step::key().is_some(),
     })
+}
+
+/// A path on this workspace's own address, as the server was told it.
+pub(crate) fn address_at(ctx: &Ctx, path: &str) -> Option<String> {
+    xlarge_platform::mail::address_of(ctx.tenant())
+        .map(|address| format!("{}{path}", address.trim_end_matches('/')))
 }
 
 /// One row as the screen lists it. A PayTR key kept with no store number or no

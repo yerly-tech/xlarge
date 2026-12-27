@@ -13,10 +13,13 @@ description = "The signer list, the four certificate checks, the signed PDF and 
 # aws-lc-rs the tree already builds (rcgen, the mail TLS); naming it adds no
 # second copy. The private key stays in the card stand-in.
 aws-lc-rs = { workspace = true }
+# Compressed cross-references and evidence in a loaded PDF.
+flate2 = { workspace = true }
 hex = { workspace = true }
 sha2 = { workspace = true }
 toml = { workspace = true }
 x509-parser = { workspace = true }
+xlarge-pdf-words = { workspace = true }
 
 [dev-dependencies]
 rcgen = { workspace = true }

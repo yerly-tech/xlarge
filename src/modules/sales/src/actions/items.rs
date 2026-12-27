@@ -39,6 +39,8 @@ pub(crate) struct Item {
     pub(crate) vat: Option<String>,
     /// The variant this product line sells; none for a panel or words.
     pub(crate) variant: Option<String>,
+    /// That variant's code, as a person reads it.
+    pub(crate) variant_code: Option<String>,
     /// Added to the list price, in whole kurus.
     pub(crate) price_extra: i64,
 }
@@ -164,6 +166,7 @@ pub(crate) async fn item_named(
                 price: None,
                 vat: None,
                 variant: None,
+                variant_code: None,
                 price_extra: 0,
             }
         }
@@ -216,6 +219,7 @@ pub(crate) async fn item_named(
                 price: None,
                 vat: None,
                 variant: Some(picked.id),
+                variant_code: Some(picked.code),
                 price_extra: picked.price_extra,
             }
         }

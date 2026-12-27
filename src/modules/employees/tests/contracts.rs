@@ -415,3 +415,41 @@ async fn the_contract_list_pages_by_name_and_does_not_stop_silently() -> Result<
     assert_eq!(found.rows[0].employee_name.as_deref(), Some("Bea"));
     Ok(())
 }
+
+/// The lists another module reads by id: a card asked for twice comes back
+/// once, the rows keep the order of their own ids whatever order was asked
+/// for, and an id that cannot be one is an error, not a short answer.
+#[tokio::test]
+async fn cards_and_contracts_read_by_id_come_once_and_in_their_own_order() -> Result<()> {
+    let (_db, handle, _ctx) = ready(&["employees", "departments"]).await?;
+    handle
+        .guarded(
+            "FOR $key IN ['a', 'b', 'c', 'd'] {
+                 CREATE type::record('employees', $key) SET name = $key, created_by = app_user:system;
+             };
+             FOR $one IN [['1', 'c'], ['2', 'a'], ['3', 'd'], ['4', 'b']] {
+                 CREATE type::record('employment_contract', $one[0]) SET
+                     employee = type::record('employees', $one[1]), starts_on = '2026-01-01',
+                     kind = 'open', wage_kurus = 1, created_by = app_user:system;
+             };",
+        )
+        .run()
+        .await?;
+    let asked: Vec<String> = ["d", "b", "a", "d", "c", "gone"].map(String::from).to_vec();
+
+    let cards = xlarge_module_employees::published::cards(&handle, &asked).await?;
+    let cards: Vec<&str> = cards.iter().map(|card| card.id.as_str()).collect();
+    assert_eq!(cards, ["a", "b", "c", "d"]);
+
+    let spans = xlarge_module_employees::published::contracts_of(&handle, &asked).await?;
+    let spans: Vec<&str> = spans.iter().map(|span| span.employee.as_str()).collect();
+    assert_eq!(spans, ["c", "a", "d", "b"]);
+
+    let blank = ["a".to_string(), String::new()];
+    assert!(
+        xlarge_module_employees::published::cards(&handle, &blank)
+            .await
+            .is_err()
+    );
+    Ok(())
+}

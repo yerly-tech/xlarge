@@ -19,6 +19,7 @@ pub(super) fn memory_outcome(mut log: Vec<String>, elapsed: Duration) -> Result<
         log,
         ended: Ended::Memory,
         elapsed,
+        waits: 0,
     })
 }
 
@@ -33,6 +34,7 @@ pub(super) fn depth_outcome(
         log,
         ended: Ended::Depth,
         elapsed,
+        waits: 0,
     })
 }
 

@@ -124,8 +124,9 @@ async fn bill_at_rate(ctx: &Ctx, billing: &Billing, project: ProjectRow) -> Resu
     if pending.is_none() {
         handle
             .guarded(
-                "LET $marked = (UPDATE project_hours SET billed_by = $pending, version = version + 1
-                     WHERE id IN array::map($ids, |$id| type::record('project_hours', $id))
+                "LET $lines = array::map($ids, |$id| type::record('project_hours', $id));
+                 LET $marked = (UPDATE project_hours SET billed_by = $pending, version = version + 1
+                     WHERE id IN $lines
                          AND billed_by = NONE
                      RETURN VALUE id);
                  IF array::len($marked) != array::len($ids) {
@@ -160,8 +161,9 @@ async fn bill_at_rate(ctx: &Ctx, billing: &Billing, project: ProjectRow) -> Resu
     .await?;
     handle
         .guarded(
-            "LET $marked = (UPDATE project_hours SET billed_by = $order, version = version + 1
-                 WHERE id IN array::map($ids, |$id| type::record('project_hours', $id))
+            "LET $lines = array::map($ids, |$id| type::record('project_hours', $id));
+             LET $marked = (UPDATE project_hours SET billed_by = $order, version = version + 1
+                 WHERE id IN $lines
                      AND billed_by = $pending
                  RETURN VALUE id);
              IF array::len($marked) != array::len($ids) {
@@ -251,8 +253,9 @@ async fn bill_service(ctx: &Ctx, billing: &Billing, project: ProjectRow) -> Resu
     if pending.is_none() {
         handle
             .guarded(
-                "LET $marked = (UPDATE project_hours SET billed_by = $pending, version = version + 1
-                     WHERE id IN array::map($ids, |$id| type::record('project_hours', $id))
+                "LET $lines = array::map($ids, |$id| type::record('project_hours', $id));
+                 LET $marked = (UPDATE project_hours SET billed_by = $pending, version = version + 1
+                     WHERE id IN $lines
                          AND billed_by = NONE
                      RETURN VALUE id);
                  IF array::len($marked) != array::len($ids) {
@@ -287,8 +290,9 @@ async fn bill_service(ctx: &Ctx, billing: &Billing, project: ProjectRow) -> Resu
     .await?;
     handle
         .guarded(
-            "LET $marked = (UPDATE project_hours SET billed_by = $invoice, version = version + 1
-                 WHERE id IN array::map($ids, |$id| type::record('project_hours', $id))
+            "LET $lines = array::map($ids, |$id| type::record('project_hours', $id));
+             LET $marked = (UPDATE project_hours SET billed_by = $invoice, version = version + 1
+                 WHERE id IN $lines
                      AND billed_by = $pending
                  RETURN VALUE id);
              IF array::len($marked) != array::len($ids) {

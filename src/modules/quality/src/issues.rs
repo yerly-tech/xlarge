@@ -32,7 +32,7 @@ const POINT_FIELDS: &str =
 
 const CHECK_FIELDS: &str = "record::id(id) AS id, record::id(point) AS point, \
      point.name AS point_name, value, min_value, max_value, passed, made_on, note, \
-     checked_by.email AS checked_by, <string> checked_at AS checked_at, \
+     fn::named(checked_by) AS checked_by, <string> checked_at AS checked_at, \
      { LET $check = $this.id; \
          (SELECT VALUE number FROM nonconformity WHERE from_check = $check)[0] } AS nonconformity";
 

@@ -1,0 +1,68 @@
+[
+ {
+  "version": "1.0",
+  "createSurface": {
+   "surfaceId": "auth.second-step",
+   "catalogId": "tech.yerly.xlarge/v1"
+  }
+ },
+ {
+  "version": "1.0",
+  "updateComponents": {
+   "surfaceId": "auth.second-step",
+   "components": [
+    {
+     "id": "root",
+     "component": "Card",
+     "children": [
+      "what",
+      "enter",
+      "again"
+     ],
+     "pageTitle": "auth.title.second_step",
+     "title": "auth.title.second_step"
+    },
+    {
+     "id": "what",
+     "component": "Text",
+     "code": "auth.text.second_step"
+    },
+    {
+     "id": "enter",
+     "component": "Form",
+     "children": [
+      "code"
+     ],
+     "submit": "auth.second_step",
+     "submitLabel": "auth.action.second_step"
+    },
+    {
+     "id": "code",
+     "component": "Field",
+     "autofill": "one-time-code",
+     "checks": [
+      "required"
+     ],
+     "example": "123456",
+     "field": "code",
+     "input": "text",
+     "label": "auth.field.second_step_code"
+    },
+    {
+     "id": "again",
+     "component": "Button",
+     "action": "screen:auth.sign-in",
+     "label": "auth.action.start_again"
+    }
+   ]
+  }
+ },
+ {
+  "version": "1.0",
+  "updateDataModel": {
+   "surfaceId": "auth.second-step",
+   "path": "/",
+   "value": {}
+  }
+ }
+]

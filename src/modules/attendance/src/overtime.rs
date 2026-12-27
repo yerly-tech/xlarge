@@ -253,20 +253,23 @@ pub async fn of_people(
     let mut found = handle
         .conn()
         .query(
-            "SELECT record::id(person) AS person, kind, at, day,
+            "LET $persons = $people.map(|$id| type::record('app_user', $id));
+             SELECT record::id(person) AS person, kind, at, day,
                     { LET $line = $this.id;
                       count(SELECT VALUE id FROM clock_line WHERE corrects = $line) > 0 } AS corrected
              FROM clock_line
-             WHERE person IN $people.map(|$id| type::record('app_user', $id))
+             WHERE person IN $persons
                AND day >= $from AND day <= $to
-             ORDER BY at",
+             ORDER BY at, id",
         )
         .bind(("people", people.to_vec()))
         .bind(("from", from.format("%Y-%m-%d").to_string()))
         .bind(("to", to.format("%Y-%m-%d").to_string()))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    let punches: Vec<PunchRow> = found.take(0).map_err(AppError::from)?;
+    let punches: Vec<PunchRow> = found.take(1).map_err(AppError::from)?;
     let mut by_person: std::collections::BTreeMap<String, Vec<Punch>> =
         std::collections::BTreeMap::new();
     for row in punches {

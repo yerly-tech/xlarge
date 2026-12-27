@@ -18,7 +18,7 @@ use crate::model::{
 };
 
 const FIELDS: &str = "record::id(id) AS id, title, body, audience, target, from_on, until_on, \
-     pinned, withdrawn_on, record::id(written_by) AS written_by, written_by.email AS writer_email, \
+     pinned, withdrawn_on, record::id(written_by) AS written_by, fn::named(written_by) AS writer_email, \
      created_at, version";
 
 const STALE: &str = "{\"code\":\"communication.stale\",\"field\":\"version\"}";

@@ -947,7 +947,7 @@ function Notices(props: { failed: string | null; refusal: Notice | null; told: T
       <Show when={props.told}>
         {(told) => (
           <div class="mb-4">
-            <Toast tone="success">{t(told().code, told().params)}</Toast>
+            <Toast tone={told().waits ? "warning" : "success"}>{t(told().code, told().params)}</Toast>
           </div>
         )}
       </Show>

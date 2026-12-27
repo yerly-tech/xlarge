@@ -1,0 +1,19 @@
+[package]
+name = "xlarge-pdf-words"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+publish = false
+license.workspace = true
+description = "The words in a PDF that a viewer takes for the file itself: found by the check of a signed file, never written by the printer."
+
+[dependencies]
+
+[dev-dependencies]
+# The tests read the metadata as any reader of XML does, before and after it is
+# written again. typst's drawings already bring this one.
+roxmltree = "0.21.2"
+
+[lints]
+workspace = true

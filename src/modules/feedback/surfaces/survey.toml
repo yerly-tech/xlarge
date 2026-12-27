@@ -367,5 +367,5 @@ rows = [
   { field = "opensOn", label = "feedback.field.opens_on", format = "date" },
   { field = "closesOn", label = "feedback.field.closes_on", format = "date" },
   { field = "answers", label = "feedback.field.answers", format = "number" },
-  { field = "createdByEmail", label = "feedback.field.created_by" },
+  { field = "createdByEmail", label = "feedback.field.created_by", enum_prefix = "" },
 ]

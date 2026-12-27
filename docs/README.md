@@ -85,7 +85,7 @@ a year later.
 | 0043 | A datetime index keeps nanoseconds | A range scan reads a nanosecond companion column, written by one helper. |
 | 0044 | The installer: one core, three faces | The installer is one core crate with a terminal UI, a `--json` command line and an MCP server over it. |
 | 0045 | The meaning model | granite-embedding-97m-multilingual-r2 stays the default meaning model, as measured. |
-| 0046 | The mobile apps | Native apps that draw the server's screens. Amended 2026-12-06: built on nsh with A2UI (spec 214), no wrapped web view; SwiftUI, Compose and the Capacitor fallback are superseded. Not built yet. |
+| 0046 | The mobile apps | Native apps that draw the server's screens. Amended 2026-12-06: built on nsh with A2UI (spec 214), no wrapped web view; SwiftUI, Compose and the Capacitor fallback are superseded. The client's first screens are in `src/apps/phone`; it is in no store yet. |
 | 0047 | The desktop apps | One install with the local signer, serial devices and printing. Amended 2026-12-06: built on nsh with A2UI (spec 214), not Tauri around the web client. Not built yet. |
 | 0048 | A product mounts modules | A product outside this workspace mounts `xlarge-module-*` crates by git through the door's mount helper. |
 | 0049 | The installer everywhere | The installer is `xlarge`, the server `xlarge-server`, and the server runs in Docker or as a native service. |

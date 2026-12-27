@@ -50,6 +50,9 @@ typst = { workspace = true }
 typst-as-lib = { workspace = true }
 typst-pdf = { workspace = true }
 typst-layout = { workspace = true }
+# A page is written without the words a viewer takes for the file itself, so
+# that a signature on it can be held against our own bytes.
+xlarge-pdf-words = { workspace = true }
 qrcode = { workspace = true }
 hex = { workspace = true }
 kamadak-exif = { workspace = true }

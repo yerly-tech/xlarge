@@ -16,10 +16,12 @@ MEANING_PORT=${MEANING_PORT:-18534}
 # How long the server is watched once it answers: the first tick of the jobs
 # and the help articles' vectors are part of a start.
 SETTLE=${SETTLE:-20}
-# The measured figure and a fifth. Linux has no measured figure yet and is held
-# to 1,200 MiB, under the 1,280 the hosted server is given.
+# Linux, 2026-12-26 UTC, x86_64 Xeon Platinum 8573C VM, 16 GiB limit, glibc 2.41:
+# five release starts peaked at 97,396 to 98,444 KiB. Add a third to the
+# highest peak and round up to the next 10 MiB.
 case "$(uname -s)" in
   Darwin) CEILING_MIB=${CEILING_MIB:-90} ;;
+  Linux) CEILING_MIB=${CEILING_MIB:-130} ;;
   *) CEILING_MIB=${CEILING_MIB:-1200} ;;
 esac
 
@@ -76,7 +78,8 @@ curl -s "http://127.0.0.1:$PORT/debug/memory"; echo
 resting=$(ps -o rss= -p "$server" | awk '{ printf "%.0f", $1 / 1024 }')
 # The most it ever held: Linux keeps it while the process lives, and a Mac's
 # `time -l` says it, in bytes, once the process has ended.
-peak=$(awk '/^VmHWM/ { printf "%.0f", $2 / 1024 }' "/proc/$server/status" 2>/dev/null)
+# Round up so even one KiB over the Linux ceiling fails.
+peak=$(awk '/^VmHWM/ { print int(($2 + 1023) / 1024) }' "/proc/$server/status" 2>/dev/null)
 kill "$server"
 wait "$started" 2>/dev/null
 [ -n "$peak" ] || peak=$(awk '/maximum resident set size/ { printf "%.0f", $1 / 1048576 }' "$log")

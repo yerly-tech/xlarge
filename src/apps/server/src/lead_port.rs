@@ -70,8 +70,9 @@ impl LeadBook for CrmLeads {
             let mut response = handle
                 .conn()
                 .query(
-                    "SELECT record::id(id) AS id FROM crm_lead
-                     WHERE id IN $ids.map(|$one| type::record('crm_lead', $one))
+                    "LET $leads = $ids.map(|$one| type::record('crm_lead', $one));
+                     SELECT record::id(id) AS id FROM crm_lead
+                     WHERE id IN $leads
                        AND source = 'website'
                        AND state = 'active'
                        AND merged_into = NONE
@@ -79,8 +80,10 @@ impl LeadBook for CrmLeads {
                 )
                 .bind(("ids", ids))
                 .await
+                .map_err(AppError::from)?
+                .check()
                 .map_err(AppError::from)?;
-            let rows: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
+            let rows: Vec<serde_json::Value> = response.take(1).map_err(AppError::from)?;
             Ok(rows
                 .into_iter()
                 .filter_map(|row| text(&row, "id"))

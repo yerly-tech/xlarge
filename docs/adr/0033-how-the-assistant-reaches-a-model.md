@@ -52,8 +52,7 @@ it should not.
   is answered where the registry is, because every step of it is a call to the
   registry as the person, holding the lending; no agent finds it among its
   tools. The person is shown each step from the answer (the catalog's `Steps`),
-  a link to a record a step made, and an action that asks to be confirmed,
-  left for them to take.
+  a link to a record a step made, and every write left for them to review.
 - **One lending of a set per person, guarded by a write to their slot for
   it** (`lending_slot`), not by reading first (ADR 0014, amended).
 
@@ -77,3 +76,110 @@ who wants more chooses masked or full.
 **The hosted service runs no cloud model** until XL's privacy page and
 agreement say what happens then (spec 033); a model in the building is a
 self-hoster's.
+
+
+## Amendment for issue 334 — one press runs one write
+
+The application prepares every registry write, including an ordinary draft.
+The registry already counts confirmation as a gate. The application now
+decides by kind alone. A separate agent under a lending keeps the registry’s
+existing rules. The person runs the reviewed action in their own session,
+so their press owns the audit entry.
+
+A batch ends at the first reply containing writes. Only independent changes
+belong in that reply. Each gets a distinct retry key derived from the
+conversation, company, time of the answer, lending and step position.
+The waiting turn keeps the original company. The door checks it before
+claiming a key and the conversation checks it again before resuming.
+A switch leaves the card usable back in the original company. Older review
+keys without a company expire. Standalone cards receive their own key. The existing
+one-day receipt outlives the review. A repeat can report completion but
+cannot start another continuation. A dropped connection can leave a pressed
+write running (ADR 0032). The person checks the record in that case.
+
+Only the live card requests another turn, after every press in its batch
+succeeded. The server checks the latest turn of the person's conversation,
+the lending and every settled receipt. It counts steps from the last person
+message, issues fresh references for single records under current authority
+and reports the outcome to the provider. A press that requests approval
+keeps the approval id on its retry record. The card reads the decision
+without sending the write again. An action policy also requires a successful
+execution result, recorded with the resulting record id. While waiting or
+after refusal, a resume reports that state with no tools and ignores any
+suggested actions. A pending turn remains resumable. A list or report that needs
+its contents again must be read again. The next write gets its own review.
+
+A batch that stops early, at the step limit or at the same refusal twice,
+still leaves whole cards: each has its key and its time limit and can be
+continued. Cards of a lending that ended inside the batch are not shown.
+
+Two questions at once in one conversation are both kept, each beside its own
+answer in the order they finished. A question that lands while a review is
+being continued ends that review.
+
+A module can name a read for the card (`[[reviews]]` in its manifest). The
+line of a quote shows the quote's number, what is offered and the price it
+will be written at.
+
+Amended 2026-12-25. What a person approves is what is written:
+
+- The card's key carries a digest of the whole answer of the module's read. A
+  press works it out again and is refused (`agents.review_moved`) when it
+  differs. The action then compares the values it is about to write
+  (`review::agree`), so nothing moves between the check and the write. The
+  client asks `agents.review_again` for a fresh card of the same step: no model
+  is asked, and it is still one write. An approval request keeps the digest, and
+  the approved write is held to it too.
+- The card is for the person who presses, so what they may read is on it in
+  full, a phone number and the words of a message included. The model, its
+  record, the chain and the log get those masked, as before.
+- A field that holds a record keeps the id and is shown by the record's name.
+  The build says which fields do (`Registry::holds_record`): a form's record
+  picker, a row's record column, or, where no screen has the field, the one the
+  write's subject is in. Every other field is on the card exactly as it will be
+  stored, in rows too, and so is one nobody describes. A reference the model
+  gives where words go is stored and shown as the id it stands for: the model
+  never had the name, and putting the name into the text would write a value
+  nobody typed (amended 2026-12-26).
+- The build does not say of every field what it holds, so the card does not
+  depend on it. A string that is stored as the id of a record this person can
+  read is explained by the record's name, apart from the value. An id nobody can
+  name has no press where a record goes, nor in a field nothing describes. A
+  field a form describes as words keeps its press. In every other field a record
+  has two spellings, its id and `table:id` with its own table: a space round it
+  or a second table has no press, and is shown as it was given, because an action
+  may tidy it and then write about a record the card never named. A record that
+  goes in by a code of its own is shown by that code. Modules declare the fields a
+  person decides by (`[records]`), and the card of a partner merge says which
+  one stays (amended 2026-12-26).
+- A field under its form's spelling is put under the name the form sends. One
+  with an underscore that no form has is refused on the card by name, and so are
+  two names that are one field, where one value would be lost
+  (amended 2026-12-26).
+- A card has no press when a field is hidden from this person, when the
+  module's read was refused, or when a field that holds a record names one this
+  person can read no name of. It says which in words.
+- A write waits for an approval only when its call asked for one
+  (`approval::waiting_answer`). The dispatch gives that as an outcome of its own
+  (`registry::Dispatched`), the retry record keeps it, and the browser is told in
+  a header, `x-xl-approval`. No field a module answers with says it, whatever it
+  is called (amended 2026-12-26).
+- A request a handler's own call leaves is the handler's write's to wait for, at
+  any depth and through a retry. Only a handler that calls with `dispatch` goes
+  on by itself. The header then names each request, with a space between two
+  (amended 2026-12-26).
+- What became of a write is one typed value (`registry::Became`): `done`,
+  `waiting`, `approved` or `refused`. The door says it in one header,
+  `x-xl-outcome`, on the answer of every write and of everything sent with a
+  key, with `; repeat` after it when the key was sent before and nothing ran. An
+  error's answer has none. No client reads it from the answer, where a plugin may
+  use the same words, and a test keeps it so (`tests/outcome.mjs`). An answer to
+  a key that does not say is unknown and never done: the client asks once more
+  with the same key, and then says that it does not know (amended 2026-12-26).
+- A field the write empties is on the card as removed.
+
+We rejected a background job because it would keep going after the person
+left. A suspended provider request would also hold a workspace turn open
+while someone reads a card. Replaying raw answers or trusting a record id
+from the browser would bypass the current disclosure checks. The existing
+conversation and retry records suffice without storing a new token.

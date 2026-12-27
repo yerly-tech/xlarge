@@ -104,6 +104,7 @@ grow = true
 [[components.columns]]
 field = "by"
 label = "stock.field.by"
+enum_prefix = ""
 
 [[components]]
 id = "moves"

@@ -5,6 +5,10 @@ members = [
     "src/catalog",
     # The door: the routes the web client depends on, behind `Product`.
     "src/door",
+    # The words in a PDF that a viewer takes for the file itself: the printer
+    # writes none and the check of a signed file looks for them, so neither
+    # depends on the other.
+    "src/pdf-words",
     # Search by meaning: the embedding model, kept out of the platform so
     # that no module builds it (spec 036, task 9).
     "src/meaning",
@@ -97,6 +101,7 @@ xlarge-platform = { path = "src/platform" }
 xlarge-catalog = { path = "src/catalog" }
 xlarge-door = { path = "src/door" }
 xlarge-meaning = { path = "src/meaning" }
+xlarge-pdf-words = { path = "src/pdf-words" }
 xlarge-scripts = { path = "src/scripts" }
 # The version beside the path is what `xlarge` asks crates.io for once published.
 xlarge-installer = { path = "src/harbor", version = "0.1.0" }
@@ -278,6 +283,10 @@ cryptoki = "0.12.1"
 # verify-aws uses the aws-lc-rs copy the tree already carries. rcgen mints the
 # fixtures in tests, also on aws-lc-rs, never a vendor CA.
 x509-parser = { version = "0.18.1", default-features = false, features = ["verify-aws"] }
+# Opens the compressed cross-references and evidence of a PDF somebody else
+# signed (xlarge-qualified). MIT or Apache-2.0, and already in the build
+# through typst-pdf; this names it. aws-lc-rs and x509-parser do not inflate.
+flate2 = "1.1"
 rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "aws_lc_rs"] }
 # The bench reads the operating system's peak resident size (spec 148, 5b):
 # getrusage on macOS and Linux, which is where a limit is enforced. Already

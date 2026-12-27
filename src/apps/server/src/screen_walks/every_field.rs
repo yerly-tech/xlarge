@@ -307,15 +307,35 @@ async fn walk_every_field_of_every_form() {
         pictures.push(picture(&format!("logo-{n}.png")).await);
     }
 
-    // A customer, for the screens that are about one.
+    // A customer, for the screens that are about one, and the seller an
+    // invoice to them names.
+    server.sells().await;
     let (status, partner) = server
         .post(
             serde_json::json!({ "surfaceId": "", "action": "partners.create",
-                                "context": { "name": "A customer" } }),
+                                "context": { "name": "A customer", "taxNumber": "2222222224" } }),
             Some(&owner),
         )
         .await;
     assert_eq!(status, 200, "{partner}");
+    // A line of theirs without VAT says why: 351, a sale that is no exemption.
+    let (status, position) = server
+        .post(
+            serde_json::json!({ "surfaceId": "", "action": "invoice.save_fiscal_position",
+                                "context": { "name": "Without VAT", "exemptionCode": "351" } }),
+            Some(&owner),
+        )
+        .await;
+    assert_eq!(status, 200, "{position}");
+    let (status, fiscal) = server
+        .post(
+            serde_json::json!({ "surfaceId": "", "action": "invoice.set_partner_fiscal",
+                                "context": { "id": partner["id"], "version": 0,
+                                             "fiscalPosition": position["id"] } }),
+            Some(&owner),
+        )
+        .await;
+    assert_eq!(status, 200, "{fiscal}");
     // A customer group, so the price-rule form's picker has one to choose.
     // No screen creates a tag before that form is sent.
     let (status, tag) = server
@@ -995,6 +1015,24 @@ async fn walk_every_field_of_every_form() {
             cheque["id"].as_str().expect("a cheque").to_string(),
         )
     };
+    // Money PayTR took twice, for the form that marks one as dealt with. PayTR
+    // is not called in this walk, so the row is written as its notice leaves it.
+    server
+        .db
+        .tenant(&server.tenant)
+        .await
+        .expect("a handle")
+        .conn()
+        .query(
+            "CREATE payment_transaction:twice SET provider = 'paytr', document_kind = 'cart',
+                 document_id = 'cart-1', amount_kurus = 1200, currency = 'TRY', link = 'taken-twice';
+             CREATE type::record('payment_try', '01TAKENTWICE') SET payment = payment_transaction:twice,
+                 state = 'paid', unplaced = 'payment.paytr_paid_twice'",
+        )
+        .await
+        .expect("the database")
+        .check()
+        .expect("a payment to look at");
     // A folder, a document with an earlier version kept, a signature
     // asked for it and a contract, for the documents screens (spec 021).
     let (folder, document, revision, signature, contract) = {
@@ -2421,7 +2459,7 @@ async fn walk_every_field_of_every_form() {
                         .properties
                         .get("from")
                         .and_then(|v| v.as_str())
-                        .is_some_and(&a_vertical_s)
+                        .is_some_and(a_vertical_s)
             });
             if reads_a_vertical {
                 continue;

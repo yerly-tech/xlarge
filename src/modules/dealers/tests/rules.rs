@@ -70,8 +70,10 @@ pub(super) async fn ready() -> Result<World> {
     let machine = Ctx::system(&db, &files, "acme").await?;
     let partner = xlarge_module_partners::actions::create(
         &handle,
-        serde_json::from_value(json!({ "name": "Aegean Supply", "kind": "customer" }))
-            .expect("a partner"),
+        serde_json::from_value(json!({
+            "name": "Aegean Supply", "kind": "customer", "taxNumber": "1234567890",
+        }))
+        .expect("a partner"),
     )
     .await?
     .id;
@@ -933,6 +935,12 @@ async fn a_dealers_hold_is_released_however_many_invoices_came_after() -> Result
         identity::sign_in(&world.handle, "owner@example.com", "a long enough password").await?;
     let owner = Ctx::open(&world.db, &files, "acme", &grant.token).await?;
     let machine = Ctx::system(&world.db, &files, "acme").await?;
+    xlarge_module_invoice::identity::set(
+        &owner,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("a seller"),
+    )
+    .await?;
 
     let dealer = cards::mark(
         &owner,

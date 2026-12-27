@@ -12,6 +12,7 @@ pub mod engine;
 pub mod events;
 pub mod hooks;
 pub mod model;
+pub mod paytr_fake;
 pub mod port;
 pub mod providers;
 pub mod published;
@@ -121,6 +122,22 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
     // Outside a once, so a workspace made before it has one.
     xlarge_platform::approval::ensure_default_policy(handle, settings::IBAN_CHANGE, &["manager"])
         .await?;
+    // PayTR is asked about the payments whose notice has not come. A
+    // workspace with none asks nobody.
+    xlarge_platform::jobs::ensure(
+        handle,
+        xlarge_platform::jobs::NewJob {
+            key: "payment.ask_paytr".into(),
+            action: "payment.ask_paytr".into(),
+            input: None,
+            schedule: xlarge_platform::jobs::Schedule::Every,
+            every_seconds: Some(300),
+            at_hour: None,
+            at_minute: None,
+        },
+        "UTC",
+    )
+    .await?;
     Ok(None)
 }
 

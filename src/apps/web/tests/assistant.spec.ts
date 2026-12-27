@@ -23,7 +23,7 @@ for (const [width, height, name] of [
   [390, 844, "phone"],
   [1280, 800, "desktop"],
 ] as const) {
-  test(`a request in words becomes a draft quote (${name})`, async ({ page }) => {
+  test(`a request in words becomes a draft quote (${name})`, { tag: "@path" }, async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width, height });
     const token = await signIn(page);
@@ -95,6 +95,12 @@ for (const [width, height, name] of [
 
     // Each step, done; the model's last words; and the draft, to open.
     const steps = page.getByRole("list", { name: text("agents.steps") }).getByRole("listitem");
+    for (const count of [4, 5, 6]) {
+      await expect(steps).toHaveCount(count, { timeout: 30_000 });
+      await expect(steps.last()).toContainText(text("agents.outcome.waiting"));
+      await steps.last().getByRole("button", { name: text("agents.action.take") }).click();
+      await steps.last().getByRole("button", { name: text("action.yes_go_ahead") }).click();
+    }
     await expect(steps).toHaveCount(6, { timeout: 30_000 });
     await expect(steps.getByText(text("agents.outcome.done"), { exact: true })).toHaveCount(6);
     // Where the run stands (spec 213, 2C): one stage is the current one, said
@@ -124,7 +130,7 @@ for (const [width, height, name] of [
   });
 }
 
-test("review and take a waiting step on the assistant screen", async ({ page }) => {
+test("review and take a waiting step on the assistant screen", { tag: "@path" }, async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const token = await signIn(page);
   const text = await labels(page);
@@ -140,18 +146,24 @@ test("review and take a waiting step on the assistant screen", async ({ page }) 
 
   const input = { partner: "partner:7", other: "unlabelled" };
   const writes: unknown[] = [];
-  await page.route("**/api/v1/action", (route) => {
+  const keys: Record<string, (string | null)[]> = { "sales.create_quote": [], "agents.ask": [] };
+  await page.route("**/api/v1/action", async (route) => {
     const call = route.request().postDataJSON().action;
-    if (call?.name === "sales.create_quote") {
+    const asked = keys[call?.name];
+    if (!asked) return route.continue();
+    asked.push(await route.request().headerValue("idempotency-key"));
+    // The first answer to each does not say what became of it. It is asked
+    // about again under the same key, and that answer does.
+    const said = asked.length % 2 === 1 ? {} : { headers: { "x-xl-outcome": "done; repeat" } };
+    if (call.name === "sales.create_quote") {
       writes.push(call.context);
-      return route.fulfill({ json: {} });
+      return route.fulfill({ ...said, json: {} });
     }
-    if (call?.name !== "agents.ask") return route.continue();
     const step = {
       outcome: "waiting", action: "sales.create_quote", input,
       preview: { partner: { label: "sales.field.partner", value: "Acme" } },
     };
-    return route.fulfill({ json: { steps: [step] } });
+    return route.fulfill({ ...said, json: { steps: [step] } });
   });
   const asking = page.locator("form").filter({
     has: page.getByRole("button", { name: text("agents.action.ask"), exact: true }),
@@ -173,5 +185,9 @@ test("review and take a waiting step on the assistant screen", async ({ page }) 
   await take.press("Enter");
   await review.getByRole("button", { name: text("action.yes_go_ahead") }).press("Enter");
   await expect(steps).toContainText(text("agents.outcome.taken"));
-  expect(writes).toEqual([input]);
+  expect(writes).toEqual([input, input]);
+  for (const asked of Object.values(keys)) {
+    expect(asked).toEqual([asked[0], asked[0]]);
+    expect(asked[0]).toBeTruthy();
+  }
 });

@@ -434,6 +434,21 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          bound `$id`",
     ),
     (
+        "modules/invoice/src/intercompany.rs",
+        "write.statement",
+        "`published::Written::statement`, a `&'static str`: the purchase module's \
+         `CANCELLED_WITH_THE_INVOICE`; the bill's id travels in the bound \
+         `$cancelled_bill` (spec 189, ADR 0050)",
+    ),
+    (
+        "modules/invoice/src/invoices/issuing.rs",
+        "bill",
+        "empty, or `published::Written::statement`, a `&'static str` of the purchase \
+         module: `WRITTEN_WITH_THE_ISSUE` after this module's own const `AS_ISSUED` \
+         for an issue, `CANCELLED_WITH_THE_INVOICE` for a cancel. A statement cannot \
+         be bound; its values are, in `$company_bill` and `$cancelled_bill` (ADR 0050)",
+    ),
+    (
         "modules/invoice/src/invoices/issuing.rs",
         "outbox",
         "`event::statement()`: the platform's own `&'static str`, a fixed \
@@ -537,6 +552,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "`published::Written::statement`: the invoice module's `PAYMENT_RECORDED`, \
          this code's own words; the values travel bound, so a settled payment and \
          the transaction that names it are one write (spec 185)",
+    ),
+    (
+        "modules/payment/src/engine/paytr.rs",
+        "statement",
+        "`published::Written::statement` of the invoice module, this code's own \
+         words, or nothing at all; the values travel bound, so PayTR's settlement \
+         and the invoice's payment are one write",
     ),
     (
         "modules/payment/src/engine.rs",

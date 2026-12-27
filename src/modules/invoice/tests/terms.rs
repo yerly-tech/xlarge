@@ -80,6 +80,8 @@ async fn ready() -> Result<(Handle, Ctx, String)> {
     )
     .await?
     .id;
+    crate::filing::seller(&ctx).await?;
+    crate::filing::untaxed(&ctx, &customer).await?;
     Ok((handle, ctx, customer))
 }
 

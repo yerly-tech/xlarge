@@ -22,6 +22,17 @@ schema-versions:
 schema-versions-check:
     cargo test -p xlarge-platform --test it -- --exact schema_versions::every_schema_change_raises_its_module_s_schema_version
 
+# Hold the e-invoice and e-despatch files the product issues to GİB's own XSD.
+# The test writes them to target/gib with a placeholder for the signature and
+# UBLExtensions, which the integrator adds. GİB's package is not in this
+# repository: unpack UBL-TR 1.2.1 and give its xsdrt folder.
+[group('modules')]
+[doc("Check the issued e-invoice and e-despatch files with xmllint against GİB's XSD")]
+gib-xsd xsdrt:
+    env RUST_MIN_STACK=16777216 cargo test -p xlarge-module-edocument --test it gib::the_files
+    xmllint --noout --nonet --schema {{quote(xsdrt / "maindoc/UBL-Invoice-2.1.xsd")}} target/gib/invoice-*.xml
+    xmllint --noout --nonet --schema {{quote(xsdrt / "maindoc/UBL-DespatchAdvice-2.1.xsd")}} target/gib/despatch-*.xml
+
 [group('release')]
 [doc("Fold changes/ into the unreleased version of CHANGELOG.md")]
 changelog-fold:
@@ -57,20 +68,28 @@ release-key-check revision="HEAD":
 # checked too, so one without `license.workspace = true` fails. CI runs the same
 # command. cargo-deny is not a crate of this workspace: `cargo install
 # cargo-deny --version 0.22.3 --locked` once (measured on 0.22.3).
+#
+# The phone app's own crate has a lock of its own, so it is a second question
+# with the same allow list, whose exceptions for the server's crates are not
+# expected there. Nothing is built for either.
 [group('release')]
-[doc("cargo deny check licenses: every crate's licence against deny.toml")]
+[doc("cargo deny check licenses: every crate's licence against deny.toml, the phone app's too")]
 licences:
     cargo deny check licenses
+    cargo deny --locked --manifest-path src/apps/phone/safe/Cargo.toml --config deny.toml check licenses -A license-exception-not-encountered -A license-not-encountered
 
 # Every crate in the build against the RustSec advisory database, which
 # cargo-deny fetches, so this needs the network. An advisory that does not
 # reach this product is triaged in docs/advisories.toml, the source, and its id
 # is repeated in deny.toml. CI runs the same command. The same cargo-deny as
-# `just licences`.
+# `just licences`. The phone app's crate is asked about by its own lock and its
+# own list: what does not reach the server may reach a phone, and the other way
+# round.
 [group('release')]
-[doc("cargo deny check advisories: every crate against the RustSec database")]
+[doc("cargo deny check advisories: every crate against the RustSec database, the phone app's too")]
 advisories:
     cargo deny check advisories
+    cargo deny --locked --manifest-path src/apps/phone/safe/Cargo.toml --config src/apps/phone/safe/deny.toml check advisories
 
 # THIRD-PARTY-LICENSES.txt and SurrealDB-BUSL-1.1.txt in <out>: every crate the
 # workspace ships (from Cargo.lock, through cargo metadata), the fonts compiled
@@ -233,6 +252,7 @@ contributor-check:
     step "rustfmt" cargo fmt --all --check
     step "rustfmt on fixtures/mounted-product" cargo fmt --manifest-path fixtures/mounted-product/Cargo.toml --check
     step "rustfmt on fixtures/outside-vertical" cargo fmt --manifest-path fixtures/outside-vertical/Cargo.toml --check
+    step "rustfmt on the phone app's crate" cargo fmt --manifest-path src/apps/phone/safe/Cargo.toml --check
     echo "contributor check passed: the build, $passed tests, clippy and rustfmt are clean."
 
 # The web client dependencies against the npm advisory service. Kept apart

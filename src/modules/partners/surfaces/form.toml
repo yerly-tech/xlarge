@@ -138,3 +138,28 @@ parent = "root"
 field = "province"
 label = "partners.field.province"
 input = "text"
+
+# What an e-invoice names beside the city, and a person's two names apart.
+[[components]]
+id = "district"
+type = "Field"
+parent = "root"
+field = "district"
+label = "partners.field.district"
+input = "text"
+
+[[components]]
+id = "first_name"
+type = "Field"
+parent = "root"
+field = "first_name"
+label = "partners.field.first_name"
+input = "text"
+
+[[components]]
+id = "family_name"
+type = "Field"
+parent = "root"
+field = "family_name"
+label = "partners.field.family_name"
+input = "text"

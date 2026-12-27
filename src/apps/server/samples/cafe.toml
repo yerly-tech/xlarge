@@ -11,10 +11,10 @@ action = "partners.create"
 context = { name = { tr = "Süt Çiftliği", en = "Dairy Farm", de = "Milchhof" }, kind = "supplier" }
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Kafe Ada", en = "Kafe Ada", de = "Café Ada" }, kind = "customer" }
+context = { name = { tr = "Kafe Ada", en = "Kafe Ada", de = "Café Ada" }, kind = "customer", firstName = "Ada", familyName = "Kaya" }
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Ahmet Yılmaz", en = "Ahmet Yılmaz", de = "Ahmet Yılmaz" }, kind = "customer" }
+context = { name = { tr = "Ahmet Yılmaz", en = "Ahmet Yılmaz", de = "Ahmet Yılmaz" }, kind = "customer", firstName = "Ahmet", familyName = "Yılmaz" }
 [[step]]
 action = "products.create"
 context = { sku = "TURK-KAHVE", name = { tr = "Türk kahvesi", en = "Turkish coffee", de = "Türkischer Kaffee" }, unit = "PCS" }

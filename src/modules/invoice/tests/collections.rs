@@ -87,12 +87,14 @@ async fn ready() -> Result<World> {
     }
     let ctx = acting(&db, &handle, "owner@example.com").await?;
     let mut customers = Vec::new();
-    for name in ["Deniz Su", "Mavi Gida"] {
+    for (name, tax) in [("Deniz Su", "1234567890"), ("Mavi Gida", "2222222224")] {
         customers.push(
             xlarge_module_partners::actions::create(
                 &handle,
-                serde_json::from_value(json!({ "name": name, "kind": "customer" }))
-                    .expect("a partner"),
+                serde_json::from_value(
+                    json!({ "name": name, "kind": "customer", "taxNumber": tax }),
+                )
+                .expect("a partner"),
             )
             .await?
             .id,
@@ -110,6 +112,10 @@ async fn ready() -> Result<World> {
         .check()?;
     let other = customers.pop().expect("other");
     let customer = customers.pop().expect("customer");
+    crate::filing::seller(&ctx).await?;
+    for id in [&customer, &other] {
+        crate::filing::untaxed(&ctx, id).await?;
+    }
     Ok(World {
         db,
         handle,
@@ -961,7 +967,7 @@ async fn the_tax_policy_and_the_database_agree() -> Result<()> {
         .handle
         .conn()
         .query(
-            "CREATE invoice_withholding SET code = 'HALF-FOR-POLICY', \
+            "CREATE invoice_withholding SET code = '604', \
              name = 'half for a policy test', fraction = 0.5dec;",
         )
         .await
@@ -989,7 +995,7 @@ async fn the_tax_policy_and_the_database_agree() -> Result<()> {
             unit_price: d("120"),
             discount: None,
             vat_code: "KDV20".into(),
-            withholding_code: Some("HALF-FOR-POLICY".into()),
+            withholding_code: Some("604".into()),
         },
     )
     .await?;
@@ -1120,7 +1126,7 @@ async fn withholding_reduces_what_is_open_and_a_payment_above_it_is_refused() ->
         .handle
         .conn()
         .query(
-            "CREATE invoice_withholding SET code = 'NOT-A-GIB-CODE', \
+            "CREATE invoice_withholding SET code = '604', \
              name = 'half for a test', fraction = 0.5dec;",
         )
         .await
@@ -1146,7 +1152,7 @@ async fn withholding_reduces_what_is_open_and_a_payment_above_it_is_refused() ->
         unit_price: d("100"),
         discount: None,
         vat_code: "KDV20".into(),
-        withholding_code: Some("NOT-A-GIB-CODE".into()),
+        withholding_code: Some("604".into()),
     };
     invoices::add_line(&world.ctx, line.clone()).await?;
     let draft = invoices::get(&world.handle, &draft.row.id).await?;
@@ -1456,8 +1462,10 @@ async fn a_supplier_return_is_not_a_receivable_or_aged_or_payable() -> Result<()
     let world = ready().await?;
     let supplier = xlarge_module_partners::actions::create(
         &world.handle,
-        serde_json::from_value(json!({ "name": "Kuzey Kimya", "kind": "both" }))
-            .expect("a supplier"),
+        serde_json::from_value(json!({
+            "name": "Kuzey Kimya", "kind": "both", "taxNumber": "1111111114",
+        }))
+        .expect("a supplier"),
     )
     .await?
     .id;
@@ -1600,8 +1608,10 @@ async fn a_supplier_return_raises_no_overdue_alert() -> Result<()> {
     let world = ready().await?;
     let supplier = xlarge_module_partners::actions::create(
         &world.handle,
-        serde_json::from_value(json!({ "name": "Kuzey Kimya", "kind": "supplier" }))
-            .expect("a supplier"),
+        serde_json::from_value(json!({
+            "name": "Kuzey Kimya", "kind": "supplier", "taxNumber": "1111111114",
+        }))
+        .expect("a supplier"),
     )
     .await?
     .id;
@@ -1657,8 +1667,10 @@ async fn a_supplier_return_earns_no_monthly_sales_or_commission() -> Result<()> 
     let world = ready().await?;
     let supplier = xlarge_module_partners::actions::create(
         &world.handle,
-        serde_json::from_value(json!({ "name": "Kuzey Kimya", "kind": "supplier" }))
-            .expect("a supplier"),
+        serde_json::from_value(json!({
+            "name": "Kuzey Kimya", "kind": "supplier", "taxNumber": "1111111114",
+        }))
+        .expect("a supplier"),
     )
     .await?
     .id;

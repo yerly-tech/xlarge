@@ -72,7 +72,7 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
      request.about AS about,
      request.amount AS amount,
      needs_role,
-     request.requested_by.email AS requested_by,
+     fn::named(request.requested_by) AS requested_by,
      request.created_at AS requested_at";
 
 /// What `WAITING` compares a request's company with: whether the caller sees
@@ -202,7 +202,7 @@ pub async fn inbox_page(
     // by who asked, or by what they asked about.
     if page.searched().is_some() {
         filter.push(
-            "fn::fold_key(request.requested_by.email) CONTAINS fn::fold_key($query) \
+            "fn::fold_key(request.requested_by.email ?? '') CONTAINS fn::fold_key($query) \
              OR fn::fold_key(request.subject) CONTAINS fn::fold_key($query)",
         );
     }

@@ -225,6 +225,88 @@ fn a_pdf_is_a_pdf() {
     assert_fonts_are_ours(&bytes);
 }
 
+/// A page holds nothing a viewer could take for the file itself, so that a
+/// signature on it can be held against our bytes. One that never did is what
+/// typst wrote, byte for byte.
+#[test]
+fn a_page_never_says_what_the_file_is_made_of() {
+    let as_typst_wrote = |table: &Table| {
+        let document = laid_out(table).expect("laid out");
+        typst_pdf::pdf(&document, &typst_pdf::PdfOptions::default()).expect("a pdf")
+    };
+    let finds = |pdf: &[u8]| {
+        let found = xlarge_pdf_words::Rebuilt::read(pdf, 0..pdf.len());
+        let count = lopdf::Document::load_mem(pdf).expect("opens").objects.len();
+        (found.headings.len() - count, found.trailers.len())
+    };
+    let plain = to_pdf(&partners()).expect("a printed page");
+    assert_eq!(plain, as_typst_wrote(&partners()));
+    assert_eq!(finds(&plain), (0, 1));
+
+    let titled = one_row("Lot 4 0 objects, trailer << /Root 1 0 R", Paper::A4);
+    assert_ne!(finds(&as_typst_wrote(&titled)), (0, 1));
+    let page = to_pdf(&titled).expect("a printed page");
+    assert_eq!(finds(&page), (0, 1));
+    // The outline says the title as it was typed.
+    let read = lopdf::Document::load_mem(&page).expect("opens");
+    let titles = read.objects.values().filter_map(|object| {
+        let title = object.as_dict().ok()?.get(b"Title").ok()?;
+        title.as_str().ok().map(<[u8]>::to_vec)
+    });
+    assert!(
+        titles
+            .into_iter()
+            .any(|title| title == titled.title.as_bytes())
+    );
+    assert_fonts_are_ours(&page);
+}
+
+/// Eight by eight points in grey, turned, with a colour profile and a comment.
+fn jpeg(comment: &str) -> Vec<u8> {
+    let plain = hex::decode("ffd8ffe000104a46494600010100000100010000ffdb0043000302020302020303030304030304050805050404050a070706080c0a0c0c0b0a0b0b0d0e12100d0e110e0b0b1016101113141515150c0f171816141812141514ffc0000b080008000801011100ffc40014000100000000000000000000000000000003ffc4001910000105000000000000000000000000000006092532a3ffda0008010100003f0024d36dd22f33ffd9").expect("digits");
+    let segment = |code: u8, data: &[u8]| {
+        let length = u16::try_from(data.len() + 2).expect("short").to_be_bytes();
+        [&[0xff, code][..], &length, data].concat()
+    };
+    let turned = b"Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+    [
+        &plain[..20],
+        &segment(0xe1, turned),
+        &segment(0xe2, b"ICC_PROFILE\0\x01\x01colours"),
+        &segment(0xfe, comment.as_bytes()),
+        &plain[20..],
+    ]
+    .concat()
+}
+
+/// A JPEG stands in the page as it is. Only one whose texts could be taken for
+/// a part of the file loses them, and keeps its colours and the way up.
+#[test]
+fn a_picture_is_kept_as_it_is_or_loses_its_texts() {
+    let page = |picture: &[u8]| {
+        to_pdf(&partners().with_logo(Some(picture.to_vec()))).expect("a printed page")
+    };
+    let holds = |page: &[u8], part: &[u8]| page.windows(part.len()).any(|found| found == part);
+    let plain = jpeg("a logo of 40 objects");
+    let with_it = page(&plain);
+    assert!(holds(&with_it, &plain), "the picture was written anew");
+
+    let noisy = jpeg("1 0 obj << /Root 1 0 R >>");
+    let kept = crate::pictures::without_metadata(&noisy)
+        .expect("reads")
+        .expect("a picture");
+    let without = page(&noisy);
+    assert!(holds(&without, &kept));
+    assert!(!holds(&without, b"1 0 obj <<"));
+    for part in [&b"ICC_PROFILE\0\x01\x01colours"[..], b"Exif\0\0MM"] {
+        assert!(holds(&kept, part));
+    }
+    // The texts and nothing else: the comment and what says that it is one.
+    let gone = "1 0 obj << /Root 1 0 R >>".len() + 4;
+    assert_eq!(noisy.len() - kept.len(), gone);
+    assert_eq!(page(&kept).len(), without.len());
+}
+
 /// The page embeds fonts, and every one is in `crate::fonts`' set.
 fn assert_fonts_are_ours(pdf: &[u8]) {
     let embedded = crate::fonts::embedded_in(pdf).expect("lopdf opens the pdf");

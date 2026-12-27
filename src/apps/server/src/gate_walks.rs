@@ -219,11 +219,16 @@ pub(crate) async fn call(fixture: &Fixture, token: &str, action: &str, context: 
 
 /// An invoice issued to a customer with an address, ready to be mailed.
 pub(crate) async fn issued_invoice(fixture: &Fixture, owner: &str) -> Value {
+    let named = call(fixture, owner, "invoice.identity", json!({})).await;
+    if named["taxNumber"].is_null() {
+        fixture.sells().await;
+    }
     let partner = call(
         fixture,
         owner,
         "partners.create",
         json!({ "name": "Ayse Yilmaz", "kind": "customer", "taxNumber": "10000000146",
+                "firstName": "Ayse", "familyName": "Yilmaz",
                 "email": "ayse@example.com", "city": "Ankara", "address": "Gul Sokak 3" }),
     )
     .await;

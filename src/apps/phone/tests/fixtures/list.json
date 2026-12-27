@@ -1,0 +1,124 @@
+[
+ {
+  "version": "1.0",
+  "createSurface": {
+   "surfaceId": "partners.list",
+   "catalogId": "tech.yerly.xlarge/v1"
+  }
+ },
+ {
+  "version": "1.0",
+  "updateComponents": {
+   "surfaceId": "partners.list",
+   "components": [
+    {
+     "id": "root",
+     "component": "Card",
+     "children": [
+      "add",
+      "table"
+     ],
+     "pageTitle": "partners.title.list",
+     "title": "partners.title.list"
+    },
+    {
+     "id": "add",
+     "component": "Button",
+     "action": "screen:partners.form",
+     "label": "partners.action.create",
+     "variant": "primary"
+    },
+    {
+     "id": "table",
+     "component": "Table",
+     "columns": [
+      {
+       "field": "code",
+       "label": "partners.field.code",
+       "short": true,
+       "width": "8rem"
+      },
+      {
+       "field": "name",
+       "grow": true,
+       "label": "partners.field.name"
+      },
+      {
+       "enumPrefix": "partners.kind.",
+       "field": "kind",
+       "label": "partners.field.kind",
+       "short": true
+      },
+      {
+       "field": "email",
+       "label": "partners.field.email"
+      }
+     ],
+     "listAction": "partners.list",
+     "listInput": {
+      "limit": 200
+     },
+     "rowAction": "screen:partners.partner",
+     "rows": {
+      "@path": "/partners"
+     },
+     "search": true,
+     "searchAction": "partners.list",
+     "searchInput": {
+      "limit": 200
+     }
+    }
+   ]
+  }
+ },
+ {
+  "version": "1.0",
+  "updateDataModel": {
+   "surfaceId": "partners.list",
+   "path": "/",
+   "value": {
+    "partners": [
+     {
+      "id": "01MAMB1DE0Z2CEKCTNX98BXFTH",
+      "code": "C-210",
+      "name": "Customer 00210",
+      "kind": "customer",
+      "taxNumber": null,
+      "email": null,
+      "phone": null,
+      "address": null,
+      "city": null,
+      "street": null,
+      "streetNumber": null,
+      "unit": null,
+      "zip": null,
+      "country": null,
+      "province": null,
+      "gln": null,
+      "leitwegId": null,
+      "endpointScheme": null,
+      "endpointId": null,
+      "latitude": null,
+      "longitude": null,
+      "parent": null,
+      "relation": "company",
+      "preferred": false,
+      "autoPost": false,
+      "tags": [],
+      "archived": false,
+      "version": 1
+     }
+    ],
+    "_more": {
+     "partners": {
+      "action": "partners.list",
+      "input": {
+       "limit": 200
+      },
+      "cursor": "26:01MAMB15KD6TXC6CKWKDPVMWXH01MAMB15KD6TXC6CKWKDPVMWXH"
+     }
+    }
+   }
+  }
+ }
+]

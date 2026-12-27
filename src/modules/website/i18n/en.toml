@@ -120,6 +120,7 @@
 "audit.action.website.update_post" = "Blog post changed"
 "audit.action.website.moderate_comment" = "Blog comment moderated"
 "website.editor.title" = "Edit the page"
+"website.editor.waiting" = "Your changes were sent for approval. The page changes once they are approved."
 "website.editor.add" = "Add a block"
 "website.editor.up" = "Up"
 "website.editor.down" = "Down"

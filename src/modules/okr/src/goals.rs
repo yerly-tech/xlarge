@@ -94,8 +94,9 @@ async fn results_of(handle: &Handle, ids: Vec<String>) -> Result<Vec<KeyResult>>
         .company_read()
         .conn()
         .query(format!(
-            "SELECT {RESULT_FIELDS} FROM key_result
-                 WHERE objective IN $ids.map(|$id| type::record('objective', $id)) {}
+            "LET $objectives = $ids.map(|$id| type::record('objective', $id));
+             SELECT {RESULT_FIELDS} FROM key_result
+                 WHERE objective IN $objectives {}
                  ORDER BY created_at, id",
             company::READ_AND
         ))
@@ -103,8 +104,10 @@ async fn results_of(handle: &Handle, ids: Vec<String>) -> Result<Vec<KeyResult>>
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
+        .map_err(AppError::from)?
+        .check()
         .map_err(AppError::from)?;
-    let rows: Vec<KeyResultRow> = found.take(0).map_err(AppError::from)?;
+    let rows: Vec<KeyResultRow> = found.take(1).map_err(AppError::from)?;
     Ok(rows.into_iter().map(result).collect())
 }
 
@@ -402,7 +405,7 @@ pub async fn key_result(ctx: &Ctx, id: &str) -> Result<KeyResultOpen> {
         .handle()
         .conn()
         .query(
-            "SELECT record::id(id) AS id, value, measured_on, written_by.email AS written_by
+            "SELECT record::id(id) AS id, value, measured_on, fn::named(written_by) AS written_by
                  FROM key_result_value WHERE key_result = type::record('key_result', $id)
                  ORDER BY measured_on DESC, at DESC LIMIT $limit",
         )

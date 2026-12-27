@@ -8,10 +8,10 @@ action = "partners.create"
 context = { name = { tr = "Taze Sebze Hali", en = "Fresh Greens Market", de = "Frischgemüse Markt" }, kind = "supplier" }
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Anadolu Lojistik (yemek siparişi)", en = "Anatolia Logistics (catering)", de = "Anatolien Logistik (Catering)" }, kind = "customer" }
+context = { name = { tr = "Anadolu Lojistik (yemek siparişi)", en = "Anatolia Logistics (catering)", de = "Anatolien Logistik (Catering)" }, kind = "customer", firstName = "Derya", familyName = "Kurt" }
 [[step]]
 action = "partners.create"
-context = { name = { tr = "Ahmet Yılmaz", en = "Ahmet Yılmaz", de = "Ahmet Yılmaz" }, kind = "customer" }
+context = { name = { tr = "Ahmet Yılmaz", en = "Ahmet Yılmaz", de = "Ahmet Yılmaz" }, kind = "customer", firstName = "Ahmet", familyName = "Yılmaz" }
 [[step]]
 action = "products.create"
 context = { sku = "CORBA", name = { tr = "Mercimek çorbası", en = "Lentil soup", de = "Linsensuppe" }, unit = "PCS" }

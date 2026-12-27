@@ -180,6 +180,20 @@ pub async fn purchases(handle: &Handle) -> Result<Vec<Purchase>> {
     response.take(0).map_err(AppError::from)
 }
 
+/// Those of `ids` whose credits are not given yet.
+pub async fn purchases_waiting(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM credit_purchase
+             WHERE state = 'pending' AND record::id(id) IN $ids",
+        )
+        .bind(("ids", ids))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
+}
+
 /// What one kind of call costs.
 pub fn cost_of(kind: &str) -> Result<i64> {
     match kind.trim() {

@@ -98,12 +98,20 @@ async fn ready() -> Result<World> {
         xlarge_platform::entitlement::grant(&db, "acme", module, None, None).await?;
     }
     let owner = person(&db, "acme", "owner@example.com", Role::Owner).await?;
+    xlarge_module_invoice::identity::set(
+        &owner,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("a seller"),
+    )
+    .await?;
     let tech = person(&db, "acme", "tech@example.com", Role::Operator).await?;
     let other = person(&db, "acme", "other@example.com", Role::Operator).await?;
     let partner = xlarge_module_partners::actions::create(
         &handle,
-        serde_json::from_value(json!({ "name": "Aegean Hotels", "kind": "customer" }))
-            .expect("a partner"),
+        serde_json::from_value(json!({
+            "name": "Aegean Hotels", "kind": "customer", "taxNumber": "1234567890",
+        }))
+        .expect("a partner"),
     )
     .await?
     .id;

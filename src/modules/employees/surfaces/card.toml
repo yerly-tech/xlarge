@@ -224,7 +224,7 @@ rows = [
   { field = "left_at", label = "employees.field.left_at", format = "date" },
   { field = "leaving_reason_name", label = "employees.field.leaving_reason" },
   { field = "user_email", label = "employees.field.user" },
-  { field = "created_by_email", label = "employees.field.created_by" },
+  { field = "created_by_email", label = "employees.field.created_by", enum_prefix = "" },
 ]
 
 [[components]]

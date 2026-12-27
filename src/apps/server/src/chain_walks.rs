@@ -10,6 +10,7 @@ async fn a_draft_invoices_history_says_what_changed() -> xlarge_platform::error:
 
     let server = ready().await;
     let owner = server.owner().await;
+    server.sells().await;
     let ctx = Ctx::open(&server.db, &server.files, server.tenant.as_str(), &owner).await?;
     let registry = crate::modules::registry()?;
     let call = |action: &'static str, input| registry.call(&ctx, action, input);

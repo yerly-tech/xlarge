@@ -2,7 +2,7 @@ key = "country"
 name = "Country"
 group = "master_data"
 edition = "community"
-schema_version = 3
+schema_version = 4
 # The package calls the chart, the tax seed and the export position only
 # where the workspace has those modules (spec 186). Listing them in
 # depends_on would pull the ledger into the free plan.

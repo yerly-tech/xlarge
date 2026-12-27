@@ -77,10 +77,18 @@ async fn ready() -> Result<World> {
     .await?;
     let grant = identity::sign_in(&handle, "owner@example.com", "a long enough password").await?;
     let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
+    xlarge_module_invoice::identity::set(
+        &ctx,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("a seller"),
+    )
+    .await?;
     let customer = xlarge_module_partners::actions::create(
         &handle,
-        serde_json::from_value(json!({ "name": "Deniz Su Ltd", "kind": "customer" }))
-            .expect("a customer"),
+        serde_json::from_value(json!({
+            "name": "Deniz Su Ltd", "kind": "customer", "taxNumber": "1234567890",
+        }))
+        .expect("a customer"),
     )
     .await?
     .id;

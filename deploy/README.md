@@ -167,7 +167,7 @@ The environment the server reads:
 | `XLARGE_SMTP_URL` | the mail server that sends sign-in codes and invitations, such as `smtps://user:password@smtp.example.com:465`; empty sends nothing |
 | `XLARGE_SMTP_URL_FILE` | a file holding that URL instead, for a container: a variable of a container's is shown by `docker inspect`, and the URL carries the mail password. Never both |
 | `XLARGE_MAIL_FROM` | the address mail comes from, such as `Laboratory <lab@example.com>` |
-| `XLARGE_PUBLIC_URL` | the address people open to sign in, written in an invitation; with `XLARGE_DOMAIN` an invitation names the workspace's own address instead, and only this one's scheme is used. A single sign-on provider sends people back to it (`/sso`), so a server for one workspace offers single sign-on only with it set, and with a sealing key (spec 074) |
+| `XLARGE_PUBLIC_URL` | the address people open to sign in, written in an invitation; with `XLARGE_DOMAIN` an invitation names the workspace's own address instead, and only this one's scheme is used. A single sign-on provider sends people back to it (`/sso`), so a server for one workspace offers single sign-on only with it set, and with a sealing key (spec 074). PayTR sends a payer back to it too, so with neither it nor `XLARGE_DOMAIN` set no PayTR pay page opens |
 | `RUST_LOG` | how much to say, `info` |
 
 **Many workspaces on one server** (ADR 0026). Set `XLARGE_DOMAIN` instead of

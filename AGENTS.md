@@ -8,6 +8,7 @@ Humans: read CONTRIBUTING.md. This file is the short version for coding agents.
   `src/door` (`xlarge-door`, the request guard), `src/apps/server` (crate `xlarge-server`, library `xlarge`:
   OAuth, /mcp, the walks
   `*_walks.rs`, helpers in `walk_helpers.rs`), `src/apps/web` (SolidJS; Playwright tests in `src/apps/web/tests`),
+  `src/apps/phone` (the phone app on nsh, two builds of one client; `just phone-test`, `just phone-walk`),
   `src/modules/<name>` (crate `xlarge-module-<name>`: `module.toml`, `src/`, `tests/`), `src/catalog`,
   `src/harbor` (`xlarge-installer`) and `src/apps/harbor` (`xlarge`), the two crates published on crates.io,
   `src/release`, `src/verticals/*`.

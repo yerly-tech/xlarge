@@ -1,0 +1,1 @@
+- Incoming UBL-TR drafts keep the invoice currency’s places through confirmation, including whole yen and thousandths of a Kuwaiti dinar. Existing drafts retain their amounts. Cheque amounts written in words now use the same currency list even when only the code is supplied.

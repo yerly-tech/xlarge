@@ -134,3 +134,12 @@ quantities = [
 # with `agent.needs_the_person`, and a script is never granted it.
 [gates]
 outgoing = ["recruitment.send_survey", "recruitment.reply"]
+
+# The fields of a write that hold a record where no form says so (ADR 0033): a
+# card shows the record's name, and has no press when nobody can name it.
+[records]
+"recruitment.archive_stage" = ["id"]
+"recruitment.restore_stage" = ["id"]
+"recruitment.set_applicant_skill" = ["applicant", "skill"]
+"recruitment.set_interviewers" = ["interviewers"]
+"recruitment.set_tags" = ["tags"]
