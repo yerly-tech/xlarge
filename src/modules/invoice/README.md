@@ -289,7 +289,13 @@ name it (spec 020).
   UBL requires a quantity; the stored line has none. The withholding of its
   lines is added up by code, as on the invoice, and their VAT by rate; a line
   whose rounding would take either sum out of the range has a subtotal of its
-  own.
+  own. A debit's lines without VAT are shared out over the subtotals that have
+  some, because one without VAT would be asked for an exemption; where there is
+  no room for them they stay in one. A note issued before schema 43 keeps the
+  one subtotal a rate it had. On an invoice an earlier version counted in
+  thousandths the withheld part has two decimals like the totals, and
+  `PayableRoundingAmount` says what is between them, so the file adds up to the
+  amount to pay.
 - **What is left of a line is closed on its own** (`reversal_closings`,
   schema 43). When the last part of a line comes back and the taxes of its
   notes and returns do not add up to the line's, the difference is an entry
@@ -301,16 +307,23 @@ name it (spec 020).
   a price credit gave back no withholding: after such a credit of 80 out of
   100, the note for the last 20 gives back its own 2 of withholding, and the 8
   the old one left out are closed.
+  Once every line has ended, by its net or by its goods, nobody can take
+  anything back any more, and the document that ended the last one closes what
+  is left. What is still to pay is closed whole, whichever line it stands on:
+  the goods are back, so nobody owes it. Of what was taken too much only what
+  returns from before schema 43 had rounded up is closed, which is what they
+  took of a line less the exact share of their goods. The rest is a net a
+  person typed into a price credit of that time, and it stays the customer's
+  credit. A line that ends while others stand closes its own difference by the
+  same two, and never more than the invoice has left.
   The difference is kept on the invoice beside the document that ended the
   line. The posting run posts it once as `closing:<document>:<line number>`,
-  by that document's profile and on the day the line ended, and its words say
+  by that document's profile and on that document's own day, and its words say
   which of the two it closes. 120, the withheld account and 391 then end at
-  nought and the customer is owed nothing. Voiding that return posts the
-  opposite. Documents already issued never change. What old
-  documents left of a line they ended is taken by the document that ends the
-  invoice as far as its own net allows, closed beside it otherwise, and stays
-  as it is when nothing follows. What an older build credited and took back
-  twice is no rounding: it stays the customer's credit. An invoice whose
+  nought, but for such a typed credit. Voiding that return reverses the entry
+  with the return's own, and one of a closed month waits as the return does.
+  Documents already issued never change. When old documents alone ended every
+  line, what they left stays until another document follows. An invoice whose
   documents add up to its lines gets no such entry, so one rounded line by
   line and taken back from schema 43 on never does.
 - **Price debit notes** (the same tables, `direction = debit`, spec 178): a

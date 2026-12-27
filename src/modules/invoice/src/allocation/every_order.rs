@@ -12,9 +12,10 @@ use crate::tax_engine::{Price, RoundAt};
 /// Quantity in tenths and unit price in tenths of the smallest amount: nets
 /// of 1, 2, 3, 6 and 9, one of them a rounded half.
 const GOODS: [(i64, i64); 5] = [(10, 10), (10, 20), (20, 15), (30, 20), (30, 30)];
-/// Nets of 1, 3 and 4 whose old returns rounded up and down: of 2 x 1.5 each
-/// took 2, and of 3 x 1.3 each took 1.
-const ROUNDED: [(i64, i64); 3] = [(10, 10), (20, 15), (30, 13)];
+/// Nets of 1, 3, 3 and 4 whose old returns rounded up and down: of 2 x 1.5 each
+/// took 2, and of 2 x 1.3 and 3 x 1.3 each took 1. The two of 2 x 1.3 bring all
+/// its goods back and leave 1 of its net.
+const ROUNDED: [(i64, i64); 4] = [(10, 10), (20, 15), (20, 13), (30, 13)];
 /// VAT per cent, and tenths of it withheld.
 const TAXES: [(i64, i64); 10] = [
     (0, 0),
@@ -494,7 +495,9 @@ impl Sale {
         if typed == 0 {
             assert!(self.at_nought(way)?, "{}", told());
         }
-        assert!(way.closed <= self.lines.len(), "{}", told());
+        // A return voided after another document closed what it had taken is made
+        // again, and the document that ends its line then closes once more.
+        assert!(way.voided || way.closed <= self.lines.len(), "{}", told());
         counts.orders += 1;
         counts.closed += u64::from(way.closed > 0);
         counts.typed += u64::from(typed > 0);
@@ -689,19 +692,25 @@ fn told_at(name: &str, invoices: &[Vec<Drawn>], price: Price) {
 #[test]
 fn nothing_is_left_to_pay_and_no_typed_credit_is_erased() {
     let mut counts = Counts::default();
-    for (lines, taxes) in [(1, &TAXES[7..9]), (2, &TAXES[7..9]), (3, &TAXES[7..8])] {
+    for (lines, goods, taxes) in [
+        (1, &ROUNDED[..], &TAXES[7..9]),
+        (2, &ROUNDED[..], &TAXES[7..9]),
+        (3, &ROUNDED[1..], &TAXES[7..8]),
+    ] {
         for drawn in taxes
             .iter()
-            .flat_map(|&taxed| lists(lines, &ROUNDED, &[taxed]))
+            .flat_map(|&taxed| lists(lines, goods, &[taxed]))
         {
-            let sale = Sale::of(&drawn, Price::Excluded, RoundAt::Line, 2).and_then(|sale| {
-                let sale = sale.expect("a sale");
-                let mut start = sale.start(None)?;
-                start.voids = 1;
-                counts.invoices += 1;
-                sale.walk_upgraded(&start, &mut counts)
-            });
-            sale.expect("nothing still there is refused");
+            for round_at in [RoundAt::Line, RoundAt::Total] {
+                let walked = Sale::of(&drawn, Price::Excluded, round_at, 2).and_then(|sale| {
+                    let Some(sale) = sale else { return Ok(()) };
+                    let mut start = sale.start(None)?;
+                    start.voids = 1;
+                    counts.invoices += 1;
+                    sale.walk_upgraded(&start, &mut counts)
+                });
+                walked.expect("nothing still there is refused");
+            }
         }
     }
     println!("{counts:?}");

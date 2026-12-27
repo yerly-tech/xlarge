@@ -173,7 +173,8 @@ impl Credits {
         lines.iter().all(|line| self.ended(line))
     }
 
-    /// What old returns rounded up on a line, as far as it is past the line.
+    /// What old returns rounded up on a line, as far as it is past the line. In
+    /// whole smallest amounts: a part of one proves nothing, and is left.
     fn rounded_up(&self, line: &Line, places: u32) -> Result<Returned> {
         let did = self.documents_of(line);
         let up = |took: Decimal, of: Decimal, all: Decimal| -> Result<Decimal> {
