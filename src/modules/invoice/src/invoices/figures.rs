@@ -57,16 +57,61 @@ pub async fn drafts_at_the_file_s_places(handle: &Handle) -> Result<()> {
         .map(|_| ())
 }
 
-#[derive(Deserialize, SurrealValue)]
-struct BaseKept {
+/// What an issued invoice stored of itself in the workspace's currency: what
+/// its books took. One an earlier version issued may have none.
+#[derive(Debug, Clone, Copy, Deserialize, SurrealValue)]
+pub(crate) struct Base {
     base_net: Option<i64>,
     base_vat: Option<i64>,
+    base_owed: Option<i64>,
+}
+
+impl Base {
+    /// Whether these figures are proven to be the issued ones: all three
+    /// amounts were stored at issue, and these come to all three as the issue
+    /// works them out, the cash rounding apart. Nothing stored proves nothing.
+    pub(crate) fn proves(
+        self,
+        net: Decimal,
+        vat: Decimal,
+        withheld: Decimal,
+        rate: Option<Decimal>,
+        places: u32,
+    ) -> Result<bool> {
+        let (Some(base_net), Some(base_vat), Some(base_owed)) =
+            (self.base_net, self.base_vat, self.base_owed)
+        else {
+            return Ok(false);
+        };
+        Ok((base_net, base_vat, base_owed) == based(net, vat, withheld, rate, places)?)
+    }
+}
+
+/// A sale in the workspace's currency, in its whole minor units: the net, the
+/// VAT and what is owed. The gross at the rate, the VAT converted on its own,
+/// the net the rest, and what is owed the gross less the withheld VAT (the
+/// receivables spec, section 2). The issue stores it and a proof asks it again.
+pub(super) fn based(
+    net: Decimal,
+    vat: Decimal,
+    withheld: Decimal,
+    rate: Option<Decimal>,
+    places: u32,
+) -> Result<(i64, i64, i64)> {
+    let gross = crate::allocation::converted(net + vat, rate, places)?;
+    let vat = crate::allocation::converted(vat, rate, places)?;
+    let withheld = crate::allocation::converted(withheld, rate, places)?;
+    Ok((
+        crate::allocation::minus(gross, vat)?,
+        vat,
+        crate::allocation::minus(gross, withheld)?,
+    ))
 }
 
 /// Keeps on the lines of an issued invoice that has none the figures its screen
-/// shows. Answers whether they could be established: not when the invoice
-/// cannot be read, and not when it stored at issue what its books took and the
-/// screen, whose tax policy may have changed since, comes to something else.
+/// shows, when what it stored at issue proves them ([`Base::proves`]): the
+/// screen follows today's tax policy, which may have changed since. Answers
+/// whether it did. An invoice that cannot be read proves nothing.
 pub async fn keep_figures(handle: &Handle, id: &str) -> Result<bool> {
     let Ok(invoice) = get(handle, id).await else {
         return Ok(false);
@@ -76,26 +121,27 @@ pub async fn keep_figures(handle: &Handle, id: &str) -> Result<bool> {
         .company_read()
         .conn()
         .query(format!(
-            "SELECT base_net, base_vat FROM type::record('invoice', $id) WHERE {READ_IN}"
+            "SELECT base_net, base_vat, base_owed FROM type::record('invoice', $id)
+             WHERE {READ_IN}"
         ))
         .bind(("id", invoice.row.id.clone()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let kept: Option<BaseKept> = response.take(0).map_err(AppError::from)?;
-    if let Some(BaseKept {
-        base_net: Some(net),
-        base_vat: Some(vat),
-    }) = kept
-    {
-        let row = &invoice.row;
-        let at = places_of(handle, &row.base_currency).await?;
-        let shown_vat = crate::allocation::converted(invoice.vat, row.rate, at)?;
-        let shown = crate::allocation::converted(invoice.net + invoice.vat, row.rate, at)?;
-        if (shown, shown_vat) != (net + vat, vat) {
-            return Ok(false);
-        }
+    let base: Option<Base> = response.take(0).map_err(AppError::from)?;
+    let Some(base) = base else {
+        return Ok(false);
+    };
+    let at = places_of(handle, &invoice.row.base_currency).await?;
+    if !base.proves(
+        invoice.net,
+        invoice.vat,
+        invoice.withheld,
+        invoice.row.rate,
+        at,
+    )? {
+        return Ok(false);
     }
     handle
         .guarded(KEEP_FIGURES)
@@ -115,8 +161,8 @@ struct BackfillMark {
 /// to takes, now, the amounts its screen showed — the same arithmetic, the
 /// tax policy, the rate's formula and the loyalty discount — so the
 /// database's `owed` and `total`, the book and a return read them too. An
-/// invoice whose figures cannot be established ([`keep_figures`]) keeps reading
-/// as before. A workspace that
+/// invoice that cannot be read keeps reading as before. What another company's
+/// bill takes is asked for a proof of its own ([`Base::proves`]). A workspace that
 /// already ran this keeps the marker and skips. Returns how many invoices
 /// kept their lines' figures.
 pub async fn backfill_figures(handle: &Handle) -> Result<u32> {
@@ -141,7 +187,16 @@ pub async fn backfill_figures(handle: &Handle) -> Result<u32> {
     let waiting: Vec<String> = response.take(0).map_err(AppError::from)?;
     let mut filled = 0u32;
     for id in waiting {
-        filled += u32::from(keep_figures(handle, &id).await?);
+        let Ok(invoice) = get(handle, &id).await else {
+            continue;
+        };
+        handle
+            .guarded(KEEP_FIGURES)
+            .bind("id", invoice.row.id.clone())
+            .bind("figures", figures_of(&invoice.lines))
+            .run()
+            .await?;
+        filled += 1;
     }
     handle
         .guarded("UPSERT type::record('invoice_figures_backfill', 'once') SET done = true;")

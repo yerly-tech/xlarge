@@ -119,14 +119,13 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         None
     } else {
         let at = places_of(handle, &found.row.base_currency).await?;
-        let gross = crate::allocation::converted(found.net + found.vat, rate, at)?;
-        let vat = crate::allocation::converted(found.vat, rate, at)?;
-        let withheld = crate::allocation::converted(found.withheld, rate, at)?;
-        Some((
-            crate::allocation::minus(gross, vat)?,
-            vat,
-            crate::allocation::minus(gross, withheld)?,
-        ))
+        Some(super::figures::based(
+            found.net,
+            found.vat,
+            found.withheld,
+            rate,
+            at,
+        )?)
     };
     let (open, companies) = company::bound(handle);
     let mut issuing = handle

@@ -282,7 +282,7 @@ pub async fn post(ctx: &Ctx, at: crate::model::At) -> Result<Bill> {
         return Err(AppError::new("purchase.intercompany_other_customer"));
     }
     if found.warning.is_some() {
-        if !invoice.kept {
+        if !invoice.proven {
             return Err(AppError::new(NO_FIGURES));
         }
         take_figures_of(
@@ -683,14 +683,26 @@ async fn take_figures_of(
         .map(|_| ())
 }
 
+/// The invoice behind a bill, while it stands issued.
+async fn issued(
+    handle: &Handle,
+    source: &str,
+) -> Result<Option<xlarge_module_invoice::published::Standing>> {
+    Ok(
+        xlarge_module_invoice::published::intercompany_standing(handle, source)
+            .await?
+            .filter(|invoice| invoice.state == "issued"),
+    )
+}
+
 /// At every boot: a draft bill from before bills stored figures takes them from
-/// its issued invoice. One whose invoice kept none has it keep them first, as
-/// invoice's own step does: that step runs once in a workspace, so an invoice it
-/// passed over, or that lost its figures since, was never asked again. Left as it
-/// is: a bill whose invoice's figures cannot be established, or that has no
-/// number, or is another customer's; and one that cannot be written now, which
-/// posting asks again. A posted or cancelled bill is
-/// never touched. Returns how many took their figures.
+/// its issued invoice, when that invoice proves them: what its lines keep comes
+/// to what its own books took at issue. One whose lines kept none has them keep
+/// what its screen shows first, by the same proof; lines the invoice's own
+/// upgrade filled are asked for it too. Left as it is: a bill whose invoice
+/// proves nothing, or has no number, or is another customer's; and one that
+/// cannot be written now, which posting asks again. A posted or cancelled bill
+/// is never touched. Returns how many took their figures.
 pub async fn take_figures(handle: &Handle) -> Result<u32> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
@@ -707,16 +719,21 @@ pub async fn take_figures(handle: &Handle) -> Result<u32> {
     let waiting: Vec<StoredBill> = response.take(0).map_err(AppError::from)?;
     let mut taken = 0;
     for bill in waiting {
-        let invoice =
-            xlarge_module_invoice::published::intercompany_standing(handle, &bill.source).await?;
-        let Some(invoice) = invoice.filter(|invoice| invoice.state == "issued") else {
+        let Some(mut invoice) = issued(handle, &bill.source).await? else {
             continue;
         };
-        if is_the_customer(handle, &bill.company, &invoice.partner).await?
-            && (invoice.kept
-                || xlarge_module_invoice::published::keep_figures(handle, &bill.source)
-                    .await
-                    .unwrap_or(false))
+        if !is_the_customer(handle, &bill.company, &invoice.partner).await? {
+            continue;
+        }
+        if !invoice.kept
+            && xlarge_module_invoice::published::keep_figures(handle, &bill.source)
+                .await
+                .unwrap_or(false)
+            && let Some(now) = issued(handle, &bill.source).await?
+        {
+            invoice = now;
+        }
+        if invoice.proven
             && take_figures_of(
                 handle,
                 &bill.id,

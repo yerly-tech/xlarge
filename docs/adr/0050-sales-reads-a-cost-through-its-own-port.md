@@ -82,7 +82,8 @@ without the seller's settings: a price with its VAT inside was taxed twice and
 a cash rounding was lost. A second calculation would have to follow every
 setting the first one reads. The bill now stores what each line and the whole
 invoice came to, and posting uses only that. A bill without those figures is not
-posted. In the workspace currency the buyer converts the total and the VAT as
+posted, and one from before takes them only from an invoice whose lines come to
+what its own books took at issue. In the workspace currency the buyer converts the total and the VAT as
 the seller does, and the goods and the cost share what is left.
 
 **A cancel goes the same way.** The port hands back the statement that cancels

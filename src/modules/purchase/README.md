@@ -171,11 +171,13 @@ What the laboratory buys, and what people ask for (spec 019).
     warning.
   - **A draft an earlier version wrote** has no figures. At the next boot it
     is written from its issued invoice, under the same id and the next
-    version. An invoice that kept no figures either keeps first what its
-    screen shows. When that is not what its own books took at issue (the tax
-    policy has changed since), or the invoice cannot be read, nothing is
-    guessed: posting is refused and the draft says why
-    (`purchase.intercompany_no_figures`). A bill posted without figures by an
+    version, when that invoice proves its figures: it stored at issue what its
+    own books took (net, VAT and what is owed, in the workspace's currency),
+    and its lines come to all three. Lines that kept nothing keep first what
+    the screen shows, by the same proof. Anything less, such as an invoice from
+    before those amounts were stored or lines an upgrade filled after the tax
+    policy had changed, is not guessed at: posting is refused and the draft
+    says why (`purchase.intercompany_no_figures`). A bill posted without figures by an
     earlier version still shows the ones worked out from its lines
     (`warning`: `purchase.intercompany_calculated`).
 

@@ -1088,6 +1088,143 @@ async fn a_bill_without_its_invoice_s_figures_is_not_posted() -> Result<()> {
     Ok(())
 }
 
+/// The bill an earlier version left for this issued invoice, whose lines kept
+/// nothing; `books` is whether it stored what its own books took.
+async fn left_behind(world: &World, id: &str, books: bool) -> Result<()> {
+    run(
+        &world.handle,
+        "DELETE intercompany_bill_line; DELETE intercompany_bill;",
+        "",
+    )
+    .await?;
+    earlier(
+        world,
+        id,
+        ("2026-11-16", "2026-11-30"),
+        ("50", "30"),
+        "draft",
+    )
+    .await?;
+    if !books {
+        run(
+            &world.handle,
+            "OPTION IMPORT;
+             UPDATE type::record('invoice', $id) SET
+                 base_net = NONE, base_vat = NONE, base_owed = NONE;",
+            id,
+        )
+        .await?;
+    }
+    lost(world, id).await
+}
+
+/// The bill stays a draft without figures, says why and is not posted: before
+/// the invoice's own upgrade fills its lines, after it, and at every boot since.
+async fn gives_no_figures(world: &World, id: &str) -> Result<()> {
+    // As in a workspace the invoice's upgrade has not been to.
+    run(&world.handle, "DELETE invoice_figures_backfill;", "").await?;
+    for filled in [None, Some(1), Some(0)] {
+        if let Some(filled) = filled {
+            assert_eq!(invoices::backfill_figures(&world.handle).await?, filled);
+        }
+        upgrade(world).await?;
+        let bill = the_bill(world, id).await?;
+        assert_eq!(
+            (bill.state.as_str(), bill.version, bill.net, bill.payable),
+            ("draft", 1, None, None),
+            "{filled:?}"
+        );
+        let read = json!(intercompany::get(world.owner.handle(), &bill.id).await?);
+        assert_eq!(read["warning"], json!("purchase.intercompany_no_figures"));
+        let err = post(world, id).await.expect_err("no proven figures");
+        assert_eq!(err.code, "purchase.intercompany_no_figures", "{filled:?}");
+        assert_eq!(the_bill(world, id).await?, bill);
+        assert!(told(world, &bill.id).await?.is_empty());
+    }
+    Ok(())
+}
+
+/// An invoice older than the amounts its books took proves nothing. It was
+/// 144.00 with the VAT inside, and its screen says 172.80 once prices are
+/// without VAT: neither that nor what the upgrade then keeps goes on the bill.
+#[tokio::test]
+async fn an_invoice_that_proves_nothing_gives_no_figures() -> Result<()> {
+    let world = ready().await?;
+    policy(&world, true, "line").await?;
+    let (id, _) = draft(&world).await?;
+    assert_eq!(issue(&world, &id).await?.gross, d("144.00"));
+    left_behind(&world, &id, false).await?;
+    policy(&world, false, "line").await?;
+    let shown = invoices::get(&world.handle, &id).await?;
+    assert_eq!(shown.gross, d("172.80"), "what the screen says now");
+    gives_no_figures(&world, &id).await
+}
+
+/// The same with the amounts stored, once the upgrade has filled the lines by
+/// the setting of today: its books took 144.00, and the lines say 172.80.
+#[tokio::test]
+async fn lines_filled_by_another_setting_give_no_figures() -> Result<()> {
+    let world = ready().await?;
+    policy(&world, true, "line").await?;
+    let (id, _) = draft(&world).await?;
+    assert_eq!(issue(&world, &id).await?.gross, d("144.00"));
+    left_behind(&world, &id, true).await?;
+    policy(&world, false, "line").await?;
+    gives_no_figures(&world, &id).await
+}
+
+/// Two lines of 1,000.05 with code 604: rounded per line 200.02 is withheld and
+/// 2,200.10 owed, per document 200.01 and 2,200.11. The net and the VAT are the
+/// same, so only what is owed tells.
+#[tokio::test]
+async fn a_withheld_part_that_moved_gives_no_figures() -> Result<()> {
+    let world = ready().await?;
+    policy(&world, false, "line").await?;
+    let (id, small) = draft(&world).await?;
+    for name in ["Advice", "More advice"] {
+        invoices::add_line(
+            &world.owner,
+            xlarge_module_invoice::model::NewLine {
+                id: id.clone(),
+                product: None,
+                description: Some(name.into()),
+                qty: d("1"),
+                unit: None,
+                unit_price: d("1000.05"),
+                discount: None,
+                vat_code: "KDV20".into(),
+                withholding_code: Some("604".into()),
+            },
+        )
+        .await?;
+    }
+    for line in small {
+        invoices::remove_line(&world.owner, &line).await?;
+    }
+    let issued = issue(&world, &id).await?;
+    assert_eq!(
+        (issued.net, issued.vat, issued.withheld),
+        (d("2000.10"), d("400.02"), d("200.02"))
+    );
+    left_behind(&world, &id, true).await?;
+
+    // The setting it was issued with proves the figures.
+    let kept = the_bill(&world, &id).await?;
+    policy(&world, false, "total").await?;
+    let shown = invoices::get(&world.handle, &id).await?;
+    assert_eq!((shown.net, shown.vat), (issued.net, issued.vat));
+    assert_eq!(shown.withheld, d("200.01"));
+    upgrade(&world).await?;
+    assert_eq!(the_bill(&world, &id).await?, kept);
+    policy(&world, false, "line").await?;
+    upgrade(&world).await?;
+    assert_eq!(the_bill(&world, &id).await?.payable, Some(d("2200.1")));
+
+    left_behind(&world, &id, true).await?;
+    policy(&world, false, "total").await?;
+    gives_no_figures(&world, &id).await
+}
+
 /// From 28 and from 29: a draft takes the figures its invoice kept, a
 /// cancelled and a posted bill stay as they are, and a second boot changes
 /// nothing.

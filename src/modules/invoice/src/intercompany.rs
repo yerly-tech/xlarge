@@ -207,34 +207,71 @@ pub async fn on_cancelled(handle: &Handle, invoice_id: &str) -> Result<Option<St
 }
 
 /// Where an invoice stands for the bill made from it.
-#[derive(Debug, Clone, Deserialize, SurrealValue)]
+#[derive(Debug, Clone)]
 pub struct Standing {
     /// `issued` or `cancelled`.
     pub state: String,
     pub partner: String,
-    /// Every line kept what it came to when the invoice was issued.
+    /// Every line keeps what it came to.
     pub kept: bool,
+    /// What the lines keep is what the invoice's own books took at issue. Lines
+    /// an upgrade filled may keep what a later tax policy made of them.
+    pub proven: bool,
     /// Its books took the total converted once, with the net what the VAT left
     /// of it. An invoice older than that has its net and its VAT converted each.
     pub whole: bool,
 }
 
-/// The invoice behind a bill, once it has a number.
+#[derive(Debug, Deserialize, SurrealValue)]
+struct Stands {
+    state: String,
+    partner: String,
+    kept: bool,
+    whole: bool,
+    net: Decimal,
+    vat: Decimal,
+    withheld: Decimal,
+    rate: Option<Decimal>,
+    base_currency: String,
+    base: crate::invoices::Base,
+}
+
+/// The invoice behind a bill, once it has a number. The amounts it is proven by
+/// are compared here and not handed on.
 pub async fn standing(handle: &Handle, invoice_id: &str) -> Result<Option<Standing>> {
     let mut response = handle
         .conn()
         .query(
-            "SELECT state, record::id(partner) AS partner,
-                 { LET $invoice = $this.id;
-                     count(SELECT VALUE id FROM invoice_line WHERE invoice = $invoice
-                         AND (issued_net = NONE OR issued_vat = NONE OR issued_withheld = NONE))
-                     = 0 } AS kept, base_net != NONE AS whole
+            "LET $lines = SELECT issued_net, issued_vat, issued_withheld FROM invoice_line
+                 WHERE invoice = type::record('invoice', $id);
+             SELECT state, record::id(partner) AS partner, rate, base_currency,
+                 array::len($lines[WHERE issued_net = NONE OR issued_vat = NONE
+                     OR issued_withheld = NONE]) = 0 AS kept,
+                 base_net != NONE AS whole,
+                 <decimal> math::sum($lines.map(|$line| $line.issued_net ?? 0dec)) AS net,
+                 <decimal> math::sum($lines.map(|$line| $line.issued_vat ?? 0dec)) AS vat,
+                 <decimal> math::sum($lines.map(|$line| $line.issued_withheld ?? 0dec)) AS withheld,
+                 { base_net: base_net, base_vat: base_vat, base_owed: base_owed } AS base
              FROM type::record('invoice', $id) WHERE number != NONE",
         )
         .bind(("id", invoice_id.to_string()))
         .await
         .map_err(AppError::from)?;
-    response.take(0).map_err(AppError::from)
+    let found: Option<Stands> = response.take(1).map_err(AppError::from)?;
+    let Some(found) = found else {
+        return Ok(None);
+    };
+    let at = crate::invoices::places_of(handle, &found.base_currency).await?;
+    Ok(Some(Standing {
+        proven: found.kept
+            && found
+                .base
+                .proves(found.net, found.vat, found.withheld, found.rate, at)?,
+        state: found.state,
+        partner: found.partner,
+        kept: found.kept,
+        whole: found.whole,
+    }))
 }
 
 /// The other company whose partner is this customer. The issuer's own
