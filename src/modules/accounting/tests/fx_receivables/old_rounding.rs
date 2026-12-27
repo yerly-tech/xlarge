@@ -951,3 +951,317 @@ async fn upgraded_from(older: i64, without: &str) -> Result<()> {
     credit_at(&world, &sale.row.id, 1, "0.09").await?;
     check_reversed(&world, &sale.row.id).await
 }
+
+/// The last old return is gone before the new return is voided.
+#[tokio::test]
+async fn a_void_after_all_old_returns_are_gone_opens_the_full_price() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let sale = issue_lines(&world, "TRY", None, &[("3", "1.006"), ("1", "100")], 0).await?;
+    let id = &sale.row.id;
+    let mut old = Vec::new();
+    for _ in 0..3 {
+        old.push(old_return(&world, &sale, 1, "1", (121, 20, 0)).await?);
+    }
+    let (second, void) = return_part(&world, id, 2, "1").await?;
+    assert_eq!(second.net, d("99.99"));
+    for back in old.into_iter().rev() {
+        collections::void_return(&world.ctx, back).await?;
+    }
+    assert_eq!(return_units(&world, id, 1, "3").await?.net, d("3.02"));
+    check_reversed(&world, id).await?;
+    assert_eq!(stored_closings(&world, &sale).await?[0].0, 1);
+    collections::void_return(&world.ctx, void).await?;
+    check_left(&world, &sale, 120, 20, 0).await?;
+    return_units(&world, id, 2, "1").await?;
+    check_reversed(&world, id).await?;
+    assert_eq!(stored_closings(&world, &sale).await?.len(), 2);
+    Ok(())
+}
+
+/// A negative balance is the customer's credit. The books are in lira.
+async fn check_left(
+    world: &World,
+    sale: &Invoice,
+    balance: i64,
+    vat: i64,
+    held: i64,
+) -> Result<()> {
+    twice(world).await?;
+    let now = invoices::get(&world.handle, &sale.row.id).await?;
+    let on = books(world).await?;
+    let base = |n: i64| Decimal::from(n) * sale.row.rate.unwrap_or(Decimal::ONE);
+    assert_eq!(
+        [
+            now.open,
+            now.credit,
+            on.receivable,
+            on.output_vat,
+            on.withheld
+        ],
+        [
+            Decimal::from(balance.max(0)),
+            Decimal::from((-balance).max(0)),
+            base(balance),
+            base(vat),
+            base(held)
+        ],
+        "open, credit, 120, 391, 136.01 in {}",
+        sale.row.currency
+    );
+    Ok(())
+}
+
+/// A sale with a choice of VAT on each line and an optional deduction of 100 net.
+async fn mixed_sale(
+    world: &World,
+    currency: &str,
+    lines: &[(i64, i64, i64)],
+    down: Option<i64>,
+    held: bool,
+) -> Result<Invoice> {
+    let draft = invoices::create(
+        &world.ctx,
+        NewInvoice {
+            partner: world.customer.clone(),
+            currency: Some(currency.into()),
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    let id = draft.row.id;
+    for &(qty, net, rate) in lines {
+        invoices::add_line(
+            &world.ctx,
+            NewLine {
+                id: id.clone(),
+                product: None,
+                description: Some("Goods".into()),
+                qty: Decimal::from(qty),
+                unit: None,
+                unit_price: Decimal::from(net),
+                discount: None,
+                vat_code: format!("KDV{rate}"),
+                withholding_code: held.then(|| "604".into()),
+            },
+        )
+        .await?;
+    }
+    if let Some(rate) = down {
+        world
+            .handle
+            .conn()
+            .query(
+                "CREATE invoice_line SET invoice = type::record('invoice', $sale),
+                 position = $position, description = 'Down payment', qty = 1dec,
+                 line_kind = 'down_payment', unit_price = -100dec, discount = 0dec,
+                 vat_code = $code, vat_rate = type::decimal($rate),
+                 signed_gross = -100dec - type::decimal($rate);",
+            )
+            .bind(("sale", id.clone()))
+            .bind(("position", lines.len() as i64 + 1))
+            .bind(("code", format!("KDV{rate}")))
+            .bind(("rate", rate))
+            .await?
+            .check()?;
+    }
+    let version = invoices::get(&world.handle, &id).await?.row.version;
+    invoices::issue(
+        &world.ctx,
+        Issuing {
+            id,
+            version,
+            rate: (currency == "USD").then(|| d("41.5")),
+        },
+    )
+    .await
+}
+
+async fn down_payment(first: i64, second: i64, held: bool) -> Result<()> {
+    let lines = if held {
+        vec![(2, 100, 20)]
+    } else {
+        vec![(1, 100, first), (1, 100, second)]
+    };
+    for currency in ["TRY", "USD"] {
+        let world = closing_world(currency).await?;
+        for reverse in [false, true] {
+            let (start, end) = if held {
+                (1, 1)
+            } else if reverse {
+                (1, 2)
+            } else {
+                (2, 1)
+            };
+            let vat = if reverse { 0 } else { first - second };
+            let withheld = if held { 10 } else { 0 };
+            for credit_last in [false, true] {
+                let sale = mixed_sale(&world, currency, &lines, Some(second), held).await?;
+                let id = &sale.row.id;
+                if held && reverse {
+                    credit_at(&world, id, start, "100").await?;
+                } else {
+                    return_units(&world, id, start, "1").await?;
+                }
+                check_left(&world, &sale, vat - withheld, vat, withheld).await?;
+                assert!(stored_closings(&world, &sale).await?.is_empty());
+                if credit_last {
+                    credit_at(&world, id, end, "100").await?;
+                } else {
+                    return_units(&world, id, end, if held && reverse { "2" } else { "1" }).await?;
+                }
+                check_left(&world, &sale, 0, 0, 0).await?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn down_payment_leaves_ten_due() -> Result<()> {
+    down_payment(20, 10, false).await
+}
+
+#[tokio::test]
+async fn down_payment_leaves_ten_in_credit() -> Result<()> {
+    down_payment(10, 20, false).await
+}
+
+#[tokio::test]
+async fn down_payment_leaves_half_the_withholding() -> Result<()> {
+    down_payment(20, 20, true).await
+}
+
+async fn old_mixed(first: i64, second: i64, multi: bool) -> Result<()> {
+    for currency in ["TRY", "USD"] {
+        for reverse in [false, true] {
+            let world = closing_world(currency).await?;
+            let mut lines = vec![(1, 100, first), (1, 100, second)];
+            if multi {
+                lines[1].1 = 200;
+                lines.push((1, 100, second));
+            }
+            let sale = mixed_sale(&world, currency, &lines, None, false).await?;
+            let id = &sale.row.id;
+            let scale = if currency == "TRY" { 100 } else { 4150 };
+            let net = if multi { 100 } else { 20 };
+            let vat = first * net / 100;
+            old_credit(
+                &world,
+                &sale,
+                &net.to_string(),
+                ((net + vat) * scale, vat * scale),
+            )
+            .await?;
+            old_return(
+                &world,
+                &sale,
+                1,
+                "1",
+                ((100 + first) * scale, first * scale, 0),
+            )
+            .await?;
+            if multi {
+                let mut lines = vec![
+                    notes::NewNoteLine {
+                        position: 2,
+                        net: d("200"),
+                    },
+                    notes::NewNoteLine {
+                        position: 3,
+                        net: d("50"),
+                    },
+                ];
+                if reverse {
+                    lines.reverse();
+                }
+                notes::credit_note(
+                    &world.ctx,
+                    notes::NewNote {
+                        invoice: id.clone(),
+                        lines,
+                        note: None,
+                        day: None,
+                        credit_note: None,
+                        id: None,
+                    },
+                )
+                .await?;
+                let vat = second / 2 - first;
+                check_left(&world, &sale, -50 + vat, vat, 0).await?;
+                return_units(&world, id, 3, "1").await?;
+                check_left(&world, &sale, -50 + vat.min(0), vat.min(0), 0).await?;
+            } else {
+                if reverse {
+                    return_units(&world, id, 2, "0.8").await?;
+                } else {
+                    credit_at(&world, id, 2, "80").await?;
+                }
+                let vat = (second - first) / 5;
+                check_left(&world, &sale, vat, vat, 0).await?;
+                if reverse {
+                    // Crediting the rest leaves the old credit of 20 on line one.
+                    credit_at(&world, id, 2, "20").await?;
+                    check_left(&world, &sale, -20 - first / 5, -first / 5, 0).await?;
+                } else {
+                    return_units(&world, id, 2, "1").await?;
+                    check_left(&world, &sale, 0, 0, 0).await?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn old_mixed_rates_leave_two_due() -> Result<()> {
+    old_mixed(10, 20, false).await
+}
+
+#[tokio::test]
+async fn old_mixed_rates_leave_two_in_credit() -> Result<()> {
+    old_mixed(20, 10, false).await
+}
+
+#[tokio::test]
+async fn old_mixed_rates_leave_fifty_in_credit_on_a_two_line_note() -> Result<()> {
+    old_mixed(10, 20, true).await
+}
+
+#[tokio::test]
+async fn old_mixed_rates_leave_sixty_five_in_credit_on_a_two_line_note() -> Result<()> {
+    old_mixed(20, 10, true).await
+}
+
+#[tokio::test]
+async fn a_down_payment_keeps_a_credit_above_the_price_of_one_line() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let sale = mixed_sale(&world, "TRY", &[(1, 100, 20); 2], Some(20), false).await?;
+    old_credit(&world, &sale, "20", (2400, 400)).await?;
+    old_return(&world, &sale, 1, "1", (12000, 2000, 0)).await?;
+    return_units(&world, &sale.row.id, 2, "1").await?;
+    check_left(&world, &sale, -24, -4, 0).await
+}
+
+#[tokio::test]
+async fn a_void_keeps_the_down_payment_on_the_sale() -> Result<()> {
+    let world = closing_world("TRY").await?;
+    let sale = mixed_sale(
+        &world,
+        "TRY",
+        &[(1, 100, 20), (1, 100, 10)],
+        Some(10),
+        false,
+    )
+    .await?;
+    let id = &sale.row.id;
+    let (_, back) = return_part(&world, id, 2, "1").await?;
+    credit_at(&world, id, 1, "100").await?;
+    check_left(&world, &sale, 0, 0, 0).await?;
+    collections::void_return(&world.ctx, back).await?;
+    check_left(&world, &sale, 0, 0, 0).await?;
+    return_units(&world, id, 2, "1").await?;
+    check_left(&world, &sale, 0, 0, 0).await?;
+    assert_eq!(stored_closings(&world, &sale).await?.len(), 2);
+    Ok(())
+}

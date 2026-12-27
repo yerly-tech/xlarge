@@ -165,9 +165,9 @@ impl Reversals {
         Ok(Some(Reversals {
             places,
             goods: lines.iter().map(|line| line.row.qty).collect(),
+            credits: Credits::for_lines(&lines),
             lines,
             whole,
-            credits: Credits::default(),
             live: Vec::new(),
             totals: std::cell::Cell::default(),
             missed: std::cell::Cell::default(),
@@ -732,7 +732,7 @@ fn money_given_twice_is_not_closed_as_a_rounding() -> Result<()> {
     let drawn = [(10, 100_000, 20, 5), (10, 100_000, 20, 5)];
     let sale = Reversals::of(&drawn, RoundAt::Line, 2)?.expect("two lines");
     let (first, second) = (&sale.lines[0], &sale.lines[1]);
-    let mut credits = Credits::default();
+    let mut credits = sale.credits;
     older(&mut credits, first, None, i64::MAX, 2)?;
     older(&mut credits, first, Some(first.row.qty), 0, 2)?;
     credits.add(&second.row.id, &Returned::of_line(second));
@@ -759,7 +759,7 @@ fn end_an_older_invoice(
     };
     let (lines, whole) = (sale.lines, sale.whole);
     let mut goods: Vec<Decimal> = lines.iter().map(|line| line.row.qty).collect();
-    let mut credits = Credits::default();
+    let mut credits = sale.credits;
     let mut did = vec![ByHand::default(); lines.len()];
     for &(credit, at, size) in before {
         let at = at % lines.len();
@@ -861,6 +861,91 @@ proptest! {
                 end_an_older_invoice(&drawn, round_at, places, &before, &steps)
                     .expect("nothing still there is refused");
             }
+        }
+    }
+}
+
+/// Deduct one line's gross. The down payment had no withholding.
+pub(super) fn deduct(lines: &mut Vec<Line>, whole: &mut Returned, at: usize) {
+    let mut down = lines[at].clone();
+    down.row.id = "down".into();
+    down.row.line_kind = "down_payment".into();
+    down.row.position = lines.len() as i64 + 1;
+    down.row.qty = Decimal::ONE;
+    down.row.withholding_fraction = None;
+    down.net = -down.net;
+    down.vat = -down.vat;
+    down.gross = -down.gross;
+    down.withheld = Decimal::ZERO;
+    down.row.unit_price = down.net;
+    down.row.signed_gross = Some(down.gross);
+    whole.add(&Returned::of_line(&down));
+    lines.push(down);
+}
+
+/// A note credits several lines in part or in full. Return the rest in turn.
+/// The amounts are whole hundreds so there is no rounding on a single line.
+fn after_down_payment(drawn: &[(i64, i64, bool)], down: usize, places: u32) -> Result<()> {
+    let goods: Vec<_> = drawn
+        .iter()
+        .map(|&(vat, held, _)| (10, 2000, vat, held))
+        .collect();
+    let mut lines = issued(&goods, RoundAt::Line, places)?;
+    let mut whole = Returned::default();
+    for line in &lines {
+        whole.add(&Returned::of_line(line));
+    }
+    deduct(&mut lines, &mut whole, down % goods.len());
+    let mut credits = Credits::for_lines(&lines);
+    let mut ended = vec![false; goods.len()];
+    for note in [true, false] {
+        for (at, &(_, _, full)) in drawn.iter().enumerate() {
+            let line = &lines[at];
+            let took = if note {
+                let net = if full {
+                    line.net
+                } else {
+                    line.net / Decimal::TWO
+                };
+                let (vat, withheld) = credit_taxes(&credits, &whole, line, net, places)?;
+                ended[at] = full;
+                Returned { net, vat, withheld }
+            } else if !ended[at] {
+                let took = return_taxes(&credits, &whole, line, Decimal::ONE, true, places)?;
+                credits.came_back(&line.row.id, Decimal::ONE, None);
+                ended[at] = true;
+                took
+            } else {
+                continue;
+            };
+            credits.add(&line.row.id, &took);
+            let more = note && at + 1 < goods.len();
+            let left = credits.stays(&whole, &lines, line, more, places)?;
+            if let Some(left) = left {
+                if more || !ended.iter().all(|&done| done) {
+                    let own = Returned::of_line(line).less(&credits.lines[&line.row.id]);
+                    assert!(
+                        ended[at] && left.part_of(&own),
+                        "{drawn:?} at {at}: {left:?}"
+                    );
+                }
+                credits.close(&line.row.id, &left);
+            }
+        }
+    }
+    assert_eq!(figures(&credits.total), figures(&whole));
+    Ok(())
+}
+
+proptest! {
+    #[test]
+    fn a_note_after_a_down_payment_leaves_the_other_goods_open(
+        lines in prop::collection::vec((prop::sample::select(vec![10i64, 20]),
+            prop::sample::select(vec![0i64, 5, 7]), any::<bool>()), 2..=8),
+        down in 0usize..8,
+    ) {
+        for places in [0, 2, 3] {
+            after_down_payment(&lines, down, places).expect("the rest can come back");
         }
     }
 }

@@ -96,6 +96,8 @@ struct Way {
     /// How many returns may still be voided, and the number of the next.
     voids: usize,
     voided: bool,
+    old_note: bool,
+    upgraded: bool,
     next: usize,
     /// What the credits a person typed took off what is owed on each line, and
     /// what the returns that stand did.
@@ -150,12 +152,18 @@ impl Sale {
         }))
     }
 
+    fn has_down_payment(&self) -> bool {
+        self.lines
+            .last()
+            .is_some_and(|line| line.row.line_kind == "down_payment")
+    }
+
     fn start(&self, rate: Option<Decimal>) -> Result<Way> {
         let base = |value: Decimal| converted(value, rate, 2);
         Ok(Way {
             now: Standing {
                 version: 1,
-                credits: Credits::default(),
+                credits: Credits::for_lines(&self.lines),
                 rate,
                 base_places: 2,
                 owed: payable(&self.whole, self.places)?,
@@ -174,6 +182,8 @@ impl Sale {
             documents: vec![Vec::new(); self.lines.len()],
             voids: 0,
             voided: false,
+            old_note: false,
+            upgraded: false,
             next: 0,
             typed: vec![0; self.lines.len()],
             returned: vec![0; self.lines.len()],
@@ -188,20 +198,32 @@ impl Sale {
 
     /// One document by this build, its own entry and the one it closes with.
     fn take(&self, way: &Way, at: usize, how: Take, counts: &mut Counts) -> Result<Way> {
-        let (line, places) = (&self.lines[at], self.places);
+        self.document(way, &[(at, how)], counts)
+    }
+
+    fn take_line(
+        &self,
+        way: &Way,
+        next: &mut Way,
+        at: usize,
+        how: Take,
+        more: bool,
+    ) -> Result<(Returned, Option<Returned>)> {
+        let places = self.places;
+        let credits = &mut next.now.credits;
+        let whole = self.whole.less(&credits.total);
+        let line = &self.lines[at];
         let before = self.left(way, at);
-        let mut next = way.clone();
-        let mut credits = way.now.credits.clone();
         let took = match how {
             Take::Credit(units) => {
                 let net = amount(units, places);
-                let (vat, withheld) = credit_taxes(&credits, &self.whole, line, net, places)?;
+                let (vat, withheld) = credit_taxes(credits, &self.whole, line, net, places)?;
                 Returned { net, vat, withheld }
             }
             Take::Return(qty) => {
                 let last = qty == way.goods[at];
                 next.goods[at] -= qty;
-                return_taxes(&credits, &self.whole, line, qty, last, places)?
+                return_taxes(credits, &self.whole, line, qty, last, places)?
             }
         };
         let told = || {
@@ -222,47 +244,25 @@ impl Sale {
             "the withholding: {}",
             told()
         );
-        counts.documents += 1;
 
         credits.add(&line.row.id, &took);
         if let Take::Return(qty) = how {
             credits.came_back(&line.row.id, qty, None);
         }
-        let stay = credits.stays(&self.whole, &self.lines, line, false, places)?;
-        if let Some(left) = &stay {
-            credits.close(&line.row.id, left);
-        }
-        let base_settled = way.now.takes(payable(&took, places)?)?;
-        let base = way.now.credit_taxes(took.vat, took.withheld)?;
-        let id = format!("return:{}", way.next);
-        next.record(at, how, &took, base_settled, base, false, places)?;
-        let closings = way.now.closings(
-            &took,
-            base_settled,
-            base,
-            stay.iter().map(|left| (line, left.clone())).collect(),
-            &Ending {
-                document: id.clone(),
-                day: String::new(),
-                profile: "return.slip",
-                words: String::new(),
-            },
-            places,
-        )?;
+        let stay = credits.stays(&self.whole, &self.lines, line, more, places)?;
 
         // One entry, and only where what the document is asked for is not what
         // its file may say: the rest of the invoice when it ends that, or else
         // the rest of its line.
-        let whole = self.whole.less(&way.now.credits.total);
-        let ends = took.net >= before.net;
+        let ends = took.net >= before.net || next.goods[at].is_zero();
         let last = (0..self.lines.len()).all(|other| {
             if other == at {
                 ends
             } else {
-                self.left(way, other).net <= Decimal::ZERO
+                self.left(next, other).net <= Decimal::ZERO || next.goods[other].is_zero()
             }
         });
-        let asked = if last || whole.net == took.net {
+        let asked = if last && !more {
             Some(&whole)
         } else {
             ends.then_some(&before)
@@ -280,42 +280,100 @@ impl Sale {
         // Where old documents passed a line or left goods without their net, and
         // after a void, how much stays is checked once the invoice has ended
         // (`ended_well`).
-        let mut plain = !way.voided;
+        let mut plain = !way.voided && !self.has_down_payment();
         for (other, line) in self.lines.iter().enumerate() {
+            let took = next.did[other].net + if other == at { net } else { 0 };
             let net = minor(line.net, places)?;
-            let took = next.did[other].net;
             plain &= took <= net && (took == net || !next.goods[other].is_zero());
         }
         if plain {
-            assert_eq!(closings.len(), usize::from(needed), "{}", told());
+            assert_eq!(stay.is_some(), needed, "{}", told());
         }
-        assert!(closings.len() <= 1, "{}", told());
-        if !way.now.credits.older {
+
+        if self.has_down_payment() {
+            if (more || !last)
+                && let Some(left) = &stay
+            {
+                assert!(ends && left.part_of(&before.less(&took)), "{}", told());
+            }
+        } else if !way.upgraded {
             assert!(
-                closings.is_empty() || self.round_at == RoundAt::Total,
+                stay.is_none() || self.round_at == RoundAt::Total,
                 "{}",
                 told()
             );
         }
 
+        Ok((took, stay))
+    }
+
+    /// A return or a note. All lines of a note share one posting.
+    fn document(&self, way: &Way, items: &[(usize, Take)], counts: &mut Counts) -> Result<Way> {
+        let places = self.places;
+        let mut took = Returned::default();
+        let mut stays = Vec::new();
+        let mut next = way.clone();
+        let returning = matches!(items[0].1, Take::Return(_));
+        for (index, &(at, how)) in items.iter().enumerate() {
+            let more = index + 1 < items.len();
+            let (part, stay) = self.take_line(way, &mut next, at, how, more)?;
+            took.add(&part);
+            if !returning {
+                next.record(at, how, &part, 0, (0, 0), false, places)?;
+            }
+            if let Some(left) = stay {
+                let line = &self.lines[at];
+                next.now.credits.close(&line.row.id, &left);
+                stays.push((line, left));
+            }
+        }
+        counts.documents += 1;
+        let told = || format!("{items:?} of {:?}", self.drawn);
+        let base_settled = way.now.takes(payable(&took, places)?)?;
+        let base = way.now.credit_taxes(took.vat, took.withheld)?;
+        let (kind, profile) = if returning {
+            let (at, how) = items[0];
+            next.record(at, how, &took, base_settled, base, false, places)?;
+            ("return", "return.slip")
+        } else {
+            ("note", "credit.price")
+        };
+        let closings = way.now.closings(
+            &took,
+            base_settled,
+            base,
+            stays,
+            &Ending {
+                document: format!("{kind}:{}", way.next),
+                day: String::new(),
+                profile,
+                words: String::new(),
+            },
+            places,
+        )?;
+
         next.waits = false;
-        next.now.credits = credits;
         next.now.credits.add_base(base.0, base.1)?;
         next.now.settled += payable(&took, places)?;
         next.now.taken += base_settled;
         for closing in &closings {
             assert_ne!((closing.net, closing.vat, closing.withheld), (0, 0, 0));
-            // Only an older build's document leaves some of the net.
-            assert!(way.now.credits.older || closing.net == 0, "{}", told());
+            // A deduction or an old document can leave part of the net.
+            assert!(
+                way.upgraded || self.has_down_payment() || closing.net == 0,
+                "{}",
+                told()
+            );
             next.now
                 .credits
                 .add_base(closing.base_vat, closing.base_withheld)?;
             next.now.settled += closing.payable()?;
             next.now.taken += closing.base_settled;
         }
+        assert!(closings.len() <= items.len());
         next.now.closed.extend(closings.iter().cloned());
         next.closed += closings.len();
-        if matches!(how, Take::Return(_)) {
+        if returning {
             self.void(way, &next, &closings, &told)?;
             counts.voids += 1;
         }
@@ -395,6 +453,8 @@ impl Sale {
         if let Take::Return(qty) = how {
             credits.came_back(&line.row.id, qty, Some(&took));
         }
+        next.upgraded = true;
+        next.old_note |= matches!(how, Take::Credit(_));
         next.waits = true;
         Ok(Some(next))
     }
@@ -421,16 +481,17 @@ impl Sale {
         credits.add(id, &took);
         credits.came_back(id, -back.goods, back.old.then_some(&took));
         credits.add_base(-back.base.0, -back.base.1)?;
+        credits.older = next.old_note || next.did.iter().any(|did| did.old_goods > 0);
         let opened = next.now.reopen(&back.id, &self.lines, "", places)?;
         for closing in &opened {
             let line = next.now.credits.lines.entry(closing.line.clone());
             line.or_default().add(&closing.amounts(places));
         }
-        // An invoice with no old document opens what the return closed itself.
+        // Count what opened beside another document, even after the last old void.
         let own = format!("return:{}:void", back.id);
         let others = opened.iter().filter(|closing| closing.document != own);
         let others = others.count() as u64;
-        assert!(next.now.credits.older || others == 0, "{opened:?}");
+        assert!(way.upgraded || others == 0, "{opened:?}");
         counts.opened += others;
         next.closed -= opened.len();
         next.now.closed.extend(opened);
@@ -526,14 +587,28 @@ impl Sale {
             }
             return Ok(());
         }
-        if documents < open.len() {
+        if documents == 0 || (!self.has_down_payment() && documents < open.len()) {
             return Ok(());
         }
         for &at in &open {
+            if self.has_down_payment() {
+                for &other in &open {
+                    if other == at {
+                        continue;
+                    }
+                    let first = minor(way.now.credits.net_left(&self.lines[at]), self.places)?;
+                    let second = minor(way.now.credits.net_left(&self.lines[other]), self.places)?;
+                    for part in self.credits(second) {
+                        let note = [(at, Take::Credit(first)), (other, part)];
+                        let next = self.document(way, &note, counts)?;
+                        self.walk(&next, documents - 1, 0, counts)?;
+                    }
+                }
+            }
             let left = minor(way.now.credits.net_left(&self.lines[at]), self.places)?;
             let goods = way.goods[at];
             // The last documents end a line each.
-            let ending = documents == open.len();
+            let ending = documents == open.len() && !self.has_down_payment();
             let mut takes: Vec<Take> = if ending {
                 vec![Take::Credit(left)]
             } else {
@@ -565,7 +640,7 @@ impl Sale {
         let (now, places) = (&way.now, self.places);
         let told = || format!("{:?} {:?} {:?} {now:?}", self.drawn, self.round_at, way.did);
         assert!(now.settled >= now.owed, "left to pay: {}", told());
-        let typed = kept(&self.lines, &way.did, places)?;
+        let typed = kept(&self.lines[..self.drawn.len()], &way.did, places)?;
         let past = now.credits.total.less(&self.whole);
         assert_eq!(minor(past.net, places)?, typed, "typed: {}", told());
         assert!(now.settled - now.owed >= typed, "erased: {}", told());
@@ -879,4 +954,40 @@ fn a_file_is_in_its_range_in_every_order_of_up_to_four_lines() {
     let taxes = [TAXES[0], TAXES[6], TAXES[8], TAXES[9]];
     told("three mixed lines", &lists(3, &GOODS[1..4], &taxes));
     told("four mixed lines", &lists(4, &GOODS[1..3], &taxes));
+}
+
+#[test]
+fn every_order_after_a_down_payment_waits_for_the_last_line() -> Result<()> {
+    let mut counts = Counts::default();
+    for drawn in lists(3, &[(10, 2000)], &[TAXES[4], TAXES[7], TAXES[8]]) {
+        for (places, rate) in CURRENCIES {
+            let mut sale =
+                Sale::of(&drawn, Price::Excluded, RoundAt::Line, places)?.expect("three lines");
+            super::parts::deduct(&mut sale.lines, &mut sale.whole, 0);
+            sale.step = 100;
+            let start = sale.start(rate.map(|(v, scale)| Decimal::new(v, scale)))?;
+            sale.walk(&start, 3, 0, &mut counts)?;
+        }
+    }
+    assert!(counts.orders > 0 && counts.closed > 0);
+    Ok(())
+}
+
+/// The difference fits in a return file, but it belongs to the other line.
+#[test]
+fn one_cent_of_vat_stays_on_goods_the_customer_keeps() -> Result<()> {
+    let drawn = [(10, 100, 10, 0), (10, 100, 20, 0)];
+    let mut sale = Sale::of(&drawn, Price::Excluded, RoundAt::Line, 2)?.expect("two lines");
+    super::parts::deduct(&mut sale.lines, &mut sale.whole, 1);
+    let mut counts = Counts::default();
+    let next = sale.take(
+        &sale.start(None)?,
+        1,
+        Take::Return(Decimal::ONE),
+        &mut counts,
+    )?;
+    assert_eq!(next.now.credits.base_vat, 2);
+    assert_eq!(next.now.settled - next.now.owed, 1);
+    let end = sale.take(&next, 0, Take::Return(Decimal::ONE), &mut counts)?;
+    sale.ended_well(&end, &mut counts)
 }

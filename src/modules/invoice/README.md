@@ -307,15 +307,18 @@ name it (spec 020).
   a price credit gave back no withholding: after such a credit of 80 out of
   100, the note for the last 20 gives back its own 2 of withholding, and the 8
   the old one left out are closed.
-  Once every line has ended, by its net or by its goods, nobody can take
-  anything back any more, and the document that ended the last one closes what
-  is left. What is still to pay is closed whole, whichever line it stands on:
-  the goods are back, so nobody owes it. Of what was taken too much only what
-  returns from before schema 43 had rounded up is closed, which is what they
-  took of a line less the exact share of their goods. The rest is a net a
-  person typed into a price credit of that time, and it stays the customer's
-  credit. A line that ends while others stand closes its own difference by the
-  same two, and never more than the invoice has left.
+  A line ends when all its net or all its goods are back. A down payment
+  or an old credit can use up the invoice net while a line still stands.
+  Its tax stays on the books. For example, after a deduction of 110 at 10%,
+  returning the 100 line at 10% leaves 10 due on the 100 line at 20%.
+  Only the last line of a document can close the invoice, and only once
+  every line has ended. Until then a line can close only its own difference,
+  up to what the invoice has left.
+  At the end the document clears what is still due. An old return may have
+  rounded up its share of a line. After taking out that rounding, credit
+  beyond both the price of the goods on a line and the invoice total stays
+  with the customer. This keeps a price credit someone entered on the old
+  invoice and avoids giving the down payment back twice.
   The difference is kept on the invoice beside the document that ended the
   line. The posting run posts it once as `closing:<document>:<line number>`,
   by that document's profile and on that document's own day, and its words say
@@ -325,11 +328,11 @@ name it (spec 020).
   A void that gives a line back also opens what was closed at the invoice's
   end, whichever document it was closed beside, and the document that next ends
   the invoice closes what is left then. It stays closed only where the lines
-  that are still ended leave that much themselves.
+  that are still ended leave that much themselves. This also applies after
+  the last return from before schema 43 has been voided.
   Documents already issued never change. When old documents alone ended every
   line, what they left stays until another document follows. An invoice whose
-  documents add up to its lines gets no such entry, so one rounded line by
-  line and taken back from schema 43 on never does.
+  documents add up to its totals gets no such entry.
 - **Price debit notes** (the same tables, `direction = debit`, spec 178): a
   price difference or late interest that raises an issued sale. The lines
   are amounts, as on a credit note, so stock does not move. There is no

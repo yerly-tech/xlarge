@@ -343,12 +343,21 @@ impl Returned {
 /// out.
 #[derive(Debug, Clone, Default)]
 struct Documents {
+    /// The net and quantity sold. A deduction has neither to take back.
+    sold_net: Decimal,
+    sold_qty: Decimal,
     took: Returned,
     /// How much its live returns brought back.
     goods: Decimal,
     /// The same of the returns recorded before schema 43.
     old: Returned,
     old_goods: Decimal,
+}
+
+impl Documents {
+    fn ended(&self) -> bool {
+        self.took.net >= self.sold_net || self.goods >= self.sold_qty
+    }
 }
 
 /// Tax already reversed by live returns and price credits. The sale rounded
@@ -367,6 +376,19 @@ pub(crate) struct Credits {
 }
 
 impl Credits {
+    /// Include untouched lines so a document can tell if it ends the sale.
+    fn for_lines(lines: &[Line]) -> Self {
+        let mut credits = Self::default();
+        for line in lines {
+            if line.row.line_kind != "down_payment" {
+                let did = credits.documents.entry(line.row.id.clone()).or_default();
+                did.sold_net = line.net;
+                did.sold_qty = line.row.qty;
+            }
+        }
+        credits
+    }
+
     /// A document's amounts on a line, counted with the ones before it.
     pub(crate) fn add(&mut self, line: &str, of: &Returned) {
         self.documents.entry(line.into()).or_default().took.add(of);
@@ -585,7 +607,7 @@ pub(crate) async fn standing(
     }
     let mut owed = minor(invoice.gross - invoice.withheld, places)?;
     let (mut settled, mut taken) = (0i64, 0i64);
-    let mut credits = Credits::default();
+    let mut credits = Credits::for_lines(&invoice.lines);
     for note in crate::notes::of_invoice(handle, &row.id, places, &invoice.lines).await? {
         let payable = minor(note.net + note.vat - note.withheld, places)?;
         let stored = if note.direction == "debit" {

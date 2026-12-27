@@ -105,7 +105,11 @@ the ledger's card on the management overview.
   What the returns and price credits of an invoice line leave of its taxes, or
   took too much, is an entry of its own (`closing:<document>:<line number>`),
   once, when a note or return ends the line, by that document's profile. A
-  line whose documents add up to it has none.
+  line whose documents add up to it has none. A zero net after a down
+  payment or an old credit can still leave VAT or withholding on other
+  lines. The invoice closes only when every line has ended. Voiding a
+  return reopens any amount closed for goods the customer holds again,
+  even if all older returns have been voided.
   Our return to a supplier in another currency debits 320 what the IADE says
   and credits 153 what its goods took off the stock, at the rate they came in
   at. The gap to the rate of the IADE's day is in the same entry: a gain on

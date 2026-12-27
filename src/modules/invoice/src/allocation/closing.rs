@@ -13,9 +13,9 @@
 //! that ended the last one closes what is left:
 //! - What is still to pay, all of it, whichever line it stands on. The goods are
 //!   back, so nobody owes it.
-//! - Of what was taken too much, only what old returns rounded up: what they
-//!   took of a line, less the exact share of their goods. The rest is a net a
-//!   person typed into an old price credit. It stays the customer's.
+//! - A down payment already reduced the bill. An old return may also have
+//!   rounded up. Keep the customer's credit only for what went past both
+//!   the goods and the bill after allowing for that rounding.
 //!
 //! A line that ends while others stand closes its own difference by the same
 //! two, read for that line, and never more than the invoice has left.
@@ -30,10 +30,8 @@
 //! closed at the invoice's end, whichever document that stands beside, and the
 //! document that next ends the invoice closes what is left then. A difference
 //! stays closed only where the lines that are still ended leave that much
-//! themselves: their goods are back whatever becomes of the others. On an invoice with no document
-//! from before schema 43 all there is to close is the smallest amounts of tax
-//! that rounding on the total put on a line, so there a void opens what its
-//! return closed and nothing else.
+//! themselves. An old return can have cut what a later return took even
+//! after the old return itself has been voided.
 
 use xlarge_platform::formula;
 
@@ -175,10 +173,11 @@ impl Credits {
 
     /// Whether nothing of a line can come back any more.
     fn ended(&self, line: &Line) -> bool {
-        let did = self.documents_of(line);
         line.row.line_kind == "down_payment"
-            || did.took.net >= line.net
-            || did.goods >= line.row.qty
+            || self
+                .documents
+                .get(&line.row.id)
+                .is_some_and(Documents::ended)
     }
 
     /// Whether nothing of the invoice can.
@@ -214,14 +213,12 @@ impl Credits {
         Ok(left)
     }
 
-    /// What the lines that have ended leave together. A down payment leaves what
-    /// it took off the invoice.
+    /// Only goods that stay back can keep a difference closed. A down
+    /// payment still reduces the invoice when a return is voided.
     fn ended_leave(&self, lines: &[Line], places: u32) -> Result<Returned> {
         let mut leave = Returned::default();
         for line in lines.iter().filter(|line| self.ended(line)) {
-            if line.row.line_kind == "down_payment" {
-                leave.add(&Returned::of_line(line));
-            } else {
+            if line.row.line_kind != "down_payment" {
                 leave.add(&self.own(line, places)?);
             }
         }
@@ -241,14 +238,23 @@ impl Credits {
         places: u32,
     ) -> Result<Option<Returned>> {
         let whole = invoice.less(&self.total);
-        let left = if whole.net.is_zero() || (!more && self.all_ended(lines)) {
+        // A deduction or an old credit can use up the net before the goods come back.
+        let left = if !more && self.all_ended(lines) {
+            // A down payment alone can put the documents past the invoice.
+            // Keep only credit that also went past a goods line.
             let (mut took, mut rounded) = (Returned::default(), Returned::default());
+            let mut on_lines = Returned::default();
             for line in lines {
-                took.add(&self.documents_of(line).took);
-                rounded.add(&self.rounded_up(line, places)?);
+                let of = self.documents_of(line).took;
+                let up = self.rounded_up(line, places)?;
+                if line.row.line_kind != "down_payment" {
+                    on_lines.add(&typed(&of.less(&Returned::of_line(line)), &up));
+                }
+                took.add(&of);
+                rounded.add(&up);
             }
             let mut left = whole;
-            left.add(&typed(&took.less(invoice), &rounded));
+            left.add(&typed(&took.less(invoice), &rounded).at_most(&on_lines));
             left
         } else if self.ended(line) {
             let counted = self.lines.get(&line.row.id).cloned().unwrap_or_default();
@@ -331,7 +337,7 @@ impl Standing {
         places: u32,
     ) -> Result<Vec<Closing>> {
         let own = format!("return:{id}");
-        let given_back = self.credits.older && !self.credits.all_ended(lines);
+        let given_back = !self.credits.all_ended(lines);
         let mut leave = self.credits.ended_leave(lines, places)?;
         let mut out = Vec::new();
         for (closing, opened) in entries(self.closed.clone()) {

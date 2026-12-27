@@ -109,11 +109,14 @@ impl Credits {
         let fraction = line.row.withholding_fraction;
         let share = fraction.unwrap_or_default();
         let total = before.net + net;
-        // A down payment taken off the invoice ends it before its lines do.
-        let ends = self.total.net + net >= invoice.net;
-        if last || total >= line.net || ends {
-            // The one that ends the invoice is asked for all the invoice has
-            // left: what old documents left on another line may fit in it.
+        if last || total >= line.net {
+            // Even a single cent can belong to goods still with the customer.
+            // Ask for the invoice's remaining tax only on its last line.
+            let ends = self.total.net + net >= invoice.net
+                && self
+                    .documents
+                    .iter()
+                    .all(|(id, did)| id == &line.row.id || did.ended());
             let left = if ends {
                 invoice.less(&self.total)
             } else {
