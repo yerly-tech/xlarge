@@ -1027,3 +1027,214 @@ async fn a_returned_order_ends_when_a_person_deals_with_it() -> Result<()> {
     assert_eq!(road.payments().await?, 1);
     Ok(())
 }
+
+/// PayTR's status page knows a success of a test's 1200 lira, and no return.
+const NO_RETURN: &str = r#"{"status":"success","payment_amount":"1200","payment_total":"1200","currency":"TL","test_mode":"1"}"#;
+
+/// An order PayTR gave 45 of 1200 back of, asked about once, and the time.
+async fn returned_order() -> Result<(Road, Ctx, String, chrono::DateTime<Utc>)> {
+    let road = Road::open(false).await?;
+    let now = Utc::now();
+    road.at(now);
+    let order = road.start().await?;
+    road.paytr.knows(&order, &returned("45"));
+    assert_eq!(road.ask().await?.asked, 1);
+    assert_eq!(road.unplaced().await?, ["payment.paytr_given_back"]);
+    let ctx = machine(&road).await?;
+    Ok((road, ctx, order, now))
+}
+
+/// Five days of the job, every hour. How often PayTR was asked.
+async fn five_days(road: &Road, ctx: &Ctx, from: chrono::DateTime<Utc>) -> Result<usize> {
+    let mut asked = 0;
+    for hour in 1..=(5 * 24) {
+        road.at(from + Duration::hours(hour));
+        asked += job(road, ctx).await?.asked;
+    }
+    Ok(asked)
+}
+
+/// What is kept of the one order, but for when it is asked about.
+async fn kept(road: &Road) -> Result<Vec<Value>> {
+    road.rows("SELECT state, unplaced, reason, unnoted, returned_what, dealt_at FROM payment_try")
+        .await
+}
+
+/// PayTR gave a part back and a person closed that, before PayTR's `notices` of
+/// the order or after them. Whatever the notices say, and however often, PayTR
+/// is asked about the order to its last turn and no further, and one more
+/// return it names lists the order again. The invoice gets none of its money.
+async fn asked_to_the_last_turn(notices: &[Said], closed_first: bool, state: &str) -> Result<()> {
+    let (road, ctx, order, began) = returned_order().await?;
+    if closed_first {
+        engine::dealt_with(road.ctx(), &order).await?;
+    }
+    for said in notices {
+        let body = match said {
+            Said::Refused => fake::refused(&order, AMOUNT),
+            _ => fake::paid(&order, AMOUNT),
+        };
+        assert_eq!(engine::paytr_told(&ctx, &body).await?.said, *said);
+        let once = road.rows("SELECT * FROM payment_try").await?;
+        let again = engine::paytr_told(&ctx, &body).await?.said;
+        assert_eq!(again, Said::Before);
+        assert_eq!(road.rows("SELECT * FROM payment_try").await?, once);
+    }
+    if !closed_first {
+        engine::dealt_with(road.ctx(), &order).await?;
+    }
+    let closed = kept(&road).await?;
+    assert_eq!(closed[0]["state"], state);
+
+    // The same return again is no news.
+    road.at(began + Duration::minutes(6));
+    assert_eq!(job(&road, &ctx).await?.asked, 1, "after the notice");
+    assert_eq!(kept(&road).await?, closed);
+    assert!(road.unplaced().await?.is_empty());
+
+    road.paytr.knows(&order, &returned("1200"));
+    road.at(began + Duration::minutes(20));
+    assert_eq!(job(&road, &ctx).await?.asked, 1);
+    assert_eq!(road.unplaced().await?, ["payment.paytr_given_back"]);
+    engine::dealt_with(road.ctx(), &order).await?;
+
+    // Eleven turns in all, as for an order no notice came for.
+    let rest = five_days(&road, &ctx, began + Duration::minutes(20)).await?;
+    assert_eq!(rest, 11 - 3);
+    assert_eq!(kept(&road).await?[0]["state"], state);
+    assert!(road.unplaced().await?.is_empty());
+    assert_eq!(road.payments().await?, 0);
+
+    let second = road.start().await?;
+    assert_ne!(second, order);
+    engine::paytr_told(&ctx, &fake::paid(&second, AMOUNT)).await?;
+    assert_eq!(road.payments().await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_success_does_not_end_the_asking_about_a_closed_return() -> Result<()> {
+    asked_to_the_last_turn(&[Said::Unplaced], true, "paid").await
+}
+
+#[tokio::test]
+async fn a_refusal_does_not_end_the_asking_about_a_closed_return() -> Result<()> {
+    asked_to_the_last_turn(&[Said::Refused], true, "refused").await
+}
+
+#[tokio::test]
+async fn a_success_after_a_refusal_does_not_end_the_asking_about_a_closed_return() -> Result<()> {
+    asked_to_the_last_turn(&[Said::Refused, Said::Unplaced], true, "paid").await
+}
+
+#[tokio::test]
+async fn a_success_before_a_person_closed_the_return_does_not_end_the_asking() -> Result<()> {
+    asked_to_the_last_turn(&[Said::Unplaced], false, "paid").await
+}
+
+#[tokio::test]
+async fn a_refusal_before_a_person_closed_the_return_does_not_end_the_asking() -> Result<()> {
+    asked_to_the_last_turn(&[Said::Refused], false, "refused").await
+}
+
+/// The notice comes while PayTR is being asked about an order whose return a
+/// person closed, and the answer names one more return.
+#[tokio::test]
+async fn a_notice_during_the_question_does_not_end_the_asking() -> Result<()> {
+    let (road, ctx, order, began) = returned_order().await?;
+    engine::dealt_with(road.ctx(), &order).await?;
+    road.at(began + Duration::minutes(6));
+    road.paytr.knows(&order, &returned("60"));
+    let held = held(&road.paytr);
+    let noticed = async {
+        held.asked.notified().await;
+        let said = engine::paytr_told(&ctx, &fake::paid(&order, AMOUNT)).await;
+        held.answer.notify_one();
+        said
+    };
+    let (asked, said) = tokio::join!(job(&road, &ctx), noticed);
+    assert_eq!(asked?.asked, 1);
+    assert_eq!(said?.said, Said::Unplaced);
+    assert_eq!(road.unplaced().await?, ["payment.paytr_given_back"]);
+    let rest = five_days(&road, &ctx, began + Duration::minutes(6)).await?;
+    assert_eq!(rest, 11 - 2);
+    assert_eq!(road.payments().await?, 0);
+    Ok(())
+}
+
+/// PayTR's status page says the success itself, with no return in the answer,
+/// of an order whose return a person closed. That is one turn as any other:
+/// the asking neither ends with it nor goes on for ever.
+#[tokio::test]
+async fn an_answer_of_success_is_one_turn_of_a_closed_return() -> Result<()> {
+    let (road, ctx, order, began) = returned_order().await?;
+    engine::dealt_with(road.ctx(), &order).await?;
+    road.paytr.knows(&order, NO_RETURN);
+    for (minutes, asked) in [(6, 1), (7, 0), (20, 1), (21, 0)] {
+        road.at(began + Duration::minutes(minutes));
+        assert_eq!(job(&road, &ctx).await?.asked, asked, "{minutes}");
+        assert_eq!(kept(&road).await?[0]["state"], "paid", "{minutes}");
+        assert!(road.unplaced().await?.is_empty(), "{minutes}");
+    }
+    let rest = five_days(&road, &ctx, began + Duration::minutes(21)).await?;
+    assert_eq!(rest, 11 - 3);
+    assert_eq!(road.payments().await?, 0);
+    Ok(())
+}
+
+/// PayTR refused by its notice, and its status page then says that it took the
+/// money: the money wins, as it does when two notices say so, and an order PayTR
+/// gave money back of still takes no payment and lists nothing a person closed.
+#[tokio::test]
+async fn a_success_the_status_page_says_after_a_refusal_wins_as_a_notice_does() -> Result<()> {
+    let mut ends = Vec::new();
+    for by_notice in [true, false] {
+        let (road, ctx, order, began) = returned_order().await?;
+        engine::dealt_with(road.ctx(), &order).await?;
+        engine::paytr_told(&ctx, &fake::refused(&order, AMOUNT)).await?;
+        assert_eq!(kept(&road).await?[0]["state"], "refused");
+        if by_notice {
+            engine::paytr_told(&ctx, &fake::paid(&order, AMOUNT)).await?;
+        } else {
+            road.paytr.knows(&order, NO_RETURN);
+            road.at(began + Duration::minutes(6));
+            assert_eq!(job(&road, &ctx).await?.asked, 1);
+        }
+        assert!(road.unplaced().await?.is_empty(), "by notice {by_notice}");
+        assert_eq!(road.payments().await?, 0, "by notice {by_notice}");
+        ends.push(
+            road.rows("SELECT state, unplaced, reason, dealt_at != NONE AS dealt FROM payment_try")
+                .await?,
+        );
+    }
+    assert_eq!(ends[0], ends[1]);
+    assert_eq!(ends[0][0]["state"], "paid");
+    Ok(())
+}
+
+/// PayTR named no return before its notice: the notice ends the asking.
+#[tokio::test]
+async fn a_notice_ends_the_asking_about_an_order_with_no_return() -> Result<()> {
+    for (paid, payments) in [(true, 1), (false, 0)] {
+        let road = Road::open(false).await?;
+        let began = Utc::now();
+        road.at(began);
+        let order = road.start().await?;
+        let ctx = machine(&road).await?;
+        let body = if paid {
+            fake::paid(&order, AMOUNT)
+        } else {
+            fake::refused(&order, AMOUNT)
+        };
+        engine::paytr_told(&ctx, &body).await?;
+        let turns = road
+            .rows("SELECT VALUE id FROM payment_try WHERE next_ask_at != NONE")
+            .await?;
+        assert!(turns.is_empty(), "paid {paid}: {turns:?}");
+        road.paytr.knows(&order, &returned("1200"));
+        assert_eq!(five_days(&road, &ctx, began).await?, 0, "paid {paid}");
+        assert_eq!(road.ask().await?.asked, 0, "paid {paid}");
+        assert_eq!(road.payments().await?, payments, "paid {paid}");
+    }
+    Ok(())
+}

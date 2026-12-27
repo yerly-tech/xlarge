@@ -611,17 +611,18 @@ async fn same_sum(ctx: &Ctx, attempt: &Attempt, told: &PayTrTold) -> Result<()> 
 }
 
 /// PayTR took no money for this order. Kept on the order, whose payment stays
-/// as it is.
+/// as it is. One PayTR gave money back of keeps its turns: see [`open_tries`].
 async fn refused(ctx: &Ctx, attempt: Attempt, order: String, told: &PayTrTold) -> Result<Told> {
     overlap().await;
     let mut written = ctx
         .handle()
         .guarded(
-            "LET $kept = type::record('payment_try', $order).state;
-             IF $kept IN ['paid', 'refused'] { RETURN 'before' };
+            "LET $kept = type::record('payment_try', $order).*;
+             IF $kept.state IN ['paid', 'refused'] { RETURN 'before' };
              UPSERT type::record('payment_try', $order) SET
                  payment = type::record('payment_transaction', $id),
-                 state = 'refused', holds = NONE, page = NONE, next_ask_at = NONE,
+                 state = 'refused', holds = NONE, page = NONE,
+                 next_ask_at = IF $kept.returned_at != NONE { $kept.next_ask_at } ELSE { NONE },
                  trouble = NONE, unnoted = array::append(unnoted ?? [], 'refused'),
                  test = $test, reason = $reason ?? NONE;
              RETURN 'refused'",
@@ -722,8 +723,8 @@ async fn placing(ctx: &Ctx, payment: &str, test: bool, day: &str) -> Result<Plac
 /// another order paid first, or one that is closed, does not move: the money is
 /// kept on this order, by name, for a person to give back. So is an order whose
 /// money PayTR gave back: it never takes the payment, which another order of it
-/// may still pay. `noticed` when PayTR's notice says so, which the chain then
-/// says.
+/// may still pay; and it keeps its turns to be asked about, see [`open_tries`].
+/// `noticed` when PayTR's notice says so, which the chain then says.
 async fn settle(
     ctx: &Ctx,
     attempt: &Attempt,
@@ -809,7 +810,8 @@ impl Settling<'_> {
                  LET $said = IF $unplaced = NONE {{ 'paid' }} ELSE {{ 'unplaced' }};
                  UPSERT type::record('payment_try', $order) SET
                      payment = type::record('payment_transaction', $id),
-                     state = 'paid', holds = NONE, page = NONE, next_ask_at = NONE,
+                     state = 'paid', holds = NONE, page = NONE,
+                     next_ask_at = IF $given_back {{ $kept.next_ask_at }} ELSE {{ NONE }},
                      trouble = NONE, reason = NONE, refused_notice = NONE,
                      dealt_at = IF $given_back {{ $kept.dealt_at }} ELSE {{ NONE }},
                      dealt_by = IF $given_back {{ $kept.dealt_by }} ELSE {{ NONE }},
@@ -881,7 +883,7 @@ pub struct AskedAbout {
     /// PayTR's page is closed and PayTR knows no payment: another try may be
     /// made.
     pub lapsed: usize,
-    /// Still not known.
+    /// Still not known, or asked only whether more was given back.
     pub waiting: usize,
     /// Payments that were done and on no invoice, or whose credits were not
     /// given, and now are.
@@ -944,7 +946,16 @@ pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
             Err(err) => Err(err),
         };
         match taken {
-            Ok(Some(_)) => came_to.paid += 1,
+            Ok(Some(_)) => {
+                // One that keeps its turns has used this one. A refused order PayTR
+                // now says it took the money of is settled as by its notice.
+                ask_later(ctx, one, now, None).await?;
+                if one.state == "paid" {
+                    came_to.waiting += 1;
+                } else {
+                    came_to.paid += 1;
+                }
+            }
             Ok(None) if one.state == "open" && one.is_over(now) => {
                 lapse(ctx, &one.order).await?;
                 came_to.lapsed += 1;
@@ -1040,16 +1051,17 @@ impl Try {
     }
 }
 
-/// The open orders, oldest first: every one, or those due at `due`. One a
-/// person ended for its return is asked about to its last turn, as PayTR may
-/// name another return.
+/// The open orders, oldest first: every one, or those due at `due`. One PayTR
+/// gave money back of is asked about to its last turn, as PayTR may name
+/// another return: neither the person who closed the return nor a notice ends
+/// that. With no turn left it is asked about no more.
 async fn open_tries(handle: &Handle, due: Option<DateTime<Utc>>) -> Result<Vec<Try>> {
     let mut response = handle
         .conn()
         .query(format!(
             "SELECT {TRY_FIELDS}, id FROM payment_try
              WHERE (state = 'open'
-                    OR (state = 'lapsed' AND returned_at != NONE AND next_ask_at != NONE))
+                    OR (returned_at != NONE AND next_ask_at != NONE))
                    AND ($due = NONE OR next_ask_at <= $due)
                    AND ($due = NONE OR next_ask_at != NONE)
              ORDER BY id LIMIT {MOST_AT_ONCE}"
@@ -1060,6 +1072,9 @@ async fn open_tries(handle: &Handle, due: Option<DateTime<Utc>>) -> Result<Vec<T
     response.take(0).map_err(AppError::from)
 }
 
+/// This turn is used, and the next one is set, if one is left. An order a
+/// notice ended meanwhile keeps the end, unless it still had a turn for its
+/// return.
 async fn ask_later(ctx: &Ctx, one: &Try, now: DateTime<Utc>, trouble: Option<&str>) -> Result<()> {
     let next = usize::try_from(one.asks + 1)
         .ok()
@@ -1070,7 +1085,8 @@ async fn ask_later(ctx: &Ctx, one: &Try, now: DateTime<Utc>, trouble: Option<&st
             "UPDATE type::record('payment_try', $order) SET
                  asks = asks + 1, trouble = $trouble ?? NONE,
                  next_ask_at = IF $next = NULL OR $next = NONE { NONE } ELSE { <datetime>$next }
-             WHERE state = 'open' OR (state = 'lapsed' AND returned_at != NONE)",
+             WHERE state = 'open'
+                   OR (returned_at != NONE AND (state = 'lapsed' OR next_ask_at != NONE))",
         )
         .bind("order", one.order.clone())
         .bind("trouble", trouble)
