@@ -143,17 +143,23 @@ async fn an_asset_cannot_be_its_own_parent_or_its_parent_s_parent() -> Result<()
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn two_people_closing_an_asset_loop_at_once_cannot_both_win() -> Result<()> {
     for window in [false, true] {
+        let t = ready().await?;
         for round in 0..20 {
-            let db = Db::in_memory().await?;
-            let t = workspace(&db, &format!("acme{round}")).await?;
-            raw(&t, "CREATE equipment:a SET code = 'A', name = 'A'").await?;
-            raw(&t, "CREATE equipment:b SET code = 'B', name = 'B'").await?;
+            for id in ["a", "b"] {
+                raw(
+                    &t,
+                    &format!(
+                        "CREATE equipment:{id}{round} SET code = '{id}{round}', name = '{id}'"
+                    ),
+                )
+                .await?;
+            }
             let pause = if window { "SLEEP 15ms;" } else { "" };
             let mut tasks = Vec::new();
             for (who, over) in [("a", "b"), ("b", "a")] {
                 let own = t.own_session().await?;
                 let body = format!(
-                    "{pause} UPDATE equipment:{who} SET parent = equipment:{over}, version += 1"
+                    "{pause} UPDATE equipment:{who}{round} SET parent = equipment:{over}{round}, version += 1"
                 );
                 tasks.push(tokio::spawn(async move {
                     own.guarded(body).run().await.map(|_| ())

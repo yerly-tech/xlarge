@@ -337,29 +337,30 @@ export function ReportCard(props: { report: Report }) {
         </span>
       </div>
       <div class="flex flex-wrap gap-1.5" role="group" aria-label={t("report.period")}>
-        <For each={shown().chips}>
+        {/* A report can filter one field twice. Keep the controls of unchanged conditions. */}
+        <For each={shown().chips} keyed={(chip) => JSON.stringify(chip)}>
           {(chip, at) => (
             <span class="inline-flex items-center gap-1 rounded-full border border-xl-stroke bg-xl-field px-2 py-1 text-xs text-xl-navy">
               <Show
-                when={chip.kind === "filter" && chip.op !== "is_empty" && chip.value !== null && typeof chip.value !== "object"}
-                fallback={<span>{chipText(chip)}</span>}
+                when={chip().kind === "filter" && chip().op !== "is_empty" && chip().value !== null && typeof chip().value !== "object"}
+                fallback={<span>{chipText(chip())}</span>}
               >
-                <span>{t(chip.label)} {t(`report.op.${chip.op ?? "eq"}`)}</span>
+                <span>{t(chip().label)} {t(`report.op.${chip().op ?? "eq"}`)}</span>
                 <input
                   class="w-20 rounded bg-transparent px-1 text-xs text-xl-navy outline-none focus:bg-xl-card"
-                  value={text(chip.value)}
-                  aria-label={t(chip.label)}
-                  onChange={(event) => changeFilter(chip, at(), event.currentTarget.value)}
+                  value={text(chip().value)}
+                  aria-label={t(chip().label)}
+                  onChange={(event) => changeFilter(chip(), at(), event.currentTarget.value)}
                 />
               </Show>
-              <Show when={chip.kind === "period"}>
+              <Show when={chip().kind === "period"}>
                 <select
                   class="bg-transparent text-xs text-xl-navy outline-none"
                   value=""
                   aria-label={t("report.period")}
                   onChange={(event) => changePeriod(event.currentTarget.value)}
                 >
-                  <option value="">{chip.from} – {chip.to}</option>
+                  <option value="">{chip().from} – {chip().to}</option>
                   <For each={["today", "tomorrow", "yesterday", "this_week", "last_week", "this_month", "last_month", "this_year", "last_year"]}>
                     {(period) => <option value={period}>{t(`report.period.${period}`)}</option>}
                   </For>
@@ -370,7 +371,7 @@ export function ReportCard(props: { report: Report }) {
                 class="cursor-pointer px-0.5 text-xl-faint hover:text-xl-navy"
                 aria-label={t("report.chip.remove")}
                 title={t("report.chip.remove")}
-                onClick={() => void again(without(chip, at()))}
+                onClick={() => void again(without(chip(), at()))}
               >
                 ×
               </button>

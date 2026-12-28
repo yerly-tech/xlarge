@@ -704,10 +704,7 @@ async fn small_returns_leave_the_rest_of_the_line_its_vat() -> Result<()> {
     check_reversed(&world, id).await
 }
 
-/// The void leaves a kurus of rounding between the VAT the live credit posted
-/// and what the invoice's VAT now converts to. The next credit takes it: its
-/// VAT is a kurus below nought beside a gross above it, and the run that
-/// posted it finds it right.
+/// The void settles the one kurus of VAT. The next credit has none to move.
 #[tokio::test]
 async fn a_small_credit_after_a_void_is_posted_once() -> Result<()> {
     let world = closing_world("KWD").await?;
@@ -723,11 +720,12 @@ async fn a_small_credit_after_a_void_is_posted_once() -> Result<()> {
     let (_, voiding) = return_part(&world, id, 1, "1").await?;
     credit_at(&world, id, 2, "0.30").await?;
     collections::void_return(&world.ctx, voiding).await?;
+    twice(&world).await?;
+    assert_eq!(books(&world).await?.output_vat, d("1.09"));
     let small = credit_at(&world, id, 2, "0.01").await?;
     twice(&world).await?;
     let entry = posted(&world.handle, &format!("note:{}", small.id)).await?;
-    let vat = entry.iter().find(|line| line.0 == "391").expect("the VAT");
-    assert_eq!((vat.1, vat.2), (d("0"), d("0.01")));
+    assert!(!entry.iter().any(|line| line.0 == "391"));
     credit_at(&world, id, 2, "0.09").await?;
     credit_at(&world, id, 1, "0.30").await?;
     check_reversed(&world, id).await

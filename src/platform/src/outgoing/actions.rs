@@ -19,6 +19,19 @@ struct ReplyTo {
     company: Option<String>,
 }
 
+/// Only this mail setting accepts a workspace company instead of
+/// using the one the person is working in.
+pub const WRITE_COMPANIES: &[crate::registry::WriteCompany] = &[crate::registry::WriteCompany {
+    action: "mail.set_reply_to",
+    fields: &["company"],
+    resolve: |ctx, input| {
+        Box::pin(async move {
+            let given: ReplyTo = crate::wire::read(input)?;
+            Ok(Some(reply_company(ctx, given.company)))
+        })
+    },
+}];
+
 /// What each write of the outbox is about, for the chain (spec 008): the mail.
 pub const SUBJECTS: &[crate::registry::SubjectDef] = &[
     crate::registry::SubjectDef {

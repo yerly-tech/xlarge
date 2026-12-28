@@ -82,3 +82,61 @@ pub use doors::{SUBJECTS, definitions, seed};
 pub use programs::{
     add_program, add_reward, add_rule, change_program, program, programs, rewards, rules,
 };
+
+use xlarge_platform::registry::WriteCompany;
+use xlarge_platform::wire::read;
+
+pub const WRITE_COMPANIES: &[WriteCompany] = &[
+    for_program("loyalty.add_rule"),
+    for_program("loyalty.add_reward"),
+    for_program("loyalty.issue_card"),
+    for_program("loyalty.issue_code"),
+    for_document("loyalty.apply"),
+    for_document("loyalty.earn"),
+    WriteCompany {
+        action: "loyalty.redeem_reward",
+        fields: &["card", "id"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let id: String = read(if input["id"].is_null() {
+                    input["card"].clone()
+                } else {
+                    input["id"].clone()
+                })?;
+                Ok(Some(card(ctx.handle(), &id).await?.company))
+            })
+        },
+    },
+];
+
+const fn for_program(action: &'static str) -> WriteCompany {
+    WriteCompany {
+        action,
+        fields: &["program"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let id: String = read(input["program"].clone())?;
+                Ok(Some(program(ctx.handle(), &id).await?.company))
+            })
+        },
+    }
+}
+
+const fn for_document(action: &'static str) -> WriteCompany {
+    WriteCompany {
+        action,
+        fields: &["documentKind", "document"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let kind: String = read(input["documentKind"].clone())?;
+                let document: String = read(input["document"].clone())?;
+                document_company(ctx, &kind.trim().to_lowercase(), &document)
+                    .await?
+                    .map(Some)
+                    .ok_or_else(|| {
+                        AppError::not_found("loyalty.no_such_document").on_field("document")
+                    })
+            })
+        },
+    }
+}

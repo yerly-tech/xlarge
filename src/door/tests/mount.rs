@@ -123,6 +123,11 @@ fn the_books_set_mounts_no_sales_stock_or_purchase() {
             .contains(&xlarge_module_invoice::SCHEMA)
     );
     assert!(mount.schema_texts().contains(&xlarge_module_sales::SCHEMA));
+    assert!(
+        mount
+            .schema_texts()
+            .contains(&xlarge_module_accounting::BACKFILL_INDEXES)
+    );
 }
 
 #[test]

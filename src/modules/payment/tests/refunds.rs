@@ -1172,6 +1172,7 @@ async fn sale_cancelled_after_voiding_the_return_clears_receivable_and_fx() -> R
     twice(w).await?;
     engine::refund(&w.owner, &p.transaction, 1).await?;
     twice(w).await?;
+    let fx = format!("fx:void_return:{}", back.id);
     collections::void_return(&w.owner, back).await?;
     twice(w).await?;
     at(w, "2026-12-10T09:00:00Z");
@@ -1181,15 +1182,18 @@ async fn sale_cancelled_after_voiding_the_return_clears_receivable_and_fx() -> R
     let b = books(&w.handle).await?;
     assert!(!b.contains_key("120") && !b.contains_key("102"), "{b:?}");
     assert_eq!(b["646"] + b["656"], Decimal::ZERO);
-    assert_eq!(
-        entries(&w.handle, &format!("fx:cancel:{}", w.invoice)).await?[0].1,
-        "2026-12-10"
+    // The void already cleared the difference.
+    assert_eq!(entries(&w.handle, &fx).await?[0].1, "2026-11-20");
+    assert!(
+        entries(&w.handle, &format!("fx:cancel:{}", w.invoice))
+            .await?
+            .is_empty()
     );
     Ok(())
 }
 
 #[tokio::test]
-async fn final_debit_clears_the_last_kurus_once() -> Result<()> {
+async fn a_cent_of_credit_after_a_refund_needs_no_closing_gain() -> Result<()> {
     let p = paid("0.02", "41.30", 2, "42.30").await?;
     let w = &p.world;
     twice(w).await?;
@@ -1197,6 +1201,34 @@ async fn final_debit_clears_the_last_kurus_once() -> Result<()> {
     twice(w).await?;
     engine::refund(&w.owner, &p.transaction, 1).await?;
     twice(w).await?;
+    // One cent at 41.30, even though two cents rounded to 83 kurus.
+    assert_eq!(books(&w.handle).await?["120"], d("-0.41"));
+    let id = note(w, d("0.01"), true).await?;
+    twice(w).await?;
+    assert_eq!(open(w).await?, Decimal::ZERO);
+    assert!(!books(&w.handle).await?.contains_key("120"));
+    assert!(
+        entries(&w.handle, &format!("fx:note:{id}"))
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn final_debit_clears_the_last_kurus_once() -> Result<()> {
+    let p = paid("0.03", "41.30", 3, "42.30").await?;
+    let w = &p.world;
+    twice(w).await?;
+    note(w, d("0.03"), false).await?;
+    twice(w).await?;
+    engine::refund(&w.owner, &p.transaction, 1).await?;
+    twice(w).await?;
+    // Two cents of credit round to 83 kurus. Each debit rounds to 41.
+    assert_eq!(books(&w.handle).await?["120"], d("-0.83"));
+    note(w, d("0.01"), true).await?;
+    twice(w).await?;
+    assert_eq!(books(&w.handle).await?["120"], d("-0.42"));
     let id = note(w, d("0.01"), true).await?;
     at(w, "2026-12-11T09:00:00Z");
     twice(w).await?;

@@ -1,0 +1,1 @@
+- Returns and price credits now share the amount left after down payments. Voiding a return or payment keeps issued credits intact and posts any difference separately. On a prepaid sale the exchange difference follows the customer account of a posted debit note.

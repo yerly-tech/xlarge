@@ -989,8 +989,9 @@ async fn live_payments_of(world: &World, bank_id: &str) -> Result<i64> {
 /// line write found nothing to change and said nothing (invariant 465).
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn one_line_confirmed_twice_at_once_pays_once() -> Result<()> {
+    // Each round races fresh invoices and a distinct bank reference.
+    let world = ready().await?;
     for round in 0..20 {
-        let world = ready().await?;
         let first = an_invoice(&world, None, "1000").await?;
         let second = an_invoice(&world, None, "1000").await?;
         let bank_id = format!("R-{round}");
@@ -1055,8 +1056,9 @@ async fn one_line_confirmed_twice_at_once_pays_once() -> Result<()> {
 /// set aside with a payment recorded from it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn a_line_confirmed_and_ignored_at_once_ends_one_way() -> Result<()> {
+    // Each round races fresh invoices and a distinct bank reference.
+    let world = ready().await?;
     for round in 0..20 {
-        let world = ready().await?;
         let invoice = an_invoice(&world, None, "1000").await?;
         let bank_id = format!("R-{round}");
         let line = banking::add_line(

@@ -128,8 +128,12 @@ pub async fn invoiced_month(ctx: &Ctx, month: Option<&str>) -> Result<InvoicedMo
                 net += sign * line.net.unwrap_or(line_net);
             }
         }
-        if head.currency != head.base_currency {
-            net *= head.rate.unwrap_or(Decimal::ZERO);
+        if let Some(rate) = crate::invoices::exchange_rate(
+            &head.currency,
+            &head.base_currency,
+            Some(head.rate.unwrap_or_default()),
+        ) {
+            net *= rate;
         }
         let row = rows
             .entry(head.person.clone())

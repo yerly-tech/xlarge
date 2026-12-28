@@ -46,6 +46,7 @@ pub(crate) struct Posted {
 #[derive(Deserialize, SurrealValue)]
 pub(crate) struct PostedLine {
     pub account: String,
+    pub partner: Option<String>,
     pub debit: Decimal,
     pub credit: Decimal,
 }

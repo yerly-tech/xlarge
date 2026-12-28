@@ -336,3 +336,182 @@ async fn a_records_conversation_and_history_stay_in_its_company() {
     let written = call(&server, &owner, "talk.write", write("And now?", vec![])).await;
     assert_eq!(written["told"], 0);
 }
+
+/// The asker belongs to both companies and works in the first. The
+/// manager deciding there may belong to the second company too.
+async fn approval_pair(both: bool) -> (Fixture, String, String) {
+    let server = ready().await;
+    let owner = server.owner().await;
+    call(
+        &server,
+        &owner,
+        "identity.add_company",
+        json!({"id":"south","name":"South"}),
+    )
+    .await;
+    let handle = server.db.tenant(&server.tenant).await.expect("tenant");
+    let manager = async |email: &str, south: bool| {
+        let token = server.joins_as(email, Role::Manager).await;
+        let id = identity::get_user(&handle, email)
+            .await
+            .expect("manager")
+            .id;
+        identity::add_company_member(&handle, "the", &id)
+            .await
+            .expect("first company");
+        if south {
+            identity::add_company_member(&handle, "south", &id)
+                .await
+                .expect("second company");
+            call(
+                &server,
+                &token,
+                "shell.set_company",
+                json!({"company":"the"}),
+            )
+            .await;
+        }
+        token
+    };
+    let asker = manager("asker@example.com", true).await;
+    let decider = manager("decider@example.com", both).await;
+    (server, asker, decider)
+}
+
+async fn approve_once(
+    server: &Fixture,
+    asker: &str,
+    decider: &str,
+    action: &str,
+    input: Value,
+) -> Value {
+    let handle = server.db.tenant(&server.tenant).await.expect("tenant");
+    xlarge_platform::approval::ensure_default_policy(
+        &handle,
+        &format!("action:{action}"),
+        &["manager"],
+    )
+    .await
+    .expect("policy");
+    let waiting = call(server, asker, action, input).await;
+    assert_eq!(waiting["waiting"], true, "{waiting}");
+    let inbox = call(server, decider, "approvals.inbox", json!({})).await;
+    let decision = json!({"step":inbox["rows"][0]["id"],"decision":"approved"});
+    let result = call(server, decider, "approvals.decide", decision.clone()).await;
+    assert_eq!(result["request"], waiting["request"]);
+    let (status, _) = ask(server, decider, "approvals.decide", decision).await;
+    assert_ne!(status, 200, "a second decision");
+    result
+}
+
+#[tokio::test]
+async fn approval_memberships_allow_managing_a_rule_once() {
+    let (server, asker, decider) = approval_pair(true).await;
+    let rule = call(&server,&asker,"automation.put",json!({"name":"Greet a partner","model":"partner","when":"created",
+        "actions":[{"kind":"mail","address":"desk@example.com","subject":"Hello","body":"Welcome"}]})).await;
+    let handle = server.db.tenant(&server.tenant).await.expect("tenant");
+    let id = rule["id"].as_str().expect("rule id");
+    let version = async || {
+        let value: Option<i64> = handle
+            .conn()
+            .query("SELECT VALUE version FROM ONLY type::record('automation_rule', $id)")
+            .bind(("id", id.to_owned()))
+            .await
+            .expect("read")
+            .take(0)
+            .expect("version");
+        value.expect("rule")
+    };
+    let before = version().await;
+    let result = approve_once(
+        &server,
+        &asker,
+        &decider,
+        "automation.set",
+        json!({"id":id,"version":before,"enabled":false}),
+    )
+    .await;
+    assert_eq!(result["ran"], "done", "{result}");
+    assert_eq!(version().await, before + 1);
+    let rules = call(&server, &decider, "automation.rules", json!({})).await;
+    assert_eq!(rules["rows"][0]["enabled"], false);
+}
+
+#[tokio::test]
+async fn approval_memberships_allow_committing_a_two_company_import_once() {
+    let (server, asker, decider) = approval_pair(true).await;
+    call(&server,&asker,"bank.add_account",json!({"name":"Main","bank":"Demo","iban":"TR330006100519786457841326","ledgerAccount":"102"})).await;
+    let job = call(&server,&asker,"imports.start",json!({"action":"bank.add_line","rows":"account,day,amount,description\nMain,2026-09-30,100,EFT\n"})).await;
+    let result = approve_once(
+        &server,
+        &asker,
+        &decider,
+        "imports.commit",
+        json!({"id":job["id"]}),
+    )
+    .await;
+    assert_eq!(result["ran"], "done", "{result}");
+    let handle = server.db.tenant(&server.tenant).await.expect("tenant");
+    let rows: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE description FROM bank_line WHERE description = 'EFT'")
+        .await
+        .expect("read")
+        .take(0)
+        .expect("lines");
+    assert_eq!(rows, ["EFT"]);
+}
+
+#[tokio::test]
+async fn approval_memberships_keep_another_companys_task_out_of_reach() {
+    let (server, asker, decider) = approval_pair(false).await;
+    xlarge_platform::entitlement::grant(&server.db, server.tenant.as_str(), "project", None, None)
+        .await
+        .expect("project");
+    call(
+        &server,
+        &asker,
+        "shell.set_company",
+        json!({"company":"south"}),
+    )
+    .await;
+    let project = call(
+        &server,
+        &asker,
+        "project.create",
+        json!({"name":"South works"}),
+    )
+    .await;
+    let task = call(
+        &server,
+        &asker,
+        "project.add_task",
+        json!({"id":project["id"],"name":"Install"}),
+    )
+    .await;
+    call(
+        &server,
+        &asker,
+        "shell.set_company",
+        json!({"company":"the"}),
+    )
+    .await;
+    let result = approve_once(
+        &server,
+        &asker,
+        &decider,
+        "project.log_hours",
+        json!({"task":task["id"],"hours":"2","text":"Install"}),
+    )
+    .await;
+    assert_eq!(result["ran"], "project.no_such_task", "{result}");
+    let handle = server.db.tenant(&server.tenant).await.expect("tenant");
+    let hours: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM project_hours")
+        .await
+        .expect("read")
+        .take(0)
+        .expect("hours");
+    assert!(hours.is_empty());
+}

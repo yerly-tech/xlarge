@@ -230,6 +230,16 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          asked for a search. What was typed travels as the bound `$query`",
     ),
     (
+        "modules/accounting/src/ledger.rs",
+        "base_count",
+        "the first fixed SELECT from journal_counts, with no input",
+    ),
+    (
+        "modules/accounting/src/ledger.rs",
+        "mirror_count",
+        "the second fixed SELECT from journal_counts, with no input",
+    ),
+    (
         "modules/accounting/src/ledger/corrections.rs",
         "take",
         "`series::taking(...)` for a journal entry's number, counted in the year \
@@ -1563,6 +1573,11 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          field names and its own fixed SurrealQL; every value from the caller, \
          including the limit and each filter, is a bound parameter (spec 148, \
          part D)",
+    ),
+    (
+        "platform/src/schema.rs",
+        "INVALIDATE",
+        "the fixed epoch update shared by import boundaries, expiry and manual repair",
     ),
     (
         "platform/src/schema.rs",

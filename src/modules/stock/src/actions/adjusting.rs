@@ -16,7 +16,7 @@ use super::moving::{Named, named};
 
 /// The company whose shelf a difference changes: the place it arrives in when
 /// that is a shelf, and otherwise the one it leaves.
-async fn shelf_company(handle: &Handle, from: &str, to: &str) -> Result<String> {
+pub(super) async fn shelf_company(handle: &Handle, from: &str, to: &str) -> Result<String> {
     let shelf = if to_is_internal(handle, to).await? {
         to
     } else {

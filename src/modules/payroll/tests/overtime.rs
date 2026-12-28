@@ -18,16 +18,16 @@ fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a decimal")
 }
 
-async fn setup() -> Result<(Db, Handle, Ctx)> {
+async fn setup(timezone: &str, now: &str) -> Result<(Db, Handle, Ctx)> {
     let db = Db::in_memory()
         .await?
-        .with_clock(Clock::fixed("2026-10-14T09:00:00Z").expect("an instant"));
+        .with_clock(Clock::fixed(now).expect("an instant"));
     tenant::create(
         &db,
         tenant::NewTenant {
             key: "acme".into(),
             name: "Acme".into(),
-            timezone: Some("UTC".into()),
+            timezone: Some(timezone.into()),
             base_currency: None,
             state: None,
         },
@@ -116,8 +116,13 @@ async fn the_year(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
-async fn day_worked(handle: &Handle, person: &str, day: &str) -> Result<()> {
-    for (kind, time) in [("in", "08:00"), ("out", "16:00")] {
+async fn shift(
+    handle: &Handle,
+    person: &str,
+    start: (&str, &str),
+    end: (&str, &str),
+) -> Result<()> {
+    for (kind, (day, at)) in [("in", start), ("out", end)] {
         handle
             .conn()
             .query(
@@ -127,19 +132,20 @@ async fn day_worked(handle: &Handle, person: &str, day: &str) -> Result<()> {
             )
             .bind(("person", person.to_string()))
             .bind(("kind", kind))
-            .bind(("at", format!("{day}T{time}:00Z")))
+            .bind(("at", at.to_string()))
             .bind(("day", day.to_string()))
             .await
+            .map_err(xlarge_platform::error::AppError::from)?
+            .check()
             .map_err(xlarge_platform::error::AppError::from)?;
     }
     Ok(())
 }
 
-#[tokio::test]
-async fn the_week_s_overtime_is_the_month_s_extra_at_the_hourly_cost() -> Result<()> {
-    let (_db, handle, owner) = setup().await?;
+async fn employee(owner: &Ctx) -> Result<(String, String)> {
+    let handle = owner.handle();
     let user = identity::create_user(
-        &handle,
+        handle,
         NewUser {
             email: "ben@acme.test".into(),
             name: "Ben".into(),
@@ -149,7 +155,7 @@ async fn the_week_s_overtime_is_the_month_s_extra_at_the_hourly_cost() -> Result
     )
     .await?;
     let card = xlarge_module_employees::actions::create(
-        &handle,
+        handle,
         "system",
         NewEmployee {
             name: "Ben".into(),
@@ -162,7 +168,7 @@ async fn the_week_s_overtime_is_the_month_s_extra_at_the_hourly_cost() -> Result
     )
     .await?;
     xlarge_module_employees::actions::link_user(
-        &handle,
+        handle,
         Linking {
             id: card.id.clone(),
             version: card.version,
@@ -171,7 +177,7 @@ async fn the_week_s_overtime_is_the_month_s_extra_at_the_hourly_cost() -> Result
     )
     .await?;
     xlarge_module_employees::actions::set_hour_cost(
-        &handle,
+        handle,
         xlarge_module_employees::model::SetHourCost {
             employee: card.id.clone(),
             kurus: 10_000,
@@ -179,9 +185,9 @@ async fn the_week_s_overtime_is_the_month_s_extra_at_the_hourly_cost() -> Result
         },
     )
     .await?;
-    the_year(&owner).await?;
+    the_year(owner).await?;
     cards::create(
-        &owner,
+        owner,
         NewCard {
             employee: card.id.clone(),
             from_on: "2026-01-01".into(),
@@ -193,6 +199,41 @@ async fn the_week_s_overtime_is_the_month_s_extra_at_the_hourly_cost() -> Result
         },
     )
     .await?;
+    Ok((user.id, card.id))
+}
+
+async fn payslip(
+    owner: &Ctx,
+    employee: &str,
+    month: &str,
+) -> Result<xlarge_module_payroll::model::LineRow> {
+    let run = runs::create(
+        owner,
+        NewRun {
+            month: month.into(),
+        },
+    )
+    .await?;
+    let worked = runs::work_out(
+        owner,
+        At {
+            id: run.row.id.clone(),
+            version: run.row.version,
+        },
+    )
+    .await?;
+    let line = worked
+        .lines
+        .into_iter()
+        .find(|line| line.employee == employee)
+        .expect("the payslip");
+    Ok(line)
+}
+
+#[tokio::test]
+async fn the_week_s_overtime_is_the_month_s_extra_at_the_hourly_cost() -> Result<()> {
+    let (_db, handle, owner) = setup("UTC", "2026-10-14T09:00:00Z").await?;
+    let (person, card) = employee(&owner).await?;
     // Six eight-hour days: three hours over forty-five, one and a half times
     // a hundred lira an hour is four hundred and fifty.
     for day in [
@@ -203,31 +244,73 @@ async fn the_week_s_overtime_is_the_month_s_extra_at_the_hourly_cost() -> Result
         "2026-10-09",
         "2026-10-10",
     ] {
-        day_worked(&handle, &user.id, day).await?;
+        shift(
+            &handle,
+            &person,
+            (day, &format!("{day}T08:00:00Z")),
+            (day, &format!("{day}T16:00:00Z")),
+        )
+        .await?;
     }
-    let run = runs::create(
-        &owner,
-        NewRun {
-            month: "2026-10".into(),
-        },
-    )
-    .await?;
-    let worked = runs::work_out(
-        &owner,
-        At {
-            id: run.row.id.clone(),
-            version: run.row.version,
-        },
-    )
-    .await?;
-    let line = worked
-        .lines
-        .iter()
-        .find(|line| line.employee == card.id)
-        .expect("the payslip");
+    let line = payslip(&owner, &card, "2026-10").await?;
     assert_eq!(line.overtime_hours, d("3"));
     assert_eq!(line.overtime_pay, d("450.00"));
     assert_eq!(line.extra, d("450.00"));
     assert!(line.total_pay > d("30000"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_shift_at_month_end_is_paid_once_in_the_month_it_started() -> Result<()> {
+    let (_db, handle, owner) = setup("Europe/Istanbul", "2026-11-02T09:00:00Z").await?;
+    let (person, card) = employee(&owner).await?;
+    // Istanbul 16:00 on Saturday through 02:00 on Sunday.
+    shift(
+        &handle,
+        &person,
+        ("2026-10-31", "2026-10-31T13:00:00Z"),
+        ("2026-11-01", "2026-10-31T23:00:00Z"),
+    )
+    .await?;
+    let october = payslip(&owner, &card, "2026-10").await?;
+    let november = payslip(&owner, &card, "2026-11").await?;
+    assert_eq!(
+        (october.overtime_hours, october.overtime_pay),
+        (d("2"), d("300.00"))
+    );
+    assert_eq!(
+        (november.overtime_hours, november.overtime_pay),
+        (d("0"), d("0"))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn correction_on_the_clock_pays_only_the_extra_quarter_hour_in_october() -> Result<()> {
+    let (_db, handle, owner) = setup("Europe/Istanbul", "2026-11-02T09:00:00Z").await?;
+    let (person, card) = employee(&owner).await?;
+    shift(
+        &handle,
+        &person,
+        ("2026-10-30", "2026-10-30T06:00:00Z"),
+        ("2026-10-30", "2026-10-30T14:00:00Z"),
+    )
+    .await?;
+    xlarge_module_attendance::clock::correct(
+        &owner,
+        xlarge_module_attendance::model::Correcting {
+            person,
+            kind: "in".into(),
+            at: "2026-10-30T08:45".into(),
+            reason: "Badge reader was down".into(),
+            corrects: None,
+        },
+    )
+    .await?;
+    let october = payslip(&owner, &card, "2026-10").await?;
+    assert_eq!(
+        (october.overtime_hours, october.overtime_pay),
+        (d("0.25"), d("37.50"))
+    );
     Ok(())
 }

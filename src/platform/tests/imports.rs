@@ -21,7 +21,7 @@ use xlarge_platform::registry::{
     ActionDef, ActionKind, ActionResult, HookDef, HookResult, Registry, When,
 };
 use xlarge_platform::tenant::{self, NewTenant};
-use xlarge_platform::{audit, entitlement};
+use xlarge_platform::{audit, entitlement, schema};
 
 // ───────────────────────────── the fake module ─────────────────────────────
 
@@ -51,6 +51,10 @@ struct NewThing {
 fn create_thing(ctx: Ctx, input: serde_json::Value) -> ActionResult {
     Box::pin(async move {
         let new: NewThing = xlarge_platform::wire::read(input)?;
+        if new.name == "Start peer" {
+            let peer = ctx.db().tenant_as_server(ctx.tenant()).await?;
+            repair_things(&peer).await?;
+        }
         if new.name == "Break here" {
             return Err(AppError::internal("things.broke"));
         }
@@ -570,11 +574,13 @@ async fn a_job_killed_half_way_carries_on_from_where_it_stopped() -> Result<()> 
     let db = Db::in_memory().await?.with_clock(at(0));
     let world = World::on(db.clone(), "acme").await?;
     let manager = world.as_("manager").await?;
+    let module = xlarge_platform::manifest()?;
+    schema::apply(&world.handle, &module.key, module.schema_version, "").await?;
     let file = world
         .upload(
             &manager,
             "stall.csv",
-            "code,name\nC-2,Two\nC-3,Three\nC-4,Four\nC-5,Stall here\nC-6,Six\nC-7,Seven\n",
+            "code,name\nC-2,Two\nC-3,Three\nC-4,Start peer\nC-5,Stall here\nC-6,Six\nC-7,Seven\n",
         )
         .await?;
     let job = id_of(&world.start(&manager, &file).await?);
@@ -601,6 +607,15 @@ async fn a_job_killed_half_way_carries_on_from_where_it_stopped() -> Result<()> 
         world.things().await?.contains(&"C-5".to_string()),
         "the stalled row was never made"
     );
+
+    repair_things(&world.handle).await?;
+    let missing: Vec<String> = world
+        .handle
+        .conn()
+        .query("SELECT VALUE code FROM thing WHERE kind = NONE")
+        .await?
+        .take(0)?;
+    assert!(missing.is_empty(), "{missing:?}");
 
     // A minute later: the rest go in, and row 5 is still in flight, not lost.
     let manager_later = world
@@ -717,6 +732,56 @@ async fn a_commit_creates_rows_through_the_same_actions_as_manual_entry_so_the_s
     Ok(())
 }
 
+async fn repair_things(handle: &Handle) -> Result<()> {
+    schema::backfill(handle, &xlarge_platform::manifest()?, 1, async {
+        handle
+            .conn()
+            .query("UPDATE thing SET kind = 'widget' WHERE kind = NONE")
+            .await?
+            .check()?;
+        Ok(())
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_peer_finishing_mid_import_cannot_certify_later_rows() -> Result<()> {
+    for last in ["Three", "Break here"] {
+        let world = World::new("acme").await?;
+        let manager = world.as_("manager").await?;
+        let module = xlarge_platform::manifest()?;
+        schema::apply(&world.handle, &module.key, module.schema_version, "").await?;
+        repair_things(&world.handle).await?;
+        let file = world
+            .upload(
+                &manager,
+                "load.csv",
+                &format!("code,name\nA,One\nB,Start peer\nC,{last}\n"),
+            )
+            .await?;
+        let job = id_of(&world.start(&manager, &file).await?);
+        let result = world.commit(&manager, &job).await;
+        if last == "Break here" {
+            assert_eq!(result.unwrap_err().code, "things.broke");
+        } else {
+            result?;
+        }
+        let missing = || async {
+            let rows: Vec<String> = world
+                .handle
+                .conn()
+                .query("SELECT VALUE code FROM thing WHERE kind = NONE ORDER BY code")
+                .await?
+                .take(0)?;
+            Ok::<_, AppError>(rows)
+        };
+        assert_eq!(missing().await?[0], "B");
+        repair_things(&world.handle).await?;
+        assert!(missing().await?.is_empty());
+    }
+    Ok(())
+}
+
 // invariant 32 36
 #[tokio::test]
 async fn an_import_is_this_workspace_s_alone() -> Result<()> {
@@ -732,8 +797,25 @@ async fn an_import_is_this_workspace_s_alone() -> Result<()> {
             "code,name\nD-1,One\nD-2,Two\nD-3,Three\n",
         )
         .await?;
+    for world in [&acme, &globex] {
+        world
+            .handle
+            .conn()
+            .query("UPDATE _schema_version:identity SET backfill = 1")
+            .await?
+            .check()?;
+    }
     let job = id_of(&acme.start(&in_acme, &file).await?);
     acme.commit(&in_acme, &job).await?;
+    for (world, expected) in [(&acme, None), (&globex, Some(1))] {
+        let done: Option<i64> = world
+            .handle
+            .conn()
+            .query("RETURN _schema_version:identity.backfill")
+            .await?
+            .take(0)?;
+        assert_eq!(done, expected);
+    }
 
     let listed = globex
         .registry
@@ -1584,7 +1666,7 @@ async fn a_partial_load_hands_back_the_rows_that_did_not_go_in() -> Result<()> {
 /// a replacement character.
 #[test]
 fn a_windows_1254_file_keeps_every_turkish_letter_and_refuses_a_bad_byte() {
-    // The six lower-case letters, then the six upper-case ones.
+    // turkish-on-purpose: Windows-1254 must preserve all twelve letters below.
     let bytes = b"code,name\nT-1,\xE7\xF0\xFD\xF6\xFE\xFC \xC7\xD0\xDD\xD6\xDE\xDC\n";
     let sheet = import::parse(bytes).expect("a Windows-1254 file");
     assert_eq!(sheet.encoding, "windows-1254");

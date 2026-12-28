@@ -139,9 +139,10 @@ export function PosOffline(props: {
   }
 
   createEffect(
-    () => [tillOf(props.model()), till()] as const,
-    ([named, current]) => {
-      if (named && !current) setTill(named);
+    () => tillOf(props.model()),
+    (named) => {
+      // Seed an empty till when a sale arrives. Clearing the input is an edit.
+      if (named) setTill((current) => current || named);
     },
   );
 

@@ -1,0 +1,1 @@
+- Assistant reviews follow the current answer and language. Sign-up prices follow the selected apps. Refreshing a report or a conversation list keeps unchanged controls in place, and a cashier can clear the suggested offline till.

@@ -508,3 +508,252 @@ async fn a_record_reached_through_its_warehouse_is_read_by_that_company() -> Res
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn outcomes_and_waiting_inputs_stay_in_their_company() -> Result<()> {
+    let (db, handle) = ready("manager").await?;
+    let asker = signed_in(&db, &handle, "asker@example.com").await?;
+    let first = signed_in(&db, &handle, "first.manager@example.com").await?;
+    let south = signed_in(&db, &handle, "south.manager@example.com").await?;
+    let step = asked(&asker, &handle, Some("purchase_order:southern")).await?;
+    let id = approval::waiting_on(&handle, &step).await?.request;
+    let ids = std::slice::from_ref(&id);
+    assert!(approval::outcomes(first.handle(), ids).await?.is_empty());
+    assert!(
+        approval::waiting_under(first.handle(), "purchase.order")
+            .await?
+            .is_empty()
+    );
+    let rows = approval::waiting_under_with_company(south.handle(), "purchase.order").await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, id);
+    assert_eq!(rows[0].company, "south");
+    assert_eq!(rows[0].input, serde_json::json!({}));
+    assert_eq!(
+        approval::outcomes(south.handle(), ids).await?[&id],
+        approval::RequestOutcome::Waiting
+    );
+    approval::decide(&south, &EFFECTS, &step, "rejected").await?;
+    assert!(approval::outcomes(first.handle(), ids).await?.is_empty());
+    assert_eq!(
+        approval::outcomes(south.handle(), ids).await?[&id],
+        approval::RequestOutcome::Rejected
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn outcomes_and_inputs_require_the_readers_module_and_a_session() -> Result<()> {
+    let (db, handle) = ready("manager").await?;
+    let asker = signed_in(&db, &handle, "asker@example.com").await?;
+    let step = asked(&asker, &handle, None).await?;
+    let id = approval::waiting_on(&handle, &step).await?.request;
+    let ids = std::slice::from_ref(&id);
+    handle
+        .conn()
+        .query("UPDATE app_user SET modules = ['stock'] WHERE email = 'asker@example.com'")
+        .await?
+        .check()?;
+    let narrowed = signed_in(&db, &handle, "asker@example.com").await?;
+    let stranger = Ctx::stranger(&db, &Store::in_memory(), "acme").await?;
+    let pass =
+        identity::open_guest_pass(&handle, "table_session:4F", chrono::Duration::hours(1)).await?;
+    let guest = Ctx::open(&db, &Store::in_memory(), "acme", &pass.token).await?;
+    for ctx in [&narrowed, &stranger, &guest] {
+        assert!(approval::outcomes(ctx.handle(), ids).await?.is_empty());
+        assert!(
+            approval::waiting_under_with_company(ctx.handle(), "purchase.order")
+                .await?
+                .is_empty()
+        );
+        assert!(
+            approval::waiting_under(ctx.handle(), "purchase.order")
+                .await?
+                .is_empty()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn outcomes_are_private_to_the_module_even_when_the_person_reads_both() -> Result<()> {
+    use xlarge_platform::registry::{ActionDef, ActionKind, Registry};
+    let (db, handle) = ready("manager").await?;
+    xlarge_platform::entitlement::grant(&db, "acme", "stock", None, None).await?;
+    let asker = signed_in(&db, &handle, "asker@example.com").await?;
+    let step = asked(&asker, &handle, None).await?;
+    let id = approval::waiting_on(&handle, &step).await?.request;
+    let mut registry = Registry::new();
+    for (name, permission) in [
+        ("stock.status", "stock.read"),
+        ("purchase.status", "purchase.read"),
+    ] {
+        registry.add([ActionDef {
+            name,
+            permission,
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            personal: &[],
+            summary: "Read an approval",
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let ids = [input["id"].as_str().unwrap().to_owned()];
+                    let results = approval::outcomes(ctx.handle(), &ids).await?;
+                    let inputs =
+                        approval::waiting_under_with_company(ctx.handle(), "purchase.order")
+                            .await?;
+                    Ok(serde_json::json!([results.len(), inputs.len()]))
+                })
+            },
+        }])?;
+    }
+    for (name, n) in [("stock.status", 0), ("purchase.status", 1)] {
+        assert_eq!(
+            registry
+                .call(&asker, name, serde_json::json!({"id":id}))
+                .await?,
+            serde_json::json!([n, n])
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn gated_crm_company_name() -> Result<()> {
+    gated_name("crm.create", "Northwind Ltd").await
+}
+
+#[tokio::test]
+async fn gated_crm_company_matching_another_company() -> Result<()> {
+    gated_name("crm.create", "south").await
+}
+
+#[tokio::test]
+async fn gated_visitor_company() -> Result<()> {
+    gated_name("visitors.expect", "south").await
+}
+
+async fn gated_name(action: &str, name: &str) -> Result<()> {
+    let (db, handle) = ready("manager").await?;
+    let module = action.split_once('.').expect("module.action").0;
+    xlarge_platform::entitlement::grant(&db, "acme", module, None, None).await?;
+    let asker = signed_in(&db, &handle, "asker@example.com").await?;
+    let south = signed_in(&db, &handle, "south.manager@example.com").await?;
+    let subject = format!("action:{action}");
+    approval::ensure_default_policy(&handle, &subject, &["manager"]).await?;
+    let input = serde_json::json!({"company":name});
+    let answer = approval::asked_for_any(&asker, action, &input)
+        .await?
+        .expect("gated create");
+    let ids = [answer["request"].as_str().expect("request id").to_owned()];
+    let rows = approval::waiting_under_with_company(asker.handle(), &subject).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].company, "the");
+    assert_eq!(rows[0].input, input);
+    assert!(approval::outcomes(south.handle(), &ids).await?.is_empty());
+    assert!(
+        approval::waiting_under_with_company(south.handle(), &subject)
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn gated_deleted_company_cannot_receive_a_request() -> Result<()> {
+    let (db, handle) = ready("manager").await?;
+    let asker = signed_in(&db, &handle, "south.owner@example.com").await?;
+    handle.conn().query("DELETE company:south").await?.check()?;
+    let error = asked(&asker, &handle, None)
+        .await
+        .expect_err("deleted while signed in");
+    assert_eq!(error.code, "identity.not_in_company");
+    assert!(
+        approval::waiting_under(&handle, "purchase.order")
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
+async fn mail_gate() -> Result<(Db, Handle, xlarge_platform::registry::Registry)> {
+    let (db, handle) = ready("manager").await?;
+    for module in ["mail", "approvals"] {
+        xlarge_platform::entitlement::grant(&db, "acme", module, None, None).await?;
+    }
+    approval::ensure_default_policy(&handle, "action:mail.set_reply_to", &["manager"]).await?;
+    let mut registry = xlarge_platform::registry::Registry::new();
+    registry.add(xlarge_platform::outgoing::definitions())?;
+    registry.declare_write_companies(xlarge_platform::outgoing::WRITE_COMPANIES)?;
+    registry.add(approval::definitions(&EFFECTS))?;
+    Ok((db, handle, registry))
+}
+
+#[tokio::test]
+async fn routing_mail_follows_the_company_being_changed() -> Result<()> {
+    let (db, handle, registry) = mail_gate().await?;
+    let both = signed_in(&db, &handle, "both@example.com").await?;
+    let first = signed_in(&db, &handle, "first.manager@example.com").await?;
+    let input = serde_json::json!({"company":"south","address":"reply@example.com"});
+    registry
+        .call(&both, "mail.set_reply_to", input.clone())
+        .await?;
+    let rows = approval::waiting_under_with_company(&handle, "action:mail.set_reply_to").await?;
+    assert_eq!(rows[0].company, "south");
+    let refused = registry
+        .call(&first, "mail.set_reply_to", input)
+        .await
+        .expect_err("foreign company");
+    assert_eq!(refused.code, "identity.not_in_company");
+    assert_eq!(
+        approval::waiting_under(&handle, "action:mail.set_reply_to")
+            .await?
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn routing_old_mail_request_cannot_change_a_different_company() -> Result<()> {
+    let (db, handle, registry) = mail_gate().await?;
+    let both = signed_in(&db, &handle, "both@example.com").await?;
+    let first = signed_in(&db, &handle, "first.manager@example.com").await?;
+    // Before the declaration, the request was filed in the current company.
+    let id = approval::ask_in(
+        &first,
+        approval::Asking {
+            subject: "action:mail.set_reply_to",
+            transition: None,
+            about: None,
+            amount: None,
+            action: "mail.set_reply_to",
+            input: serde_json::json!({"company":"south","address":"reply@example.com"}),
+        },
+        Some("the"),
+    )
+    .await?;
+    let steps: Vec<String> = handle.conn().query("SELECT VALUE record::id(id) FROM approval_step WHERE request = type::record('approval_request', $request)").bind(("request",id.clone())).await?.take(0)?;
+    let answer = registry
+        .call(
+            &both,
+            "approvals.decide",
+            serde_json::json!({"step":steps[0],"decision":"approved"}),
+        )
+        .await?;
+    assert_eq!(answer["ran"], "approvals.write_company_changed");
+    let changed: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE reply_to FROM company WHERE reply_to != NONE")
+        .await?
+        .take(0)?;
+    assert!(changed.is_empty());
+    assert_eq!(
+        approval::outcomes(&handle, std::slice::from_ref(&id)).await?[&id],
+        approval::RequestOutcome::Refused {
+            code: "approvals.write_company_changed".into()
+        }
+    );
+    Ok(())
+}

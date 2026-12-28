@@ -126,14 +126,7 @@ pub async fn add(ctx: &Ctx, input: NewCheque) -> Result<Cheque> {
         tidy(Some(input.bank)).ok_or_else(|| AppError::new("field.required").on_field("bank"))?;
     let named_account = tidy(input.account);
     let account_was_named = named_account.is_some();
-    let account = match named_account {
-        Some(id) => Some(crate::banking::account(handle, &id).await?),
-        None => match crate::banking::account(handle, &bank).await {
-            Ok(found) => Some(found),
-            Err(err) if err.code == "bank.no_such_account" => None,
-            Err(err) => return Err(err),
-        },
-    };
+    let account = linked_account(handle, named_account, &bank).await?;
     let given = tidy(Some(input.number));
     let id = ids::new_id();
     // A cheque linked to an account takes that account's company (spec 189).
@@ -742,4 +735,19 @@ pub async fn due_notice(ctx: &Ctx) -> Result<usize> {
         }
     }
     Ok(due.len())
+}
+
+pub(crate) async fn linked_account(
+    handle: &Handle,
+    named_account: Option<String>,
+    bank: &str,
+) -> Result<Option<Account>> {
+    Ok(match named_account {
+        Some(id) => Some(crate::banking::account(handle, &id).await?),
+        None => match crate::banking::account(handle, bank).await {
+            Ok(found) => Some(found),
+            Err(err) if err.code == "bank.no_such_account" => None,
+            Err(err) => return Err(err),
+        },
+    })
 }

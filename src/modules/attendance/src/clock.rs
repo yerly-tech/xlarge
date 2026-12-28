@@ -62,26 +62,46 @@ pub(crate) fn standing(lines: &[Line]) -> &'static str {
     now
 }
 
-/// The minutes worked in these lines: from in to out, less breaks; an open
-/// one counted to `until`.
-pub fn worked(lines: &[Line], until: DateTime<Utc>) -> i64 {
-    let mut minutes = 0;
-    let mut since: Option<DateTime<Utc>> = None;
-    for line in lines.iter().filter(|line| !line.corrected) {
-        match line.kind.as_str() {
-            "in" | "back" => since = since.or(Some(line.at)),
+/// The clock and overtime both read corrected lines in time order. Either
+/// start resumes a stopped clock and neither can restart one already running.
+#[derive(Default)]
+pub(crate) struct Worked {
+    minutes: i64,
+    since: Option<DateTime<Utc>>,
+}
+
+impl Worked {
+    pub(crate) fn running(&self) -> bool {
+        self.since.is_some()
+    }
+
+    pub(crate) fn record(&mut self, kind: &str, at: DateTime<Utc>) {
+        match kind {
+            "in" | "back" => self.since = self.since.or(Some(at)),
             "break" | "out" => {
-                if let Some(start) = since.take() {
-                    minutes += (line.at - start).num_minutes().max(0);
-                }
+                self.minutes = self.minutes_at(at);
+                self.since = None;
             }
             _ => {}
         }
     }
-    if let Some(start) = since {
-        minutes += (until - start).num_minutes().max(0);
+
+    pub(crate) fn minutes_at(&self, until: DateTime<Utc>) -> i64 {
+        self.minutes
+            + self
+                .since
+                .map_or(0, |start| (until - start).num_minutes().max(0))
     }
-    minutes
+}
+
+/// The minutes worked in these lines: from in to out, less breaks; an open
+/// one counted to `until`.
+pub fn worked(lines: &[Line], until: DateTime<Utc>) -> i64 {
+    let mut work = Worked::default();
+    for line in lines.iter().filter(|line| !line.corrected) {
+        work.record(&line.kind, line.at);
+    }
+    work.minutes_at(until)
 }
 
 /// The person's latest line, however old, so one left open past 36 hours is
