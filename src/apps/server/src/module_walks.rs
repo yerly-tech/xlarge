@@ -4,6 +4,7 @@
 use crate::walk_helpers::*;
 
 mod halves;
+mod paid;
 mod terms;
 
 #[tokio::test]

@@ -28,6 +28,10 @@ PIN signs in to the till, and the session and each receipt carry who it was.
 - One open session per till. A session opened with cash closes with counted
   cash; a closed session and its Z report are never changed; a sale belongs to
   the session it was rung up in and never moves.
+- A sale whose pay link was paid is finished whatever became of its session:
+  the link can be paid after the close, and stock may be read-only for weeks.
+  Its receipt and its money are in the Z report of the session the till closes
+  next, so in one report and once. A closed report is never changed for it.
 - A sale's lines are kept as they were sold once it leaves its draft; a
   completed sale moves only to reversed; a sale out of its draft is never
   deleted; every write names the version it read.

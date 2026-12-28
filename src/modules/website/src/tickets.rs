@@ -275,7 +275,7 @@ async fn pay(ctx: &Ctx, price_kurus: i64, input: SignUp, ask: PayAsk) -> Result<
         return Err(AppError::new("website.event.not_free").on_field("provider"));
     }
     // The seat is held before its payment is opened: asked before both.
-    ctx.refuse_read_only("payment", "payment.begin")?;
+    xlarge_module_payment::published::ask_before_the_money(ctx, "event")?;
     let row = register(ctx.handle(), input).await?;
     let currency = currency_of(ctx).await?;
     let attempt = xlarge_module_payment::published::begin(

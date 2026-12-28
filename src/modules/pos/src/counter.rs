@@ -203,6 +203,7 @@ mod receipts;
 mod sessions;
 mod till_setup;
 
+pub(crate) use completion::complete_paid;
 pub use completion::{complete, reverse};
 pub use drafts::{
     add_line, discount, invoice, open, remove_line, remove_sale, sale, totals, totals_of,

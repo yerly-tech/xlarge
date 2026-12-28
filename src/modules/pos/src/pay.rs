@@ -112,6 +112,7 @@ pub(crate) fn minor_units(amount: Decimal, places: u32) -> Result<i64> {
 /// the guest pays before staff confirm it. The document id is the order's.
 pub(crate) async fn open_amount(ctx: &Ctx, document: &str, amount_kurus: i64) -> Result<PayAnswer> {
     payable(ctx)?;
+    may_ask_for_money(ctx)?;
     if amount_kurus <= 0 {
         return Err(AppError::new("pos.pay_amount"));
     }
@@ -219,6 +220,12 @@ async fn mark(ctx: &Ctx, sale: &str, state: &str) -> Result<()> {
     Ok(())
 }
 
+/// Nobody is asked to pay for what this till may not finish: the order is the
+/// till's, and its goods leave the shelf.
+fn may_ask_for_money(ctx: &Ctx) -> Result<()> {
+    ctx.ask_before_the_money("pos.open_pay_link", &["payment", "pos", "stock"])
+}
+
 fn payable(ctx: &Ctx) -> Result<()> {
     if !ctx.workspace_has("payment") {
         return Err(AppError::new("pos.pay_off"));
@@ -229,13 +236,16 @@ fn payable(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
-/// Close the draft for the amount the link was opened for, paid by card.
+/// Close the draft for the amount the link was opened for, paid by card. The
+/// customer has paid, so a refusal, such as a shelf that is read-only, leaves
+/// the link as it is: it holds the draft's lines and its amount, and settling
+/// it again finishes the sale, whichever session is open by then.
 async fn close(ctx: &Ctx, sale: &Sale, amount_kurus: i64) -> Result<Sale> {
     let (_, places) = counter::currency(ctx).await?;
     if kurus(sale.due, places)? != amount_kurus {
         return Err(AppError::new("pos.pay_amount"));
     }
-    let closed = match counter::complete(
+    let closed = counter::complete_paid(
         ctx,
         Paying {
             id: sale.row.id.clone(),
@@ -245,19 +255,7 @@ async fn close(ctx: &Ctx, sale: &Sale, amount_kurus: i64) -> Result<Sale> {
             transfer: None,
         },
     )
-    .await
-    {
-        Ok(closed) => closed,
-        Err(err) => {
-            // The customer has paid. Where stock is read-only the sale stays a
-            // draft marked paid, and settling it again completes it once stock
-            // is open.
-            if err.is_read_only() {
-                mark(ctx, &sale.row.id, "paid").await?;
-            }
-            return Err(err);
-        }
-    };
+    .await?;
     mark(ctx, &sale.row.id, "paid").await?;
     counter::sale(ctx, &closed.row.id).await
 }
@@ -273,8 +271,7 @@ pub async fn open(ctx: &Ctx, id: &str) -> Result<Sale> {
     if sale.row.lines.is_empty() {
         return Err(AppError::new("pos.no_lines"));
     }
-    // Nobody is asked to pay for goods this till may not hand over.
-    ctx.refuse_read_only("stock", "pos.complete")?;
+    may_ask_for_money(ctx)?;
     let (currency, places) = counter::currency(ctx).await?;
     let due = kurus(sale.due, places)?;
     let answer = port()?.open(ctx, &sale.row.id, due, &currency).await?;
@@ -312,8 +309,8 @@ pub async fn settle(ctx: &Ctx, ask: PayAsk) -> Result<Sale> {
     match row.state.as_str() {
         "paid" => return close(ctx, &sale, row.amount_kurus).await,
         "cancelled" => return Err(AppError::new("pos.pay_cancelled")),
-        "expired" => return Err(AppError::new("pos.pay_expired")),
-        "open" => {}
+        // An expiry is only the till's clock: the customer may have paid since.
+        "open" | "expired" => {}
         _ => return Err(AppError::new("pos.pay_none")),
     }
     // A payment that is already paid closes the sale even after the clock
@@ -326,6 +323,8 @@ pub async fn settle(ctx: &Ctx, ask: PayAsk) -> Result<Sale> {
         mark(ctx, &ask.id, "expired").await?;
         return Err(AppError::new("pos.pay_expired"));
     }
+    // Asking may be what takes the money, so what the sale needs is asked first.
+    may_ask_for_money(ctx)?;
     let pulled = port()?.pull(ctx, &row.payment).await?;
     match pulled.state.as_str() {
         "done" => close(ctx, &sale, pulled.amount_kurus).await,

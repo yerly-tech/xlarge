@@ -29,7 +29,8 @@ pub use drafts::{
     draft_order_with_id,
 };
 pub use invoicing::{
-    LineToInvoice, OrderToInvoice, order_prepay, order_to_invoice, settle_prepayment,
+    LineToInvoice, OrderToInvoice, order_prepay, order_to_invoice, prepayments_due,
+    settle_prepayment,
 };
 pub use quotes::{
     QuoteForCustomer, QuoteToPay, SentQuote, accept_sent, company_of_quote, decide_for_customer,

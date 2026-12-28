@@ -104,7 +104,15 @@ pub async fn pay(ctx: &Ctx, cart_id: &str, ask: PayAsk) -> Result<Paid> {
     if cart.order_id.is_some() {
         return paid_existing(ctx, &cart).await;
     }
-    ctx.refuse_read_only("payment", "payment.begin")?;
+    // Paid while the order could not be written: nothing is asked for again.
+    if let Some(payment) = &cart.payment
+        && pay::opened(ctx, payment).await?.state == "done"
+    {
+        place(ctx, &cart.id).await?;
+        return paid_existing(ctx, &load(ctx.handle(), &cart.id).await?).await;
+    }
+    pay::ask_before_the_money(ctx, "cart")?;
+    ctx.ask_before_the_money("payment.begin", &["website"])?;
     if !ask.distance || !ask.preliminary {
         return Err(AppError::new("website.cart.consent"));
     }
@@ -138,6 +146,11 @@ pub async fn pay(ctx: &Ctx, cart_id: &str, ask: PayAsk) -> Result<Paid> {
         places,
     )
     .await?;
+    // Loyalty writes only where a code is spent. A shop whose loyalty is
+    // read-only takes no codes, and says so before the payment.
+    if bill.quote.is_some() && ctx.is_read_only("loyalty") {
+        return Err(AppError::new("website.coupon.unavailable").on_field("code"));
+    }
     let accepted = if terms.is_some() {
         Some(ctx.now())
     } else {
@@ -196,6 +209,47 @@ pub async fn settle(ctx: &Ctx, cart_id: &str) -> Result<Order> {
         pay::collect(ctx, &opened.id).await?;
     }
     place(ctx, &cart.id).await
+}
+
+/// Write the orders of the carts whose payment is done and that have none: the
+/// card page was paid and nobody came back to the cart, or what the order
+/// writes in was read-only. Each is written once, by whoever gets there first.
+/// One that cannot be written yet stays, and the next pass takes it up again;
+/// the others are written, and the first refusal is the answer, which the
+/// job's own row then shows.
+pub async fn finish_paid(ctx: &Ctx) -> Result<i64> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Unfinished {
+        id: String,
+        payment: String,
+    }
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT record::id(id) AS id, payment FROM shop_cart
+             WHERE payment != NONE AND order_id = NONE",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let unfinished: Vec<Unfinished> = response.take(0).map_err(AppError::from)?;
+    if unfinished.is_empty() {
+        return Ok(0);
+    }
+    let asked = unfinished.iter().map(|cart| cart.payment.clone()).collect();
+    let paid = pay::paid_of(ctx.handle(), asked).await?;
+    let mut placed = 0;
+    let mut refused = None;
+    for cart in unfinished
+        .iter()
+        .filter(|cart| paid.contains(&cart.payment))
+    {
+        match place(ctx, &cart.id).await {
+            Ok(_) => placed += 1,
+            Err(err) => refused = refused.or(Some(err)),
+        }
+    }
+    refused.map_or(Ok(placed), Err)
 }
 
 /// A signed iyzico notice. A done cart payment writes one order.

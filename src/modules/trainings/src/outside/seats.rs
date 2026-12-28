@@ -134,8 +134,17 @@ pub async fn join(ctx: &Ctx, learner: &str, course: &str) -> Result<Seat> {
 /// admits while the payment stays pending. iyzico admits from [`noted`].
 pub async fn pay(ctx: &Ctx, learner: &str, course: &str, ask: PayAsk) -> Result<Paid> {
     ctx.refuse_read_only("trainings", "trainings.outside")?;
-    ctx.refuse_read_only("payment", "payment.begin")?;
     let offer = ready_offer(ctx.handle(), course).await?;
+    // Paid while the seat could not be written: it is given, and nothing is
+    // asked for again.
+    if let Some(seat) = seat_row(ctx.handle(), learner, &offer.course).await?
+        && let Some(payment) = seat.payment.as_deref().filter(|id| !id.is_empty())
+        && pay::opened(ctx, payment).await?.state == "done"
+    {
+        settle(ctx, learner, &offer.course).await?;
+        return paid_of(ctx, &seat).await;
+    }
+    pay::ask_before_the_money(ctx, "course")?;
     let Some(amount) = offer.price_kurus else {
         return Err(AppError::new("trainings.outside.price").on_field("priceKurus"));
     };

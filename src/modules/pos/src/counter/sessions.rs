@@ -135,21 +135,35 @@ fn figures(rows: &[SaleRow], places: u32) -> Figures {
     }
 }
 
+/// The sales a session's report counts: its own, and the ones of the same till
+/// that were completed after their own session had closed and since the till
+/// last closed one. Those were paid by a link and finished late
+/// (`completion::complete_paid`); each is in the first report after it, and a
+/// session that has closed takes no more of them.
 async fn completed_of(handle: &Handle, session: &str) -> Result<Vec<SaleRow>> {
     let _wall = handle.company_read();
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {SALE_FIELDS} FROM pos_sale
-             WHERE till_session = type::record('pos_session', $session_id) AND state = 'completed'{READ_AND}"
+            "LET $here = type::record('pos_session', $session_id);
+             LET $till = (SELECT VALUE till FROM $here WHERE state = 'open')[0];
+             LET $last = (SELECT VALUE closed_at FROM pos_session
+                 WHERE till = $till AND state = 'closed' AND id != $here
+                 ORDER BY closed_at DESC LIMIT 1)[0];
+             SELECT {SALE_FIELDS} FROM pos_sale
+             WHERE state = 'completed'
+                   AND (till_session = $here
+                        OR ($till != NONE AND till = $till AND $last != NONE AND completed_at > $last
+                            AND till_session.state = 'closed'
+                            AND till_session.closed_at < completed_at)){READ_AND}"
         ))
         .bind(("session_id", session.to_string()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    response.take(0).map_err(AppError::from)
+    response.take(3).map_err(AppError::from)
 }
 
 async fn z_of(handle: &Handle, session: &str) -> Result<Option<ZRow>> {

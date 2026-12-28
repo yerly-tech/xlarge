@@ -36,6 +36,19 @@ fn the_books(named: &'static str) -> String {
 /// was paid must cover it; a card pays at most the total, and change comes
 /// out of the cash.
 pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
+    completed(ctx, paying, false).await
+}
+
+/// [`complete`], for a sale whose money has already arrived by its pay link.
+/// Its session may have closed since, before the payment came or while stock
+/// was read-only. The sale stays the sale of that session, whose report is
+/// final, and its receipt and its money are in the report of the session the
+/// till closes next (`sessions::completed_of`), so in one report and once.
+pub(crate) async fn complete_paid(ctx: &Ctx, paying: Paying) -> Result<Sale> {
+    completed(ctx, paying, true).await
+}
+
+async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale> {
     let handle = ctx.handle();
     let now = sale(ctx, &paying.id).await?;
     if now.row.state != "draft" {
@@ -47,7 +60,8 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
         .session
         .clone()
         .ok_or_else(|| AppError::new("pos.no_open_session"))?;
-    if session_row(handle, &session).await?.state != "open" {
+    let late = session_row(handle, &session).await?.state != "open";
+    if late && !already_paid {
         return Err(AppError::new("pos.session_closed"));
     }
     if now.row.lines.is_empty() {
@@ -186,9 +200,18 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
         "gross": now.due.to_string(),
         "day": today,
     });
+    // A late sale is counted by the session open now. Moving that one's version
+    // makes a close that has already read its figures read them again.
+    let counted = if late {
+        "UPDATE pos_session SET version = version + 1
+             WHERE till = type::record('pos_till', $till) AND state = 'open';"
+    } else {
+        ""
+    };
     handle
         .guarded(format!(
-            "UPDATE type::record('pos_sale', $id) SET state = 'completed',
+            "{counted}
+             UPDATE type::record('pos_sale', $id) SET state = 'completed',
                  completed_at = time::now(), completed_on = $today, version = version + 1
              WHERE state = 'completing'{READ_AND};
              IF <decimal>$cash_amount > 0dec {{ {cash_books}; }};
@@ -197,6 +220,7 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
              {outbox};"
         ))
         .bind("id", &paying.id)
+        .bind("till", &now.row.till)
         .bind("today", &today)
         .bind("event_name", "pos.sale_completed")
         .bind("event_payload", event_payload)
