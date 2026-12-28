@@ -15,6 +15,16 @@ const READING_FIELDS: &str = "record::id(id) AS id, record::id(calibration) AS c
      calibrated_on, due_on, outcome, certificate_no, note, recorded_on, revision, \
      IF revises = NONE THEN NONE ELSE record::id(revises) END AS revises, reason, created_at";
 
+/// A programme belongs to the company of its instrument (specs 189 and 199).
+/// The core's own predicate, read through the link. A caller binds `$xl_open`
+/// and `$xl_companies`, and reads on the editor connection: a company session
+/// does not see another company's instrument, so there its company is empty and
+/// would be taken for the workspace's first one.
+pub(crate) const THROUGH_INSTRUMENT: &str = "($xl_open = true OR record::id(equipment.company ?? type::record('company', 'the')) IN $xl_companies)";
+
+/// The same for a reading, which belongs to its programme.
+pub(crate) const THROUGH_PROGRAMME: &str = "($xl_open = true OR record::id(calibration.equipment.company ?? type::record('company', 'the')) IN $xl_companies)";
+
 // ─────────────────────────────── days ────────────────────────────────
 
 fn day(text: &str, field: &'static str) -> Result<String> {

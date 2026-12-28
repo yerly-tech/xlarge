@@ -195,6 +195,8 @@ mod walk_helpers;
 mod whatsapp_door;
 mod workspace;
 #[cfg(test)]
+mod workspace_tables;
+#[cfg(test)]
 mod workspace_walks;
 mod workspaces;
 

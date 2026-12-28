@@ -1,4 +1,5 @@
 use chrono::NaiveDate;
+use xlarge_platform::company;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
@@ -8,7 +9,7 @@ use xlarge_platform::wire::tidy;
 use crate::model::{At, Change, NewProgramme, Programme};
 
 use super::gate::with_lock_status;
-use super::{PROGRAMME_FIELDS, instrument, positive, touched};
+use super::{PROGRAMME_FIELDS, THROUGH_INSTRUMENT, instrument, positive, touched};
 
 // ───────────────────────────── programmes ────────────────────────────
 
@@ -47,13 +48,18 @@ pub async fn enrol(handle: &Handle, by: &str, input: NewProgramme) -> Result<Pro
         .map_err(|_| AppError::internal("calibration.not_created"))
 }
 
+/// One programme. Another company's is not found, as one that is not there.
 pub async fn get(handle: &Handle, id: &str) -> Result<Programme> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {PROGRAMME_FIELDS} FROM type::record('calibration', $id)"
+            "SELECT {PROGRAMME_FIELDS} FROM type::record('calibration', $id)
+             WHERE {THROUGH_INSTRUMENT}"
         ))
         .bind(("id", id.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let row: Option<Programme> = response.take(0).map_err(AppError::from)?;
@@ -62,17 +68,20 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Programme> {
 
 pub async fn update(handle: &Handle, change: Change) -> Result<Programme> {
     let interval = change.interval_days.map(positive).transpose()?;
+    let (open, companies) = company::bound(handle);
     let wrote = touched(
         handle
-            .guarded(
+            .guarded(format!(
                 "UPDATE type::record('calibration', $id) SET
                      interval_days = IF $set_interval THEN $interval ELSE interval_days END,
                      note = IF $set_note THEN $note ?? NONE ELSE note END,
                      version = version + 1
-                 WHERE version = $version
-                 RETURN VALUE record::id(id)",
-            )
+                 WHERE version = $version AND {THROUGH_INSTRUMENT}
+                 RETURN VALUE record::id(id)"
+            ))
             .bind("id", &change.id)
+            .bind("xl_open", open)
+            .bind("xl_companies", companies)
             .bind("version", change.version)
             .bind("set_interval", interval.is_some())
             .bind("interval", interval.unwrap_or(1))
@@ -89,15 +98,18 @@ pub async fn update(handle: &Handle, change: Change) -> Result<Programme> {
 /// Retire a programme, for good. The instrument then answers `retired`, never
 /// "not configured": an instrument once under control stays accountable.
 pub async fn retire(handle: &Handle, at: At) -> Result<Programme> {
+    let (open, companies) = company::bound(handle);
     let wrote = touched(
         handle
-            .guarded(
+            .guarded(format!(
                 "UPDATE type::record('calibration', $id)
                      SET state = 'retired', version = version + 1
-                     WHERE version = $version AND state = 'active'
-                     RETURN VALUE record::id(id)",
-            )
+                     WHERE version = $version AND state = 'active' AND {THROUGH_INSTRUMENT}
+                     RETURN VALUE record::id(id)"
+            ))
             .bind("id", &at.id)
+            .bind("xl_open", open)
+            .bind("xl_companies", companies)
             .bind("version", at.version),
     )
     .await?;
@@ -131,12 +143,13 @@ pub async fn list(
     include_retired: bool,
     on_day: &str,
 ) -> Result<Listing<Programme>> {
-    let filter: &[&str] = if include_retired {
-        &[]
-    } else {
-        &["state = 'active'"]
-    };
-    let mut listing = xlarge_platform::page::read(
+    let mut filter = vec![THROUGH_INSTRUMENT];
+    if !include_retired {
+        filter.push("state = 'active'");
+    }
+    let mut binds = Vec::new();
+    company::extend_binds(handle, &mut binds);
+    let mut listing = xlarge_platform::page::read_editor(
         handle,
         Source {
             table: "calibration",
@@ -144,10 +157,10 @@ pub async fn list(
             order_by: "created_at",
             sort_key: SortKey::Time,
             newest_first: true,
-            filter,
+            filter: &filter,
         },
         &page,
-        vec![],
+        binds,
         |row: &Programme| Cursor::at(row.created_at.to_rfc3339(), row.id.clone()),
     )
     .await?;
@@ -179,12 +192,14 @@ pub async fn due(
             return Err(AppError::new("page.bad_cursor").on_field("cursor"));
         }
     }
+    let (open, companies) = company::bound(handle);
     let mut response = if cursor.is_some() {
         handle
             .conn()
             .query(format!(
                 "SELECT {PROGRAMME_FIELDS} FROM calibration
                  WHERE state = 'active' AND current != NONE AND current.due_on <= $until
+                 AND {THROUGH_INSTRUMENT}
                  AND (current.due_on > $after OR (current.due_on = $after AND id > type::record('calibration', $after_id)))
                  ORDER BY due_on ASC, id ASC LIMIT $probe"
             ))
@@ -192,6 +207,8 @@ pub async fn due(
             .bind(("after", cursor.as_ref().and_then(|at| at.sort.clone())))
             .bind(("after_id", cursor.as_ref().map(|at| at.id.clone())))
             .bind(("probe", page.probe()))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies))
             .await
     } else {
         handle
@@ -199,12 +216,15 @@ pub async fn due(
             .query(format!(
                 "SELECT {PROGRAMME_FIELDS} FROM calibration
                  WHERE state = 'active' AND current != NONE AND current.due_on <= $until
+                 AND {THROUGH_INSTRUMENT}
                  ORDER BY due_on ASC, id ASC LIMIT $probe"
             ))
             .bind(("until", until))
             .bind(("after", None::<String>))
             .bind(("after_id", None::<String>))
             .bind(("probe", page.probe()))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies))
             .await
     }
     .map_err(AppError::from)?;
