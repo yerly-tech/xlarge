@@ -320,9 +320,11 @@ async fn write_order(ctx: &Ctx, order: OrderWrite<'_>) -> Result<()> {
         accepted,
     } = order;
     let quote = bill.quote.clone();
-    let (claim, spend) = match quote {
-        Some(_) => (CODE_CLAIM, coupon::spend_extra()),
-        None => ("", ""),
+    let write = if quote.is_some() {
+        let spend = coupon::spend_extra();
+        ctx.handle().guarded(format!("{CODE_CLAIM}{spend}{ORDER}"))
+    } else {
+        ctx.handle().guarded(ORDER)
     };
     let quoted = quote.unwrap_or(Quoted {
         code: String::new(),
@@ -346,8 +348,7 @@ async fn write_order(ctx: &Ctx, order: OrderWrite<'_>) -> Result<()> {
             })
         })
         .collect();
-    ctx.handle()
-        .guarded(format!("{claim}{spend}{ORDER}"))
+    write
         .bind("id", id.to_string())
         .bind("cart", cart.id.clone())
         .bind("payment", payment.to_string())

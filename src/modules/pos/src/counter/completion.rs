@@ -202,15 +202,12 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
     });
     // A late sale is counted by the session open now. Moving that one's version
     // makes a close that has already read its figures read them again.
-    let counted = if late {
-        "UPDATE pos_session SET version = version + 1
-             WHERE till = type::record('pos_till', $till) AND state = 'open';"
-    } else {
-        ""
-    };
     handle
         .guarded(format!(
-            "{counted}
+            "IF $late {{
+                 UPDATE pos_session SET version = version + 1
+                 WHERE till = type::record('pos_till', $till) AND state = 'open'
+             }};
              UPDATE type::record('pos_sale', $id) SET state = 'completed',
                  completed_at = time::now(), completed_on = $today, version = version + 1
              WHERE state = 'completing'{READ_AND};
@@ -220,6 +217,7 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
              {outbox};"
         ))
         .bind("id", &paying.id)
+        .bind("late", late)
         .bind("till", &now.row.till)
         .bind("today", &today)
         .bind("event_name", "pos.sale_completed")

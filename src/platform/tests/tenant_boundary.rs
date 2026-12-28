@@ -1105,6 +1105,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "modules/website/src/cart.rs",
+        "ORDER",
+        "this file's own constant: the shop order of a cart with no code, whole; \
+         every value is bound",
+    ),
+    (
+        "modules/website/src/cart.rs",
         "spend",
         "`coupon::spend_extra()`: the host's `&'static str`, empty or the \
          loyalty spend (a single-use `used_on`, a gift card's balance, one \

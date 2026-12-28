@@ -658,15 +658,19 @@ async fn a_cart_paid_while_loyalty_is_read_only_gets_its_order_once() {
         registry
             .call(ctx, "website.release_event_seats", json!({}))
             .await
-            .expect("the pass")
     };
 
+    // The pass says why the order still waits, and its job runs again.
     read_only(&server, "loyalty", true).await;
-    pass(&machine(&server).await).await;
+    let refused = pass(&machine(&server).await)
+        .await
+        .expect_err("the code cannot be spent yet");
+    assert_eq!(refused.code, "entitlement.read_only");
+    assert_eq!(refused.params["module"], "loyalty");
     assert_eq!(counted(&server, "SELECT id FROM shop_order").await, 0);
     read_only(&server, "loyalty", false).await;
     for _ in 0..2 {
-        pass(&machine(&server).await).await;
+        pass(&machine(&server).await).await.expect("the pass");
         assert_eq!(counted(&server, "SELECT id FROM shop_order").await, 1);
     }
     assert_eq!(counted(&server, "SELECT id FROM loyalty_history").await, 1);
