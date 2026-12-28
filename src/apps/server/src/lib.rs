@@ -198,8 +198,8 @@ mod workspace;
 mod workspace_walks;
 mod workspaces;
 
-pub use admin::provision_trial;
 use admin::*;
+pub use admin::{provision_trial, provision_with_plan, restore_onto};
 use background::*;
 use boot::*;
 use serve::*;
@@ -781,6 +781,20 @@ async fn enter() -> std::process::ExitCode {
         Ok(()) => std::process::ExitCode::SUCCESS,
         Err(err) => {
             // Operators read this, so it says what happened, not where it broke.
+            if err.code == "server.kind_missing_module" {
+                eprintln!(
+                    "{}",
+                    xlarge_platform::i18n::say(
+                        "en",
+                        &err.code,
+                        &[
+                            ("kind", &err.params["kind"]),
+                            ("module", &err.params["module"])
+                        ]
+                    )
+                );
+                return std::process::ExitCode::FAILURE;
+            }
             eprintln!("{err}");
             if let Some(hint) = hint(&err) {
                 eprintln!("{hint}");
@@ -877,7 +891,15 @@ async fn meaning_retry(address: String, helper: bool) {
 
 async fn run() -> Result<()> {
     let cli = Cli::parse();
+    if !kinds::all().is_empty() && matches!(cli.command, Command::Serve { .. } | Command::Admin(_))
+    {
+        kinds::validate(&modules::manifests()?)?;
+    }
     if matches!(cli.command, Command::Admin(_)) {
+        xlarge_platform::plan::enable(workspace::plans_or_free(
+            std::env::var("XLARGE_PLANS").ok().as_deref(),
+            std::env::var("XLARGE_FREE_MODULES").ok().as_deref(),
+        )?);
         // Includes registry migrations, tenant imports, grants and demo setup.
         return xlarge_platform::schema::one_shot(dispatch(cli)).await;
     }

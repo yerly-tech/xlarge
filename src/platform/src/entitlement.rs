@@ -294,10 +294,18 @@ pub async fn grant_in(
 }
 
 /// A restored preset needs a row even for a module that was never granted here.
-pub async fn restore_disabled(db: &Db, tenant: &str, module: &str) -> Result<()> {
+pub async fn restore_disabled(
+    db: &Db,
+    tenant: &str,
+    module: &str,
+    saved: Option<&crate::tenant::GrantDetails>,
+) -> Result<()> {
     db.platform().await?
         .conn()
-        .query("UPSERT type::record('entitlement', $id) SET tenant = $tenant, module = $module, enabled = false")
+        .query("UPSERT type::record('entitlement', $id) SET tenant = $tenant, module = $module, enabled = false, note = $note, until = $until, read_only = $read_only")
+        .bind(("note", saved.and_then(|g| g.note.clone())))
+        .bind(("until", saved.and_then(|g| g.until)))
+        .bind(("read_only", saved.is_some_and(|g| g.read_only)))
         .bind(("id", key(tenant, module)))
         .bind(("tenant", tenant.to_string()))
         .bind(("module", module.to_string()))

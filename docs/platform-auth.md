@@ -90,6 +90,12 @@ internal passkey id, display name, creation time and last-use time.
 
 ## Account recovery
 
+If mail is missing or its secret cannot be opened, Forgot password gives
+the same help for every address. It leaves existing links valid and creates
+no reset token or reset request audit entry. The workspace owner or a manager can
+set a new password. The operator can print a sign-in code with
+`xlarge-server admin user code`.
+
 Losing an authenticator does not create an administrator bypass. The existing
 `auth.request_password_reset` and `auth.reset_password` mail flow remains the
 recovery route. Its random token is still stored only as a hash, expires and is
@@ -248,9 +254,9 @@ sentences while password and e-mailed-code routes remain usable.
 sign-in with each, rename, own and administrator revocation, password recovery
 and a replacement credential through Chromium virtual authenticators. The same
 walk checks tr/en/de labels at 390 and 1280 px and saves screenshots in
-Playwright's test output. `playwright.passkey.config.ts` runs these walks with
-one worker and uses the existing debug-only `XLARGE_CODE_TO_LOG` delivery for
-the throwaway in-memory recovery account.
+Playwright's test output. With no mail server, the walk checks the recovery
+message and asks the workspace owner to set a new password for the test
+account before registering the replacement credential.
 
 ## Audit and redaction
 

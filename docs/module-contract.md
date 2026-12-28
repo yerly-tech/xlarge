@@ -855,6 +855,9 @@ it; a kind of business
 instead. In the product, the owner switches modules on the Modules screen; the
 one module at a time form for an operator is
 `cargo run --bin xlarge-server -- admin entitlement grant --tenant dev --module <key>`.
+An installed `OwnKind` may name modules of any edition. Boot checks each name
+against this build. On a server of your own the grant records `kind:<key>`.
+A hosted plan or free list still decides which modules the workspace gets.
 A module a kind or bundle in `src/verticals/presets` should bring goes in that
 list, and off `coming.toml` if it was waiting there. A vertical's module goes
 in no core list: the vertical declares its own bundles, and its modules for a

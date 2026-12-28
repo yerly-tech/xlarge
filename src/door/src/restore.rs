@@ -482,15 +482,27 @@ pub async fn remove_what_this_build_does_not_define(
     Ok(removed)
 }
 
+/// What the operator needs to know about the destination's module choices.
+#[derive(Debug, Default)]
+pub struct GrantReport {
+    /// Includes expired grants and modules blocked by a missing dependency.
+    pub not_granted: Vec<String>,
+    /// Modules enabled only to satisfy another grant.
+    pub required: Vec<String>,
+    pub expired: Vec<String>,
+}
+
+impl GrantReport {
+    pub fn is_empty(&self) -> bool {
+        self.not_granted.is_empty() && self.required.is_empty() && self.expired.is_empty()
+    }
+}
+
 /// Put a workspace back from its takeout, ready to use.
 ///
-/// What it may use lives in the platform's database rather than in the
-/// workspace's, so a takeout does not carry it, and a restore that stopped at
-/// the rows left a workspace that could open no module at all: every screen
-/// refused, on the day somebody needed their data back. The product decides
-/// which modules to grant again and which to name for the operator. The
-/// tables are brought up to this build, because a takeout can
-/// be older than the server it is restored on.
+/// The takeout carries the original grants. The destination product
+/// decides which modules can run here and reports changes to the operator.
+/// Bring the tables up to date even if the takeout is from an older build.
 ///
 /// The takeout is opened as often as the restore needs rather than read whole,
 /// so a large one is never held (spec 012).
@@ -502,7 +514,7 @@ pub async fn restore_from<R, F>(
     name: &str,
     open: F,
     from: &str,
-) -> Result<(Tenant, Vec<String>)>
+) -> Result<(Tenant, GrantReport)>
 where
     R: std::io::BufRead,
     F: Fn() -> std::io::Result<R>,
@@ -526,7 +538,7 @@ pub async fn restore_onto<R, F>(
     to: tenant::Landing<'_>,
     open: F,
     from: &str,
-) -> Result<(Tenant, Vec<String>)>
+) -> Result<(Tenant, GrantReport)>
 where
     R: std::io::BufRead,
     F: Fn() -> std::io::Result<R>,
@@ -574,14 +586,8 @@ where
         if to.over_deleted {
             identity::end_every_session(&handle).await?;
         }
-        let not_granted = product
-            .grant_restored(
-                db,
-                &handle,
-                &record.key,
-                origin.switched_on.as_deref(),
-                &origin.switched_off,
-            )
+        let report = product
+            .grant_restored(db, &handle, &record.key, &origin)
             .await?;
         noted(
             &handle,
@@ -590,12 +596,12 @@ where
             serde_json::json!({ "from": from }),
         )
         .await?;
-        Result::Ok(not_granted)
+        Result::Ok(report)
     };
     match finished.await {
-        Ok(not_granted) => {
+        Ok(report) => {
             let record = tenant::set_state(db, &record.key, tenant::State::Active).await?;
-            Ok((record, not_granted))
+            Ok((record, report))
         }
         Err(err) => {
             // Left suspended, so the half-restored workspace refuses every

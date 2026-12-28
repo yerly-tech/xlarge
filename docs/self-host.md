@@ -241,6 +241,14 @@ docker compose -f deploy/docker-compose.yml exec server xlarge-server admin user
 docker compose -f deploy/docker-compose.yml exec server xlarge-server admin audit --tenant acme_restored
 ```
 
+Import keeps the workspace name unless you pass `--name`. For older takeouts
+without a name, it uses the previous name on a deleted key or the new key.
+It restores grant notes, expiry dates and read-only access for modules this
+server can grant. A module stays off unless an active module needs it. Import
+names the modules it switches on for that reason. It keeps expired grants
+as expired and lists both unavailable modules and the modules that depend
+on them. The rest of the workspace is restored as usual.
+
 A takeout made by an older build is brought up to this one as it is restored.
 
 Both `admin audit` and `restore-check` print the entry count and the chain's

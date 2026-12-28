@@ -1,6 +1,8 @@
 //! The kinds of business and the bundles a workspace is given, the front page's offers, and the modules a build brings.
 
 use super::*;
+use xlarge_door::restore::GrantReport;
+use xlarge_platform::tenant::Origin;
 
 /// The kinds of business a workspace may be made as: those this build brings
 /// with its own code (the kind registry, spec 207 step 1.2), then the fifteen
@@ -264,13 +266,21 @@ pub(super) fn a_vertical_s(manifest: &ModuleManifest) -> bool {
 /// the order a workspace takes them in. A module still to come is not here
 /// yet; it is given when a build brings it (`arrivals`).
 pub fn given(manifests: &[ModuleManifest], wants: &[String]) -> Vec<String> {
+    dependencies(manifests, wants, |m| m.edition == Edition::Community)
+}
+
+fn dependencies(
+    manifests: &[ModuleManifest],
+    wants: &[String],
+    allowed: impl Fn(&ModuleManifest) -> bool,
+) -> Vec<String> {
     let mut needed: Vec<String> = wants.to_vec();
     let mut chosen = BTreeSet::new();
     while let Some(key) = needed.pop() {
         let Some(manifest) = manifests.iter().find(|m| m.key == key) else {
             continue;
         };
-        if manifest.edition != Edition::Community || !chosen.insert(key) {
+        if !allowed(manifest) || !chosen.insert(key) {
             continue;
         }
         needed.extend(manifest.depends_on.iter().cloned());
@@ -293,7 +303,7 @@ pub(super) fn given_to_no_kind(manifests: &[ModuleManifest]) -> Vec<String> {
 }
 
 /// The modules of the build that depend on this one.
-pub(super) fn dependents(manifests: &[ModuleManifest], key: &str) -> Vec<String> {
+pub(crate) fn dependents(manifests: &[ModuleManifest], key: &str) -> Vec<String> {
     manifests
         .iter()
         .filter(|m| m.depends_on.iter().any(|d| d == key))
@@ -352,7 +362,9 @@ pub async fn grant_kinds(
     tenant: &str,
     kind: Option<&str>,
 ) -> Result<Vec<String>> {
-    grant_modules(db, handle, tenant, kind, None, &[]).await
+    Ok(grant_modules(db, handle, tenant, kind, None)
+        .await?
+        .not_granted)
 }
 
 /// Restore the owner's choices and let startup handle new preset modules.
@@ -361,9 +373,8 @@ pub(crate) async fn grant_modules(
     handle: &Handle,
     tenant: &str,
     kind: Option<&str>,
-    switched_on: Option<&[String]>,
-    switched_off: &[String],
-) -> Result<Vec<String>> {
+    origin: Option<&Origin>,
+) -> Result<GrantReport> {
     let manifests = modules::manifests()?;
     let free = Free::on(db).await?;
     let mut chosen = remembered(handle).await?;
@@ -376,30 +387,74 @@ pub(crate) async fn grant_modules(
             chosen.push(asked);
         }
     }
+    // Only a kind installed by the running binary can extend the community
+    // set. A bundle, owner selection or takeout note cannot do that.
+    let mut sources = BTreeMap::new();
+    if !crate::kinds::all().is_empty()
+        && free.0.is_none()
+        && !xlarge_platform::plan::on()
+        && !has_a_plan(db, tenant).await?
+    {
+        for own in crate::kinds::all() {
+            let preset = own.preset()?;
+            if kind == Some(&preset.key) || seed::already(handle, own.sown()).await? {
+                for module in dependencies(&manifests, &preset.modules, |_| true) {
+                    sources.insert(module, format!("kind:{}", preset.key));
+                }
+            }
+        }
+    }
     let wants = if chosen.is_empty() {
         given_to_no_kind(&manifests)
     } else {
         chosen.into_iter().flat_map(|p| p.modules).collect()
     };
-    let (wanted, not_granted) = grants(&manifests, &free, &wants, switched_on);
-    // Only a recorded switch should block a future arrival. Resolve names
-    // against this build even if its free list currently excludes them.
+    let (wanted, report) = match origin {
+        Some(origin) => restore_grants(&manifests, &free, &sources, &wants, origin),
+        None => (
+            dependencies(&manifests, &wants, |m| {
+                free.gives(m) || sources.contains_key(&m.key)
+            }),
+            GrantReport::default(),
+        ),
+    };
+    // Keep a row for each refusal too. A later boot must not mistake a
+    // blocked dependent for a newly arrived preset module.
     for manifest in &manifests {
         let key = &manifest.key;
-        if manifest.edition == Edition::Community
-            && switched_off.contains(key)
-            && !wanted.contains(key)
+        if !wanted.contains(key)
+            && (origin.is_some_and(|o| o.switched_off.contains(key))
+                || report.not_granted.contains(key))
         {
-            entitlement::restore_disabled(db, tenant, key).await?;
+            entitlement::restore_disabled(db, tenant, key, origin.and_then(|o| o.grants.get(key)))
+                .await?;
         }
     }
+    let mut read_only = Vec::new();
     for key in &wanted {
-        entitlement::grant(db, tenant, key, Some("community edition".into()), None).await?;
+        // The destination has already decided. A note cannot authorize a grant.
+        let saved = origin.and_then(|o| o.grants.get(key));
+        let note = match saved {
+            Some(grant) => grant.note.clone(),
+            None => Some(
+                sources
+                    .get(key)
+                    .cloned()
+                    .unwrap_or_else(|| "community edition".into()),
+            ),
+        };
+        entitlement::grant(db, tenant, key, note, saved.and_then(|g| g.until)).await?;
+        if saved.is_some_and(|g| g.read_only) {
+            read_only.push(key.clone());
+        }
         // Tables and starting data, once ever. On a restore this writes
         // nothing: `_seeded` is a table in the workspace's own database, so a
         // takeout carries the workspace's own answer about what it has
         // already been given.
         modules::enable(handle, key).await?;
+    }
+    if !read_only.is_empty() {
+        entitlement::mark_read_only(&db.platform().await?, tenant, &read_only).await?;
     }
     // What a workspace of its kind starts with, once ever, after its modules
     // are there to make it; and the kind remembered.
@@ -410,31 +465,88 @@ pub(crate) async fn grant_modules(
             .ok_or_else(|| crate::kinds::no_such(key))?;
         remember(handle, "kind", &preset).await?;
     }
-    Ok(not_granted)
+    Ok(report)
 }
 
-/// Resolve the takeout's names against this build and the destination's free
-/// list. Keep the enterprise notices even for takeouts without module names.
-pub(super) fn grants(
+/// An owner switch is a choice about a root. A term or a destination
+/// restriction applies even when the module is needed by another one.
+fn restore_grants(
     manifests: &[ModuleManifest],
     free: &Free,
+    sources: &BTreeMap<String, String>,
     wants: &[String],
-    switched_on: Option<&[String]>,
-) -> (Vec<String>, Vec<String>) {
-    let wanted = free.keep(manifests, given(manifests, switched_on.unwrap_or(wants)));
-    let mut not_granted: BTreeSet<_> = manifests
+    origin: &Origin,
+) -> (Vec<String>, GrantReport) {
+    let now = chrono::Utc::now();
+    let expired: BTreeSet<_> = origin
+        .grants
         .iter()
-        .filter(|m| m.edition == Edition::Enterprise)
-        .map(|m| m.key.clone())
+        .filter(|(_, grant)| grant.until.is_some_and(|until| until <= now))
+        .map(|(key, _)| key.clone())
         .collect();
-    not_granted.extend(
-        switched_on
-            .unwrap_or_default()
-            .iter()
-            .filter(|key| !wanted.contains(key))
-            .cloned(),
-    );
-    (wanted, not_granted.into_iter().collect())
+    let roots: Vec<_> = origin
+        .switched_on
+        .as_deref()
+        .unwrap_or(wants)
+        .iter()
+        .filter(|key| !origin.switched_off.contains(key))
+        .cloned()
+        .collect();
+    let (wanted, mut blocked) = grants(manifests, &roots, |m| {
+        !entitlement::is_held_back(&m.key)
+            && !expired.contains(&m.key)
+            && (free.gives(m) || sources.contains_key(&m.key))
+    });
+    // A term that ended before export is already in switchedOff. Report
+    // and preserve it just like one that ended on the way here.
+    blocked.extend(expired.iter().cloned());
+    let required = wanted
+        .iter()
+        .filter(|key| !roots.contains(key))
+        .cloned()
+        .collect();
+    (
+        wanted,
+        GrantReport {
+            not_granted: blocked.into_iter().collect(),
+            required,
+            expired: expired.into_iter().collect(),
+        },
+    )
+}
+
+/// Walk from each requested module down to the first unavailable dependency.
+/// Propagate refusals back up using the same dependents as owner, console and
+/// operator revocations. Only surviving roots can bring dependencies with them.
+pub(super) fn grants(
+    manifests: &[ModuleManifest],
+    roots: &[String],
+    allowed: impl Fn(&ModuleManifest) -> bool,
+) -> (Vec<String>, BTreeSet<String>) {
+    let mut visited = BTreeSet::new();
+    let mut blocked = BTreeSet::new();
+    let mut pending = roots.to_vec();
+    while let Some(key) = pending.pop() {
+        if !visited.insert(key.clone()) {
+            continue;
+        }
+        match manifests.iter().find(|m| m.key == key) {
+            Some(m) if allowed(m) => pending.extend(m.depends_on.iter().cloned()),
+            _ => {
+                blocked.insert(key);
+            }
+        }
+    }
+    pending.extend(blocked.iter().cloned());
+    while let Some(key) = pending.pop() {
+        for parent in dependents(manifests, &key) {
+            if visited.contains(&parent) && blocked.insert(parent.clone()) {
+                pending.push(parent);
+            }
+        }
+    }
+    let wanted = dependencies(manifests, roots, |m| !blocked.contains(&m.key));
+    (wanted, blocked)
 }
 
 /// A module a workspace's kind or bundles wanted, which this build is the

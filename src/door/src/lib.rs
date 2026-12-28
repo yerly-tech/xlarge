@@ -159,11 +159,10 @@ pub trait Product: Send + Sync + 'static {
         db: &'a xlarge_platform::db::Db,
         handle: &'a Handle,
         tenant: &'a str,
-        switched_on: Option<&'a [String]>,
-        switched_off: &'a [String],
-    ) -> BoxFuture<'a, Result<Vec<String>>> {
-        let _ = (db, handle, tenant, switched_on, switched_off);
-        Box::pin(async { Ok(Vec::new()) })
+        origin: &'a xlarge_platform::tenant::Origin,
+    ) -> BoxFuture<'a, Result<restore::GrantReport>> {
+        let _ = (db, handle, tenant, origin);
+        Box::pin(async { Ok(restore::GrantReport::default()) })
     }
     /// What is somebody's personal data in this product's workspaces, which
     /// a restore erases again where the person asked to be forgotten after

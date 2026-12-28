@@ -279,3 +279,283 @@ fn a_vertical_cannot_invent_a_list_input() {
     assert_eq!(err.code, "registry.spoken_unknown_input");
     assert_eq!(err.params["action"], "hives.list");
 }
+
+async fn apiary_workspace(plans: bool) -> xlarge_platform::error::Result<Db> {
+    prepared();
+    let db = Db::in_memory().await?;
+    xlarge::provision_with_plan(
+        &db,
+        NewTenant {
+            key: "apiary".into(),
+            name: "Orchard bees".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+        Some("apiary"),
+        None,
+        plans,
+    )
+    .await?;
+    Ok(db)
+}
+
+#[tokio::test]
+async fn the_kind_grants_hives_only_where_the_plan_allows_it() -> xlarge_platform::error::Result<()>
+{
+    use xlarge_platform::entitlement;
+    let db = apiary_workspace(false).await?;
+    let rows = entitlement::list(&db, "apiary").await?;
+    assert!(
+        rows.iter().any(|r| r.module == "hives"
+            && r.is_live()
+            && r.note.as_deref() == Some("kind:apiary"))
+    );
+    let hosted = apiary_workspace(true).await?;
+    assert!(
+        !entitlement::live(&hosted, "apiary")
+            .await?
+            .contains("hives")
+    );
+    Ok(())
+}
+
+#[test]
+fn boot_names_the_kind_and_its_missing_module() {
+    prepared();
+    let mut modules = xlarge::modules::manifests().expect("manifests");
+    modules.retain(|m| m.key != "hives");
+    let error = xlarge::kinds::validate(&modules).expect_err("the build lacks hives");
+    assert_eq!(error.params["kind"], "apiary");
+    assert_eq!(error.params["module"], "hives");
+    for language in ["tr", "en", "de"] {
+        let sentence = xlarge_platform::i18n::say(
+            language,
+            &error.code,
+            &[("kind", "apiary"), ("module", "hives")],
+        );
+        assert!(
+            sentence.contains("apiary") && sentence.contains("hives"),
+            "{sentence}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_takeout_keeps_the_name_grant_sources_and_owner_choices()
+-> xlarge_platform::error::Result<()> {
+    use xlarge_platform::entitlement;
+    let db = apiary_workspace(false).await?;
+    let store = Store::in_memory();
+    let until = "2099-01-01T00:00:00Z".parse().expect("expiry");
+    entitlement::grant(&db, "apiary", "uom", Some("operator".into()), Some(until)).await?;
+    entitlement::mark_read_only(&db.platform().await?, "apiary", &["uom".into()]).await?;
+    entitlement::switch_off_in(&db.platform().await?, "apiary", "partners", &[]).await?;
+    let dump = tenant::export(&db, &store, "apiary").await?;
+    let open = || Ok(std::io::Cursor::new(dump.as_bytes()));
+    let other = Db::in_memory().await?;
+    tenant::delete(&db, &store, "apiary").await?;
+    for (dest, key, over_deleted) in [
+        (&db, "apiary", true),
+        (&db, "copy", false),
+        (&other, "apiary", false),
+    ] {
+        let to = tenant::Landing {
+            key,
+            name: "",
+            over_deleted,
+        };
+        let (workspace, skipped) = xlarge::restore_onto(dest, &store, to, open, "move").await?;
+        assert_eq!(workspace.name, "Orchard bees");
+        assert!(skipped.not_granted.is_empty(), "{skipped:?}");
+        let rows = entitlement::list(dest, key).await?;
+        for (module, source) in [("hives", "kind:apiary"), ("uom", "operator")] {
+            assert!(
+                rows.iter().any(|r| r.module == module
+                    && r.is_live()
+                    && r.note.as_deref() == Some(source)),
+                "{rows:?}"
+            );
+        }
+        assert!(rows.iter().any(|r| r.module == "partners" && !r.enabled));
+        assert!(
+            rows.iter()
+                .any(|r| r.module == "uom" && r.read_only && r.until == Some(until))
+        );
+    }
+    entitlement::keep_free(&other, Some(&["uom".into()])).await?;
+    let to = tenant::Landing {
+        key: "limited",
+        name: "New name",
+        over_deleted: false,
+    };
+    let (workspace, skipped) = xlarge::restore_onto(&other, &store, to, open, "move").await?;
+    assert_eq!(workspace.name, "New name");
+    assert_eq!(skipped.not_granted, ["hives"]);
+    assert!(entitlement::live(&other, "limited").await?.contains("uom"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_legacy_takeout_without_a_name_uses_the_key_and_reports_missing_modules()
+-> xlarge_platform::error::Result<()> {
+    let db = apiary_workspace(false).await?;
+    let store = Store::in_memory();
+    let dump = tenant::export(&db, &store, "apiary").await?;
+    let (first, rest) = dump.split_once('\n').expect("header");
+    let mut header: serde_json::Value = serde_json::from_str(first).expect("header");
+    let fields = header.as_object_mut().expect("object");
+    fields.remove("name");
+    fields.remove("grants");
+    fields.insert(
+        "switchedOn".into(),
+        serde_json::json!(["partners", "absent"]),
+    );
+    let older = format!("{header}\n{rest}");
+    let to = tenant::Landing {
+        key: "legacy",
+        name: "",
+        over_deleted: false,
+    };
+    let open = || Ok(std::io::Cursor::new(older.as_bytes()));
+    let (record, skipped) = xlarge::restore_onto(&db, &store, to, open, "move").await?;
+    assert_eq!(record.name, "legacy");
+    assert_eq!(skipped.not_granted, ["absent"]);
+    assert!(
+        xlarge_platform::entitlement::live(&db, "legacy")
+            .await?
+            .contains("partners")
+    );
+    Ok(())
+}
+
+async fn edited_takeout(
+    on: &[&str],
+    off: &[&str],
+    details: serde_json::Value,
+) -> xlarge_platform::error::Result<String> {
+    let db = apiary_workspace(false).await?;
+    let dump = tenant::export(&db, &Store::in_memory(), "apiary").await?;
+    let (first, rest) = dump.split_once('\n').expect("header");
+    let mut header: serde_json::Value = serde_json::from_str(first).expect("header");
+    header["switchedOn"] = serde_json::json!(on);
+    header["switchedOff"] = serde_json::json!(off);
+    header["grants"] = details;
+    Ok(format!("{header}\n{rest}"))
+}
+
+#[tokio::test]
+async fn restore_enables_required_modules_and_keeps_their_terms()
+-> xlarge_platform::error::Result<()> {
+    use xlarge_platform::entitlement;
+    let dump = edited_takeout(&["bank","stock"], &["accounting","invoice","products","uom","hives"],
+        serde_json::json!({"products":{"note":"operator","until":"2099-01-01T00:00:00Z","readOnly":true}})).await?;
+    let db = Db::in_memory().await?;
+    let to = tenant::Landing {
+        key: "copy",
+        name: "",
+        over_deleted: false,
+    };
+    let (_, report) = xlarge::restore_onto(
+        &db,
+        &Store::in_memory(),
+        to,
+        || Ok(std::io::Cursor::new(dump.as_bytes())),
+        "move",
+    )
+    .await?;
+    let live = entitlement::live(&db, "copy").await?;
+    for module in ["bank", "stock", "accounting", "invoice", "products", "uom"] {
+        assert!(live.contains(module), "{module} missing from {live:?}");
+    }
+    assert!(!live.contains("hives"));
+    let rows = entitlement::list(&db, "copy").await?;
+    let products = rows
+        .iter()
+        .find(|row| row.module == "products")
+        .expect("products");
+    assert!(products.read_only);
+    assert_eq!(products.note.as_deref(), Some("operator"));
+    assert_eq!(
+        products.until,
+        Some("2099-01-01T00:00:00Z".parse().expect("term"))
+    );
+    assert!(report.not_granted.is_empty());
+    for module in ["products", "invoice", "accounting", "uom"] {
+        assert!(
+            report.required.iter().any(|key| key == module),
+            "{report:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_ended_term_blocks_every_dependent_on_either_side_of_export()
+-> xlarge_platform::error::Result<()> {
+    use xlarge_platform::entitlement;
+    for (on, off) in [
+        (vec!["stock", "bank", "uom", "hives"], vec![]),
+        (vec!["stock", "bank", "hives"], vec!["uom"]),
+    ] {
+        let dump = edited_takeout(&on,&off,serde_json::json!({"uom":{"note":"limited","until":"2001-01-01T00:00:00Z","readOnly":true}})).await?;
+        let db = Db::in_memory().await?;
+        let to = tenant::Landing {
+            key: "copy",
+            name: "",
+            over_deleted: false,
+        };
+        let (_, report) = xlarge::restore_onto(
+            &db,
+            &Store::in_memory(),
+            to,
+            || Ok(std::io::Cursor::new(dump.as_bytes())),
+            "move",
+        )
+        .await?;
+        let live = entitlement::live(&db, "copy").await?;
+        assert!(live.contains("hives"));
+        for module in ["stock", "bank", "products", "invoice", "accounting", "uom"] {
+            assert!(!live.contains(module), "{module} was granted");
+            assert!(
+                report.not_granted.iter().any(|key| key == module),
+                "{report:?}"
+            );
+        }
+        let rows = entitlement::list(&db, "copy").await?;
+        assert_eq!(report.expired, ["uom"]);
+        let ended = rows
+            .iter()
+            .find(|row| row.module == "uom")
+            .expect("ended term");
+        assert!(!ended.enabled && ended.read_only);
+        assert_eq!(ended.note.as_deref(), Some("limited"));
+        assert_eq!(
+            ended.until,
+            Some("2001-01-01T00:00:00Z".parse().expect("term"))
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_grant_without_read_only_defaults_to_writable() -> xlarge_platform::error::Result<()> {
+    let dump = edited_takeout(
+        &["partners"],
+        &[],
+        serde_json::json!({"partners":{"note":"operator"}}),
+    )
+    .await?;
+    let origin = tenant::origin(dump.as_bytes())?;
+    assert!(!origin.grants["partners"].read_only);
+    Ok(())
+}
+
+#[test]
+fn the_operator_and_password_help_use_the_reader_s_words() {
+    use xlarge_platform::i18n::say;
+    assert!(say("de", "server.kind_missing_module", &[]).contains("Betriebsart"));
+    assert!(say("de", "auth.reset_no_mail", &[]).contains("ausgeben"));
+    // turkish-on-purpose: the person running the server, in everyday Turkish.
+    assert!(say("tr", "auth.reset_no_mail", &[]).contains("Sunucuyu yöneten kişi"));
+}

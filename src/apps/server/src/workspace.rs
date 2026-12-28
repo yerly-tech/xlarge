@@ -677,8 +677,8 @@ mod subscription;
 mod switching;
 
 use console::*;
-pub(crate) use kinds::grant_modules;
 use kinds::*;
+pub(crate) use kinds::{dependents, grant_modules};
 use listing::*;
 use plans::*;
 use switching::*;
