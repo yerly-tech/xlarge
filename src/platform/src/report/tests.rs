@@ -1236,3 +1236,90 @@ fn short_rows_keep_their_payment_code_beside_what_stands_before_it() {
         assert_eq!(last, code, "{count} rows and a total");
     }
 }
+
+/// The rows of a long invoice, with a column of words and two of figures.
+fn long_invoice(count: usize) -> Table {
+    Table::new(
+        "Invoice",
+        vec![
+            Column::new("item", "Item"),
+            Column::new("net", "Net").numeric(),
+            Column::new("total", "Total").numeric(),
+        ],
+        (1..=count)
+            .map(|i| serde_json::json!({ "item": format!("row{i}"), "net": "10.00", "total": "12.00" }))
+            .collect(),
+    )
+}
+
+#[test]
+fn a_foot_of_several_lines_is_whole_on_every_page_with_its_number() {
+    // A4 is 841.9 points high, and a printer leaves the last 4 mm blank.
+    let lowest = 841.89 - 4.0 * 72.0 / 25.4 + 0.1;
+    for lines in [2, 5, 9] {
+        let facts: Vec<String> = (1..=lines)
+            .map(|i| format!("fact{i} of the company"))
+            .collect();
+        let what = format!("a foot of {lines} lines");
+        let stood = all_on_paper(&long_invoice(100).with_footer(facts.join("\n")), &what);
+        let pages = stood.iter().map(|run| run.page).max().unwrap() + 1;
+        assert!(pages > 1, "{what}: one page");
+        for page in 0..pages {
+            let here: Vec<&Stood> = stood.iter().filter(|run| run.page == page).collect();
+            let said: String = here.iter().map(|run| format!("{} ", run.text)).collect();
+            for fact in (1..=lines).map(|i| format!("fact{i} ")) {
+                assert!(
+                    said.contains(&fact),
+                    "{what}, page {page}: no {fact}: {said}"
+                );
+            }
+            let number = format!("{} / {pages}", page + 1);
+            assert!(
+                said.contains(&number),
+                "{what}, page {page}: no {number}: {said}"
+            );
+            assert!(
+                here.iter().all(|run| run.base <= lowest),
+                "{what}: too low: {here:?}"
+            );
+        }
+        let rows = stood
+            .iter()
+            .filter(|run| run.text.starts_with("row"))
+            .count();
+        assert_eq!(rows, 100, "{what}");
+    }
+}
+
+#[test]
+fn an_ordinary_foot_moves_nothing_on_the_page() {
+    let body = |footer: &str| -> Vec<(usize, f64, f64, String)> {
+        all_on_paper(&long_invoice(100).with_footer(footer), footer)
+            .into_iter()
+            .filter(|run| run.size > 8.5)
+            .map(|run| (run.page, run.left, run.base, run.text))
+            .collect()
+    };
+    let bare = body("");
+    assert_eq!(bare, body("The company"));
+    assert_eq!(bare, body("The company\nits address"));
+    assert_eq!(bare, body("The company\nits address\nits number"));
+}
+
+#[test]
+fn the_columns_titles_stand_on_every_page_of_a_long_table() {
+    for (count, many) in [(3, false), (200, true)] {
+        let stood = all_on_paper(&long_invoice(count), &format!("{count} rows"));
+        let pages = stood.iter().map(|run| run.page).max().unwrap() + 1;
+        assert_eq!(pages > 1, many, "{count} rows on {pages} pages");
+        for page in 0..pages {
+            for title in ["Item", "Net", "Total"] {
+                let times = stood
+                    .iter()
+                    .filter(|run| run.page == page && run.text == title)
+                    .count();
+                assert_eq!(times, 1, "{count} rows, page {page}: {title}");
+            }
+        }
+    }
+}

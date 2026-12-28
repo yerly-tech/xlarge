@@ -8,3 +8,4 @@
 - A file box never names a file its form would not send, and a file still on its way never writes over words typed after it was chosen. A file chosen for a value corrected in place is saved with that value, and is in no other form. When it does not arrive, the record keeps the file it has.
 - A printed figure is never cut and never lies over another. Where the columns do not hold their figures, the column titles wrap, the letters get smaller (never under 6 points), the figures go on a line of their own, or each stands beside its own label.
 - A word with no space in it breaks inside its own column on printed pages, and a long line at the bottom of a till roll is printed whole. Pages that had room stay as they were.
+- The words at the foot of an A4 page are printed whole on every page, however many lines they have, and a table that goes on over several pages carries its column titles on each of them.

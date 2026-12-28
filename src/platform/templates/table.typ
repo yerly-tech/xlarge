@@ -201,13 +201,13 @@
   shown("each", full, none, none)
 }
 
-#let footed(words) = context [
+#let footed(words, number) = context [
   #set text(size: if roll { 6pt } else { 8pt }, fill: luma(40%))
   #context held(words, room() - 4em.to-absolute())
   #h(1fr)
-  #counter(page).display("1 / 1", both: true)
+  #number
 ]
-#let foot = footed(inputs.footer)
+#let foot = footed(inputs.footer, context counter(page).display("1 / 1", both: true))
 
 // A page that is not the document itself says so across every page: a layout
 // drawn before it was saved.
@@ -222,8 +222,24 @@
 
 // How tall this is at the page's width. Asked inside a `context`.
 #let tall(it) = measure(it, width: room()).height
+// What the foot needs at the bottom beyond the margin every page has. An
+// ordinary foot stands inside it, and then this is nothing. The roll's margin
+// holds one line. A4's holds what leaves 4 mm of paper under it, which is what
+// a printer cannot print on. The foot is as tall as on the last page, whose
+// number is the widest.
+#let foot-lift = 0.3 * margin
+#let more() = {
+  let last = counter(page).final().first()
+  let height = tall(footed(inputs.footer, numbering("1 / 1", last, last)))
+  if roll { height - tall(footed("", numbering("1 / 1", last, last))) } else {
+    // A foot taller than half the page is no foot: the page keeps its half.
+    calc.min(calc.max(0pt, foot-lift + height + 4mm - margin), page.height / 2 - margin)
+  }
+}
+// How much of the page is the document's.
+#let body-height() = page.height - 2 * margin - more()
 // Whether something this tall stands on one page. The roll has no end.
-#let fits(height) = roll or height <= page.height - 2 * margin
+#let fits(height) = roll or height <= body-height()
 // Kept in one piece where a page can hold it. What may not break and is taller
 // than its page runs off the paper, and nothing printed may be lost.
 #let whole(it) = context block(breakable: not fits(tall(it)), it)
@@ -245,8 +261,10 @@
 })
 
 // These rows, ruled, under the columns, as the plan has them. `end` is what a
-// table's end takes when its last row and the code are one.
-#let ruled(plan, rows, end: none) = {
+// table's end takes when its last row and the code are one. `titled` is whether
+// the columns' titles stand over the rows, and `again` whether they do so on
+// every page the table goes on over.
+#let ruled(plan, rows, end: none, titled: true, again: false) = {
   let pad = 2 * cell-inset.x
   let sized(it) = if plan.size == text.size { it } else { text(size: plan.size, it) }
   let strong(it) = sized(bold(it))
@@ -296,7 +314,8 @@
     (grid(columns: 1fr, row-gutter: 0.45em, ..lines),)
   }
   // Each figure beside its label, and no words: there is nothing to head.
-  let headed = plan.kind != "each" or wordy.len() > 0
+  let headed = titled and (plan.kind != "each" or wordy.len() > 0)
+  let titles = if headed { row-of(columns.map(c => c.label), look: bold, measured: strong, head: true) } else { () }
   let last = if end == none { () } else {
     // A non-repeating footer keeps the final row and the code in one table,
     // with the same column widths as the preceding pages.
@@ -311,7 +330,7 @@
     stroke: (x, y) => if y == 0 and headed { (bottom: 0.6pt + black) } else { (bottom: 0.2pt + luma(80%)) },
     inset: cell-inset,
     align: (x, y) => if one and columns.at(x).numeric { right } else { left },
-    ..if headed { row-of(columns.map(c => c.label), look: bold, measured: strong, head: true) },
+    ..if again and headed { (table.header(..titles),) } else { titles },
     ..(if end == none { rows } else { rows.slice(0, -1) }).map(row => row-of(row)).flatten(),
     ..last,
   ))
@@ -324,6 +343,14 @@
     inputs.rows.map(row => row.zip(columns).map(((cell, c)) => if c.numeric { cell } else { [] }))
   }
   tall(ruled(plan, bare + (inputs.rows.last(),))) - tall(ruled(plan, bare))
+}
+
+// How tall the columns' titles are over these rows. One row stands for them
+// all: each figure's column is as wide as its widest value.
+#let titles-height(plan) = {
+  let widest = columns.map(_ => [])
+  for (i, value) in figures.zip(plan.values) { widest.at(i) = box(width: value) }
+  tall(ruled(plan, (widest,))) - tall(ruled(plan, (widest,), titled: false))
 }
 
 #let document = context [
@@ -344,6 +371,10 @@
   ]
 
   #let lines = plan()
+  // The titles stand on every page of a long table. Titles that would take
+  // more than a third of each page stand once, as a row that may break.
+  #let titles = if roll { 0pt } else { titles-height(lines) }
+  #let again = not roll and titles <= body-height() / 3
   #for (i, part) in parts.enumerate() {
     // `paid`: the last line and the code are one, at the table's end.
     let body(paid: false) = if part.kind == "lines" [
@@ -352,7 +383,7 @@
       #v(0.4em)
     ] else if part.kind == "table" [
       #v(0.4em)
-      #ruled(lines, inputs.rows, end: if paid { text(size: text.size, payment) })
+      #ruled(lines, inputs.rows, end: if paid { text(size: text.size, payment) }, again: again)
       #if inputs.rows.len() == 0 [
         #v(1em)
         #align(center)[#text(fill: luma(50%))[—]]
@@ -393,7 +424,7 @@
       body()
     } else if part.kind == "table" and inputs.rows.len() > 0 {
       context {
-        let paid = fits(last-line-height(lines) + tall(payment))
+        let paid = fits(last-line-height(lines) + tall(payment) + if again { titles } else { 0pt })
         body(paid: paid)
         if not paid { payment }
       }
@@ -410,24 +441,30 @@
     #for extra in extras [
       #for n in range(1, extra.pages + 1) [
         #pagebreak()
-        #image(extra.bytes, format: "pdf", page: n, width: 100%, fit: "contain")
+        // Not into a foot that took more than its margin.
+        #context image(
+          extra.bytes, format: "pdf", page: n, width: 100%, fit: "contain",
+          height: if not roll and more() > 0pt { 100% } else { auto },
+        )
       ]
     ]
   ]
 ]
 
+// A foot that needs more than the margin is given the height it adds, or its
+// last lines would be off the paper.
+#let printed = context {
+  let more = more()
+  set page(margin: (rest: margin, bottom: margin + more), footer-descent: foot-lift) if more > 0pt
+  document
+}
+
 #if roll [
   #set page(width: 80mm, height: auto, margin: margin, footer: foot, background: across)
   #set text(size: 7pt)
-  // The roll's margin holds one line at the bottom. A longer one is given the
-  // height it adds, or its second line would be off the paper.
-  #context {
-    let more = tall(foot) - tall(footed(""))
-    set page(margin: (rest: margin, bottom: margin + more), footer-descent: 0.3 * margin) if more > 0pt
-    document
-  }
+  #printed
 ] else [
   #set page(paper: "a4", margin: margin, footer: foot, background: across)
   #set text(size: 9pt)
-  #document
+  #printed
 ]
