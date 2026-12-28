@@ -128,7 +128,11 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let asked: ById = read(input)?;
-                    out(&orders::order(&ctx, &asked.id).await?)
+                    xlarge_module_stock::published::with_places(
+                        &ctx,
+                        out(&orders::order(&ctx, &asked.id).await?)?,
+                    )
+                    .await
                 })
             },
         },

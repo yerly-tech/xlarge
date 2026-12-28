@@ -48,7 +48,7 @@ parent = "root"
 rows = "/lot/places"
 
 [[components.columns]]
-field = "place"
+field = "place_label"
 label = "stock.field.place"
 grow = true
 
@@ -118,7 +118,7 @@ label = "stock.field.at"
 format = "datetime"
 
 [[components.columns]]
-field = "place"
+field = "place_label"
 label = "stock.field.place"
 grow = true
 

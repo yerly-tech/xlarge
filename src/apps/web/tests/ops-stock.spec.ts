@@ -71,7 +71,7 @@ for (const [width, height, name] of [
     await menu(page, text("stock.nav.counts"));
     await press(page.getByRole("button", { name: text("stock.action.open_count"), exact: true }));
     const opening = page.getByRole("dialog");
-    await opening.getByRole("combobox", { name: text("stock.field.place") }).selectOption({ label: shelf });
+    await opening.getByRole("combobox", { name: text("stock.field.place") }).selectOption({ value: shelf });
     await opening.getByRole("button", { name: text("stock.action.open_count"), exact: true }).click();
     await expect(page.getByRole("heading", { name: /^SAY-\d{4}-\d{4}\b/ })).toBeVisible();
     const line = page.getByRole("row").filter({ hasText: counted });
@@ -79,7 +79,7 @@ for (const [width, height, name] of [
     await press(page.getByRole("button", { name: text("stock.action.count_line"), exact: true }));
     const counting = page.getByRole("dialog");
     await counting.getByRole("combobox", { name: text("stock.field.product") }).selectOption({ label: counted });
-    await counting.getByRole("combobox", { name: text("stock.field.place") }).selectOption({ label: shelf });
+    await counting.getByRole("combobox", { name: text("stock.field.place") }).selectOption({ value: shelf });
     await counting.getByLabel(text("stock.field.counted"), { exact: true }).fill("12");
     await counting.getByRole("button", { name: text("stock.action.count_line"), exact: true }).click();
     await expect(line).toContainText("12");

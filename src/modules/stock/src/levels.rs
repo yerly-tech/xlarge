@@ -491,7 +491,17 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: true,
             summary: "Per product: on hand, held for orders, free, and its reorder point. For low stock (qty below 5), ask report.run over the stock source with filter qty lt 5",
             personal: &[],
-            handler: |ctx, _input| Box::pin(async move { out(&levels(ctx.handle(), None).await?) }),
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let product = match input["sku"].as_str() {
+                        Some(sku) => {
+                            Some(crate::actions::product_named(ctx.handle(), sku).await?.id)
+                        }
+                        None => None,
+                    };
+                    out(&levels(ctx.handle(), product.as_deref()).await?)
+                })
+            },
         },
         ActionDef {
             name: "stock.product_stock",

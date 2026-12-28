@@ -1227,6 +1227,14 @@
       "confirm": true
     },
     {
+      "name": "approvals.request",
+      "module": "approvals",
+      "summary": "One pending approval for its requester or a current decider",
+      "permission": "approvals.read",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "approvals.subjects",
       "module": "approvals",
       "summary": "What this workspace can gate, for a new tier: the subjects its modules offer, and any of its writes as itself",

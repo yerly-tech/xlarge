@@ -98,6 +98,9 @@ pub struct ModuleManifest {
     /// (ADR 0033).
     #[serde(default)]
     pub reviews: Vec<ReviewDecl>,
+    /// How to identify a pending write from a read made as the viewer.
+    #[serde(default)]
+    pub approval_labels: Vec<ApprovalLabel>,
     /// The fields of a write that hold a record's id where no form says so
     /// (ADR 0033), by action: `"partners.merge" = ["id", "other"]`. A field of
     /// each row is `rows.field`.
@@ -593,6 +596,17 @@ impl ModuleManifest {
         }
         Ok(())
     }
+}
+
+/// The fields are wire names on the answer of a single-record read.
+/// The amount is only displayed together with its currency.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ApprovalLabel {
+    pub actions: Vec<String>,
+    pub reads: String,
+    pub fields: Vec<String>,
+    pub money: Option<[String; 2]>,
 }
 
 #[cfg(test)]

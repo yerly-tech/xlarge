@@ -859,7 +859,8 @@ function App() {
                       />
                     )}
                   </Show>
-                  <Notices failed={failed()} refusal={surface.notice()} told={surface.told()} />
+                  <Notices failed={failed()} refusal={surface.notice()} told={surface.told()}
+                    openRequest={(id) => void surface.dispatch("screen:approvals.request", { id })} />
                   <Show keyed when={surface.proof()}>{step => <Proof finish={step.finish} verify={surface.verify} />}</Show>
                   <Busy />
                   <Show when={ready()} fallback={<Waiting />}>
@@ -970,7 +971,7 @@ function Proof(props: { finish: (ok: boolean) => void; verify: ReturnType<typeof
   );
 }
 
-function Notices(props: { failed: string | null; refusal: Notice | null; told: Told | null }) {
+function Notices(props: { failed: string | null; refusal: Notice | null; told: Told | null; openRequest?: (id: string) => void }) {
   return (
     <>
       {/* One toast for each (spec 213, 2C): a save that went through, a
@@ -978,7 +979,19 @@ function Notices(props: { failed: string | null; refusal: Notice | null; told: T
       <Show when={props.told}>
         {(told) => (
           <div class="mb-4">
-            <Toast tone={told().waits ? "warning" : "success"}>{t(told().code, told().params)}</Toast>
+            <Toast tone={told().waits ? "warning" : "success"}>{t(told().code, told().params)}
+              <Show when={props.openRequest && told().request}>
+                {(requests) => (
+                  <For each={requests().split(" ")}>
+                    {(id, index) => (
+                      <button class="xl-button" type="button" onClick={() => props.openRequest?.(id)}>
+                        {t("approvals.field.step")}{requests().includes(" ") ? ` ${index() + 1}` : ""}
+                      </button>
+                    )}
+                  </For>
+                )}
+              </Show>
+            </Toast>
           </div>
         )}
       </Show>

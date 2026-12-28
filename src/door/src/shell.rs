@@ -203,7 +203,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let asked: Searched = xlarge_platform::wire::read(input)?;
-                    search(&ctx, &asked.query).await
+                    search(&ctx, &asked.query, asked.cursor.as_deref()).await
                 })
             },
         },
@@ -352,6 +352,7 @@ async fn set_mode(ctx: &Ctx, mode: xlarge_platform::simple::Mode) -> Result<serd
 /// What somebody typed into the palette.
 #[derive(serde::Deserialize)]
 struct Searched {
+    cursor: Option<String>,
     #[serde(default)]
     query: String,
 }
@@ -382,7 +383,7 @@ struct Searchable {
 /// that has a search box is asked with what they typed, as them, a few rows
 /// each. What a list would not show them it does not show here either, and a
 /// list they may not open is never asked.
-async fn search(ctx: &Ctx, query: &str) -> Result<serde_json::Value> {
+async fn search(ctx: &Ctx, query: &str, cursor: Option<&str>) -> Result<serde_json::Value> {
     let query = query.trim();
     // One letter finds everything. A customer following a link is asked
     // nothing special: the only list in their menu is their own samples.
@@ -409,8 +410,19 @@ async fn search(ctx: &Ctx, query: &str) -> Result<serde_json::Value> {
             ));
         }
     }
+    // Continue only lists that had no hits yet. Always rebuild the menu and
+    // check its permissions, never take an action name from a cursor.
+    let resume: Option<std::collections::BTreeMap<String, String>> = cursor
+        .map(serde_json::from_str)
+        .transpose()
+        .map_err(|_| xlarge_platform::error::AppError::new("page.bad_cursor"))?;
     let lists: Vec<Searchable> = menu
         .into_iter()
+        .filter(|(surface, _, _)| {
+            resume
+                .as_ref()
+                .is_none_or(|pages| pages.contains_key(surface))
+        })
         .filter(|(surface, _, _)| may_open(ctx, &registry, surface))
         .filter_map(|(surface, label, icon)| searchable(surface, label, icon))
         .filter(|list| registry.authorize(ctx, &list.action).is_ok())
@@ -418,12 +430,16 @@ async fn search(ctx: &Ctx, query: &str) -> Result<serde_json::Value> {
 
     let answers = futures::future::join_all(lists.iter().map(|list| {
         let mut input = list.input.clone();
+        if let Some(pages) = &resume {
+            input.insert("cursor".into(), serde_json::json!(pages[&list.screen]));
+        }
         input.insert("query".into(), serde_json::json!(query));
         input.insert("limit".into(), serde_json::json!(FOUND_PER_LIST));
         registry.call(ctx, &list.action, serde_json::Value::Object(input))
     }))
     .await;
 
+    let mut more = std::collections::BTreeMap::new();
     let mut found = vec![];
     for (list, answer) in lists.iter().zip(answers) {
         // One list refusing, or failing, is one list with nothing to offer;
@@ -434,6 +450,11 @@ async fn search(ctx: &Ctx, query: &str) -> Result<serde_json::Value> {
             .and_then(serde_json::Value::as_array)
             .cloned()
             .unwrap_or_default();
+        if rows.is_empty()
+            && let Some(next) = answer["nextCursor"].as_str()
+        {
+            more.insert(&list.screen, next.to_owned());
+        }
         for row in rows.iter().take(FOUND_PER_LIST) {
             let Some(id) = row.get("id").and_then(serde_json::Value::as_str) else {
                 continue;
@@ -465,7 +486,11 @@ async fn search(ctx: &Ctx, query: &str) -> Result<serde_json::Value> {
             }));
         }
     }
-    Ok(serde_json::json!({ "rows": found }))
+    let mut result = serde_json::json!({ "rows": found });
+    if !more.is_empty() {
+        result["nextCursor"] = serde_json::json!(more).to_string().into();
+    }
+    Ok(result)
 }
 
 /// A value as a person reads it in a list: text as it is, a number written

@@ -3,7 +3,7 @@
  * every word and every action stays the server's.
  */
 
-import { Scroll, View, fontScale, windowSize } from "nsh";
+import { Scroll, Text, View, fontScale, windowSize } from "nsh";
 import {
   unwrapBinding,
   unwrapOptionalString,
@@ -217,10 +217,16 @@ const detailNeeds =
     return 200 + longest;
   };
 
+function hasRows(props: A2uiComponentProps): boolean {
+  const rows = unwrapBinding(props.bridge.prop("rows")());
+  return Array.isArray(rows) && rows.length > 0;
+}
+
 /** What a drawn part needs that no screen carries. */
 export interface PartWords extends PictureParts {
   readonly searchLabel: string;
   readonly emptyLabel: string;
+  readonly pending: (id: string) => boolean;
   /** Whether what this part sent is still on its way. */
   readonly isClosed: (componentId: string) => boolean;
   readonly sendingLabel: string;
@@ -247,7 +253,14 @@ export function reachable(registry: ComponentRegistry, words: PartWords): Compon
   const table = registry.resolve(CATALOG_ID, "Table");
   if (table !== undefined) {
     registry.register(CATALOG_ID, "Table", (props) => (
-      <If when={windowSize().width < NARROW && onlyRows(props)} else={table(props)}>
+      <If when={windowSize().width < NARROW && onlyRows(props)} else={
+        <View>
+          {table(props)}
+          <If when={!words.pending(props.node.componentId) && !hasRows(props)}>
+            <Text class="px-3 py-2 text-sm text-muted-foreground">{words.emptyLabel}</Text>
+          </If>
+        </View>
+      }>
         <RowList part={props} {...words} />
       </If>
     ));

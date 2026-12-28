@@ -106,3 +106,19 @@ export async function request(
     }
   }
 }
+
+/** A cursor can describe work still to search even when this page is empty.
+ * Stop at a result or after ten pages, leaving the cursor for Show more. */
+export async function throughEmpty<T extends { rows?: unknown[]; nextCursor?: string | null }>(
+  read: (cursor?: string) => Promise<{ page: T } | { error: import("./protocol").AppError } | null>,
+  current: () => boolean,
+  cursor?: string,
+) {
+  for (let n = 1; ; n++) {
+    const answer = await read(cursor);
+    if (!current()) return null;
+    if (!answer || "error" in answer || answer.page.rows?.length || !answer.page.nextCursor || n === 10)
+      return answer;
+    cursor = answer.page.nextCursor;
+  }
+}

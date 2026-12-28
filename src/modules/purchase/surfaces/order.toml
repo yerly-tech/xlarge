@@ -46,6 +46,25 @@ after = "screen:purchase.order"
 icon = "check"
 
 [[components]]
+id = "approval"
+type = "Button"
+parent = "root"
+label = "approvals.field.step"
+action = "screen:approvals.request"
+context = { id = "/order/request" }
+when = "/order/needsRole"
+
+[[components]]
+id = "approval_role"
+type = "Detail"
+parent = "root"
+record = "/order"
+when = "/order/needsRole"
+rows = [
+  { field = "needs_role", label = "approvals.field.needs_role", enum_prefix = "identity.role." },
+]
+
+[[components]]
 id = "withdraw"
 type = "Button"
 parent = "root"

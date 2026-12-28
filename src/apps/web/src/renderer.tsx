@@ -76,6 +76,7 @@ export type RenderContext = {
    *  or what a form that filters it holds (spec 008). */
   narrow: (key: string, action: string, input: Record<string, unknown>) => void;
   /** Why this list's last search failed, when it did. The rows stay. */
+  looking: (key: string) => boolean;
   listFault: (key: string) => AppError | null;
   /** The surface drawn right now, so a box can tell whether it is still on
    *  the screen it was drawn for. */
@@ -373,7 +374,7 @@ function listEmpty(component: Component, ctx: RenderContext): boolean {
   if (typeof p.group === "string" && p.group !== "" && p.boardFirst === true) return false;
   const path = typeof p.rows === "string" ? String(p.rows) : "";
   if (!path) return false;
-  if (ctx.listFault(path.replace(/^\//, ""))) return false;
+  if (ctx.looking(path.slice(1)) || atPath(ctx.model(), `/${MORE}${path}`) || ctx.listFault(path.replace(/^\//, ""))) return false;
   const rows = value(path, ctx);
   return Array.isArray(rows) && rows.length === 0;
 }

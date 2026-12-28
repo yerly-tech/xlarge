@@ -22,7 +22,7 @@ id = "root"
 type = "Card"
 title = "stock.title.count"
 heading = "/count/code"
-subtitle = "/count/place"
+subtitle = "/count/placeLabel"
 
 [[components]]
 id = "count_line"
@@ -78,7 +78,7 @@ field = "place"
 label = "stock.field.place"
 input = "record"
 from = "stock.shelves"
-show = "path"
+show = "label"
 value = "code"
 checks = ["required"]
 
@@ -152,7 +152,7 @@ field = "lot"
 label = "stock.field.lot"
 
 [[components.columns]]
-field = "place"
+field = "place_label"
 label = "stock.field.place"
 
 [[components.columns]]

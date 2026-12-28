@@ -23,7 +23,7 @@ import { favourites } from "./menu";
 import { headers } from "./session";
 import { TYPING_PAUSE_MS } from "./renderer";
 import { toServer } from "./door";
-import { request } from "./request";
+import { request, throughEmpty } from "./request";
 import { errorOf, type AppError } from "./protocol";
 
 type Entry = {
@@ -103,6 +103,8 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
   const [answer, setAnswer] = createSignal<Entry[]>([]);
   const [records, setRecords] = createSignal<Entry[]>([]);
   /** The record search failed. Screens stay; "nothing found" would be a lie. */
+  const [next, setNext] = createSignal<string | null>(null);
+  const [looking, setLooking] = createSignal(false);
   const [failed, setFailed] = createSignal<AppError | null>(null);
   let field: HTMLInputElement | undefined;
   let pause: ReturnType<typeof setTimeout> | undefined;
@@ -113,6 +115,46 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
 
   /** Ask the lists for records once typing pauses; two letters at least,
    *  since one finds everything. */
+  async function findRecords(needle: string, mine: number, cursor?: string): Promise<void> {
+    const current = () => mine === asked && open();
+    setLooking(true);
+    setNext(null);
+    setFailed(null);
+    try {
+      const result = await throughEmpty<{ nextCursor?: string }>(async (after) => {
+        const response = await request(toServer("/api/v1/action"), {
+          method: "POST",
+          headers: headers(),
+          body: JSON.stringify({ surfaceId: "", action: "shell.search", context: { query: needle, cursor: after } }),
+        });
+        if (!response.ok) return { error: errorOf(await response.json().catch(() => null)) };
+        const body = await response.json();
+        if (!current()) return null;
+        // This cursor belongs to the lists still searching. Publish each
+        // answer now so a later failure cannot hide completed lists.
+        const found: Found[] = Array.isArray(body.rows) ? body.rows : [];
+        setRecords((before) => [...before, ...found.map((row, n) => ({
+          key: `${row.screen}#${before.length + n}`,
+          label: row.detail ? `${row.title} · ${row.detail}` : row.title,
+          hint: t(row.list),
+          icon: row.icon,
+          record: { screen: row.screen, about: row.about },
+        }))]);
+        return { page: { nextCursor: body.nextCursor } };
+      }, current, cursor);
+      if (!result || !current()) return;
+      if ("error" in result) {
+        setFailed(result.error);
+        return;
+      }
+      setNext(result.page.nextCursor ?? null);
+    } catch {
+      if (current()) setFailed({ code: "list.could_not_ask" });
+    } finally {
+      if (current()) setLooking(false);
+    }
+  }
+
   function lookFor(text: string): void {
     clearTimeout(pause);
     const needle = text.trim();
@@ -122,6 +164,8 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
     const mine = (asked += 1);
     setAnswer([]);
     setRecords([]);
+    setNext(null);
+    setLooking(needle.length >= 2 && !needle.startsWith("screen:"));
     if (needle.length < 2 || needle.startsWith("screen:")) {
       setFailed(null);
       return;
@@ -147,39 +191,7 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
         .catch(() => {
           // Ordinary screen and record search remain available.
         });
-      void request(toServer("/api/v1/action"), {
-        method: "POST",
-        headers: headers(),
-        body: JSON.stringify({ surfaceId: "", action: "shell.search", context: { query: needle } }),
-      })
-        .then(async (response): Promise<{ error: AppError } | { rows: Found[] }> => {
-          if (!response.ok) return { error: errorOf(await response.json().catch(() => null)) };
-          const body = (await response.json()) as { rows?: unknown };
-          return { rows: Array.isArray(body.rows) ? (body.rows as Found[]) : [] };
-        })
-        .then((result) => {
-          if (mine !== asked || !open()) return;
-          if ("error" in result) {
-            setRecords([]);
-            setFailed(result.error);
-            return;
-          }
-          setFailed(null);
-          setRecords(
-            result.rows.map((row, n) => ({
-              key: `${row.screen}#${n}`,
-              label: row.detail ? `${row.title} · ${row.detail}` : row.title,
-              hint: t(row.list),
-              icon: row.icon,
-              record: { screen: row.screen, about: row.about },
-            })),
-          );
-        })
-        .catch(() => {
-          if (mine !== asked || !open()) return;
-          setRecords([]);
-          setFailed({ code: "list.could_not_ask" });
-        });
+      void findRecords(needle, mine);
     }, TYPING_PAUSE_MS);
   }
 
@@ -246,6 +258,8 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
   function hide(): void {
     asked += 1;
     clearTimeout(pause);
+    setNext(null);
+    setLooking(false);
     setOpen(false);
     setTyped("");
     setAnswer([]);
@@ -406,7 +420,19 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
                 </li>
               )}
             </Show>
-            <Show when={offered().length === 0 && !failed()}>
+            <Show when={looking()}>
+              <li role="status" class="p-3 text-sm text-xl-muted">{t("list.looking")}</li>
+            </Show>
+            <Show when={next()}>
+              {(cursor) => (
+                <li class="p-3">
+                  <button type="button" class="xl-button" onClick={() => void findRecords(typed().trim(), asked, cursor())}>
+                    {t("list.more")}
+                  </button>
+                </li>
+              )}
+            </Show>
+            <Show when={offered().length === 0 && !failed() && !looking() && !next()}>
               <li class="px-4 py-6 text-center text-sm text-xl-muted">{t("list.empty")}</li>
             </Show>
           </ul>

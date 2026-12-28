@@ -55,7 +55,7 @@ rows = [
   { field = "planned_at", label = "service.field.planned_at", format = "datetime" },
   { field = "technician", label = "service.field.technician" },
   { field = "site", label = "service.field.site", edit = { input = "text", example = "service.example.site" } },
-  { field = "shelf", label = "service.field.shelf", edit = { input = "record", from = "stock.shelves", show = "path", value = "code" } },
+  { field = "shelf_label", label = "service.field.shelf", edit = { field = "shelf", input = "record", from = "stock.shelves", show = "label", value = "code" } },
   { field = "description", label = "service.field.description", edit = { input = "note" } },
 ]
 
@@ -70,7 +70,7 @@ rows = [
   { field = "planned_at", label = "service.field.planned_at", format = "datetime" },
   { field = "technician", label = "service.field.technician" },
   { field = "site", label = "service.field.site" },
-  { field = "shelf", label = "service.field.shelf" },
+  { field = "shelf_label", label = "service.field.shelf" },
   { field = "description", label = "service.field.description" },
   { field = "note", label = "service.field.note" },
   { field = "done_at", label = "service.field.done_at", format = "datetime" },

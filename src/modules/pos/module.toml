@@ -170,3 +170,9 @@ outgoing = ["pos.sms_receipt"]
 # card shows the record's name, and has no press when nobody can name it.
 [records]
 "pos.remove_quick_key" = ["id"]
+
+[[approval_labels]]
+actions = ["pos.discount_approved"]
+reads = "pos.sale"
+fields = ["code", "localCode", "tillName", "partnerName"]
+money = ["due", "currency"]
