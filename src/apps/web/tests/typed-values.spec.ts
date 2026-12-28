@@ -581,3 +581,138 @@ test("the offline till keeps a refusal at its box, and queues no sale without wh
   expect(sales[0]!.lines).toEqual([{ product: "PAPER", qty: "1" }, { product: "INK", qty: "1500" }]);
   expect(sales[0]!.cash).toBe("100");
 });
+
+test("a late answer leaves the form opened since as it is", async ({ page }) => {
+  const { text, form, box, worths } = await newLead(page, "25");
+  const open = page.getByRole("button", { name: text("crm.action.create"), exact: true }).first();
+  const sending = await hold(page, "crm.create");
+  await box("worth").press("Enter");
+  await sending.reached;
+  await page.keyboard.press("Escape");
+  await expect(form).toHaveCount(0);
+  await open.click();
+  await box("worth").fill("25000");
+  sending.release();
+  await expect.poll(worths).toEqual([25]);
+  await page.waitForTimeout(1000);
+  await expect(box("worth")).toHaveValue("25000");
+  await expect(box("worth")).toBeFocused();
+  await box("worth").press("Enter");
+  await expect(form).toHaveCount(0);
+  await expect.poll(async () => (await worths()).sort((one, other) => one - other)).toEqual([25, 25000]);
+});
+
+test("a form left while it is sent is empty once it is saved, and whole when it is refused", async ({ page }) => {
+  const { text, title, form, box, worths } = await newLead(page, "-25");
+  const open = page.getByRole("button", { name: text("crm.action.create"), exact: true }).first();
+  const refusing = await hold(page, "crm.create");
+  await box("worth").press("Enter");
+  await refusing.reached;
+  await page.keyboard.press("Escape");
+  await open.click();
+  await box("worth").fill("25");
+  refusing.release();
+  // Said of the draft that was sent, and not at the box of this one.
+  await expect(page.getByRole("alert").first()).toBeVisible();
+  await expect(box("worth")).not.toHaveAttribute("aria-invalid", "true");
+  await expect(box("title")).toHaveValue(title);
+  const saving = await hold(page, "crm.create");
+  await box("worth").press("Enter");
+  await saving.reached;
+  await page.keyboard.press("Escape");
+  saving.release();
+  await expect.poll(worths).toEqual([25]);
+  await expect(page.getByRole("main").getByText(title, { exact: true })).toBeVisible();
+  await open.click();
+  await expect(box("title")).toHaveValue("");
+  await expect(box("worth")).toHaveValue("");
+});
+
+test("what is written while a note is on its way is the next note", async ({ page }) => {
+  const token = await signIn(page);
+  const text = await labels(page);
+  const name = "Partner " + unique();
+  await caller(page, token)("partners.create", { name });
+  await openEntry(page, text("partners.nav.partners"));
+  await page.getByRole("main").getByText(name, { exact: true }).click();
+  const note = page.getByRole("textbox", { name: text("talk.write_here"), exact: true });
+  await note.fill("First note");
+  const sending = await hold(page, "talk.write");
+  await page.getByRole("button", { name: text("talk.send"), exact: true }).click();
+  await sending.reached;
+  await note.fill("Second note");
+  sending.release();
+  await expect(page.getByRole("main").locator("li").getByText("First note", { exact: true })).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(note).toHaveValue("Second note");
+});
+
+/** An order's grid, open on a product of two attributes. */
+async function grid(page: Page, language?: "en") {
+  const token = await signIn(page);
+  const call = caller(page, token);
+  let text = await labels(page);
+  if (language) {
+    await switchLanguage(page, text("shell.settings"), language);
+    const words: Record<string, string> = await (await page.request.get("/api/v1/i18n/" + language)).json();
+    text = (code) => words[code]!;
+  }
+  const stamp = unique();
+  const name = "Cloth " + stamp;
+  const product = await call("products.create", { sku: ("G" + stamp).slice(0, 24), name, unit: "KG" });
+  const width = await call("products.add_attribute", { name: ("Wg" + stamp).slice(0, 40), values: ["M", "L"] });
+  const colour = await call("products.add_attribute", { name: ("Cg" + stamp).slice(0, 40), values: ["Red", "Blue"] });
+  await call("products.set_attributes", { id: product.id, version: product.version, attributes: [width.id, colour.id] });
+  await call("sales.set_price", { id: "product:" + product.id, price: "100", vat: "KDV20" });
+  const customer = "Customer " + stamp;
+  const partner = await call("partners.create", { name: customer });
+  await call("sales.create_order", { partner: partner.id });
+  await openEntry(page, text("sales.nav.orders"), text);
+  await page.getByRole("main").getByText(customer, { exact: true }).first().click();
+  await page.getByRole("button", { name: text("sales.action.matrix"), exact: true }).click();
+  const box = page.getByRole("dialog");
+  const picked = box.getByRole("combobox", { name: text("sales.field.product") });
+  const search = box.getByRole("searchbox", { name: text("picker.search") }).first();
+  if (await search.isVisible()) await search.fill(name);
+  await picked.selectOption({ label: name });
+  const cell = (label: string) => box.getByRole("textbox", { name: label, exact: true });
+  await expect(cell("M Red")).toBeVisible({ timeout: 15_000 });
+  return { text, box, cell, name, save: box.getByRole("button", { name: text("sales.action.matrix"), exact: true }) };
+}
+
+test("a grid says its refusal at the cell", async ({ page }) => {
+  const { text, box, cell, name, save } = await grid(page, "en");
+  await save.click();
+  await expect(box.getByRole("alert")).toContainText(text("sales.matrix_empty"));
+  // Not a number in this language.
+  await cell("M Blue").fill("1.234,5");
+  await cell("M Red").fill("2");
+  await save.click();
+  await expect(box.getByRole("alert")).toContainText("M Blue");
+  await expect(cell("M Blue")).toBeFocused();
+  await cell("M Blue").fill("");
+  await cell("L Blue").fill("-1.234");
+  await save.click();
+  const said = box.getByRole("alert");
+  await expect(said).toContainText(text("sales.qty_out_of_range"));
+  await expect(said).toContainText("L Blue");
+  await expect(cell("L Blue")).toHaveAttribute("aria-invalid", "true");
+  await expect(cell("L Blue")).toHaveAccessibleDescription(new RegExp(text("sales.qty_out_of_range").slice(0, 20)));
+  await expect(cell("L Blue")).toBeFocused();
+  await expect(cell("L Blue")).toHaveValue("-1.234");
+  await expect(cell("M Red")).not.toHaveAttribute("aria-invalid", "true");
+  await cell("L Blue").fill("1.234");
+  await expect(said).toHaveCount(0);
+  await save.click();
+  await expect(box).toBeHidden();
+  await expect(page.getByRole("cell", { name: new RegExp(name) })).toHaveCount(2);
+});
+
+test("a grid asks about a number that could be two at its cell", async ({ page }) => {
+  const { box, cell, save } = await grid(page);
+  await cell("M Blue").fill("1.234");
+  await save.click();
+  await expect(box.getByRole("alert")).toContainText("1,234");
+  await expect(cell("M Blue")).toHaveAttribute("aria-invalid", "true");
+  await expect(cell("M Blue")).toBeFocused();
+});

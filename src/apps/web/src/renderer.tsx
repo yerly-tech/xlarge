@@ -103,6 +103,15 @@ export type RenderContext = {
   tell: (error: AppError) => void;
   /** Read the screen on display again, about the same thing. */
   again: () => void;
+  /** The same, keeping what is being typed anywhere on it. */
+  refresh: () => void;
+  /** The person began or typed something, or opened this form; or left it. An
+   *  answer on its way is not about that (`drafts.ts`). */
+  began: (form?: string) => void;
+  left: (form: string) => void;
+  /** The version to send for what was typed over this one: the person's own
+   *  writes since then are no conflict. */
+  since: (id: unknown, version: unknown) => unknown;
   /** A component of this screen, by id. */
   find: (id: string) => Component | undefined;
   /** The record the last action answered with, while this screen is open. */
@@ -1656,6 +1665,7 @@ function Conversation(props: Props): JSX.Element {
   const post = async (): Promise<void> => {
     if (sending() || text().trim() === "") return;
     setSending(true);
+    const wrote = compose();
     const sent = await props.ctx.send("talk.write", {
       kind: p().kind,
       id: record(),
@@ -1666,22 +1676,29 @@ function Conversation(props: Props): JSX.Element {
     });
     setSending(false);
     if (sent) {
-      props.ctx.setDraft(composeKey, {});
-      setTelling(false);
-      props.ctx.again();
+      // What was written since the press is the next message.
+      const now = compose();
+      if (now === wrote) {
+        props.ctx.setDraft(composeKey, {});
+        setTelling(false);
+      } else {
+        const [was, is] = [wrote.text ?? "", now.text ?? ""];
+        setCompose({ text: is.startsWith(was) ? is.slice(was.length).trimStart() : is });
+      }
+      props.ctx.refresh();
     }
   };
 
   const takeBack = async (id: string): Promise<void> => {
     setAsking(null);
-    if (await props.ctx.send("talk.take_back", { id })) props.ctx.again();
+    if (await props.ctx.send("talk.take_back", { id })) props.ctx.refresh();
   };
 
   const reactOn = async (message: string, emoji: string): Promise<void> => {
     const kind = typeof p().kind === "string" ? p().kind : "";
     const id = record();
     if (kind === "" || typeof id !== "string") return;
-    if (await props.ctx.send("talk.react_on", { kind, id, message, emoji })) props.ctx.again();
+    if (await props.ctx.send("talk.react_on", { kind, id, message, emoji })) props.ctx.refresh();
   };
 
   const toggle = (person: string): void => {

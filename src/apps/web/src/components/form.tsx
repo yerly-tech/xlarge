@@ -3,9 +3,11 @@
 
 import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
-import { atPath, type Component } from "../protocol";
+import { atPath, type AppError, type Component } from "../protocol";
 import { draftKey, figureIn, refusals, typedInto, withDefaults } from "../checks";
-import { onceFree } from "../typing";
+import { refusalText } from "../i18n";
+import { GRID } from "../drafts";
+import { onceFree, typingIn } from "../typing";
 import { Icon } from "../icons";
 import { serverOrigin } from "../door";
 import { privacyNotice } from "../notice";
@@ -174,6 +176,16 @@ function cellsOf(grid: MatrixGrid, qty: Record<string, unknown>): MatrixCell[] {
   return cells;
 }
 
+/** The cell a refusal is about: the first that is no plain quantity. None when
+ *  each could be one, and then the refusal is the whole grid's. */
+function refusedCell(cells: MatrixCell[]): string | undefined {
+  const read = ({ qty, figure }: MatrixCell) => (figure === undefined ? qty : typeof figure === "string" ? figure : "");
+  const at = cells.length === 1 ? cells[0] : cells.find((cell) => !/^\d+(\.\d+)?$/.test(read(cell)));
+  return at?.values.join("|");
+}
+
+let nextGridId = 0;
+
 /**
  * A product's two attributes, quantities typed at once (spec 187). The form
  * names the read and the product box. Choosing a product asks that read; each
@@ -197,6 +209,29 @@ function MatrixEntry(props: {
   const sku = createMemo(() => String(props.ctx.draft()[asked.field] ?? "").trim());
   const [grid, setGrid] = createSignal<MatrixGrid | null>(null);
   const [qty, setQty] = createSignal<Record<string, unknown>>({});
+  // The refusal of what was sent, and its cell. Typing in the grid ends it.
+  const [refused, setRefused] = createSignal<{ error: AppError; cell?: string } | null>(null);
+  const refusedId = `xl-grid-${++nextGridId}`;
+  const cellName = (cell: string | undefined) => {
+    const [row, column] = cell?.split("|") ?? [];
+    const named = (axis: MatrixAxis | undefined, id: string | undefined) => axis?.values.find((one) => one.id === id)?.label;
+    return cell === undefined ? "" : `${named(grid()?.rows, row)} ${named(grid()?.columns, column)}: `;
+  };
+  createEffect(
+    () => props.ctx.errors()[GRID],
+    (error) => {
+      // What was sent, as it stands now: only the refusal is followed.
+      const cell = untrack(() => {
+        const shown = grid();
+        return error && shown ? refusedCell(cellsOf(shown, qty())) : undefined;
+      });
+      setRefused(error ? { error, cell } : null);
+      if (cell === undefined) return;
+      requestAnimationFrame(() => {
+        if (!typingIn()) document.getElementById(`${refusedId}-${cell}`)?.focus();
+      });
+    },
+  );
   createEffect(
     () => sku(),
     (product) => {
@@ -222,6 +257,7 @@ function MatrixEntry(props: {
     },
   );
   return (
+    <>
     <Show when={grid()}>
       {(shown) => (
         <div class="overflow-x-auto">
@@ -248,14 +284,18 @@ function MatrixEntry(props: {
                         return (
                           <td class="p-2">
                             <input
+                              id={`${refusedId}-${key}`}
                               type="text"
                               inputmode="decimal"
                               class="xl-input w-20"
+                              aria-invalid={refused()?.cell === key ? "true" : undefined}
+                              aria-describedby={refused()?.cell === key ? refusedId : undefined}
                               aria-label={`${row.label} ${column.label}`}
                               value={String(qty()[key] ?? "")}
                               onInput={(event) => {
                                 const next = typedInto(qty(), key, event.currentTarget.value);
                                 setQty(next);
+                                setRefused(null);
                                 const current = grid();
                                 if (current) asked.report(cellsOf(current, next));
                               }}
@@ -272,6 +312,15 @@ function MatrixEntry(props: {
         </div>
       )}
     </Show>
+    <Show when={refused()}>
+      {(said) => (
+        <p id={refusedId} role="alert" class="xl-field-error">
+          {cellName(said().cell)}
+          {refusalText(said().error.code, said().error.params)}
+        </p>
+      )}
+    </Show>
+    </>
   );
 }
 
@@ -497,6 +546,9 @@ function Form(props: {
       readThen = at;
     },
   );
+  /** The version after this person's own writes since: no conflict of theirs. */
+  const ownWrites = (at: Record<string, unknown>) =>
+    "version" in at ? { version: props.ctx.since((props.ctx.about() as { id?: unknown } | null)?.id, at.version) } : {};
   // One memo. Read in the button's markup, the same question was compiled
   // into a new memo on every pass and the footer was drawn again.
   const noticeShown = createMemo(
@@ -567,7 +619,7 @@ function Form(props: {
         const held: Record<string, unknown> = {
           ...given,
           ...(typeof subject === "object" && subject !== null ? subject : {}),
-          ...(readThen ?? readAt(p(), props.ctx)),
+          ...(readThen ? { ...readThen, ...ownWrites(readThen) } : readAt(p(), props.ctx)),
           ...withDefaults(fields, props.ctx.draft(), props.ctx.model()),
         };
         // A chosen variant is sold by its own code. The box keeps what was
@@ -581,7 +633,7 @@ function Form(props: {
           const cells = [];
           for (const { values, qty, figure } of matrixCells()) {
             if (figure !== undefined && typeof figure !== "string") {
-              props.ctx.tell({ code: "field.ambiguous_number", params: figure });
+              props.ctx.refuse({ [GRID]: { code: "field.ambiguous_number", params: figure } });
               return;
             }
             cells.push({ values, qty: figure ?? qty });
@@ -742,7 +794,8 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
       // Not from under somebody typing: a refusal waits until they leave.
       if (step < 0) return;
       onceFree(() => {
-        if (Object.keys(errors()).length > 0) setAt(step);
+        // Whether they still stand, and not a subscription to them.
+        if (Object.keys(untrack(errors)).length > 0) setAt(step);
       });
     },
   );

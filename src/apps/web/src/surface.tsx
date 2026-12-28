@@ -32,7 +32,8 @@ import {
   type WireComponent,
 } from "./protocol";
 import { language, loadScreenWords, t } from "./i18n";
-import { typedInto } from "./checks";
+import { draftKey, typedInto } from "./checks";
+import { GRID, draftsOf } from "./drafts";
 import { typingIn } from "./typing";
 import { headers, setToken, token } from "./session";
 import { describe, workspace } from "./workspace";
@@ -171,6 +172,7 @@ export function createSurface(
   const [components, setComponents] = createSignal<Component[]>([]);
   const [model, setModel] = createSignal<unknown>({});
   const [draft, setDraftState] = createSignal<Record<string, unknown>>({});
+  const drafts = draftsOf();
   /** The dialog a filled open asked to show, once its screen is the one on
    *  display. Empty while the person opened a dialog themselves. */
   const [openedDialog, setOpenedDialog] = createSignal<string | null>(null);
@@ -565,6 +567,17 @@ export function createSurface(
     // Where the person was when this action started. A screen opened while it
     // was being saved — back, a row, the menu — moves `opened`.
     const generation = opened;
+    // Whose the answer is (`drafts.ts`), and what the boxes held.
+    const mine = drafts.sent(from);
+    const typed = draft();
+    /** Where the answer leads, on this screen still. What was begun meanwhile
+     *  stays: the screen is read again under it, and only what was sent goes. */
+    const goOnwards = async (onwards: () => Promise<unknown>): Promise<void> => {
+      if (opened !== generation) return;
+      if (mine.alone()) return void (await onwards());
+      if (!mine.again()) emptyWhatWasSent(from, typed, context);
+      await refresh();
+    };
     if (!asRefresh) {
       setErrors({});
       setNotice(null);
@@ -712,18 +725,11 @@ export function createSurface(
       // refusals used to be written into a signal nobody read — no mark, no
       // sentence, no notice — and the person was left pressing a button that
       // did nothing at all.
-      const named = error.field;
-      if (
-        named !== undefined &&
-        drawn.some(
-          (component) =>
-            component.componentType === "Field" && component.properties?.field === named,
-        )
-      ) {
-        setErrors({ [named]: error });
-      } else {
-        setNotice(error);
-      }
+      //
+      // Nor is a box of another form's, or of a draft that was not sent.
+      const box = mine.left() ? undefined : boxFor(error.field, from);
+      if (box !== undefined) setErrors({ [box]: error });
+      else setNotice(error);
       return false;
     }
 
@@ -739,7 +745,7 @@ export function createSurface(
 
     if (unmade) {
       events.acted?.(action);
-      if (opened === generation) await goOn(after);
+      await goOnwards(() => goOn(after));
       setTold({ code: whyNotMade(outcome), waits: true });
       return true;
     }
@@ -789,7 +795,7 @@ export function createSurface(
         setNotice({ code: "shell.failed" });
         return false;
       }
-      if (opened === generation) await goOn(after);
+      await goOnwards(() => goOn(after));
       return true;
     }
     // A sign-in that waits for its second step (spec 031) answers with a
@@ -856,8 +862,10 @@ export function createSurface(
     // wins over the screen's own `after`. Not when the person has already
     // opened another screen: back from a kind of business, pressed while
     // applying it was still being saved, was painted over by the kind again.
-    if (opened === generation) {
-      const next = screenNext(record);
+    noteWritten(context, record);
+    const next = screenNext(record);
+    // Nowhere to go is nothing drawn, unless what was sent has to be emptied.
+    if (next || after || mine.left()) await goOnwards(async () => {
       if (next) {
         tellIfNotShown(await dispatch(next.screen, next.about));
       } else if (after === BACK) {
@@ -876,9 +884,52 @@ export function createSurface(
             : undefined;
         tellIfNotShown(await dispatch(after, onwards));
       }
-    }
+    });
     if (said && typeof said.code === "string") setTold(said);
     return true;
+  }
+
+  /** Under which name a refusal is said at a box: the field's own, when the
+   *  form that was sent has a box for it, or the grid's for one of its cells. A
+   *  form beside it, closed or not, may have a box of the same name. */
+  function boxFor(field: string | undefined, from: string | undefined): string | undefined {
+    if (field === undefined) return undefined;
+    const sender = drawn.find((component) => component.id === from);
+    const form = sender?.componentType === "Form" || sender?.componentType === "Wizard";
+    const named = (form ? drawnUnder(sender.id) : drawn).some(
+      (component) => component.componentType === "Field" && component.properties?.field === field,
+    );
+    if (named) return field;
+    const cell = typeof sender?.properties?.matrix === "string" && /^(qty|cells)\b/.test(field);
+    return cell ? GRID : undefined;
+  }
+
+  /** Everything drawn inside this component, however deep. */
+  function drawnUnder(id: string): Component[] {
+    return drawn
+      .filter((component) => component.properties?.parent === id)
+      .flatMap((component) => [component, ...drawnUnder(component.id)]);
+  }
+
+  /** What was sent is saved: its boxes start again, except one typed in since. */
+  function emptyWhatWasSent(from: string | undefined, typed: Record<string, unknown>, context: unknown): void {
+    if (from === undefined) return;
+    const names = new Set<string>([
+      ...Object.keys((context ?? {}) as Record<string, unknown>),
+      ...drawnUnder(from).filter((component) => component.componentType === "Field").map(draftKey),
+    ]);
+    const now = draft();
+    const next = { ...now };
+    for (const name of names) if (name in now && now[name] === typed[name]) delete next[name];
+    setDraftState(next);
+  }
+
+  /** A write of this person's own moved the record's version. */
+  function noteWritten(context: unknown, answered: unknown): void {
+    const was = (context ?? {}) as { id?: unknown; version?: unknown };
+    const now = (answered ?? {}) as { id?: unknown; version?: unknown };
+    // An answer may be about another record, made from this one.
+    if (now.id === was.id) drafts.wrote(was.id, was.version, now.version);
   }
 
   /** After a write whose answer is not to be shown: where the screen says to
@@ -1176,6 +1227,7 @@ export function createSurface(
       const waits = unmade && outcome.became === "waiting";
       if (unmade && !waits) return { error: { code: whyNotMade(outcome) } };
       const made = { version: waits ? undefined : (body as { version?: unknown } | null)?.version };
+      drafts.wrote(context.id, context.version, made.version);
       events.acted?.(action);
       if (generation !== opened) return made;
       await refresh();
@@ -1391,9 +1443,16 @@ export function createSurface(
     ask,
     tell: (error) => setNotice(error),
     again: () => void again(),
+    refresh: () => void refresh(),
+    began: drafts.began,
+    left: drafts.left,
+    since: drafts.since,
     find: (id) => components().find((component) => component.id === id),
     draft,
-    setDraft: (field, value) => setDraftState(typedInto(draft(), field, value)),
+    setDraft: (field, value) => {
+      drafts.began();
+      setDraftState(typedInto(draft(), field, value));
+    },
     openedDialog,
     closeOpenedDialog: dropHeld,
     highlight,
