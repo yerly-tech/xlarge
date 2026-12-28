@@ -1506,6 +1506,16 @@ the session or the proof it came from.
 | Every action on `SENSITIVE_ACTIONS` asks for proof within ten minutes, a read as a write; the export route reads through the same call. | `src/platform/src/registry/call.rs` | `every_sensitive_act_asks_a_quiet_session_to_prove_itself_again` |
 | An event stream ends with the very session that opened it — through a ticket, the session or key that asked for the ticket (`session.opened_by`, identity schema 103) — and not with the last session its person holds; a person's session that never took the second step ends its stream when the workspace comes to require it. | `src/platform/src/identity/sessions.rs`, `src/door/src/http/events.rs` | `a_stream_ends_with_the_session_that_opened_it` |
 
+## What speaks for an account (2026-12-29)
+
+| Rule | Where | Test |
+|---|---|---|
+| Every way into an account and everything that speaks for it carries who else may hold it, and ends with that mark when the account is given more (`docs/platform-auth.md` lists each kind). | `src/platform/src/identity/users.rs` | `every_way_in_is_held_or_lost_as_the_document_says` |
+| A connected program is never more than its person was when they agreed, nor more than they are. | `src/platform/src/connector/tokens.rs` | `a_program_holds_the_smaller_of_what_was_lent_and_what_is` |
+| An owner lowered, closed or erased holds nothing of an account that is more than plain staff, and none of the keys they made for others. | `src/platform/src/identity/users.rs` | `what_a_former_owner_holds_ends_with_their_ownership` |
+| An owner stays one until another can get in with what is their own. | `src/platform/src/identity/users.rs` | `an_owner_stays_one_until_another_can_get_in_on_their_own` |
+| An API key is made for oneself, or by an owner for somebody who is no owner. | `src/platform/src/apikeys.rs` | `a_key_is_made_for_oneself_or_for_somebody_below` |
+
 ## Sensitive acts and response headers (2026-11-28)
 
 The authentication and supply reviews of 2026-11-27 found an API key that could
