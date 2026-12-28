@@ -45,7 +45,7 @@ async function form(page: Page, fields: Box[], language = "tr", drawn?: Record<s
     }
     return route.continue();
   });
-  await openEntry(page, text("partners.nav.partners"));
+  await openEntry(page, text("partners.nav.partners"), text);
   return sent;
 }
 
