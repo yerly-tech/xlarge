@@ -492,14 +492,31 @@ fn restore_grants(
         .filter(|key| !origin.switched_off.contains(key))
         .cloned()
         .collect();
+    // A hold is read with the grant (`entitlement::live`), so a grant the source
+    // had is written under it, with its terms. A list that leaves the module
+    // out, as older takeouts did, says nothing of its terms: a module that
+    // needs it does not bring it back without an end.
+    let had = |key: &String| {
+        origin
+            .switched_on
+            .as_ref()
+            .is_none_or(|on| on.contains(key))
+    };
     let (wanted, mut report) = grants(manifests, &roots, |m| {
-        !entitlement::is_held_back(&m.key)
+        (!entitlement::is_held_back(&m.key) || had(&m.key))
             && !expired.contains(&m.key)
             && (free.gives(m) || sources.contains_key(&m.key))
     });
     // A term that ended before export is already in switchedOff. Report
     // and preserve it just like one that ended on the way here.
     report.not_granted.extend(expired.iter().cloned());
+    // Written, and still not to be used on this server.
+    report.not_granted.extend(
+        wanted
+            .iter()
+            .filter(|key| entitlement::is_held_back(key))
+            .cloned(),
+    );
     report.not_granted.sort();
     report.not_granted.dedup();
     report.expired = expired.into_iter().collect();
@@ -618,7 +635,9 @@ pub(super) async fn switch_arrivals(
             && (new.contains(&m.key) || rows.get(&m.key) == Some(&true))
     });
     for module in &report.not_granted {
-        if new.contains(module) {
+        // A hold is the server's and ends one day, so it leaves no row: every
+        // start looks again, and the one that offers the module brings it.
+        if new.contains(module) && !entitlement::is_held_back(module) {
             entitlement::restore_disabled(db, tenant, module, None).await?;
             tracing::warn!(tenant, module, blocked_by = ?report.blocked_by.get(module), "new module could not be granted");
         }

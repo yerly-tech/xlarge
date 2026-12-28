@@ -249,9 +249,16 @@ names only modules that were off in the source workspace as switched back
 on. It keeps expired grants as expired. For each module it cannot enable
 because a dependency is unavailable, it names that dependency too.
 
+A module the server does not offer (the counter sale while `XLARGE_POS` is
+`off`) travels with its note, expiry date and read-only access. Import names
+it, keeps its grant and does not offer it. The workspace has it on the first
+start with the module offered, until the same expiry date.
+
 At startup, if a new module in the workspace's kind or bundle needs a
 module that is off, expired or held back by the server, the server records
 the new module as disabled and logs the refusal. A restart leaves it off.
+A new module that is itself held back is not recorded: the workspace gets it
+on the first start that offers it, if what it needs is on.
 
 A takeout made by an older build is brought up to this one as it is restored.
 

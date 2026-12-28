@@ -679,3 +679,249 @@ async fn refused_arrival(reason: &str) -> Result<()> {
     );
     Ok(())
 }
+
+async fn a_bare_workspace() -> Result<Db> {
+    let db = Db::in_memory().await?;
+    xlarge_platform::tenant::create(&db, acme("acme")).await?;
+    Ok(db)
+}
+
+fn acme(key: &str) -> xlarge_platform::tenant::NewTenant {
+    xlarge_platform::tenant::NewTenant {
+        key: key.into(),
+        name: "Acme".into(),
+        timezone: None,
+        base_currency: None,
+        state: None,
+    }
+}
+
+/// A hold is the server's, and is lifted one day: an arrival under it is not
+/// written as switched off, however many times the server starts.
+#[tokio::test]
+async fn an_arrival_held_back_comes_on_the_day_it_is_offered() -> Result<()> {
+    // Private names keep the server-wide hold out of concurrent tests.
+    let (till, needy, off) = ("till_arriving", "till_needing_partners", "till_owner_off");
+    let mut manifests = modules::manifests()?;
+    for m in &mut manifests {
+        match m.key.as_str() {
+            "uom" => m.key = till.into(),
+            "currency" => {
+                m.key = needy.into();
+                m.depends_on = vec!["partners".into()];
+            }
+            "tax" => m.key = off.into(),
+            _ => (),
+        }
+    }
+    let db = a_bare_workspace().await?;
+    for key in ["partners", off] {
+        entitlement::grant(&db, "acme", key, None, None).await?;
+        entitlement::revoke(&db, "acme", key).await?;
+    }
+    let wants = [till.to_string(), needy.into(), off.into()];
+    for key in &wants {
+        entitlement::hold_back(key, true);
+    }
+    for start in 1..=2 {
+        let arrived = switch_arrivals(&db, "acme", &manifests, &Free(None), &wants).await?;
+        assert!(arrived.is_empty(), "start {start}: {arrived:?}");
+        let rows = entitlement::list(&db, "acme").await?;
+        assert!(
+            !rows.iter().any(|r| r.module == till || r.module == needy),
+            "start {start}: {rows:?}"
+        );
+    }
+    for key in &wants {
+        entitlement::hold_back(key, false);
+    }
+    let arrived = switch_arrivals(&db, "acme", &manifests, &Free(None), &wants).await?;
+    assert_eq!(arrived, [till]);
+    // What the owner switched off is still their answer, for the module and
+    // for one that needs it.
+    let rows = entitlement::list(&db, "acme").await?;
+    for key in [needy, off, "partners"] {
+        assert!(
+            rows.iter().any(|r| r.module == key && !r.enabled),
+            "{key}: {rows:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The real till is one name for the whole process, and other tests here sell
+/// with it: a walk that holds it back runs in a process whose only test is
+/// that walk. True in that process.
+fn holding_the_till(walk: &str) -> bool {
+    const ALONE: &str = "XLARGE_TEST_HOLDS_THE_TILL";
+    if std::env::var_os(ALONE).is_some() {
+        entitlement::hold_back("pos", true);
+        return true;
+    }
+    let output = std::process::Command::new(std::env::current_exe().expect("the test binary"))
+        .arg(format!("workspace::tests::{walk}"))
+        .arg("--exact")
+        .env(ALONE, "1")
+        .output()
+        .expect("the walk's own process");
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && said.contains("1 passed"),
+        "{said}{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    false
+}
+
+/// Every grant of a workspace but the day it was written.
+async fn terms(db: &Db, key: &str) -> Result<Vec<serde_json::Value>> {
+    Ok(entitlement::list(db, key)
+        .await?
+        .into_iter()
+        .map(|r| serde_json::json!([r.module, r.enabled, r.note, r.until, r.read_only]))
+        .collect())
+}
+
+async fn start(db: &Db, key: &str) -> Result<()> {
+    crate::schema_command(db, Some(key.into()), false).await?;
+    Ok(())
+}
+
+async fn takeout_of(db: &Db) -> Result<String> {
+    xlarge_platform::tenant::export(db, &xlarge_platform::files::Store::in_memory(), "acme").await
+}
+
+/// Restore as `copy`, and answer what the operator is told was not granted.
+async fn copied(db: &Db, takeout: &str) -> Result<Vec<String>> {
+    let store = xlarge_platform::files::Store::in_memory();
+    let (_, told) = crate::restore(db, &store, "copy", "Copy", takeout, "move").await?;
+    Ok(told)
+}
+
+#[tokio::test]
+async fn a_cafe_and_its_copy_have_the_till_on_the_day_it_is_offered() -> Result<()> {
+    if !holding_the_till("a_cafe_and_its_copy_have_the_till_on_the_day_it_is_offered") {
+        return Ok(());
+    }
+    let db = Db::in_memory().await?;
+    crate::provision_as(&db, acme("acme"), Some("cafe"), None).await?;
+    // As a café made before a build carried the till.
+    db.platform()
+        .await?
+        .conn()
+        .query("DELETE entitlement WHERE tenant = 'acme' AND module = 'pos'")
+        .await?
+        .check()?;
+    start(&db, "acme").await?;
+    start(&db, "acme").await?;
+    copied(&db, &takeout_of(&db).await?).await?;
+    start(&db, "copy").await?;
+    for key in ["acme", "copy"] {
+        assert!(!entitlement::live(&db, key).await?.contains("pos"), "{key}");
+    }
+
+    entitlement::hold_back("pos", false);
+    for key in ["acme", "copy"] {
+        start(&db, key).await?;
+        assert!(entitlement::live(&db, key).await?.contains("pos"), "{key}");
+    }
+    assert_eq!(terms(&db, "copy").await?, terms(&db, "acme").await?);
+    Ok(())
+}
+
+/// A workspace of no kind has the till and loyalty, which needs it: both come
+/// back as they were, and the till is still not offered here.
+#[tokio::test]
+async fn a_takeout_carries_the_terms_of_a_till_held_back() -> Result<()> {
+    if !holding_the_till("a_takeout_carries_the_terms_of_a_till_held_back") {
+        return Ok(());
+    }
+    let db = Db::in_memory().await?;
+    crate::provision_as(&db, acme("acme"), None, None).await?;
+    let until = "2099-01-01T00:00:00Z".parse().expect("a day");
+    entitlement::grant(&db, "acme", "pos", Some("till trial".into()), Some(until)).await?;
+    entitlement::mark_read_only(&db.platform().await?, "acme", &["pos".into()]).await?;
+    assert!(
+        entitlement::list(&db, "acme")
+            .await?
+            .iter()
+            .any(|r| r.module == "loyalty" && r.is_live())
+    );
+
+    let told = copied(&db, &takeout_of(&db).await?).await?;
+    assert_eq!(told, ["pos"], "the operator is told it is held back here");
+    start(&db, "copy").await?;
+    assert_eq!(terms(&db, "copy").await?, terms(&db, "acme").await?);
+    let live = entitlement::live(&db, "copy").await?;
+    assert_eq!(live, entitlement::live(&db, "acme").await?);
+    assert!(!live.contains("pos"));
+
+    entitlement::hold_back("pos", false);
+    start(&db, "copy").await?;
+    let rows = entitlement::list(&db, "copy").await?;
+    let till = rows.iter().find(|r| r.module == "pos").expect("the till");
+    assert!(till.is_live() && till.read_only);
+    assert_eq!(till.note.as_deref(), Some("till trial"));
+    assert_eq!(till.until, Some(until));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_till_that_ended_or_was_switched_off_under_a_hold_stays_off_in_the_copy() -> Result<()> {
+    if !holding_the_till("a_till_that_ended_or_was_switched_off_under_a_hold_stays_off_in_the_copy")
+    {
+        return Ok(());
+    }
+    for ended in [true, false] {
+        let db = Db::in_memory().await?;
+        crate::provision_as(&db, acme("acme"), Some("cafe"), None).await?;
+        let until = ended.then_some(chrono::DateTime::UNIX_EPOCH);
+        entitlement::grant(&db, "acme", "pos", Some("till trial".into()), until).await?;
+        if !ended {
+            entitlement::revoke(&db, "acme", "pos").await?;
+        }
+        copied(&db, &takeout_of(&db).await?).await?;
+        entitlement::hold_back("pos", false);
+        start(&db, "copy").await?;
+        entitlement::hold_back("pos", true);
+        let rows = entitlement::list(&db, "copy").await?;
+        let till = rows.iter().find(|r| r.module == "pos").expect("the till");
+        assert!(!till.is_live(), "{till:?}");
+        assert_eq!(till.note.as_deref(), Some("till trial"));
+        assert_eq!(till.until, until);
+    }
+    Ok(())
+}
+
+/// A takeout that left the held-back till out says nothing of its terms, so
+/// loyalty, which needs it, cannot bring it back without an end.
+#[tokio::test]
+async fn an_older_takeout_without_the_till_makes_up_no_grant_for_it() -> Result<()> {
+    if !holding_the_till("an_older_takeout_without_the_till_makes_up_no_grant_for_it") {
+        return Ok(());
+    }
+    let db = Db::in_memory().await?;
+    crate::provision_as(&db, acme("acme"), None, None).await?;
+    let takeout = takeout_of(&db).await?;
+    let (first, rest) = takeout.split_once('\n').expect("a first line");
+    let mut header: serde_json::Value = serde_json::from_str(first).expect("the header");
+    header["switchedOn"]
+        .as_array_mut()
+        .expect("the live modules")
+        .retain(|key| key != "pos");
+    header["grants"]
+        .as_object_mut()
+        .expect("the grants")
+        .remove("pos");
+    let told = copied(&db, &format!("{header}\n{rest}")).await?;
+    assert_eq!(told, ["loyalty", "pos"]);
+    let rows = entitlement::list(&db, "copy").await?;
+    assert!(
+        !rows
+            .iter()
+            .any(|r| r.enabled && ["loyalty", "pos"].contains(&r.module.as_str())),
+        "{rows:?}"
+    );
+    assert!(entitlement::live(&db, "copy").await?.contains("partners"));
+    Ok(())
+}

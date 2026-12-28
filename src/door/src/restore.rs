@@ -485,7 +485,8 @@ pub async fn remove_what_this_build_does_not_define(
 /// What the operator needs to know about the destination's module choices.
 #[derive(Debug, Default)]
 pub struct GrantReport {
-    /// Includes expired grants and modules blocked by a missing dependency.
+    /// Includes expired grants, modules blocked by a missing dependency, and
+    /// those the server holds back, whose grants are kept for later.
     pub not_granted: Vec<String>,
     /// Modules switched off at the source that had to be enabled here.
     pub required: Vec<String>,

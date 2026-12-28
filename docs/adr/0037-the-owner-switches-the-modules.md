@@ -55,8 +55,8 @@ module but the laboratory's was granted to every workspace, so there was no
 
 ## Restoring module choices
 
-A takeout lists live modules in `switchedOn` and inactive grants in
-`switchedOff`. Restore grants the live modules with their dependencies on
+A takeout lists live modules in `switchedOn`, those the server holds back
+included, and inactive grants in `switchedOff`. Restore grants the live modules with their dependencies on
 the destination. It records disabled rows only for explicitly inactive
 modules that the restored selection does not need. A preset module absent
 from both lists can arrive at startup. Older takeouts without `switchedOn`
