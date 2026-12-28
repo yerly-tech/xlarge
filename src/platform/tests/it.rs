@@ -104,5 +104,6 @@ mod transaction;
 mod upgrade;
 mod upgrade_113;
 mod utm;
+mod vectors;
 mod web_reactivity;
 mod webhooks;
