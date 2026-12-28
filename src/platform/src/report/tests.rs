@@ -847,3 +847,149 @@ fn the_payment_code_stays_with_the_last_line_at_the_page_boundary() {
         );
     }
 }
+
+/// What stands inside the margins of a page: the words, and how many pictures.
+/// A part taller than its page is laid out in full and runs off the paper, so
+/// what the page was given says nothing; only where each thing stands does.
+fn inside_the_margins(page: &typst::layout::Frame) -> (Vec<String>, usize) {
+    use typst::layout::{Abs, Frame, FrameItem, Point};
+    fn walk(frame: &Frame, from: Point, end: Point, words: &mut Vec<String>, pictures: &mut usize) {
+        for (at, item) in frame.items() {
+            let at = from + *at;
+            match item {
+                FrameItem::Group(group) => walk(&group.frame, at, end, words, pictures),
+                FrameItem::Text(text) if at.y <= end.y && at.x + text.width() <= end.x => {
+                    words.extend(text.text.split_whitespace().map(str::to_owned));
+                }
+                FrameItem::Image(_, size, _) if at.y + size.y <= end.y => *pictures += 1,
+                _ => {}
+            }
+        }
+    }
+    let margin = Abs::cm(2.0) - Abs::pt(0.01);
+    let end = Point::new(page.width() - margin, page.height() - margin);
+    let (mut words, mut pictures) = (Vec::new(), 0);
+    walk(page, Point::zero(), end, &mut words, &mut pictures);
+    (words, pictures)
+}
+
+/// The page of the last of these words and the page of the code, once every
+/// word and the one code were found on the paper exactly once.
+fn printed_once(table: &Table, expected: &[String], what: &str) -> (usize, usize) {
+    let pages: Vec<_> = laid_out(table)
+        .expect("a laid out page")
+        .pages()
+        .iter()
+        .map(|page| inside_the_margins(&page.frame))
+        .collect();
+    let mut found = std::collections::HashMap::<&str, Vec<usize>>::new();
+    for (number, (words, _)) in pages.iter().enumerate() {
+        for word in words {
+            found.entry(word).or_default().push(number);
+        }
+    }
+    let wrong: Vec<_> = expected
+        .iter()
+        .filter(|word| found.get(word.as_str()).map(Vec::len) != Some(1))
+        .collect();
+    assert!(wrong.is_empty(), "{what}: lost or doubled {wrong:?}");
+    let codes: Vec<usize> = pages.iter().map(|(_, pictures)| *pictures).collect();
+    assert_eq!(codes.iter().sum::<usize>(), 1, "{what}: codes {codes:?}");
+    let last = expected.last().expect("a word");
+    (
+        found[last.as_str()][0],
+        codes.iter().position(|count| *count == 1).expect("a code"),
+    )
+}
+
+/// An invoice of these rows, one word each, that carries a payment code.
+fn paid_rows(count: usize) -> (Table, Vec<String>) {
+    let rows: Vec<String> = (1..=count).map(|i| format!("row{i}")).collect();
+    let table = Table::new(
+        "Invoice",
+        vec![Column::new("item", "Item")],
+        rows.iter()
+            .map(|word| serde_json::json!({ "item": word }))
+            .collect(),
+    )
+    .with_qr("pay", Some("Transfer".into()));
+    (table, rows)
+}
+
+#[test]
+fn a_long_closing_text_and_its_payment_code_all_reach_the_paper() {
+    // Up to the two thousand characters a document's own words may have.
+    for (lines, filler) in (1..=80)
+        .map(|lines| (lines, "due in thirty days"))
+        .chain([(60, "payable within thirty day"), (80, "due in thirty d")])
+    {
+        let (invoice, mut words) = paid_rows(3);
+        let said: Vec<String> = (1..=lines).map(|i| format!("line{i}")).collect();
+        let text: Vec<String> = said.iter().map(|word| format!("{word} {filler}")).collect();
+        words.extend(said);
+        let invoice = invoice.with_blocks(vec![
+            Block::Table,
+            Block::Text {
+                label: Some("Terms".into()),
+                text: text.join("\n"),
+            },
+        ]);
+        let (last, code) = printed_once(&invoice, &words, &format!("{lines} lines"));
+        // Fifty lines and the code fit on one page, so they are not parted.
+        assert!(
+            last == code || (lines > 50 && code == last + 1),
+            "{lines} lines: the text ends on page {last}, the code is on page {code}"
+        );
+    }
+}
+
+#[test]
+fn a_tall_last_row_and_its_payment_code_all_reach_the_paper() {
+    let columns = || {
+        vec![
+            Column::new("item", "Item"),
+            Column::new("note", "Note"),
+            Column::new("place", "Place"),
+            Column::new("amount", "Amount").numeric(),
+        ]
+    };
+    // A hundred words here and the code fill a page; three hundred words, of
+    // 3491 characters, are taller than one by themselves.
+    for count in (20..100).step_by(20).chain(100..=120).chain([200, 300]) {
+        let words: Vec<String> = (1..=count).map(|i| format!("w{i:03}abcdef")).collect();
+        let mut note = words.join(" ");
+        if count == 300 {
+            note.push_str(&" x".repeat((3491 - note.len()) / 2));
+        }
+        let row = |note: &str| serde_json::json!({"item":"Water","note":note,"place":"Well","amount":"1250.50"});
+        let invoice = Table::new(
+            "Invoice",
+            columns(),
+            vec![row("short"), row("short"), row(&note)],
+        )
+        .with_qr("pay", Some("Transfer".into()));
+        let (last, code) = printed_once(&invoice, &words, &format!("{count} words"));
+        assert!(
+            last == code || (count > 100 && code == last + 1),
+            "{count} words: the row ends on page {last}, the code is on page {code}"
+        );
+    }
+}
+
+#[test]
+fn short_rows_keep_their_payment_code_beside_what_stands_before_it() {
+    for count in [1, 42, 43, 44, 200] {
+        let (invoice, rows) = paid_rows(count);
+        let (last, code) = printed_once(&invoice, &rows, &format!("{count} rows"));
+        assert_eq!(last, code, "{count} rows");
+
+        let mut words = rows;
+        words.push("total9".into());
+        let invoice = invoice.with_closing(vec![Line {
+            label: "Total".into(),
+            value: "total9".into(),
+        }]);
+        let (last, code) = printed_once(&invoice, &words, &format!("{count} rows and a total"));
+        assert_eq!(last, code, "{count} rows and a total");
+    }
+}

@@ -20,6 +20,7 @@
 #let pay = inputs.at("qr", default: none)
 #let cell-inset = if roll { (x: 2pt, y: 2pt) } else { (x: 6pt, y: 5pt) }
 #let logo-height = if roll { 8mm } else { 1.4cm }
+#let margin = if roll { 3mm } else { 2cm }
 
 // Labels and values, two columns: what a document says about itself.
 #let labelled(lines) = grid(
@@ -53,8 +54,16 @@
   ))
 } else { none }
 
-// Keep the caption and code together. The last visible part owns them.
-#let payment = block(breakable: false)[
+// How tall this is at the page's width. Asked inside a `context`.
+#let tall(it) = measure(it, width: page.width - 2 * margin).height
+// Whether something this tall stands on one page. The roll has no end.
+#let fits(height) = roll or height <= page.height - 2 * margin
+// Kept in one piece where a page can hold it. What may not break and is taller
+// than its page runs off the paper, and nothing printed may be lost.
+#let whole(it) = context block(breakable: not fits(tall(it)), it)
+
+// The caption and the code. The last visible part owns them.
+#let payment = whole[
   #v(0.8em)
   #if inputs.at("qr_label", default: none) != none [
     #text(weight: "bold", inputs.qr_label)
@@ -68,6 +77,23 @@
   else if part.kind == "text" { part.text.trim() != "" }
   else { part.lines.len() > 0 }
 })
+
+// The lines, ruled, under the columns.
+#let ruled(..cells) = table(
+  columns: widths,
+  stroke: (x, y) => if y == 0 { (bottom: 0.6pt + black) } else { (bottom: 0.2pt + luma(80%)) },
+  inset: cell-inset,
+  align: (x, y) => if columns.at(x).numeric { right } else { left },
+  ..columns.map(c => text(weight: "bold", c.label)),
+  ..cells,
+)
+// How tall the last line is among the others: what it adds to them. A numeric
+// column is as wide as its widest value, so those values stay; the others take
+// what is left, and their words say nothing about the width.
+#let last-line-height() = {
+  let figures = inputs.rows.map(row => row.zip(columns).map(((cell, c)) => if c.numeric { cell } else { [] }))
+  tall(ruled(..figures.flatten(), ..inputs.rows.last())) - tall(ruled(..figures.flatten()))
+}
 
 #let document = [
   // The workspace's own paper. A page prints without one rather than refusing
@@ -87,23 +113,17 @@
   ]
 
   #for (i, part) in parts.enumerate() {
-    let last = pay != none and i == parts.len() - 1
-    let tail = last and part.kind == "table" and inputs.rows.len() > 0
-    let body = if part.kind == "lines" [
+    // `paid`: the last line and the code are one, at the table's end.
+    let body(paid: false) = if part.kind == "lines" [
       #v(0.2em)
       #labelled(part.lines)
       #v(0.4em)
     ] else if part.kind == "table" [
       #v(0.4em)
-      #table(
-        columns: widths,
-        stroke: (x, y) => if y == 0 { (bottom: 0.6pt + black) } else { (bottom: 0.2pt + luma(80%)) },
-        inset: cell-inset,
-        align: (x, y) => if columns.at(x).numeric { right } else { left },
-        ..columns.map(c => text(weight: "bold", c.label)),
+      #ruled(
         // A non-repeating footer keeps the final row and the code in one
         // table, with the same column widths as the preceding pages.
-        ..if tail {
+        ..if paid {
           (..inputs.rows.slice(0, -1).flatten(), table.footer(
             repeat: false,
             ..inputs.rows.last(),
@@ -150,9 +170,19 @@
         )),
       )
     ]
-    if last and not tail {
-      block(breakable: false)[#body #payment]
-    } else { body }
+    // The code stays with what stands before it where a page holds both.
+    // Where none does, that part breaks over pages and the code follows it.
+    if pay == none or i < parts.len() - 1 {
+      body()
+    } else if part.kind == "table" and inputs.rows.len() > 0 {
+      context {
+        let paid = fits(last-line-height() + tall(payment))
+        body(paid: paid)
+        if not paid { payment }
+      }
+    } else {
+      whole[#body() #payment]
+    }
   }
 
   #if parts.len() == 0 and pay != none [#payment]
@@ -170,11 +200,11 @@
 ]
 
 #if roll [
-  #set page(width: 80mm, height: auto, margin: (x: 3mm, y: 3mm), footer: foot, background: across)
+  #set page(width: 80mm, height: auto, margin: margin, footer: foot, background: across)
   #set text(size: 7pt)
   #document
 ] else [
-  #set page(paper: "a4", margin: (x: 2cm, y: 2cm), footer: foot, background: across)
+  #set page(paper: "a4", margin: margin, footer: foot, background: across)
   #set text(size: 9pt)
   #document
 ]
