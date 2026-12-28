@@ -90,6 +90,140 @@ async fn a_turkish_word_is_found_however_it_is_typed() -> Result<()> {
     Ok(())
 }
 
+async fn titled(lang: &str, articles: &[(&str, &str, &str)]) -> Result<Library> {
+    let sources: Vec<String> = articles
+        .iter()
+        .map(|(id, title, body)| article(id, lang, title, body))
+        .collect();
+    let borrowed: Vec<&str> = sources.iter().map(String::as_str).collect();
+    Library::open(&borrowed).await
+}
+
+async fn found(library: &Library, query: &str, lang: &str) -> Result<Vec<String>> {
+    Ok(library
+        .search(query, lang)
+        .await?
+        .into_iter()
+        .map(|article| article.id.clone())
+        .collect())
+}
+
+// turkish-on-purpose: Turkish articles and queries are what this test measures
+/// **A small word that merely begins the asked one brings nothing.** "ein" is
+/// in every German article, "the" in every English one, and "kur" is a rate
+/// of exchange: none of them is about setting up, a theme or an installation.
+#[tokio::test]
+async fn a_small_word_that_begins_the_asked_one_finds_nothing() -> Result<()> {
+    let german = titled(
+        "de",
+        &[
+            (
+                "a.product",
+                "Ein Produkt anlegen",
+                "Ein Produkt hat einen Preis.",
+            ),
+            ("b.over", "Was es übergibt", "Es steht über der Liste."),
+            ("z.setup", "Die Einrichtung", "Den Mailserver einrichten."),
+            (
+                "z.mail",
+                "Mailserver",
+                "So wird er eingerichtet: erst einrichten, dann senden.",
+            ),
+        ],
+    )
+    .await?;
+    assert_eq!(
+        found(&german, "Einrichtung", "de").await?,
+        ["z.setup", "z.mail"]
+    );
+    assert!(found(&german, "Einheit", "de").await?.is_empty());
+    assert!(found(&german, "Übertragung", "de").await?.is_empty());
+
+    let english = titled(
+        "en",
+        &[
+            (
+                "a.quote",
+                "Preparing the quote",
+                "Not for the customer yet.",
+            ),
+            ("z.theme", "Choosing a theme", "Dark or light."),
+        ],
+    )
+    .await?;
+    assert_eq!(found(&english, "theme", "en").await?, ["z.theme"]);
+    assert!(found(&english, "notes", "en").await?.is_empty());
+    assert!(found(&english, "forecast", "en").await?.is_empty());
+
+    let turkish = titled(
+        "tr",
+        &[
+            ("a.rates", "Kur girmek", "Her gün bir kur girilir."),
+            ("z.setup", "Kurulum", "Sunucunun kurulumu."),
+        ],
+    )
+    .await?;
+    assert_eq!(found(&turkish, "kurulum", "tr").await?, ["z.setup"]);
+    Ok(())
+}
+
+// turkish-on-purpose: Turkish articles and queries are what this test measures
+/// **Equal articles stand by how whole the word is**, not by their names: the
+/// word itself before one it begins, in the title and then in the text.
+#[tokio::test]
+async fn a_whole_word_stands_before_the_beginning_of_one() -> Result<()> {
+    for (lang, query, begun, whole) in [
+        ("de", "Zahlung", "Zahlungsarten", "Zahlung"),
+        ("en", "order", "Orderly work", "An order"),
+        ("tr", "faturayı", "Faturalama", "Fatura"),
+    ] {
+        let library = titled(
+            lang,
+            &[
+                ("a.text_begun", "Xyz", begun),
+                ("b.text_whole", "Xyz", whole),
+                ("c.title_begun", begun, "Xyz"),
+                ("d.title_whole", whole, "Xyz"),
+            ],
+        )
+        .await?;
+        assert_eq!(
+            found(&library, query, lang).await?,
+            [
+                "d.title_whole",
+                "c.title_begun",
+                "b.text_whole",
+                "a.text_begun"
+            ],
+            "{lang} {query}"
+        );
+    }
+    Ok(())
+}
+
+// turkish-on-purpose: Turkish articles and queries are what this test measures
+/// **A shorter word that is enough of the asked one still finds its
+/// article**: a suffix the search does not know, and a German compound.
+#[tokio::test]
+async fn a_shorter_word_that_is_enough_of_the_asked_one_is_found() -> Result<()> {
+    for (lang, query, title) in [
+        ("tr", "numunelerimizde", "Numune"),
+        ("tr", "fatur", "Fatura"),
+        ("tr", "fişe", "Fiş"),
+        ("tr", "rafta", "Raf"),
+        ("de", "Kundenauftrag", "Kunden"),
+        ("de", "Kundenrechnung", "Kunden"),
+        ("de", "Rechnungen", "Rechnung"),
+        ("de", "Rechnung", "Rechnungsposition"),
+        ("en", "signing", "Sign"),
+        ("en", "invoices", "Invoice"),
+    ] {
+        let library = titled(lang, &[("a.b", title, "Xyz")]).await?;
+        assert_eq!(found(&library, query, lang).await?, ["a.b"], "{query}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_article_is_read_in_the_language_asked_for_or_in_english() -> Result<()> {
     let library = library().await?;

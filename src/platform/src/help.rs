@@ -40,7 +40,9 @@
 //! from five letters on the root loses its last letter too, since a root
 //! changes as it is inflected ("kaydı", "kaydetmek"). Each word is looked for
 //! on its own. An article ranks by how many of the words it holds, then by
-//! how many are in its title, then by how long the root was
+//! how many are in its title, then by how long the root was, and equal ones by
+//! how whole the words are in them. A shorter word answers a longer one only
+//! when it is enough of it: "ein" says nothing about "Einrichtung"
 //! (`turkish_as_people_type_it_finds_the_article`, thirty queries over every
 //! article of the build).
 

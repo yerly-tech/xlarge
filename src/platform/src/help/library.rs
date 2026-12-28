@@ -4,7 +4,7 @@ use crate::error::{AppError, Result};
 
 use super::article::{Article, Block, parse};
 use super::meaning::{Embedder, Nearness};
-use super::search::{root_of, tokens, word_covers, words_of};
+use super::search::{Fit, Root, fit_of, root_of, tokens, words_of};
 use super::{FALLBACK, SHORTEST_WORD};
 
 /// How the full-text list and the meaning list are merged into the one a
@@ -215,54 +215,65 @@ impl Library {
     /// the words it holds, then by how many of them are in its title, then by
     /// how well. The title comes before the score because an article that
     /// mentions "iade" on every line is not the one called "Müşteri
-    /// iadesini kaydetmek".
+    /// iadesini kaydetmek". Articles still equal stand by how whole the words
+    /// are, in the title and then in the text, and by how often they are said.
     fn search_words(&self, query: &str, lang: &str) -> Vec<&Article> {
         let lang = if crate::i18n::LANGUAGES.contains(&lang) {
             lang
         } else {
             FALLBACK
         };
-        let roots: Vec<String> = words_of(lang, query)
+        let roots: Vec<Root> = words_of(lang, query)
             .into_iter()
             .map(|word| root_of(lang, &word))
-            .filter(|root| root.chars().count() >= SHORTEST_WORD)
+            .filter(|root| root.start.chars().count() >= SHORTEST_WORD)
             .collect();
-        let mut tally: HashMap<String, (usize, usize, usize)> = HashMap::new();
-        if !roots.is_empty() {
-            for article in self.all(lang) {
-                let title = tokens(lang, &article.title);
-                let body = tokens(lang, &article.text);
-                let mut words = 0usize;
-                let mut in_title = 0usize;
-                let mut score = 0usize;
-                for root in &roots {
-                    let titled = title.iter().any(|word| word_covers(word, root));
-                    let held = titled || body.iter().any(|word| word_covers(word, root));
-                    if !held {
-                        continue;
-                    }
-                    words += 1;
-                    in_title += usize::from(titled);
-                    score += root.chars().count();
+        if roots.is_empty() {
+            return Vec::new();
+        }
+        let mut ranked: Vec<(Rank, &Article)> = Vec::new();
+        for article in self.all(lang) {
+            let title = tokens(lang, &article.title);
+            let body = tokens(lang, &article.text);
+            let mut rank = Rank::default();
+            for root in &roots {
+                let fits = |words: &[String]| -> Vec<Fit> {
+                    words
+                        .iter()
+                        .filter_map(|word| fit_of(lang, word, root))
+                        .collect()
+                };
+                let (in_title, in_body) = (fits(&title), fits(&body));
+                if in_title.is_empty() && in_body.is_empty() {
+                    continue;
                 }
-                if words > 0 {
-                    tally.insert(article.id.clone(), (words, in_title, score));
-                }
+                let titled = usize::from(!in_title.is_empty());
+                let best = |fits: &[Fit]| fits.iter().max().map_or(0, |fit| *fit as usize);
+                // A word in the title counts twice: once for being in the
+                // article, and again for saying what the article is for.
+                rank.words += 1 + titled;
+                rank.titled += titled;
+                rank.score += root.start.chars().count();
+                rank.title_fit += best(&in_title);
+                rank.body_fit += best(&in_body);
+                rank.said += in_title.len() + in_body.len();
+            }
+            if rank.words > 0 {
+                ranked.push((rank, article));
             }
         }
-        let mut ranked: Vec<(String, (usize, usize, usize))> = tally.into_iter().collect();
-        // A word in the title counts twice: once for being in the article,
-        // and again for saying what the article is for.
-        ranked.sort_by(|a, b| {
-            (b.1.0 + b.1.1)
-                .cmp(&(a.1.0 + a.1.1))
-                .then(b.1.1.cmp(&a.1.1))
-                .then(b.1.2.cmp(&a.1.2))
-                .then(a.0.cmp(&b.0))
-        });
-        ranked
-            .iter()
-            .filter_map(|(id, _)| self.article(id, lang))
-            .collect()
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
+        ranked.into_iter().map(|(_, article)| article).collect()
     }
+}
+
+/// How well an article answers a query, compared field by field in this order.
+#[derive(Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Rank {
+    words: usize,
+    titled: usize,
+    score: usize,
+    title_fit: usize,
+    body_fit: usize,
+    said: usize,
 }

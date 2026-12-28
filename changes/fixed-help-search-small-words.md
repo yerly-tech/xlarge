@@ -1,0 +1,1 @@
+- The help search no longer takes a small word for the beginning of the one asked. "Einrichtung" was answered by every German article with "ein" in it, and "canteen" by every English one with "can". Articles that answer equally well now stand with the whole word first, then its beginning, then by name.

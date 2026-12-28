@@ -284,6 +284,28 @@ async fn the_meaning_pairs_share_no_word_with_their_article() {
     assert!(sharing.is_empty(), "{sharing:#?}");
 }
 
+// turkish-on-purpose: the questions are asked in the three languages
+/// A small word that begins the asked one does not answer it, over every
+/// article this build ships: "ein" is in every German article, and "for" and
+/// "can" are in most English ones, so these were answered by most of them.
+#[tokio::test]
+async fn a_small_word_does_not_bring_every_article() {
+    let library = xlarge_platform::help::Library::open(&super::help())
+        .await
+        .expect("the library");
+    for (lang, query) in [
+        ("de", "Einrichtung"),
+        ("de", "Einladung"),
+        ("en", "canteen"),
+        ("en", "forecast"),
+        ("tr", "kurulum"),
+    ] {
+        let every = library.all(lang).len();
+        let found = library.search(query, lang).await.expect("a search").len();
+        assert!(found * 4 < every, "{query:?} found {found} of {every}");
+    }
+}
+
 // turkish-on-purpose: Turkish as people type it is what this test measures
 /// Turkish, as people type it, finds the article (spec 036): a word in
 /// another of its forms, typed without Turkish letters, in capitals with
