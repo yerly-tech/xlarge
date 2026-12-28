@@ -316,7 +316,7 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                     if crate::plan::adds_a_seat(crate::plan::state_of(&ctx, &args.email).await?) {
                         crate::plan::ensure_seat(&ctx).await?;
                     }
-                    let user = identity::create_user(
+                    let (user, created) = identity::create_or_find(
                         ctx.handle(),
                         NewUser {
                             name: args.name.unwrap_or_else(|| args.email.clone()),
@@ -333,6 +333,19 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                     // and how to get in. No code in it — a code lasts minutes,
                     // and an invitation is read tomorrow.
                     let through = crate::mail_server::through(ctx.handle()).await?;
+                    if created
+                        && ctx.principal().is_person()
+                        && through.is_none()
+                        && let Some(code) =
+                            identity::request_code(ctx.handle(), &user.email).await?
+                    {
+                        let mut answer = out(&user)?;
+                        // The registry strips oneTimeCode from the audit entry.
+                        answer["oneTimeCode"] = code.code.into();
+                        answer["minutes"] = identity::CODE_MINUTES.into();
+                        answer["secretLink"] = "/#sign-in-with-code".into();
+                        return Ok(answer);
+                    }
                     if let Some(through) = through
                         && may_mail_an_invitation(&ctx).await?
                     {
@@ -355,7 +368,9 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                             crate::i18n::in_every_language(body_code, &params),
                         );
                     }
-                    out(&user)
+                    let mut answer = out(&user)?;
+                    answer["next"] = serde_json::json!({"screen": "screen:identity.people"});
+                    Ok(answer)
                 })
             },
         },

@@ -95,6 +95,7 @@ async fn ready() -> Result<Ready> {
     }
     let mut registry = Registry::new();
     registry.add(mail_server::definitions())?;
+    registry.add(xlarge_platform::actions::definitions())?;
     let manager = sessions.swap_remove(1);
     let owner = sessions.swap_remove(0);
     Ok(Ready {
@@ -490,6 +491,16 @@ async fn the_workspace_s_mail_goes_through_its_own_server() -> Result<()> {
         mail_server::through(&ready.handle).await?,
         Some(Through::Own(_))
     ));
+
+    let invited = ready
+        .call(
+            &ready.owner,
+            "identity.invite",
+            serde_json::json!({"email": "new@acme.com"}),
+        )
+        .await?;
+    assert!(invited.get("oneTimeCode").is_none());
+    assert!(invited.get("secretLink").is_none());
 
     // Its mail server gone, the workspace's mail has none, and a test says so.
     ready

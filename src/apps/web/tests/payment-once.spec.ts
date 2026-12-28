@@ -130,3 +130,29 @@ test("a payment that was saved but not shown is stored once when it is entered a
   await expect(page.getByRole("row").filter({ hasText: "Bank 4512" })).toHaveCount(2);
   expect((await call("invoice.invoice", { id })).payments).toHaveLength(2);
 });
+
+test("a stored card keeps its charge key after the provider did not answer", async ({ page }) => {
+  await signIn(page);
+  const text = await labels(page);
+  await openEntry(page, text("payment.nav.cards"));
+  const charge = page.getByRole("button", { name: text("payment.action.charge_card"), exact: true });
+  const form = page.locator("form").filter({ has: charge });
+  await form.getByLabel(text("payment.field.card_id")).fill("test-card");
+  await form.getByLabel(text("payment.field.card_amount")).fill("12345");
+
+  // The door refused the request but the provider may have taken the money.
+  // A second press must reach the held claim even if the HTTP key changed.
+  const keys: string[] = [];
+  await answering(page, "payment.charge_card", async route => {
+    keys.push(route.request().postDataJSON().action.context.idempotencyKey);
+    const code = keys.length === 1 ? "egress.unreachable" : "payment.charge_in_flight";
+    await route.fulfill({ status: 400, json: { code } });
+  });
+  for (const code of ["egress.unreachable", "payment.charge_in_flight"]) {
+    await charge.click();
+    await form.getByRole("button", { name: text("action.yes_go_ahead") }).click();
+    await expect(page.getByRole("alert")).toContainText(text(code));
+  }
+  expect(keys[0]).toBeTruthy();
+  expect(keys).toEqual([keys[0], keys[0]]);
+});

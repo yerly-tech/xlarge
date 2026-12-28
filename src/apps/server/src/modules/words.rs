@@ -37,6 +37,13 @@ macro_rules! words_in_this_build {
             };
             let asked = screen.strip_prefix("screen:").unwrap_or(screen);
             let modules = module_sources(language)?;
+            // A refusal can belong to a module with no open screen.
+            if let Some(key) = asked.strip_prefix("module:") {
+                if let Some((_, _, _, words)) = modules.iter().find(|(name, ..)| name == key) {
+                    return merged_dictionary(language, &[*words], &[], FromModules::All, &[]);
+                }
+                return whole();
+            }
             let selected = modules.iter().find(|(_, _, screens, _)| {
                 screens.iter().any(|(name, _)| *name == asked)
             });
@@ -186,6 +193,11 @@ macro_rules! words_in_this_build {
         /// shell's answer, so it is read when it opens.
         pub fn screens_sharing(screen: &str) -> Vec<&'static str> {
             let asked = screen.strip_prefix("screen:").unwrap_or(screen);
+            // A module-only answer covers no complete screen. An empty
+            // list means the whole dictionary on the wire.
+            if asked.starts_with("module:") {
+                return vec!["module:"];
+            }
             $(if $module::SURFACES.iter().any(|(name, _)| *name == asked) {
                 // A module's screens share its own words, but not the fills
                 // and dependencies another screen of it brings: only this

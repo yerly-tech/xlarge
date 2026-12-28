@@ -7,7 +7,7 @@ import { defaultOf, draftKey } from "../checks";
 import { Icon } from "../icons";
 import { FieldMark } from "../mark";
 import { closeCamera, hasCamera, openCamera, readFrom } from "../camera";
-import { language } from "../i18n";
+import { refusalText, language } from "../i18n";
 import { type RenderContext, linkList, LinkedWords, value, labelParams } from "../renderer";
 
 /** The input kinds a field may ask for. Anything else is plain text, because a
@@ -321,6 +321,28 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
   // accessibility audit), and a required one says so in words: the asterisk
   // is for the eye and is not read (spec 213, 2B). The words are the ones a
   // blank box is refused with; while a refusal shows, it is what is read.
+  createEffect(error, (refused) => {
+    if (!refused) return;
+    requestAnimationFrame(() => {
+      const field = document.getElementById(fieldId);
+      if (error() !== refused || !field?.getClientRects().length) return;
+      if (Object.keys(props.ctx.errors())[0] !== name()) return;
+      field.focus({ preventScroll: true });
+      field.scrollIntoView({ block: "center" });
+    });
+  });
+  const [filter, setFilter] = createSignal("");
+  const options = () => (value(p().optionsAt, props.ctx) as unknown[] | undefined) ?? [];
+  function optionLabel(option: unknown): string {
+    const prefix = String(p().optionPrefix ?? "");
+    if (prefix !== "identity.permission.") return prefix ? props.ctx.t(prefix + String(option)) : String(option);
+    const [module, verb] = String(option).split(".");
+    const title = (key: string, fallback: string) => {
+      const label = props.ctx.t(key);
+      return label === key ? fallback.replaceAll("_", " ") : label;
+    };
+    return title(module + ".module_name", module ?? "") + " — " + title(prefix + verb, verb ?? "");
+  }
   const describedBy = () => (error() ? errorId : required() ? requiredId : undefined);
   // A2UI 1.0: a control's accessible name is the visible label, plumbed onto
   // the control (inferred default semantics). A native <select>'s name is
@@ -463,6 +485,14 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
         />
       </Show>
       <Show when={p().input === "choice"}>
+        <Show when={p().optionPrefix === "identity.permission."}>
+          <input type="search" class="xl-input" aria-label={props.ctx.t("list.search")}
+            placeholder={props.ctx.t("list.search")} value={filter()}
+            onInput={(event) => {
+              setFilter(event.currentTarget.value);
+              props.ctx.setDraft(name(), "");
+            }} />
+        </Show>
         <select
           id={fieldId}
           class="xl-input"
@@ -489,7 +519,7 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
             }
           >
             <option value="">—</option>
-            <For each={(value(String(p().optionsAt), props.ctx) as unknown[] | undefined) ?? []}>
+            <For each={options().filter(option => !filter() || optionLabel(option).toLocaleLowerCase(language()).includes(filter().toLocaleLowerCase(language())))}>
               {(option) => {
                 if (option != null && typeof option === "object" && !Array.isArray(option)) {
                   const row = option as Record<string, unknown>;
@@ -497,7 +527,7 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
                   const label = row[String(p().show)];
                   return <option value={String(stored ?? "")}>{String(label ?? "")}</option>;
                 }
-                return <option value={String(option)}>{String(option)}</option>;
+                return <option value={String(option)}>{optionLabel(option)}</option>;
               }}
             </For>
           </Show>
@@ -650,7 +680,7 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
         {(err) => (
           <span id={errorId} role="alert" class="xl-field-error">
             <ErrorMark />
-            <span>{props.ctx.t(err().code, err().params)}</span>
+            <span>{refusalText(err().code, err().params)}</span>
           </span>
         )}
       </Show>
@@ -810,7 +840,7 @@ function ReadyTexts(props: { component: Component; ctx: RenderContext; offer: Re
       about: typeof about === "string" ? about : undefined,
     });
     if (refused) {
-      setTold(props.ctx.t(refused.code, refused.params));
+      setTold(refusalText(refused.code, refused.params));
       return;
     }
     if (typeof answer?.text === "string") {
@@ -882,7 +912,7 @@ function Drafting(props: { component: Component; ctx: RenderContext }): JSX.Elem
         purpose: props.ctx.t(String(p().label)),
         for: submitOf(props.component, props.ctx) ?? "",
       });
-      if (refused) setTold(props.ctx.t(refused.code, refused.params));
+      if (refused) setTold(refusalText(refused.code, refused.params));
       else if (typeof answer?.text === "string") {
         props.ctx.setDraft(name(), answer.text);
         setTold(props.ctx.t("agents.drafted"));

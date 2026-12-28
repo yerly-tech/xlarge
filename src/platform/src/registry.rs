@@ -44,6 +44,11 @@ pub fn calling() -> Option<Registry> {
     CALLING.try_with(Clone::clone).ok()
 }
 
+/// Permissions of this build, including ones declared outside an action.
+pub(crate) fn declared_permissions() -> Vec<&'static str> {
+    DECLARED.try_with(Clone::clone).unwrap_or_default()
+}
+
 pub fn permission_is_declared(permission: &str) -> Option<bool> {
     DECLARED
         .try_with(|declared| declared.contains(&permission))

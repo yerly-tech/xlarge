@@ -37,6 +37,16 @@ pub fn definitions() -> Vec<ActionDef> {
             },
         },
         ActionDef {
+            name: "esign.my_rights",
+            permission: "esign.sign",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "Which document kinds and meanings I may sign",
+            personal: &[],
+            handler: |ctx, _| Box::pin(async move { matrix::mine(&ctx).await }),
+        },
+        ActionDef {
             name: "esign.get",
             permission: "esign.read",
             kind: ActionKind::Read,

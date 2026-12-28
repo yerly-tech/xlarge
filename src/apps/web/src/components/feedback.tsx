@@ -42,7 +42,7 @@ export function Refusal(props: { words: string; hint?: string; action?: JSX.Elem
       <span class="xl-refusal-icon" aria-hidden="true">
         <Icon name="lock" class="size-5" />
       </span>
-      <p class="xl-refusal-words">{props.words}</p>
+      <p role="alert" class="xl-refusal-words">{props.words}</p>
       <Show when={props.hint}>
         <p class="xl-refusal-hint">{props.hint}</p>
       </Show>

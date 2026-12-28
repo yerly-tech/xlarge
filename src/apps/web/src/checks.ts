@@ -11,6 +11,8 @@
 // and `src/catalog/tests/the_client_speaks_the_catalogs_words.rs` keeps the two
 // the same; the `Record` makes TypeScript refuse a check with no rule.
 
+import { readFigure } from "./figures";
+import { language } from "./i18n";
 import { atPath, CHECKS, type AppError, type Component } from "./protocol";
 
 /** A box's default: what it says, or — written as a path, `/_period/from` —
@@ -89,25 +91,22 @@ export function withDefaults(
     // The same reading as below, so what passes the checks is what is sent.
     const value = draft[draftKey(field)] ?? defaultOf(props, model);
     if (value !== undefined) sent[name] = value;
-    if ((props.input === "decimal" || props.input === "money") && name in sent) {
+    if (numeric(props.input) && draft[draftKey(field)] !== undefined) {
       sent[name] = asNumber(sent[name]);
     }
   }
   return sent;
 }
 
-/** A number box as the server reads one. A box typed in and then emptied is
- *  an empty box — `null`, which clears a limit on an edit and is nothing on a
- *  new record — not the text "", which no number is; and `6,5` is how this
- *  country writes six and a half, so a lone comma is the decimal point (the
- *  phase-3 audit). Anything else goes as typed, for the server to judge —
- *  `1.234,5` could be read two ways and is not guessed at. */
+function numeric(input: unknown): boolean {
+  return input === "decimal" || input === "money" || input === "number";
+}
+
 export function asNumber(value: unknown): unknown {
   if (typeof value !== "string") return value;
-  const typed = value.trim();
-  if (typed === "") return null;
-  if (/^-?\d+,\d+$/.test(typed)) return typed.replace(",", ".");
-  return typed;
+  if (!value.trim()) return null;
+  const figure = readFigure(value, language());
+  return typeof figure === "string" ? figure : value;
 }
 
 /** The fields among these components that refuse what is in the draft, by
@@ -122,6 +121,13 @@ export function refusals(
     const props = field.properties ?? {};
     const name = String(props.field);
     const value = draft[draftKey(field)] ?? defaultOf(props, model);
+    if (numeric(props.input) && typeof draft[draftKey(field)] === "string") {
+      const figure = readFigure(String(value), language());
+      if (typeof figure !== "string") {
+        refused[name] = { code: "field.ambiguous_number", field: name, params: figure };
+        continue;
+      }
+    }
     for (const check of (props.checks as Check[] | undefined) ?? []) {
       const code = RULES[check]?.(value);
       if (code) {

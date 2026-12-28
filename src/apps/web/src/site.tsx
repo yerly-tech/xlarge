@@ -9,7 +9,7 @@
 
 import { createEffect, createSignal } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
-import { language, t } from "./i18n";
+import { refusalText, language, t } from "./i18n";
 import { Icon } from "./icons";
 import { toServer } from "./door";
 import { SignUp, companyContact } from "./signup";
@@ -286,7 +286,7 @@ function AppPage(props: {
                   <Show when={props.refusal}>
                     {(said) => (
                       <p role="alert" class="mt-3 text-sm text-xl-danger">
-                        {t(said().code, said().params)}
+                        {refusalText(said().code, said().params)}
                       </p>
                     )}
                   </Show>
@@ -359,7 +359,7 @@ function Sectors(props: {
       <Show when={props.refusal}>
         {(said) => (
           <p role="alert" class="mt-4 text-sm text-xl-danger">
-            {t(said().code, said().params)}
+            {refusalText(said().code, said().params)}
           </p>
         )}
       </Show>

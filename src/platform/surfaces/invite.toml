@@ -13,7 +13,7 @@ id = "root"
 type = "Form"
 submit = "identity.invite"
 submit_label = "identity.action.invite"
-after = "screen:identity.people"
+answer = "oneTimeCode"
 
 [[components]]
 id = "email"

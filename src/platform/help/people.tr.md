@@ -11,7 +11,8 @@ asks = ["yeni kullanıcı nasıl eklenir", "operatör ile personel rolü arasın
 ## Nasıl yapılır
 1. Menüde **Sistem** grubundan **Kişiler**'i açın ve **Davet et** düğmesine basın.
 2. Kişinin **E-posta** adresini, **Ad**ını ve **Rol**ünü yazıp **Davet et** deyin.
-3. Davet edilen kişi e-posta adresine gelen kodla ilk kez girdiğinde durumu **Davetli**'den **Etkin**'e geçer.
+3. E-posta ayarlıysa davet e-postayla gider. Değilse bir kez gösterilen adresi ve kodu kopyalayıp kişiye özel olarak iletin. Kod on dakika geçerlidir.
+4. Kişiyi açarak rolünü değiştirin. Sahipseniz eklemek istediğiniz izni arayabilirsiniz.
 
 ## Bilmeniz gerekenler
 - Roller: **Sahip** her şeyi yapar; **Yönetici** işi yürütür ve kişi davet eder ama çalışma alanının sahibi değildir; **Operatör** ve **Muhasebe** işlerini yapar, kişileri görür ama değiştiremez; **Personel** yalnız bakar.

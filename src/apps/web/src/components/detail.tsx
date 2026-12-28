@@ -240,8 +240,8 @@ function Correctable(props: {
       setRefused(answer);
       return;
     }
-    // Saved: the screen is being read again, and this box goes with it.
-    close();
+    // The reread preserves live editors. Close only the draft we sent.
+    if (same(typed, withDefaults(fields, held())[name()])) close();
   }
 
   return (

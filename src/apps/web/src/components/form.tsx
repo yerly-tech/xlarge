@@ -4,6 +4,8 @@
 import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { atPath, type Component } from "../protocol";
+import { readFigure } from "../figures";
+import { language } from "../i18n";
 import { refusals, withDefaults } from "../checks";
 import { Icon } from "../icons";
 import { serverOrigin } from "../door";
@@ -528,7 +530,16 @@ function Form(props: {
           held[variantField] = pickedVariant();
         }
         if (typeof p().matrix === "string" && p().matrix !== "") {
-          held.cells = matrixCells();
+          const cells = [];
+          for (const cell of matrixCells()) {
+            const qty = readFigure(cell.qty, language());
+            if (typeof qty !== "string") {
+              props.ctx.tell({ code: "field.ambiguous_number", params: qty });
+              return;
+            }
+            cells.push({ ...cell, qty });
+          }
+          held.cells = cells;
         }
         const sent = once(() => {
           setSending(true);
@@ -597,7 +608,29 @@ function Form(props: {
       {/* Part of the answer, shown once, where the form says: a portal
           link, whose secret this product keeps only a digest of. A path
           is shown as the whole address a customer would open. */}
-      <Show when={p().answer ? props.ctx.answer()?.[String(p().answer)] : undefined}>
+      <Show keyed when={p().answer === "oneTimeCode" && props.ctx.answer()?.oneTimeCode}>
+        {(code) => {
+          const address = () => new URL(String(props.ctx.answer()?.secretLink), serverOrigin()).href;
+          const [copied, setCopied] = createSignal(false);
+          let output: HTMLOutputElement | undefined;
+          return (
+            <div class="flex flex-col gap-2" role="status">
+              <p>{props.ctx.t("identity.invite_once", { minutes: String(props.ctx.answer()?.minutes) })}</p>
+              <output ref={output} class="break-all select-all">{address()} {String(code)}</output>
+              <button type="button" class="xl-button" onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(address() + "\n" + String(code));
+                  setCopied(true);
+                } catch {
+                  const selection = window.getSelection();
+                  if (output) selection?.selectAllChildren(output);
+                }
+              }}>{props.ctx.t(copied() ? "identity.copied" : "identity.copy_invite")}</button>
+            </div>
+          );
+        }}
+      </Show>
+      <Show when={p().answer && p().answer !== "oneTimeCode" ? props.ctx.answer()?.[String(p().answer)] : undefined}>
         {(answered) => (
           <div class="flex flex-col gap-1">
             <span class="text-xs text-xl-muted">{props.ctx.t("action.answer_once")}</span>

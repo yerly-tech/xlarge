@@ -330,6 +330,8 @@ async fn a_customer_link_opens_the_portal_and_nothing_else() {
         )
         .await;
     assert_eq!(status, 200, "{theirs}");
+    assert_eq!(theirs["person"]["role"], "customer");
+    assert_eq!(theirs["person"]["email"], "");
     // Their home, their quotes (spec 018), their invoices (spec 020), their
     // account (spec 178, B14), and their requests for help and the help
     // articles (spec 121).
@@ -353,6 +355,7 @@ async fn a_customer_link_opens_the_portal_and_nothing_else() {
         )
         .await;
     assert_eq!(status, 200, "{ours}");
+    assert_eq!(ours["person"]["name"], "Owner");
     assert!(!menu(&ours).contains(&"screen:customer_portal.home".to_string()));
 
     // Their screen opens for them; the workspace's own list does not.

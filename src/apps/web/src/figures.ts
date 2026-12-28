@@ -63,3 +63,24 @@ export function barFigure(raw: unknown, format: (value: unknown) => string): { h
   const height = Number(raw);
   return { height: Number.isFinite(height) ? height : 0, label: format(raw) };
 }
+
+/** The inverse of count(), retaining every digit, including trailing zeros.
+ * A dot may also be the wire decimal mark. Never choose between two values. */
+export function readFigure(text: string, locale: string): string | { decimal: string; grouped: string } {
+  const typed = text.trim();
+  const parts = new Intl.NumberFormat(locale).formatToParts(12345.6);
+  const group = parts.find(p => p.type === "group")?.value;
+  const decimal = parts.find(p => p.type === "decimal")?.value ?? ".";
+  const [whole = "", fraction, extra] = typed.split(decimal);
+  if (extra !== undefined || (fraction !== undefined && !/^\d+$/.test(fraction))) return typed;
+  const pieces = group ? whole.split(group) : [whole];
+  if (pieces.length > 1) {
+    if (!/^-?\d{1,3}$/.test(pieces[0]!) || !pieces.slice(1).every(piece => /^\d{3}$/.test(piece))) return typed;
+    if (group === "." && pieces.length === 2 && fraction === undefined) {
+      return { decimal: typed.replace(".", decimal), grouped: pieces.join("") };
+    }
+  } else if (!/^-?\d+$/.test(whole)) {
+    return typed;
+  }
+  return pieces.join("") + (fraction === undefined ? "" : "." + fraction);
+}

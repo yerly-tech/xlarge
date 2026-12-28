@@ -97,11 +97,7 @@ fn the_list(user: &identity::User) -> Vec<String> {
     user.added.clone().unwrap_or_default()
 }
 
-/// Add one permission. A refusal writes nothing and leaves the list as it was.
-pub async fn give(ctx: Ctx, input: serde_json::Value) -> Result<serde_json::Value> {
-    let args: OnePermission = read(input)?;
-    let user = account_for_a_grant(&ctx, &args.id).await?;
-    let permission = args.permission.trim();
+fn check_grant(user: &identity::User, permission: &str) -> Result<()> {
     if permission.is_empty() {
         return Err(AppError::new("identity.no_such_permission").on_field("permission"));
     }
@@ -117,10 +113,20 @@ pub async fn give(ctx: Ctx, input: serde_json::Value) -> Result<serde_json::Valu
     if crate::permission::allows(user.role()?, permission) {
         return Err(AppError::new("identity.grant_already_the_role").on_field("permission"));
     }
-    let mut added = the_list(&user);
+    let added = the_list(user);
     if added.iter().any(|one| one == permission) {
         return Err(AppError::new("identity.grant_already").on_field("permission"));
     }
+    Ok(())
+}
+
+/// Add one permission. A refusal writes nothing and leaves the list as it was.
+pub async fn give(ctx: Ctx, input: serde_json::Value) -> Result<serde_json::Value> {
+    let args: OnePermission = read(input)?;
+    let user = account_for_a_grant(&ctx, &args.id).await?;
+    let permission = args.permission.trim();
+    check_grant(&user, permission)?;
+    let mut added = the_list(&user);
     ctx.remember(&serde_json::json!({ "added": added }));
     added.push(permission.to_string());
     let stored = identity::store_added(ctx.handle(), &user.id, added).await?;
@@ -270,11 +276,28 @@ pub(super) fn person_for_the_screen(
     let owner_grants = ctx.role() == Role::Owner && ctx.principal().delegation.is_none();
     let role = person.role().ok();
     let may_grant = owner_grants && role == Some(Role::Manager);
+    if crate::permission::allows_for(ctx.principal(), "identity.write")
+        && super::shared::guard_authority(ctx, person, None).is_ok()
+    {
+        let roles: Vec<_> = Role::ALL
+            .into_iter()
+            .filter(|role| super::shared::guard_authority(ctx, person, Some(*role)).is_ok())
+            .map(Role::as_str)
+            .collect();
+        shown["roles"] = serde_json::json!(roles);
+    }
     shown["mayGrant"] = serde_json::Value::Bool(may_grant);
     shown["mayRecall"] = serde_json::Value::Bool(may_grant && holds.is_some());
     shown["mayAdd"] = serde_json::Value::Bool(
         owner_grants && person.id != ctx.principal().user && role != Some(Role::Owner),
     );
+    if shown["mayAdd"] == true {
+        let mut options = crate::registry::declared_permissions();
+        options.sort_unstable();
+        options.dedup();
+        options.retain(|permission| check_grant(person, permission).is_ok());
+        shown["grantable"] = serde_json::json!(options);
+    }
     let added = person.added.clone().unwrap_or_default();
     shown["hasAdded"] = serde_json::Value::Bool(!added.is_empty());
     shown["addedRows"] = serde_json::Value::Array(

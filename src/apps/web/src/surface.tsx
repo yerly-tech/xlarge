@@ -98,6 +98,7 @@ const DOOR_SCREENS = new Set([
 function wayIn(body: unknown, asked: string): string {
   // The address that asks for the door opens the door: where a product's own
   // front page sends somebody who wants to sign in.
+  if (window.location.hash === "#sign-in-with-code") return "screen:auth.sign-in-with-code";
   if (askedForTheDoor()) return SIGN_IN;
   const front = (body as AppError | null)?.params?.front;
   const screen = typeof front === "string" && front ? `screen:${front}` : null;
@@ -106,7 +107,7 @@ function wayIn(body: unknown, asked: string): string {
 
 /** Whether the address asks for the door itself: `/#sign-in`. */
 function askedForTheDoor(): boolean {
-  return window.location.hash === "#sign-in";
+  return ["#sign-in", "#sign-in-with-code"].includes(window.location.hash);
 }
 
 /** The product's own page a stranger is sent to (Yerly's spec 027), when the
@@ -179,6 +180,37 @@ export function createSurface(
   // A refusal the server did not pin to a field belongs to the whole screen.
   // Without this it lands nowhere and the person is left looking at a form that
   // simply did not do anything, which is the worst kind of failure there is.
+  const [proof, setProof] = createSignal<{ finish: (ok: boolean) => void } | null>(null);
+  function prove(): Promise<boolean> {
+    proof()?.finish(false);
+    return new Promise(resolve => {
+      const question = { finish(ok: boolean) {
+        if (proof() !== question) return;
+        setProof(null);
+        resolve(ok);
+      }};
+      setProof(question);
+    });
+  }
+  // Never put credentials in the screen draft, history or retry queue.
+  async function verify(password: string, appCode: string): Promise<AppError | null> {
+    const message: ClientMessage = {
+      version: PROTOCOL_VERSION,
+      action: {
+        name: "auth.step_up",
+        surfaceId: surfaceId() ?? "",
+        sourceComponentId: "",
+        timestamp: new Date().toISOString(),
+        context: { password, appCode },
+      },
+    };
+    const response = await fetch(toServer("/api/v1/action"), {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(message),
+    });
+    return response.ok ? null : errorOf(await response.json());
+  }
   const [notice, setNotice] = createSignal<AppError | null>(null);
   /** A list search that failed, by the rows' key. The first page stays; this
    *  is why, so the empty state is not read as "nothing matched". */
@@ -404,7 +436,11 @@ export function createSurface(
       for (const next of update.components) byId.set(next.id, next);
       arrived = [...byId.values()];
       drawn = fromWire(arrived);
-      setComponents(drawn);
+      // The root is keyed by object identity. A reread with the same
+      // controls must update the record without unmounting live editors.
+      if (!applyingRefresh || JSON.stringify(components()) !== JSON.stringify(drawn)) {
+        setComponents(drawn);
+      }
       return;
     }
     if ("updateDataModel" in message) {
@@ -510,13 +546,17 @@ export function createSurface(
     fromPalette = false,
     refused?: (error: AppError) => void,
     review?: import("./assistant-step").ReviewRequest,
+    proved = false,
   ): Promise<boolean> {
     // Every screen asked for is numbered, and a refresh is known by its own
     // number rather than by a flag: a person who pressed back while their
     // screen was being read again is going somewhere, not refreshing.
     const turn = action.startsWith("screen:") ? ++screenTurn : 0;
     const asRefresh = turn !== 0 && turn === refreshTurn;
-    if (turn !== 0 && !asRefresh) opened += 1;
+    if (turn !== 0 && !asRefresh) {
+      proof()?.finish(false);
+      opened += 1;
+    }
     // Where the person was when this action started. A screen opened while it
     // was being saved — back, a row, the menu — moves `opened`.
     const generation = opened;
@@ -646,7 +686,11 @@ export function createSurface(
     }
 
     if (!response.ok) {
-      const error = body as AppError;
+      const error = errorOf(body);
+      if (!proved && error.code === "identity.step_up_needed" && opened === generation && action !== "auth.step_up") {
+        if (!await prove()) return false;
+        return dispatch(action, context, after, from, fromPalette, refused, review, true);
+      }
       // Being told "you may not" is not an error to apologise for in small red
       // text: it is a screen, with what to do about it.
       if (response.status === 403 && action.startsWith("screen:")) {
@@ -778,7 +822,7 @@ export function createSurface(
 
     // A record, kept for a form that shows part of its answer once.
     const record = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-    setAnswer(record);
+    if (opened === generation) setAnswer(record);
     events.acted?.(action);
     // What the action says it did, shown once the next screen is up.
     const said = record.said as Told | undefined;
@@ -873,9 +917,16 @@ export function createSurface(
         asked.set("to", held.to);
       }
     }
-    const response = await fetch(toServer(`/api/v1/export/${screen}?${asked}`), { headers: headers() });
+    const generation = opened;
+    const requestFile = () => fetch(toServer(`/api/v1/export/${screen}?${asked}`), { headers: headers() });
+    let response = await requestFile();
+    if (response.status === 403 && opened === generation &&
+        errorOf(await response.clone().json()).code === "identity.step_up_needed") {
+      if (!await prove()) return false;
+      response = await requestFile();
+    }
     if (!response.ok) {
-      setNotice((await response.json()) as AppError);
+      setNotice(errorOf(await response.json()));
       return false;
     }
     const named = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "");
@@ -1085,6 +1136,7 @@ export function createSurface(
   async function correct(action: string, context: Record<string, unknown>): Promise<AppError | null> {
     setNotice(null);
     setTold(null);
+    const generation = opened;
     const retry = retryHeaders(action, "correct", context);
     const payload: ClientMessage = {
       version: PROTOCOL_VERSION,
@@ -1115,7 +1167,8 @@ export function createSurface(
       const waits = unmade && outcome.became === "waiting";
       if (unmade && !waits) return { code: whyNotMade(outcome) } as AppError;
       events.acted?.(action);
-      await again();
+      if (generation !== opened) return null;
+      await refresh();
       if (waits) setTold({ code: whyNotMade(outcome), waits });
       return null;
     } finally {
@@ -1358,8 +1411,13 @@ export function createSurface(
    *  somebody who has left. */
   function offered(component: Component): boolean {
     const p = component.properties ?? {};
-    if (typeof p.when === "string" && !isSet(atPath(model(), p.when))) return false;
-    if (typeof p.unless === "string" && isSet(atPath(model(), p.unless))) return false;
+    // A choice can select a branch of a server-supplied permissions map.
+    const resolve = (path: string) => path.replace(/\{(\w+)\}/g, (_, name: string) => {
+      const field = components().find(c => c.componentType === "Field" && c.properties?.field === name);
+      return String(draft()[name] ?? field?.properties?.default ?? "").replaceAll("~", "~0").replaceAll("/", "~1");
+    });
+    if (typeof p.when === "string" && !isSet(atPath(model(), resolve(p.when)))) return false;
+    if (typeof p.unless === "string" && isSet(atPath(model(), resolve(p.unless)))) return false;
     return true;
   }
 
@@ -1401,6 +1459,8 @@ export function createSurface(
     navigation,
     view,
     notice,
+    proof,
+    verify,
     told,
     model,
     components,

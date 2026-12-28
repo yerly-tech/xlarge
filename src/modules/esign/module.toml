@@ -12,6 +12,7 @@ uses = []
 schema = []
 actions = [
   "esign.list",
+  "esign.my_rights",
   "esign.get",
   "esign.generate_key",
   "esign.public_key",

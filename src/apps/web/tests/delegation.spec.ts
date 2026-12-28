@@ -94,7 +94,10 @@ for (const [width, height, name] of [
 
     await page.getByRole("button", { name: text("identity.action.add"), exact: true }).click();
     const adding = page.getByRole("dialog");
-    await adding.getByLabel(text("identity.field.permission")).fill("employees.link");
+    await adding.getByRole("searchbox").fill(text("employees.module_name"));
+    const permission = adding.getByLabel(text("identity.field.permission"));
+    await expect(permission.locator('option[value="employees.link"]')).toContainText(text("identity.permission.link"));
+    await permission.selectOption("employees.link");
     await adding.getByRole("button", { name: text("identity.action.add"), exact: true }).click();
     await yes(page);
     await expect(page.getByRole("cell", { name: "employees.link", exact: true })).toBeVisible();

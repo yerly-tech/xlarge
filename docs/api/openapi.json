@@ -5787,6 +5787,14 @@
       "confirm": false
     },
     {
+      "name": "esign.my_rights",
+      "module": "esign",
+      "summary": "Which document kinds and meanings I may sign",
+      "permission": "esign.sign",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "esign.public_key",
       "module": "esign",
       "summary": "The public half of this workspace's signing key, for an offline check",

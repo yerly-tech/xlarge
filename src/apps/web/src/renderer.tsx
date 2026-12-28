@@ -24,7 +24,7 @@ import { ACCENT, accentOf, toneOf, type Tone } from "./look";
 import { headers, token } from "./session";
 import { toServer } from "./door";
 import { isRead, request } from "./request";
-import { language, loadWholeWords, t } from "./i18n";
+import { refusalText, language, loadWholeWords, t } from "./i18n";
 import { clearsFields, confirmation, reviewBatch, type Resume, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
 import { MonthCalendar } from "./calendar";
 import { flightGuard } from "./flight";
@@ -687,7 +687,7 @@ export function StepReview(props: {
     <Show when={card.state() !== "cancelled"} fallback={<p>{t("agents.outcome.cancelled")}</p>}>
       <Show when={card.state() !== "failed"} fallback={
         <p role="alert">{card.error()?.code === "shell.failed" || card.error()?.code === "once.in_flight"
-          ? t("agents.outcome.uncertain") : t(card.error()?.code ?? "agents.outcome.refused", card.error()?.params)}</p>
+          ? t("agents.outcome.uncertain") : refusalText(card.error()?.code ?? "agents.outcome.refused", card.error()?.params)}</p>
       }>
       <Show when={card.state() === "approval" || card.state() === "refused" || card.state() === "approved" || card.state() === "unknown"}>
         <Show when={props.step.companyName}>
@@ -698,7 +698,7 @@ export function StepReview(props: {
           card.state() === "unknown" ? "shell.write_unknown" : "agents.approval_refused")}</p>
         <Show when={(card.state() === "approval" || card.state() === "unknown") && card.canCheck}>
           <button type="button" class="xl-button" disabled={card.checking()} onClick={card.check}>{t("agents.check_approval")}</button>
-          <Show when={card.error()}>{(reason) => <p role="alert">{t(reason().code, reason().params)}</p>}</Show>
+          <Show when={card.error()}>{(reason) => <p role="alert">{refusalText(reason().code, reason().params)}</p>}</Show>
         </Show>
       </Show>
       <Show when={card.state() === "ready" || card.state() === "sending" || card.state() === "taken"}>
@@ -747,7 +747,7 @@ export function StepReview(props: {
             {(reason) => <p role="alert" class="w-full text-xl-danger">{t(reason())}</p>}
           </Show>
           <Show when={card.error()}>
-            {(reason) => <p role="alert" class="w-full text-xl-danger">{t(reason().code, reason().params)}</p>}
+            {(reason) => <p role="alert" class="w-full text-xl-danger">{refusalText(reason().code, reason().params)}</p>}
           </Show>
           <Show when={!step().blocked}>
           <button
@@ -1514,7 +1514,7 @@ function Drawn(props: Props): JSX.Element {
       // help, never red (the previous panel's friendliest idea).
       return (
         <Refusal
-          words={props.ctx.t(String(p().code ?? "action.not_allowed"))}
+          words={refusalText(String(p().code ?? "action.not_allowed"))}
           hint={p().hint ? props.ctx.t(String(p().hint)) : undefined}
           action={
             p().back ? (
@@ -2427,7 +2427,7 @@ function Preview(props: Props): JSX.Element {
       <Show when={refused()}>
         {(err) => (
           <p role="alert" class="rounded-lg bg-xl-danger-tint px-3 py-2 text-sm text-xl-danger">
-            {props.ctx.t(err().code, err().params)}
+            {refusalText(err().code, err().params)}
           </p>
         )}
       </Show>

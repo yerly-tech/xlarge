@@ -4,6 +4,7 @@
 
 import { createSignal, onCleanup, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
+import { refusalText } from "../i18n";
 import { Icon } from "../icons";
 import { minorUnits, workspace } from "../workspace";
 import { type RenderContext } from "../renderer";
@@ -538,7 +539,7 @@ function ListArrange(props: {
       </Show>
       <Show when={fault()}>
         <p role="alert" class="border-b border-xl-danger/20 bg-xl-danger-tint px-3.5 py-2.5 text-sm text-xl-danger">
-          {props.ctx.t(fault())}
+          {refusalText(fault())}
         </p>
       </Show>
       <Show when={groups()}>

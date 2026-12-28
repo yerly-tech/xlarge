@@ -11,7 +11,8 @@ The **People** screen shows everyone who may sign in to the workspace, with thei
 ## How to do it
 1. Open **People** in the **System** group of the menu and press **Invite**.
 2. Type the person's **E-mail**, **Name** and **Role** and press **Invite**.
-3. When the invited person first signs in with the code sent to their address, their state changes from **Invited** to **Active**.
+3. If mail is set up, the invitation arrives by e-mail. Otherwise copy the address and code shown once and share them privately. The code lasts ten minutes.
+4. Open a person to change their role or, as an owner, search for a permission to add.
 
 ## Good to know
 - Roles: an **Owner** may do everything; a **Manager** runs the business and invites people but does not own the workspace; an **Operator** and an **Accountant** do their work and see the people but cannot change them; **Staff** only look.

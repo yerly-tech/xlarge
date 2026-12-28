@@ -11,7 +11,8 @@ Der Bildschirm **Personen** zeigt alle, die sich im Arbeitsbereich anmelden dür
 ## So geht es
 1. Öffnen Sie **Personen** in der Gruppe **System** und drücken Sie **Einladen**.
 2. Geben Sie **E-Mail**, **Name** und **Rolle** der Person ein und drücken Sie **Einladen**.
-3. Wenn sich die eingeladene Person zum ersten Mal mit dem Code an ihre Adresse anmeldet, wechselt ihr Status von **Eingeladen** zu **Aktiv**.
+3. Ist der Mailversand eingerichtet, kommt die Einladung per E-Mail. Andernfalls kopieren Sie die einmalig angezeigte Adresse und den Code und geben Sie beides vertraulich weiter. Der Code gilt zehn Minuten.
+4. Öffnen Sie eine Person, um ihre Rolle zu ändern. Als Inhaber können Sie nach einer Berechtigung suchen und diese hinzufügen.
 
 ## Gut zu wissen
 - Rollen: Ein **Inhaber** darf alles; ein **Manager** führt das Geschäft und lädt Personen ein, besitzt den Arbeitsbereich aber nicht; **Bearbeiter** und **Buchhaltung** erledigen ihre Arbeit und sehen die Personen, ändern sie aber nicht; **Mitarbeiter** sehen nur.

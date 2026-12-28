@@ -383,6 +383,14 @@ async fn the_owner_adds_and_removes_one_permission_on_the_persons_screen() {
         piece(&screen, "added_card")["title"],
         "identity.title.added"
     );
+    let options = shown(&screen)["person"]["grantable"].as_array().unwrap();
+    assert!(options.iter().any(|p| p == "employees.link"));
+    assert!(
+        !options
+            .iter()
+            .any(|p| p == "identity.admin" || p == "identity.write")
+    );
+    assert_eq!(piece(&screen, "add_permission")["input"], "choice");
     assert_eq!(piece(&screen, "add")["submit"], "identity.give");
     assert_eq!(
         piece(&screen, "added")["rows"],

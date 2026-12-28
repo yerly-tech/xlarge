@@ -16,7 +16,7 @@
 
 import { createMemo, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
-import { foldKey, t } from "./i18n";
+import { refusalText, foldKey, t } from "./i18n";
 import { workspace } from "./workspace";
 import { Icon } from "./icons";
 import { favourites } from "./menu";
@@ -402,7 +402,7 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
                 >
                   {failure().code === "list.could_not_ask"
                     ? t("list.could_not_ask")
-                    : t(failure().code, failure().params)}
+                    : refusalText(failure().code, failure().params)}
                 </li>
               )}
             </Show>
