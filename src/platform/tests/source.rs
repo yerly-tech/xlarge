@@ -127,6 +127,11 @@ fn every_statement_sent_to_the_database_has_its_result_looked_at() {
             {
                 continue;
             }
+            // `Conn::query` hands the driver's query back to whoever asked, and
+            // every one of those is read here at its own `.query(`.
+            if path.ends_with("src/db/conn.rs") && text[..at].ends_with("self.shared") {
+                continue;
+            }
             let before = &text[text[..at].rfind(';').unwrap_or(0)..at];
             let later = &text[at + statement.len()..];
             // Handed to the helper that retries a colliding write, which checks.

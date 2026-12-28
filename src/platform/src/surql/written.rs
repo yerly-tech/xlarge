@@ -109,8 +109,8 @@ fn table_at(tokens: &[Token], at: usize, bound: &BTreeMap<String, String>) -> Op
 /// Where the next target of the same statement starts: `DELETE one, two`.
 fn next_target(tokens: &[Token], from: usize) -> Option<usize> {
     let mut depth = 0usize;
-    for at in from..tokens.len() {
-        match &tokens[at] {
+    for (at, token) in tokens.iter().enumerate().skip(from) {
+        match token {
             Token::Punct(mark) => match mark.as_str() {
                 "(" | "[" | "{" => depth += 1,
                 ")" | "]" | "}" => depth = depth.checked_sub(1)?,
