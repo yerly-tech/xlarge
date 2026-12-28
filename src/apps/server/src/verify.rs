@@ -446,9 +446,9 @@ mod tests {
     fn the_page_claims_no_more_than_that_the_record_is_here() {
         // turkish-on-purpose: the sentence the public page shows in Turkish.
         for (language, sentence) in [
-            ("tr", "Bu kayıt burada var."),
-            ("en", "This record exists here."),
-            ("de", "Dieser Eintrag ist hier vorhanden."),
+            ("tr", "Bu kayıt bulundu."),
+            ("en", "This record was found."),
+            ("de", "Dieser Eintrag wurde gefunden."),
         ] {
             let dict = crate::modules::dictionary(language).unwrap();
             assert_eq!(word(&dict, "esign.page.found"), sentence);
