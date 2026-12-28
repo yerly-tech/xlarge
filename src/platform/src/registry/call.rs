@@ -206,13 +206,6 @@ impl Registry {
             }
             crate::company::write_company(ctx.handle(), Some(expected))?;
             crate::identity::company_of(ctx.handle(), expected).await?;
-            // Without a declared lookup a handler can still discover a
-            // parent. It must not use the decider's other memberships.
-            // for_action gave this call its own copy of the scope.
-            if source.is_none() {
-                ctx.handle()
-                    .restrict_companies(vec![destination.clone()], Some(destination));
-            }
         }
 
         // What a hook is shown, which is not what the handler is given.

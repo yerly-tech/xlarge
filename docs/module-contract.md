@@ -1014,9 +1014,9 @@ The request transaction checks that the chosen workspace company still
 exists. At approval the registry resolves the destination again before
 running the write's guards, hooks or handler. A different destination
 gives `approvals.write_company_changed`, including on older requests.
-Without a declared lookup the handler's company scope is restricted to
-the approving company. A parent in another company may then be inaccessible.
-Declare its lookup so the request reaches the right inbox in the first place.
+An undeclared write runs with the approver's own company memberships.
+The module must check the company of each record it uses. Approval
+does not protect a record whose module omits that check.
 
 **What the card of a prepared write shows** (ADR 0033). The person reads the
 write's own fields before they press. Where one of them is an id, or a figure
