@@ -224,6 +224,67 @@ async fn issue(ctx: &Ctx, handle: &Handle) -> Result<String> {
     Ok(issued.row.id)
 }
 
+/// Every request there is, decided or not.
+async fn requests(handle: &Handle) -> Result<usize> {
+    let mut rows = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM approval_request")
+        .await?;
+    let ids: Vec<String> = rows.take(0)?;
+    Ok(ids.len())
+}
+
+/// Somebody saves a form they opened before another person named the IBAN.
+/// They are told the form is old, whether or not a change could be approved
+/// here, and nobody is asked for a change nobody meant.
+#[tokio::test]
+async fn an_old_form_asks_nobody_for_a_change() -> Result<()> {
+    let space = workspace("oldform").await?;
+    account(&space.handle, "the", MAIN).await?;
+    account(&space.handle, "the", SECOND).await?;
+    let registry = registry();
+    let first = save(&registry, &space.owner, 0, MAIN).await?;
+    // The owner is alone with their own change: nobody could decide it.
+    let alone = save(&registry, &space.owner, 0, SECOND).await;
+    let alone = alone.expect_err("an old form");
+    assert_eq!(alone.code, "payment.stale");
+    assert_eq!(alone.field.as_deref(), Some("version"));
+    let operator = person(&space, "operator", Role::Operator).await?;
+    let old = save(&registry, &operator, 0, SECOND).await;
+    assert_eq!(old.expect_err("an old form").code, "payment.stale");
+    assert_eq!(requests(&space.handle).await?, 0);
+    // The same change from a form that is up to date is asked for, once.
+    let asked = save(&registry, &operator, transfer_version(&first), SECOND).await?;
+    assert!(asked["waiting"].is_string(), "{asked}");
+    assert_eq!(requests(&space.handle).await?, 1);
+    Ok(())
+}
+
+/// Two people with the same form ask for a change at once: one save lands
+/// with its request, and the other leaves none behind.
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn an_overtaken_change_leaves_no_request() -> Result<()> {
+    let space = workspace("overtaken").await?;
+    account(&space.handle, "the", MAIN).await?;
+    account(&space.handle, "the", SECOND).await?;
+    let registry = registry();
+    let first = save(&registry, &space.owner, 0, MAIN).await?;
+    let version = transfer_version(&first);
+    let one = person(&space, "one", Role::Operator).await?;
+    let two = person(&space, "two", Role::Operator).await?;
+    let (one, two) = tokio::join!(
+        save(&registry, &one, version, SECOND),
+        save(&registry, &two, version, SECOND),
+    );
+    let refused = match (one, two) {
+        (Ok(_), Err(refused)) | (Err(refused), Ok(_)) => refused,
+        (one, two) => panic!("expected one save and one refusal: {one:?}, {two:?}"),
+    };
+    assert_eq!(refused.code, "payment.stale");
+    assert_eq!(requests(&space.handle).await?, 1);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn two_first_namings_of_one_iban_keep_one() -> Result<()> {
     let space = workspace("firstiban").await?;
@@ -251,6 +312,7 @@ async fn two_first_namings_of_one_iban_keep_one() -> Result<()> {
         .await?;
     let ibans: Vec<String> = rows.take(0)?;
     assert_eq!(ibans, vec![winner.to_string()]);
+    assert_eq!(requests(&space.handle).await?, 0);
 
     let owner = &space.owner;
     let invoice = books::one_invoice(&space.db, &space.key, owner, &space.handle).await?;

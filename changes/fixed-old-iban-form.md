@@ -1,0 +1,1 @@
+- Saving a payment provider from an old form now says so at once. A change of the transfer IBAN is asked for only together with the save, so an overtaken save leaves no request waiting for approval.
