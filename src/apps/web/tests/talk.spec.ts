@@ -170,3 +170,58 @@ for (const [width, height, name] of [
     await expect(theirs.getByText(wrong)).toHaveCount(0);
   });
 }
+
+// The line of an open conversation breaks, and the server cannot give a new
+// ticket at the first try, for a reason that is not the database's. What the
+// other person wrote meanwhile is told by no stream: the line that comes back
+// asks for it.
+test("an open conversation shows what was written while its line was down", async ({ page }) => {
+  test.setTimeout(90_000);
+  const owner = await signIn(page);
+  const text = await labels(page);
+  await showFullMenu(page, text);
+  const stamp = unique();
+  const password = "a long enough password for anyone";
+  const colleague = { email: `writer-${stamp}@example.com`, password, name: `Writer ${stamp}` };
+  await joins(page, owner, colleague);
+  const them = (await act(page, "", "auth.sign_in", { email: colleague.email, password })).token as string;
+  const mine = await act(page, owner, "talk.mine", {});
+  await act(page, owner, "talk.accept_rule", { version: mine.rule.version });
+  await act(page, them, "talk.accept_rule", { version: mine.rule.version });
+  const { people } = await act(page, owner, "talk.people", {});
+  const id = (people as { id: string; name?: string }[]).find((one) => one.name === colleague.name)?.id;
+  await act(page, owner, "talk.write_to", { to: id, text: `Good morning ${stamp}` });
+  const me = (await act(page, them, "talk.mine", {})).rows[0].other.id as string;
+
+  let cut: () => void = () => {};
+  const broken = new Promise<void>((resolve) => (cut = resolve));
+  let lines = 0;
+  await page.route("**/api/v1/follow**", async (route) => {
+    if (!route.request().url().includes("chat")) return route.continue();
+    lines += 1;
+    if (lines > 1) return route.continue();
+    await broken;
+    await route.abort();
+  });
+  let refused = 0;
+  await page.route("**/api/v1/action", async (route) => {
+    const sent = route.request().postDataJSON() as { action?: unknown } | null;
+    if (lines !== 1 || refused > 0 || sent?.action !== "notify.ticket") return route.continue();
+    refused += 1;
+    await route.fulfill({ status: 503, json: { code: "door.busy" } });
+  });
+
+  await page.getByRole("button", { name: text("helper.open") }).click();
+  const bubble = page.getByRole("dialog", { name: text("helper.title") });
+  await bubble.getByRole("button", { name: text("helper.tab.messages") }).click();
+  await bubble.getByRole("button").filter({ hasText: colleague.name }).click();
+  await expect(bubble.getByText(`Good morning ${stamp}`)).toBeVisible();
+  await expect.poll(() => lines).toBe(1);
+
+  const missed = `Written meanwhile ${stamp}`;
+  await act(page, them, "talk.write_to", { to: me, text: missed });
+  cut();
+  await expect(bubble.getByText(missed)).toBeVisible({ timeout: 30_000 });
+  expect([refused, lines]).toEqual([1, 2]);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});

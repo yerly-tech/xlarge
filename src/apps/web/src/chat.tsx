@@ -97,21 +97,23 @@ export function showChat(talk: string): void {
   setAsked(talk.replace(/^chat:/, ""));
 }
 
-/** Send an action as the person: what came back, and whether it went. */
+/** Send an action as the person: what came back, whether it went, and whether
+ *  the same may go a little later: nobody answered, or the server could not. */
 async function send(
   action: string,
   context: Record<string, unknown>,
   lang?: string,
-): Promise<{ ok: boolean; body: Record<string, unknown> }> {
+): Promise<{ ok: boolean; later: boolean; body: Record<string, unknown> }> {
   try {
     const response = await request(toServer("/api/v1/action"), {
       method: "POST",
       headers: headers(lang),
       body: JSON.stringify({ surfaceId: "", action, context }),
     });
-    return { ok: response.ok, body: (await response.json()) as Record<string, unknown> };
+    const body = (await response.json()) as Record<string, unknown>;
+    return { ok: response.ok, later: response.status >= 500, body };
   } catch {
-    return { ok: false, body: { code: "shell.failed" } };
+    return { ok: false, later: true, body: { code: "shell.failed" } };
   }
 }
 
@@ -133,10 +135,11 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
     setRule((body.rule as Rule) ?? null);
   }
 
-  /** A conversation read again: its messages, and read up to now. */
-  async function load(talk: string, lang?: string): Promise<void> {
+  /** A conversation read again: its messages, and read up to now. Not drawn
+   *  when it is no longer `wanted` by the time it comes. */
+  async function load(talk: string, lang?: string, wanted = () => true): Promise<void> {
     const { ok, body } = await send("talk.one", { id: talk, limit: 50 }, lang);
-    if (!ok) return;
+    if (!ok || !wanted()) return;
     const rows = ((body.rows as Said[]) ?? []).slice().reverse();
     setCurrent({
       talk,
@@ -190,17 +193,17 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
     };
     const ticket = await send("notify.ticket", {}, lang);
     if (followed !== talk || following) return;
-    if (!ticket.ok) {
-      if (ticket.body.code === "shell.failed" || String(ticket.body.code).startsWith("db.")) again();
-      return;
-    }
-    if (typeof ticket.body.ticket !== "string") return;
+    if (ticket.later) return again();
+    if (!ticket.ok || typeof ticket.body.ticket !== "string") return;
     const opened = new EventSource(
       toServer(`/api/v1/follow?record=${encodeURIComponent(`chat:${talk}`)}&read=talk.one`) +
         `&ticket=${encodeURIComponent(ticket.body.ticket)}`,
     );
     following = opened;
-    opened.addEventListener("changed", () => void load(talk));
+    const read = () => void load(talk, undefined, () => followed === talk);
+    // What was written while nothing was followed is asked for, as the bell does.
+    opened.addEventListener("open", read);
+    opened.addEventListener("changed", read);
     opened.addEventListener("error", () => {
       if (following !== opened) return;
       opened.close();
