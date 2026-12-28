@@ -823,6 +823,8 @@ async fn an_opening_cut_after_its_attachment_cannot_keep_a_peer_mark() -> Result
         .await?;
     let peer = world.db.tenant_as_server(&TenantId::parse("acme")?).await?;
     let before = count(&peer, "attachment").await?;
+    let module = xlarge_module_accounting::manifest()?;
+    let mut ran = false;
     {
         let load = world.registry.call(&owner, "erp_import.commit", body);
         tokio::pin!(load);
@@ -835,8 +837,19 @@ async fn an_opening_cut_after_its_attachment_cannot_keep_a_peer_mark() -> Result
                 Ok::<_, AppError>(())
             }) => seen.expect("invoice attachment")?,
         }
-        xlarge_module_accounting::migrate(&peer).await?;
+        // Both handles share the in-process schema lock, which the paused
+        // writer may hold. A peer only needs to finish the post-schema pass.
+        tokio::time::timeout(
+            xlarge_platform::db::TEST_BUDGET,
+            xlarge_platform::schema::backfill(&peer, &module, 1, async {
+                ran = true;
+                Ok(())
+            }),
+        )
+        .await
+        .expect("peer pass")?;
     }
+    assert!(ran);
     let mark: Option<i64> = peer
         .conn()
         .query("RETURN _schema_version:accounting.backfill")
