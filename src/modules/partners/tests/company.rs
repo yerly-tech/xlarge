@@ -34,6 +34,7 @@ impl company_data::Lookup for Fake {
         asked: &'a Asked,
     ) -> Pin<Box<dyn Future<Output = Result<Option<Found>>> + Send + 'a>> {
         Box::pin(async move {
+            // turkish-on-purpose: registry addresses and cities must retain their original spelling.
             match asked {
                 Asked::TaxNumber(number) if number == "0010000009" => Ok(Some(Found {
                     name: "Acme Kimya".into(),
@@ -109,9 +110,13 @@ async fn a_tax_number_fills_the_name_tax_number_and_address() -> Result<()> {
         },
     )
     .await?;
+    xlarge_platform::identity::set_company_partner(&handle, "the", &before.id).await?;
     let filled = company_data::fill(&handle, &before.id, before.version).await?;
     assert_eq!(filled.name, "Acme Kimya");
+    let card = xlarge_module_partners::actions::get(&handle, &before.id).await?;
+    assert_eq!(card.name, filled.name);
     assert_eq!(filled.tax_number.as_deref(), Some("0010000009"));
+    // turkish-on-purpose: compare the returned street spelling with the registry.
     assert_eq!(filled.address.as_deref(), Some("Atatürk Bulvarı 1"));
     assert_eq!(filled.city.as_deref(), Some("Ankara"));
     assert_eq!(filled.country.as_deref(), Some("TR"));
@@ -133,6 +138,7 @@ async fn an_e_mail_domain_is_asked_when_there_is_no_tax_number() -> Result<()> {
     .await?;
     let filled = company_data::fill(&handle, &before.id, before.version).await?;
     assert_eq!(filled.name, "Acme Example");
+    // turkish-on-purpose: the registry city's dotted capital I must survive.
     assert_eq!(filled.city.as_deref(), Some("İzmir"));
     Ok(())
 }

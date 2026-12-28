@@ -1275,3 +1275,98 @@ async fn a_partner_keeps_a_district_and_a_persons_two_names() -> Result<()> {
     assert_eq!(cleared.first_name.as_deref(), Some("Ada"));
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 8)]
+async fn first_sign_in_names_only_the_placeholder_partner() -> Result<()> {
+    use xlarge_platform::{context::Ctx, identity};
+    let db = Db::in_memory().await?;
+    for (key, initial, expected) in [
+        ("acme", "acme", "Northwind Lab"),
+        ("east", "Already corrected", "Already corrected"),
+    ] {
+        tenant::create(
+            &db,
+            NewTenant {
+                key: key.into(),
+                name: "Northwind Lab".into(),
+                timezone: None,
+                base_currency: None,
+                state: None,
+            },
+        )
+        .await?;
+        let handle = ready_in(&db, key).await?;
+        let own = actions::create(&handle, named(initial)).await?;
+        identity::set_company_partner(&handle, "the", &own.id).await?;
+        let email = "owner@example.com";
+        let password = "a long enough password";
+        identity::create_user(
+            &handle,
+            identity::NewUser {
+                email: email.into(),
+                name: "Owner".into(),
+                role: identity::Role::Owner,
+                password: Some(password.into()),
+            },
+        )
+        .await?;
+        let grant = identity::sign_in(&handle, email, password).await?;
+        let start = std::sync::Arc::new(tokio::sync::Barrier::new(8));
+        let mut sessions = tokio::task::JoinSet::new();
+        for _ in 0..8 {
+            let db = db.clone();
+            let token = grant.token.clone();
+            let start = start.clone();
+            sessions.spawn(async move {
+                start.wait().await;
+                Ctx::open(&db, &Store::in_memory(), key, &token)
+                    .await
+                    .map(|_| ())
+            });
+        }
+        while let Some(result) = sessions.join_next().await {
+            result.expect("sign-in task")?;
+        }
+        assert_eq!(
+            identity::company_of(&handle, "the").await?.name,
+            "Northwind Lab"
+        );
+        let stored: Vec<String> = handle
+            .conn()
+            .query("SELECT VALUE name FROM partner")
+            .await?
+            .take(0)?;
+        assert_eq!(stored, [expected]);
+        let card = actions::get(&handle, &own.id).await?;
+        assert_eq!(card.name, expected);
+        assert_eq!(card.code, own.code);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn startup_repairs_only_a_linked_placeholder_once() -> Result<()> {
+    use xlarge_platform::{company_partner, identity};
+    for (initial, expected) in [
+        ("Company", "Workshop"),
+        ("acme", "Workshop"),
+        ("Manual", "Manual"),
+    ] {
+        let handle = ready().await?;
+        let own = actions::create(&handle, named(initial)).await?;
+        identity::set_company_partner(&handle, "the", &own.id).await?;
+        identity::use_workspace_name(&handle, "Workshop").await?;
+        // An ordinary request does not repair an older installation.
+        company_partner::use_workspace_name(&handle, "Different workspace").await?;
+        assert_eq!(actions::get(&handle, &own.id).await?.name, initial);
+        company_partner::at_startup(&handle, "Different workspace").await?;
+        let first = actions::get(&handle, &own.id).await?;
+        assert_eq!(first.name, expected);
+        company_partner::at_startup(&handle, "Different workspace").await?;
+        let again = actions::get(&handle, &own.id).await?;
+        assert_eq!(again.name, expected);
+        assert_eq!(again.version, first.version);
+        assert_eq!(again.code, own.code);
+    }
+    Ok(())
+}

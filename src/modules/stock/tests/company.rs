@@ -2958,6 +2958,53 @@ async fn an_old_shelf_takes_its_parents_warehouse_before_ana() -> Result<()> {
 }
 
 #[tokio::test]
+async fn translated_stock_name_survives_a_parent_edit_and_can_still_be_renamed() -> Result<()> {
+    let (db, handle, _) = workspace().await?;
+    let grant = identity::sign_in(&handle, "owner@acme.test", "a long enough password").await?;
+    let owner = open_as(&db, &grant.token).await?;
+    let tr = owner.clone().with_language("tr");
+    let de = owner.with_language("de");
+    let mut registry = Registry::new();
+    registry.add(actions::definitions())?;
+    let stock = actions::locations(&handle, page())
+        .await?
+        .rows
+        .into_iter()
+        .find(|r| r.code == "STOCK")
+        .unwrap();
+    let id = json!({"id": stock.id});
+    registry
+        .call(
+            &tr,
+            "stock.add_location",
+            json!({"code":"HALL","name":"Hall","kind":"internal"}),
+        )
+        .await?;
+    let shown = registry.call(&tr, "stock.location", id.clone()).await?;
+    assert_eq!(shown["name"], "Depo");
+    registry.call(&tr, "stock.update_location", json!({"id":stock.id, "version":shown["version"], "name":shown["name"], "parent":"HALL"})).await?;
+    let german = registry.call(&de, "stock.location", id.clone()).await?;
+    assert_eq!(german["parent"], "HALL");
+    assert_eq!(german["name"], "Lager");
+    assert_eq!(
+        actions::location(&handle, &stock.id).await?.name,
+        "Warehouse"
+    );
+    registry
+        .call(
+            &tr,
+            "stock.update_location",
+            json!({"id":stock.id, "version":german["version"], "name":"East wing"}),
+        )
+        .await?;
+    assert_eq!(
+        registry.call(&de, "stock.location", id).await?["name"],
+        "East wing"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn routing_transfer_counts_only_internal_shelves() -> Result<()> {
     use xlarge_platform::approval;
     let (db, handle, owner) = workspace().await?;

@@ -1,0 +1,26 @@
+surface = "approvals.request"
+title = "approvals.field.step"
+profile = "full"
+about = "id"
+
+[query]
+action = "approvals.request"
+key = "request"
+
+[[components]]
+id = "root"
+type = "Card"
+title = "approvals.field.step"
+heading = "/request/label"
+
+[[components]]
+id = "details"
+type = "Detail"
+parent = "root"
+record = "/request"
+rows = [
+  { field = "subject", label = "approvals.field.subject", enum_prefix = "approvals.subject." },
+  { field = "requested_by", label = "approvals.field.requested_by" },
+  { field = "needs_role", label = "approvals.field.needs_role", enum_prefix = "identity.role." },
+  { field = "requested_at", label = "approvals.field.requested_at", format = "datetime" },
+]

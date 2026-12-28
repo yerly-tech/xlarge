@@ -505,3 +505,5 @@
 "stock.procurement_already_done" = "Bu tedarik zaten devredildi."
 "stock.procurement_not_taken" = "Bu talebi henüz bir tedarikçi ya da reçete almıyor; açık kalıyor."
 "audit.action.stock.fulfil_procurement" = "Tedarik devredildi"
+
+"stock.warehouse_name" = "Depo"

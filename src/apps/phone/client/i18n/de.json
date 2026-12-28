@@ -13,6 +13,7 @@
   "connect.checking": "Server wird geprüft…",
   "action.back": "Zurück",
   "action.retry": "Erneut versuchen",
+  "action.looking": "Suche läuft weiter…",
   "action.more": "Mehr anzeigen",
   "action.dismiss": "Schließen",
   "bar.server": "Verbunden mit",

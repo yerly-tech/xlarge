@@ -614,10 +614,13 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
         <Show when={showBoard()} fallback={rowsTable()}>
           <Board component={props.component} ctx={props.ctx} rows={rows()} />
         </Show>
-        <Show when={rows().length === 0 && !waiting() && !fault() && !showBoard()}>
+        <Show when={props.ctx.looking(key())}>
+          <p role="status" class="p-3 text-sm text-xl-muted">{props.ctx.t("list.looking")}</p>
+        </Show>
+        <Show when={rows().length === 0 && !hasMore() && !props.ctx.looking(key()) && !waiting() && !fault() && !showBoard()}>
           <EmptyState words={props.ctx.t("list.empty")} action={emptyStateAction()} />
         </Show>
-        <Show when={hasMore()}>
+        <Show when={hasMore() && !props.ctx.looking(key())}>
           <div class="border-t border-xl-stroke p-3">
             <button type="button" class="xl-button" onClick={askMore}>
               {props.ctx.t("list.more")}

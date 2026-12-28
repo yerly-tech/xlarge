@@ -38,7 +38,7 @@ field = "from"
 label = "stock.field.from"
 input = "record"
 from = "stock.locations"
-show = "code"
+show = "label"
 value = "code"
 
 [[components]]
@@ -49,7 +49,7 @@ field = "to"
 label = "stock.field.to"
 input = "record"
 from = "stock.locations"
-show = "code"
+show = "label"
 value = "code"
 
 [[components]]

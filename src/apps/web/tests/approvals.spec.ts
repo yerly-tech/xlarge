@@ -96,8 +96,8 @@ async function countTwoMore(page: Page, sku: string) {
   const product = page.getByLabel(text("stock.field.product"));
   await expect(product).toBeVisible();
   await product.selectOption({ label: sku });
-  await page.getByLabel(text("stock.field.from")).selectOption({ label: "COUNT" });
-  await page.getByLabel(text("stock.field.to")).selectOption({ label: "STOCK" });
+  await page.getByLabel(text("stock.field.from")).selectOption({ value: "COUNT" });
+  await page.getByLabel(text("stock.field.to")).selectOption({ value: "STOCK" });
   await page.getByLabel(text("stock.field.qty")).fill("2");
 }
 
@@ -188,7 +188,10 @@ test("nothing moves while it waits, and a yes posts it", async ({ page }) => {
   await signIn(page);
   await openEntry(page, text("approvals.nav.waiting"));
   await page.getByRole("button", { name: text("approvals.action.decide") }).click();
-  await page.getByLabel(text("approvals.field.step")).selectOption({ label: asker.email });
+  const picker = page.getByLabel(text("approvals.field.step"));
+  const option = picker.locator("option").filter({ hasText: sku });
+  await expect(option).toContainText(asker.email);
+  await picker.selectOption(await option.getAttribute("value") ?? "");
   await page.getByLabel(text("approvals.field.decision")).selectOption({ label: text("approvals.decision.approved") });
   await page.getByRole("button", { name: text("approvals.action.decide") }).click();
   // A decision is asked about before it is sent, and nothing is sent until
@@ -244,7 +247,10 @@ test("a refusal naming a field this screen has no box for is still shown", async
   await signIn(page);
   await openEntry(page, text("approvals.nav.waiting"));
   await page.getByRole("button", { name: text("approvals.action.decide") }).click();
-  await page.getByLabel(text("approvals.field.step")).selectOption({ label: asker.email });
+  const picker = page.getByLabel(text("approvals.field.step"));
+  const option = picker.locator("option").filter({ hasText: sku });
+  await expect(option).toContainText(asker.email);
+  await picker.selectOption(await option.getAttribute("value") ?? "");
   await page.getByLabel(text("approvals.field.decision")).selectOption({ label: text("approvals.decision.approved") });
   await page.getByRole("button", { name: text("approvals.action.decide") }).click();
   // A decision is asked about before it is sent (the phase-3 audit).
@@ -275,8 +281,8 @@ test("a refusal on a step that is not showing walks the wizard back to it", asyn
   // The same place twice. No box can say this on its own — it is true of the
   // pair — so the server is the first to know, and by then the person is on
   // the step that holds neither box.
-  await page.getByLabel(text("stock.field.from")).selectOption({ label: "STOCK" });
-  await page.getByLabel(text("stock.field.to")).selectOption({ label: "STOCK" });
+  await page.getByLabel(text("stock.field.from")).selectOption({ value: "STOCK" });
+  await page.getByLabel(text("stock.field.to")).selectOption({ value: "STOCK" });
   await page.getByLabel(text("stock.field.qty")).fill("2");
   await page.getByRole("button", { name: text("action.next") }).click();
   await expect(page.getByText(text("stock.adjust.asked_for"))).toBeVisible();
@@ -328,3 +334,48 @@ test("a workspace whose timezone this browser cannot read still draws its dates"
   await expect(page.getByRole("cell", { name: asker.email })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: text("approvals.field.requested_at") })).toBeVisible();
 });
+
+for (const width of [1280, 390]) {
+  test(`the order and the approval identify each other (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const owner = await signIn(page);
+    const text = await labels(page);
+    const tag = unique();
+    const supplier = `Mill ${tag}`;
+    const sku = `BAR-${tag}`;
+    const call = async (action: string, context: unknown) => {
+      const result = await act(page, owner, action, context);
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      return result.body;
+    };
+    const party = await call("partners.create", { name: supplier, kind: "supplier" });
+    await call("products.create", { sku, name: "Bar", unit: "KG" });
+    const buyer = await signInAs(page, await aManager(page, owner, "buyer"));
+    const made = await call("purchase.create_order", { partner: party.id });
+    // Above the tier used by the walks that receive goods immediately.
+    await call("purchase.add_line", { id: made.id, product: sku, qty: "2", unitPrice: "600000", vatCode: "KDV20A" });
+    const order = await call("purchase.order", { id: made.id });
+    const sent = await act(page, buyer, "purchase.submit", { id: made.id, version: order.version });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    await openEntry(page, text("purchase.nav.orders"));
+    await page.getByRole("row").filter({ hasText: supplier }).click();
+    await expect(page.getByRole("definition").filter({ hasText: text("identity.role.manager") })).toBeVisible();
+    await page.getByRole("button", { name: text("approvals.field.step"), exact: true }).click();
+    const card = page.getByRole("heading").filter({ hasText: order.code });
+    await expect(card).toContainText(supplier);
+    await expect(card).toContainText("1200000.00 TRY");
+    await page.evaluate(() => window.sessionStorage.removeItem("xlarge.session"));
+    await signIn(page);
+    await openEntry(page, text("approvals.nav.waiting"));
+    const row = page.getByRole("row").filter({ hasText: order.code });
+    await expect(row).toContainText(supplier);
+    await expect(row).toContainText("1200000.00 TRY");
+    await row.click();
+    await expect(card).toContainText(supplier);
+    await openEntry(page, text("approvals.nav.waiting"));
+    await page.getByRole("button", { name: text("approvals.action.decide") }).click();
+    const option = page.getByLabel(text("approvals.field.step")).locator("option").filter({ hasText: order.code });
+    await expect(option).toContainText(supplier);
+    await expect(option).toContainText("1200000.00 TRY");
+  });
+}

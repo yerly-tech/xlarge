@@ -20,7 +20,7 @@ field = "step"
 label = "approvals.field.step"
 input = "record"
 from = "approvals.inbox"
-show = "requestedBy"
+show = "label"
 value = "id"
 
 [[components]]

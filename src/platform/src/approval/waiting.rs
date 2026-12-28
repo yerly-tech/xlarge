@@ -51,11 +51,16 @@ pub async fn waiting_on(handle: &Handle, step: &str) -> Result<Waiting> {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct Pending {
+    #[serde(skip)]
+    pub action: String,
     /// The step to decide.
     pub id: String,
     pub request: String,
     pub subject: String,
     pub about: Option<String>,
+    // A policy's input may be money, a percentage or a quantity. Only
+    // the document read knows whether it is visible and in what unit.
+    #[serde(skip_serializing)]
     pub amount: Option<Decimal>,
     pub needs_role: String,
     /// Who asked, so that a person can see at a glance why this is theirs.
@@ -68,6 +73,7 @@ pub struct Pending {
 /// count is still taken from.
 const PENDING_FIELDS: &str = "record::id(id) AS id,
      record::id(request) AS request,
+     request.action AS action,
      request.subject AS subject,
      request.about AS about,
      request.amount AS amount,
@@ -197,13 +203,22 @@ pub async fn inbox_page(
     person: &str,
     page: &crate::page::Page,
 ) -> Result<crate::page::Listing<Pending>> {
+    filtered_page(handle, person, page, false).await
+}
+
+async fn filtered_page(
+    handle: &Handle,
+    person: &str,
+    page: &crate::page::Page,
+    descriptions: bool,
+) -> Result<crate::page::Listing<Pending>> {
     let mut filter = vec![WAITING];
-    // A picker over this list can be typed into (`docs/module-contract.md`):
-    // by who asked, or by what they asked about.
     if page.searched().is_some() {
+        // The two searches are disjoint. A match on both a requester and
+        // the document should be offered only once.
         filter.push(
-            "fn::fold_key(request.requested_by.email ?? '') CONTAINS fn::fold_key($query) \
-             OR fn::fold_key(request.subject) CONTAINS fn::fold_key($query)",
+            "(fn::fold_key(request.requested_by.email ?? '') CONTAINS fn::fold_key($query) \
+             OR fn::fold_key(request.subject) CONTAINS fn::fold_key($query)) != $descriptions",
         );
     }
     let (every, mine, here) = companies_here(handle);
@@ -213,8 +228,11 @@ pub async fn inbox_page(
         ("mine", serde_json::Value::from(mine)),
         ("here", serde_json::Value::String(here)),
     ];
+    if page.searched().is_some() {
+        binds.push(("descriptions", descriptions.into()));
+    }
     binds.extend(page.query_binds());
-    crate::page::read(
+    crate::page::read_ordered(
         handle,
         crate::page::Source {
             table: "approval_step",
@@ -276,4 +294,147 @@ pub async fn inbox(handle: &Handle, person: &str) -> Result<Vec<Pending>> {
         .await
         .map_err(AppError::from)?;
     response.take(0).map_err(AppError::from)
+}
+
+/// The role is the first step still open, including after a partial decision.
+pub async fn current_role(handle: &Handle, request: &str) -> Result<Option<String>> {
+    let rows: Vec<serde_json::Value> = handle.conn().query(
+        "SELECT needs_role, position FROM approval_step WHERE request = type::record('approval_request', $id)
+         AND decision = NONE AND request.state = 'pending' ORDER BY position LIMIT 1")
+        .bind(("id", request.to_owned())).await?.take(0)?;
+    Ok(rows
+        .first()
+        .and_then(|row| row["needs_role"].as_str())
+        .map(str::to_owned))
+}
+
+/// A document links by request, an inbox row by step. Never widen the
+/// decision query. The requester may also read their own pending card.
+pub(super) async fn card(ctx: &crate::context::Ctx, id: &str) -> Result<serde_json::Value> {
+    let handle = ctx.handle();
+    let (every, mine, here) = companies_here(handle);
+    let rows: Vec<Pending> = handle.conn().query(format!(
+        "SELECT {PENDING_FIELDS}, position FROM approval_step
+         WHERE (request = type::record('approval_request', $id) OR id = type::record('approval_step', $id))
+         AND (({WAITING}) OR (request.requested_by = type::record('app_user', $person)
+            AND ($every OR record::id(request.company ?? type::record('company', 'the')) IN $mine)
+            AND decision = NONE AND request.state = 'pending'))
+         ORDER BY position LIMIT 1"
+    )).bind(("id",id.to_owned())).bind(("person",ctx.principal().user.clone()))
+        .bind(("every",every)).bind(("mine",mine)).bind(("here",here)).await?.take(0)?;
+    let row = rows
+        .first()
+        .ok_or_else(|| AppError::not_found("approvals.no_such_step"))?;
+    shown(ctx, row).await
+}
+
+/// Never use the policy threshold or the proposed input as display text.
+/// A denied or missing source has the same fallback as an undeclared one.
+async fn words(ctx: &crate::context::Ctx, row: &Pending) -> Option<String> {
+    let registry = crate::registry::calling()?;
+    let label = registry.approval_label(&row.action)?;
+    let id = row.about.as_ref()?;
+    let source = registry
+        .call(ctx, &label.reads, serde_json::json!({"id": id}))
+        .await
+        .ok()?;
+    let text = |field: &String| source[field].as_str().filter(|s| !s.is_empty());
+    let mut parts: Vec<_> = label
+        .fields
+        .iter()
+        .filter_map(text)
+        .map(str::to_owned)
+        .collect();
+    if let Some([amount, currency]) = &label.money
+        && let (Some(value), Some(unit)) = (text(amount), text(currency))
+    {
+        parts.push(format!("{value} {unit}"));
+    }
+    Some(parts.join(" · "))
+}
+
+async fn shown(ctx: &crate::context::Ctx, row: &Pending) -> Result<serde_json::Value> {
+    let mut answer =
+        serde_json::to_value(row).map_err(|_| AppError::internal("action.bad_output"))?;
+    let words = words(ctx, row).await.unwrap_or_default();
+    answer["label"] = if words.is_empty() {
+        row.requested_by.clone()
+    } else {
+        format!("{words} · {}", row.requested_by)
+    }
+    .into();
+    Ok(answer)
+}
+
+/// A description can only be searched after the viewer's read has hidden
+/// restricted fields. A sparse search can return an empty page with a
+/// continuation. Never perform more than 100 document reads per request.
+pub(super) async fn display_page(
+    ctx: &crate::context::Ctx,
+    mut page: crate::page::Page,
+) -> Result<crate::page::Listing<serde_json::Value>> {
+    use crate::page::{Cursor, Listing};
+    let person = &ctx.principal().user;
+    let mut rows = Vec::with_capacity(page.limit() as usize);
+    let Some(query) = page.searched().map(crate::i18n::fold_key) else {
+        let listing = inbox_page(ctx.handle(), person, &page).await?;
+        for row in &listing.rows {
+            rows.push(shown(ctx, row).await?);
+        }
+        return Ok(Listing {
+            rows,
+            next_cursor: listing.next_cursor,
+        });
+    };
+
+    const BUDGET: u32 = 100;
+    const DESCRIPTIONS: &str = "descriptions:";
+    // Keep the intermediate database pages out of the response sink and
+    // release their row permits before requesting another page.
+    let _nested = crate::page::enter_call();
+    if let Some(after) = page
+        .cursor
+        .as_deref()
+        .and_then(|c| c.strip_prefix(DESCRIPTIONS))
+    {
+        page.cursor = (!after.is_empty()).then(|| after.to_owned());
+    } else {
+        let direct = crate::page::Page {
+            limit: Some(page.limit().min(BUDGET)),
+            ..page.clone()
+        };
+        let listing = inbox_page(ctx.handle(), person, &direct).await?;
+        for row in &listing.rows {
+            rows.push(shown(ctx, row).await?);
+        }
+        if listing.next_cursor.is_some() || rows.len() == direct.limit() as usize {
+            return Ok(Listing {
+                rows,
+                next_cursor: listing.next_cursor.or_else(|| Some(DESCRIPTIONS.into())),
+            });
+        }
+        page.cursor = None;
+    }
+    let scan = crate::page::Page {
+        limit: Some(BUDGET - rows.len() as u32),
+        ..page.clone()
+    };
+    let listing = filtered_page(ctx.handle(), person, &scan, true).await?;
+    for row in &listing.rows {
+        let item = shown(ctx, row).await?;
+        if crate::i18n::fold_key(item["label"].as_str().unwrap_or_default()).contains(&query) {
+            rows.push(item);
+            if rows.len() == page.probe() as usize {
+                break;
+            }
+        }
+    }
+    let mut matches = Listing::from_probe(rows, &page, |item| {
+        Cursor::by_id(item["id"].as_str().expect("a pending step has an id"))
+    });
+    matches.next_cursor = matches
+        .next_cursor
+        .or(listing.next_cursor)
+        .map(|after| format!("{DESCRIPTIONS}{after}"));
+    Ok(matches)
 }

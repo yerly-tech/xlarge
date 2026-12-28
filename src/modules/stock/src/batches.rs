@@ -246,7 +246,11 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = xlarge_platform::wire::read(input)?;
-                    out(&batch(ctx.handle(), &at.id, &ctx.today().to_string()).await?)
+                    crate::actions::with_places(
+                        &ctx,
+                        out(&batch(ctx.handle(), &at.id, &ctx.today().to_string()).await?)?,
+                    )
+                    .await
                 })
             },
         },
@@ -273,10 +277,14 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: true,
             summary: "Batches on a shelf whose last day comes within the product's alert days",
             personal: &[],
-            handler: |ctx, _input| {
-                Box::pin(
-                    async move { out(&expiring(ctx.handle(), &ctx.today().to_string()).await?) },
-                )
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let mut rows = expiring(ctx.handle(), &ctx.today().to_string()).await?;
+                    if let Some(sku) = input["sku"].as_str() {
+                        rows.retain(|row| row.sku == sku);
+                    }
+                    out(&rows)
+                })
             },
         },
     ]

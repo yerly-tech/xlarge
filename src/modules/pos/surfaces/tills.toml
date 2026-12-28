@@ -44,7 +44,7 @@ field = "shelf"
 label = "pos.field.shelf"
 input = "record"
 from = "stock.shelves"
-show = "path"
+show = "label"
 value = "code"
 checks = ["required"]
 
@@ -143,7 +143,7 @@ label = "pos.field.till"
 grow = true
 
 [[components.columns]]
-field = "shelf"
+field = "shelf_label"
 label = "pos.field.shelf"
 
 [[components.columns]]

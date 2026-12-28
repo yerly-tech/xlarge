@@ -19,6 +19,7 @@ pub struct OrderRow {
     /// `draft`, `waiting`, `approved`, `partly_received`, `received` or
     /// `cancelled`.
     pub state: String,
+    pub request: Option<String>,
     pub approved_by: Option<String>,
     pub approved_at: Option<chrono::DateTime<chrono::Utc>>,
     pub cancelled_on: Option<String>,
@@ -88,6 +89,7 @@ pub struct Order {
     pub net: Decimal,
     pub draft: bool,
     pub waiting: bool,
+    pub needs_role: Option<String>,
     /// Its lines may change: a draft, or approved with nothing received yet.
     pub open: bool,
     /// Something may still arrive for it.

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, openEntry, revealEntry, signIn, unique } from "./session";
+import { labels, openEntry, press, revealEntry, signIn, unique } from "./session";
 
 // Purchase orders and material requests (spec 019). Every label comes from the
 // dictionary the server sends. Who must approve an order, and that an approved
@@ -41,7 +41,7 @@ test("a purchase order is written, sent and its goods received onto a shelf", as
   await starting.getByRole("button", { name: text("purchase.action.new_order"), exact: true }).click();
   await expect(page.getByRole("heading", { name: /^SAS-\d{4}-\d{4}\b/ })).toBeVisible();
 
-  await page.getByRole("button", { name: text("purchase.action.add_line"), exact: true }).click();
+  await press(page.getByRole("button", { name: text("purchase.action.add_line"), exact: true }));
   const adding = page.getByRole("dialog");
   await adding.getByRole("combobox", { name: text("purchase.field.product") }).selectOption({ label: sku });
   await adding.getByLabel(text("purchase.field.qty"), { exact: true }).fill("4");
@@ -59,7 +59,7 @@ test("a purchase order is written, sent and its goods received onto a shelf", as
   // The line, and three of its four received onto the warehouse shelf.
   await row.click();
   await page.getByLabel(text("purchase.field.qty"), { exact: true }).fill("3");
-  await page.getByRole("combobox", { name: text("purchase.field.place") }).selectOption({ label: "STOCK" });
+  await page.getByRole("combobox", { name: text("purchase.field.place") }).selectOption({ value: "STOCK" });
   await page.getByRole("button", { name: text("purchase.action.receive"), exact: true }).click();
   await expect(page.getByRole("definition").filter({ hasText: /^1$/ })).toBeVisible();
 });

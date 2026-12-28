@@ -499,9 +499,20 @@ pub fn definitions() -> Vec<ActionDef> {
                         .get("includeArchived")
                         .and_then(serde_json::Value::as_bool)
                         .unwrap_or(false);
-                    answer(serde_json::json!({
-                        "rows": skills::skills(ctx.handle(), all).await?,
-                    }))
+                    let mut rows = skills::skills(ctx.handle(), all).await?;
+                    if let Some(query) = input.get("query").and_then(serde_json::Value::as_str) {
+                        use xlarge_platform::i18n::fold_key;
+                        let needle = fold_key(query.trim());
+                        rows.retain(|row| {
+                            fold_key(&row.code).contains(&needle)
+                                || fold_key(&row.name).contains(&needle)
+                                || row
+                                    .type_name
+                                    .as_deref()
+                                    .is_some_and(|name| fold_key(name).contains(&needle))
+                        });
+                    }
+                    answer(serde_json::json!({ "rows": rows }))
                 })
             },
         },

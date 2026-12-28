@@ -60,6 +60,10 @@ async fn no_wrong_record_in_three_languages() {
         "Moon",
         "Sun",
     ];
+    let company = xlarge_platform::identity::company_of(owner.handle(), "the")
+        .await
+        .unwrap();
+    let own = company.partner.expect("the company's partner");
     let mut rows = vec![];
     for name in names {
         let row = registry
@@ -96,7 +100,7 @@ async fn no_wrong_record_in_three_languages() {
             let sentence = template.replace("{}", name);
             let result = ask(&registry, &ctx, &sentence).await;
             assert_eq!(result["screen"], "screen:partners.partner");
-            // Provisioning creates a partner named "acme" for the company.
+            // The customer and our own company have the same folded name.
             if name == "Acme" {
                 assert_eq!(result["kind"], "choose");
                 let choices = result["choices"].as_array().unwrap();
@@ -106,7 +110,13 @@ async fn no_wrong_record_in_three_languages() {
                         .iter()
                         .any(|choice| choice["about"]["id"] == row["id"])
                 );
-                assert!(choices.iter().any(|choice| choice["title"] == "acme"));
+                assert!(
+                    choices
+                        .iter()
+                        .any(|choice| choice["title"] == company.name
+                            && choice["about"]["id"] == own),
+                    "{choices:?}"
+                );
                 assert!(result.get("about").is_none());
                 continue;
             }

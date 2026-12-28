@@ -156,7 +156,13 @@ pub fn definitions() -> Vec<ActionDef> {
             summary: "The tills, each with its shelf",
             personal: &[],
             handler: |ctx, input| {
-                Box::pin(async move { out(&counter::tills(ctx.handle(), read(input)?).await?) })
+                Box::pin(async move {
+                    xlarge_module_stock::published::with_places(
+                        &ctx,
+                        out(&counter::tills(ctx.handle(), read(input)?).await?)?,
+                    )
+                    .await
+                })
             },
         },
         ActionDef {
@@ -698,6 +704,7 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Write,
             confirm: false,
             script_safe: false,
+            // turkish-on-purpose: the official currency subdivision in the published API summary.
             summary: "Set the tip line in whole kuruş",
             personal: &[],
             handler: |ctx, input| {
