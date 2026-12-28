@@ -435,6 +435,12 @@ const EXCEPTIONS: &[Exception] = &[
     },
     Exception {
         file: "accounting/src/ledger.rs",
+        item: "journal_counts",
+        reason: "the migration counts entries for the whole workspace. \
+                 Only the decision to repeat the repair leaves the check",
+    },
+    Exception {
+        file: "accounting/src/ledger.rs",
         item: "backfill_ledgers",
         reason: "the schema migration uses the editor connection to bring every company in one \
                  workspace forward; each mirror keeps its source company, and all person-facing \

@@ -343,7 +343,7 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
              LET $line = (SELECT VALUE id FROM invoice_line
                           WHERE invoice = type::record('invoice', $invoice)
                             AND position = $position)[0];
-             CREATE invoice_return_line SET document = type::record('invoice_return', $id),
+             CREATE type::record('invoice_return_line', $part) SET document = type::record('invoice_return', $id),
                  invoice = type::record('invoice', $invoice), line = $line,
                  allocation_version = $seen, qty = type::decimal($qty), net = type::decimal($net),
                  vat = type::decimal($vat), withheld = type::decimal($withheld);
@@ -351,6 +351,7 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
                  base_vat = $base_vat, base_withheld = $base_withheld
                  WHERE {THROUGH_INVOICE};",
         ))
+        .bind("part", ids::new_id())
         .bind("seen", standing.version)
         .bind("closings", closings)
         .bind("base_settled", base_settled)
@@ -396,7 +397,13 @@ pub async fn void_return(ctx: &Ctx, input: Voiding) -> Result<Return> {
     let mut standing = crate::allocation::standing(handle, &invoice, Some(&found.id)).await?;
     let places = u32::try_from(invoice.row.places).unwrap_or(2);
     let sources = crate::allocation::reversible(&invoice.lines, places)?;
-    let closings = standing.reopen(&found.id, &sources, &ctx.today().to_string(), places)?;
+    let words = xlarge_platform::i18n::say_from(
+        crate::dictionary,
+        ctx.language(),
+        "invoice.adjusts_return_after_void",
+        &[("number", invoice.row.number.as_deref().unwrap_or_default())],
+    );
+    let closings = standing.reopen(&found.id, &sources, &ctx.today().to_string(), words)?;
     let differences = standing.closing_fx(
         0,
         0,

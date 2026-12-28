@@ -372,6 +372,26 @@ async fn retries_and_concurrent_adjustments_create_one_entry() -> Result<()> {
         .cloned()
         .collect::<Vec<_>>();
     assert_eq!(tfrs_after, tfrs_before);
+    // Neither the correction nor its reversal needs a mirror.
+    world.handle.conn().query(
+        "DEFINE EVENT refuse_pass ON ledger_backfill_active WHEN true THEN { THROW 'unexpected pass' };"
+    ).await?.check()?;
+    xlarge_module_accounting::migrate(&world.handle).await?;
+    world
+        .handle
+        .conn()
+        .query("REMOVE EVENT refuse_pass ON ledger_backfill_active")
+        .await?
+        .check()?;
+    // Even an explicit repair must leave a VUK-only correction alone.
+    world
+        .handle
+        .conn()
+        .query("UPDATE _schema_version:accounting SET fingerprint = NONE")
+        .await?
+        .check()?;
+    xlarge_module_accounting::migrate(&world.handle).await?;
+    assert_eq!(stored(&world.handle).await?, after);
     Ok(())
 }
 

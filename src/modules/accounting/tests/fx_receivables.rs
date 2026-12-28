@@ -21,8 +21,10 @@ use xlarge_platform::error::{AppError, Result};
 
 use crate::posting::{World, an_invoice, d, posted, ready};
 
+mod histories;
 mod old_rounding;
 mod price_credits;
+mod upgrade;
 
 type Lines = Vec<(String, Decimal, Decimal, Option<String>)>;
 
@@ -134,7 +136,9 @@ struct Books {
     loss: Decimal,
     /// 600 credit less debit, and 391 the same.
     revenue: Decimal,
+    returns: Decimal,
     output_vat: Decimal,
+    input_vat: Decimal,
 }
 
 /// The books, and invariant 2: every entry balances.
@@ -163,7 +167,9 @@ async fn books(world: &World) -> Result<Books> {
                 "646" => out.gain -= moved,
                 "656" => out.loss += moved,
                 "600" => out.revenue -= moved,
+                "610" => out.returns += moved,
                 "391" => out.output_vat -= moved,
+                "191" => out.input_vat += moved,
                 _ => {}
             }
         }
@@ -367,7 +373,9 @@ async fn voiding_the_first_of_two_payments_leaves_the_second_alone() -> Result<(
     )
     .await?;
     let ran = twice(&world).await?;
-    assert_eq!((ran.posted, ran.reversed), (0, 1), "{ran:?}");
+    // The payment stays at 276.80. On its own it would take 276.81.
+    assert_eq!((ran.posted, ran.reversed), (1, 1), "{ran:?}");
+    assert_eq!(books(&world).await?.receivable, d("138.19"));
     assert_eq!(standing(&world, &document).await?, entry);
     assert_eq!(
         posted(&world.handle, &document).await?,
@@ -378,10 +386,10 @@ async fn voiding_the_first_of_two_payments_leaves_the_second_alone() -> Result<(
     assert_eq!(standing(&world, &document).await?, entry);
     assert_eq!(
         posted(&world.handle, &format!("payment:{again}")).await?,
-        paid_lines(&world, "138.20", "138.20")
+        paid_lines(&world, "138.19", "138.19")
     );
     let books = closed_at_zero(&world, &invoice.row.id).await?;
-    assert_eq!(books.bank, d("415"));
+    assert_eq!(books.bank, d("414.99"));
     Ok(())
 }
 
@@ -597,6 +605,39 @@ async fn legacy_entries_are_not_reposted_and_their_invoice_still_closes() -> Res
     Ok(())
 }
 
+#[tokio::test]
+async fn voiding_a_payment_moves_one_kurus_to_the_return() -> Result<()> {
+    let world = ready().await?;
+    usd_rate(&world, "2026-09-30", "41.5").await?;
+    let sale = usd_invoice(&world, ("2", "0.01", "KDV0"), "41.5").await?;
+    let id = &sale.row.id;
+    let payment = pay(&world, id, "0.01").await?;
+    let (_, back) = return_part(&world, id, 1, "1").await?;
+    twice(&world).await?;
+    let document = format!("return:{}", back.id);
+    let original = posted(&world.handle, &document).await?;
+    assert!(original.contains(&("610".into(), d("0.41"), d("0"), None)));
+    collections::void_payment(
+        &world.ctx,
+        Voiding {
+            version: collections::payment(&world.handle, &payment).await?.version,
+            id: payment.clone(),
+            void_reason: Some("Correction".into()),
+        },
+    )
+    .await?;
+    twice(&world).await?;
+    assert_eq!(posted(&world.handle, &document).await?, original);
+    let change = format!("closing:void_payment:{payment}:return.slip:1");
+    let lines = posted(&world.handle, &change).await?;
+    assert!(lines.contains(&("610".into(), d("0.01"), d("0"), None)));
+    assert_eq!(books(&world).await?.receivable, d("0.41"));
+    return_units(&world, id, 1, "1").await?;
+    twice(&world).await?;
+    closed_at_zero(&world, id).await?;
+    Ok(())
+}
+
 /// The upgrade: rows from before the stored amounts read as they were posted.
 /// The invoice converts its net and VAT apart, the payment converts its own
 /// amount, a credit note its own net and VAT, at the invoice's rate.
@@ -798,12 +839,16 @@ async fn a_lira_invoice_posts_what_it_posted_before() -> Result<()> {
 }
 
 async fn debit(world: &World, invoice: &str, net: &str) -> Result<String> {
+    debit_at(world, invoice, 1, net).await
+}
+
+async fn debit_at(world: &World, invoice: &str, position: i64, net: &str) -> Result<String> {
     Ok(notes::debit_note(
         &world.ctx,
         notes::NewNote {
             invoice: invoice.to_string(),
             lines: vec![notes::NewNoteLine {
-                position: 1,
+                position,
                 net: d(net),
             }],
             note: None,

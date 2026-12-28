@@ -101,7 +101,9 @@ the ledger's card on the management overview.
   payment's entries are never touched by it, so a refund after the month
   closed leaves that month as it was. Refunds and both exchange differences
   follow the cash account debited by the posted payment, even if the profile
-  changes. A closing difference follows the invoice's receivable account.
+  changes. A closing difference follows the customer debit on the sale.
+  If the sale had nothing due, it follows the first debit note that
+  raises the customer balance.
   What the returns and price credits of an invoice line leave of its taxes, or
   took too much, is an entry of its own (`closing:<document>:<line number>`),
   once, when a note or return ends the line, by that document's profile. A

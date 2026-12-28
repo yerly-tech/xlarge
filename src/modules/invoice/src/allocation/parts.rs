@@ -250,8 +250,8 @@ impl Reversals {
             false,
             self.places,
         )?;
-        self.check_taxes(line, took, &before, stays.as_ref());
-        let closed = stays.unwrap_or_default();
+        self.check_taxes(line, took, &before, stays.as_deref());
+        let closed = stays.unwrap_or_default().goods;
         self.credits.close(&id, &closed);
         self.check();
         Ok(closed)
@@ -302,7 +302,13 @@ impl Reversals {
                 told()
             );
         } else {
-            assert!(stays.is_none(), "{}", told());
+            let correction = stays.cloned().unwrap_or_default();
+            assert_eq!(correction.net, Decimal::ZERO);
+            assert_eq!(correction.vat, (line.vat - total.vat).min(Decimal::ZERO));
+            assert_eq!(
+                correction.withheld,
+                (line.withheld - total.withheld).min(Decimal::ZERO)
+            );
             // More than the line owes only when it asks for more withholding
             // than the file may say, and the document says all its own.
             assert!(
@@ -385,35 +391,18 @@ impl Reversals {
         Ok(true)
     }
 
-    /// Nothing is past the invoice or a line, but for the taxes of a line that
-    /// has not ended: `check_taxes` says when its documents may pass it.
+    /// The file can round up. The books stay within both limits.
     fn check(&self) {
-        let mut taken = self.credits.total.clone();
+        assert!(self.credits.total.part_of(&self.whole));
         for line in &self.lines {
-            if let Some(line_taken) = self.credits.lines.get(&line.row.id)
-                && line_taken.net < line.net
-            {
-                taken.vat -= (line_taken.vat - line.vat).max(Decimal::ZERO);
-                taken.withheld -= (line_taken.withheld - line.withheld).max(Decimal::ZERO);
-            }
-        }
-        for (part, whole) in figures(&taken).iter().zip(figures(&self.whole)) {
-            assert!(*part <= whole, "{taken:?} of {:?}", self.whole);
-        }
-        for line in &self.lines {
-            if let Some(taken) = self.credits.lines.get(&line.row.id)
-                && taken.net == line.net
-            {
+            if let Some(taken) = self.credits.lines.get(&line.row.id) {
                 assert!(
-                    owed(taken) <= line.net + line.vat - line.withheld,
+                    taken.part_of(&Returned::of_line(line)),
                     "{taken:?} of {line:?}"
                 );
-                assert!(
-                    taken.net <= line.net
-                        && taken.vat <= line.vat
-                        && taken.withheld <= line.withheld,
-                    "{taken:?} of {line:?}"
-                );
+                if taken.net == line.net {
+                    assert_eq!(owed(taken), line.net + line.vat - line.withheld);
+                }
             }
         }
     }
@@ -636,9 +625,13 @@ fn only_a_credit_at_two_places_closes_the_last_fils() -> Result<()> {
     let took = Returned { net, vat, withheld };
     let mut old = sale.credits.clone();
     old.add(&line.row.id, &took);
-    assert!(
-        old.stays(&sale.whole, &sale.lines, line, false, 3)?
-            .is_none()
+    // Only the excess withholding comes back. Seven fils remain.
+    let tax = old
+        .stays(&sale.whole, &sale.lines, line, false, 3)?
+        .unwrap();
+    assert_eq!(
+        figures(&tax),
+        [Decimal::ZERO, Decimal::ZERO, Decimal::new(-4, 3)]
     );
 
     sale.credits.add_credit(&line.row.id, &took, 2);
@@ -893,16 +886,27 @@ proptest! {
 
 /// Deduct one line's gross. The down payment had no withholding.
 pub(super) fn deduct(lines: &mut Vec<Line>, whole: &mut Returned, at: usize) {
+    deduct_part(lines, whole, at, Decimal::ONE, 0);
+}
+
+pub(super) fn deduct_part(
+    lines: &mut Vec<Line>,
+    whole: &mut Returned,
+    at: usize,
+    size: Decimal,
+    tenths: i64,
+) {
     let mut down = lines[at].clone();
-    down.row.id = "down".into();
+    down.row.id = format!("down{}", lines.len());
     down.row.line_kind = "down_payment".into();
     down.row.position = lines.len() as i64 + 1;
     down.row.qty = Decimal::ONE;
-    down.row.withholding_fraction = None;
-    down.net = -down.net;
-    down.vat = -down.vat;
-    down.gross = -down.gross;
-    down.withheld = Decimal::ZERO;
+    let fraction = Decimal::new(tenths, 1);
+    down.row.withholding_fraction = (tenths > 0).then_some(fraction);
+    down.net *= -size;
+    down.vat *= -size;
+    down.gross = down.net + down.vat;
+    down.withheld = down.vat * fraction;
     down.row.unit_price = down.net;
     down.row.signed_gross = Some(down.gross);
     whole.add(&Returned::of_line(&down));
@@ -933,7 +937,15 @@ fn after_down_payment(drawn: &[(i64, i64, bool)], down: usize, places: u32) -> R
                 } else {
                     line.net / Decimal::TWO
                 };
-                let (vat, withheld) = credit_taxes(&credits, &whole, line, net, places)?;
+                let taxes = credit_taxes(&credits, &whole, line, net, places);
+                if net > whole.net - credits.total.net {
+                    assert_eq!(
+                        taxes.expect_err("past the invoice").code,
+                        "invoice.credit_exceeds_invoice_net"
+                    );
+                    continue;
+                }
+                let (vat, withheld) = taxes?;
                 ended[at] = full;
                 Returned { net, vat, withheld }
             } else if !ended[at] {
@@ -949,9 +961,11 @@ fn after_down_payment(drawn: &[(i64, i64, bool)], down: usize, places: u32) -> R
             let left = credits.stays(&whole, &lines, line, more, places)?;
             if let Some(left) = left {
                 if more || !ended.iter().all(|&done| done) {
-                    let own = Returned::of_line(line).less(&credits.lines[&line.row.id]);
+                    assert!(ended[at] || left.net.is_zero());
+                    let mut after = credits.total.clone();
+                    after.add(&left);
                     assert!(
-                        ended[at] && left.part_of(&own),
+                        after.vat <= whole.vat && after.withheld <= whole.withheld,
                         "{drawn:?} at {at}: {left:?}"
                     );
                 }
@@ -972,6 +986,25 @@ proptest! {
     ) {
         for places in [0, 2, 3] {
             after_down_payment(&lines, down, places).expect("the rest can come back");
+        }
+    }
+}
+
+proptest! {
+    #[test]
+    fn two_advances_and_two_voids(
+        rates in prop::collection::vec(prop::sample::select(vec![10i64,20]), 3),
+        held in prop::collection::vec(prop::sample::select(vec![0i64, 5, 7]), 3),
+        units in prop::collection::vec(1i64..=3, 3),
+        first in 0usize..3,
+        step in 1usize..3,
+        size in prop::sample::select(vec![125i64, 150, 175]),
+    ) {
+        let drawn: Vec<_> = rates.into_iter().zip(held).zip(units)
+            .map(|((rate, held), qty)| (qty * 10, 6000 / qty, rate, held)).collect();
+        for places in [0, 2, 3] {
+            super::every_order::void_after_advances(&drawn, first, (first+step)%3, places, size)
+                .expect("both returns can be voided");
         }
     }
 }

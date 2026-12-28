@@ -4,7 +4,7 @@
 use serde::Serialize;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::page::Page;
-use xlarge_platform::registry::{ActionDef, ActionKind, SubjectDef};
+use xlarge_platform::registry::{ActionDef, ActionKind, SubjectDef, WriteCompany};
 use xlarge_platform::wire::read;
 
 use crate::model::{
@@ -656,4 +656,52 @@ pub fn definitions() -> Vec<ActionDef> {
             },
         },
     ]
+}
+
+/// A statement can name the account as the person knows it. An
+/// intercompany payment uses the paying bank account's id.
+pub const WRITE_COMPANIES: &[WriteCompany] = &[
+    statement_company("bank.add_line"),
+    statement_company("bank.import_statement"),
+    WriteCompany {
+        action: "bank.pay_intercompany",
+        fields: &["account"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let handle = ctx.handle();
+                let account: String = read(input["account"].clone())?;
+                Ok(Some(banking::account(handle, &account).await?.company))
+            })
+        },
+    },
+    WriteCompany {
+        action: "bank.add_cheque",
+        fields: &["account", "bank"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let handle = ctx.handle();
+                let account = banking::tidy(read(input["account"].clone())?);
+                let bank: String = read(input["bank"].clone())?;
+                Ok(cheques::linked_account(handle, account, bank.trim())
+                    .await?
+                    .map(|row| row.company))
+            })
+        },
+    },
+];
+
+const fn statement_company(action: &'static str) -> WriteCompany {
+    WriteCompany {
+        action,
+        fields: &["account"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let handle = ctx.handle();
+                let account: String = read(input["account"].clone())?;
+                Ok(Some(
+                    banking::account_named(handle, &account).await?.company,
+                ))
+            })
+        },
+    }
 }

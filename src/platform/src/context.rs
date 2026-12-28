@@ -122,6 +122,7 @@ impl Ctx {
         remember_companies(&handle, &principal).await?;
         let workspace = entitlement::live(db, tenant.as_str()).await?;
         let entitled = reachable(&workspace, &principal);
+        let handle = approval_reader(handle, &principal, &entitled);
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
@@ -157,6 +158,7 @@ impl Ctx {
         remember_companies(&handle, &principal).await?;
         let workspace = entitlement::live(db, tenant.as_str()).await?;
         let entitled = reachable(&workspace, &principal);
+        let handle = approval_reader(handle, &principal, &entitled);
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
@@ -238,7 +240,9 @@ impl Ctx {
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle: handle.closed_to(OUTSIDE_A_CALL, read_only.clone()),
+            handle: handle
+                .for_approvals(BTreeSet::new())
+                .closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
             files: files.clone(),
             principal: Principal::stranger(),
@@ -287,6 +291,7 @@ impl Ctx {
         // draw is narrowed to the person it is drawn for.
         let handle = self.handle.with_its_own_companies();
         remember_companies(&handle, &principal).await?;
+        let handle = approval_reader(handle, &principal, &self.workspace);
         Ok(Self {
             principal,
             handle,
@@ -307,6 +312,7 @@ impl Ctx {
         let principal = Principal::rules_author(person)?;
         let handle = self.handle.with_its_own_companies();
         remember_companies(&handle, &principal).await?;
+        let handle = approval_reader(handle, &principal, &self.workspace);
         Ok(Self {
             entitled: Arc::new(reachable(&self.workspace, &principal)),
             principal,
@@ -495,7 +501,8 @@ impl Ctx {
     /// registry's to refuse, which knows a write from a read; another one's is
     /// reached through what modules offer each other, where nobody asks whose
     /// table it is. The platform's own actions stay open: a person's erasure
-    /// and a takeout reach every module.
+    /// and a takeout reach every module. Of the requests that wait for a yes it
+    /// reads its own module's alone.
     ///
     /// Outside a call every read-only module is closed: each way of making a
     /// context says so (`OUTSIDE_A_CALL`), so a door that writes without the
@@ -507,8 +514,13 @@ impl Ctx {
         } else {
             self.read_only_but(own)
         };
+        // What it reads of the requests waiting for a yes is its own module's.
+        let allowed = self.may_use(name)
+            && self.principal.reaches(own)
+            && crate::permission::allows_for(&self.principal, "approvals.read");
+        let asked = allowed.then(|| own.to_owned()).into_iter().collect();
         Self {
-            handle: self.handle.closed_to(name, closed),
+            handle: self.handle.closed_to(name, closed).for_approvals(asked),
             ..self.for_one_call()
         }
     }
@@ -666,7 +678,7 @@ pub async fn door(db: &Db, tenant_key: &str) -> Result<Handle> {
     // job that runs every few seconds does not keep a workspace from going
     // idle (spec 154).
     handle.note_request();
-    Ok(handle)
+    Ok(handle.for_approvals(BTreeSet::new()))
 }
 
 /// A workspace's database for a public page that opens no context: a visitor
@@ -695,6 +707,17 @@ async fn open_tenant(db: &Db, tenant_key: &str) -> Result<(TenantId, Handle, Str
     // companies. A database that does not yet is left alone.
     identity::use_workspace_name(&handle, &record.name).await?;
     Ok((id, handle, record.timezone.clone()))
+}
+
+/// A direct read outside a handler still has the person's module limits.
+/// Guest and public handles have no membership, even when company scope is open.
+fn approval_reader(handle: Handle, principal: &Principal, workspace: &BTreeSet<String>) -> Handle {
+    let modules = if crate::permission::allows_for(principal, "approvals.read") {
+        reachable(workspace, principal)
+    } else {
+        BTreeSet::new()
+    };
+    handle.for_approvals(modules)
 }
 
 /// Put this principal's companies on the handle (spec 189).

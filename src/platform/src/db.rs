@@ -465,6 +465,9 @@ pub struct CompanyScope {
     pub companies: Vec<String>,
     /// The company this request is working in, when it has one.
     pub current: Option<String>,
+    /// None on a maintenance handle. A request carries the modules it may
+    /// read, narrowed to the handler's own module during dispatch.
+    pub(crate) approval_modules: Option<Arc<std::collections::BTreeSet<String>>>,
 }
 
 impl CompanyScope {
@@ -474,6 +477,7 @@ impl CompanyScope {
             restricted: false,
             companies: Vec::new(),
             current: None,
+            approval_modules: None,
         }
     }
 }

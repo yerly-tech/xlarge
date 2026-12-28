@@ -69,11 +69,15 @@ fn exercise(
         credits: Credits::default(),
         rate: Some(rate),
         base_places: 2,
+        places,
         owed: total,
         base,
         settled: 0,
         taken: 0,
         closed: Vec::new(),
+        history: Vec::new(),
+        movements: Vec::new(),
+        replayed: None,
     };
     let mut movements = vec![Movement {
         receivable: base,
@@ -96,7 +100,11 @@ fn exercise(
             Payment if open > 0 => {
                 let held = (open - 1).max(1);
                 principal = invoice.takes(held)?;
-                cash = principal + converted(amount(held, places), Some(paid_at - rate), 2)?;
+                cash = if rate == paid_at {
+                    principal
+                } else {
+                    converted(amount(held, places), Some(paid_at), 2)?
+                };
                 invoice.settled += held;
                 payments.push(self::Payment {
                     held,
@@ -243,11 +251,15 @@ fn balances(refunds: &[(i64, Decimal)], places: u32, paid_at: Decimal) -> Result
         credits: Credits::default(),
         rate: Some(paid_at),
         base_places: 2,
+        places,
         owed: total,
         base: brought,
         settled: total,
         taken: brought,
         closed: Vec::new(),
+        history: Vec::new(),
+        movements: Vec::new(),
+        replayed: None,
     };
     let mut receipt = Receipt {
         amount: total,

@@ -133,9 +133,8 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
     let applied = schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await?;
-    // Every boot, not only when the file changed: a copy that dies after the
-    // version is stored still owes the gram conversion and missing names.
-    tickets::convert_kilograms(handle).await?;
+    schema::backfill(handle, &manifest, 1, tickets::convert_kilograms(handle)).await?;
+    // A missing partner or product can become available on a later boot.
     tickets::copy_missing_names(handle).await?;
     Ok(applied)
 }

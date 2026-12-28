@@ -199,6 +199,13 @@ async fn reply_to_of(ctx: &Ctx, company: &str) -> Result<Option<String>> {
     Ok(replies(ctx.handle(), earlier).await?.remove(company))
 }
 
+pub(super) fn reply_company(ctx: &Ctx, company: Option<String>) -> String {
+    company
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| working_in(ctx.handle()))
+}
+
 /// Say where answers to one company's mail go; nothing, and none.
 /// The company named, or the one the request works in; a person
 /// sets only a company they belong to, so a manager of one company never
@@ -216,17 +223,7 @@ pub async fn set_reply_to(
     {
         return Err(AppError::new("field.not_an_email").on_field("address"));
     }
-    let current = working_in(ctx.handle());
-    let company = crate::company::write_company(
-        ctx.handle(),
-        Some(
-            company
-                .as_deref()
-                .map(str::trim)
-                .filter(|named| !named.is_empty())
-                .unwrap_or(&current),
-        ),
-    )?;
+    let company = crate::company::write_company(ctx.handle(), Some(&reply_company(ctx, company)))?;
     let mut written = ctx
         .handle()
         .guarded(

@@ -245,6 +245,8 @@ pub(crate) async fn to_post(ctx: &Ctx) -> Result<Vec<ToPost>> {
                 withheld: Decimal::ZERO,
                 account: row.account,
                 debit_of: None,
+                other_debits: Vec::new(),
+                settlement_fx: false,
                 contra: row.contra,
                 company: row.company.filter(|company| !company.is_empty()),
             }

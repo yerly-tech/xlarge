@@ -38,7 +38,7 @@ impl Registry {
         // What a hook or a rule asks for on the way is not the handler's that
         // made this call, so its slot is out of reach until a handler runs.
         ASKED
-            .scope(Default::default(), self.call_once(ctx, name, input, false))
+            .scope(Default::default(), self.call_once(ctx, name, input, None))
             .await
             .map_err(crate::db::spent)
     }
@@ -49,7 +49,7 @@ impl Registry {
         ctx: &Ctx,
         name: &str,
         input: serde_json::Value,
-        approved: bool,
+        approved: Option<&str>,
     ) -> Result<Dispatched> {
         // The door streams the list this call returns. A list this call asks
         // for itself stays a value, so the caller can read its rows (spec 176).
@@ -157,7 +157,7 @@ impl Registry {
         if let Some(review) = self.review_of(def.name)
             && let Some(shown) = crate::review::seen(def.name)
         {
-            let now = Box::pin(self.call_once(ctx, &review.reads, input.clone(), false)).await?;
+            let now = Box::pin(self.call_once(ctx, &review.reads, input.clone(), None)).await?;
             if crate::review::digest(&now.answer) != shown {
                 return Err(crate::review::moved());
             }
@@ -177,7 +177,7 @@ impl Registry {
         ctx: &Ctx,
         def: &super::ActionDef,
         input: serde_json::Value,
-        approved: bool,
+        approved: Option<&str>,
     ) -> Result<Dispatched> {
         let input = the_guest_s_record(ctx, input)?;
 
@@ -193,6 +193,20 @@ impl Registry {
             "action"
         );
         let ctx = ctx.for_action(def.name);
+        if let Some(expected) = approved {
+            // Before even a guard or before-hook can write, compare the
+            // destination as it stands now with the company that said yes.
+            let source = self.write_company(def.name);
+            let owner = crate::approval::write_destination(&ctx, &input, source).await?;
+            let destination = owner
+                .or_else(|| ctx.current_company())
+                .unwrap_or_else(|| crate::identity::DEFAULT_COMPANY.to_owned());
+            if destination != expected {
+                return Err(AppError::forbidden("approvals.write_company_changed"));
+            }
+            crate::company::write_company(ctx.handle(), Some(expected))?;
+            crate::identity::company_of(ctx.handle(), expected).await?;
+        }
 
         // What a hook is shown, which is not what the handler is given.
         //
@@ -261,7 +275,7 @@ impl Registry {
             None
         };
         let answer = self
-            .run_opened(&ctx, def, input, approved, shown, opened.as_ref())
+            .run_opened(&ctx, def, input, approved.is_some(), shown, opened.as_ref())
             .await;
         if let Some(opened) = &opened {
             opened.ended().await;
@@ -306,7 +320,13 @@ impl Registry {
             && !ctx.principal().is_operator()
             && crate::approval::may_be_gated(def.name, def.permission)
             && let Some(opened) = opened
-            && let Some(waiting) = crate::approval::asked_for_any(ctx, def.name, &input).await?
+            && let Some(waiting) = crate::approval::asked_for_write(
+                ctx,
+                def.name,
+                &input,
+                self.write_company(def.name),
+            )
+            .await?
         {
             record(self, ctx, def, input, &waiting, opened).await;
             return Ok(asked(waiting));
@@ -436,7 +456,7 @@ impl Registry {
         let Some((action, input)) = crate::proposal::to_run(ctx.handle(), &id).await? else {
             return Ok(approved);
         };
-        let ran = Box::pin(self.call_once(ctx, &action, input, false)).await;
+        let ran = Box::pin(self.call_once(ctx, &action, input, None)).await;
         let how = match &ran {
             Ok(did) if did.approval.is_some() => "waiting".to_string(),
             Ok(_) => "done".to_string(),
@@ -483,7 +503,7 @@ impl Registry {
         let Some(write) = crate::approval::approved_write(ctx.handle(), &request).await? else {
             return Ok(decided);
         };
-        let run = Box::pin(self.call_once(ctx, &write.action, write.input, true));
+        let run = Box::pin(self.call_once(ctx, &write.action, write.input, Some(&write.company)));
         // Asked from an assistant's card: held to what that card showed, now
         // that somebody has decided on it.
         let ran = match &write.reviewed {

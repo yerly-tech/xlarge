@@ -37,7 +37,11 @@ const AHEAD_DAYS: i64 = 30;
 
 /// The instrument a booking names: by its id from its own screen, or by its
 /// code from the bookings screen.
-async fn instrument(handle: &Handle, id: Option<String>, code: Option<String>) -> Result<String> {
+pub(crate) async fn instrument(
+    handle: &Handle,
+    id: Option<String>,
+    code: Option<String>,
+) -> Result<String> {
     match (tidy(id), tidy(code)) {
         (Some(id), _) => Ok(id),
         (None, Some(code)) => crate::published::by_code(handle, &code)

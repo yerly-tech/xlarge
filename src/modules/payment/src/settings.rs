@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
-use xlarge_platform::approval::{self, Asking};
+use xlarge_platform::approval::{self, Asking, Requests};
 use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -281,12 +281,27 @@ pub async fn save(ctx: &Ctx, input: Save) -> Result<Shown> {
         Some(named) => naming_of(ctx.handle(), named).await?,
         None => Naming::Same,
     };
-    // The request is asked before anything is written: a change nobody here
-    // could approve is refused with the provider left as it was.
-    let waiting = match &naming {
-        Naming::Change { named, was } => Some(ask_to_change(ctx, named, was).await?),
+    // A form older than what is saved is told so before anybody is asked. Read
+    // after the IBAN: a first naming that landed meanwhile moved the version
+    // with it, and is not a change this person asked for.
+    let stands = providers(ctx.handle())
+        .await?
+        .into_iter()
+        .find(|row| row.kind == kind)
+        .map_or(0, |row| row.version);
+    if stands != input.version {
+        return Err(AppError::new("payment.stale").on_field("version"));
+    }
+    // The request is checked before anything is written: a change nobody here
+    // could approve is refused with the provider left as it was. It is written
+    // with the provider, so a save that is overtaken leaves no request behind.
+    let change = match &naming {
+        Naming::Change { named, was } => Some(change_of(ctx, named, was).await?),
         _ => None,
     };
+    let waiting = change
+        .as_ref()
+        .and_then(|requests| requests.ids.first().cloned());
     let first = match naming {
         Naming::First(named) => Some(named),
         _ => None,
@@ -296,7 +311,8 @@ pub async fn save(ctx: &Ctx, input: Save) -> Result<Shown> {
         None => String::new(),
     };
     let live = keyed(kind) && input.live;
-    ctx.handle()
+    let mut saving = ctx
+        .handle()
         .guarded(
             "LET $was = type::record('payment_provider', $kind).*;
              IF $was = NONE AND $version != 0 {
@@ -347,18 +363,22 @@ pub async fn save(ctx: &Ctx, input: Save) -> Result<Shown> {
                 .map(|named| named.currency.clone())
                 .unwrap_or_default(),
         )
-        .bind("iban_company", first_company)
-        .run()
-        .await
-        .map_err(|err| {
-            // Two first namings of one company and currency at once: the
-            // second finds the first already there.
-            if err.code == "db.duplicate" {
-                AppError::new("payment.stale").on_field("iban")
-            } else {
-                err
-            }
-        })?;
+        .bind("iban_company", first_company);
+    if let Some(requests) = change {
+        saving = saving.and(requests.statement);
+        for (key, bound) in requests.binds {
+            saving = saving.bind(key, bound);
+        }
+    }
+    saving.run().await.map_err(|err| {
+        // Two first namings of one company and currency at once: the
+        // second finds the first already there.
+        if err.code == "db.duplicate" {
+            AppError::new("payment.stale").on_field("iban")
+        } else {
+            err
+        }
+    })?;
     tracing::info!(provider = kind, "a payment provider was saved");
     let mut shown = shown(ctx).await?;
     shown.waiting = waiting;
@@ -408,30 +428,26 @@ async fn naming_of(handle: &Handle, named: Named) -> Result<Naming> {
     })
 }
 
-/// Ask for a change of a named IBAN. The request belongs to the company whose
-/// IBAN it is, and the asker cannot decide it. Its effect is
-/// [`crate::approvals`]'s `payment.save`.
-async fn ask_to_change(ctx: &Ctx, named: &Named, was: &str) -> Result<String> {
-    approval::ask_in(
-        ctx,
-        Asking {
-            subject: "payment.iban",
-            transition: None,
-            about: None,
-            amount: None,
-            action: "payment.save",
-            input: serde_json::json!({
-                "company": named.company,
-                "currency": named.currency,
-                "iban": named.iban,
-                // What it replaces, so the approver sees both, and a yes to
-                // a request asked against an older IBAN changes nothing.
-                "was": was,
-            }),
-        },
-        Some(&named.company),
-    )
-    .await
+/// The request for a change of a named IBAN, checked and not written yet. It
+/// belongs to the company whose IBAN it is, and the asker cannot decide it.
+/// Its effect is [`crate::approvals`]'s `payment.save`.
+async fn change_of(ctx: &Ctx, named: &Named, was: &str) -> Result<Requests> {
+    let asking = Asking {
+        subject: "payment.iban",
+        transition: None,
+        about: None,
+        amount: None,
+        action: "payment.save",
+        input: serde_json::json!({
+            "company": named.company,
+            "currency": named.currency,
+            "iban": named.iban,
+            // What it replaces, so the approver sees both, and a yes to
+            // a request asked against an older IBAN changes nothing.
+            "was": was,
+        }),
+    };
+    approval::requests_in(ctx, vec![(asking, Some(&named.company))]).await
 }
 
 /// Seal a new pair, or leave the stored one. `None` means the row is not rewritten.
@@ -529,6 +545,13 @@ async fn seal_paytr(
         },
     )
     .map(Some)
+}
+
+pub(crate) async fn transfer_company(handle: &Handle, input: Save) -> Result<Option<String>> {
+    let kind = kind_of(&input.kind)?;
+    Ok(named_iban(handle, kind, input.currency, input.iban)
+        .await?
+        .map(|named| named.company))
 }
 
 /// The IBAN a transfer for a document of `company` shows in this currency:
