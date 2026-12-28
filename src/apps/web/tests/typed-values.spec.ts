@@ -470,9 +470,10 @@ test("a form in steps holds still while it is sent, and comes back whole when it
   }
   await openEntry(page, text("stock.nav.adjust"));
   const box = (field: string) => page.getByLabel(text("stock.field." + field), { exact: true });
-  await box("product").selectOption({ label: sku });
-  await box("from").selectOption({ label: "COUNT" });
-  await box("to").selectOption({ label: "COUNT" });
+  await box("product").selectOption({ value: sku });
+  // By their codes: a place's label also says which warehouse it is in.
+  await box("from").selectOption({ value: "COUNT" });
+  await box("to").selectOption({ value: "COUNT" });
   await box("qty").fill("2");
   const next = page.getByRole("button", { name: text("action.next"), exact: true });
   const finish = page.getByRole("button", { name: text("stock.action.ask_to_adjust"), exact: true });
@@ -489,7 +490,7 @@ test("a form in steps holds still while it is sent, and comes back whole when it
   await expect(box("to")).toBeFocused();
   await expect(box("product")).toHaveValue(sku);
   await expect(box("qty")).toHaveValue("2");
-  await box("to").selectOption({ label: "STOCK" });
+  await box("to").selectOption({ value: "STOCK" });
   await next.click();
   const again = page.waitForRequest((request) => (request.postData() ?? "").includes('"stock.ask_to_adjust"'));
   await finish.click();
