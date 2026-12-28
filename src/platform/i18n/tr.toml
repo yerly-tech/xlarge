@@ -2535,6 +2535,7 @@
 "approvals.write_waiting" = "Bu, ikinci bir kişinin onayını bekliyor; onay gelince yapılır."
 "approvals.write_refused" = "Onaylandı ama şimdi yapılamadı: {code}"
 "approvals.write_waits_again" = "İzin verildi; şimdi bir sonraki onayı bekliyor, henüz yapılmadı."
+"approvals.write_waits_for_module" = "Henüz yapılmadı: {app} salt okunur. İstek yeniden bekliyor; açılınca onaylanabilir."
 "approvals.rule_answered_nothing" = "Kimin karar vereceğini söyleyen kural tablosu bunun için yanıt vermedi. Sahibinden tamamlamasını isteyin."
 "approvals.rule_answered_no_role" = "Kimin karar vereceğini söyleyen kural tablosu {answer} yanıtını verdi; bu, karar veren bir rol değil."
 

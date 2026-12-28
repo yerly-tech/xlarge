@@ -2539,6 +2539,7 @@
 "approvals.write_waiting" = "Das wartet auf das Ja einer zweiten Person und wird dann ausgeführt."
 "approvals.write_refused" = "Freigegeben, aber jetzt nicht ausführbar: {code}"
 "approvals.write_waits_again" = "Freigegeben. Es wartet jetzt auf die nächste Freigabe und ist noch nicht ausgeführt."
+"approvals.write_waits_for_module" = "Noch nicht ausgeführt: {app} ist schreibgeschützt. Der Antrag wartet wieder und kann freigegeben werden, sobald es offen ist."
 "approvals.rule_answered_nothing" = "Die Regeltabelle, die sagt, wer entscheidet, hat hierfür nichts geantwortet. Bitten Sie den Inhaber, sie zu ergänzen."
 "approvals.rule_answered_no_role" = "Die Regeltabelle, die sagt, wer entscheidet, hat {answer} geantwortet, und das ist keine entscheidende Rolle."
 

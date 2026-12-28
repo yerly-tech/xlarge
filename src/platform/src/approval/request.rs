@@ -300,6 +300,56 @@ pub(crate) async fn ran_with_record(
     Ok(())
 }
 
+/// The same request once more, for the same asker and the same deciders: its
+/// write was allowed and met a module that is read-only, so nothing was
+/// written and the yes was spent on nothing. The request that was decided
+/// stays decided and names this one, as it does when an approved write asks
+/// again, and this one can be approved once the module is open.
+pub(crate) async fn asked_again(handle: &Handle, request: &str) -> Result<String> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT position, needs_role FROM approval_step
+             WHERE request = type::record('approval_request', $request) ORDER BY position",
+        )
+        .bind(("request", request.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let steps: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
+    let steps: Vec<serde_json::Value> = steps
+        .into_iter()
+        .map(|mut step| {
+            step["id"] = crate::ids::new_id().into();
+            step
+        })
+        .collect();
+    let id = crate::ids::new_id();
+    handle
+        .guarded(
+            "LET $old = (SELECT * FROM type::record('approval_request', $request)
+                 WHERE state = 'approved' AND ran = NONE)[0];
+             IF $old = NONE { THROW '{\"code\":\"approvals.already_resolved\"}' };
+             LET $new = type::record('approval_request', $id);
+             CREATE $new SET
+                 subject = $old.subject, about = $old.about, transition = $old.transition,
+                 amount = $old.amount, requested_by = $old.requested_by,
+                 company = $old.company, action = $old.action, input = $old.input,
+                 reviewed = $old.reviewed;
+             FOR $at IN $steps {
+                 CREATE type::record('approval_step', $at.id) SET
+                     request = $new, position = $at.position, needs_role = $at.needs_role
+             };
+             UPDATE type::record('approval_request', $request) SET
+                 ran = 'waiting', written = $id;",
+        )
+        .bind("request", request)
+        .bind("id", &id)
+        .bind("steps", steps)
+        .run()
+        .await?;
+    Ok(id)
+}
+
 /// Give every request still waiting from before requests had a company its
 /// company (identity schema 102): its record's, else its asker's only company,
 /// else `company:the`. A resolved one is sealed and is never decided again.

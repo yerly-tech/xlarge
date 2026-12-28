@@ -459,6 +459,18 @@ impl Ctx {
         Ok(())
     }
 
+    /// Asked before money is: every module that has to write to finish what is
+    /// paid for is open, or the refusal names the one that is not, before a
+    /// payment, a pay link or a pending transaction exists. Whoever starts
+    /// something that ends in a payment asks it. Money that has already arrived
+    /// is not asked: it is kept, and what it paid for is finished
+    /// (`docs/module-contract.md`).
+    pub fn ask_before_the_money(&self, action: &str, modules: &[&str]) -> Result<()> {
+        modules
+            .iter()
+            .try_for_each(|module| self.refuse_read_only(module, action))
+    }
+
     /// Whether the workspace has a module at all, whether or not this person
     /// may open it (spec 037).
     pub fn workspace_has(&self, module: &str) -> bool {
@@ -536,6 +548,22 @@ impl Ctx {
                 .closed_to(OUTSIDE_A_CALL, self.read_only_but(module)),
             ..self.clone()
         }
+    }
+
+    /// The handle an approved request's work runs on. The door it comes through
+    /// is the platform's, which writes everywhere; the work is `action`'s, so it
+    /// is refused where that action would be: while its own module is read-only,
+    /// and in the tables of any other that is. A role or an account is the
+    /// platform's own record and closed by no module. An erasure reaches every
+    /// module, as it does without a request.
+    pub(crate) fn for_approved_work(&self, action: &str) -> Result<Handle> {
+        if action == crate::erasure::RUN {
+            return Ok(self.handle.clone());
+        }
+        self.refuse_read_only(entitlement::module_of(action), action)?;
+        Ok(self
+            .handle
+            .closed_to(action, BTreeSet::clone(&self.read_only)))
     }
 
     fn read_only_but(&self, own: &str) -> BTreeSet<String> {
@@ -682,15 +710,17 @@ pub async fn door(db: &Db, tenant_key: &str) -> Result<Handle> {
 }
 
 /// A workspace's database for a public page that opens no context: a visitor
-/// reads all of it and writes in no read-only module. A page that took
-/// `Db::tenant` instead would write in every one, so `tests/source.rs` lets a
-/// public page have this one alone.
+/// reads all of it but the requests that wait for a yes and what became of
+/// them, and writes in no read-only module. A page that took `Db::tenant`
+/// instead would write in every one, so `tests/source.rs` lets a public page
+/// have this one alone.
 pub async fn for_a_visitor(db: &Db, tenant: &TenantId) -> Result<Handle> {
     let read_only = entitlement::read_only(db, tenant.as_str()).await?;
     Ok(db
         .tenant(tenant)
         .await?
-        .closed_to(OUTSIDE_A_CALL, read_only))
+        .closed_to(OUTSIDE_A_CALL, read_only)
+        .for_approvals(BTreeSet::new()))
 }
 
 /// A tenant that exists, is open for business, and has a database to work in.

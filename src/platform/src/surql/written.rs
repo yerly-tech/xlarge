@@ -15,10 +15,10 @@ use crate::scan::{Token, surql_tokens};
 /// what is certain. These writes it does not see, and says nothing of: a table
 /// or record whose name is not in the text (`type::table($t)`, a bare `$id`
 /// bound outside it), a field of a record (`UPDATE $line.invoice`, which may
-/// be another table's), a graph path or a list as the target
-/// (`DELETE a->edge`, `UPDATE [a:1, b:2]`), and what a function or an event
-/// of the schema writes in its turn. No module writes in those shapes today; a
-/// module that does asks `Ctx::refuse_read_only` itself.
+/// be another table's), a list kept in a parameter (`LET $all = [a:1]`), a
+/// graph path whose last step is a filter in brackets, and what a function or
+/// an event of the schema writes in its turn. No module writes in those shapes
+/// today; a module that does asks `Ctx::refuse_read_only` itself.
 pub fn written_tables(text: &str) -> BTreeSet<String> {
     let tokens = surql_tokens(text);
     let bound = bound(&tokens);
@@ -54,12 +54,17 @@ pub fn written_tables(text: &str) -> BTreeSet<String> {
         } else {
             continue;
         }
+        // `UPDATE [a:1, b:2]`: the list's own items are the targets.
+        if is_mark(tokens.get(target), "[") {
+            target += 1;
+        }
         loop {
-            tables.extend(table_at(&tokens, target, &bound));
-            match next_target(&tokens, target) {
-                Some(next) => target = next,
-                None => break,
+            let (named, end) = one_target(&tokens, target);
+            tables.extend(table_at(&tokens, named, &bound));
+            if !is_mark(tokens.get(end), ",") {
+                break;
             }
+            target = end + 1;
         }
     }
     tables
@@ -181,16 +186,21 @@ fn table_at(tokens: &[Token], at: usize, bound: &BTreeMap<String, String>) -> Op
     }
 }
 
-/// Where the next target of the same statement starts: `DELETE one, two`.
-fn next_target(tokens: &[Token], from: usize) -> Option<usize> {
+/// The target that starts at `from`: where the table it writes is named, and
+/// where the target ends. A graph path writes what its last step names, so
+/// `DELETE a->edge` writes `edge`. A comma at its end starts the next target of
+/// the same statement: `DELETE one, two`.
+fn one_target(tokens: &[Token], from: usize) -> (usize, usize) {
     let mut depth = 0usize;
+    let mut named = from;
     for (at, token) in tokens.iter().enumerate().skip(from) {
         match token {
             Token::Punct(mark) => match mark.as_str() {
                 "(" | "[" | "{" => depth += 1,
-                ")" | "]" | "}" => depth = depth.checked_sub(1)?,
-                "," if depth == 0 => return Some(at + 1),
-                ";" if depth == 0 => return None,
+                ")" | "]" | "}" if depth == 0 => return (named, at),
+                ")" | "]" | "}" => depth -= 1,
+                "->" | "<-" if depth == 0 => named = at + 1,
+                "," | ";" if depth == 0 => return (named, at),
                 _ => {}
             },
             word if depth == 0
@@ -203,12 +213,12 @@ fn next_target(tokens: &[Token], from: usize) -> Option<usize> {
                     ],
                 ) =>
             {
-                return None;
+                return (named, at);
             }
             _ => {}
         }
     }
-    None
+    (named, tokens.len())
 }
 
 #[cfg(test)]
@@ -246,6 +256,13 @@ mod tests {
             writes("DELETE one, type::record('two', $id), three:x WHERE a = 1, b"),
             ["one", "three", "two"]
         );
+        assert_eq!(
+            writes("UPDATE [one:1, type::record('two', $id)] SET a = 1, b = 2"),
+            ["one", "two"]
+        );
+        // The edge is written, and the record the path starts from is not.
+        assert_eq!(writes("DELETE one:1->two WHERE a = 1"), ["two"]);
+        assert_eq!(writes("DELETE $from<-two->three, four"), ["four", "three"]);
     }
 
     #[test]

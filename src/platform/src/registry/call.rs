@@ -510,6 +510,19 @@ impl Registry {
             Some(shown) => crate::review::pressed(&write.action, shown, run).await,
             None => run.await,
         };
+        // It met a module that is read-only, which only its handler could know:
+        // asked again, so the yes can be given once that module is open.
+        if let Err(err) = &ran
+            && err.is_read_only()
+        {
+            crate::approval::asked_again(ctx.handle(), &request).await?;
+            decided["ran"] = "waiting".into();
+            decided["said"] = serde_json::json!({
+                "code": "approvals.write_waits_for_module",
+                "params": err.params,
+            });
+            return Ok(decided);
+        }
         // Allowed, and it asked for the next approval, such as the one its
         // module puts on what it changes: nothing is written until that one is
         // decided. The request names it, so the asker's retry follows it.
