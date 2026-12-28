@@ -90,8 +90,8 @@ pub fn workspace_idle_after() -> Duration {
 }
 
 /// Who is opening a connection now, and when the last try of those waiting
-/// for it failed: one frozen server is waited for once, not once each.
-type Opening = HashMap<(String, As), std::sync::Weak<Mutex<Option<Instant>>>>;
+/// for it failed and how: one frozen server is waited for once, not once each.
+type Opening = HashMap<(String, As), std::sync::Weak<Mutex<Option<(Instant, AppError)>>>>;
 
 /// Which workspaces this process has opened, and which still have a follow,
 /// a bell or a turn. The pool is the connection; this is the clock and the

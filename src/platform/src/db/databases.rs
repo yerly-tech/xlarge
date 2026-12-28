@@ -126,9 +126,11 @@ impl Db {
             self.signing_in(database, As::Server),
         )
         .await?;
-        self.ensure_database(&conn, database).await?;
-        use_database(&conn, &self.namespace, database).await?;
-        self.define_users_on(&conn, database).await
+        // Each step has the limit the pooled opening gives it.
+        let at = &self.endpoint;
+        line::in_time(at, self.ensure_database(&conn, database)).await?;
+        line::in_time(at, use_database(&conn, &self.namespace, database)).await?;
+        line::in_time(at, self.define_users_on(&conn, database)).await
     }
 
     /// The request user and the alert reader, on a connection that already

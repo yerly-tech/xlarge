@@ -21,7 +21,9 @@ const FRESH_FOR: Duration = Duration::from_secs(2);
 /// still takes connections. Only a refusal says anything.
 const KNOCK_AFTER: Duration = Duration::from_secs(1);
 
-/// How long a database may say nothing before it is taken for lost.
+/// How long a database may say nothing before it is taken for lost. One that
+/// is only busy, and answers nothing at all for as long as this, is taken for
+/// lost too: from here the two look the same, and a person has waited enough.
 pub(super) const SILENT_FOR: Duration = Duration::from_secs(10);
 
 /// How often work in progress looks whether its database is still there.
@@ -280,6 +282,45 @@ mod tests {
         assert!(started.elapsed() >= WAITS.1);
         let broken = listen(WAITS, after(0, false), || after(0, false)).await;
         assert_eq!(broken, Answer::Broken);
+    }
+
+    /// A line that failed is taken out alone: one opened since stays. And who
+    /// waited for a try that failed is told what it was told, whatever that
+    /// was, and does not try after it.
+    #[tokio::test]
+    async fn only_the_line_that_failed_goes_and_one_failed_try_answers_who_waited() {
+        let mut db = Db::nowhere();
+        db.endpoint = "ws://127.0.0.1:9".into();
+        let line = async |heard: Arc<Heard>| -> Pooled {
+            let conn = surrealdb::engine::any::connect("mem://").await;
+            (Arc::new(conn.expect("a line")), Arc::default(), heard)
+        };
+        let gave_up = Arc::new(Heard {
+            at: std::sync::Mutex::new(Instant::now() - FRESH_FOR * 2),
+            asking: Mutex::new(Some(Answer::Refused)),
+        });
+        for (name, heard) in [("old", gave_up), ("new", Heard::now())] {
+            let line = line(heard).await;
+            let key = (name.to_string(), As::Server);
+            db.pool.lock().await.insert(key, line);
+        }
+        let gone = db.open_database("old", As::Server).await.err();
+        assert_eq!(gone.expect("refused").code, "db.unreachable");
+        assert!(!db.pooled_has("old").await);
+        assert!(db.pooled_has("new").await);
+
+        let gate = Arc::new(Mutex::new(None));
+        let key = ("own".to_string(), As::Server);
+        live_lock(&db.live.opening).insert(key, Arc::downgrade(&gate));
+        let mut trying = gate.lock().await;
+        let waits = db.open_database("own", As::Server);
+        let fails = async {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            *trying = Some((Instant::now(), AppError::busy("db.refused_sign_in")));
+            drop(trying);
+        };
+        let (waited, ()) = tokio::join!(waits, fails);
+        assert_eq!(waited.err().expect("told").code, "db.refused_sign_in");
     }
 
     /// Only a write says that nobody knows, and an assistant's turn is waited

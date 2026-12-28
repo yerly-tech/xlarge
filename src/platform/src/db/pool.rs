@@ -231,12 +231,9 @@ impl Db {
                         "replacing a failed database session"
                     );
                 }
-                // The server is gone, and every connection to it with it.
-                Answer::Refused => {
-                    self.pool.lock().await.clear();
-                    return Err(AppError::busy("db.unreachable"));
-                }
-                Answer::Silent => {
+                // Only this line is taken out. Each of the others is asked when
+                // it is wanted, and one opened since is a new server's.
+                Answer::Refused | Answer::Silent => {
                     // Don't let a late answer evict somebody else's replacement.
                     let mut pool = self.pool.lock().await;
                     if pool
@@ -270,19 +267,18 @@ impl Db {
         {
             return Ok(self.assembled(name, now.0.clone(), now.1.clone()));
         }
-        // Somebody else tried while this one waited, and nobody answered.
-        if failed.is_some_and(|at| at >= arrived) {
-            return Err(AppError::busy("db.unreachable"));
+        // Somebody else tried while this one waited, and it failed.
+        if let Some((_, err)) = failed.as_ref().filter(|(at, _)| *at >= arrived) {
+            return Err(err.clone());
         }
         let conn = self.new_connection(name, role).await.map_err(|err| {
-            if err.code == "db.unreachable" {
-                *failed = Some(Instant::now());
-            }
-            if err.code == "db.refused_sign_in" {
+            let err = if err.code == "db.refused_sign_in" {
                 AppError::busy("db.refused_sign_in")
             } else {
                 err
-            }
+            };
+            *failed = Some((Instant::now(), err.clone()));
+            err
         })?;
         let conn = Arc::new(conn);
         let mut pool = self.pool.lock().await;
