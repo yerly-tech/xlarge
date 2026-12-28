@@ -197,7 +197,7 @@ impl Db {
         let conn = open(&http, &self.namespace, self.signing_in(name, As::Server)).await?;
         use_database(&conn, &self.namespace, name).await?;
         Ok(Handle {
-            conn: Arc::new(conn),
+            conn: Arc::new(conn).into(),
             namespace: self.namespace.clone(),
             database: name.to_string(),
             turn: Arc::new(Mutex::new(())),

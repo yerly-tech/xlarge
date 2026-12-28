@@ -1,7 +1,7 @@
 use crate::context::Ctx;
 use crate::error::{AppError, Result};
 
-use super::{ActionDef, ActionKind, CHANGE_AGAIN, HookDef, Registry, product_refusal};
+use super::{ActionDef, ActionKind, CHANGE_AGAIN, HookDef, Registry, When, product_refusal};
 
 impl Registry {
     /// Whether this context may call this action at all, without calling it.
@@ -197,6 +197,20 @@ impl Registry {
     /// that is reaching into it.
     pub(super) fn may_run(&self, ctx: &Ctx, hook: &HookDef) -> bool {
         if ctx.may_use(hook.name) {
+            // An after-hook writes in its own module and cannot refuse. While
+            // that module is read-only it leaves it as it was, as it would in
+            // a workspace without the module: an order is confirmed though
+            // nothing is held for it. A before-hook decides rather than
+            // writes, so it still answers.
+            let module = crate::entitlement::module_of(hook.name);
+            if hook.when == When::After && ctx.is_read_only(module) {
+                tracing::warn!(
+                    hook = hook.name,
+                    tenant = ctx.tenant().as_str(),
+                    "a hook of a read-only module did not run"
+                );
+                return false;
+            }
             return true;
         }
         tracing::debug!(

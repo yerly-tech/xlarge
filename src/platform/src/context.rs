@@ -443,7 +443,8 @@ impl Ctx {
         if self.is_read_only(module) {
             return Err(AppError::forbidden("entitlement.read_only")
                 .with("action", action)
-                .with("module", module));
+                .with("module", module)
+                .with("app", format!("{module}.module_name")));
         }
         Ok(())
     }
@@ -482,6 +483,29 @@ impl Ctx {
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
             ..self.clone()
+        }
+    }
+
+    /// `for_one_call`, for the action, the hook or the subscriber named: its
+    /// handle writes in no read-only module but its own. Its own is the
+    /// registry's to refuse, which knows a write from a read; another one's is
+    /// reached through what modules offer each other, where nobody asks whose
+    /// table it is. The platform's own actions stay open: a person's erasure
+    /// and a takeout reach every module.
+    pub(crate) fn for_action(&self, name: &str) -> Self {
+        let own = entitlement::module_of(name);
+        let closed = if entitlement::is_platform(own) {
+            BTreeSet::new()
+        } else {
+            self.read_only
+                .iter()
+                .filter(|module| module.as_str() != own)
+                .cloned()
+                .collect()
+        };
+        Self {
+            handle: self.handle.closed_to(name, closed),
+            ..self.for_one_call()
         }
     }
 

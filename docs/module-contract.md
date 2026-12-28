@@ -351,6 +351,10 @@ says so, which is the whole failure this extension point exists to avoid.
 
 **A module's work stops where its grant does — all of it.** A hook runs only where its own module was granted, and so does a subscriber, a job, an approved request's **effect** (added 2026-09-21: approving used to run a lapsed module's write, because the action at the door was `approvals.decide` and its module is the platform's) and a module's **alert rules** (the same day: a revoked module went on ringing the bell every five minutes, for ever, pointing at a screen the door then refused). Rejecting a request is still allowed, because it runs nothing of the module's and somebody has to be able to clear the work a lapsed module left waiting.
 
+**A grant stands only with everything it needs.** A module is live while its own grant is and every module in its `depends_on` is live too, however many steps away (`entitlement::live`). A need that ended, was switched off, was never granted or is held back by the server takes the module with it: from the menu, its screens, actions, hooks, jobs and subscribers. Nothing is written to its own grant, so it is back the moment the need is. A need the build does not offer is not asked for. A released module that gains a `depends_on` is therefore gone in a workspace that lacks the new one until it is granted: the build that adds it grants it too, or says so.
+
+**A read-only module is not written through another one.** The registry refuses a write action of a module that is read-only. The handle an action, a hook or a subscriber is given refuses the rest: a text that writes in a read-only module's table, other than the caller's own, is answered `entitlement.read_only` with that module's name, and none of it is stored. The tables are read from the text, not from what its conditions would have let through. A caller that stores something of its own in an earlier transaction, or asks somebody outside for something, calls `Ctx::refuse_read_only` before it. The platform's own actions are not held to this: an erasure reaches every module. An after-hook of a read-only module does not run, because it can only write and cannot refuse.
+
 **A hook runs only where its own module was granted.** A hook reaches into
 another module's call, reads and writes that workspace's database and can refuse
 their write, so it is not something a workspace gets because the module happens
@@ -400,6 +404,12 @@ ledger posting and a mail on it, sent while the mail server was down, posted to
 the ledger five times. And a subscriber belongs to a module, so a workspace that
 did not buy that module does not run it, the same way it cannot call its
 actions.
+
+**An event for a read-only module waits.** Its subscriber is not asked and no
+attempt is spent; the other subscribers have theirs. The event stays in the
+outbox and is looked at again every fifteen minutes, so it is delivered once the
+module is open. If the module is switched off instead, the event ends as any
+event of a module the workspace does not have.
 
 **What the books are owed goes through the platform's own event**,
 `books.entry_due` (`xlarge_platform::books`, spec 079). A module that moves

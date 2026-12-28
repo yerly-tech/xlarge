@@ -2619,7 +2619,7 @@
 "audit.kind.support_thread" = "Nachrichten"
 
 # A trial (spec 145). The banner, the refusals, and the two reminders.
-"entitlement.read_only" = "Diese App ist nur zum Lesen: nichts Neues kann geschrieben werden und was da ist, kann nicht geändert werden."
+"entitlement.read_only" = "{app} ist nur zum Lesen: Dort kann nichts Neues geschrieben und nichts geändert werden."
 "sign_up.too_many_apps" = "Eine Testphase beginnt mit höchstens 10 Apps. Weitere lassen sich später einschalten."
 "sign_up.no_such_app" = "Es gibt keine solche App."
 "sign_up.not_in_this_plan" = "Diese App ist nicht in diesem Plan."

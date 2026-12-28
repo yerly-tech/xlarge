@@ -409,6 +409,24 @@ fn platform_personal() -> Result<&'static xlarge_platform::erasure::Catalog> {
         })
 }
 
+/// The modules the product offers, as the platform's grants have to know them.
+fn module_facts() -> Result<Vec<xlarge_platform::entitlement::ModuleFact>> {
+    let schemas = product().module_schemas()?;
+    Ok(product()
+        .manifests()?
+        .into_iter()
+        .map(|manifest| xlarge_platform::entitlement::ModuleFact {
+            tables: schemas
+                .iter()
+                .filter(|(key, _, _)| *key == manifest.key)
+                .flat_map(|(_, _, text)| restore::tables_in(text))
+                .collect(),
+            key: manifest.key,
+            depends_on: manifest.depends_on,
+        })
+        .collect())
+}
+
 /// Say which product this process serves. Once: a second call with the same
 /// process is ignored, so every test fixture may say it.
 pub fn install(product: impl Product) {
@@ -424,6 +442,9 @@ pub fn install(product: impl Product) {
         xlarge_platform::sso::serve(xlarge_platform::sso::Served {
             returns_to: |tenant| crate::product().single_sign_on_returns_to(tenant),
         });
+        // Which module needs which, and whose each table is: a grant stands
+        // only with all it needs, and a call writes in no read-only module.
+        xlarge_platform::entitlement::ask_the_build(module_facts);
         // The product's gate over what it mounted (spec 166): the registry
         // asks it after the role check, and the menu asks the same answer.
         xlarge_platform::registry::ask_product_gate(|ctx, action| {

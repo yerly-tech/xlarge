@@ -19,6 +19,10 @@ use surrealdb::types::SurrealValue;
 use crate::db::{Db, Handle};
 use crate::error::{AppError, Result};
 
+mod build;
+pub(crate) use build::owner_among;
+pub use build::{ModuleFact, ask_the_build};
+
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct Entitlement {
@@ -211,15 +215,20 @@ pub fn is_held_back(module: &str) -> bool {
 }
 
 /// Which modules a tenant may use right now: those granted and live, less
-/// any this server holds back.
+/// any this server holds back, and less any that needs one of those missing,
+/// however many steps away. A module whose dependency's term has ended would
+/// otherwise be offered with half of it refusing. Nothing is written for it:
+/// the row keeps saying what was granted, and the module is back the moment
+/// what it needs is.
 pub async fn live(db: &Db, tenant: &str) -> Result<BTreeSet<String>> {
     let rows = list(db, tenant).await?;
-    Ok(rows
-        .into_iter()
-        .filter(Entitlement::is_live)
-        .map(|row| row.module)
-        .filter(|module| !is_held_back(module))
-        .collect())
+    build::with_all_they_need(
+        rows.into_iter()
+            .filter(Entitlement::is_live)
+            .map(|row| row.module)
+            .filter(|module| !is_held_back(module))
+            .collect(),
+    )
 }
 
 /// The live modules a write must not touch. The platform's own names are

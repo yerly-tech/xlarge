@@ -192,7 +192,7 @@ impl Registry {
             },
             "action"
         );
-        let ctx = ctx.for_one_call();
+        let ctx = ctx.for_action(def.name);
 
         // What a hook is shown, which is not what the handler is given.
         //
@@ -222,7 +222,7 @@ impl Registry {
         // in this workspace's database whether or not its module is granted
         // now, and a guard of a module this workspace never had finds none.
         for hook in self.hooks_for(def.name, When::Guard) {
-            let hook_ctx = ctx.for_one_call();
+            let hook_ctx = ctx.for_action(hook.name);
             (hook.handler)(hook_ctx.clone(), shown.clone(), None)
                 .await
                 .map_err(|err| err.with("hook", hook.name).with("because", hook.summary))?;
@@ -238,7 +238,7 @@ impl Registry {
             // handler's real before-image was dropped on the floor: the audit
             // chain then certified, by hash, a "before" that no record ever
             // had, with nothing in the entry to say a third module supplied it.
-            let hook_ctx = ctx.for_one_call();
+            let hook_ctx = ctx.for_action(hook.name);
             (hook.handler)(hook_ctx.clone(), shown.clone(), None)
                 .await
                 // The summary says, in words, what this hook is for. It was
@@ -370,7 +370,7 @@ impl Registry {
             if !self.may_run(ctx, hook) {
                 continue;
             }
-            let hook_ctx = ctx.for_one_call();
+            let hook_ctx = ctx.for_action(hook.name);
             if let Err(err) = (hook.handler)(
                 hook_ctx.clone(),
                 shown.clone(),

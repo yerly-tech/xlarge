@@ -392,6 +392,11 @@ fn extract_thrown(text: &str) -> Option<AppError> {
     if parsed.code.is_empty() {
         return None;
     }
+    // A write the connection itself refused (`db::Conn`) is the refusal
+    // `Ctx::refuse_read_only` makes, and the wire carries no status.
+    if parsed.code == "entitlement.read_only" {
+        parsed.status = 403;
+    }
     if parsed.code == "erasure.missing_table" {
         return Some(AppError::internal(parsed.code));
     }

@@ -2615,7 +2615,7 @@
 "audit.kind.support_thread" = "Mesajlar"
 
 # A trial (spec 145). The banner, the refusals, and the two reminders.
-"entitlement.read_only" = "Bu uygulama yalnızca okunur: kayıt açılmaz ve var olan değişmez."
+"entitlement.read_only" = "{app} yalnızca okunur: orada kayıt açılmaz ve var olan değişmez."
 "sign_up.too_many_apps" = "Bir deneme en çok 10 uygulamayla başlar. Gerisi deneme sürerken açılır."
 "sign_up.no_such_app" = "Böyle bir uygulama yok."
 "sign_up.not_in_this_plan" = "Bu uygulama bu planda yok."

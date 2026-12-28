@@ -16,6 +16,7 @@ use tokio::sync::Mutex;
 
 use crate::error::{AppError, Result};
 
+mod conn;
 mod connect;
 mod databases;
 mod guarded;
@@ -26,6 +27,7 @@ mod sign_in;
 mod tests;
 
 #[cfg(feature = "test-support")]
+pub use conn::Conn;
 pub use guarded::conflict_once;
 pub(crate) use guarded::first_real_error;
 use guarded::use_database;
@@ -507,7 +509,7 @@ impl WeakHandle {
     /// The handle again, while its connection is still open somewhere else.
     pub(crate) fn upgrade(&self) -> Option<Handle> {
         Some(Handle {
-            conn: self.conn.upgrade()?,
+            conn: self.conn.upgrade()?.into(),
             namespace: self.namespace.clone(),
             database: self.database.clone(),
             turn: self.turn.clone(),
@@ -534,7 +536,7 @@ pub struct Handle {
     /// partners at once had eight saves refused with "Specify a namespace to
     /// use". A handle was cloned for every request, so every request paid for
     /// a session and ran that race.
-    conn: Arc<Surreal<Any>>,
+    conn: Conn,
     namespace: String,
     database: String,
     /// Shared by every handle on the same database in this process.

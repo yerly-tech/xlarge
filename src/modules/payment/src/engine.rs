@@ -408,6 +408,7 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
         if counts(&invoice, attempt.amount_kurus)? && !counts(&invoice, asked_kurus)? {
             return Err(AppError::new("payment.amount_places").on_field("amount"));
         }
+        ctx.refuse_read_only("invoice", "payment.refund")?;
         Some(invoice)
     } else {
         None

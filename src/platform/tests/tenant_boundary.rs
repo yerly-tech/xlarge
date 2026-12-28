@@ -118,6 +118,18 @@ const COMPANY_PREDICATE: &str = "the fixed company predicate in `company::READ_I
 /// New entries go in this order: file path, then name.
 const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     (
+        "platform/src/db/conn.rs",
+        "text",
+        "the handle's own `query`, passing on what its caller wrote: every caller \
+         is held to this rule where it calls",
+    ),
+    (
+        "platform/src/db/conn.rs",
+        "refusal",
+        "one THROW built here from an action's name and a module's key, both the \
+         build's own",
+    ),
+    (
         "modules/accounting/src/ledger/journal.rs",
         "entry.sql",
         "the journal entry's own `format!` in `prepare`, which splices only the \
