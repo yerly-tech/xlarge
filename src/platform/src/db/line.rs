@@ -236,7 +236,6 @@ pub fn goes_on() {
 
 /// A failure of a request that has started no write is a read's, whatever the
 /// statement was: nothing the person asked for can have been saved.
-#[must_use]
 pub fn of_this_request(err: AppError) -> AppError {
     if DOING.try_with(Cell::get) == Ok(Doing::Reading) {
         err.of_a_read()
