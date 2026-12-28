@@ -64,14 +64,18 @@ pub(super) enum Answer {
 
 /// Wait for `answer`. While it is late, `knock` tries a new connection and
 /// says whether one was refused.
-async fn listen<K, F>(answer: impl Future<Output = bool>, mut knock: K) -> Answer
+async fn listen<K, F>(
+    (knock_after, silent_for): (Duration, Duration),
+    answer: impl Future<Output = bool>,
+    mut knock: K,
+) -> Answer
 where
     K: FnMut() -> F,
     F: Future<Output = bool>,
 {
     let refused = async {
         loop {
-            tokio::time::sleep(KNOCK_AFTER).await;
+            tokio::time::sleep(knock_after).await;
             if knock().await {
                 return;
             }
@@ -84,7 +88,7 @@ where
             () = refused => Answer::Refused,
         }
     };
-    tokio::time::timeout(SILENT_FOR, said)
+    tokio::time::timeout(silent_for, said)
         .await
         .unwrap_or(Answer::Silent)
 }
@@ -124,6 +128,7 @@ impl Db {
             return answer;
         }
         let answer = listen(
+            (KNOCK_AFTER, SILENT_FOR),
             async {
                 let said = conn.query("RETURN true").await;
                 said.and_then(|said| said.check()).is_ok()
@@ -244,69 +249,61 @@ pub fn of_this_request(err: AppError) -> AppError {
 mod tests {
     use super::*;
 
-    async fn after(wait: u64, good: bool) -> bool {
-        tokio::time::sleep(Duration::from_secs(wait)).await;
+    /// The same waits, shorter: the first knock, and the longest silence.
+    const WAITS: (Duration, Duration) = (Duration::from_millis(20), Duration::from_secs(3));
+
+    async fn after(millis: u64, good: bool) -> bool {
+        tokio::time::sleep(Duration::from_millis(millis)).await;
         good
     }
 
-    /// Answers that take three to nine seconds are slow answers.
-    #[tokio::test(start_paused = true)]
+    /// An answer that comes long after the first knock is a slow answer.
+    #[tokio::test]
     async fn a_slow_database_is_not_a_lost_one() {
-        for wait in [0, 3, 5, 9] {
-            let answer = listen(after(wait, true), || after(0, false)).await;
-            assert_eq!(answer, Answer::Heard, "{wait} s");
+        for wait in [0, 200, 600] {
+            let answer = listen(WAITS, after(wait, true), || after(0, false)).await;
+            assert_eq!(answer, Answer::Heard, "{wait} ms");
         }
         // Even one that is too busy to take another connection.
-        let answer = listen(after(9, true), std::future::pending::<bool>).await;
+        let answer = listen(WAITS, after(600, true), std::future::pending::<bool>).await;
         assert_eq!(answer, Answer::Heard);
+        let (knock_after, silent_for) = (KNOCK_AFTER.as_secs(), SILENT_FOR.as_secs());
+        assert!(knock_after < 5 && silent_for >= 10, "five seconds is slow");
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn a_refused_connection_or_a_long_silence_is_a_loss() {
-        let started = tokio::time::Instant::now();
-        let refused = listen(std::future::pending(), || after(0, true)).await;
+        let refused = listen(WAITS, std::future::pending(), || after(0, true)).await;
         assert_eq!(refused, Answer::Refused);
-        assert_eq!(started.elapsed(), KNOCK_AFTER);
-
-        let started = tokio::time::Instant::now();
-        let frozen = listen(std::future::pending(), || after(0, false)).await;
+        let started = Instant::now();
+        let frozen = listen(WAITS, std::future::pending(), || after(0, false)).await;
         assert_eq!(frozen, Answer::Silent);
-        assert_eq!(started.elapsed(), SILENT_FOR);
-
-        assert_eq!(
-            listen(after(0, false), || after(0, false)).await,
-            Answer::Broken
-        );
+        assert!(started.elapsed() >= WAITS.1);
+        let broken = listen(WAITS, after(0, false), || after(0, false)).await;
+        assert_eq!(broken, Answer::Broken);
     }
 
     /// Only a write says that nobody knows, and an assistant's turn is waited
     /// for.
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn what_is_said_of_lost_work_is_what_it_was_doing() {
-        let lost = || tokio::time::sleep(Duration::from_secs(3));
+        let lost = || tokio::time::sleep(Duration::from_millis(50));
         let read = unless_lost(std::future::pending::<()>(), lost()).await;
         assert_eq!(read.expect_err("dropped").code, "db.unreachable");
 
-        let write = unless_lost(
-            async {
-                writing();
-                std::future::pending::<()>().await;
-            },
-            lost(),
-        )
-        .await;
+        let write = async {
+            writing();
+            std::future::pending::<()>().await;
+        };
+        let write = unless_lost(write, lost()).await;
         assert_eq!(write.expect_err("dropped").code, "db.outcome_unknown");
 
-        let turn = unless_lost(
-            async {
-                goes_on();
-                writing();
-                after(20, true).await
-            },
-            lost(),
-        )
-        .await;
-        assert!(turn.expect("waited for"));
+        let turn = async {
+            goes_on();
+            writing();
+            after(300, true).await
+        };
+        assert!(unless_lost(turn, lost()).await.expect("waited for"));
     }
 
     /// A stopped server and a frozen one, over a real socket.

@@ -196,7 +196,6 @@ def hold_back():
         if left <= 0:
             return
         sleep(min(left, .1))
-    sleep(delay)
 
 
 def partner_write(frames):
@@ -381,29 +380,24 @@ def frozen_write():
 
 def measured():
     """Requests a second and p95 of a plain list, eight at a time."""
-    global delay
-    for delay in (0, .002):
-        asks.clear()
+    times = []
+
+    def ask(_):
+        before = monotonic()
+        status, body = action('warm', 'partners.list', {})
+        assert status == 200, (status, body[:100])
+        times.append(monotonic() - before)
+
+    with concurrent.futures.ThreadPoolExecutor(8) as people:
+        list(people.map(ask, range(80)))
+        times.clear()
         counting.set()
-        times = []
-
-        def ask(_):
-            before = monotonic()
-            assert action('warm', 'partners.list', {})[0] == 200
-            times.append(monotonic() - before)
-
-        with concurrent.futures.ThreadPoolExecutor(8) as people:
-            list(people.map(ask, range(80)))
-            times.clear()
-            asks.clear()
-            started = monotonic()
-            list(people.map(ask, range(800)))
-        took = monotonic() - started
-        counting.clear()
-        times.sort()
-        print(f'list, answers {delay * 1000:.0f} ms late: {800 / took:.1f} a second, '
-              f'p50 {times[400] * 1000:.0f} ms, p95 {times[760] * 1000:.0f} ms, '
-              f'{len(asks)} asks in {took:.1f} s', flush=True)
+        started = monotonic()
+        list(people.map(ask, range(800)))
+    took = monotonic() - started
+    times.sort()
+    print(f'list: {800 / took:.1f} a second, p50 {times[400] * 1000:.0f} ms, '
+          f'p95 {times[760] * 1000:.0f} ms, {len(asks)} asks in {took:.1f} s', flush=True)
 
 
 def runs():
@@ -499,11 +493,13 @@ if __name__ == '__main__':
     disconnected, armed, killed, received, ended = [threading.Event() for _ in range(5)]
     slow, freezing, frozen, counting = [threading.Event() for _ in range(4)]
     asks, saved = [], {}
-    delay = slow_since = 0
+    slow_since = 0
     with tempfile.TemporaryDirectory() as work, socketserver.ThreadingTCPServer(
             (HOST, 0), Relay) as relay, concurrent.futures.ThreadPoolExecutor(12) as pool:
         env = dict(os.environ, XLARGE_DB_USER='appserver', XLARGE_DB_PASS=PASSWORD,
-                   XLARGE_FILES=work + '/files', XLARGE_GUARD='on',
+                   XLARGE_FILES=work + '/files',
+                   # Eight hundred lists are past the door's own count.
+                   XLARGE_GUARD='testing' if '--measure' in sys.argv else 'on',
                    # A debug build's sign-in overflows the default stack.
                    RUST_MIN_STACK='16777216')
         relay.daemon_threads = True
