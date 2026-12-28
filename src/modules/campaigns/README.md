@@ -13,7 +13,7 @@ owner turns sending on.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners; uses crm, sales, communication |
-| Schema version | 9 |
+| Schema version | 10 |
 
 ## The rules the database keeps
 

@@ -9,7 +9,7 @@
 // opens at its own address already signed in, the session after `#` as the
 // demo's laboratory opens.
 
-import { createEffect, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { language, t } from "./i18n";
 import { toServer } from "./door";
@@ -159,39 +159,32 @@ function Form(props: { about: About }): JSX.Element {
   const [noTrial, setNoTrial] = createSignal(false);
   // The published list, in the language's currency. A late answer from the
   // previous ticks is dropped. The code request sends the keys, never a price.
-  const [prices, setPrices] = createSignal<Prices | null>(null);
-  createEffect(
-    () => (props.about.plans ? `${countryOf(language())}\n${apps().join(",")}` : ""),
-    (key) => {
-      if (!key) return;
-      const split = key.indexOf("\n");
-      const country = key.slice(0, split);
-      const keys = key.slice(split + 1);
-      setPrices((current) => (current?.list ? { currency: current.currency, list: current.list } : null));
-      let live = true;
-      const query = new URLSearchParams({ country, apps: keys });
-      void fetch(toServer(`/api/v1/prices?${query}`))
-        .then(async (response) => {
-          if (!live) return;
-          if (!response.ok) {
-            setPrices(null);
-            return;
-          }
-          setPrices((await response.json()) as Prices);
-        })
-        .catch(() => {
-          if (!live) return;
-          setPrices(null);
-        });
-      return () => {
-        live = false;
-      };
-    },
+  type Selection = { country: string; apps: string };
+  const selection = createMemo<Selection | null>(() =>
+    props.about.plans ? { country: countryOf(language()), apps: apps().join(",") } : null,
   );
-  const published = (): Prices | undefined => {
-    const body = prices();
-    return body?.list ? body : undefined;
-  };
+  const [prices, setPrices] = createSignal<{ for: Selection; body: Prices } | null>(null);
+  createEffect(selection, (chosen) => {
+    if (!chosen) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void fetch(toServer(`/api/v1/prices?${new URLSearchParams(chosen)}`), { signal })
+      .then(async (response) => {
+        const body: Prices | null = response.ok ? await response.json() : null;
+        if (!signal.aborted) setPrices(body ? { for: chosen, body } : null);
+      })
+      .catch(() => {
+        if (!signal.aborted) setPrices(null);
+      });
+    return () => controller.abort();
+  });
+  const published = createMemo(() => {
+    const result = prices();
+    const chosen = selection();
+    if (!result?.body.list || result.for.country !== chosen?.country) return;
+    // The trial currency still applies while a different set of apps is priced.
+    return result.for === chosen ? result.body : { ...result.body, picked: undefined };
+  });
 
   async function send(url: string, body: unknown): Promise<Record<string, unknown> | null> {
     setBusy(true);

@@ -1,0 +1,4 @@
+- Receiving or issuing stock now opens Batches after the move succeeds, so a completed form no longer looks ready to submit again.
+- A fully paid invoice shows zero customer credit without a minus sign.
+- Stock receipts and issues accept a decimal comma for quantities and receipt values. The example matches the selected language.
+- Draft and submitted purchase orders show the quantity warning and lock as flags alongside dropshipping.

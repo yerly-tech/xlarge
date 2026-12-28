@@ -11,7 +11,7 @@ objective, read from them.
 | Edition | community |
 | Group | organisation |
 | Depends on | employees |
-| Schema version | 3 |
+| Schema version | 4 |
 
 ## The rules the database keeps
 

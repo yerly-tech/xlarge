@@ -1291,8 +1291,11 @@ async fn a_product_invoices_on_ordered_quantity_unless_it_says_delivered() -> Re
 #[test]
 fn the_readme_names_the_schema_version() {
     let readme = include_str!("../README.md");
+    let version = xlarge_module_products::manifest()
+        .expect("manifest")
+        .schema_version;
     assert!(
-        readme.contains("| Schema version | 11 |"),
-        "schema.surql and module.toml are at version 11"
+        readme.contains(&format!("| Schema version | {version} |")),
+        "the readme does not name schema version {version}"
     );
 }

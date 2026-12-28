@@ -2,7 +2,7 @@ key = "partners"
 name = "Partners"
 group = "master_data"
 edition = "community"
-schema_version = 14
+schema_version = 15
 depends_on = []
 answers_by_name = ["partners.list"]
 

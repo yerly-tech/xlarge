@@ -928,7 +928,17 @@ mod tests {
                 .expect("metadata")
                 .permissions()
                 .mode();
-            assert_eq!(mode & 0o777, 0o644);
+            // The non-secret file is created with 0644, subject to the
+            // process umask. Measure that mode without changing the mask.
+            use std::os::unix::fs::OpenOptionsExt;
+            let ordinary = std::fs::OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o644)
+                .open(folder.join("ordinary"))
+                .expect("create a non-secret file");
+            let expected = ordinary.metadata().expect("metadata").permissions().mode();
+            assert_eq!(mode & 0o777, expected & 0o777);
         }
         std::fs::remove_dir_all(&folder).ok();
     }
