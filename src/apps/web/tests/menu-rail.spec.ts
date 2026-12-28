@@ -31,6 +31,44 @@ async function holdsFocus(page: Page, selector: string): Promise<boolean> {
   return page.evaluate((within) => document.querySelector(within)?.contains(document.activeElement) ?? false, selector);
 }
 
+test("a late landing screen leaves the chosen group and keyboard focus in place", async ({ page }) => {
+  const token = await signIn(page);
+  const text = await labels(page);
+  const { rail, menu } = parts(page, text);
+  const home = (await shell(page, token)).nav[0]!;
+  const landing = rail.getByRole("button", { name: text(`shell.group.${home.group}`), exact: true });
+  const commercial = rail.getByRole("button", { name: text("shell.group.commercial"), exact: true });
+
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let ready!: () => void;
+  const answered = new Promise<void>((resolve) => { ready = resolve; });
+  await page.route("**/api/v1/action", async (route) => {
+    if (route.request().postDataJSON().action?.name !== home.screen) return route.continue();
+    const response = await route.fetch();
+    ready();
+    await held;
+    await route.fulfill({ response });
+  });
+
+  await page.reload();
+  await answered;
+  await commercial.press("Enter");
+  await expect(commercial).toHaveAttribute("aria-pressed", "true");
+  await commercial.press("ArrowRight");
+  const first = menu.locator("button[data-menu-entry]").first();
+  await expect(first).toBeFocused();
+  release();
+  await expect(landing).toHaveAttribute("aria-current", "true");
+  await expect(commercial).toHaveAttribute("aria-pressed", "true");
+  await expect(first).toBeFocused();
+
+  // Opening even that same screen deliberately should take the panel to it.
+  await page.getByRole("searchbox", { name: text("shell.menu_search") }).fill(text(home.label));
+  await menu.getByRole("button", { name: text(home.label), exact: true }).click();
+  await expect(landing).toHaveAttribute("aria-pressed", "true");
+});
+
 test("at 1280 px the rail and its panel, at 1100 the rail alone, at 390 the drawer", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const token = await signIn(page);

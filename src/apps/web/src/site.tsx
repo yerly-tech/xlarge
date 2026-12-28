@@ -544,17 +544,24 @@ const SELF_HOSTED_NEEDS = [
 ] as const;
 
 const SELF_HOSTED_PREPARE = `git clone https://github.com/yerly-tech/xlarge && cd xlarge
+(
+set -eu
+umask 077
 [ -e deploy/.env ] || {
+  root=$(openssl rand -hex 32)
   sed '/^XLARGE_DB_PASSWORD=/d' deploy/.env.example > deploy/.env
-  chmod 600 deploy/.env && openssl rand -hex 32 | sed 's/^/XLARGE_DB_PASSWORD=/' >> deploy/.env
+  echo "XLARGE_DB_PASSWORD=$root" >> deploy/.env
 }
+chmod 600 deploy/.env
 mkdir -p deploy/secrets
 chmod 700 deploy/secrets
-openssl rand -hex 32 > deploy/secrets/db_password
-printf "USE NS yerly;\\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\\n" "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
+[ -s deploy/secrets/db_password ] || openssl rand -hex 32 > deploy/secrets/db_password
+printf "USE NS yerly;\\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\\n" \\
+  "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
 [ -e deploy/secrets/smtp_url ] || : > deploy/secrets/smtp_url
 chmod 644 deploy/secrets/*
-docker compose -f deploy/docker-compose.yml up -d --build`;
+docker compose -f deploy/docker-compose.yml up -d --build
+)`;
 
 const SELF_HOSTED_WORKSPACE = `docker compose -f deploy/docker-compose.yml exec server xlarge-server admin tenant create --tenant acme --name "Acme Workshop" --owner you@example.com --vertical workshop
 

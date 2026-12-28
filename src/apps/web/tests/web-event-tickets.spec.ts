@@ -122,8 +122,6 @@ test("a paid ticket stays pending on transfer and shows no QR", async ({ page })
 
 async function menu(page: Page, label: string): Promise<void> {
   const entry = page.getByRole("button", { name: label, exact: true });
-  // The shell draws its menu after the page loads; this waits for it.
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await revealEntry(page, entry, label);
   await entry.click();
 }

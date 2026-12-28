@@ -766,6 +766,7 @@ function App() {
               <Sidebar
                 here={here()}
                 current={current()}
+                navigation={surface.navigation()}
                 drawer={drawer()}
                 closeDrawer={() => setDrawer(false)}
                 toggle={() => menuToggle}
