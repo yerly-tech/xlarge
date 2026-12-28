@@ -14,7 +14,7 @@
 "esign.key_exists" = "This workspace already has a signing key."
 "esign.page.title" = "Verification"
 "esign.page.missing" = "This record was not found."
-"esign.page.found" = "This record was verified."
+"esign.page.found" = "This record exists here."
 "esign.page.companyName" = "Company"
 "esign.page.yes" = "Yes"
 "esign.page.no" = "No"

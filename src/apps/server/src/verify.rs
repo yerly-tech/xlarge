@@ -96,8 +96,9 @@ fn shown_value(dict: &serde_json::Value, key: &str, value: &serde_json::Value) -
         "kind" => "esign.signature_kind",
         _ => return Some(text.clone()),
     };
+    // A value this build has no word for is shown as it came.
     let label = word(dict, &format!("{prefix}.{text}"));
-    (!label.is_empty()).then(|| label.to_owned())
+    Some(if label.is_empty() { text } else { label }.to_owned())
 }
 
 fn localized_rows(dict: &serde_json::Value, lang: &str, mut value: serde_json::Value) -> String {
@@ -412,6 +413,45 @@ mod tests {
                     assert!(!rows.contains(denied), "{rows}");
                 }
             }
+        }
+    }
+
+    /// A value this build has no word for is shown as it came. Left out, the
+    /// page would be silent about something the record does say.
+    #[test]
+    fn a_value_without_a_word_shows_its_code() {
+        for language in ["tr", "en", "de"] {
+            let dict = crate::modules::dictionary(language).unwrap();
+            let value = serde_json::json!({
+                "meaning": "witnessed", "documentKind": "waybill", "kind": "<advanced>",
+            });
+            let rows = localized_rows(&dict, language, value);
+            for (key, code) in [
+                ("meaning", "witnessed"),
+                ("documentKind", "waybill"),
+                ("kind", "&lt;advanced&gt;"),
+            ] {
+                let label = word(&dict, &format!("esign.page.{key}"));
+                assert!(
+                    rows.contains(&format!("<dt>{label}</dt><dd>{code}</dd>")),
+                    "{rows}"
+                );
+            }
+        }
+    }
+
+    /// The page looks the record up and does not check its signature, so it
+    /// says the record is here and nothing about it being genuine.
+    #[test]
+    fn the_page_claims_no_more_than_that_the_record_is_here() {
+        // turkish-on-purpose: the sentence the public page shows in Turkish.
+        for (language, sentence) in [
+            ("tr", "Bu kayıt burada var."),
+            ("en", "This record exists here."),
+            ("de", "Dieser Eintrag ist hier vorhanden."),
+        ] {
+            let dict = crate::modules::dictionary(language).unwrap();
+            assert_eq!(word(&dict, "esign.page.found"), sentence);
         }
     }
 }

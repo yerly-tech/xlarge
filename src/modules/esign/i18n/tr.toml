@@ -14,7 +14,7 @@
 "esign.key_exists" = "Bu çalışma alanının zaten bir imza anahtarı var."
 "esign.page.title" = "Doğrulama"
 "esign.page.missing" = "Bu kayıt bulunamadı."
-"esign.page.found" = "Bu kayıt doğrulandı."
+"esign.page.found" = "Bu kayıt burada var."
 "esign.page.companyName" = "Şirket"
 "esign.page.yes" = "Evet"
 "esign.page.no" = "Hayır"

@@ -327,15 +327,14 @@ async fn write_signature(
     let digest = digest(bytes);
     // Only the issuer explicitly printed by the source. Neither the current
     // workspace nor the signer's company identifies a historical document.
-    #[derive(serde::Deserialize)]
-    struct Issuer {
-        #[serde(rename = "companyName")]
-        name: String,
-    }
-    let company_name = serde_json::from_slice::<Issuer>(bytes)
+    // Text in the document's own object, as long as the signer's name may be.
+    let company_name = serde_json::from_slice::<serde_json::Value>(bytes)
         .ok()
-        .map(|issuer| issuer.name)
-        .filter(|name| !name.trim().is_empty());
+        .and_then(|document| {
+            let name = document.as_object()?.get("companyName")?.as_str()?.trim();
+            let kept: String = name.chars().take(200).collect();
+            Some(kept.trim_end().to_owned()).filter(|name| !name.is_empty())
+        });
     let user = xlarge_platform::identity::get_by_id(ctx.handle(), ctx.actor()).await?;
     let name: String = user.name.chars().take(200).collect();
     if name.trim().is_empty() {

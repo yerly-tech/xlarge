@@ -14,7 +14,7 @@
 "esign.key_exists" = "Dieser Arbeitsbereich hat bereits einen Signaturschlüssel."
 "esign.page.title" = "Prüfung"
 "esign.page.missing" = "Dieser Eintrag wurde nicht gefunden."
-"esign.page.found" = "Dieser Eintrag wurde bestätigt."
+"esign.page.found" = "Dieser Eintrag ist hier vorhanden."
 "esign.page.companyName" = "Unternehmen"
 "esign.page.yes" = "Ja"
 "esign.page.no" = "Nein"

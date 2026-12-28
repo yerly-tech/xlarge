@@ -19,7 +19,8 @@ accredited provider's qualified signature, if one is contracted, is not here
 ## Where the signed bytes come from
 
 When a signed JSON document carries the printed issuer in its top-level
-`companyName`, the signature keeps that name for public verification.
+`companyName`, the signature keeps that name for public verification, up to
+the 200 characters a signer's name has. A name that is not text is left out.
 Other formats and earlier signatures omit it. Public certificate and
 calibration lookups can supply the same field from the frozen document.
 The current workspace name never substitutes for a missing issuer.
