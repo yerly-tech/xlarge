@@ -7,7 +7,8 @@
 
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
-import { t } from "./i18n";
+import { figureIn, typedInto } from "./checks";
+import { refusalText, t } from "./i18n";
 import { toServer } from "./door";
 import { PROTOCOL_VERSION, type Component } from "./protocol";
 import { request } from "./request";
@@ -66,8 +67,21 @@ export function PosOffline(props: {
   const [online, setOnline] = createSignal(lineIsUp());
   const [till, setTill] = createSignal(rememberedTill());
   const [product, setProduct] = createSignal("");
-  const [qty, setQty] = createSignal("1");
-  const [cash, setCash] = createSignal("");
+  // The two boxes that hold a number, with the language each was typed in.
+  const [figures, setFigures] = createSignal<Record<string, unknown>>({ qty: "1", cash: "" });
+  const [unsure, setUnsure] = createSignal<Record<string, string> | null>(null);
+  const typeIn = (box: "qty" | "cash", text: string) => {
+    setUnsure(null);
+    setFigures(typedInto(figures(), box, text));
+  };
+  /** The number in a box, or nothing when it is empty or could be two: the
+   *  person is asked here, since the sale is sent when they are long gone. */
+  const figureOf = (box: "qty" | "cash"): string => {
+    const figure = figureIn(figures(), box) ?? String(figures()[box] ?? "").trim();
+    if (typeof figure === "string") return figure;
+    setUnsure(figure);
+    return "";
+  };
   const [lines, setLines] = createSignal<QueuedLine[]>([]);
   let store: QueueStore | null = null;
 
@@ -141,16 +155,16 @@ export function PosOffline(props: {
   function addLine(event: Event): void {
     event.preventDefault();
     const sku = product().trim();
-    const amount = qty().trim();
+    const amount = figureOf("qty");
     if (!sku || !amount) return;
     setLines([...lines(), { product: sku, qty: amount }]);
     setProduct("");
-    setQty("1");
+    setFigures({ ...figures(), qty: "1" });
   }
 
   async function queueSale(): Promise<void> {
     const id = till().trim();
-    const taken = cash().trim();
+    const taken = figureOf("cash");
     const queued = lines();
     if (!id || queued.length === 0 || !taken) return;
     rememberTill(id);
@@ -160,7 +174,7 @@ export function PosOffline(props: {
       return;
     }
     setLines([]);
-    setCash("");
+    setFigures({ ...figures(), cash: "" });
     await refresh();
   }
 
@@ -221,8 +235,8 @@ export function PosOffline(props: {
                   {t(named().qty)}
                   <input
                     class="xl-input"
-                    value={qty()}
-                    onInput={(event) => setQty(event.currentTarget.value)}
+                    value={String(figures().qty)}
+                    onInput={(event) => typeIn("qty", event.currentTarget.value)}
                   />
                 </label>
                 <button type="button" class="xl-button" onClick={addLine}>
@@ -244,10 +258,17 @@ export function PosOffline(props: {
               {t(named().cash)}
               <input
                 class="xl-input"
-                value={cash()}
-                onInput={(event) => setCash(event.currentTarget.value)}
+                value={String(figures().cash)}
+                onInput={(event) => typeIn("cash", event.currentTarget.value)}
               />
             </label>
+            <Show when={unsure()}>
+              {(figure) => (
+                <p role="alert" class="xl-field-error">
+                  {refusalText("field.ambiguous_number", figure())}
+                </p>
+              )}
+            </Show>
             <button type="submit" class="xl-button xl-button-primary w-fit">
               {t(named().queue)}
             </button>

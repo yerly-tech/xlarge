@@ -129,7 +129,7 @@ pub async fn give(ctx: Ctx, input: serde_json::Value) -> Result<serde_json::Valu
     let mut added = the_list(&user);
     ctx.remember(&serde_json::json!({ "added": added }));
     added.push(permission.to_string());
-    let stored = identity::store_added(ctx.handle(), &user.id, added).await?;
+    let stored = identity::add_permission(ctx.handle(), &user.id, added).await?;
     out(&serde_json::json!({ "added": the_list(&stored) }))
 }
 
@@ -266,6 +266,7 @@ pub(super) fn person_for_the_screen(
     ctx: &Ctx,
     person: &identity::User,
     second_step: bool,
+    last_owner: bool,
 ) -> Result<serde_json::Value> {
     let mut shown =
         serde_json::to_value(person).map_err(|_| AppError::internal("action.bad_output"))?;
@@ -282,6 +283,8 @@ pub(super) fn person_for_the_screen(
         let roles: Vec<_> = Role::ALL
             .into_iter()
             .filter(|role| super::shared::guard_authority(ctx, person, Some(*role)).is_ok())
+            // Somebody has to own the workspace: the last owner stays one.
+            .filter(|role| !last_owner || *role == Role::Owner)
             .map(Role::as_str)
             .collect();
         shown["roles"] = serde_json::json!(roles);

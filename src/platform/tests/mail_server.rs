@@ -987,3 +987,413 @@ async fn a_fresh_invitation_never_opens_an_active_account_or_a_managers_owner() 
     assert_eq!(code_of(&denied), "identity.invitation_unavailable");
     Ok(())
 }
+
+/// Somebody invited as staff: how the screens name them, and the code shown.
+async fn invited(ready: &Ready, by: &Ctx, email: &str) -> Result<(serde_json::Value, String)> {
+    let made = ready
+        .call(
+            by,
+            "identity.invite",
+            serde_json::json!({"email": email, "role": "staff"}),
+        )
+        .await?;
+    let code = made["oneTimeCode"].as_str().expect("a code").to_string();
+    Ok((serde_json::json!({"id": made["id"]}), code))
+}
+
+async fn role_becomes(ready: &Ready, by: &Ctx, email: &str, role: &str) -> Result<()> {
+    ready
+        .call(
+            by,
+            "identity.set_role",
+            serde_json::json!({"email": email, "role": role}),
+        )
+        .await?;
+    Ok(())
+}
+
+async fn given_a_password(ready: &Ready, by: &Ctx, email: &str) -> Result<()> {
+    ready
+        .call(
+            by,
+            "identity.set_password",
+            serde_json::json!({"email": email, "password": PASSWORD}),
+        )
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_managers_code_for_staff_does_not_open_the_owner_they_became() -> Result<()> {
+    let ready = ready().await?;
+    let (target, code) = invited(&ready, &ready.manager, "rise@acme.com").await?;
+    role_becomes(&ready, &ready.owner, "rise@acme.com", "owner").await?;
+    // The manager may not renew it now, nor set a password for it.
+    let grant = identity::sign_in_with_code(&ready.handle, "rise@acme.com", &code).await;
+    let role = match &grant {
+        Ok(grant) => format!(
+            "{:?}",
+            identity::authenticate(&ready.handle, &grant.token)
+                .await?
+                .role
+        ),
+        Err(err) => err.code.to_string(),
+    };
+    assert!(
+        grant.is_err(),
+        "the manager's old code opened the account as {role}"
+    );
+    // The owner's page says what is left to do, and the owner can do it.
+    let shown = ready
+        .call(&ready.owner, "identity.person", target.clone())
+        .await?;
+    assert_eq!(shown["needsFreshCode"], true, "{shown}");
+    let fresh = ready
+        .call(&ready.owner, "identity.renew_invitation", target.clone())
+        .await?;
+    let shown = ready
+        .call(&ready.owner, "identity.person", target.clone())
+        .await?;
+    assert_ne!(shown["needsFreshCode"], true, "{shown}");
+    let grant = identity::sign_in_with_code(
+        &ready.handle,
+        "rise@acme.com",
+        fresh["oneTimeCode"].as_str().expect("a code"),
+    )
+    .await?;
+    assert_eq!(
+        identity::authenticate(&ready.handle, &grant.token)
+            .await?
+            .role,
+        Role::Owner
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_renewed_code_does_not_open_a_higher_role_either() -> Result<()> {
+    let ready = ready().await?;
+    let (target, _) = invited(&ready, &ready.owner, "rise2@acme.com").await?;
+    let code = ready
+        .call(&ready.manager, "identity.renew_invitation", target)
+        .await?["oneTimeCode"]
+        .as_str()
+        .expect("a code")
+        .to_string();
+    role_becomes(&ready, &ready.owner, "rise2@acme.com", "owner").await?;
+    assert!(
+        identity::sign_in_with_code(&ready.handle, "rise2@acme.com", &code)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+/// The code is bound to the role it was made for, whatever wrote the role: a
+/// write that forgets to end the codes still opens nothing more with them.
+#[tokio::test]
+async fn an_invitations_code_is_good_for_its_own_role_only() -> Result<()> {
+    let ready = ready().await?;
+    let (_, code) = invited(&ready, &ready.manager, "bound@acme.com").await?;
+    ready
+        .handle
+        .conn()
+        .query("UPDATE app_user SET role = 'owner' WHERE email = 'bound@acme.com'")
+        .await
+        .and_then(|reply| reply.check())
+        .map_err(AppError::from)?;
+    assert!(
+        identity::sign_in_with_code(&ready.handle, "bound@acme.com", &code)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_change_of_role_ends_a_mailed_code_and_a_reset_link() -> Result<()> {
+    let ready = ready().await?;
+    let email = "mailed@acme.com";
+    invited(&ready, &ready.manager, email).await?;
+    let mailed = identity::request_code(&ready.handle, email)
+        .await?
+        .expect("a code");
+    let reset = xlarge_platform::reset::ask(&ready.handle, email, "caller", Utc::now())
+        .await?
+        .mail
+        .expect("a link");
+    // Down as well as up: the rule is every living code, not only a raise's.
+    role_becomes(&ready, &ready.owner, email, "operator").await?;
+    assert!(
+        identity::sign_in_with_code(&ready.handle, email, &mailed.code)
+            .await
+            .is_err()
+    );
+    assert!(
+        xlarge_platform::reset::reset(&ready.handle, &reset.token, PASSWORD)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_password_somebody_else_set_does_not_survive_a_raise() -> Result<()> {
+    let ready = ready().await?;
+    for (email, used) in [("pw@acme.com", false), ("pw-used@acme.com", true)] {
+        let (target, _) = invited(&ready, &ready.manager, email).await?;
+        given_a_password(&ready, &ready.manager, email).await?;
+        if used {
+            // Nobody can say who typed it: whoever set it could have.
+            identity::sign_in(&ready.handle, email, PASSWORD).await?;
+        }
+        role_becomes(&ready, &ready.owner, email, "owner").await?;
+        assert!(
+            identity::sign_in(&ready.handle, email, PASSWORD)
+                .await
+                .is_err(),
+            "{email}"
+        );
+        // Nobody is left outside: a fresh code opens it, made by an owner.
+        let shown = ready
+            .call(&ready.owner, "identity.person", target.clone())
+            .await?;
+        assert_eq!(shown["needsFreshCode"], true, "{shown}");
+        assert!(
+            ready
+                .call(&ready.manager, "identity.renew_invitation", target.clone())
+                .await
+                .is_err()
+        );
+        let fresh = ready
+            .call(&ready.owner, "identity.renew_invitation", target)
+            .await?;
+        identity::sign_in_with_code(
+            &ready.handle,
+            email,
+            fresh["oneTimeCode"].as_str().expect("a code"),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_password_of_their_own_survives_a_raise_and_a_given_one_a_lower_role() -> Result<()> {
+    let ready = ready().await?;
+    let email = "own@acme.com";
+    invited(&ready, &ready.manager, email).await?;
+    given_a_password(&ready, &ready.manager, email).await?;
+    let grant = identity::sign_in(&ready.handle, email, PASSWORD).await?;
+    let files = Store::in_memory();
+    let me = Ctx::open(&ready.db, &files, "acme", &grant.token).await?;
+    let own = "one I chose myself";
+    ready
+        .call(
+            &me,
+            "auth.change_password",
+            serde_json::json!({"password": own}),
+        )
+        .await?;
+    role_becomes(&ready, &ready.owner, email, "owner").await?;
+    identity::sign_in(&ready.handle, email, own).await?;
+
+    // Lowered: what the password opens is less than it was given for.
+    let email = "lower@acme.com";
+    ready
+        .call(
+            &ready.owner,
+            "identity.invite",
+            serde_json::json!({"email": email, "role": "manager"}),
+        )
+        .await?;
+    given_a_password(&ready, &ready.owner, email).await?;
+    role_becomes(&ready, &ready.owner, email, "staff").await?;
+    identity::sign_in(&ready.handle, email, PASSWORD).await?;
+    Ok(())
+}
+
+/// A delegation lends an owner's whole authority, and an added permission a
+/// part of it: neither is what the code or the password was given for.
+#[tokio::test]
+async fn a_delegation_and_an_added_permission_end_the_ways_in_somebody_else_holds() -> Result<()> {
+    let ready = ready().await?;
+    for (email, role, action, permission) in [
+        ("lent@acme.com", "manager", "identity.delegate", None),
+        (
+            "added@acme.com",
+            "staff",
+            "identity.give",
+            Some("identity.read"),
+        ),
+    ] {
+        let made = ready
+            .call(
+                &ready.manager,
+                "identity.invite",
+                serde_json::json!({"email": email, "role": role}),
+            )
+            .await?;
+        let code = made["oneTimeCode"].as_str().expect("a code").to_string();
+        let mut asked = serde_json::json!({"id": made["id"]});
+        if let Some(permission) = permission {
+            asked["permission"] = permission.into();
+        }
+        ready.call(&ready.owner, action, asked).await?;
+        assert!(
+            identity::sign_in_with_code(&ready.handle, email, &code)
+                .await
+                .is_err(),
+            "{action} left the code"
+        );
+        // And the manager cannot make themselves another way in.
+        for (action, input) in [
+            (
+                "identity.renew_invitation",
+                serde_json::json!({"id": made["id"]}),
+            ),
+            (
+                "identity.set_password",
+                serde_json::json!({"email": email, "password": PASSWORD}),
+            ),
+        ] {
+            let refused = ready
+                .call(&ready.manager, action, input)
+                .await
+                .expect_err(action);
+            assert_eq!(code_of(&refused), "action.not_allowed", "{action}");
+        }
+    }
+    Ok(())
+}
+
+/// Offered is taken: every role the page offers, the action accepts.
+#[tokio::test]
+async fn every_role_offered_is_a_role_the_action_takes() -> Result<()> {
+    let ready = ready().await?;
+    let owner = identity::get_user(&ready.handle, "owner@acme.com").await?;
+    let shown = ready
+        .call(
+            &ready.owner,
+            "identity.person",
+            serde_json::json!({"id": owner.id}),
+        )
+        .await?;
+    let offered = shown["roles"].as_array().cloned().unwrap_or_default();
+    let mut refused = Vec::new();
+    for role in &offered {
+        let set = ready
+            .call(
+                &ready.owner,
+                "identity.set_role",
+                serde_json::json!({"email": "owner@acme.com", "role": role}),
+            )
+            .await;
+        if let Err(err) = set {
+            refused.push(format!("{role} {}", err.code));
+        }
+    }
+    assert!(refused.is_empty(), "offered and refused: {refused:?}");
+    // With a second owner, the first is offered every role again.
+    invited(&ready, &ready.owner, "second@acme.com").await?;
+    role_becomes(&ready, &ready.owner, "second@acme.com", "owner").await?;
+    ready
+        .handle
+        .conn()
+        .query("UPDATE app_user SET state = 'active' WHERE email = 'second@acme.com'")
+        .await
+        .and_then(|reply| reply.check())
+        .map_err(AppError::from)?;
+    let shown = ready
+        .call(
+            &ready.owner,
+            "identity.person",
+            serde_json::json!({"id": owner.id}),
+        )
+        .await?;
+    assert_eq!(shown["roles"].as_array().map(Vec::len), Some(5), "{shown}");
+    Ok(())
+}
+
+/// An API key reads its person's role at each use. One an owner made is the
+/// owner's to give; one a manager made, on an owner's lent authority, does not
+/// become an owner's when its person does.
+#[tokio::test]
+async fn a_key_a_manager_made_does_not_rise_with_its_person() -> Result<()> {
+    let ready = ready().await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_platform::actions::definitions())?;
+    registry.add(xlarge_platform::apikeys::definitions())?;
+    let email = "keyed@acme.com";
+    invited(&ready, &ready.owner, email).await?;
+    let manager = identity::get_user(&ready.handle, "manager@acme.com").await?;
+    ready
+        .call(
+            &ready.owner,
+            "identity.delegate",
+            serde_json::json!({"id": manager.id}),
+        )
+        .await?;
+    let grant = identity::sign_in(&ready.handle, "manager@acme.com", PASSWORD).await?;
+    let files = Store::in_memory();
+    let lent = Ctx::open(&ready.db, &files, "acme", &grant.token).await?;
+    let mut secrets = Vec::new();
+    for by in [&lent, &ready.owner] {
+        let made = registry
+            .call(
+                by,
+                "apikeys.add",
+                serde_json::json!({"name": "reader", "person": email}),
+            )
+            .await?;
+        secrets.push(made["secret"].as_str().expect("a secret").to_string());
+    }
+    role_becomes(&ready, &ready.owner, email, "owner").await?;
+    let managers = identity::authenticate(&ready.handle, &secrets[0]).await;
+    assert_eq!(managers.expect_err("ended").code, "apikeys.not_live");
+    let owners = identity::authenticate(&ready.handle, &secrets[1]).await?;
+    assert_eq!(owners.role, Role::Owner);
+    Ok(())
+}
+
+/// The change an approver lets through ends the same ways in as the one an
+/// owner makes at once.
+#[tokio::test]
+async fn an_approved_change_of_role_ends_the_same_ways_in() -> Result<()> {
+    let ready = ready().await?;
+    let effect = xlarge_platform::actions::sensitive_effects()
+        .into_iter()
+        .find(|effect| effect.action == "identity.set_role")
+        .expect("the role change can wait for a yes");
+    for (email, given) in [("asked@acme.com", false), ("asked-pw@acme.com", true)] {
+        let (target, code) = invited(&ready, &ready.manager, email).await?;
+        if given {
+            given_a_password(&ready, &ready.manager, email).await?;
+        }
+        ready
+            .handle
+            .guarded(effect.body)
+            .bind("about", target["id"].clone())
+            .bind(
+                "input",
+                serde_json::json!({"email": email, "role": "owner"}),
+            )
+            .run()
+            .await?;
+        assert_eq!(
+            identity::get_user(&ready.handle, email).await?.role()?,
+            Role::Owner
+        );
+        assert!(
+            identity::sign_in_with_code(&ready.handle, email, &code)
+                .await
+                .is_err()
+        );
+        assert!(
+            identity::sign_in(&ready.handle, email, PASSWORD)
+                .await
+                .is_err()
+        );
+    }
+    Ok(())
+}

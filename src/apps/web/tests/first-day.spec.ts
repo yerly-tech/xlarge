@@ -29,6 +29,7 @@ test("a new colleague gets one code, a role and a searchable permission list", a
   await openEntry(page, text("identity.nav.people"));
   await expect(handover).toHaveCount(0);
   await page.getByRole("button", { name: email, exact: true }).click();
+  await expect(page.getByText(text("identity.text.needs_fresh_code"))).toHaveCount(0);
   await page.getByRole("button", { name: text("identity.action.renew_invitation") }).click();
   await expect(handover).toHaveText(/#sign-in-with-code \d{6}$/);
   const fresh = (await handover.innerText()).split(" ")[1]!;
@@ -40,6 +41,8 @@ test("a new colleague gets one code, a role and a searchable permission list", a
   await dialog.getByRole("button", { name: text("identity.action.set_role") }).click();
   await dialog.getByRole("button", { name: text("action.yes_go_ahead") }).click();
   await expect(dialog).toHaveCount(0);
+  // The code above was for another role: the screen says to make a new one.
+  await expect(page.getByText(text("identity.text.needs_fresh_code"), { exact: true })).toBeVisible();
   await page.getByRole("button", { name: text("identity.action.add"), exact: true }).click();
   await dialog.getByRole("searchbox").fill(text("employees.module_name"));
   const list = dialog.getByRole("combobox");

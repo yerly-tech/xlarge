@@ -4,6 +4,7 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack } from "soli
 import { For, Show, type JSX } from "@solidjs/web";
 import { atPath, AUTOFILL, MORE, type AppError, type Component } from "../protocol";
 import { defaultOf, draftKey } from "../checks";
+import { typingIn } from "../typing";
 import { Icon } from "../icons";
 import { FieldMark } from "../mark";
 import { closeCamera, hasCamera, openCamera, readFrom } from "../camera";
@@ -321,11 +322,15 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
   // accessibility audit), and a required one says so in words: the asterisk
   // is for the eye and is not read (spec 213, 2B). The words are the ones a
   // blank box is refused with; while a refusal shows, it is what is read.
+  // The person is taken to it unless they are already typing somewhere else:
+  // then it is said under its own box and waits there.
   createEffect(error, (refused) => {
     if (!refused) return;
     requestAnimationFrame(() => {
       const field = document.getElementById(fieldId);
       if (error() !== refused || !field?.getClientRects().length) return;
+      const typing = typingIn();
+      if (typing && typing !== field) return;
       if (Object.keys(props.ctx.errors())[0] !== name()) return;
       field.focus({ preventScroll: true });
       field.scrollIntoView({ block: "center" });

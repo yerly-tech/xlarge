@@ -32,6 +32,8 @@ import {
   type WireComponent,
 } from "./protocol";
 import { language, loadScreenWords, t } from "./i18n";
+import { typedInto } from "./checks";
+import { typingIn } from "./typing";
 import { headers, setToken, token } from "./session";
 import { describe, workspace } from "./workspace";
 import { toServer } from "./door";
@@ -1385,7 +1387,7 @@ export function createSurface(
     again: () => void again(),
     find: (id) => components().find((component) => component.id === id),
     draft,
-    setDraft: (field, value) => setDraftState({ ...draft(), [field]: value }),
+    setDraft: (field, value) => setDraftState(typedInto(draft(), field, value)),
     openedDialog,
     closeOpenedDialog: dropHeld,
     highlight,
@@ -1397,6 +1399,7 @@ export function createSurface(
       // The box is marked by the drawing, so this asks for it after the mark
       // is there (the accessibility audit).
       queueMicrotask(() => {
+        if (typingIn()) return;
         const marked = Array.from(document.querySelectorAll<HTMLElement>('[aria-invalid="true"]'));
         (marked.find((element) => element.offsetParent !== null) ?? marked[0])?.focus();
       });

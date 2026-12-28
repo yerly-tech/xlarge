@@ -645,7 +645,13 @@ async fn password_hash_of(handle: &Handle, user_id: &str) -> Result<Option<Strin
         .await
         .map_err(AppError::from)?;
     let hashes: Vec<Option<String>> = response.take(0).map_err(AppError::from)?;
-    Ok(hashes.into_iter().flatten().next())
+    // The hash alone: who set it matters when the account is given more.
+    Ok(hashes.into_iter().flatten().next().map(|stored| {
+        stored
+            .strip_prefix(users::GIVEN)
+            .map(str::to_string)
+            .unwrap_or(stored)
+    }))
 }
 
 /// The kinds of principal the platform makes itself. An outside actor is
@@ -791,7 +797,10 @@ pub(crate) use opening::{
 };
 pub(crate) use principal::{lapse_due_delegations, lapse_if_due, note_delegation_lapsed};
 pub(crate) use sign_in::sign_in_with_passkey;
-pub(crate) use users::{delegations_held_for, store_added, store_delegation};
+pub(crate) use users::{
+    add_permission, delegations_held_for, end_living_codes, end_ways_in_of_the_old_role,
+    end_what_others_hold, give_password, is_the_last_owner, store_added, store_delegation,
+};
 
 #[cfg(test)]
 mod tests;

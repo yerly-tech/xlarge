@@ -58,6 +58,22 @@ rows = [
   { field = "secondStep", label = "identity.field.second_step", format = "flag" },
 ]
 
+# What an owner or a manager does next for somebody no code or password opens
+# the door to: a change of role ends the ones that were given out before it.
+[[components]]
+id = "needs_fresh_code"
+type = "Text"
+parent = "root"
+code = "identity.text.needs_fresh_code"
+when = "/person/needsFreshCode"
+
+[[components]]
+id = "asks_for_a_code"
+type = "Text"
+parent = "root"
+code = "identity.text.asks_for_a_code"
+when = "/person/asksForACode"
+
 [[components]]
 id = "renew_invitation"
 type = "Form"

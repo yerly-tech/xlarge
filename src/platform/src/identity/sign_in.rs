@@ -190,6 +190,29 @@ async fn with_password(
     Ok(user)
 }
 
+/// What is stored for an invitation's code: the code and the role it was given
+/// for together, so it is no code at all once the account has another role,
+/// whatever changed it.
+fn digest_for_role(code: &str, role: &str) -> String {
+    digest(&["invitation", role, code].join("\n"))
+}
+
+/// Whether an invitation still has a code that opens it.
+pub(crate) async fn has_living_invitation_code(handle: &Handle, user: &User) -> Result<bool> {
+    let mut response = handle
+        .conn()
+        .query(
+            "RETURN array::len(SELECT VALUE id FROM type::record('login_code', $id)
+                 WHERE used_at IS NONE AND expires_at > time::now() AND attempts < $limit) > 0",
+        )
+        .bind(("id", format!("invite-{}", user.id)))
+        .bind(("limit", MAX_CODE_ATTEMPTS))
+        .await
+        .map_err(AppError::from)?;
+    let living: Option<bool> = response.take(0).map_err(AppError::from)?;
+    Ok(living == Some(true))
+}
+
 /// One replaceable code per invitation, separate from codes sent to the
 /// account's own address. Recheck the account and the role we authorised.
 pub(crate) async fn invitation_code(handle: &Handle, user: &User) -> Result<String> {
@@ -202,7 +225,8 @@ pub(crate) async fn invitation_code(handle: &Handle, user: &User) -> Result<Stri
             .guarded(
                 r#"LET $who = type::record('app_user', $user);
                    LET $pending = (SELECT VALUE id FROM $who WHERE state = 'invited' AND role = $role);
-                   IF array::len($pending) = 0 OR array::len(SELECT VALUE id FROM session WHERE user = $who LIMIT 1) > 0 {
+                   IF array::len($pending) = 0 OR array::len(SELECT VALUE id FROM session
+                           WHERE user = $who AND revoked_at IS NONE LIMIT 1) > 0 {
                        THROW '{"code":"identity.invitation_unavailable"}';
                    };
                    LET $slot = type::record('login_code', $id);
@@ -216,7 +240,7 @@ pub(crate) async fn invitation_code(handle: &Handle, user: &User) -> Result<Stri
             .bind("user", &user.id)
             .bind("role", &user.role)
             .bind("id", format!("invite-{}", user.id))
-            .bind("hash", digest(&code))
+            .bind("hash", digest_for_role(&code, &user.role))
             .bind("expires", Utc::now() + Duration::minutes(CODE_MINUTES))
             .run().await?.answer()?;
         if replaced == Some(true) {
@@ -466,11 +490,13 @@ async fn with_code(handle: &Handle, email: &str, code: &str, locked: &mut bool) 
                  WHERE user = type::record('app_user', $user)
                    AND used_at IS NONE AND expires_at > time::now();
              LET $who = type::record('app_user', $user);
-             LET $pending = (SELECT VALUE id FROM $who WHERE state = 'invited');
+             LET $pending = (SELECT VALUE id FROM $who WHERE state = 'invited' AND role = $role);
              LET $found = (SELECT record::id(id) AS id, created_at FROM login_code
                  WHERE user = type::record('app_user', $user)
-                   AND used_at IS NONE AND expires_at > time::now() AND code_hash = $hash
-                   AND (id != type::record('login_code', $invitation) OR array::len($pending) > 0)
+                   AND used_at IS NONE AND expires_at > time::now()
+                   AND ((id != type::record('login_code', $invitation) AND code_hash = $hash)
+                     OR (id = type::record('login_code', $invitation)
+                         AND code_hash = $for_role AND array::len($pending) > 0))
                    AND attempts <= $limit
                  ORDER BY created_at DESC LIMIT 1);
              IF array::len($found) = 0 {
@@ -484,6 +510,8 @@ async fn with_code(handle: &Handle, email: &str, code: &str, locked: &mut bool) 
         )
         .bind("user", &user.id)
         .bind("hash", digest(code))
+        .bind("role", &user.role)
+        .bind("for_role", digest_for_role(code, &user.role))
         .bind("invitation", format!("invite-{}", user.id))
         .bind("limit", MAX_CODE_ATTEMPTS)
         .run()

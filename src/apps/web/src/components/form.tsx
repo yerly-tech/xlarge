@@ -4,9 +4,8 @@
 import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { atPath, type Component } from "../protocol";
-import { readFigure } from "../figures";
-import { language } from "../i18n";
-import { refusals, withDefaults } from "../checks";
+import { draftKey, figureIn, refusals, typedInto, withDefaults } from "../checks";
+import { onceFree } from "../typing";
 import { Icon } from "../icons";
 import { serverOrigin } from "../door";
 import { privacyNotice } from "../notice";
@@ -136,7 +135,8 @@ async function signatureFromCard(
 type MatrixValue = { id: string; label: string };
 type MatrixAxis = { name: string; values: MatrixValue[] };
 type MatrixGrid = { rows: MatrixAxis; columns: MatrixAxis };
-type MatrixCell = { values: string[]; qty: string };
+/** `figure` is the quantity read in the language it was typed in. */
+type MatrixCell = { values: string[]; qty: string; figure: ReturnType<typeof figureIn> };
 
 /** The two axes a matrix read answered with, or nothing it cannot draw. */
 function matrixOf(answer: Record<string, unknown> | undefined): MatrixGrid | null {
@@ -161,13 +161,14 @@ function matrixOf(answer: Record<string, unknown> | undefined): MatrixGrid | nul
 }
 
 /** The quantities a grid is holding, empty cells left out. */
-function cellsOf(grid: MatrixGrid, qty: Record<string, string>): MatrixCell[] {
+function cellsOf(grid: MatrixGrid, qty: Record<string, unknown>): MatrixCell[] {
   const cells: MatrixCell[] = [];
   for (const row of grid.rows.values) {
     for (const column of grid.columns.values) {
-      const amount = (qty[`${row.id}|${column.id}`] ?? "").trim();
+      const key = `${row.id}|${column.id}`;
+      const amount = String(qty[key] ?? "").trim();
       if (amount === "" || amount === "0") continue;
-      cells.push({ values: [row.id, column.id], qty: amount });
+      cells.push({ values: [row.id, column.id], qty: amount, figure: figureIn(qty, key) });
     }
   }
   return cells;
@@ -195,7 +196,7 @@ function MatrixEntry(props: {
   // Choosing the buying VAT was wiping the quantities just typed.
   const sku = createMemo(() => String(props.ctx.draft()[asked.field] ?? "").trim());
   const [grid, setGrid] = createSignal<MatrixGrid | null>(null);
-  const [qty, setQty] = createSignal<Record<string, string>>({});
+  const [qty, setQty] = createSignal<Record<string, unknown>>({});
   createEffect(
     () => sku(),
     (product) => {
@@ -251,9 +252,9 @@ function MatrixEntry(props: {
                               inputmode="decimal"
                               class="xl-input w-20"
                               aria-label={`${row.label} ${column.label}`}
-                              value={qty()[key] ?? ""}
+                              value={String(qty()[key] ?? "")}
                               onInput={(event) => {
-                                const next = { ...qty(), [key]: event.currentTarget.value };
+                                const next = typedInto(qty(), key, event.currentTarget.value);
                                 setQty(next);
                                 const current = grid();
                                 if (current) asked.report(cellsOf(current, next));
@@ -452,6 +453,17 @@ function Form(props: {
   const [pickedVariant, setPickedVariant] = createSignal("");
   // Quantities typed on a product's grid. Empty cells are already left out.
   const [matrixCells, setMatrixCells] = createSignal<MatrixCell[]>([]);
+  // The version the record had when somebody began to type here. The screen
+  // is read again under a form as well, and what was typed over an older
+  // record is sent as that, so a colleague's change is said and not undone.
+  const typing = createMemo(() => allFields().some((field) => props.ctx.draft()[draftKey(field)] !== undefined));
+  let readThen: Record<string, unknown> | null = null;
+  createEffect(
+    () => (typing() ? untrack(() => readAt(p(), props.ctx)) : null),
+    (at) => {
+      readThen = at;
+    },
+  );
   // One memo. Read in the button's markup, the same question was compiled
   // into a new memo on every pass and the footer was drawn again.
   const noticeShown = createMemo(
@@ -519,7 +531,7 @@ function Form(props: {
         const held: Record<string, unknown> = {
           ...given,
           ...(typeof subject === "object" && subject !== null ? subject : {}),
-          ...readAt(p(), props.ctx),
+          ...(readThen ?? readAt(p(), props.ctx)),
           ...withDefaults(fields, props.ctx.draft(), props.ctx.model()),
         };
         // A chosen variant is sold by its own code. The box keeps what was
@@ -531,13 +543,12 @@ function Form(props: {
         }
         if (typeof p().matrix === "string" && p().matrix !== "") {
           const cells = [];
-          for (const cell of matrixCells()) {
-            const qty = readFigure(cell.qty, language());
-            if (typeof qty !== "string") {
-              props.ctx.tell({ code: "field.ambiguous_number", params: qty });
+          for (const { values, qty, figure } of matrixCells()) {
+            if (figure !== undefined && typeof figure !== "string") {
+              props.ctx.tell({ code: "field.ambiguous_number", params: figure });
               return;
             }
-            cells.push({ ...cell, qty });
+            cells.push({ values, qty: figure ?? qty });
           }
           held.cells = cells;
         }
@@ -547,8 +558,15 @@ function Form(props: {
             setSending(false);
           });
         });
-        const done = props.onDone;
-        if (done && !p().answer && sent) void sent.then((through) => through && done());
+        const done = p().answer ? undefined : props.onDone;
+        if (sent) {
+          void sent.then((through) => {
+            if (!through) return;
+            // Saved: what is typed next is typed over that.
+            readThen = null;
+            done?.();
+          });
+        }
       }}
     >
       {/* Boxes side by side on a wide screen when the form says so: a
@@ -652,6 +670,7 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
   const p = () => props.component.properties ?? {};
   const steps = createMemo(() => props.ctx.childrenOf(props.component.id));
   const [at, setAt] = createSignal(0);
+  const errors = untrack(() => props.ctx.errors);
   const last = () => at() >= steps().length - 1;
   // A second finish while the first write is in flight is ignored.
   const [sending, setSending] = createSignal(false);
@@ -681,7 +700,11 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
       });
     },
     (step) => {
-      if (step >= 0) setAt(step);
+      // Not from under somebody typing: a refusal waits until they leave.
+      if (step < 0) return;
+      onceFree(() => {
+        if (Object.keys(errors()).length > 0) setAt(step);
+      });
     },
   );
 

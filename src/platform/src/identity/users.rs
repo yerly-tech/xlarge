@@ -1,5 +1,61 @@
 use super::*;
 
+/// What stands before the hash of a password somebody else set, until the
+/// account's own person chooses one: whoever set it knows it. Signing in with
+/// it does not take the mark away, because nobody can say which of the two
+/// signed in.
+pub(super) const GIVEN: &str = "given:";
+
+/// Ends every living code and reset link of the account in `$who`: each was
+/// made for what the account could do then.
+macro_rules! end_living_codes {
+    () => {
+        "DELETE login_code WHERE user = $who AND used_at IS NONE;
+         UPDATE password_reset SET used_at = time::now()
+             WHERE user = $who AND used_at IS NONE;"
+    };
+}
+
+/// Ends the ways into the account in `$who` that somebody else holds, before
+/// it is given more than they were trusted with: a password they set, with the
+/// sessions it opened, and an API key made by somebody who is no owner. An
+/// account left with no password waits for a code again, as a new one does. A
+/// password its own person chose stays.
+macro_rules! end_what_others_hold {
+    () => {
+        "LET $given = (SELECT VALUE id FROM $who
+             WHERE string::starts_with(password_hash ?? '', 'given:'));
+         IF array::len($given) > 0 {
+             UPDATE $who SET password_hash = NONE,
+                 state = IF state = 'active' THEN 'invited' ELSE state END;
+             UPDATE session SET revoked_at = time::now()
+                 WHERE user = $who AND revoked_at IS NONE;
+         };
+         UPDATE api_key SET revoked_at = time::now()
+             WHERE user = $who AND revoked_at = NONE AND created_by != $who
+               AND created_by.role != NONE AND created_by.role != 'owner';"
+    };
+}
+
+/// What a change of role from `$was` to `$becomes` ends for `$who`, run before
+/// the role is written. The direct change and the approved one run this same
+/// text (`actions::people::sensitive_effects`). Only a step down leaves a
+/// password somebody else set: it then opens less than it was given for.
+macro_rules! end_ways_in_of_the_old_role {
+    () => {
+        concat!(
+            "LET $was = (SELECT VALUE role FROM $who)[0];",
+            crate::identity::end_living_codes!(),
+            "IF !($was = 'owner' OR $becomes = 'staff'
+                 OR ($was = 'manager' AND $becomes != 'owner')) {",
+            crate::identity::end_what_others_hold!(),
+            "};"
+        )
+    };
+}
+
+pub(crate) use {end_living_codes, end_ways_in_of_the_old_role, end_what_others_hold};
+
 const PEOPLE_IN_COMPANIES: &str =
     "id IN (SELECT VALUE user FROM company_member WHERE record::id(company) IN $xl_companies)";
 
@@ -223,12 +279,22 @@ pub async fn get_by_id(handle: &Handle, user_id: &str) -> Result<User> {
     row.ok_or_else(|| AppError::not_found("identity.user_not_found"))
 }
 
-/// Give someone a password, or replace the one they have. Every session of
-/// theirs ends: a password change that leaves old tokens working is not a
-/// password change.
+/// The password a person chose for their own account. Every session of theirs
+/// ends: a password change that leaves old tokens working is not a password
+/// change.
 pub async fn set_password(handle: &Handle, email: &str, password: &str) -> Result<User> {
+    store_password(handle, email, hash_password(password)?).await
+}
+
+/// A password somebody else gives an account, which they therefore know. It
+/// opens the account until its person chooses their own, and does not survive
+/// the account being given more ([`set_role`]).
+pub(crate) async fn give_password(handle: &Handle, email: &str, password: &str) -> Result<User> {
+    store_password(handle, email, [GIVEN, &hash_password(password)?].concat()).await
+}
+
+async fn store_password(handle: &Handle, email: &str, hash: String) -> Result<User> {
     let user = get_user(handle, email).await?;
-    let hash = hash_password(password)?;
     // The new hash and the end of every old session are one transaction. A
     // crash, or a refusal, between the two would leave the new password
     // working on a token that was issued for the old one.
@@ -296,7 +362,8 @@ pub async fn set_state(handle: &Handle, email: &str, state: UserState) -> Result
 }
 
 /// Change what someone may do. Their sessions end with the old authority: the
-/// previous system got this right and it is worth keeping.
+/// previous system got this right and it is worth keeping. So does every
+/// living code, and, when they are given more, a password somebody else set.
 pub async fn set_role(handle: &Handle, email: &str, role: Role) -> Result<User> {
     let user = get_user(handle, email).await?;
     if user.role()? == role {
@@ -308,7 +375,10 @@ pub async fn set_role(handle: &Handle, email: &str, role: Role) -> Result<User> 
     let end_delegations = user.role()? == Role::Owner && role != Role::Owner;
     let mut committed = handle
         .guarded(format!(
-            "UPDATE type::record('app_user', $id) SET role = $role,
+            "LET $who = type::record('app_user', $id);
+             LET $becomes = $role;
+             {ends}
+             UPDATE type::record('app_user', $id) SET role = $role,
                  modules = IF $role IN ['owner', 'manager'] THEN NONE ELSE modules END,
                  delegation = IF $role = 'manager' THEN delegation ELSE NONE END,
                  version += 1;
@@ -318,7 +388,8 @@ pub async fn set_role(handle: &Handle, email: &str, role: Role) -> Result<User> 
                  UPDATE app_user SET delegation = NONE, version += 1
                      WHERE delegation.owner = $id;
              }};
-             RETURN (SELECT {USER_FIELDS} FROM ONLY type::record('app_user', $id));"
+             RETURN (SELECT {USER_FIELDS} FROM ONLY type::record('app_user', $id));",
+            ends = end_ways_in_of_the_old_role!(),
         ))
         .bind("id", user.id.clone())
         .bind("role", role.as_str().to_string())
@@ -360,6 +431,59 @@ pub async fn set_modules(
         .map_err(AppError::from)?;
     let row: Option<User> = response.take(0).map_err(AppError::from)?;
     row.ok_or_else(|| AppError::internal("identity.not_updated"))
+}
+
+/// Whether somebody else could sign in here as an owner if this one were not:
+/// the database's own rule about the last owner, asked before a screen offers
+/// a role it would refuse.
+pub(crate) async fn is_the_last_owner(handle: &Handle, user: &User) -> Result<bool> {
+    if user.role()? != Role::Owner {
+        return Ok(false);
+    }
+    let mut response = handle
+        .conn()
+        .query(
+            "RETURN count(SELECT id FROM app_user
+                 WHERE role = 'owner' AND state = 'active'
+                   AND id != type::record('app_user', $id))",
+        )
+        .bind(("id", user.id.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let others: Option<i64> = response.take(0).map_err(AppError::from)?;
+    Ok(others.unwrap_or(0) == 0)
+}
+
+/// What an account is given beside its role: a permission, or an owner's
+/// authority. Every living code of it ends first, and what somebody else
+/// holds to get in, as with a higher role ([`set_role`]).
+async fn store_more(handle: &Handle, id: &str, set: &str, more: serde_json::Value) -> Result<User> {
+    let mut committed = handle
+        .guarded(format!(
+            "LET $who = type::record('app_user', $id);
+             {codes} {held}
+             UPDATE $who SET {set}, version += 1;
+             RETURN (SELECT {USER_FIELDS} FROM ONLY type::record('app_user', $id));",
+            codes = end_living_codes!(),
+            held = end_what_others_hold!(),
+        ))
+        .bind("id", id.to_string())
+        .bind("more", more)
+        .run()
+        .await?;
+    let row: Option<User> = committed.answer()?;
+    row.ok_or_else(|| AppError::internal("identity.not_updated"))
+}
+
+/// One permission more on an account (spec 149): the whole list as it is to be.
+pub(crate) async fn add_permission(
+    handle: &Handle,
+    id: &str,
+    mut added: Vec<String>,
+) -> Result<User> {
+    added.sort();
+    added.dedup();
+    store_more(handle, id, "added = $more", serde_json::json!(added)).await
 }
 
 /// The added list, sorted and unique. Empty is stored as none (spec 149).
@@ -419,14 +543,24 @@ pub(crate) async fn store_delegation(
     id: &str,
     delegation: Option<Delegation>,
 ) -> Result<User> {
+    if let Some(delegation) = delegation {
+        let until = delegation.until.map(|until| until.to_rfc3339());
+        return store_more(
+            handle,
+            id,
+            "delegation = { owner: $more.owner,
+                 until: IF ($more.until ?? NONE) = NONE THEN NONE ELSE <datetime> $more.until END }",
+            serde_json::json!({ "owner": delegation.owner, "until": until }),
+        )
+        .await;
+    }
     let mut response = handle
         .conn()
         .query(format!(
-            "UPDATE type::record('app_user', $id) SET delegation = $delegation ?? NONE, version += 1
+            "UPDATE type::record('app_user', $id) SET delegation = NONE, version += 1
              RETURN {USER_FIELDS}"
         ))
         .bind(("id", id.to_string()))
-        .bind(("delegation", delegation))
         .await
         .map_err(AppError::from)?;
     let row: Option<User> = response.take(0).map_err(AppError::from)?;

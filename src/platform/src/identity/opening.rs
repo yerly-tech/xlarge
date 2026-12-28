@@ -130,7 +130,11 @@ async fn open_bound(
 ) -> Result<(String, DateTime<Utc>)> {
     let token = random_token();
     let expires_at = Utc::now() + lasts;
-    handle
+    let id = crate::ids::new_id();
+    // The role is read again once the session stands. One changed before that
+    // is seen here, and one changed after ends this session with the others,
+    // so a sign-in let through as staff never opens an owner.
+    let mut response = handle
         .conn()
         .query(
             "CREATE type::record('session', $id) SET
@@ -138,9 +142,10 @@ async fn open_bound(
                  kind = $kind, expires_at = $expires, stepped = $stepped,
                  proven_at = $proven,
                  passkey = IF $passkey = NONE THEN NONE
-                           ELSE type::record('passkey', $passkey) END",
+                           ELSE type::record('passkey', $passkey) END;
+             SELECT VALUE role FROM type::record('app_user', $user);",
         )
-        .bind(("id", crate::ids::new_id()))
+        .bind(("id", id.clone()))
         .bind(("hash", digest(&token)))
         .bind(("user", user.id.clone()))
         .bind(("kind", kind.to_string()))
@@ -151,6 +156,18 @@ async fn open_bound(
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
+    let role: Option<String> = response.take(1).map_err(AppError::from)?;
+    if role.as_deref() != Some(user.role.as_str()) {
+        handle
+            .conn()
+            .query("UPDATE type::record('session', $id) SET revoked_at = time::now()")
+            .bind(("id", id))
+            .await
+            .and_then(|response| response.check())
+            .map_err(AppError::from)?;
+        tracing::info!(user = user.id, "a role changed during a sign-in");
+        return Err(bad_credentials());
+    }
     // An invitation to two-step sign-in, once, when the workspace asked and
     // this person has no app yet (spec 178). The session is already open:
     // a mail that cannot be queued does not keep them out.

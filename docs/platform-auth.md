@@ -103,6 +103,30 @@ used password-reset token writes `auth.passkey_recovery_replacement`. Closing an
 account makes every one of its keys unusable and ends its sessions; account
 erasure deletes its credentials, ceremonies and opaque user handle.
 
+## What an account being given more ends
+
+A way in is good for what it was given for. An invitation's code is stored as a
+digest of the code and the role together, so it opens nothing once the account
+has another role. `identity.set_role`, direct or approved, runs one text
+(`end_ways_in_of_the_old_role` in `src/platform/src/identity/users.rs`) in the
+transaction that writes the role:
+
+- every living sign-in code and reset link of the account ends, up or down;
+- unless the new role is a step down, a password somebody else set ends with the
+  sessions it opened, and the account waits for a code again. Such a password is
+  stored with `given:` before its hash until the person chooses their own.
+  Signing in with it does not make it theirs: whoever set it could have;
+- in the same case an API key ends when its maker is neither the person nor an
+  owner. One an owner made keeps following its person's role.
+
+`identity.give` and `identity.delegate` end the same things, and only an owner
+may then renew the code or set the password of that account. A sign-in that was
+let through before the role changed opens no session after it. A password set
+before this rule has no mark and counts as the person's own.
+
+`identity.person` says what is left to do: `needsFreshCode` when the reader can
+show a new code, `asksForACode` when the workspace sends mail.
+
 ## Sensitive acts need a person
 
 The acts that ask a person to prove themselves again are `apikeys.add`,

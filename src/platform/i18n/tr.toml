@@ -3106,6 +3106,8 @@
 "identity.action.set_role" = "Rolü değiştir"
 "identity.action.renew_invitation" = "Yeni kod göster"
 "identity.invitation_unavailable" = "Yalnızca e-posta ayarlanmamışsa ve davet henüz kabul edilmemişse yeni kod alabilirsiniz."
+"identity.text.needs_fresh_code" = 'Önceki kod ya da parola bu hesabı artık açmıyor. “Yeni kod göster” düğmesine basın ve kodu kendisine verin.'
+"identity.text.asks_for_a_code" = "E-postasına gelen kodla girer. Giriş ekranından kod istemesini söyleyin."
 "identity.invite_once" = "Adresi ve kodu şimdi paylaşın. Kod {minutes} dakika boyunca bir kez kullanılabilir."
 "identity.copy_invite" = "Adresi ve kodu kopyala"
 "identity.copied" = "Kopyalandı"

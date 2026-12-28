@@ -11,7 +11,7 @@
 // and `src/catalog/tests/the_client_speaks_the_catalogs_words.rs` keeps the two
 // the same; the `Record` makes TypeScript refuse a check with no rule.
 
-import { readFigure } from "./figures";
+import { readTyped, type TwoFigures } from "./figures";
 import { language } from "./i18n";
 import { atPath, CHECKS, type AppError, type Component } from "./protocol";
 
@@ -63,6 +63,39 @@ export function draftKey(field: Component): string {
   return String(props.field ?? "");
 }
 
+/** Under which a draft keeps the languages its boxes were typed in. A symbol:
+ *  a copy of the draft carries it, and nothing that lists or sends the draft
+ *  sees it. */
+const TYPED_IN = Symbol("the languages typed in");
+
+type Draft = Record<string, unknown> & { [TYPED_IN]?: Record<string, readonly string[]> };
+
+/**
+ * The draft with something typed into one of its boxes, and the language it
+ * was typed in: "1,234" is one and a bit in German and more than a thousand in
+ * English, whatever language the page is in by the time it is sent. A value
+ * the server gave is put in the draft without this, and is what it says.
+ */
+export function typedInto(draft: Record<string, unknown>, key: string, value: unknown): Record<string, unknown> {
+  const before = (draft as Draft)[TYPED_IN] ?? {};
+  const now = language();
+  // An emptied box starts again; one typed on in after the language changed
+  // was typed in both.
+  const goesOn = typeof value === "string" && value !== "" && !blank(draft[key]);
+  const languages = goesOn ? [...new Set([...(before[key] ?? []), now])] : [now];
+  const next: Draft = { ...draft, [key]: value };
+  next[TYPED_IN] = { ...before, [key]: languages };
+  return next;
+}
+
+/** The number typed in a box, or nothing when nobody typed there: a stored
+ *  value and a default are numbers already, and are never asked about. */
+export function figureIn(draft: Record<string, unknown>, key: string): string | TwoFigures | undefined {
+  const languages = (draft as Draft)[TYPED_IN]?.[key];
+  const text = draft[key];
+  return languages && typeof text === "string" ? readTyped(text, languages, language()) : undefined;
+}
+
 /**
  * The draft as it is sent: what was typed, and for every box the person left
  * alone, the `default` that box is showing.
@@ -91,8 +124,10 @@ export function withDefaults(
     // The same reading as below, so what passes the checks is what is sent.
     const value = draft[draftKey(field)] ?? defaultOf(props, model);
     if (value !== undefined) sent[name] = value;
-    if (numeric(props.input) && draft[draftKey(field)] !== undefined) {
-      sent[name] = asNumber(sent[name]);
+    if (numeric(props.input) && typeof draft[draftKey(field)] === "string") {
+      const figure = figureIn(draft, draftKey(field));
+      if (!String(value).trim()) sent[name] = null;
+      else if (typeof figure === "string") sent[name] = figure;
     }
   }
   return sent;
@@ -100,13 +135,6 @@ export function withDefaults(
 
 function numeric(input: unknown): boolean {
   return input === "decimal" || input === "money" || input === "number";
-}
-
-export function asNumber(value: unknown): unknown {
-  if (typeof value !== "string") return value;
-  if (!value.trim()) return null;
-  const figure = readFigure(value, language());
-  return typeof figure === "string" ? figure : value;
 }
 
 /** The fields among these components that refuse what is in the draft, by
@@ -121,9 +149,9 @@ export function refusals(
     const props = field.properties ?? {};
     const name = String(props.field);
     const value = draft[draftKey(field)] ?? defaultOf(props, model);
-    if (numeric(props.input) && typeof draft[draftKey(field)] === "string") {
-      const figure = readFigure(String(value), language());
-      if (typeof figure !== "string") {
+    if (numeric(props.input)) {
+      const figure = figureIn(draft, draftKey(field));
+      if (figure !== undefined && typeof figure !== "string") {
         refused[name] = { code: "field.ambiguous_number", field: name, params: figure };
         continue;
       }

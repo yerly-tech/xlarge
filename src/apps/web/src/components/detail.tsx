@@ -1,9 +1,9 @@
 // One record read, its values corrected in place. Moved out of renderer.tsx (spec 213, 1D).
 
-import { createMemo, createSignal } from "solid-js";
+import { createMemo, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { type AppError, type Component } from "../protocol";
-import { draftKey, refusals, withDefaults } from "../checks";
+import { draftKey, refusals, typedInto, withDefaults } from "../checks";
 import { Icon } from "../icons";
 import { type RenderContext, value, type Shape, cell, linkWord, Cell } from "../renderer";
 import { Field } from "./field";
@@ -133,9 +133,11 @@ function Said(props: {
  * A value that is corrected by clicking it (spec 009).
  *
  * The click opens the box a form would have for it, holding the value as it
- * is. Enter, or leaving the box, saves that one field at the version the
- * screen was read at; Escape puts it back. Nothing changed is nothing sent, so
- * a look inside the box writes no version and no line of history. A refusal is
+ * is. Enter, or leaving the box, saves that one field; Escape puts it back.
+ * Nothing typed is nothing sent and nothing asked, so a look inside the box
+ * writes no version and no line of history, whatever a colleague saved
+ * meanwhile. Something typed over a value that changed since the box opened is
+ * sent at the version it opened at, which the server refuses. A refusal is
  * said under the box, which stays open with what was typed; a value somebody
  * else changed first says so in the module's words, with a way to open the
  * record again as it is now.
@@ -153,8 +155,11 @@ function Correctable(props: {
   const [held, setHeld] = createSignal<Record<string, unknown>>({});
   const [refused, setRefused] = createSignal<AppError | null>(null);
   const [saving, setSaving] = createSignal(false);
+  // The value and the version as they were when the box opened. The screen is
+  // read again under an open box, and what the person changes is what they saw.
+  let opened: { value: unknown; version: unknown } = { value: undefined, version: undefined };
   // What was last sent and refused: leaving the box again says it once.
-  let tried: { value: unknown } | null = null;
+  let tried: { value: unknown; version: unknown } | null = null;
   // Plain flags rather than signals, read by the event handlers: a box taken
   // out of the page gives up its focus on the way out, and that is not the
   // person leaving it. Escape closed the box, the browser said the focus had
@@ -162,6 +167,10 @@ function Correctable(props: {
   let closing = false;
   let sending = false;
   let area: HTMLDivElement | undefined;
+  // Drawn again from other controls, the box goes: that is no leaving either.
+  onCleanup(() => {
+    closing = true;
+  });
 
   const box = (): Component => ({
     id: `${props.row.field}.edit`,
@@ -173,7 +182,7 @@ function Correctable(props: {
   const local: RenderContext = {
     ...props.ctx,
     draft: held,
-    setDraft: (field, typed) => setHeld({ ...held(), [field]: typed }),
+    setDraft: (field, typed) => setHeld(typedInto(held(), field, typed)),
     errors: () => {
       const said = refused();
       return said ? { [name()]: said } : {};
@@ -185,7 +194,8 @@ function Correctable(props: {
 
   function begin(): void {
     const component = box();
-    setHeld({ [draftKey(component)]: current() });
+    opened = { value: current(), version: props.record.version };
+    setHeld({ [draftKey(component)]: opened.value });
     setRefused(null);
     tried = null;
     closing = false;
@@ -207,6 +217,11 @@ function Correctable(props: {
   async function save(): Promise<void> {
     if (closing || sending) return;
     const fields = [box()];
+    // Nothing typed, or typed back to what it was.
+    if (same(held()[draftKey(fields[0]!)], opened.value)) {
+      close();
+      return;
+    }
     // The box's own checks first, on the box, the way a form's are.
     const checked = Object.values(refusals(fields, held()))[0];
     if (checked) {
@@ -218,14 +233,17 @@ function Correctable(props: {
       close();
       return;
     }
-    if (tried && same(typed, tried.value)) return;
+    // The same value still: another field of the record may have moved on,
+    // often by this person's own last correction, and that is no conflict.
+    const version = same(current(), opened.value) ? props.record.version : opened.version;
+    if (tried && same(typed, tried.value) && tried.version === version) return;
     sending = true;
     setSaving(true);
     let answer: AppError | null;
     try {
       answer = await props.ctx.correct(props.update, {
         id: props.record.id,
-        version: props.record.version,
+        version,
         // An emptied box clears the value (contract rule 17).
         [name()]: typed === "" || typed === undefined ? null : typed,
       });
@@ -236,7 +254,7 @@ function Correctable(props: {
       setSaving(false);
     }
     if (answer) {
-      tried = { value: typed };
+      tried = { value: typed, version };
       setRefused(answer);
       return;
     }
@@ -346,6 +364,10 @@ function Correctable(props: {
           // search beside it are one box.
           const next = event.relatedTarget;
           if (next instanceof Node && area?.contains(next)) return;
+          // Nor is a dialog that opened by itself and took the cursor: it
+          // gives it back, and half a number is not saved meanwhile.
+          const dialog = next instanceof Element ? next.closest("[role=dialog]") : null;
+          if (dialog && !dialog.contains(area ?? null)) return;
           void save();
         }}
       >

@@ -8,7 +8,9 @@ use crate::registry::{ActionDef, ActionKind};
 use crate::second_step;
 
 use super::grants::{delegate, give, note_delegation, person_for_the_screen, recall, take};
-use super::shared::{ById, PERSON, asked_first, guard_authority, guard_password, out, read};
+use super::shared::{
+    ById, PERSON, asked_first, guard_authority, guard_password, guard_way_in, out, read,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -85,8 +87,13 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
             action: "identity.set_role",
             subject: ROLE_CHANGE,
             summary: "Change a person's role and end the sessions they hold",
-            body: "
+            body: concat!(
+                "
                 LET $who = type::record('app_user', $about);
+                LET $becomes = $input.role;
+                ",
+                identity::end_ways_in_of_the_old_role!(),
+                "
                 UPDATE $who SET role = $input.role,
                     modules = IF $input.role IN ['owner', 'manager'] THEN NONE ELSE modules END,
                     delegation = IF $input.role = 'manager' THEN delegation ELSE NONE END,
@@ -97,7 +104,8 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
                     UPDATE app_user SET delegation = NONE, version += 1
                         WHERE delegation.owner = $about;
                 };
-            ",
+            "
+            ),
         },
         crate::approval::EffectDef {
             action: "identity.disable",
@@ -319,7 +327,7 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let args: ById = read(input)?;
                     let user = identity::get_by_id(ctx.handle(), &args.id).await?;
-                    guard_authority(&ctx, &user, None)?;
+                    guard_way_in(&ctx, &user)?;
                     if !can_renew(&ctx, &user).await? {
                         return Err(AppError::forbidden("identity.invitation_unavailable"));
                     }
@@ -493,14 +501,17 @@ pub(super) fn set_password() -> Vec<ActionDef> {
                 let target = identity::get_user(ctx.handle(), &args.email).await?;
                 // Setting somebody's password is signing in as them. A
                 // manager who could do it to an owner could become one.
-                guard_authority(&ctx, &target, None)?;
+                guard_way_in(&ctx, &target)?;
                 // A closed account is opened by a password, which is a
                 // seat the same as inviting them again.
                 if crate::plan::adds_a_seat(Some(target.state()?)) {
                     crate::plan::ensure_seat(&ctx).await?;
                 }
-                let user =
-                    identity::set_password(ctx.handle(), &args.email, &args.password).await?;
+                let user = if ctx.principal().user == target.id {
+                    identity::set_password(ctx.handle(), &args.email, &args.password).await?
+                } else {
+                    identity::give_password(ctx.handle(), &args.email, &args.password).await?
+                };
                 out(&user)
             })
         },
@@ -525,10 +536,20 @@ pub(super) fn person_and_second_step() -> Vec<ActionDef> {
                     let args: ById = read(input)?;
                     let person = identity::get_by_id(ctx.handle(), &args.id).await?;
                     let second = second_step::has_app(ctx.handle(), &person.id).await?;
-                    let mut shown = person_for_the_screen(&ctx, &person, second)?;
+                    let last = identity::is_the_last_owner(ctx.handle(), &person).await?;
+                    let mut shown = person_for_the_screen(&ctx, &person, second, last)?;
                     // The role choices already require identity.write and authority over this person.
-                    shown["mayRenewInvitation"] =
-                        (shown["roles"].is_array() && can_renew(&ctx, &person).await?).into();
+                    let lets_in = shown["roles"].is_array() && guard_way_in(&ctx, &person).is_ok();
+                    let renews = lets_in && can_renew(&ctx, &person).await?;
+                    shown["mayRenewInvitation"] = renews.into();
+                    // What is left to do for somebody no code opens the door
+                    // to: a changed role ends it, and so do ten minutes.
+                    shown["needsFreshCode"] = (renews
+                        && !identity::has_living_invitation_code(ctx.handle(), &person).await?)
+                        .into();
+                    shown["asksForACode"] =
+                        (lets_in && !renews && person.state()? == identity::UserState::Invited)
+                            .into();
                     Ok(shown)
                 })
             },
