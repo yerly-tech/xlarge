@@ -3109,9 +3109,10 @@
 
 "identity.action.set_role" = "Rolle ändern"
 "identity.action.renew_invitation" = "Neuen Code anzeigen"
-"identity.invitation_unavailable" = "Ein neuer Code ist nur für eine offene Einladung ohne eingerichteten Mailversand verfügbar."
+"identity.invitation_unavailable" = "Einen neuen Code gibt es nur ohne eingerichteten Mailversand und für jemanden, der sonst nicht hineinkommt."
 "identity.text.needs_fresh_code" = 'Der frühere Code oder das frühere Passwort öffnet dieses Konto nicht mehr. Drücken Sie „Neuen Code anzeigen“ und geben Sie den Code weiter.'
 "identity.text.asks_for_a_code" = "Die Anmeldung geht mit einem Code per E-Mail. Bitten Sie die Person, ihn auf der Anmeldeseite anzufordern."
+"identity.text.needs_the_server" = 'Dies ist die einzige Inhaberschaft, ohne Passwort und ohne Passkey, und der Arbeitsbereich versendet keine E-Mails. Wählen Sie ein Passwort, solange Sie angemeldet sind. Nach dem Abmelden kann nur der Betreiber einen Code erzeugen: xlarge-server admin user code --tenant <Arbeitsbereich> --email <Adresse>'
 "identity.invite_once" = "Geben Sie Adresse und Code jetzt weiter. Der Code gilt einmalig für {minutes} Minuten."
 "identity.copy_invite" = "Adresse und Code kopieren"
 "identity.copied" = "Kopiert"

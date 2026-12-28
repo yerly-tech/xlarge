@@ -3105,9 +3105,10 @@
 
 "identity.action.set_role" = "Rolü değiştir"
 "identity.action.renew_invitation" = "Yeni kod göster"
-"identity.invitation_unavailable" = "Yalnızca e-posta ayarlanmamışsa ve davet henüz kabul edilmemişse yeni kod alabilirsiniz."
+"identity.invitation_unavailable" = "Yeni kod yalnızca e-posta ayarlanmamışsa ve kişinin girecek başka yolu yoksa alınır."
 "identity.text.needs_fresh_code" = 'Önceki kod ya da parola bu hesabı artık açmıyor. “Yeni kod göster” düğmesine basın ve kodu kendisine verin.'
 "identity.text.asks_for_a_code" = "E-postasına gelen kodla girer. Giriş ekranından kod istemesini söyleyin."
+"identity.text.needs_the_server" = 'Tek sahip bu kişi; parolası ve geçiş anahtarı yok, çalışma alanı da e-posta göndermiyor. Oturum açıkken bir parola seçin. Oturum kapandıktan sonra kodu yalnızca sunucuyu işleten kişi üretebilir: xlarge-server admin user code --tenant <çalışma alanı> --email <adres>'
 "identity.invite_once" = "Adresi ve kodu şimdi paylaşın. Kod {minutes} dakika boyunca bir kez kullanılabilir."
 "identity.copy_invite" = "Adresi ve kodu kopyala"
 "identity.copied" = "Kopyalandı"

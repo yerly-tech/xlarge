@@ -98,8 +98,6 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
                     modules = IF $input.role IN ['owner', 'manager'] THEN NONE ELSE modules END,
                     delegation = IF $input.role = 'manager' THEN delegation ELSE NONE END,
                     version += 1;
-                UPDATE session SET revoked_at = time::now()
-                    WHERE user = $who AND revoked_at IS NONE;
                 IF $input.role != 'owner' {
                     UPDATE app_user SET delegation = NONE, version += 1
                         WHERE delegation.owner = $about;
@@ -268,16 +266,36 @@ pub async fn may_mail_an_invitation(ctx: &Ctx) -> Result<bool> {
 async fn invitation_answer(ctx: &Ctx, user: &identity::User) -> Result<serde_json::Value> {
     let mut answer = out(user)?;
     // The registry redacts these fields. A repeated write answers only the id.
-    answer["oneTimeCode"] = identity::invitation_code(ctx.handle(), user).await?.into();
+    let by = &ctx.principal().user;
+    answer["oneTimeCode"] = identity::invitation_code(ctx.handle(), user, by)
+        .await?
+        .into();
     answer["minutes"] = identity::CODE_MINUTES.into();
     answer["secretLink"] = "/#sign-in-with-code".into();
     Ok(answer)
 }
 
-async fn can_renew(ctx: &Ctx, user: &identity::User) -> Result<bool> {
-    Ok(ctx.principal().is_person()
-        && user.state()? == identity::UserState::Invited
-        && crate::mail_server::through(ctx.handle()).await?.is_none())
+/// How somebody gets in next, whoever reads the page.
+struct NextWayIn {
+    /// Nothing opens the account, and no mail can carry a code: it has to be
+    /// shown to somebody who may let them in.
+    shown: bool,
+    /// Nothing opens it, and a code comes by mail when they ask.
+    mailed: bool,
+    /// Neither password nor passkey, and no mail, signed in or not: once they
+    /// are out, a code is the only way back.
+    code_alone: bool,
+}
+
+async fn next_way_in(ctx: &Ctx, user: &identity::User) -> Result<NextWayIn> {
+    let ways = identity::ways_in(ctx.handle(), &user.id).await?;
+    let bare = user.state()?.may_sign_in() && !ways.keeps;
+    let mails = bare && crate::mail_server::through(ctx.handle()).await?.is_some();
+    Ok(NextWayIn {
+        shown: bare && !mails && !ways.signed_in,
+        mailed: mails && !ways.signed_in,
+        code_alone: bare && !mails,
+    })
 }
 
 pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
@@ -328,7 +346,7 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                     let args: ById = read(input)?;
                     let user = identity::get_by_id(ctx.handle(), &args.id).await?;
                     guard_way_in(&ctx, &user)?;
-                    if !can_renew(&ctx, &user).await? {
+                    if !ctx.principal().is_person() || !next_way_in(&ctx, &user).await?.shown {
                         return Err(AppError::forbidden("identity.invitation_unavailable"));
                     }
                     invitation_answer(&ctx, &user).await
@@ -507,11 +525,11 @@ pub(super) fn set_password() -> Vec<ActionDef> {
                 if crate::plan::adds_a_seat(Some(target.state()?)) {
                     crate::plan::ensure_seat(&ctx).await?;
                 }
-                let me = &ctx.principal().user;
-                let user = if *me == target.id {
-                    identity::set_password(ctx.handle(), &args.email, &args.password).await?
+                let me = ctx.principal();
+                let user = if me.user == target.id {
+                    identity::choose_password(ctx.handle(), me, &args.password).await?
                 } else {
-                    identity::give_password(ctx.handle(), &args.email, &args.password, me).await?
+                    identity::give_password(ctx.handle(), &target, &args.password, me).await?
                 };
                 out(&user)
             })
@@ -541,16 +559,17 @@ pub(super) fn person_and_second_step() -> Vec<ActionDef> {
                     let mut shown = person_for_the_screen(&ctx, &person, second, last)?;
                     // The role choices already require identity.write and authority over this person.
                     let lets_in = shown["roles"].is_array() && guard_way_in(&ctx, &person).is_ok();
-                    let renews = lets_in && can_renew(&ctx, &person).await?;
+                    let next = next_way_in(&ctx, &person).await?;
+                    let renews = lets_in && ctx.principal().is_person() && next.shown;
                     shown["mayRenewInvitation"] = renews.into();
-                    // What is left to do for somebody no code opens the door
-                    // to: a changed role ends it, and so do ten minutes.
+                    // What is left to do for somebody nothing opens the door
+                    // to: a changed role ends a code, and so do ten minutes.
                     shown["needsFreshCode"] = (renews
                         && !identity::has_living_invitation_code(ctx.handle(), &person).await?)
                         .into();
-                    shown["asksForACode"] =
-                        (lets_in && !renews && person.state()? == identity::UserState::Invited)
-                            .into();
+                    shown["asksForACode"] = next.mailed.into();
+                    // Nobody here may let the only owner in: the server can.
+                    shown["needsTheServer"] = (last && next.code_alone).into();
                     Ok(shown)
                 })
             },

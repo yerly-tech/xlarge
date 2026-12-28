@@ -3109,9 +3109,10 @@
 
 "identity.action.set_role" = "Change role"
 "identity.action.renew_invitation" = "Show a fresh code"
-"identity.invitation_unavailable" = "A new code is only available for a pending invitation when mail is not set up."
+"identity.invitation_unavailable" = "A new code is only for somebody who has no other way in, when mail is not set up."
 "identity.text.needs_fresh_code" = 'The earlier code or password no longer opens this account. Press “Show a fresh code” and give it to them.'
 "identity.text.asks_for_a_code" = "They sign in with a code sent to their e-mail. Ask them to request one on the sign-in screen."
+"identity.text.needs_the_server" = 'This is the only owner, with no password and no passkey, and the workspace sends no mail. While signed in, choose a password. Once signed out, only the operator can make a code: xlarge-server admin user code --tenant <workspace> --email <address>'
 "identity.invite_once" = "Share the address and code now. The code works once for {minutes} minutes."
 "identity.copy_invite" = "Copy address and code"
 "identity.copied" = "Copied"

@@ -105,28 +105,76 @@ erasure deletes its credentials, ceremonies and opaque user handle.
 
 ## What an account being given more ends
 
-A way in is good for what it was given for. An invitation's code is stored as a
-digest of the code and the role together, so it opens nothing once the account
-has another role. `identity.set_role`, direct or approved, runs one text
-(`end_ways_in_of_the_old_role` in `src/platform/src/identity/users.rs`) in the
-transaction that writes the role:
+A way in is good for what it was given for, and it belongs to whoever may hold
+it. A password somebody else set, and a code that was shown to somebody, carry a
+mark: `given:<who>`, before the password's hash (`given:<who>:<hash>`; who may
+hold a colon, the hash never does). The rule is one, `who_else_knows` in
+`src/platform/src/identity/users.rs`: **what is made in a session belongs to
+whoever could have opened it.** The session remembers the mark of what opened
+it (`session.opened_by`), through a second step too, and copies it to:
 
-- every living sign-in code and reset link of the account ends, up or down;
-- unless the new role is a step down, a password somebody else set ends with the
-  sessions it opened, and the account waits for a code again. Such a password is
-  stored as `given:<who set it>:<hash>` until the person chooses their own.
-  Signing in with it does not make it theirs: whoever set it could have;
-- in the same case an API key ends when its maker is neither the person nor an
-  owner. One an owner made keeps following its person's role.
+- a password chosen there, the same one or another, however often;
+- a passkey added there (a first member `given` in its stored credential);
+- the person's own API key made there, whose maker is then the one marked.
 
-`identity.give` and `identity.delegate` end the same things, but for a password
-an owner set, and only an owner may then renew the code or set the password of
-that account. A sign-in that was
-let through before the role changed opens no session after it. A password set
-before this rule has no mark and counts as the person's own.
+Signing in never takes a mark away: whoever set the password could have. What
+is made is the person's own only when the session was opened by what reached the
+person alone: a code or a link sent to their address, a single sign-on provider
+or a directory, or a passkey that has no mark. A workspace with no mail proves
+nothing of the kind, so there a higher role always ends in a fresh code from an
+owner. A password, passkey or key from before this rule has no mark and counts
+as the person's own.
 
-`identity.person` says what is left to do: `needsFreshCode` when the reader can
-show a new code, `asksForACode` when the workspace sends mail.
+What a change ends, in the transaction that writes it (direct or approved, one
+text, `end_ways_in_of_the_old_role`):
+
+| A way in | A step down | Any other role | A permission or a delegation |
+|---|---|---|---|
+| An unused code or reset link | ends | ends | ends |
+| What carries a manager's mark: password, passkey | stays | ends | ends |
+| What carries an owner's mark: password, passkey | stays | ends | stays |
+| The person's own password or passkey | stays | stays | stays |
+| An API key made by, or marked with, somebody who is no owner | stays | ends | ends |
+| An API key made by, or marked with, an owner, or the person's own | stays | stays | stays |
+| A session opened by what is the person's own, or carries an owner's mark | ends | ends | stays |
+| A session that carries a manager's mark | ends | ends | ends |
+
+A step down is from owner to anything, from manager to operator, accountant or
+staff, and from anything to staff. An operator and an accountant each do what
+the other may not, so neither is below the other. Anybody who is no owner when
+the change is made counts as the manager does here. When a password ends, so
+does every session of the account and its lock. An invitation's code is also
+stored as a digest of the code and the role together, so it opens nothing once
+the account has another role, whatever wrote it. A connector is not ended: its
+refresh token outlives a change of role and stays within the rights that were
+lent to it, read again at each use.
+
+After a permission or a delegation, only an owner may show a code for that
+account or set its password. A sign-in let through before a role, a permission
+or a delegation changed opens no session after it, and `identity.set_password`
+asks again, in the transaction that stores the password, that neither account
+has changed since the caller was allowed.
+
+### Nobody is left outside
+
+For every account that is not closed the person's page (`identity.person`) names
+a way in whenever nothing opens it: no password, no passkey, no session. How it
+came to that does not matter (a change above, a sign-out, a session or a code
+that ran out), nor does the account's state.
+
+- `needsFreshCode`, without mail: the reader presses **Show a fresh code**
+  (`identity.renew_invitation`), once, and the account waits for that code. Only
+  a reader who may let the person in is told so: an owner for another owner and
+  for somebody given more than their role.
+- `asksForACode`, with mail: the person asks for a code on the sign-in screen.
+- `needsTheServer`, for the only owner without password, passkey or mail: nobody
+  in the workspace may show them a code. The page says it while they are still
+  in, so they choose a password. Afterwards the operator runs
+  `xlarge-server admin user code --tenant <workspace> --email <address>`.
+
+An account that nothing opens after a change waits in the state `invited`, so it
+does not count as an owner who could let others in. The table and the way back
+are run line by line in `src/platform/tests/mail_server/ways_in.rs`.
 
 ## Sensitive acts need a person
 
