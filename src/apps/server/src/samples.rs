@@ -186,13 +186,13 @@ async fn sow_set(
     let today = owner.today().date;
     let mut saved: BTreeMap<String, Value> = BTreeMap::new();
     let mut written = 0;
-    for step in set.step.iter().chain(history.step.iter()) {
-        if write_step(registry, owner, step, language, today, &mut saved).await? {
-            written += 1;
-        }
-    }
-    // The history edits stored orders directly after the actions finish.
+    // Both individual steps and the history can edit stored orders directly.
     xlarge_platform::schema::importing(owner.handle(), async {
+        for step in set.step.iter().chain(history.step.iter()) {
+            if write_step(registry, owner, step, language, today, &mut saved).await? {
+                written += 1;
+            }
+        }
         for age in &history.age {
             written += apply_age(owner, age, today, &saved).await?;
         }

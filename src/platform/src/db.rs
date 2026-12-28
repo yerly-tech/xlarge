@@ -601,11 +601,7 @@ impl Guarded<'_> {
         refuse_early_return(&code)?;
 
         let body = self.body.trim().trim_end_matches(';');
-        let reset = crate::schema::import_reset(self.handle);
-        let statement = match reset {
-            Some(sql) => format!("BEGIN;\n{body};\n{sql}\nCOMMIT;"),
-            None => format!("BEGIN;\n{body};\nCOMMIT;"),
-        };
+        let statement = format!("BEGIN;\n{body};\nCOMMIT;");
         // An outbox row names `$script_depth`. The run that is writing binds
         // it here when the caller did not, so a books entry and an erasure
         // keep that run's depth instead of the column's default of zero. A
@@ -637,10 +633,7 @@ impl Guarded<'_> {
             let checked = match execute.await {
                 Err(err) => Err(err),
                 Ok(mut results) => {
-                    // Keep the last answer at the end of the caller's body.
-                    let statements = results
-                        .num_statements()
-                        .saturating_sub(usize::from(reset.is_some()));
+                    let statements = results.num_statements();
                     // Not `check()`. When a transaction fails, SurrealDB marks
                     // every one of its statements "The query was not executed due
                     // to a failed transaction" except the one that actually failed,

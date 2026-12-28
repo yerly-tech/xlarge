@@ -203,21 +203,9 @@ fn money(text: &str) -> Decimal {
 async fn an_opening_entry_is_one_and_a_difference_writes_nothing() -> Result<()> {
     let world = World::new().await?;
     let owner = world.owner().await?;
-    let partners = world.attach(&owner, "partners.csv").await?;
-    let products = world.attach(&owner, "products.csv").await?;
-    let accounts = world.attach(&owner, "accounts.csv").await?;
-    let invoices = world.attach(&owner, "invoices.csv").await?;
-    let opening = world.attach(&owner, "opening.csv").await?;
+    let [partners, products, accounts, invoices, pdfs, opening] =
+        with_attachments(&world, &owner).await?;
     let off = world.attach(&owner, "opening-off.csv").await?;
-    let pdf = std::fs::read(fixture("pdfs/invoice_1.pdf")).expect("the sample pdf");
-    let pdfs = world
-        .hold(
-            &owner,
-            "invoices.zip",
-            pdf_zip(&[("pdfs/invoice_1.pdf", &pdf)]),
-            "application/zip",
-        )
-        .await?;
     let body = files(
         &partners,
         &products,
@@ -794,4 +782,66 @@ async fn opening_link(handle: &Handle, day: &str) -> Result<Option<String>> {
         .map_err(AppError::from)?;
     assert!(found.len() <= 1, "{found:?}");
     Ok(found.into_iter().next())
+}
+
+async fn with_attachments(world: &World, owner: &Ctx) -> Result<[String; 6]> {
+    let partners = world.attach(owner, "partners.csv").await?;
+    let products = world.attach(owner, "products.csv").await?;
+    let accounts = world.attach(owner, "accounts.csv").await?;
+    let invoices = world.attach(owner, "invoices.csv").await?;
+    let opening = world.attach(owner, "opening.csv").await?;
+    let pdf = std::fs::read(fixture("pdfs/invoice_1.pdf")).expect("the sample pdf");
+    let pdfs = world
+        .hold(
+            owner,
+            "invoices.zip",
+            pdf_zip(&[("pdfs/invoice_1.pdf", &pdf)]),
+            "application/zip",
+        )
+        .await?;
+    Ok([partners, products, accounts, invoices, pdfs, opening])
+}
+
+#[tokio::test]
+async fn an_opening_cut_after_its_attachment_cannot_keep_a_peer_mark() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    let [partners, products, accounts, invoices, pdfs, opening] =
+        with_attachments(&world, &owner).await?;
+    let body = files(
+        &partners,
+        &products,
+        &accounts,
+        &invoices,
+        &pdfs,
+        &opening,
+        "2026-01-31",
+    );
+    world
+        .registry
+        .call(&owner, "erp_import.preview", body.clone())
+        .await?;
+    let peer = world.db.tenant_as_server(&TenantId::parse("acme")?).await?;
+    let before = count(&peer, "attachment").await?;
+    {
+        let load = world.registry.call(&owner, "erp_import.commit", body);
+        tokio::pin!(load);
+        tokio::select! {
+            result = &mut load => panic!("load finished before the cut: {result:?}"),
+            seen = tokio::time::timeout(xlarge_platform::db::TEST_BUDGET, async {
+                while count(&peer, "attachment").await? == before {
+                    tokio::task::yield_now().await;
+                }
+                Ok::<_, AppError>(())
+            }) => seen.expect("invoice attachment")?,
+        }
+        xlarge_module_accounting::migrate(&peer).await?;
+    }
+    let mark: Option<i64> = peer
+        .conn()
+        .query("RETURN _schema_version:accounting.backfill")
+        .await?
+        .take(0)?;
+    assert_eq!(mark, None);
+    Ok(())
 }

@@ -1,6 +1,45 @@
 use super::scanner::{code_only, statements, words};
 use crate::error::{AppError, Result};
 
+/// An export either names the table after INTO or uses the first row's
+/// own record id. References inside nested objects belong to other tables.
+fn inserts_versions(statement: &str) -> bool {
+    use crate::scan::{Token, surql_tokens};
+    if !statement.contains("backfill") {
+        return false;
+    }
+    let tokens = surql_tokens(statement);
+    if let [_, Token::Ident(into), Token::Ident(table), ..] = tokens.as_slice()
+        && into.eq_ignore_ascii_case("INTO")
+    {
+        return table == crate::schema::VERSION_TABLE;
+    }
+    let mut depth = 0;
+    for (at, token) in tokens.iter().enumerate() {
+        if let Token::Punct(p) = token {
+            match p.as_str() {
+                "[" | "{" | "(" => depth += 1,
+                "]" | "}" | ")" => depth -= 1,
+                _ => {}
+            }
+        }
+        if depth == 2
+            && matches!(token, Token::Ident(key) | Token::Str(key) if key == "id")
+            && let [
+                Token::Punct(colon),
+                Token::Ident(table),
+                Token::Punct(separator),
+                ..,
+            ] = &tokens[at + 1..]
+            && colon == ":"
+            && separator == ":"
+        {
+            return table == crate::schema::VERSION_TABLE;
+        }
+    }
+    false
+}
+
 /// A takeout's rows without the events it defines: what an import replays.
 ///
 /// An event is code, not data. The replay runs under `OPTION IMPORT`, which
@@ -20,10 +59,7 @@ pub fn without_events(text: &str) -> String {
         // Each exported INSERT holds one table's rows. Omit the marks
         // here so we never run an UPDATE under the takeout's field rules.
         if tokens.first().is_some_and(|word| word == "INSERT")
-            && tokens
-                .windows(2)
-                .any(|pair| pair == ["ID", "_SCHEMA_VERSION"])
-            && head.contains("backfill")
+            && inserts_versions(&original[from..to].iter().collect::<String>())
             && let Some(open) = code[from..to].iter().position(|c| *c == '[')
             && let Some(close) = code[from..to].iter().rposition(|c| *c == ']')
             && open < close

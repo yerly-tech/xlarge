@@ -363,8 +363,18 @@ fn a_block_keeps_its_own_semicolons() {
 
 #[test]
 fn a_reference_to_a_schema_row_keeps_its_own_data() {
-    let dump = "INSERT [{ id: log:a, source: _schema_version:old, backfill: 1 }];";
+    let dump = "INSERT [{ nested: { id: _schema_version:old }, id: log:a, backfill: 1 }];";
     assert_eq!(without_events(dump), dump);
+}
+
+#[test]
+fn a_quoted_schema_table_also_loses_its_marks() {
+    for dump in [
+        "INSERT [{ applied_at: 1, `id`: `_schema_version`:old, `backfill`: 1 }];",
+        "INSERT INTO `_schema_version` [{ id: 'old', backfill: 1 }];",
+    ] {
+        assert!(without_events(dump).contains("OMIT backfill"), "{dump}");
+    }
 }
 
 #[test]

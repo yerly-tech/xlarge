@@ -302,9 +302,16 @@ the workspace.
 
 Wrap a batch that loads rows in `schema::importing(handle, work)`. It clears
 marks and advances the epoch before the first write and again on success
-or error. Use `Handle::guarded` for the row writes in that same task. Each
-transaction includes the reset, so a crash after a commit needs no cleanup.
-Spreadsheet steps, ERP commits and demo history edits use this path.
+or error. The same transactions create and remove a durable note for that
+batch. While any note remains, a pass runs but cannot record success. Row
+writes need no extra work. Spreadsheet steps, ERP commits and demo edits
+use this path.
+
+A cancelled batch leaves its note behind. On startup a pass removes notes
+older than 24 hours and resets the marks in the same transaction. The door
+cuts requests at 30 seconds. Even outside the door a batch ends within
+23 hours, leaving an hour for outstanding writes before recovery. Takeouts
+leave these process-specific notes behind.
 Intercompany bills use their own tables and post through accounting.
 
 Cache a pass only if the schema prevents an old writer from undoing it,

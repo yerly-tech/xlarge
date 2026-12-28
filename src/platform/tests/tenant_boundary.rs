@@ -1533,7 +1533,7 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     (
         "platform/src/schema.rs",
         "INVALIDATE",
-        "the fixed UPDATE shared by import batches and their guarded writes",
+        "the fixed epoch update shared by import boundaries, expiry and manual repair",
     ),
     (
         "platform/src/schema.rs",

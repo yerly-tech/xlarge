@@ -52,7 +52,6 @@ use crate::surql::IndexStatement;
 
 tokio::task_local! {
     static ONE_SHOT: ();
-    static IMPORTING: String;
 }
 
 /// Commands must finish each file before reporting success or dropping the
@@ -182,11 +181,21 @@ pub async fn backfill_checked(
     work: impl Future<Output = Result<()>>,
 ) -> Result<()> {
     let key = module.key.as_str();
-    let row: StoredVersion = handle
-        .conn()
-        .select((VERSION_TABLE, key))
-        .await?
-        .ok_or_else(|| contended(handle, key))?;
+    let mut status = handle.conn().query(
+        "SELECT * FROM ONLY type::record('_schema_version', $module);
+         RETURN array::len((SELECT VALUE id FROM _backfill_import WHERE started < time::now() - 24h LIMIT 1)) > 0;"
+    ).bind(("module", key.to_owned())).await?.check()?;
+    let row: StoredVersion = if status.take::<Option<bool>>(1)? == Some(true) {
+        // A peer may have cleaned up already. Only advance the epoch when
+        // we actually remove a note, and use the resulting version row.
+        handle.guarded(format!(
+            "LET $expired = (DELETE _backfill_import WHERE started < time::now() - 24h RETURN BEFORE);
+             IF array::len($expired) > 0 {{ {INVALIDATE} }};"
+        )).run().await?;
+        stored_version(handle, key).await?
+    } else {
+        status.take(0)?
+    }.ok_or_else(|| contended(handle, key))?;
     if row.defined() > module.schema_version || row.backfill.is_some_and(|done| done > version) {
         return Ok(());
     }
@@ -226,7 +235,8 @@ async fn mark(handle: &Handle, row: &StoredVersion, version: u32, done: Option<u
                 "UPDATE type::record('_schema_version', $module) SET backfill = $done
                  WHERE applied_at = $at AND definitions_version = NONE
                    AND (backfill_epoch ?? 0) = $epoch
-                   AND (backfill ?? 0) <= $step;",
+                   AND (backfill ?? 0) <= $step
+                   AND ($done = NONE OR array::len((SELECT VALUE id FROM _backfill_import LIMIT 1)) = 0);",
             )
             .bind(("module", row.applied.module.clone()))
             .bind(("done", done))
@@ -245,36 +255,34 @@ async fn mark(handle: &Handle, row: &StoredVersion, version: u32, done: Option<u
 /// certify rows it never saw.
 pub async fn reset_backfills(handle: &Handle) -> Result<()> {
     ensure_version_table(handle).await?;
-    invalidate(handle).await
+    handle.guarded(INVALIDATE).run().await?;
+    Ok(())
 }
 
 const INVALIDATE: &str = "UPDATE _schema_version SET backfill = NONE,
-    backfill_epoch = (backfill_epoch ?? 0) + 1 RETURN NONE;";
+    backfill_epoch = (backfill_epoch ?? 0) + 1 RETURN NONE";
 
-async fn invalidate(handle: &Handle) -> Result<()> {
-    crate::db::again_on_conflict(|| async {
-        handle.conn().query(INVALIDATE).await?.check()?;
-        Ok(())
-    })
-    .await
-}
-
-/// Bracket one batch, including an early error. A process can die before
-/// the last reset, so its guarded writes also reset in their own transaction.
+/// One note per batch, including direct writes outside guarded transactions.
+/// The door ends requests at 30 seconds. Bound even a command-line batch
+/// to 23 hours so a 24-hour note outlives its writer, with an hour to spare.
 pub async fn importing<T>(handle: &Handle, work: impl Future<Output = Result<T>>) -> Result<T> {
-    reset_backfills(handle).await?;
-    let result = IMPORTING.scope(handle.database().to_owned(), work).await;
-    let end = invalidate(handle).await;
-    let value = result?;
-    end?;
-    Ok(value)
-}
-
-pub(crate) fn import_reset(handle: &Handle) -> Option<&'static str> {
-    IMPORTING
-        .try_with(|db| db == handle.database())
-        .unwrap_or(false)
-        .then_some(INVALIDATE)
+    ensure_version_table(handle).await?;
+    let id = crate::ids::new_id();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(23 * 3600);
+    handle
+        .guarded(INVALIDATE)
+        .and("CREATE type::record('_backfill_import', $id) SET started = time::now()")
+        .bind("id", &id)
+        .run()
+        .await?;
+    let result = tokio::time::timeout_at(deadline, work).await;
+    handle
+        .guarded(INVALIDATE)
+        .and("DELETE type::record('_backfill_import', $id)")
+        .bind("id", id)
+        .run()
+        .await?;
+    result.map_err(|_| AppError::took_too_long("action.took_too_long"))?
 }
 
 /// An extension counts changes to its own file instead of sharing the
@@ -718,7 +726,9 @@ async fn ensure_version_table(handle: &Handle) -> Result<()> {
              DEFINE FIELD IF NOT EXISTS index_format ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS backfill ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS backfill_epoch ON {VERSION_TABLE} TYPE option<int>;
-             DEFINE FIELD IF NOT EXISTS fingerprint ON {VERSION_TABLE} TYPE option<string>;"
+             DEFINE FIELD IF NOT EXISTS fingerprint ON {VERSION_TABLE} TYPE option<string>;
+             DEFINE TABLE IF NOT EXISTS _backfill_import SCHEMAFULL;
+             DEFINE FIELD IF NOT EXISTS started ON _backfill_import TYPE datetime;"
         ),
     )
     .await
@@ -1087,7 +1097,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn each_commit_and_both_exits_leave_a_pass_due() -> Result<()> {
+    async fn a_pass_stays_due_through_both_import_exits() -> Result<()> {
         let db = Db::in_memory().await?;
         let id = TenantId::parse("acme")?;
         let handle = db.tenant(&id).await?;
@@ -1102,25 +1112,68 @@ mod tests {
         for fail in [false, true] {
             let result = importing(&handle, async {
                 backfill(&peer, &module, 1, async { Ok(()) }).await?;
-                assert_eq!(mark().await?, Some(1));
+                assert_eq!(mark().await?, None);
                 let mut written = handle.guarded("CREATE thing; RETURN 42").run().await?;
                 assert_eq!(written.answer::<Option<i64>>()?, Some(42));
                 // No cleanup would run if the process stopped here.
                 assert_eq!(mark().await?, None);
                 backfill(&peer, &module, 1, async { Ok(()) }).await?;
                 if fail {
-                    return Err(AppError::internal("test.cut"));
+                    return Err(AppError::new("imports.file_removed"));
                 }
                 Ok(())
             })
             .await;
             if fail {
-                assert_eq!(result.unwrap_err().code, "test.cut");
+                assert_eq!(result.unwrap_err().code, "imports.file_removed");
             } else {
                 result?;
             }
             assert_eq!(mark().await?, None);
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn one_dead_import_cannot_release_another_or_block_repairs_forever() -> Result<()> {
+        let db = Db::in_memory().await?;
+        let id = TenantId::parse("acme")?;
+        let first = db.tenant(&id).await?;
+        let second = db.tenant_as_server(&id).await?;
+        let peer = db.tenant_as_server(&id).await?;
+        let module = crate::manifest()?;
+        apply(&first, &module.key, module.schema_version, "").await?;
+        let pass = || backfill(&peer, &module, 1, async { Ok(()) });
+        let state = || async {
+            let row = stored_version(&peer, &module.key).await?.unwrap();
+            Ok::<_, AppError>((row.backfill, row.backfill_epoch))
+        };
+        // Drop the first future after both batches have begun. Only the
+        // second gets to close its own batch.
+        importing(&second, async {
+            let (started, wait) = tokio::sync::oneshot::channel();
+            tokio::select! {
+                result = importing(&first, async {
+                    started.send(()).unwrap();
+                    std::future::pending::<Result<()>>().await
+                }) => panic!("unexpected exit: {result:?}"),
+                ready = wait => ready.unwrap(),
+            }
+            pass().await?;
+            assert_eq!(state().await?, (None, Some(2)));
+            Ok(())
+        })
+        .await?;
+        pass().await?;
+        assert_eq!(state().await?, (None, Some(3)));
+        peer.conn()
+            .query("UPDATE _backfill_import SET started = time::now() - 25h")
+            .await?
+            .check()?;
+        pass().await?;
+        assert_eq!(state().await?, (Some(1), Some(4)));
+        pass().await?;
+        assert_eq!(state().await?, (Some(1), Some(4)));
         Ok(())
     }
 
