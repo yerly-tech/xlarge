@@ -236,6 +236,27 @@ for (const how of ["refused", "lost"] as const) {
   });
 }
 
+test("a file accepted after a refused one takes the refusal away", async ({ page }) => {
+  const end = await slowUploads(page);
+  const sent = await form(page, [SHEET]);
+  const say = await labels(page);
+  const box = page.getByLabel("Sheet", { exact: true });
+  const refusal = page.getByRole("alert").filter({ hasText: say("files.empty") });
+  await box.setInputFiles(chosen("sheet.csv"));
+  await end("sheet.csv", "refused");
+  await expect(refusal).toBeVisible();
+  await expect(box).toHaveAttribute("aria-invalid", "true");
+  await expect(box).toHaveAccessibleDescription(say("files.empty"));
+  await box.setInputFiles(chosen("sheet.csv"));
+  await end("sheet.csv", "arrives");
+  await expect(page.getByRole("status").filter({ hasText: "sheet.csv" })).toBeVisible();
+  await expect(refusal).toHaveCount(0);
+  await expect(box).not.toHaveAttribute("aria-invalid", "true");
+  await expect(box).toHaveAccessibleDescription("sheet.csv");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => sent[0]).toMatchObject({ sheet: "id of sheet.csv" });
+});
+
 test("both files refused: both boxes say so", async ({ page }) => {
   const end = await slowUploads(page);
   await form(page, [SHEET, PLAN]);

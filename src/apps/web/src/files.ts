@@ -47,6 +47,8 @@ export function fileShelf(on: {
     held,
     waiting: () => Object.values(held()).some((file) => file.id === null),
     take: async (field, chosen, retention) => {
+      // What the box was refused for was about the file it held before.
+      on.mark(field, null);
       on.setDraft(field, undefined);
       if (!chosen) {
         keep(field, null);
