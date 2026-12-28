@@ -190,6 +190,73 @@ async fn a_delivery_is_kept_whole_or_not_at_all() {
     assert_ne!(stored(&server, &tables).await, before);
 }
 
+/// The page and the switch say the same of a module, also when the term of
+/// something in between has ended: what is still switched on still holds what
+/// it needs, though nobody can open it.
+#[tokio::test]
+async fn the_modules_page_says_what_the_switch_does_when_a_term_has_ended() {
+    let server = ready().await;
+    let owner = server.owner().await;
+    entitlement::grant(
+        &server.db,
+        "acme",
+        "products",
+        None,
+        Some(Utc::now() - Duration::days(1)),
+    )
+    .await
+    .expect("a term that ended");
+    let listed = done(&server, &owner, "workspace.modules", json!({})).await;
+    let keys: Vec<String> = listed["rows"]
+        .as_array()
+        .or_else(|| listed["modules"].as_array())
+        .expect("the modules")
+        .iter()
+        .filter_map(|row| row["id"].as_str().map(str::to_string))
+        .collect();
+    assert!(keys.iter().any(|key| key == "uom"), "{keys:?}");
+
+    // One that is needed by a module that waits, and is not itself waiting.
+    let row = done(&server, &owner, "workspace.module", json!({ "id": "uom" })).await;
+    let row = &row["module"];
+    assert_eq!(row["mayOff"], false, "{row}");
+    let needed: Vec<&str> = row["neededBy"]
+        .as_array()
+        .expect("names")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(needed.contains(&"stock.module_name"), "{needed:?}");
+    assert!(!needed.contains(&"products.module_name"), "its term ended");
+    let (status, refused) = call(
+        &server,
+        &owner,
+        "workspace.switch_off",
+        json!({ "id": "uom" }),
+    )
+    .await;
+    assert_eq!(status, 400, "{refused}");
+    assert_eq!(refused["code"], "entitlement.needed_by", "{refused}");
+
+    // What waits is still switched on, so it can be switched off.
+    let row = done(
+        &server,
+        &owner,
+        "workspace.module",
+        json!({ "id": "stock" }),
+    )
+    .await;
+    let off = row["module"]["mayOff"].as_bool().expect("a yes or a no");
+    let (status, said) = call(
+        &server,
+        &owner,
+        "workspace.switch_off",
+        json!({ "id": "stock" }),
+    )
+    .await;
+    assert_eq!(status == 200, off, "{row} but {said}");
+}
+
 const ALONE: &str = "XLARGE_WALK_ALONE";
 
 /// A server that offers no till (`XLARGE_POS` is off unless it is asked for)
