@@ -176,11 +176,25 @@ function cellsOf(grid: MatrixGrid, qty: Record<string, unknown>): MatrixCell[] {
   return cells;
 }
 
-/** The cell a refusal is about: the first that is no plain quantity. None when
- *  each could be one, and then the refusal is the whole grid's. */
-function refusedCell(cells: MatrixCell[]): string | undefined {
+/** The most one cell may order, as the server holds it. */
+const MOST = 1_000_000_000n;
+
+/** The cell a refusal is about. The refusal may name it by its place among the
+ *  cells sent (`cells.3.qty`). One that names only `qty` or `cells` is about the
+ *  first cell the server could not read, since it reads them all before it looks
+ *  at one, and then the first below nought or above the most. None when each
+ *  could be a quantity, and then the refusal is the whole grid's. */
+function refusedCell(cells: MatrixCell[], error: AppError): string | undefined {
+  const named = /^cells[.[](\d+)/.exec(error.field ?? "")?.[1];
   const read = ({ qty, figure }: MatrixCell) => (figure === undefined ? qty : typeof figure === "string" ? figure : "");
-  const at = cells.length === 1 ? cells[0] : cells.find((cell) => !/^\d+(\.\d+)?$/.test(read(cell)));
+  const parts = (cell: MatrixCell) => /^([-+]?)(\d{1,28})(?:\.(\d+))?$/.exec(read(cell));
+  const outOfRange = (cell: MatrixCell) => {
+    const [, sign, whole = "0", rest = ""] = parts(cell) ?? [];
+    return sign === "-" || BigInt(whole) > MOST || (BigInt(whole) === MOST && /[1-9]/.test(rest));
+  };
+  const at =
+    (named === undefined ? undefined : cells[Number(named)]) ??
+    (cells.length === 1 ? cells[0] : (cells.find((cell) => !parts(cell)) ?? cells.find(outOfRange)));
   return at?.values.join("|");
 }
 
@@ -223,7 +237,7 @@ function MatrixEntry(props: {
       // What was sent, as it stands now: only the refusal is followed.
       const cell = untrack(() => {
         const shown = grid();
-        return error && shown ? refusedCell(cellsOf(shown, qty())) : undefined;
+        return error && shown ? refusedCell(cellsOf(shown, qty()), error) : undefined;
       });
       setRefused(error ? { error, cell } : null);
       if (cell === undefined) return;
@@ -633,7 +647,7 @@ function Form(props: {
           const cells = [];
           for (const { values, qty, figure } of matrixCells()) {
             if (figure !== undefined && typeof figure !== "string") {
-              props.ctx.refuse({ [GRID]: { code: "field.ambiguous_number", params: figure } });
+              props.ctx.refuse({ [GRID]: { code: "field.ambiguous_number", field: `cells.${cells.length}.qty`, params: figure } });
               return;
             }
             cells.push({ values, qty: figure ?? qty });

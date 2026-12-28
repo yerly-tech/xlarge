@@ -838,6 +838,38 @@ test("a grid says its refusal at the cell", async ({ page }) => {
   await expect(page.getByRole("cell", { name: new RegExp(name) })).toHaveCount(2);
 });
 
+test("a grid says a quantity that is too large at its cell", async ({ page }) => {
+  const { text, box, cell, save } = await grid(page);
+  await cell("M Red").fill("2");
+  await cell("L Red").fill("1000000001");
+  await save.click();
+  const said = box.getByRole("alert");
+  await expect(said).toContainText(text("sales.qty_out_of_range"));
+  await expect(said).toContainText("L Red");
+  await expect(cell("L Red")).toHaveAttribute("aria-invalid", "true");
+  await expect(cell("L Red")).toBeFocused();
+  await expect(cell("M Red")).not.toHaveAttribute("aria-invalid", "true");
+  await cell("L Red").fill("1000000000");
+  await expect(said).toHaveCount(0);
+});
+
+test("a grid's refusal that names its cell is said there", async ({ page }) => {
+  const { box, cell, save } = await grid(page);
+  await page.route("**/api/v1/action", (route) => {
+    const action = route.request().postDataJSON()?.action;
+    return (action?.name ?? action) === "sales.apply_matrix"
+      ? route.fulfill({ status: 422, json: { code: "sales.qty_out_of_range", field: "cells.1.qty" } })
+      : route.fallback();
+  });
+  // Each could be a quantity, and the second of the two sent is the last cell.
+  await cell("M Red").fill("2");
+  await cell("L Blue").fill("3");
+  await save.click();
+  await expect(box.getByRole("alert")).toContainText("L Blue");
+  await expect(cell("L Blue")).toBeFocused();
+  await expect(cell("M Red")).not.toHaveAttribute("aria-invalid", "true");
+});
+
 test("a grid asks about a number that could be two at its cell", async ({ page }) => {
   const { box, cell, save } = await grid(page);
   await cell("M Blue").fill("1.234");
