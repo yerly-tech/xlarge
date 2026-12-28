@@ -232,6 +232,7 @@ struct Stands {
     vat: Decimal,
     withheld: Decimal,
     rate: Option<Decimal>,
+    currency: String,
     base_currency: String,
     base: crate::invoices::Base,
 }
@@ -244,7 +245,7 @@ pub async fn standing(handle: &Handle, invoice_id: &str) -> Result<Option<Standi
         .query(
             "LET $lines = SELECT issued_net, issued_vat, issued_withheld FROM invoice_line
                  WHERE invoice = type::record('invoice', $id);
-             SELECT state, record::id(partner) AS partner, rate, base_currency,
+             SELECT state, record::id(partner) AS partner, rate, currency, base_currency,
                  array::len($lines[WHERE issued_net = NONE OR issued_vat = NONE
                      OR issued_withheld = NONE]) = 0 AS kept,
                  base_net != NONE AS whole,
@@ -262,11 +263,12 @@ pub async fn standing(handle: &Handle, invoice_id: &str) -> Result<Option<Standi
         return Ok(None);
     };
     let at = crate::invoices::places_of(handle, &found.base_currency).await?;
+    let rate = crate::invoices::exchange_rate(&found.currency, &found.base_currency, found.rate);
     Ok(Some(Standing {
         proven: found.kept
             && found
                 .base
-                .proves(found.net, found.vat, found.withheld, found.rate, at)?,
+                .proves(found.net, found.vat, found.withheld, rate, at)?,
         state: found.state,
         partner: found.partner,
         kept: found.kept,

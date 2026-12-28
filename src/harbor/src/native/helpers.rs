@@ -165,6 +165,7 @@ Requires=xlarge-database.service\n\
 Type=simple\n\
 User={user}\n\
 Group={user}\n\
+Environment=XLARGE_LISTEN=127.0.0.1\n\
 Environment=XLARGE_DB=ws://127.0.0.1:8000\n\
 Environment=XLARGE_NS=yerly\n\
 Environment=XLARGE_DB_USER=xlarge\n\

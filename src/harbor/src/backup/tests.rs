@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use super::model::written_out;
+#[cfg(unix)]
 use super::take::with_server_read_access;
 use super::*;
 use crate::Error;

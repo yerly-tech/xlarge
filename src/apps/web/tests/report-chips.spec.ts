@@ -51,7 +51,7 @@ async function mount(page: Page): Promise<() => Record<string, unknown> | null> 
     await route.fulfill({
       status: 200,
       contentType: "application/json",
-      body: JSON.stringify(shown),
+      body: JSON.stringify({ ...shown, rows: [{ name: "Updated" }] }),
     });
   });
   await page.goto("/");
@@ -72,6 +72,9 @@ test("removing the first measure keeps the second, after a filter and a period",
   await expect(removes).toHaveCount(4);
   await removes.nth(2).click();
   await expect.poll(() => sent()?.measures).toEqual([{ fn: "sum", field: "total" }]);
+  await expect(card).toContainText("Updated");
+  // A refreshed report keeps the button under the keyboard when its chip survives.
+  await expect(removes.nth(2)).toBeFocused();
 });
 
 test("removing the second measure keeps the first, after a filter and a period", async ({ page }) => {

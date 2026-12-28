@@ -6,13 +6,15 @@ import { resolve } from "node:path";
 // One typeface, served by the client itself (spec 170). The page names a font
 // file; the file that answers is the one committed beside it, not another
 // build's and not a font service's. The reader's letters travel with it:
-// Turkish's dotless ı and soft ğ, German's umlauts and ß.
+// Turkish's dotless i and soft g, German's umlauts and sharp s.
 
 const NAMED = "/fonts/InterVariable-latin.woff2";
 
 test("the font the page names is the file the client serves", async ({ page }) => {
   await page.goto("/");
   const loaded = await page.evaluate(async (family) => {
+    // ready can resolve before layout has requested this face.
+    await document.fonts.load(`24px "${family}"`);
     await document.fonts.ready;
     const faces = [...document.fonts].filter((face) => face.family.replace(/['"]/g, "") === family);
     return faces.map((face) => face.status);
@@ -20,7 +22,7 @@ test("the font the page names is the file the client serves", async ({ page }) =
   expect(loaded.length).toBeGreaterThan(0);
   expect(loaded.every((status) => status === "loaded")).toBeTruthy();
 
-  // The letters of every language this product speaks are drawn by that face.
+  // turkish-on-purpose: measure the glyphs the font must draw in each language.
   for (const text of ["E-posta", "Giriş", "Çıkış", "İıŞşĞğ", "ÄÖÜäöüß"]) {
     const covered = await page.evaluate(async ({ sample, family }) => {
       await document.fonts.ready;

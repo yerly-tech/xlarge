@@ -98,8 +98,8 @@ type = "Detail"
 parent = "root"
 record = "/transfer"
 rows = [
-  { field = "from", label = "stock.field.from" },
-  { field = "to", label = "stock.field.to" },
+  { field = "from_label", label = "stock.field.from" },
+  { field = "to_label", label = "stock.field.to" },
   { field = "state", label = "stock.field.state", enum_prefix = "stock.transfer_state." },
   { field = "sent_on", label = "stock.field.sent_on", format = "date" },
   { field = "received_on", label = "stock.field.received_on", format = "date" },

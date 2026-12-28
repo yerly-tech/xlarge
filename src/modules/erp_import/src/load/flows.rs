@@ -87,19 +87,28 @@ pub async fn commit(ctx: &Ctx, input: Value) -> Result<Value> {
         });
     }
     let planned = plan_loaded(ctx, &loaded, true).await?;
+    // Each file goes into its module row by row: asked before the first row.
+    for part in planned.iter().filter_map(|item| item.part.as_ref().ok()) {
+        for module in part.writes_in() {
+            ctx.refuse_read_only(module, "erp_import.commit")?;
+        }
+    }
     // The report is written row by row as each settles, not at the end: the
     // door drops a request at its time limit, and what a dropped load had
     // already made must still be what the screen reads back.
     let kept: Vec<String> = loaded.iter().map(|held| held.role.clone()).collect();
-    keep_screen(ctx, &loaded, &kept).await?;
-    let mut rows = Vec::new();
-    let mut unmapped = Vec::new();
-    for item in planned {
-        let Ok(mut part) = item.part else {
-            return Err(AppError::internal("action.bad_output"));
-        };
-        unmapped.append(&mut std::mem::take(&mut part.unmapped));
-        rows.extend(apply(ctx, &item.role, part).await?);
-    }
-    report(rows, unmapped)
+    xlarge_platform::schema::importing(ctx.handle(), async {
+        keep_screen(ctx, &loaded, &kept).await?;
+        let mut rows = Vec::new();
+        let mut unmapped = Vec::new();
+        for item in planned {
+            let Ok(mut part) = item.part else {
+                return Err(AppError::internal("action.bad_output"));
+            };
+            unmapped.append(&mut std::mem::take(&mut part.unmapped));
+            rows.extend(apply(ctx, &item.role, part).await?);
+        }
+        report(rows, unmapped)
+    })
+    .await
 }

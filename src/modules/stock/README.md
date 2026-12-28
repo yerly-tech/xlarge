@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 53 |
+| Schema version | 54 |
 
 ## What it holds
 
@@ -324,3 +324,9 @@ from the note's own id and does not open a connection.
 `never-negative` (a hundred issues from two servers against one batch),
 `four-eyes` (the asker refused at every door), `how-heavy` (the ledger at
 scale) and `thirty-first-day` (a month later: 2 told, 4 refused, 0 written).
+
+Place pickers keep the code as their value and show it alongside the local
+name. Saving the displayed name with a parent change preserves the translation
+for each reader. Renaming a seeded place overrides the dictionary. Paper
+keeps the code. A receipt, issue or transfer without a batch opens On hand
+for that SKU. A move with a batch opens Batches.

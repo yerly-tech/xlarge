@@ -611,3 +611,48 @@ async fn the_audit_log_is_the_managers_and_a_records_history_its_readers() {
     assert_eq!(status, 403, "{body}");
     assert_eq!(body["code"], "audit.not_yours_to_read");
 }
+
+#[tokio::test]
+async fn a_new_invoice_prints_the_company_partners_card_name() -> xlarge_platform::error::Result<()>
+{
+    use serde_json::json;
+    use xlarge_platform::{context::Ctx, identity};
+
+    let server = ready().await;
+    let owner = server.owner().await;
+    server.sells().await;
+    let ctx = Ctx::open(&server.db, &server.files, server.tenant.as_str(), &owner).await?;
+    let registry = crate::modules::registry()?;
+    let call = |action: &'static str, input| registry.call(&ctx, action, input);
+    let id = identity::company_of(ctx.handle(), "the")
+        .await?
+        .partner
+        .expect("the company's partner");
+    let before = call("partners.get", json!({"id":id})).await?;
+    call("partners.update",json!({"id":id, "version":before["version"],"taxNumber":"0010000009","city":"Ankara","address":"Gul Sokak 3"})).await?;
+    let card = call("partners.get", json!({"id":id})).await?;
+    let draft = call("invoice.create", json!({"partner":id})).await?;
+    let invoice = &draft["id"];
+    call("invoice.add_line", json!({"id":invoice,"description":"Analysis","qty":"1","unitPrice":"100","vatCode":"KDV20"})).await?;
+    let now = call("invoice.invoice", json!({"id":invoice})).await?;
+    call(
+        "invoice.issue",
+        json!({"id":invoice,"version":now["version"]}),
+    )
+    .await?;
+    let paper = call("invoice.ubl", json!({"id":invoice})).await?;
+    let xml = paper["printed"]["xml"].as_str().expect("the printed file");
+    let buyer = xml
+        .split_once("<cac:AccountingCustomerParty>")
+        .expect("the customer")
+        .1;
+    assert!(buyer.contains(card["name"].as_str().unwrap()), "{buyer}");
+    call(
+        "partners.update",
+        json!({"id":id,"version":card["version"],"name":"Corrected by hand"}),
+    )
+    .await?;
+    let again = call("invoice.ubl", json!({"id":invoice})).await?;
+    assert_eq!(again["printed"], paper["printed"]);
+    Ok(())
+}

@@ -886,7 +886,7 @@ pub struct AskedAbout {
     /// Still not known, or asked only whether more was given back.
     pub waiting: usize,
     /// Payments that were done and on no invoice, or whose credits were not
-    /// given, and now are.
+    /// given or whose order was not confirmed, and now are.
     pub finished: usize,
     /// The same, that still do not fit: the row now says why.
     pub marked: usize,
@@ -906,7 +906,8 @@ impl AskedAbout {
 ///
 /// Before that, what is done and unfinished is finished: a payment with
 /// neither the invoice's payment nor why there is none, one whose reason may
-/// be gone by now, and credits that were paid for and not given.
+/// be gone by now, credits that were paid for and not given, and an order
+/// whose prepayment is done and that still waits for it.
 pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
     let now = ctx.now();
     let mut came_to = AskedAbout::default();
@@ -1000,6 +1001,24 @@ async fn credits_not_given(handle: &Handle) -> Result<Vec<String>> {
     xlarge_module_partners::published::payment::purchases_waiting(handle, paid).await
 }
 
+/// The orders whose prepayment is done and that still wait for it: what the
+/// money was for was not written, whether or not the row says why.
+async fn orders_not_confirmed(handle: &Handle) -> Result<Vec<String>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE document_id FROM payment_transaction
+             WHERE document_kind = 'order' AND state = 'done' AND dealt_at = NONE",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let paid: Vec<String> = response.take(0).map_err(AppError::from)?;
+    if paid.is_empty() {
+        return Ok(paid);
+    }
+    xlarge_module_sales::published::prepayments_due(handle, paid).await
+}
+
 /// Done payments whose second half is missing. Any provider's: only PayTR's
 /// settlement is one write, and a row an older build left may be anybody's.
 /// Money a person has dealt with, or that PayTR gave back, is not taken up.
@@ -1009,7 +1028,18 @@ async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> 
         id: String,
         unrecorded: Option<String>,
     }
-    let credits = credits_not_given(ctx.handle()).await?;
+    // Nothing is given while the partners' wallet is read-only: it waits here.
+    let credits = if ctx.is_read_only("partners") {
+        Vec::new()
+    } else {
+        credits_not_given(ctx.handle()).await?
+    };
+    // An order is confirmed with its down-payment invoice, so both are open.
+    let orders = if ctx.is_read_only("sales") || ctx.is_read_only("invoice") {
+        Vec::new()
+    } else {
+        orders_not_confirmed(ctx.handle()).await?
+    };
     let mut response = ctx
         .handle()
         .conn()
@@ -1019,9 +1049,12 @@ async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> 
                    AND (unrecorded ?? '') != $given_back
                    AND ((document_kind = 'invoice' AND (invoice_payment ?? '') = ''
                          AND dealt_at = NONE)
-                        OR (document_kind = 'credit' AND document_id IN $credits))
+                        OR (document_kind = 'credit' AND document_id IN $credits)
+                        OR (document_kind = 'order' AND document_id IN $orders
+                            AND dealt_at = NONE))
              ORDER BY RAND() LIMIT {MOST_LEFT}"
         ))
+        .bind(("orders", orders))
         .bind(("credits", credits))
         .bind(("given_back", GIVEN_BACK))
         .await

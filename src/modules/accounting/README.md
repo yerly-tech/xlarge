@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 40 |
+| Schema version | 41 |
 
 ## What it holds
 
@@ -81,11 +81,14 @@ the ledger's card on the management overview.
 - **Months** (`fiscal_period`, `fiscal_period_key`): closed by the owner,
   reopened with a reason; nothing is written into a closed month.
 - **Posting profiles** (`posting_profile`): which accounts each kind of
-  document moves, as rows the owner changes, never codes in code. A sale and
-  a return post what is owed (the gross less the VAT the customer withholds)
-  and the withheld VAT on its own line. That line ships with no account. A
-  document that withholds nothing posts as before, and the empty line is
-  skipped. A withheld amount with no account is refused, and the ledger check
+  document moves, as rows the owner changes, never codes in code. Sales, returns
+  and price notes post what is owed (the gross less the VAT the customer withholds)
+  and the withheld VAT on its own line. Seeding appends a missing
+  `withheld` line to `credit.price`, `debit.note` and their `.abroad`
+  profiles, preserving existing accounts and line positions. In posting
+  profiles, assign the same withholding account as on the sale. The line
+  ships with no account. A document that withholds nothing skips the empty
+  line. A withheld amount with no account is refused, and the ledger check
   names that line. This build names no account for it (spec 163). The night's
   run (`accounting.post`) posts every issued invoice, payment and return from
   invoice, and every entry the books are owed for goods (below), once each.
@@ -98,7 +101,17 @@ the ledger's card on the management overview.
   payment's entries are never touched by it, so a refund after the month
   closed leaves that month as it was. Refunds and both exchange differences
   follow the cash account debited by the posted payment, even if the profile
-  changes. A closing difference follows the invoice's receivable account.
+  changes. A closing difference follows the customer debit on the sale.
+  If the sale had nothing due, it follows the first debit note that
+  raises the customer balance.
+  What the returns and price credits of an invoice line leave of its taxes, or
+  took too much, is an entry of its own (`closing:<document>:<line number>`),
+  once, when a note or return ends the line, by that document's profile. A
+  line whose documents add up to it has none. A zero net after a down
+  payment or an old credit can still leave VAT or withholding on other
+  lines. The invoice closes only when every line has ended. Voiding a
+  return reopens any amount closed for goods the customer holds again,
+  even if all older returns have been voided.
   Our return to a supplier in another currency debits 320 what the IADE says
   and credits 153 what its goods took off the stock, at the rate they came in
   at. The gap to the rate of the IADE's day is in the same entry: a gain on

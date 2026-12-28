@@ -345,7 +345,7 @@ impl Db {
         };
         pool.insert(
             (name.to_string(), role),
-            (session.conn.clone(), session.turn.clone(), Heard::now()),
+            (session.conn.shared(), session.turn.clone(), Heard::now()),
         );
         Ok(session)
     }
@@ -390,7 +390,7 @@ impl Db {
 
     fn assembled(&self, database: &str, conn: Arc<Surreal<Any>>, turn: Arc<Mutex<()>>) -> Handle {
         Handle {
-            conn,
+            conn: conn.into(),
             namespace: self.namespace.clone(),
             database: database.to_string(),
             turn,

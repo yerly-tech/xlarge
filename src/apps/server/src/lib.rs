@@ -500,6 +500,9 @@ struct Cli {
 enum Command {
     /// Run the HTTP server
     Serve {
+        /// The IP address the server and the company door listen on.
+        #[arg(long, env = "XLARGE_LISTEN", default_value = "127.0.0.1")]
+        listen: std::net::IpAddr,
         #[arg(long, env = "XLARGE_PORT", default_value_t = 3001)]
         port: u16,
         /// The one workspace this server answers for, whatever address a
@@ -1095,6 +1098,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Serve {
+            listen,
             port,
             tenant,
             domain,
@@ -1424,7 +1428,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
                     // is answered as the workspace's own user (`Db::tenant`).
                     let handle = db.tenant_as_server(id).await?;
                     bring_up_to_date(&handle).await?;
-                    xlarge_platform::identity::use_workspace_name(&handle, &record.name).await?;
+                    xlarge_platform::company_partner::at_startup(&handle, &record.name).await?;
                     // An existing workspace with no country moves onto
                     // Turkiye, and the package loads in that same pass. The
                     // mark stays in the platform and still does not rename a
@@ -1448,7 +1452,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
                         if record.demo_pending != Some(true) && record.state()?.serves_requests() {
                             let handle = db.tenant_as_server(&record.id()?).await?;
                             bring_up_to_date(&handle).await?;
-                            xlarge_platform::identity::use_workspace_name(&handle, &record.name)
+                            xlarge_platform::company_partner::at_startup(&handle, &record.name)
                                 .await?;
                             mark_existing_and_load(&db, &handle, &record.key).await?;
                             workspace::arrivals(&db, &handle, &record.key).await?;
@@ -1470,6 +1474,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
                 sign_up,
                 demo::notice_of(legal),
                 site_domain,
+                listen,
                 port,
                 web,
                 client_header,

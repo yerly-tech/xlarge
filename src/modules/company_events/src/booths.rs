@@ -85,6 +85,10 @@ pub async fn add_spot(ctx: &Ctx, input: NewBoothSpot) -> Result<BoothSpot> {
 /// Book a free booth. A free price is booked at once. A paid one is reserved
 /// and taken through the payment engine.
 pub async fn book(ctx: &Ctx, booth: &str, ask: BookAsk) -> Result<BoothBooking> {
+    // A booth with a price is held first and its payment opened after.
+    if one(ctx.handle(), booth).await?.price_kurus > 0 {
+        xlarge_module_payment::published::ask_before_the_money(ctx, "event_booth")?;
+    }
     let made = claim(ctx.handle(), booth, &ask.name, &ask.email).await?;
     if made.price_kurus == 0 {
         return Ok(made);

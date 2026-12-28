@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, revealEntry, signIn, unique } from "./session";
+import { labels, revealEntry, signIn, unique, workspaceToday } from "./session";
 
 // The personnel card and the org chart (spec 118), walked at a phone's width
 // and a laptop's and photographed: three levels of who reports to whom on the
@@ -51,13 +51,11 @@ for (const [width, height, name] of [
     await fits();
     await page.screenshot({ path: test.info().outputPath(`org-chart-${name}.png`), fullPage: true });
 
-    // Born on this day of 1990: on the first screen this week. The year is
-    // fixed; the month and the day are today's, because the server's clock is
-    // the wall clock and the row is only there while the day is this week.
-    const today = new Date();
-    const month = String(today.getMonth() + 1).padStart(2, "0");
-    const day = String(today.getDate()).padStart(2, "0");
-    const born = `1990-${month}-${day}`;
+    // A leap year also admits a birthday on 29 February.
+    const today = await workspaceToday(page, token);
+    const month = today.slice(5, 7);
+    const day = today.slice(8);
+    const born = `1992-${month}-${day}`;
     await call("personnel.update", { id: ada.id, version: 0, birthDay: born });
 
     // Her card: the work e-mail corrected in place, a school added.
@@ -83,7 +81,7 @@ for (const [width, height, name] of [
     await page.screenshot({ path: test.info().outputPath(`personnel-${name}.png`), fullPage: true });
 
     await menu(page, text("shell.nav.dashboard"));
-    // The birthdays block alone. A search of the whole page for "1990" also
+    // The birthdays block alone. A search of the whole page for "1992" also
     // matched the name: its stamp is the millisecond clock, and on some
     // seconds that number contains those digits. The cell is the day and the
     // month, in Turkish, which is the language this walk's browser is set to.

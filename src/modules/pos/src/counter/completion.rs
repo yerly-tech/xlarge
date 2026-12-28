@@ -36,6 +36,19 @@ fn the_books(named: &'static str) -> String {
 /// was paid must cover it; a card pays at most the total, and change comes
 /// out of the cash.
 pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
+    completed(ctx, paying, false).await
+}
+
+/// [`complete`], for a sale whose money has already arrived by its pay link.
+/// Its session may have closed since, before the payment came or while stock
+/// was read-only. The sale stays the sale of that session, whose report is
+/// final, and its receipt and its money are in the report of the session the
+/// till closes next (`sessions::completed_of`), so in one report and once.
+pub(crate) async fn complete_paid(ctx: &Ctx, paying: Paying) -> Result<Sale> {
+    completed(ctx, paying, true).await
+}
+
+async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale> {
     let handle = ctx.handle();
     let now = sale(ctx, &paying.id).await?;
     if now.row.state != "draft" {
@@ -47,7 +60,8 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
         .session
         .clone()
         .ok_or_else(|| AppError::new("pos.no_open_session"))?;
-    if session_row(handle, &session).await?.state != "open" {
+    let late = session_row(handle, &session).await?.state != "open";
+    if late && !already_paid {
         return Err(AppError::new("pos.session_closed"));
     }
     if now.row.lines.is_empty() {
@@ -73,6 +87,8 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
         return Err(AppError::new("pos.change_is_not_cash").on_field("cash"));
     }
     let (open, companies) = company::bound(handle);
+    // The goods leave the shelf after the sale is numbered: asked before both.
+    ctx.refuse_read_only("stock", "pos.complete")?;
 
     // The number and the money, in the step that leaves the draft.
     the_series(handle).await?;
@@ -205,9 +221,16 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
     });
     let moves = &goods.statement;
     let (open, companies) = company::bound(handle);
+    // A sale whose session has closed meanwhile is counted by the one open now.
+    // Moving that one's version makes a close that has already read its figures
+    // read them again.
     let mut write = handle
         .guarded(format!(
-            "LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'completed',
+            "IF (SELECT VALUE state FROM type::record('pos_session', $rung_in))[0] != 'open' {{
+                 UPDATE pos_session SET version = version + 1
+                 WHERE till = type::record('pos_till', $till) AND state = 'open'
+             }};
+             LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'completed',
                  completed_at = time::now(), completed_on = $today, version = version + 1
              WHERE state = 'completing'{READ_AND} RETURN VALUE id);
              IF array::len($moved) = 0 {{
@@ -220,6 +243,8 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
              {outbox};"
         ))
         .bind("id", id)
+        .bind("rung_in", now.row.session.clone().unwrap_or_default())
+        .bind("till", &now.row.till)
         .bind("today", &today)
         .bind("event_name", "pos.sale_completed")
         .bind("event_payload", event_payload)
@@ -287,6 +312,8 @@ pub async fn reverse(ctx: &Ctx, reversing: Reversing) -> Result<Sale> {
     let today = ctx.today().date.format("%Y-%m-%d").to_string();
     let code = now.row.code.clone().unwrap_or_default();
     let (open, companies) = company::bound(handle);
+    // The goods go back after the sale is marked: asked before both.
+    ctx.refuse_read_only("stock", "pos.reverse")?;
     // Taken first, at the version read, so two reversals at once make one.
     handle
         .guarded(format!(

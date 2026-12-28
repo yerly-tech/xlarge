@@ -98,18 +98,24 @@ impl Walk {
     }
 
     /// Both ways out were walked, and how often.
-    fn walked(&self, at_least: u32) {
+    async fn walked(&self, world: &World, expected: u32) -> Result<()> {
         let refused: u32 = self.refused.values().sum();
         println!(
             "{} issued, {refused} refused: {:?}",
             self.issued, self.refused
         );
         assert!(self.issued > 0 && refused > 0);
-        assert!(
-            self.issued + refused >= at_least,
-            "{}",
-            self.issued + refused
-        );
+        assert_eq!(self.issued + refused, expected);
+        // A refusal at the end of a part has no later issue to expose a gap.
+        // The series stores the last number taken, including any lost number.
+        let taken: i64 = xlarge_platform::series::list(&world.handle)
+            .await?
+            .iter()
+            .filter(|row| row.key.starts_with("invoice."))
+            .map(|row| row.next)
+            .sum();
+        assert_eq!(taken, i64::from(self.issued));
+        Ok(())
     }
 }
 
@@ -144,7 +150,7 @@ struct Home {
     known: bool,
 }
 
-async fn at_home(world: &World) -> Result<Vec<Home>> {
+async fn at_home(world: &World, pair: [usize; 2]) -> Result<Vec<Home>> {
     let mut out = Vec::new();
     for (kind, tax, profile) in [
         ("temel", "1111111114", Some("temel")),
@@ -173,24 +179,27 @@ async fn at_home(world: &World) -> Result<Vec<Home>> {
         id: bare(world, "Walk-in").await?,
         known: false,
     });
-    Ok(out)
+    assert_eq!(out.len(), 6);
+    Ok(out
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, buyer)| pair.contains(&i).then_some(buyer))
+        .collect())
 }
 
 /// Write the exemption onto the lines at these positions of a draft.
 async fn coded(world: &World, draft: &Invoice, code: Option<&str>, on: &[i64]) -> Result<()> {
     let Some(code) = code else { return Ok(()) };
-    for position in on {
-        raw(
-            world,
-            &format!(
-                "UPDATE invoice_line SET exemption_code = '{code}'
-                 WHERE invoice = type::record('invoice', $id) AND position = {position}"
-            ),
-            &draft.row.id,
-        )
-        .await?;
-    }
-    Ok(())
+
+    raw(
+        world,
+        &format!(
+            "UPDATE invoice_line SET exemption_code = '{code}'
+                 WHERE invoice = type::record('invoice', $id) AND position IN {on:?}"
+        ),
+        &draft.row.id,
+    )
+    .await
 }
 
 /// The rates of a draft's lines, and the lines its exemption code is on.
@@ -215,47 +224,96 @@ fn takes_555(kind: &str, rates: &[&str]) -> bool {
     kind != "kamu" && !rates.contains(&"KDV0")
 }
 
-#[tokio::test]
-async fn a_sale_at_home_takes_a_number_only_for_a_file_that_keeps_the_rules() -> Result<()> {
+// Each pair gets its own series and a bounded set of drafts. Keep the
+// unnamed buyer with a known one so every part sees issues and refusals.
+macro_rules! buyer_pairs {
+    ($($name:ident => $pair:expr),+ $(,)?) => {
+        $(
+            mod $name {
+                use super::*;
+
+                #[tokio::test]
+                async fn sale_at_home() -> Result<()> {
+                    home_sale($pair, false).await
+                }
+
+                #[tokio::test]
+                async fn rounded_sale_at_home() -> Result<()> {
+                    home_sale($pair, true).await
+                }
+
+                #[tokio::test]
+                async fn registered_export() -> Result<()> {
+                    registered($pair).await
+                }
+
+                #[tokio::test]
+                async fn withheld_sale() -> Result<()> {
+                    withheld($pair).await
+                }
+
+                #[tokio::test]
+                async fn return_to_supplier() -> Result<()> {
+                    returned($pair).await
+                }
+            }
+        )+
+
+        #[test]
+        fn every_buyer_and_case_exactly_once() {
+            let mut buyers = [$($pair),+].concat();
+            buyers.sort_unstable();
+            assert_eq!(buyers, [0, 1, 2, 3, 4, 5]);
+            let rates = RATES.len() * CODES.len();
+            let cases = buyers.len() * (2 * rates + rates + 1
+                + 2 * 2 * CODES.len() + 2 * 2 * CODES.len());
+            assert_eq!(cases, 420 + 216 + 168 + 168);
+        }
+    };
+}
+
+buyer_pairs! {
+    temel_and_ticari => [0, 1],
+    kamu_and_archive => [2, 3],
+    people => [4, 5],
+}
+
+async fn home_sale(pair: [usize; 2], round: bool) -> Result<()> {
     let world = ready().await?;
     whole_seller(&world).await?;
-    let buyers = at_home(&world).await?;
+    let buyers = at_home(&world, pair).await?;
     let mut walk = Walk::default();
-    for round in [false, true] {
-        rounded(&world, round).await?;
-        for buyer in &buyers {
-            for (rates, on) in RATES {
-                for code in CODES {
-                    let what = format!(
-                        "{}, {rates:?}, {code:?} on {on:?}, rounded {round}",
-                        buyer.kind
-                    );
-                    let lines: Vec<_> = rates.iter().map(|rate| (None, *rate, None)).collect();
-                    let sale = draft(&world, &buyer.id, None, &lines).await?;
-                    coded(&world, &sale, code, on).await?;
-                    let allowed = buyer.known
-                        && !unexplained(rates, code, on)
-                        && match code {
-                            Some("555") => takes_555(buyer.kind, rates),
-                            Some("701" | "801") => false,
-                            _ => true,
-                        };
-                    walk.ask(&world, &sale, None, allowed, &what).await?;
-                }
+    rounded(&world, round).await?;
+    for buyer in &buyers {
+        for (rates, on) in RATES {
+            for code in CODES {
+                let what = format!(
+                    "{}, {rates:?}, {code:?} on {on:?}, rounded {round}",
+                    buyer.kind
+                );
+                let lines: Vec<_> = rates.iter().map(|rate| (None, *rate, None)).collect();
+                let sale = draft(&world, &buyer.id, None, &lines).await?;
+                coded(&world, &sale, code, on).await?;
+                let allowed = buyer.known
+                    && !unexplained(rates, code, on)
+                    && match code {
+                        Some("555") => takes_555(buyer.kind, rates),
+                        Some("701" | "801") => false,
+                        _ => true,
+                    };
+                walk.ask(&world, &sale, None, allowed, &what).await?;
             }
         }
     }
-    walk.walked(400);
-    Ok(())
+    walk.walked(&world, 70).await
 }
 
-#[tokio::test]
-async fn a_registered_export_takes_a_number_only_for_a_file_that_keeps_the_rules() -> Result<()> {
+async fn registered(pair: [usize; 2]) -> Result<()> {
     let world = ready().await?;
     whole_seller(&world).await?;
     withholds(&world).await?;
     let mut walk = Walk::default();
-    for buyer in at_home(&world).await? {
+    for buyer in at_home(&world, pair).await? {
         for (rates, on) in RATES {
             for code in CODES {
                 let what = format!("registered, {}, {rates:?}, {code:?} on {on:?}", buyer.kind);
@@ -272,16 +330,14 @@ async fn a_registered_export_takes_a_number_only_for_a_file_that_keeps_the_rules
         walk.ask(&world, &held, None, false, "registered and withheld")
             .await?;
     }
-    walk.walked(200);
-    Ok(())
+    walk.walked(&world, 72).await
 }
 
-#[tokio::test]
-async fn a_withheld_sale_takes_a_number_only_for_a_file_that_keeps_the_rules() -> Result<()> {
+async fn withheld(pair: [usize; 2]) -> Result<()> {
     let world = ready().await?;
     whole_seller(&world).await?;
     withholds(&world).await?;
-    let buyers = at_home(&world).await?;
+    let buyers = at_home(&world, pair).await?;
     let mut walk = Walk::default();
     for round in [false, true] {
         rounded(&world, round).await?;
@@ -313,8 +369,7 @@ async fn a_withheld_sale_takes_a_number_only_for_a_file_that_keeps_the_rules() -
             }
         }
     }
-    walk.walked(150);
-    Ok(())
+    walk.walked(&world, 56).await
 }
 
 /// Goods and a service, to a company abroad and to one in a free zone that
@@ -381,8 +436,7 @@ async fn a_sale_abroad_takes_a_number_only_for_a_file_that_keeps_the_rules() -> 
             }
         }
     }
-    walk.walked(100);
-    Ok(())
+    walk.walked(&world, 112).await
 }
 
 /// Two lines sent back to a supplier.
@@ -420,8 +474,7 @@ async fn sent_back(world: &World, supplier: &str, number: &str) -> Result<Invoic
     invoices::get(&world.handle, &id).await
 }
 
-#[tokio::test]
-async fn a_return_takes_a_number_only_for_a_file_that_keeps_the_rules() -> Result<()> {
+async fn returned(pair: [usize; 2]) -> Result<()> {
     let world = ready().await?;
     whole_seller(&world).await?;
     // No screen withholds on a purchase's return yet, and the database keeps
@@ -433,7 +486,7 @@ async fn a_return_takes_a_number_only_for_a_file_that_keeps_the_rules() -> Resul
     )
     .await?;
     withholds(&world).await?;
-    let suppliers = at_home(&world).await?;
+    let suppliers = at_home(&world, pair).await?;
     raw(
         &world,
         "UPDATE partner SET kind = 'both', version = version + 1 WHERE kind = 'customer'",
@@ -473,6 +526,5 @@ async fn a_return_takes_a_number_only_for_a_file_that_keeps_the_rules() -> Resul
             }
         }
     }
-    walk.walked(100);
-    Ok(())
+    walk.walked(&world, 56).await
 }

@@ -48,9 +48,7 @@ async fn ready(granted: bool) -> (xlarge_platform::db::Db, Router) {
             .expect("a grant");
     }
     if granted {
-        xlarge_platform::entitlement::grant(&db, "acme", "customer_portal", None, None)
-            .await
-            .expect("the portal");
+        grant_with_needs(&db, "customer_portal").await;
     }
     xlarge_module_partners::actions::create(
         &handle,

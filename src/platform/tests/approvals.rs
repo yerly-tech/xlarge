@@ -714,6 +714,11 @@ async fn an_approved_request_runs_its_action_exactly_once() -> Result<()> {
     assert_eq!(outcome, approval::Outcome::Approved);
     assert_eq!(state_of(&handle, &request).await?, "approved");
     assert_eq!(how_many_posted(&handle).await?, 1, "the effect ran");
+    assert_eq!(
+        approval::outcomes(&handle, std::slice::from_ref(&request)).await?[&request],
+        approval::RequestOutcome::Ran { record: None },
+        "the effect ran inside the decision and returned no record id"
+    );
 
     // And deciding again does nothing at all: the request is resolved.
     let third = acting_as(&_db, &handle, "third@example.com").await?;
@@ -1626,6 +1631,61 @@ async fn an_effect_of_a_module_the_workspace_may_not_use_is_refused_and_writes_n
     Ok(())
 }
 
+/// The same request while the module is read-only: the answer names the module,
+/// the request waits as it was, and the same step is approved once it is open.
+#[tokio::test]
+async fn an_effect_of_a_read_only_module_waits_until_the_module_is_open() -> Result<()> {
+    use xlarge_platform::entitlement;
+
+    let (db, handle, request, steps) = asked(&["manager"]).await?;
+    let platform = db.platform().await?;
+    let stock = ["stock".to_string()];
+    entitlement::mark_read_only(&platform, "acme", &stock).await?;
+    let decider = acting_as(&db, &handle, "decider@example.com").await?;
+    let refused = approval::decide(&decider, effects(), &steps[0], "approved")
+        .await
+        .expect_err("stock is read-only");
+    assert_eq!(refused.code, "entitlement.read_only", "{refused:?}");
+    assert_eq!(how_many_posted(&handle).await?, 0, "the effect ran anyway");
+    assert_eq!(state_of(&handle, &request).await?, "pending");
+
+    entitlement::clear_read_only_in(&platform, "acme", &stock).await?;
+    let decider = acting_as(&db, &handle, "decider@example.com").await?;
+    let outcome = approval::decide(&decider, effects(), &steps[0], "approved").await?;
+    assert_eq!(outcome, approval::Outcome::Approved);
+    assert_eq!(how_many_posted(&handle).await?, 1);
+    Ok(())
+}
+
+/// A page nobody signed in to reads neither what waits for a yes nor what
+/// became of it, whether or not a module of the workspace is read-only.
+#[tokio::test]
+async fn a_visitor_reads_no_approval_open_or_read_only() -> Result<()> {
+    use xlarge_platform::context::for_a_visitor;
+
+    let (db, handle, request, _) = asked(&["manager"]).await?;
+    let platform = db.platform().await?;
+    let ids = [request];
+    assert_eq!(
+        approval::waiting_under(&handle, "stock.adjustment")
+            .await?
+            .len(),
+        1
+    );
+    assert_eq!(approval::outcomes(&handle, &ids).await?.len(), 1);
+    for closed in [vec![], vec!["stock".to_string()]] {
+        xlarge_platform::entitlement::mark_read_only(&platform, "acme", &closed).await?;
+        let visitor = for_a_visitor(&db, &TenantId::parse("acme")?).await?;
+        assert!(
+            approval::waiting_under(&visitor, "stock.adjustment")
+                .await?
+                .is_empty()
+        );
+        assert!(approval::outcomes(&visitor, &ids).await?.is_empty());
+    }
+    Ok(())
+}
+
 /// The inbox is a page, and the page a caller asks for is the page they get.
 ///
 /// It was a `SELECT` with no `LIMIT` behind an `ActionDef` that took `|ctx, _|`
@@ -1845,4 +1905,267 @@ async fn whoever_acted_has_a_name() -> Result<()> {
     let nobody: Option<String> = response.take(0).map_err(AppError::from)?;
     assert_eq!(nobody, None);
     Ok(())
+}
+
+#[tokio::test]
+async fn approval_search_limits_description_reads_and_resumes_after_an_empty_page() -> Result<()> {
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use xlarge_platform::registry::{ActionDef, ActionKind, Registry};
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let (db, handle) = ready().await?;
+    let asker = person(&handle, "asker@example.com").await?;
+    let manager = acting_as(&db, &handle, "decider@example.com").await?;
+    for _ in 0..101 {
+        let request = a_request(&handle, &asker).await?;
+        a_step(&handle, &request, 0, "manager").await?;
+    }
+    let mut registry = Registry::new();
+    registry.add(approval::definitions(effects()))?;
+    registry.add([
+        ActionDef {
+            name: "stock.post_adjustment",
+            kind: ActionKind::Write,
+            permission: "stock.write",
+            confirm: false,
+            script_safe: false,
+            summary: "Test write",
+            personal: &[],
+            handler: |_, _| Box::pin(async { unreachable!() }),
+        },
+        ActionDef {
+            name: "stock.description",
+            kind: ActionKind::Read,
+            permission: "stock.read",
+            confirm: false,
+            script_safe: false,
+            summary: "Count the reads",
+            personal: &[],
+            handler: |_, _| {
+                Box::pin(async {
+                    READS.fetch_add(1, Ordering::Relaxed);
+                    Ok(json!({"name":"Bolt"}))
+                })
+            },
+        },
+    ])?;
+    registry.declare_approval_labels(
+        "stock",
+        &[xlarge_platform::manifest::ApprovalLabel {
+            actions: vec!["stock.post_adjustment".into()],
+            reads: "stock.description".into(),
+            fields: vec!["name".into()],
+            money: None,
+        }],
+    )?;
+    let first = registry
+        .call(&manager, "approvals.inbox", json!({"query":"absent"}))
+        .await?;
+    assert_eq!(READS.load(Ordering::Relaxed), 100);
+    assert_eq!(first["rows"], json!([]));
+    assert!(first["nextCursor"].is_string());
+    let rest = registry
+        .call(
+            &manager,
+            "approvals.inbox",
+            json!({"query":"absent", "cursor":first["nextCursor"]}),
+        )
+        .await?;
+    assert_eq!(READS.load(Ordering::Relaxed), 101);
+    for query in ["asker@", "adjustment"] {
+        READS.store(0, Ordering::Relaxed);
+        let direct = registry
+            .call(
+                &manager,
+                "approvals.inbox",
+                json!({"query":query,"limit":3}),
+            )
+            .await?;
+        assert_eq!(direct["rows"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            READS.load(Ordering::Relaxed),
+            3,
+            "only describe the rows returned by the database"
+        );
+    }
+    assert!(rest.get("nextCursor").is_none());
+    Ok(())
+}
+
+mod outcomes {
+    use super::*;
+    use approval::RequestOutcome::{Ran, Refused, Waiting};
+    use serde_json::json;
+    use xlarge_platform::registry::{ActionDef, ActionKind, Registry};
+
+    #[tokio::test]
+    async fn the_record_is_the_one_created_even_for_a_concurrent_reader() -> Result<()> {
+        let (db, handle) = ready().await?;
+        let reader = handle.own_session().await?;
+        handle.conn().query(POSTED).await?.check()?;
+        xlarge_platform::entitlement::grant(&db, "acme", "approvals", None, None).await?;
+        a_policy(&handle, "action:stock.post", None, "0", &["manager"]).await?;
+        let asker = acting_as(&db, &handle, "asker@example.com").await?;
+        let decider = acting_as(&db, &handle, "decider@example.com").await?;
+        let mut registry = Registry::new();
+        registry.add(approval::definitions(effects()))?;
+        registry.add([ActionDef {
+            name: "stock.post",
+            permission: "stock.write",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Post a move",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    if input["closed"] == true {
+                        return Err(AppError::new("stock.closed"));
+                    }
+                    let rows: Vec<serde_json::Value> = ctx
+                        .handle()
+                        .conn()
+                        .query("CREATE posted SET what = 'move' RETURN record::id(id) AS id")
+                        .await?
+                        .take(0)?;
+                    Ok(rows[0].clone())
+                })
+            },
+        }])?;
+
+        for closed in [false, true] {
+            let answer = registry
+                .call(&asker, "stock.post", json!({"closed": closed}))
+                .await?;
+            let id = answer["request"].as_str().expect("gated").to_owned();
+            let ids = std::slice::from_ref(&id);
+            let step = &approval::inbox(decider.handle(), &whoever(&decider)).await?[0];
+            assert_eq!(step.request, id);
+            assert_eq!(approval::outcomes(&reader, ids).await?[&id], Waiting);
+            let decide = registry.call(
+                &decider,
+                "approvals.decide",
+                json!({"step": step.id, "decision": "approved"}),
+            );
+            let (decision, during) = tokio::try_join!(decide, async {
+                let started = std::time::Instant::now();
+                // bounded: every pending read checks TEST_BUDGET below.
+                loop {
+                    let observed = approval::outcomes(&reader, ids).await?;
+                    if !matches!(
+                        observed[&id],
+                        Waiting | approval::RequestOutcome::ExecutionUnknown
+                    ) {
+                        break Ok(observed);
+                    }
+                    assert!(started.elapsed() < xlarge_platform::db::TEST_BUDGET);
+                    tokio::task::yield_now().await;
+                }
+            })?;
+            let expected = if closed {
+                assert_eq!(decision["ran"], "stock.closed");
+                Refused {
+                    code: "stock.closed".into(),
+                }
+            } else {
+                let made: Vec<String> = handle
+                    .conn()
+                    .query("SELECT VALUE record::id(id) FROM posted")
+                    .await?
+                    .take(0)?;
+                assert_eq!(made.len(), 1);
+                Ran {
+                    record: Some(made[0].clone()),
+                }
+            };
+            assert_eq!(during[&id], expected);
+            assert_eq!(approval::outcomes(&reader, ids).await?[&id], expected);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn old_results_and_follow_up_requests_never_supply_a_guessed_record() -> Result<()> {
+        let (_db, handle) = ready().await?;
+        let asker = person(&handle, "asker@example.com").await?;
+        handle.conn().query("
+            FOR $row IN [{ key: 'old', ran: 'done' }, { key: 'next', ran: 'waiting', written: 'another' },
+                         { key: 'running' }, {key:'another',ran:'waiting',written:'last'},
+                         {key:'last',ran:'done',written:'made'}, {key:'loop',ran:'waiting',written:'loop'},
+                         {key:'no',ran:'waiting',written:'rejected'}, {key:'rejected',state:'rejected'},
+                         {key:'failed',ran:'waiting',written:'bad'}, {key:'bad',ran:'stock.closed'}] {
+                CREATE type::record('approval_request', $row.key) SET
+                    subject = 'action:stock.post', action = 'stock.post', input = { id: 'input' },
+                    about = 'stock_move:one', requested_by = type::record('app_user', $asker),
+                    state = $row.state ?? 'approved', ran = $row.ran, written = $row.written;
+            }").bind(("asker", asker)).await?.check()?;
+        let rows = approval::outcomes(
+            &handle,
+            &[
+                "old".into(),
+                "next".into(),
+                "running".into(),
+                "missing".into(),
+                "no".into(),
+                "failed".into(),
+                "loop".into(),
+            ],
+        )
+        .await?;
+        assert_eq!(rows["old"], Ran { record: None });
+        assert_eq!(
+            rows["next"],
+            Ran {
+                record: Some("made".into())
+            }
+        );
+        assert_eq!(rows["no"], approval::RequestOutcome::Rejected);
+        assert_eq!(
+            rows["failed"],
+            Refused {
+                code: "stock.closed".into()
+            }
+        );
+        assert!(!rows.contains_key("loop"));
+        assert!(!rows.contains_key("last"));
+        // An exhausted budget must not follow even one more link.
+        let mut full: Vec<_> = (0..199).map(|n| format!("missing{n}")).collect();
+        full.push("no".into());
+        assert!(approval::outcomes(&handle, &full).await?.is_empty());
+        full.remove(0);
+        assert_eq!(
+            approval::outcomes(&handle, &full).await?["no"],
+            approval::RequestOutcome::Rejected
+        );
+        assert_eq!(rows["running"], approval::RequestOutcome::ExecutionUnknown);
+        assert!(!rows.contains_key("missing"));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_batch_of_two_hundred_and_no_more() -> Result<()> {
+        let (_db, handle) = ready().await?;
+        let asker = person(&handle, "asker@example.com").await?;
+        let mut ids: Vec<_> = (0..200).map(|i| format!("request{i}")).collect();
+        handle
+            .conn()
+            .query(
+                "FOR $key IN $keys {
+            CREATE type::record('approval_request', $key) SET
+                subject = 'stock.adjustment', action = 'stock.post_adjustment', input = {},
+                requested_by = type::record('app_user', $asker);
+        }",
+            )
+            .bind(("asker", asker))
+            .bind(("keys", ids.clone()))
+            .await?
+            .check()?;
+        let rows = approval::outcomes(&handle, &ids).await?;
+        assert_eq!(rows.len(), 200);
+        assert!(ids.iter().all(|id| rows[id] == Waiting));
+        ids.push("extra".into());
+        assert!(approval::outcomes(&handle, &ids).await.is_err());
+        assert!(approval::outcomes(&handle, &[]).await?.is_empty());
+        Ok(())
+    }
 }

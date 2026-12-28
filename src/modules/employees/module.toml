@@ -361,3 +361,8 @@ show = true
 "employees.take_off_position_skill" = ["id"]
 "employees.take_off_resume" = ["id"]
 "employees.take_off_skill" = ["id"]
+
+[[approval_labels]]
+actions = ["employees.leave"]
+reads = "employees.get"
+fields = ["name"]

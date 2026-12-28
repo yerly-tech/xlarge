@@ -1,0 +1,1 @@
+- Voiding a payment keeps cash rounding separate from exchange differences. Price credits that fit a line but exceed the invoice net show how much net remains. A return spanning an upgrade counts once.

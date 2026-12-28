@@ -185,6 +185,15 @@ async fn a_copy_is_taken_the_workspace_is_lost_and_everything_comes_back() -> Re
     let store = Store::in_memory();
     a_workspace_in_use(&db, &store).await?;
 
+    let source = db.tenant(&TenantId::parse("acme")?).await?;
+    source
+        .conn()
+        .query(
+            "UPDATE _schema_version:identity SET backfill = 1;
+             CREATE _backfill_import:source SET started = time::now();",
+        )
+        .await?
+        .check()?;
     // Take the copy, the way the guide says to.
     let backup = tenant::export(&db, &store, "acme").await?;
     assert!(
@@ -208,6 +217,21 @@ async fn a_copy_is_taken_the_workspace_is_lost_and_everything_comes_back() -> Re
     let restored = tenant::import(&db, &store, "acme_restored", "Acme (restored)", &backup).await?;
     let handle = db.tenant(&restored.id()?).await?;
 
+    let mark: Option<i64> = handle
+        .conn()
+        .query("RETURN _schema_version:identity.backfill")
+        .await?
+        .take(0)?;
+    assert_eq!(mark, None);
+    let importing: Option<bool> = handle
+        .conn()
+        .query("RETURN record::exists(_backfill_import:source)")
+        .await?
+        .take(0)?;
+    assert!(
+        importing == Some(false),
+        "an import in the source cannot hold the restored workspace open"
+    );
     // The people are there, and they can still sign in with what they knew.
     let people = identity::list_users(&handle).await?;
     assert_eq!(people.len(), 1);

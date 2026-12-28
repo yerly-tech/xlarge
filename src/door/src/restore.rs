@@ -253,7 +253,7 @@ async fn strip_the_code_a_takeout_carried(handle: &Handle) -> Result<Vec<(String
 }
 
 /// Table names defined by one schema file.
-fn tables_in(text: &str) -> Vec<String> {
+pub(crate) fn tables_in(text: &str) -> Vec<String> {
     use xlarge_platform::scan::{Token, surql_tokens};
     let word = |token: Option<&Token>, w: &str| matches!(token, Some(Token::Ident(found)) if found.eq_ignore_ascii_case(w));
     let tokens = surql_tokens(text);
@@ -354,16 +354,22 @@ pub async fn remove_what_this_build_does_not_define(
         for manifest in &manifests {
             build_versions.insert(manifest.key.clone(), manifest.schema_version);
         }
-        for table in tables_in(identity::SCHEMA) {
-            table_owner.insert(table, "identity".to_string());
-        }
-        for (key, version, text) in product.module_schemas()? {
-            build_versions.insert(key.clone(), version);
-            for table in tables_in(text) {
-                table_owner.insert(table, key.clone());
-            }
+        let schemas = product.module_schemas()?;
+        for (key, version, _) in &schemas {
+            build_versions.insert(key.clone(), *version);
         }
         newer = newer_than_this_build(handle, &info, &build_versions).await?;
+        // Only a rollback needs a second scan to find each table's owner.
+        if !newer.is_empty() {
+            for table in tables_in(identity::SCHEMA) {
+                table_owner.insert(table, "identity".to_string());
+            }
+            for (key, _, text) in schemas {
+                for table in tables_in(text) {
+                    table_owner.insert(table, key.clone());
+                }
+            }
+        }
         for (module, (stored, build)) in &newer {
             tracing::warn!(
                 module = %module,

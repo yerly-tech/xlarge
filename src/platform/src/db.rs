@@ -16,6 +16,7 @@ use tokio::sync::Mutex;
 
 use crate::error::{AppError, Result};
 
+mod conn;
 mod connect;
 mod databases;
 mod guarded;
@@ -26,6 +27,7 @@ mod sign_in;
 #[cfg(test)]
 mod tests;
 
+pub use conn::Conn;
 pub(crate) use guarded::first_real_error;
 use guarded::use_database;
 pub use guarded::{Committed, Guarded, READ_DEADLINE, TEST_BUDGET, read_timeout_clause, spent};
@@ -473,6 +475,9 @@ pub struct CompanyScope {
     pub companies: Vec<String>,
     /// The company this request is working in, when it has one.
     pub current: Option<String>,
+    /// None on a maintenance handle. A request carries the modules it may
+    /// read, narrowed to the handler's own module during dispatch.
+    pub(crate) approval_modules: Option<Arc<std::collections::BTreeSet<String>>>,
 }
 
 impl CompanyScope {
@@ -482,6 +487,7 @@ impl CompanyScope {
             restricted: false,
             companies: Vec::new(),
             current: None,
+            approval_modules: None,
         }
     }
 }
@@ -517,7 +523,7 @@ impl WeakHandle {
     /// The handle again, while its connection is still open somewhere else.
     pub(crate) fn upgrade(&self) -> Option<Handle> {
         Some(Handle {
-            conn: self.conn.upgrade()?,
+            conn: self.conn.upgrade()?.into(),
             namespace: self.namespace.clone(),
             database: self.database.clone(),
             turn: self.turn.clone(),
@@ -544,7 +550,7 @@ pub struct Handle {
     /// partners at once had eight saves refused with "Specify a namespace to
     /// use". A handle was cloned for every request, so every request paid for
     /// a session and ran that race.
-    conn: Arc<Surreal<Any>>,
+    conn: Conn,
     namespace: String,
     database: String,
     /// Shared by every handle on the same database in this process.

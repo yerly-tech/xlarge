@@ -587,7 +587,8 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let page: Page = xlarge_platform::wire::read(input)?;
-                    out(&transfers(ctx.handle(), page).await?)
+                    crate::actions::with_places(&ctx, out(&transfers(ctx.handle(), page).await?)?)
+                        .await
                 })
             },
         },
@@ -602,7 +603,8 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = xlarge_platform::wire::read(input)?;
-                    out(&transfer(ctx.handle(), &at.id).await?)
+                    crate::actions::with_places(&ctx, out(&transfer(ctx.handle(), &at.id).await?)?)
+                        .await
                 })
             },
         },

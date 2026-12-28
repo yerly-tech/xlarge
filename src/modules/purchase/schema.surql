@@ -1,3 +1,5 @@
+-- purchase, schema version 30: check receipt and return totals by their indexed keys.
+--
 -- purchase, schema version 29: an intercompany bill that is not posted may be
 -- deleted. The issue of its invoice writes the bill, and takes away one an
 -- earlier version wrote before that invoice had a number. A posted bill is kept
@@ -174,8 +176,9 @@ DEFINE INDEX OVERWRITE purchase_receipt_of ON purchase_receipt FIELDS order_line
 DEFINE EVENT OVERWRITE purchase_receipt_within_the_order ON TABLE purchase_receipt
     WHEN $event = "CREATE"
     THEN {
+        LET $line = $after.order_line;
         LET $taken = math::sum(SELECT VALUE qty FROM purchase_receipt
-                               WHERE order_line = $after.order_line);
+                               WHERE order_line = $line);
         IF <decimal> $taken > $after.order_line.qty {
             THROW '{"code":"purchase.receives_more_than_ordered","field":"qty","params":{"ordered":"'
                 + <string> $after.order_line.qty + '","received":"'
@@ -436,7 +439,8 @@ DEFINE INDEX OVERWRITE purchase_return_of ON purchase_return FIELDS receipt;
 DEFINE EVENT OVERWRITE purchase_return_within_the_receipt ON TABLE purchase_return
     WHEN $event = "CREATE"
     THEN {
-        LET $back = math::sum((SELECT VALUE qty FROM purchase_return WHERE receipt = $after.receipt));
+        LET $receipt = $after.receipt;
+        LET $back = math::sum((SELECT VALUE qty FROM purchase_return WHERE receipt = $receipt));
         IF $back > $after.receipt.qty {
             -- `$back` already includes this row, so what was left before it is
             -- the receipt less the earlier returns.

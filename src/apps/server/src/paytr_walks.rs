@@ -703,6 +703,117 @@ async fn a_real_invoice_is_paid_by_the_job_and_opens_everywhere() {
     a_real_invoice_is_paid(By::Job, Some(engine::Stop::AfterPayment)).await;
 }
 
+async fn read_only(server: &Fixture, modules: &[&str], on: bool) {
+    let platform = server.db.platform().await.expect("the platform");
+    let modules: Vec<String> = modules.iter().map(ToString::to_string).collect();
+    if on {
+        xlarge_platform::entitlement::mark_read_only(&platform, "acme", &modules).await
+    } else {
+        xlarge_platform::entitlement::clear_read_only_in(&platform, "acme", &modules).await
+    }
+    .expect("the mark");
+}
+
+/// What PayTR's job does in a workspace, twice.
+async fn the_job_asks(ctx: &Ctx) {
+    let registry = crate::modules::registry().expect("a registry");
+    for _ in 0..2 {
+        registry
+            .call(ctx, "payment.ask_paytr", json!({}))
+            .await
+            .expect("asked");
+    }
+}
+
+/// The customer has paid: PayTR's notice is taken whatever is read-only here.
+/// The invoice is not written in while it is read-only; the payment stays
+/// done and says what it waits for, and is recorded once when it is open.
+#[tokio::test]
+async fn a_notice_is_taken_while_what_it_pays_is_read_only() {
+    for closed in [&["invoice"][..], &["invoice", "payment"][..]] {
+        let paytr = Fake::new();
+        stand_in_for_this_task(paytr.egress(), async {
+            let server = ready().await;
+            paytr_on(&server, false).await;
+            let owner = server.owner().await;
+            let (id, uri) = issued(&server, &owner).await;
+            send(&server, &uri, PAYER).await;
+            let order = paytr.opened().last().cloned().expect("an order");
+
+            read_only(&server, closed, true).await;
+            for _ in 0..2 {
+                let said = told(&server, fake::paid(&order, 12_000)).await;
+                assert_eq!(said, (StatusCode::OK, "OK".into()), "{closed:?}");
+            }
+            let ctx = machine(&server).await;
+            let kept = "SELECT state, unrecorded, invoice_payment ?? '' AS paid
+                 FROM payment_transaction";
+            assert_eq!(
+                rows(&ctx, kept).await,
+                [json!({ "state": "done", "unrecorded": "entitlement.read_only", "paid": "" })],
+                "{closed:?}"
+            );
+            assert!(rows(&ctx, "SELECT * FROM invoice_payment").await.is_empty());
+
+            read_only(&server, closed, false).await;
+            let ctx = machine(&server).await;
+            the_job_asks(&ctx).await;
+            let said = told(&server, fake::paid(&order, 12_000)).await;
+            assert_eq!(said, (StatusCode::OK, "OK".into()), "{closed:?}");
+            let now = rows(&ctx, kept).await;
+            assert!(now[0]["unrecorded"].is_null(), "{closed:?}: {now:?}");
+            let recorded = rows(&ctx, "SELECT * FROM invoice_payment").await;
+            assert_eq!(recorded.len(), 1, "{closed:?}");
+            let invoice = call(&server, &owner, "invoice.invoice", json!({ "id": id })).await;
+            assert_eq!(invoice["paymentState"], "paid", "{closed:?}: {invoice}");
+        })
+        .await;
+    }
+}
+
+/// The same for credits: they are given once the partners' wallet is open.
+#[tokio::test]
+async fn credits_that_were_paid_for_wait_for_a_read_only_wallet() {
+    use xlarge_module_partners::published;
+    let server = ready().await;
+    paytr_on(&server, false).await;
+    let ctx = machine(&server).await;
+    let package = published::PACKAGES.into_iter().next().expect("a package");
+    let (minor, currency) = (package.amount_kurus, package.currency);
+    let bought = published::payment::open_purchase(ctx.handle(), package.credits, minor, currency)
+        .await
+        .expect("a purchase");
+    engine::begin_keyed(
+        &ctx, "paytr", "credit", &bought.id, minor, currency, "ORDER1",
+    )
+    .await
+    .expect("a payment");
+    let before = published::wallet(ctx.handle())
+        .await
+        .expect("a wallet")
+        .left;
+
+    read_only(&server, &["partners"], true).await;
+    for _ in 0..2 {
+        let said = told(&server, fake::paid("ORDER1", minor)).await;
+        assert_eq!(said, (StatusCode::OK, "OK".into()));
+    }
+    assert_eq!(state(&ctx).await.0, "done");
+    let now = published::wallet(ctx.handle())
+        .await
+        .expect("a wallet")
+        .left;
+    assert_eq!(now, before, "written while read-only");
+
+    read_only(&server, &["partners"], false).await;
+    the_job_asks(&machine(&server).await).await;
+    let now = published::wallet(ctx.handle())
+        .await
+        .expect("a wallet")
+        .left;
+    assert_eq!(now, before + package.credits, "given once");
+}
+
 /// The refusal's line could not be written and the money came next: both are
 /// in the chain, once each and in their order.
 #[tokio::test]

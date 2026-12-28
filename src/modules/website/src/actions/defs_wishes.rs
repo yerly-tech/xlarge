@@ -120,13 +120,14 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Write,
             confirm: false,
             script_safe: false,
-            summary: "Free event seats whose payment was not finished in time",
+            summary: "Finish what was paid on the site, and free event seats whose payment was not finished in time",
             personal: &[],
             handler: |ctx, _input| {
                 Box::pin(async move {
                     let freed = crate::tickets::release_seats(&ctx).await?;
-                    let answer = serde_json::json!({ "freed": freed });
-                    if freed == 0 {
+                    let ordered = cart::finish_paid(&ctx).await?;
+                    let answer = serde_json::json!({ "freed": freed, "ordered": ordered });
+                    if freed == 0 && ordered == 0 {
                         Ok(xlarge_platform::registry::unchanged(answer))
                     } else {
                         Ok(answer)

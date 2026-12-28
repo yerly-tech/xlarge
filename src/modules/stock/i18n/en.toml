@@ -198,6 +198,7 @@
 "stock.field.kind" = "Kind"
 "stock.field.inside" = "Inside"
 "stock.example.place_name" = "Aisle A, shelf 3"
+"stock.example.quantity" = "2.5"
 "stock.location_kind.internal" = "Shelf"
 "stock.location_kind.supplier" = "Suppliers"
 "stock.location_kind.customer" = "Customers"
@@ -512,3 +513,5 @@
 "stock.procurement_already_done" = "This procurement was already handed on."
 "stock.procurement_not_taken" = "No supplier or bill takes this request yet; it stays open."
 "audit.action.stock.fulfil_procurement" = "Procurement handed on"
+
+"stock.warehouse_name" = "Warehouse"

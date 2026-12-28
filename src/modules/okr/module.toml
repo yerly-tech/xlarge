@@ -2,7 +2,7 @@ key = "okr"
 name = "Objectives and key results"
 group = "organisation"
 edition = "community"
-schema_version = 3
+schema_version = 4
 # An objective's owner is a staff card.
 depends_on = ["employees"]
 uses = []

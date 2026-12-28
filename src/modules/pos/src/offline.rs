@@ -101,19 +101,24 @@ async fn flush_one(ctx: &Ctx, till: &str, item: QueuedSale) -> Result<FlushedSal
         return Err(AppError::new("pos.no_lines").on_field("lines"));
     }
     let kept = look(ctx, key).await?;
+    if let (Some(id), Some("completed" | "reversed")) =
+        (kept.sale.as_deref(), kept.state.as_deref())
+    {
+        let sale = counter::sale(ctx, id).await?;
+        return Ok(FlushedSale {
+            local_code: sale
+                .row
+                .local_code
+                .clone()
+                .unwrap_or_else(|| local.to_string()),
+            sale,
+            repeated: true,
+        });
+    }
+    // A sale that cannot be completed is neither rung up nor finished: it
+    // stays in the till's queue, as it is.
+    ctx.refuse_read_only("stock", "pos.complete")?;
     match (kept.sale.as_deref(), kept.state.as_deref()) {
-        (Some(id), Some("completed" | "reversed")) => {
-            let sale = counter::sale(ctx, id).await?;
-            return Ok(FlushedSale {
-                local_code: sale
-                    .row
-                    .local_code
-                    .clone()
-                    .unwrap_or_else(|| local.to_string()),
-                sale,
-                repeated: true,
-            });
-        }
         // An earlier version left this one, and its goods may be half out:
         // a person looks at it.
         (Some(_), Some("completing")) if !kept.named => return Err(in_flight()),

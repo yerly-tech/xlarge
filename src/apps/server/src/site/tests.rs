@@ -354,6 +354,18 @@ fn form_escape(text: &str) -> String {
     out
 }
 
+async fn grant_with_needs(db: &xlarge_platform::db::Db, module: &str) {
+    let manifests = crate::modules::manifests().expect("the manifests");
+    let mut wanted = vec![module.to_string()];
+    while let Some(key) = wanted.pop() {
+        xlarge_platform::entitlement::grant(db, "acme", &key, None, None)
+            .await
+            .expect("a grant");
+        let needs = manifests.iter().find(|manifest| manifest.key == key);
+        wanted.extend(needs.into_iter().flat_map(|one| one.depends_on.clone()));
+    }
+}
+
 async fn session_for(
     handle: &xlarge_platform::db::Handle,
     email: &str,

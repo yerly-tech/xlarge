@@ -282,6 +282,9 @@ pub struct Pass {
     /// adding a subscriber a change to the module that raises the event.
     pub unheard: usize,
     pub failed: usize,
+    /// Events a subscriber is owed whose module is read-only now. No attempt is
+    /// spent on them: they wait in the outbox until it is open again.
+    pub held: usize,
     /// Events that have been asked for `ATTEMPTS` times and will not be asked
     /// again, counted so a pass that leaves work behind does not look clean.
     ///
@@ -312,6 +315,11 @@ pub struct Pass {
 /// - **A failure stops that subscriber, not the others.** They are independent
 ///   by construction — nobody is waiting for any of them — so one being down is
 ///   not a reason for the rest not to run.
+///
+/// A subscriber whose module is read-only is not asked and not forgotten: the
+/// event waits for it (`mark_held`), while the others have theirs. If the
+/// module is switched off instead, the event ends like any other nobody in the
+/// workspace listens for.
 pub async fn drain(
     ctx: &Ctx,
     handle: &Handle,
@@ -349,7 +357,14 @@ pub async fn drain(
         }
         let mut done: Vec<String> = Vec::new();
         let mut trouble: Option<AppError> = None;
+        let mut held = false;
         for def in listening {
+            // An erasure is the exception: it reaches what a module kept,
+            // whether or not anybody may add to it.
+            if !erasure && ctx.is_read_only(crate::entitlement::module_of(def.name)) {
+                held = true;
+                continue;
+            }
             // Each subscriber runs in a task of its own, and that is about a
             // panic rather than about concurrency.
             //
@@ -374,7 +389,7 @@ pub async fn drain(
                 .max(script_depth());
             // Its own call: what a subscriber asks an approval for is not
             // what the pass that delivers the event waits for.
-            let ctx_for_run = ctx.for_one_call();
+            let ctx_for_run = ctx.for_action(def.name);
             let event_for_run = event.clone();
             let handler = def.handler;
             let running = tokio::spawn(async move {
@@ -389,6 +404,8 @@ pub async fn drain(
             };
             match outcome {
                 Ok(()) => done.push(def.name.to_string()),
+                // It writes in another module, and that one is read-only.
+                Err(err) if err.is_read_only() => held = true,
                 Err(err) => {
                     tracing::error!(
                         subscriber = def.name,
@@ -403,6 +420,10 @@ pub async fn drain(
             }
         }
         match trouble {
+            None if held => {
+                mark_held(handle, &event.id, &done).await?;
+                pass.held += 1;
+            }
             None => {
                 mark_delivered(handle, &event.id).await?;
                 pass.delivered += 1;
@@ -434,6 +455,30 @@ async fn mark_delivered(handle: &Handle, id: &str) -> Result<()> {
              SET delivered_at = time::now(), claimed_by = NONE, claimed_until = NONE",
         )
         .bind(("id", id.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
+/// How long a held event waits before it is looked at again. Longer than a
+/// pass, so that the held ones do not fill the page every pass works through.
+const HELD_MINUTES: u32 = 15;
+
+/// The event waits for a module that is read-only: no attempt is spent,
+/// because nothing went wrong, and whoever had it is not asked again.
+async fn mark_held(handle: &Handle, id: &str, done: &[String]) -> Result<()> {
+    handle
+        .conn()
+        .query(format!(
+            "UPDATE type::record('_outbox', $id)
+             SET last_error = $code, delivered = array::union(delivered, $done),
+                 claimed_by = NONE, claimed_until = time::now() + {HELD_MINUTES}m"
+        ))
+        .bind(("id", id.to_string()))
+        .bind(("code", crate::error::READ_ONLY))
+        .bind(("done", done.to_vec()))
         .await
         .map_err(AppError::from)?
         .check()

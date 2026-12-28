@@ -123,12 +123,16 @@ const FILE_PLACES: u32 = 2;
 /// line on: what the draft shows is what the file says, what the invoice keeps
 /// and what the books post. Another workspace's keep their currency's own.
 pub(crate) async fn file_places_of(handle: &Handle, currency: &str, base: &str) -> Result<u32> {
-    let own = places_of(handle, currency).await?;
-    Ok(if base == "TRY" {
+    Ok(file_places(places_of(handle, currency).await?, base))
+}
+
+/// Notes start with the places saved on the sale.
+pub(crate) fn file_places(own: u32, base: &str) -> u32 {
+    if base == "TRY" {
         own.min(FILE_PLACES)
     } else {
         own
-    })
+    }
 }
 
 /// An amount that comes from elsewhere (a payment, an order's discount) and is
@@ -287,6 +291,19 @@ pub(crate) async fn customer_named(handle: &Handle, id: &str) -> Result<Customer
     })
 }
 
+/// Local amounts need no conversion, even on a restored row with a rate.
+pub(crate) fn exchange_rate(
+    currency: &str,
+    base: &str,
+    stored: Option<Decimal>,
+) -> Option<Decimal> {
+    if currency.eq_ignore_ascii_case(base) {
+        None
+    } else {
+        stored
+    }
+}
+
 pub(crate) async fn row(handle: &Handle, id: &str) -> Result<InvoiceRow> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
@@ -303,6 +320,7 @@ pub(crate) async fn row(handle: &Handle, id: &str) -> Result<InvoiceRow> {
     let found: Option<InvoiceRow> = response.take(0).map_err(AppError::from)?;
     let mut found =
         found.ok_or_else(|| AppError::not_found("invoice.no_such_invoice").on_field("id"))?;
+    found.rate = exchange_rate(&found.currency, &found.base_currency, found.rate);
     // `app_user` grants nothing to this session (spec 177). The id is on the
     // invoice; the address is read on the editor connection.
     if let Some(person) = found.salesperson.clone()
@@ -343,7 +361,7 @@ mod reading;
 
 pub use drafts::*;
 pub use editing::*;
-pub(crate) use figures::{Base, KEEP_FIGURES, figures_of};
+pub(crate) use figures::{Base, KEEP_FIGURES, at_issue, figures_of};
 pub use figures::{backfill_figures, drafts_at_the_file_s_places, keep_figures};
 pub use issuing::*;
 pub use orders::*;

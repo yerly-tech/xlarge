@@ -180,6 +180,7 @@ macro_rules! wiring_in_this_build {
             registry.add(xlarge_platform::document_words::definitions())?;
             // The mail a workspace sends, through one outbox (spec 076).
             registry.add(xlarge_platform::outgoing::definitions())?;
+            registry.declare_write_companies(xlarge_platform::outgoing::WRITE_COMPANIES)?;
             registry.about(xlarge_platform::outgoing::SUBJECTS)?;
             // Its own mail server, entered by the owner (spec 076).
             registry.add(xlarge_platform::mail_server::definitions())?;
@@ -306,6 +307,9 @@ macro_rules! wiring_in_this_build {
             registry.add(xlarge_platform::dashboards::definitions(
                 crate::dashboards::ready(),
             ))?;
+            // The customer has paid, whatever the workspace may write now, and a
+            // provider that is refused only says so again.
+            registry.hears_while_read_only("payment.iyzico_webhook")?;
             // What a model is not offered (spec 148, test 3): each manifest says
             // which of its actions navigate or configure the product rather than
             // answer a question about records. The platform's own manifest names
@@ -317,6 +321,7 @@ macro_rules! wiring_in_this_build {
                 registry.declare_not_tools(&manifest.agent.not_a_tool)?;
                 registry.gate_actions(&manifest.key, &manifest.gates)?;
                 registry.declare_reviews(&manifest.key, &manifest.reviews)?;
+                registry.declare_approval_labels(&manifest.key, &manifest.approval_labels)?;
                 registry.declare_records(&manifest.key, &manifest.records)?;
                 registry.declare_stage(&manifest.key, manifest.stage.map(|stage| stage.as_str()));
                 // The tables an automation rule may name (spec 178), once the
@@ -370,6 +375,13 @@ macro_rules! wiring_in_this_build {
             // action is in: a subject names an action, and one naming nobody's
             // is refused here rather than being a history that stays empty.
             $(registry.about($module::actions::SUBJECTS)?;)*
+            registry.declare_write_companies(xlarge_module_payment::actions::WRITE_COMPANIES)?;
+            registry.declare_write_companies(xlarge_module_bank::actions::WRITE_COMPANIES)?;
+            registry.declare_write_companies(xlarge_module_stock::actions::WRITE_COMPANIES)?;
+            registry.declare_write_companies(xlarge_module_pos::actions::WRITE_COMPANIES)?;
+            registry.declare_write_companies(xlarge_module_equipment::actions::WRITE_COMPANIES)?;
+            registry.declare_write_companies(xlarge_module_manufacturing::actions::WRITE_COMPANIES)?;
+            registry.declare_write_companies(xlarge_module_loyalty::actions::WRITE_COMPANIES)?;
             for extra in crate::extras::all() {
                 registry.about(extra.subjects())?;
             }

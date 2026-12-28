@@ -67,7 +67,7 @@ field = "from"
 label = "stock.field.from"
 input = "record"
 from = "stock.move_locations"
-show = "code"
+show = "label"
 value = "code"
 checks = ["required"]
 
@@ -79,7 +79,7 @@ field = "to"
 label = "stock.field.to"
 input = "record"
 from = "stock.move_locations"
-show = "code"
+show = "label"
 value = "code"
 checks = ["required"]
 
@@ -89,12 +89,9 @@ type = "Field"
 parent = "root"
 field = "qty"
 label = "stock.field.qty"
-input = "text"
+input = "decimal"
 checks = ["required"]
-# A number, and the placeholder says so: the quantity is decimal everywhere, so
-# a person typing 2.5 kilograms is right and the box has to look like it takes
-# one.
-example = "2.5"
+example = "stock.example.quantity"
 
 [[components]]
 id = "reference"

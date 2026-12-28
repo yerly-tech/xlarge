@@ -405,9 +405,10 @@ async fn a_part_refund_keeps_the_payment_s_gain(
 
 #[tokio::test]
 async fn a_part_refund_of_800_dollars_keeps_the_one_kurus_gain() -> Result<()> {
+    // The whole receipt rounds independently from 30,000.015 to 30,000.02.
     // 80% of the 30,000.02 received rounds to 24,000.02.
     // 120 gets back 30,000.01 less 6,000.00, a kurus less.
-    a_part_refund_keeps_the_payment_s_gain("30.000006", "30.000011", 80_000, true).await
+    a_part_refund_keeps_the_payment_s_gain("30.000010", "30.000015", 80_000, true).await
 }
 
 #[tokio::test]

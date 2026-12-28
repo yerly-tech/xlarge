@@ -1,0 +1,1 @@
+- Startup checks indexed counts and repairs missing journal mirrors even after an older server posts. Imports and restores leave repairs due again.

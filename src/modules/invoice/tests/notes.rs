@@ -151,6 +151,47 @@ async fn issued(world: &World, partner: &str, price: &str, vat: &str) -> Result<
     .await
 }
 
+/// A sale with one line for each withholding code, or none, and price.
+async fn held(world: &World, lines: &[(Option<&str>, &str)]) -> Result<Invoice> {
+    let draft = invoices::create(
+        &world.ctx,
+        NewInvoice {
+            partner: world.customer.clone(),
+            currency: None,
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    for (code, net) in lines {
+        invoices::add_line(
+            &world.ctx,
+            NewLine {
+                id: draft.row.id.clone(),
+                product: None,
+                description: Some("Analysis".into()),
+                qty: d("1"),
+                unit: None,
+                unit_price: d(net),
+                discount: None,
+                vat_code: "KDV20".into(),
+                withholding_code: code.map(str::to_string),
+            },
+        )
+        .await?;
+    }
+    let draft = invoices::get(&world.handle, &draft.row.id).await?;
+    invoices::issue(
+        &world.ctx,
+        Issuing {
+            id: draft.row.id,
+            version: draft.row.version,
+            rate: None,
+        },
+    )
+    .await
+}
+
 /// Goods sold abroad, with what their file needs.
 async fn exported(world: &World, price: &str) -> Result<Invoice> {
     xlarge_module_products::actions::create(
@@ -317,7 +358,7 @@ async fn a_price_credit_lowers_what_is_open_and_stops_at_the_invoice() -> Result
     let too_much = notes::credit_note(&world.ctx, credit(&invoice.row.id, "60"))
         .await
         .expect_err("more than what the invoice has left");
-    assert_eq!(too_much.code, "invoice.credit_exceeds_invoice");
+    assert_eq!(too_much.code, "invoice.credit_exceeds_line");
     assert_eq!(
         invoices::get(&world.handle, &invoice.row.id).await?.open,
         d("60.00")
@@ -477,7 +518,7 @@ async fn a_price_debit_raises_what_is_open_and_leaves_the_credit_cap() -> Result
     let too_much = notes::credit_note(&world.ctx, credit(&invoice.row.id, "1"))
         .await
         .expect_err("a debit does not raise the credit cap");
-    assert_eq!(too_much.code, "invoice.credit_exceeds_invoice");
+    assert_eq!(too_much.code, "invoice.credit_exceeds_line");
     Ok(())
 }
 
@@ -546,5 +587,352 @@ async fn a_debit_note_is_dated_and_numbered_on_its_own() -> Result<()> {
 
     let next = issued(&world, &world.customer, "20", "KDV20").await?;
     assert_eq!(next.row.number.as_deref(), Some("EAR2026000000003"));
+    Ok(())
+}
+
+/// A note issued before the file's rules, and before a note withheld, keeps its
+/// file byte for byte: it says nothing of the withholding of its sale. The
+/// bytes are what the version before both wrote.
+#[tokio::test]
+async fn an_old_note_on_a_withheld_sale_keeps_its_file() -> Result<()> {
+    let world = ready().await?;
+    direct(
+        &world.handle,
+        "CREATE invoice_withholding SET code = '604', name = 'Half', fraction = 0.5dec;",
+        "",
+    )
+    .await?;
+    let sale = held(&world, &[(Some("604"), "100")]).await?;
+    assert_eq!(sale.withheld, d("10.00"));
+    let number = sale.row.number.clone().expect("a number");
+    let seller = fiscal::get(&world.handle).await?;
+    for (direction, kind, original) in [
+        (
+            "credit",
+            "<cbc:InvoiceTypeCode>IADE</cbc:InvoiceTypeCode>".to_string(),
+            format!(
+                "<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>{number}</cbc:ID><cbc:IssueDate>2026-09-30</cbc:IssueDate></cac:InvoiceDocumentReference></cac:BillingReference>"
+            ),
+        ),
+        (
+            "debit",
+            format!(
+                "<cbc:InvoiceTypeCode>SATIS</cbc:InvoiceTypeCode><cbc:Note>Debit note for invoice {number}</cbc:Note>"
+            ),
+            String::new(),
+        ),
+    ] {
+        direct(
+            &world.handle,
+            &format!(
+                "OPTION IMPORT;
+                 DELETE invoice_note_line; DELETE invoice_note;
+                 LET $sale = type::record('invoice', $id);
+                 CREATE invoice_note:old SET invoice = $sale, partner = $sale.partner,
+                     company = $sale.company, direction = '{direction}',
+                     number = 'EAR2026000000009', profile = 'earsiv',
+                     issued_on = '2026-09-30', created_by = app_user:owner;
+                 CREATE invoice_note_line SET document = invoice_note:old, invoice = $sale,
+                     line = (SELECT VALUE id FROM invoice_line WHERE invoice = $sale)[0],
+                     net = 25dec;"
+            ),
+            &sale.row.id,
+        )
+        .await?;
+        let note = notes::get(&world.handle, "old").await?;
+        assert_eq!((note.file_rules.as_deref(), note.withheld), (None, d("0")));
+        let kept = [
+            r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+            r#"<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">"#,
+            r#"<cbc:UBLVersionID>2.1</cbc:UBLVersionID><cbc:CustomizationID>TR1.2</cbc:CustomizationID>"#,
+            r#"<cbc:ProfileID>EARSIVFATURA</cbc:ProfileID><cbc:ID>EAR2026000000009</cbc:ID>"#,
+            r#"<cbc:CopyIndicator>false</cbc:CopyIndicator>"#,
+            r#"<cbc:UUID>00000000-0000-0000-0000-000000000000</cbc:UUID>"#,
+            r#"<cbc:IssueDate>2026-09-30</cbc:IssueDate>"#,
+            &kind,
+            r#"<cbc:DocumentCurrencyCode>TRY</cbc:DocumentCurrencyCode><cbc:LineCountNumeric>1</cbc:LineCountNumeric>"#,
+            &original,
+            r#"<cac:AccountingSupplierParty>"#,
+            r#"<cac:Party><cac:PartyIdentification><cbc:ID schemeID="VKN">1234567890</cbc:ID></cac:PartyIdentification><cac:PartyName><cbc:Name>Acme</cbc:Name></cac:PartyName><cac:PostalAddress><cbc:CityName></cbc:CityName><cac:Country><cbc:IdentificationCode>TR</cbc:IdentificationCode></cac:Country></cac:PostalAddress></cac:Party>"#,
+            r#"</cac:AccountingSupplierParty><cac:AccountingCustomerParty>"#,
+            r#"<cac:Party><cac:PartyIdentification><cbc:ID schemeID="VKN">1234567890</cbc:ID></cac:PartyIdentification><cac:PartyName><cbc:Name>Deniz Su</cbc:Name></cac:PartyName><cac:PostalAddress><cbc:StreetName>Kordon 1</cbc:StreetName><cbc:CityName>Izmir</cbc:CityName><cac:Country><cbc:IdentificationCode>TR</cbc:IdentificationCode></cac:Country></cac:PostalAddress></cac:Party>"#,
+            r#"</cac:AccountingCustomerParty>"#,
+            r#"<cac:TaxTotal>"#,
+            r#"<cbc:TaxAmount currencyID="TRY">5.00</cbc:TaxAmount>"#,
+            r#"<cac:TaxSubtotal><cbc:TaxableAmount currencyID="TRY">25.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="TRY">5.00</cbc:TaxAmount><cbc:Percent>20</cbc:Percent><cac:TaxCategory><cac:TaxScheme><cbc:Name>KDV</cbc:Name><cbc:TaxTypeCode>0015</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>"#,
+            r#"</cac:TaxTotal>"#,
+            r#"<cac:LegalMonetaryTotal>"#,
+            r#"<cbc:LineExtensionAmount currencyID="TRY">25.00</cbc:LineExtensionAmount>"#,
+            r#"<cbc:TaxExclusiveAmount currencyID="TRY">25.00</cbc:TaxExclusiveAmount>"#,
+            r#"<cbc:TaxInclusiveAmount currencyID="TRY">30.00</cbc:TaxInclusiveAmount>"#,
+            r#"<cbc:PayableAmount currencyID="TRY">30.00</cbc:PayableAmount>"#,
+            r#"</cac:LegalMonetaryTotal>"#,
+            r#"<cac:InvoiceLine><cbc:ID>1</cbc:ID><cbc:InvoicedQuantity unitCode="C62">1</cbc:InvoicedQuantity>"#,
+            r#"<cbc:LineExtensionAmount currencyID="TRY">25.00</cbc:LineExtensionAmount>"#,
+            r#"<cac:TaxTotal>"#,
+            r#"<cbc:TaxAmount currencyID="TRY">5.00</cbc:TaxAmount>"#,
+            r#"<cac:TaxSubtotal><cbc:TaxableAmount currencyID="TRY">25.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="TRY">5.00</cbc:TaxAmount><cbc:Percent>20</cbc:Percent><cac:TaxCategory><cac:TaxScheme><cbc:Name>KDV</cbc:Name><cbc:TaxTypeCode>0015</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>"#,
+            r#"</cac:TaxTotal>"#,
+            r#"<cac:Item><cbc:Name>Analysis</cbc:Name></cac:Item><cac:Price>"#,
+            r#"<cbc:PriceAmount currencyID="TRY">25.00</cbc:PriceAmount>"#,
+            r#"</cac:Price></cac:InvoiceLine></Invoice>"#,
+        ]
+        .concat();
+        assert_eq!(ubl::note_document(&note, &sale, &seller), kept);
+    }
+    Ok(())
+}
+
+/// The VAT subtotals of a file's head: each base with its tax.
+fn vat_subtotals(xml: &str) -> Vec<(Decimal, Decimal)> {
+    let (head, _) = xml.split_once("<cac:InvoiceLine>").expect("a line");
+    let (_, rest) = head.split_once("<cac:TaxTotal>").expect("a tax total");
+    let (total, _) = rest.split_once("</cac:TaxTotal>").expect("its end");
+    let of = |part: &str, tag: &str| {
+        let (_, rest) = part.split_once(&format!("<cbc:{tag} ")).expect("the tag");
+        let (_, rest) = rest.split_once('>').expect("its value");
+        d(rest.split_once('<').expect("its end").0)
+    };
+    total
+        .split("<cac:TaxSubtotal>")
+        .skip(1)
+        .map(|part| (of(part, "TaxableAmount"), of(part, "TaxAmount")))
+        .collect()
+}
+
+/// A note of a sale's every line, each for its whole net.
+fn whole_note(sale: &Invoice) -> notes::NewNote {
+    notes::NewNote {
+        invoice: sale.row.id.clone(),
+        lines: sale
+            .lines
+            .iter()
+            .map(|line| notes::NewNoteLine {
+                position: line.row.position,
+                net: line.net,
+            })
+            .collect(),
+        note: None,
+        day: None,
+        credit_note: None,
+        id: None,
+    }
+}
+
+/// Three lines of 0.03 have 0.01 of VAT each. A note issued on schema 42 added
+/// them up in one subtotal, and stored no VAT on its lines: read again now it
+/// is the same bytes. One issued today says them in two, each in the range.
+#[tokio::test]
+async fn a_note_of_the_schema_before_keeps_the_bytes_it_was_issued_with() -> Result<()> {
+    let world = ready().await?;
+    let sale = held(&world, &[(None, "0.03"); 3]).await?;
+    let seller = fiscal::get(&world.handle).await?;
+    for (direction, kind, original) in [
+        (
+            "credit",
+            "<cbc:InvoiceTypeCode>IADE</cbc:InvoiceTypeCode>",
+            concat!(
+                r#"<cac:BillingReference><cac:InvoiceDocumentReference><cbc:ID>EAR2026000000001"#,
+                r#"</cbc:ID><cbc:IssueDate>2026-09-30</cbc:IssueDate><cbc:DocumentTypeCode>IADE"#,
+                r#"</cbc:DocumentTypeCode></cac:InvoiceDocumentReference></cac:BillingReference>"#
+            ),
+        ),
+        (
+            "debit",
+            "<cbc:InvoiceTypeCode>SATIS</cbc:InvoiceTypeCode><cbc:Note>Debit note for invoice EAR2026000000001</cbc:Note>",
+            "",
+        ),
+    ] {
+        direct(
+            &world.handle,
+            &format!(
+                "OPTION IMPORT;
+                 DELETE invoice_note_line; DELETE invoice_note;
+                 LET $sale = type::record('invoice', $id);
+                 CREATE invoice_note:old SET invoice = $sale, partner = $sale.partner,
+                     company = $sale.company, direction = '{direction}',
+                     number = 'EAR2026000000009', profile = 'earsiv',
+                     issued_on = '2026-09-30', file_rules = '2026-12',
+                     created_by = app_user:owner;
+                 FOR $line IN (SELECT VALUE id FROM invoice_line WHERE invoice = $sale) {{
+                     CREATE invoice_note_line SET document = invoice_note:old, invoice = $sale,
+                         line = $line, net = 0.03dec;
+                 }};"
+            ),
+            &sale.row.id,
+        )
+        .await?;
+        let note = notes::get(&world.handle, "old").await?;
+        assert_eq!((note.lines.len(), note.vat), (3, d("0.03")));
+        let xml = ubl::note_document(&note, &sale, &seller);
+        assert_eq!(vat_subtotals(&xml), [(d("0.09"), d("0.03"))], "{direction}");
+        // What the version before wrote. `line` is one of its three.
+        let line = |number: usize| {
+            [
+                format!("<cac:InvoiceLine><cbc:ID>{number}</cbc:ID>").as_str(),
+                r#"<cbc:InvoicedQuantity unitCode="C62">1</cbc:InvoicedQuantity>"#,
+                r#"<cbc:LineExtensionAmount currencyID="TRY">0.03</cbc:LineExtensionAmount>"#,
+                r#"<cac:TaxTotal><cbc:TaxAmount currencyID="TRY">0.01</cbc:TaxAmount><cac:TaxSubtotal>"#,
+                r#"<cbc:TaxableAmount currencyID="TRY">0.03</cbc:TaxableAmount>"#,
+                r#"<cbc:TaxAmount currencyID="TRY">0.01</cbc:TaxAmount><cbc:Percent>20</cbc:Percent>"#,
+                r#"<cac:TaxCategory><cac:TaxScheme><cbc:Name>KDV</cbc:Name><cbc:TaxTypeCode>0015"#,
+                r#"</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>"#,
+                r#"</cac:TaxTotal><cac:Item><cbc:Name>Analysis</cbc:Name></cac:Item><cac:Price>"#,
+                r#"<cbc:PriceAmount currencyID="TRY">0.03</cbc:PriceAmount></cac:Price>"#,
+                r#"</cac:InvoiceLine>"#,
+            ]
+            .concat()
+        };
+        // turkish-on-purpose: the country's name as the authority's file has it.
+        let kept = [
+            r#"<?xml version="1.0" encoding="UTF-8"?>"#,
+            r#"<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">"#,
+            r#"<cbc:UBLVersionID>2.1</cbc:UBLVersionID><cbc:CustomizationID>TR1.2"#,
+            r#"</cbc:CustomizationID><cbc:ProfileID>EARSIVFATURA</cbc:ProfileID>"#,
+            r#"<cbc:ID>EAR2026000000009</cbc:ID><cbc:CopyIndicator>false</cbc:CopyIndicator>"#,
+            r#"<cbc:UUID>00000000-0000-0000-0000-000000000000</cbc:UUID><cbc:IssueDate>2026-09-30"#,
+            r#"</cbc:IssueDate>"#,
+            kind,
+            r#"<cbc:DocumentCurrencyCode>TRY</cbc:DocumentCurrencyCode><cbc:LineCountNumeric>3"#,
+            r#"</cbc:LineCountNumeric>"#,
+            original,
+            r#"<cac:AccountingSupplierParty><cac:Party><cac:PartyIdentification>"#,
+            r#"<cbc:ID schemeID="VKN">1234567890</cbc:ID></cac:PartyIdentification><cac:PartyName>"#,
+            r#"<cbc:Name>Acme</cbc:Name></cac:PartyName><cac:PostalAddress>"#,
+            r#"<cbc:CitySubdivisionName></cbc:CitySubdivisionName><cbc:CityName></cbc:CityName>"#,
+            r#"<cac:Country><cbc:IdentificationCode>TR</cbc:IdentificationCode><cbc:Name>Türkiye"#,
+            r#"</cbc:Name></cac:Country></cac:PostalAddress></cac:Party>"#,
+            r#"</cac:AccountingSupplierParty><cac:AccountingCustomerParty><cac:Party>"#,
+            r#"<cac:PartyIdentification><cbc:ID schemeID="VKN">1234567890</cbc:ID>"#,
+            r#"</cac:PartyIdentification><cac:PartyName><cbc:Name>Deniz Su</cbc:Name>"#,
+            r#"</cac:PartyName><cac:PostalAddress><cbc:StreetName>Kordon 1</cbc:StreetName>"#,
+            r#"<cbc:CitySubdivisionName></cbc:CitySubdivisionName><cbc:CityName>Izmir"#,
+            r#"</cbc:CityName><cac:Country><cbc:IdentificationCode>TR</cbc:IdentificationCode>"#,
+            r#"<cbc:Name>Türkiye</cbc:Name></cac:Country></cac:PostalAddress></cac:Party>"#,
+            r#"</cac:AccountingCustomerParty>"#,
+            r#"<cac:TaxTotal><cbc:TaxAmount currencyID="TRY">0.03</cbc:TaxAmount><cac:TaxSubtotal>"#,
+            r#"<cbc:TaxableAmount currencyID="TRY">0.09</cbc:TaxableAmount>"#,
+            r#"<cbc:TaxAmount currencyID="TRY">0.03</cbc:TaxAmount><cbc:Percent>20</cbc:Percent>"#,
+            r#"<cac:TaxCategory><cac:TaxScheme><cbc:Name>KDV</cbc:Name><cbc:TaxTypeCode>0015"#,
+            r#"</cbc:TaxTypeCode></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>"#,
+            r#"</cac:TaxTotal><cac:LegalMonetaryTotal>"#,
+            r#"<cbc:LineExtensionAmount currencyID="TRY">0.09</cbc:LineExtensionAmount>"#,
+            r#"<cbc:TaxExclusiveAmount currencyID="TRY">0.09</cbc:TaxExclusiveAmount>"#,
+            r#"<cbc:TaxInclusiveAmount currencyID="TRY">0.12</cbc:TaxInclusiveAmount>"#,
+            r#"<cbc:PayableAmount currencyID="TRY">0.12</cbc:PayableAmount>"#,
+            r#"</cac:LegalMonetaryTotal>"#,
+            &line(1),
+            &line(2),
+            &line(3),
+            "</Invoice>",
+        ]
+        .concat();
+        assert_eq!(xml, kept, "{direction}");
+    }
+    let today = notes::credit_note(&world.ctx, whole_note(&sale)).await?;
+    let xml = ubl::note_document(&today, &sale, &seller);
+    assert_eq!(
+        vat_subtotals(&xml),
+        [(d("0.06"), d("0.02")), (d("0.03"), d("0.01"))]
+    );
+    Ok(())
+}
+
+/// A debit's lines without VAT stand with ones that have some, in as many
+/// subtotals as keep each within a kurus. A subtotal of theirs alone would be
+/// asked for an exemption, so where the lines with VAT have no room for them
+/// they stay in one.
+#[tokio::test]
+async fn a_debit_s_lines_without_vat_are_spread_over_the_ones_with_some() -> Result<()> {
+    let world = ready().await?;
+    let seller = fiscal::get(&world.handle).await?;
+    let (five, two) = ((None, "0.05"), (None, "0.02"));
+    for (lines, expected) in [
+        (
+            vec![five, five, two, two, two, two],
+            vec![("0.09", "0.01"), ("0.09", "0.01")],
+        ),
+        (
+            vec![two, two, two, two, five, five],
+            vec![("0.09", "0.01"), ("0.09", "0.01")],
+        ),
+        // In the range together, so one is enough.
+        (vec![five, five, two, two], vec![("0.14", "0.02")]),
+        // One line with VAT, and room beside it for two of the four.
+        (vec![five, two, two, two, two], vec![("0.13", "0.01")]),
+    ] {
+        let sale = held(&world, &lines).await?;
+        let note = notes::debit_note(&world.ctx, whole_note(&sale)).await?;
+        let xml = ubl::note_document(&note, &sale, &seller);
+        let refused = xlarge_module_invoice::rules::broken(&xml)?;
+        assert!(refused.is_empty(), "{refused:?} in {xml}");
+        let expected: Vec<(Decimal, Decimal)> = expected
+            .iter()
+            .map(|&(base, tax)| (d(base), d(tax)))
+            .collect();
+        assert_eq!(vat_subtotals(&xml), expected, "{lines:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_price_note_rounds_withholding_per_line_before_grouping_by_code() -> Result<()> {
+    let world = ready().await?;
+    direct(
+        &world.handle,
+        "CREATE invoice_withholding SET code = '604', name = 'Half', fraction = 0.5dec;
+         CREATE invoice_withholding SET code = '624', name = 'Fifth', fraction = 0.2dec;",
+        "",
+    )
+    .await?;
+    let taken = [
+        (Some("604"), "0.05"),
+        (Some("604"), "0.05"),
+        (Some("624"), "100"),
+        (None, "100"),
+    ];
+    let sale = held(&world, &taken).await?;
+    let lines = (1..)
+        .zip(taken)
+        .map(|(position, (_, net))| notes::NewNoteLine {
+            position,
+            net: d(net),
+        })
+        .collect();
+    let note = notes::credit_note(
+        &world.ctx,
+        notes::NewNote {
+            invoice: sale.row.id.clone(),
+            lines,
+            note: None,
+            day: None,
+            credit_note: None,
+            id: None,
+        },
+    )
+    .await?;
+    // Each half cent rounds up before the two lines are added.
+    assert_eq!(note.withheld, d("4.02"));
+    assert_eq!(note.lines[2].withholding_fraction, Some(d("0.2")));
+    assert_eq!(note.lines[3].withholding_code, None);
+    let xml = ubl::note_document(&note, &sale, &fiscal::get(&world.handle).await?);
+    let head = xml.split("<cac:InvoiceLine>").next().expect("header");
+    for code in ["604", "624"] {
+        assert_eq!(
+            head.matches(&format!("<cbc:TaxTypeCode>{code}</cbc:TaxTypeCode>"))
+                .count(),
+            1
+        );
+    }
+    assert!(
+        head.contains(r#"<cbc:PayableAmount currencyID="TRY">236.10</cbc:PayableAmount>"#),
+        "{xml}"
+    );
+    let now = invoices::get(&world.handle, &sale.row.id).await?;
+    assert_eq!((now.open, now.credit), (d("0"), d("0")));
+    let err = notes::credit_note(&world.ctx, credit(&sale.row.id, "0.01"))
+        .await
+        .expect_err("line cap");
+    assert_eq!(err.code, "invoice.credit_exceeds_line");
     Ok(())
 }

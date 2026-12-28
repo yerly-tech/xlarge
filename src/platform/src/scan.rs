@@ -19,7 +19,8 @@
 //!
 //! This is in the library rather than beside one of the tests because tests in
 //! different crates cannot share a helper any other way, and three crates have
-//! scans. Nothing the product does at runtime calls any of it.
+//! scans. At runtime the product reads only SurrealQL with it (`surql_tokens`):
+//! a schema file's tables, and the tables a query writes.
 
 /// The text with every comment and every string literal blanked to spaces, byte
 /// for byte, so offsets and line numbers still line up with the original.

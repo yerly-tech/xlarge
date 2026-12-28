@@ -299,3 +299,7 @@ the store's next step, and the order written from it).
   section above (`purchase.supplier_invoice`, `purchase.payment`).
 - An order a delegate approves names the delegate. A waiting order is a pool
   a delegate may take (spec 025).
+
+A waiting order shows the role of the current step and opens its request.
+The request uses the same order read as its viewer for the number, supplier
+and net in the order currency.

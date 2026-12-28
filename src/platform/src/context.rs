@@ -20,6 +20,10 @@ use crate::files::Store;
 use crate::identity::{self, Principal, Role};
 use crate::tenant;
 
+/// What a refusal names where no action was running: a public page, a
+/// provider's notice.
+const OUTSIDE_A_CALL: &str = "door";
+
 /// The approval requests one call waits for, shared by every copy of its
 /// context.
 #[derive(Clone, Default)]
@@ -118,10 +122,11 @@ impl Ctx {
         remember_companies(&handle, &principal).await?;
         let workspace = entitlement::live(db, tenant.as_str()).await?;
         let entitled = reachable(&workspace, &principal);
+        let handle = approval_reader(handle, &principal, &entitled);
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle,
+            handle: handle.closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
             files: files.clone(),
             principal,
@@ -153,10 +158,11 @@ impl Ctx {
         remember_companies(&handle, &principal).await?;
         let workspace = entitlement::live(db, tenant.as_str()).await?;
         let entitled = reachable(&workspace, &principal);
+        let handle = approval_reader(handle, &principal, &entitled);
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle,
+            handle: handle.closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
             files: files.clone(),
             principal,
@@ -184,7 +190,7 @@ impl Ctx {
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle,
+            handle: handle.closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
             files: files.clone(),
             principal: Principal::system(),
@@ -209,7 +215,7 @@ impl Ctx {
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle,
+            handle: handle.closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
             files: files.clone(),
             principal: Principal::operator(),
@@ -234,7 +240,9 @@ impl Ctx {
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle,
+            handle: handle
+                .for_approvals(BTreeSet::new())
+                .closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
             files: files.clone(),
             principal: Principal::stranger(),
@@ -283,6 +291,7 @@ impl Ctx {
         // draw is narrowed to the person it is drawn for.
         let handle = self.handle.with_its_own_companies();
         remember_companies(&handle, &principal).await?;
+        let handle = approval_reader(handle, &principal, &self.workspace);
         Ok(Self {
             principal,
             handle,
@@ -303,6 +312,7 @@ impl Ctx {
         let principal = Principal::rules_author(person)?;
         let handle = self.handle.with_its_own_companies();
         remember_companies(&handle, &principal).await?;
+        let handle = approval_reader(handle, &principal, &self.workspace);
         Ok(Self {
             entitled: Arc::new(reachable(&self.workspace, &principal)),
             principal,
@@ -441,11 +451,24 @@ impl Ctx {
     /// asks it here itself, so every way in says the same refusal.
     pub fn refuse_read_only(&self, module: &str, action: &str) -> Result<()> {
         if self.is_read_only(module) {
-            return Err(AppError::forbidden("entitlement.read_only")
+            return Err(AppError::forbidden(crate::error::READ_ONLY)
                 .with("action", action)
-                .with("module", module));
+                .with("module", module)
+                .with("app", format!("{module}.module_name")));
         }
         Ok(())
+    }
+
+    /// Asked before money is: every module that has to write to finish what is
+    /// paid for is open, or the refusal names the one that is not, before a
+    /// payment, a pay link or a pending transaction exists. Whoever starts
+    /// something that ends in a payment asks it. Money that has already arrived
+    /// is not asked: it is kept, and what it paid for is finished
+    /// (`docs/module-contract.md`).
+    pub fn ask_before_the_money(&self, action: &str, modules: &[&str]) -> Result<()> {
+        modules
+            .iter()
+            .try_for_each(|module| self.refuse_read_only(module, action))
     }
 
     /// Whether the workspace has a module at all, whether or not this person
@@ -483,6 +506,72 @@ impl Ctx {
             approval: Asked::default(),
             ..self.clone()
         }
+    }
+
+    /// `for_one_call`, for the action, the hook or the subscriber named: its
+    /// handle writes in no read-only module but its own. Its own is the
+    /// registry's to refuse, which knows a write from a read; another one's is
+    /// reached through what modules offer each other, where nobody asks whose
+    /// table it is. The platform's own actions stay open: a person's erasure
+    /// and a takeout reach every module. Of the requests that wait for a yes it
+    /// reads its own module's alone.
+    ///
+    /// Outside a call every read-only module is closed: each way of making a
+    /// context says so (`OUTSIDE_A_CALL`), so a door that writes without the
+    /// registry is refused without having to ask.
+    pub(crate) fn for_action(&self, name: &str) -> Self {
+        let own = entitlement::module_of(name);
+        let closed = if entitlement::is_platform(own) {
+            BTreeSet::new()
+        } else {
+            self.read_only_but(own)
+        };
+        // What it reads of the requests waiting for a yes is its own module's.
+        let allowed = self.may_use(name)
+            && self.principal.reaches(own)
+            && crate::permission::allows_for(&self.principal, "approvals.read");
+        let asked = allowed.then(|| own.to_owned()).into_iter().collect();
+        Self {
+            handle: self.handle.closed_to(name, closed).for_approvals(asked),
+            ..self.for_one_call()
+        }
+    }
+
+    /// The same context, for a door that has to write in this one module
+    /// whether or not it is read-only: what happened outside has happened, and
+    /// refusing to hear of it does not undo it. Every other read-only module
+    /// stays closed. `tests/source.rs` holds the doors that may, each with why.
+    pub fn still_writing_in(&self, module: &str) -> Self {
+        Self {
+            handle: self
+                .handle
+                .closed_to(OUTSIDE_A_CALL, self.read_only_but(module)),
+            ..self.clone()
+        }
+    }
+
+    /// The handle an approved request's work runs on. The door it comes through
+    /// is the platform's, which writes everywhere; the work is `action`'s, so it
+    /// is refused where that action would be: while its own module is read-only,
+    /// and in the tables of any other that is. A role or an account is the
+    /// platform's own record and closed by no module. An erasure reaches every
+    /// module, as it does without a request.
+    pub(crate) fn for_approved_work(&self, action: &str) -> Result<Handle> {
+        if action == crate::erasure::RUN {
+            return Ok(self.handle.clone());
+        }
+        self.refuse_read_only(entitlement::module_of(action), action)?;
+        Ok(self
+            .handle
+            .closed_to(action, BTreeSet::clone(&self.read_only)))
+    }
+
+    fn read_only_but(&self, own: &str) -> BTreeSet<String> {
+        self.read_only
+            .iter()
+            .filter(|module| module.as_str() != own)
+            .cloned()
+            .collect()
     }
 
     /// The same person, with an agent holding the authority (spec 033): every
@@ -617,7 +706,21 @@ pub async fn door(db: &Db, tenant_key: &str) -> Result<Handle> {
     // job that runs every few seconds does not keep a workspace from going
     // idle (spec 154).
     handle.note_request();
-    Ok(handle)
+    Ok(handle.for_approvals(BTreeSet::new()))
+}
+
+/// A workspace's database for a public page that opens no context: a visitor
+/// reads all of it but the requests that wait for a yes and what became of
+/// them, and writes in no read-only module. A page that took `Db::tenant`
+/// instead would write in every one, so `tests/source.rs` lets a public page
+/// have this one alone.
+pub async fn for_a_visitor(db: &Db, tenant: &TenantId) -> Result<Handle> {
+    let read_only = entitlement::read_only(db, tenant.as_str()).await?;
+    Ok(db
+        .tenant(tenant)
+        .await?
+        .closed_to(OUTSIDE_A_CALL, read_only)
+        .for_approvals(BTreeSet::new()))
 }
 
 /// A tenant that exists, is open for business, and has a database to work in.
@@ -632,8 +735,19 @@ async fn open_tenant(db: &Db, tenant_key: &str) -> Result<(TenantId, Handle, Str
     let handle = db.tenant(&id).await?;
     // The default company's name is the workspace's, once identity keeps
     // companies. A database that does not yet is left alone.
-    identity::use_workspace_name(&handle, &record.name).await?;
+    crate::company_partner::use_workspace_name(&handle, &record.name).await?;
     Ok((id, handle, record.timezone.clone()))
+}
+
+/// A direct read outside a handler still has the person's module limits.
+/// Guest and public handles have no membership, even when company scope is open.
+fn approval_reader(handle: Handle, principal: &Principal, workspace: &BTreeSet<String>) -> Handle {
+    let modules = if crate::permission::allows_for(principal, "approvals.read") {
+        reachable(workspace, principal)
+    } else {
+        BTreeSet::new()
+    };
+    handle.for_approvals(modules)
 }
 
 /// Put this principal's companies on the handle (spec 189).

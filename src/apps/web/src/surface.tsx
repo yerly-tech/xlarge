@@ -35,7 +35,7 @@ import { language, loadScreenWords, t } from "./i18n";
 import { headers, setToken, token } from "./session";
 import { describe, workspace } from "./workspace";
 import { toServer } from "./door";
-import { isRead, request } from "./request";
+import { isRead, request, throughEmpty } from "./request";
 import { PosOffline } from "./pos-offline";
 import {
   answerKept,
@@ -143,7 +143,7 @@ export type SurfaceEvents = {
 
 /** What an action says it did, in the reader's words (spec 008). */
 /** `waits`: it is asked for, and not made yet. */
-export type Told = { code: string; params?: Record<string, string>; waits?: boolean };
+export type Told = { code: string; params?: Record<string, string>; waits?: boolean; request?: string };
 
 /**
  * @param home Where this client opens, asked for rather than held: the menu
@@ -466,7 +466,8 @@ export function createSurface(
     lang?: string,
   ): { headers: Record<string, string>; atTheDoor: boolean; finish: (attempt: Attempt) => void } {
     const base = headers(lang);
-    const atTheDoor = workspace() === null && action.startsWith("auth.");
+    // Only an authentication attempt needs to know whether it began before sign-in.
+    const atTheDoor = action.startsWith("auth.") && workspace() === null;
     if (isRead(action)) return { headers: base, atTheDoor, finish: () => {} };
     const slot = intentSlot(action, from);
     const payload = payloadOf(context ?? {});
@@ -691,21 +692,22 @@ export function createSurface(
     if (unmade) {
       events.acted?.(action);
       if (opened === generation) await goOn(after);
-      setTold({ code: whyNotMade(outcome), waits: true });
+      setTold({ code: whyNotMade(outcome), waits: true, request: outcome.request });
       return true;
     }
 
-    // A screen answers with messages; a record answers with itself.
-    if (Array.isArray(body)) {
+    // A write can return rows too (the movements of a stock receipt).
+    // Only a screen's array contains messages. A write still follows after.
+    if (action.startsWith("screen:") && Array.isArray(body)) {
       // A screen asked for before another one was is not drawn over it: a
       // refresh of the sample still on its way when the person pressed back
       // drew the sample again on top of the list they went back to.
-      if (turn !== 0 && turn !== screenTurn) return false;
-      if (turn !== 0) shownBy(turn);
+      if (turn !== screenTurn) return false;
+      shownBy(turn);
       // And this is what that screen is about, until another one is opened.
       // Set here rather than before the request, so a refused screen does not
       // leave the last one's subject behind for the next button to act on.
-      about = action.startsWith("screen:") ? (context ?? {}) : about;
+      about = context ?? {};
       applyingRefresh = asRefresh;
       openedFromPalette = fromPalette;
       try {
@@ -717,7 +719,7 @@ export function createSurface(
       followIfAsked();
       // A screen opened is a step back to; one read again because its record
       // changed is the same step (spec 078).
-      if (action.startsWith("screen:") && !asRefresh) {
+      if (!asRefresh) {
         if (turn !== landingTurn) setNavigation(turn);
         remember(action, context);
         // The count is written after the screen is open. A failed write is
@@ -930,6 +932,26 @@ export function createSurface(
   /** The lists whose next page is on its way, so a second click waits. */
   const fetching = new Set<string>();
 
+  const [looking, setLooking] = createSignal<Record<string, symbol>>({});
+  async function findPage(action: string, key: string, input: Record<string, unknown>,
+    current: () => boolean, cursor?: string) {
+    const turn = Symbol();
+    setLooking((before) => ({ ...before, [key]: turn }));
+    try {
+      return await throughEmpty<Page>(
+        (after) => askForPage(action, key, after ? { ...input, cursor: after } : input),
+        current, cursor,
+      );
+    } finally {
+      setLooking((before) => {
+        if (before[key] !== turn) return before;
+        const after = { ...before };
+        delete after[key];
+        return after;
+      });
+    }
+  }
+
   /** The newest search asked of each picker. */
   const searching = new Map<string, number>();
 
@@ -1007,10 +1029,8 @@ export function createSurface(
     fetching.add(key);
     const asked = drawing;
     try {
-      const answer = await askForPage(next.action, key, {
-        ...(next.input ?? {}),
-        cursor: next.cursor,
-      });
+      const answer = await findPage(next.action, key, next.input ?? {},
+        () => drawing === asked && atPath(bound, `/${MORE}/${key}`) === next, next.cursor);
       if (drawing !== asked || atPath(bound, `/${MORE}/${key}`) !== next) return;
       if (!answer) return;
       if ("error" in answer) {
@@ -1054,7 +1074,7 @@ export function createSurface(
     const input: Record<string, unknown> = { ...(about ?? {}), limit: PICKER_PAGE };
     delete input.query;
     if (text) input.query = text;
-    const answer = await askForPage(action, action, input);
+    const answer = await findPage(action, action, input, () => drawing === asked && searching.get(action) === turn);
     if (drawing !== asked || searching.get(action) !== turn) return;
     if (!answer) return;
     if ("error" in answer) {
@@ -1115,7 +1135,7 @@ export function createSurface(
       if (unmade && !waits) return { code: whyNotMade(outcome) } as AppError;
       events.acted?.(action);
       await again();
-      if (waits) setTold({ code: whyNotMade(outcome), waits });
+      if (waits) setTold({ code: whyNotMade(outcome), waits, request: outcome.request });
       return null;
     } finally {
       if (!settled) retry.finish("uncertain");
@@ -1301,7 +1321,7 @@ export function createSurface(
     narrowing.set(key, turn);
     clearFault(key);
     const asked = drawing;
-    const answer = await askForPage(action, key, input);
+    const answer = await findPage(action, key, input, () => drawing === asked && narrowing.get(key) === turn);
     if (drawing !== asked || narrowing.get(key) !== turn) return;
     if (!answer) return;
     if ("error" in answer) {
@@ -1324,6 +1344,7 @@ export function createSurface(
     more: (key) => void more(key),
     search: (action, typed, asked) => void search(action, typed, asked),
     narrow: (key, action, input) => void narrow(key, action, input),
+    looking: (key) => !!looking()[key],
     listFault: (key) => faults()[key] ?? null,
     surface: () => surfaceId(),
     searchText: (key) => searched()[key],
@@ -1486,7 +1507,9 @@ function isSet(value: unknown): boolean {
 
 /** The screen an action's answer itself says to go to (spec 008), if any. */
 function screenNext(body: unknown): { screen: string; about?: unknown } | null {
-  const next = (body as { next?: { screen?: unknown; about?: unknown } } | null)?.next;
+  // A write returning several rows gives its destination on the first.
+  const first = Array.isArray(body) ? body[0] : body;
+  const next = (first as { next?: { screen?: unknown; about?: unknown } } | null)?.next;
   if (typeof next?.screen !== "string" || !next.screen.startsWith("screen:")) return null;
   return { screen: next.screen, about: next.about ?? undefined };
 }

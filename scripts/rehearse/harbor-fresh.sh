@@ -29,7 +29,7 @@ FROM debian:trixie-slim
 RUN useradd --system --create-home --uid 10001 xlarge && mkdir -p /srv/xlarge/files && chown -R xlarge:xlarge /srv/xlarge
 USER xlarge
 WORKDIR /srv/xlarge
-ENV XLARGE_PORT=3001
+ENV XLARGE_LISTEN=0.0.0.0 XLARGE_PORT=3001
 ENTRYPOINT ["xlarge-server"]
 CMD ["serve"]
 IMAGE

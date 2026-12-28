@@ -180,11 +180,13 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
     let applied = schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await?;
-    // The same carry the schema's recompute runs on an upgrade. A newborn
-    // skips that half, and a second migrate skips the file when nothing
-    // changed, so the carry is asked here too. Twice is once.
-    deals::carry(handle).await?;
-    plans::carry(handle).await?;
+    // A newborn skips the schema's recompute. The ordinary seed still
+    // declares plans for the company receiving the module.
+    schema::backfill(handle, &manifest, 1, async {
+        deals::carry(handle).await?;
+        plans::carry(handle).await
+    })
+    .await?;
     Ok(applied)
 }
 

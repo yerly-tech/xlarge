@@ -2821,3 +2821,124 @@ async fn an_old_shelf_takes_its_parents_warehouse_before_ana() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn translated_stock_name_survives_a_parent_edit_and_can_still_be_renamed() -> Result<()> {
+    let (db, handle, _) = workspace().await?;
+    let grant = identity::sign_in(&handle, "owner@acme.test", "a long enough password").await?;
+    let owner = open_as(&db, &grant.token).await?;
+    let tr = owner.clone().with_language("tr");
+    let de = owner.with_language("de");
+    let mut registry = Registry::new();
+    registry.add(actions::definitions())?;
+    let stock = actions::locations(&handle, page())
+        .await?
+        .rows
+        .into_iter()
+        .find(|r| r.code == "STOCK")
+        .unwrap();
+    let id = json!({"id": stock.id});
+    registry
+        .call(
+            &tr,
+            "stock.add_location",
+            json!({"code":"HALL","name":"Hall","kind":"internal"}),
+        )
+        .await?;
+    let shown = registry.call(&tr, "stock.location", id.clone()).await?;
+    assert_eq!(shown["name"], "Depo");
+    registry.call(&tr, "stock.update_location", json!({"id":stock.id, "version":shown["version"], "name":shown["name"], "parent":"HALL"})).await?;
+    let german = registry.call(&de, "stock.location", id.clone()).await?;
+    assert_eq!(german["parent"], "HALL");
+    assert_eq!(german["name"], "Lager");
+    assert_eq!(
+        actions::location(&handle, &stock.id).await?.name,
+        "Warehouse"
+    );
+    registry
+        .call(
+            &tr,
+            "stock.update_location",
+            json!({"id":stock.id, "version":german["version"], "name":"East wing"}),
+        )
+        .await?;
+    assert_eq!(
+        registry.call(&de, "stock.location", id).await?["name"],
+        "East wing"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn routing_transfer_counts_only_internal_shelves() -> Result<()> {
+    use xlarge_platform::approval;
+    let (db, handle, owner) = workspace().await?;
+    handle
+        .conn()
+        .query("CREATE company:south SET name = 'South'")
+        .await?
+        .check()?;
+    identity::add_company_member(&handle, "south", &owner).await?;
+    let user = identity::create_user(
+        &handle,
+        NewUser {
+            email: "south@acme.test".into(),
+            name: "South".into(),
+            role: Role::Operator,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    identity::add_company_member(&handle, "south", &user.id).await?;
+    let grant = identity::sign_in(&handle, "south@acme.test", "a long enough password").await?;
+    let south = open_as(&db, &grant.token).await?;
+    warehouses::add_warehouse(
+        south.handle(),
+        NewWarehouse {
+            code: "SOUTH".into(),
+            name: "South depot".into(),
+            address: None,
+            receipt_steps: None,
+            delivery_steps: None,
+            quality_on_receipt: None,
+        },
+    )
+    .await?;
+    let mut registry = Registry::new();
+    registry.add(actions::definitions())?;
+    registry.declare_write_companies(actions::WRITE_COMPANIES)?;
+    for action in ["stock.transfer", "stock.new_transfer"] {
+        let subject = format!("action:{action}");
+        approval::ensure_default_policy(&handle, &subject, &["manager"]).await?;
+        for outside in ["PRODUCTION", "CUSTOMER", "SUPPLIER"] {
+            for (from, to) in [("SOUTH-STOCK", outside), (outside, "SOUTH-STOCK")] {
+                let input = json!({"from":from,"to":to});
+                if action == "stock.new_transfer" {
+                    // Draft documents require two internal shelves even without a policy.
+                    let err = registry
+                        .call(&south, action, input)
+                        .await
+                        .expect_err("outside a warehouse");
+                    assert_eq!(err.code, "stock.transfer_between_shelves");
+                } else {
+                    registry
+                        .call(
+                            &south,
+                            action,
+                            json!({"from":from,"to":to,"sku":"ACID-1","qty":"1"}),
+                        )
+                        .await?;
+                }
+            }
+        }
+        let refused = registry
+            .call(&south, action, json!({"from":"SOUTH-STOCK","to":"STOCK"}))
+            .await
+            .expect_err("two companies");
+        assert_eq!(refused.code, "stock.other_company");
+        let rows = approval::waiting_under_with_company(&handle, &subject).await?;
+        assert_eq!(rows.len(), if action == "stock.transfer" { 6 } else { 0 });
+        assert!(rows.iter().all(|row| row.company == "south"));
+    }
+    Ok(())
+}

@@ -72,7 +72,7 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
             .await?;
         added += 1;
     }
-    // A workspace that already had these five profiles keeps the account the
+    // A workspace that already had these profiles keeps the account the
     // owner named on the partner line, and gains the withheld line with no
     // account. A profile that already has that line is left as it is.
     ensure_withholding_lines(handle).await?;
@@ -80,17 +80,21 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
     Ok(added)
 }
 
-/// The profiles a sale or a return posts by. Each gains one withheld line.
-const WITHHOLDING_PROFILES: [&str; 5] = [
+/// The profiles a sale, price note or return posts by. Each gains one withheld line.
+const WITHHOLDING_PROFILES: [&str; 9] = [
     "sale.home",
     "sale.abroad",
+    "credit.price",
+    "credit.price.abroad",
+    "debit.note",
+    "debit.note.abroad",
     "return.invoice",
     "return.slip",
     "return.supplier",
 ];
 
-/// Where a profile still posts the whole gross to the partner, name that
-/// amount `owed` and add the withheld line, empty. One partner line, so the
+/// Append the empty withheld line on the partner side. Older profiles
+/// may still call the partner amount `gross` instead of `owed`. One partner line, so the
 /// counts the balance rule checks stay as they were.
 async fn ensure_withholding_lines(handle: &Handle) -> Result<()> {
     for key in WITHHOLDING_PROFILES {
@@ -104,7 +108,7 @@ async fn ensure_withholding_lines(handle: &Handle) -> Result<()> {
         let partners: Vec<&ProfileLine> = found
             .lines
             .iter()
-            .filter(|line| line.partner && line.amount == "gross")
+            .filter(|line| line.partner && matches!(line.amount.as_str(), "gross" | "owed"))
             .collect();
         let Some(partner) = partners.first().filter(|_| partners.len() == 1) else {
             continue;

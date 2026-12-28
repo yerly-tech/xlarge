@@ -425,3 +425,62 @@ mod claims {
         commit(&north, &start(&north, STATEMENT).await.unwrap()).await;
     }
 }
+
+#[tokio::test]
+async fn a_partner_sheet_cut_after_a_create_cannot_keep_a_peer_mark()
+-> xlarge_platform::error::Result<()> {
+    let server = ready().await;
+    let owner = server.owner().await;
+    let ctx = Ctx::open(&server.db, &server.files, "acme", &owner).await?;
+    let peer = server.db.tenant_as_server(&server.tenant).await?;
+    let rows = "code,name,kind\nCUT1,First,customer\nCUT2,Second,customer\nCUT3,Third,customer\n";
+    let job = modules::registry()?
+        .call(
+            &ctx,
+            "imports.start",
+            serde_json::json!({"action":"partners.create","rows":rows}),
+        )
+        .await?;
+    let module = xlarge_module_partners::manifest()?;
+    let mut ran = false;
+    {
+        // Poll the step itself. Dropping an HTTP response can leave the
+        // handler running long enough to finish the batch.
+        let load = xlarge_platform::import::step(
+            &ctx,
+            xlarge_platform::import::Continuing {
+                id: job["id"].as_str().unwrap().into(),
+                limit: None,
+            },
+        );
+        tokio::pin!(load);
+        tokio::select! {
+            result = &mut load => panic!("load finished before the cut: {result:?}"),
+            seen = tokio::time::timeout(xlarge_platform::db::TEST_BUDGET, async {
+                loop {
+                    let rows: Vec<String> = peer.conn().query("SELECT VALUE code FROM partner WHERE code = 'CUT1'").await?.take(0)?;
+                    if !rows.is_empty() { break; }
+                    tokio::task::yield_now().await;
+                }
+                Ok::<_, AppError>(())
+            }) => seen.expect("first partner")?,
+        }
+        xlarge_platform::schema::backfill(&peer, &module, 1, async {
+            ran = true;
+            Ok(())
+        })
+        .await?;
+    }
+    assert!(ran);
+    let mut status = peer
+        .conn()
+        .query(
+            "RETURN _schema_version:partners.backfill;
+         SELECT VALUE code FROM partner WHERE code = 'CUT3';",
+        )
+        .await?
+        .check()?;
+    assert!(status.take::<Vec<String>>(1)?.is_empty());
+    assert_eq!(status.take::<Option<i64>>(0)?, None);
+    Ok(())
+}

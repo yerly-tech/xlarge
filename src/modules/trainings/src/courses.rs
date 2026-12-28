@@ -306,6 +306,8 @@ pub async fn add_record(ctx: &Ctx, input: NewRecord) -> Result<Record> {
         None => None,
     };
     let id = xlarge_platform::ids::new_id();
+    // The person's own card says it too, after the record is kept.
+    ctx.refuse_read_only("employees", "trainings.add_record")?;
     handle
         .guarded(
             "CREATE type::record('training_record', $id) SET

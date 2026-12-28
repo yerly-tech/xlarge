@@ -1,6 +1,7 @@
 # The shell's own codes: what the product says when no module is speaking.
 # A module ships its own dictionary; these belong to nobody in particular.
 
+"list.looking" = "Suche läuft weiter…"
 "list.empty" = "Noch nichts vorhanden"
 "list.name" = "Die Liste"
 "list.more" = "Mehr anzeigen"
@@ -113,6 +114,7 @@
 "approvals.nobody_could_decide_this" = "Niemand sonst in diesem Arbeitsbereich hat die Rolle {role}, daher kann niemand dies freigeben. Bitten Sie jemanden, diese Rolle zu erhalten, oder bitten Sie ihn, die Anfrage zu stellen."
 "approvals.not_asked" = "Beim Anfordern der Freigabe ist bei uns etwas schiefgelaufen."
 "approvals.not_senior_enough" = "Dieser Schritt verlangt jemanden in einer höheren Position als Ihrer."
+"approvals.write_company_changed" = "Der Vorgang gehört jetzt zu einer anderen Firma. Bitte erneut zur Genehmigung vorlegen."
 "approvals.of_another_company" = "Diese Anfrage gehört zu einer anderen Firma. Wechseln Sie zu dieser Firma, um zu entscheiden."
 "approvals.read" = "Ansehen, was auf eine Entscheidung wartet"
 "approvals.approve" = "Wartendes freigeben oder ablehnen"
@@ -953,6 +955,7 @@
 "imports.field.ignored_columns" = "Nicht gelesene Spalten"
 "registry.subject_of_a_read" = "Bei uns ist etwas schiefgelaufen."
 "registry.duplicate_subject" = "Bei uns ist etwas schiefgelaufen."
+"registry.bad_write_company" = "Bei uns ist etwas schiefgelaufen."
 "company.reached_through_a_loop" = "Bei uns ist etwas schiefgelaufen."
 "audit.subject_needs_both" = "Nennen Sie sowohl die Art des Datensatzes als auch seine ID."
 "audit.not_a_moment" = "{value} ist weder ein Datum noch ein Zeitpunkt."
@@ -2539,6 +2542,7 @@
 "approvals.write_refused" = "Freigegeben, aber jetzt nicht ausführbar: {code}"
 "approvals.write_unknown" = "Freigegeben, aber beim Ausführen brach die Verbindung ab. Sehen Sie nach, ob es ausgeführt wurde, bevor Sie es erneut anfragen."
 "approvals.write_waits_again" = "Freigegeben. Es wartet jetzt auf die nächste Freigabe und ist noch nicht ausgeführt."
+"approvals.write_waits_for_module" = "Noch nicht ausgeführt: {app} ist schreibgeschützt. Der Antrag wartet wieder und kann freigegeben werden, sobald es offen ist."
 "approvals.rule_answered_nothing" = "Die Regeltabelle, die sagt, wer entscheidet, hat hierfür nichts geantwortet. Bitten Sie den Inhaber, sie zu ergänzen."
 "approvals.rule_answered_no_role" = "Die Regeltabelle, die sagt, wer entscheidet, hat {answer} geantwortet, und das ist keine entscheidende Rolle."
 
@@ -2621,7 +2625,7 @@
 "audit.kind.support_thread" = "Nachrichten"
 
 # A trial (spec 145). The banner, the refusals, and the two reminders.
-"entitlement.read_only" = "Diese App ist nur zum Lesen: nichts Neues kann geschrieben werden und was da ist, kann nicht geändert werden."
+"entitlement.read_only" = "{app} ist nur zum Lesen: Dort kann nichts Neues geschrieben und nichts geändert werden."
 "sign_up.too_many_apps" = "Eine Testphase beginnt mit höchstens 10 Apps. Weitere lassen sich später einschalten."
 "sign_up.no_such_app" = "Es gibt keine solche App."
 "sign_up.not_in_this_plan" = "Diese App ist nicht in diesem Plan."

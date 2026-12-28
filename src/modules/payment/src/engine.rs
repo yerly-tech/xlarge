@@ -21,7 +21,7 @@ pub use checkout::{Page, Payer, checkout, webhook};
 pub use links::{LinkView, Offers, for_document, offers, open_link, open_paytr_link};
 pub use money::{decimal_of, minor_of};
 pub use notice::{Notice, notice};
-pub use orders::{Opened, opened, release_failed, take_order, take_order_keyed};
+pub use orders::{Opened, opened, paid_of, release_failed, take_order, take_order_keyed};
 pub use paytr::{
     AskedAbout, Buyer, Dealt, LookAt, PayPage, Said, Standing, Told, dealt, dealt_with, look_at,
     noted, pay_page, pay_start, paytr_ask, paytr_notice, paytr_told, unnoted,
@@ -219,8 +219,28 @@ async fn begin_with_key(
 /// Asked wherever a payer is about to be asked for money: when a payment is
 /// opened, and before a provider is asked for its page.
 async fn can_be_recorded(ctx: &Ctx, kind: &str, id: &str, minor_units: i64) -> Result<()> {
+    ask_before_the_money(ctx, kind)?;
     invoice_needs(ctx, kind, id, minor_units).await?;
     invoice_counts(ctx, kind, id, minor_units).await
+}
+
+/// The modules a payment of this kind writes in until what it pays for is
+/// finished, asked while nobody has paid (`Ctx::ask_before_the_money`). A door
+/// that keeps something of its own first, a seat or a booth, asks it before
+/// that too. What was paid meanwhile is kept and waits.
+///
+/// A cart is the shop's or the till's. The till's document is `pos-sale:…`,
+/// and what else it needs it asks itself: this module cannot tell.
+pub fn ask_before_the_money(ctx: &Ctx, kind: &str) -> Result<()> {
+    let finished_by: &[&str] = match kind {
+        "order" => &["payment", "invoice", "sales"],
+        "invoice" => &["payment", "invoice"],
+        "credit" => &["payment", "partners"],
+        "course" => &["payment", "trainings"],
+        "event" | "event_booth" => &["payment", "company_events"],
+        _ => &["payment"],
+    };
+    ctx.ask_before_the_money("payment.begin", finished_by)
 }
 
 /// What the invoice of an order's prepayment will need, asked before anybody
@@ -310,6 +330,7 @@ pub async fn collect(ctx: &Ctx, id: &str) -> Result<Attempt> {
         return Err(AppError::new("payment.demo_live"));
     }
     let row = settled(ctx.handle(), &attempt.id).await?;
+    ask_before_the_money(ctx, &row.document_kind)?;
     invoice_needs(ctx, &row.document_kind, &row.document_id, row.amount_kurus).await?;
     let taken = match provider_for(&attempt.provider)?.take(attempt.amount_kurus)? {
         Reply::Settled(taken) => taken,
@@ -408,6 +429,7 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
         if counts(&invoice, attempt.amount_kurus)? && !counts(&invoice, asked_kurus)? {
             return Err(AppError::new("payment.amount_places").on_field("amount"));
         }
+        ctx.refuse_read_only("invoice", "payment.refund")?;
         Some(invoice)
     } else {
         None
@@ -629,8 +651,22 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
         settle_or_mark(ctx, &row).await?;
     }
     if row.document_kind == "credit" {
-        xlarge_module_partners::published::payment::settle_purchase(ctx.handle(), &row.document_id)
-            .await?;
+        match xlarge_module_partners::published::payment::settle_purchase(
+            ctx.handle(),
+            &row.document_id,
+        )
+        .await
+        {
+            // The money stays done and its credits are owed: the pass that
+            // finishes what is left gives them once partners are open.
+            Err(err) if err.is_read_only() => tracing::warn!(
+                payment = %row.id,
+                "credits that were paid for wait for a read-only module"
+            ),
+            settled => {
+                settled?;
+            }
+        }
     }
     load(ctx.handle(), id).await
 }
@@ -661,8 +697,12 @@ async fn settle_or_mark(ctx: &Ctx, row: &Settled) -> Result<()> {
     }
 }
 
-/// The prepayment is done: issue its down-payment invoice and confirm the order.
+/// The prepayment is done: issue its down-payment invoice and confirm the
+/// order. Both or neither: one of them read-only leaves the other as it was.
 async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<()> {
+    for module in ["invoice", "sales"] {
+        ctx.refuse_read_only(module, "payment.settle_order")?;
+    }
     xlarge_module_invoice::published::issue_down_payment(
         ctx,
         &row.document_id,

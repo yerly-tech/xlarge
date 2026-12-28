@@ -9,7 +9,7 @@ previous system thirty-two tables across twenty modules referenced it.
 | Edition | community |
 | Group | master data |
 | Depends on | nothing |
-| Schema version | 14 |
+| Schema version | 15 |
 
 ## What it holds
 
@@ -79,3 +79,9 @@ removed. Its personal data is erased by the platform (spec 030): the owner
 asks from the partner's screen, a second person approves, and the fields this
 module declares in `[[personal]]` are cleared while the code, the kind and the
 documents issued to it stay.
+
+At first sign-in the workspace name replaces the default company's placeholder.
+The linked partner is named in the same transaction if it still has a placeholder.
+On older workspaces, startup repairs a linked placeholder from an already
+named company. A correction already made on the partner stays. Later edits use the ordinary
+partner card and leave issued documents unchanged.

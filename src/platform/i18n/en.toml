@@ -1,6 +1,7 @@
 # The shell's own codes: what the product says when no module is speaking.
 # A module ships its own dictionary; these belong to nobody in particular.
 
+"list.looking" = "Still looking…"
 "list.empty" = "Nothing here yet"
 "list.name" = "The list"
 "list.more" = "Show more"
@@ -113,6 +114,7 @@
 "approvals.nobody_could_decide_this" = "Nobody else in this workspace holds the {role} role, so there is nobody who could approve this. Ask somebody to be given it, or ask them to make the request."
 "approvals.not_asked" = "Something went wrong at our end while asking for approval."
 "approvals.not_senior_enough" = "This step asks for somebody more senior than you."
+"approvals.write_company_changed" = "The write now belongs to another company. Request approval again."
 "approvals.of_another_company" = "This request belongs to another company. Switch to that company to decide it."
 "approvals.read" = "See what is waiting to be decided"
 "approvals.approve" = "Approve or reject what is waiting"
@@ -953,6 +955,7 @@
 "imports.field.ignored_columns" = "Columns not read"
 "registry.subject_of_a_read" = "Something went wrong at our end."
 "registry.duplicate_subject" = "Something went wrong at our end."
+"registry.bad_write_company" = "Something went wrong at our end."
 "company.reached_through_a_loop" = "Something went wrong at our end."
 "audit.subject_needs_both" = "Name both the kind of record and its id."
 "audit.not_a_moment" = "{value} is not a day or a moment."
@@ -2538,6 +2541,7 @@
 "approvals.write_refused" = "Approved, but it could not be done now: {code}"
 "approvals.write_unknown" = "Approved, but the connection broke while it was being done. Look whether it is there before you ask for it again."
 "approvals.write_waits_again" = "Approved. It now waits for the next approval and is not done yet."
+"approvals.write_waits_for_module" = "Not done yet: {app} is read-only. The request waits again and can be approved once it is open."
 "approvals.rule_answered_nothing" = "The rule table that says who decides answered nothing for this. Ask the owner to complete it."
 "approvals.rule_answered_no_role" = "The rule table that says who decides answered {answer}, which is not a role that decides."
 
@@ -2621,7 +2625,7 @@
 "audit.kind.support_thread" = "Messages"
 
 # A trial (spec 145). The banner, the refusals, and the two reminders.
-"entitlement.read_only" = "This app is read-only: nothing new can be written and what is there cannot be changed."
+"entitlement.read_only" = "{app} is read-only: nothing new can be written there and what is there cannot be changed."
 "sign_up.too_many_apps" = "A trial starts with at most 10 apps. More can be switched on later."
 "sign_up.no_such_app" = "There is no such app."
 "sign_up.not_in_this_plan" = "That app is not in this plan."

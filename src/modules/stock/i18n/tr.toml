@@ -190,6 +190,7 @@
 "stock.field.kind" = "Tür"
 "stock.field.inside" = "İçinde olduğu yer"
 "stock.example.place_name" = "A koridoru, 3. raf"
+"stock.example.quantity" = "2,5"
 "stock.location_kind.internal" = "Raf"
 "stock.location_kind.supplier" = "Tedarikçiler"
 "stock.location_kind.customer" = "Müşteriler"
@@ -504,3 +505,5 @@
 "stock.procurement_already_done" = "Bu tedarik zaten devredildi."
 "stock.procurement_not_taken" = "Bu talebi henüz bir tedarikçi ya da reçete almıyor; açık kalıyor."
 "audit.action.stock.fulfil_procurement" = "Tedarik devredildi"
+
+"stock.warehouse_name" = "Depo"

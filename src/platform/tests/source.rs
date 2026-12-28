@@ -127,6 +127,11 @@ fn every_statement_sent_to_the_database_has_its_result_looked_at() {
             {
                 continue;
             }
+            // `Conn::query` hands the driver's query back to whoever asked, and
+            // every one of those is read here at its own `.query(`.
+            if path.ends_with("src/db/conn.rs") && text[..at].ends_with("self.shared") {
+                continue;
+            }
             let before = &text[text[..at].rfind(';').unwrap_or(0)..at];
             let later = &text[at + statement.len()..];
             // Handed to the helper that retries a colliding write, which checks.
@@ -1497,7 +1502,7 @@ fn the_changed_crates_step_finds_what_to_compare_with() {
 }
 
 #[test]
-fn a_change_to_the_phone_app_runs_its_headless_tests() {
+fn a_change_runs_the_tests_that_read_the_file() {
     // The path check of ci.yml, run on one changed file at a time as the
     // runner runs it (`bash -e`), from the point where it knows the files.
     let (_, text) = workflows()
@@ -1518,7 +1523,7 @@ fn a_change_to_the_phone_app_runs_its_headless_tests() {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("a clock")
         .as_nanos();
-    let work = std::env::temp_dir().join(format!("xlarge-phone-{}-{stamp}", std::process::id()));
+    let work = std::env::temp_dir().join(format!("xlarge-paths-{}-{stamp}", std::process::id()));
     std::fs::create_dir_all(&work).expect("a folder");
     let answer = |changed: &str| {
         let output = work.join("output");
@@ -1531,27 +1536,40 @@ fn a_change_to_the_phone_app_runs_its_headless_tests() {
             .expect("bash runs");
         assert!(status.success(), "{changed}: the path check failed");
         let said = std::fs::read_to_string(&output).expect("the output");
-        said.lines()
-            .find_map(|line| line.strip_prefix("phone="))
-            .map(str::to_string)
+        said.lines().map(str::to_string).collect::<Vec<_>>()
     };
+    // The file that changed, whether the Rust suite runs, whether the phone's does.
     let asked = [
-        ("src/apps/phone/client/shell.ts", "true"),
-        ("src/apps/phone/a2ui-nsh.rev", "true"),
-        ("design/safir/tokens.json", "true"),
-        ("stack.just", "true"),
-        (".github/workflows/ci.yml", "true"),
-        ("src/catalog/catalog.json", "true"),
-        ("src/apps/web/src/write-key.ts", "true"),
+        ("src/apps/phone/client/shell.ts", true, true),
+        ("src/apps/phone/a2ui-nsh.rev", true, true),
+        ("design/safir/tokens.json", true, true),
+        ("stack.just", true, true),
+        (".github/workflows/ci.yml", true, true),
+        ("src/catalog/catalog.json", true, true),
+        ("src/apps/web/src/write-key.ts", true, true),
         // Behind a file that already asks for the Rust suite.
-        ("Cargo.toml\nsrc/apps/phone/client/shell.ts", "true"),
-        ("src/apps/server/src/main.rs", "false"),
-        ("docs/README.md", "false"),
+        ("Cargo.toml\nsrc/apps/phone/client/shell.ts", true, true),
+        ("src/apps/server/src/main.rs", true, false),
+        // Files that tests read and nothing compiles.
+        ("README.md", true, false),
+        ("README.tr.md", true, false),
+        ("CONTRIBUTING.md", true, false),
+        ("docs/self-host.md", true, false),
+        ("docs/invariants.md", true, false),
+        ("deploy/README.md", true, false),
+        ("deploy/docker-compose.yml", true, false),
+        ("src/modules/stock/README.md", true, false),
+        ("scripts/rehearse/self-host.sh", true, false),
+        // Behind a file no test opens.
+        ("changes/fixed-a-thing.md\ndocs/apps.md", true, false),
+        ("changes/fixed-a-thing.md", false, false),
+        ("docs/brand/mark.svg", false, false),
     ];
-    let said: Vec<_> = asked.iter().map(|(path, _)| answer(path)).collect();
+    let said: Vec<_> = asked.iter().map(|(path, ..)| answer(path)).collect();
     let _ = std::fs::remove_dir_all(&work);
-    for ((path, wanted), said) in asked.iter().zip(said) {
-        assert_eq!(said.as_deref(), Some(*wanted), "{path}");
+    for ((path, suite, phone), said) in asked.iter().zip(said) {
+        let wanted = [format!("suite={suite}"), format!("phone={phone}")];
+        assert_eq!(said, wanted, "{path}");
     }
 
     let (_, phone) = jobs
@@ -2003,6 +2021,31 @@ fn no_adr_number_is_promised_twice_or_already_taken() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_filtered_cargo_run_needs_a_pass_and_a_successful_exit() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let empty = "test result: ok. 0 passed; 0 failed; 1 ignored";
+    let one = "test result: ok. 1 passed; 0 failed; 0 ignored";
+    for (report, status, expected) in [
+        (String::new(), 0, false),
+        (empty.to_string(), 0, false),
+        (format!("{empty}\n{one}"), 0, true),
+        (one.to_string(), 1, false),
+    ] {
+        let out = hermetic("bash", &root)
+            .args([
+                "-c",
+                r#"cargo() { echo "$REPORT"; return "$STATUS"; }
+                source scripts/test-nonempty.sh"#,
+            ])
+            .env("REPORT", &report)
+            .env("STATUS", status.to_string())
+            .output()
+            .expect("bash runs the filter guard");
+        assert_eq!(out.status.success(), expected, "{report}, exit {status}");
+    }
 }
 
 #[test]
@@ -2680,4 +2723,156 @@ fn the_changelog_fold_appends_each_entry_once_in_filename_order() {
         fs::remove_file(bad).expect("remove the invalid entry");
     }
     fs::remove_dir_all(work).expect("remove the test folder");
+}
+
+/// The files of the server and its door that open a workspace's database with
+/// nothing closed, each with what it does there. A read-only module can be
+/// written through such a handle, so none of these writes in one for whoever
+/// is outside: a door that does opens a `Ctx`, or `context::for_a_visitor`.
+const OPENS_WITH_NOTHING_CLOSED: [(&str, &str); 18] = [
+    ("server/src/admin/auditing.rs", "the operator's own command"),
+    ("server/src/admin/backups.rs", "the operator's own command"),
+    ("server/src/admin/tenants.rs", "the operator's own command"),
+    ("server/src/admin/users.rs", "the operator's own command"),
+    (
+        "server/src/background.rs",
+        "declares the platform's jobs and builds the search index",
+    ),
+    ("server/src/company.rs", "the console: counts and people"),
+    (
+        "server/src/connector.rs",
+        "reads whether the connector is open",
+    ),
+    ("server/src/demo.rs", "makes and seeds a demo workspace"),
+    (
+        "server/src/demo/pool.rs",
+        "takes a demo workspace that was made ahead",
+    ),
+    (
+        "server/src/eval148/seeding.rs",
+        "seeds a workspace to measure with",
+    ),
+    (
+        "server/src/instrument_door.rs",
+        "reads whose key it is; the readings go through a `Ctx`",
+    ),
+    (
+        "server/src/pay.rs",
+        "writes the audit line of a card payment",
+    ),
+    (
+        "server/src/sign_up.rs",
+        "makes the owner of a new workspace",
+    ),
+    (
+        "server/src/trial.rs",
+        "reads the chain for the most used app",
+    ),
+    ("door/src/company.rs", "the console: support conversations"),
+    ("door/src/http/export.rs", "reads for an export"),
+    ("door/src/jobs.rs", "declares the drain of the outbox"),
+    ("door/src/workspaces.rs", "reads who is signed in"),
+];
+
+/// The doors that write in a module although it is read-only, each with why.
+const HEARD_WHILE_READ_ONLY: [(&str, &str, &str); 5] = [
+    (
+        "server/src/paytr_door.rs",
+        "still_writing_in(\"payment\")",
+        "the customer has paid, and a provider that is refused asks again and again",
+    ),
+    (
+        "server/src/modules/wiring.rs",
+        "hears_while_read_only(\"payment.iyzico_webhook\")",
+        "the same, for a notice that is an action",
+    ),
+    (
+        "server/src/unsubscribe.rs",
+        "still_writing_in(\"campaigns\")",
+        "a person may stop the mails whatever the business pays for",
+    ),
+    (
+        "server/src/site/account.rs",
+        "still_writing_in(\"website\")",
+        "a person may stop the newsletter whatever the business pays for",
+    ),
+    (
+        "server/src/site/pages.rs",
+        "still_writing_in(\"website\")",
+        "a visitor's answer about cookies is kept as it was given",
+    ),
+];
+
+/// Every way of making a context closes the read-only modules, and a public
+/// page takes `for_a_visitor`. What is left is a door that takes the open
+/// handle by itself, or that opens a module it should not: both are named here.
+#[test]
+fn no_door_writes_in_a_read_only_module_without_being_named() {
+    let mut open = BTreeSet::new();
+    let mut heard = Vec::new();
+    for path in product_sources() {
+        let name = path.to_string_lossy().replace('\\', "/");
+        if name.contains("/fixtures/") || name.contains("walk") || name.ends_with("tests.rs") {
+            continue;
+        }
+        let whole = std::fs::read_to_string(&path).expect("a source file");
+        // Its tests come last.
+        let text = whole
+            .split("#[cfg(test)]\nmod tests {")
+            .next()
+            .unwrap_or_default();
+        for call in [".still_writing_in(", ".hears_while_read_only("] {
+            for (at, _) in text.match_indices(call) {
+                let said: String = text[at + 1..].chars().take(80).collect();
+                heard.push((name.clone(), said));
+            }
+        }
+        if !name.contains("/server/src/") && !name.contains("/door/src/") {
+            continue;
+        }
+        if text.match_indices(".tenant(").any(|(at, _)| {
+            let before = text[..at].trim_end();
+            before.ends_with("db") || before.ends_with("db()")
+        }) {
+            open.insert(name);
+        }
+    }
+    let unnamed: Vec<_> = open
+        .iter()
+        .filter(|name| {
+            !OPENS_WITH_NOTHING_CLOSED
+                .iter()
+                .any(|(file, _)| name.ends_with(file))
+        })
+        .collect();
+    assert!(
+        unnamed.is_empty(),
+        "these open a workspace with nothing closed; use a Ctx or for_a_visitor: {unnamed:#?}"
+    );
+    let gone: Vec<_> = OPENS_WITH_NOTHING_CLOSED
+        .iter()
+        .filter(|(file, _)| !open.iter().any(|name| name.ends_with(file)))
+        .collect();
+    assert!(gone.is_empty(), "named and no longer there: {gone:#?}");
+
+    let unnamed: Vec<_> = heard
+        .iter()
+        .filter(|(name, said)| {
+            !HEARD_WHILE_READ_ONLY
+                .iter()
+                .any(|(file, call, _)| name.ends_with(file) && said.starts_with(call))
+        })
+        .collect();
+    assert!(
+        unnamed.is_empty(),
+        "these write in a module that is read-only; name them with why: {unnamed:#?}"
+    );
+    for (file, call, _) in HEARD_WHILE_READ_ONLY {
+        assert!(
+            heard
+                .iter()
+                .any(|(name, said)| name.ends_with(file) && said.starts_with(call)),
+            "{file} no longer has {call}"
+        );
+    }
 }

@@ -316,10 +316,10 @@ async fn a_circle_of_three_tasks_is_refused_by_the_database() -> Result<()> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn two_adds_cannot_close_a_circle_together() -> Result<()> {
     for window in [false, true] {
+        let (handle, owner) = ready().await?;
+        xlarge_module_project::seed(&handle).await?;
         for round in 0..20 {
-            let (handle, owner) = ready().await?;
-            xlarge_module_project::seed(&handle).await?;
-            let site = project(&owner, "Website").await?;
+            let site = project(&owner, &format!("Website {round}")).await?;
             let first = task(&owner, &site.id, "First", None).await?;
             let second = task(&owner, &site.id, "Second", None).await?;
             let third = task(&owner, &site.id, "Third", None).await?;

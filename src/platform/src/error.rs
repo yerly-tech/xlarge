@@ -25,6 +25,9 @@ pub struct AppError {
     pub status: u16,
 }
 
+/// What a write in a read-only module is refused with.
+pub(crate) const READ_ONLY: &str = "entitlement.read_only";
+
 fn default_status() -> u16 {
     400
 }
@@ -136,6 +139,13 @@ impl AppError {
             status: 500,
             ..Self::new(code)
         }
+    }
+
+    /// A write in a module that is open to read and closed to every write,
+    /// whichever way it was refused: `Ctx::refuse_read_only` before it, or the
+    /// connection itself (`db::Conn`).
+    pub fn is_read_only(&self) -> bool {
+        self.code == READ_ONLY
     }
 
     pub fn with(mut self, key: impl Into<String>, value: impl fmt::Display) -> Self {
@@ -438,6 +448,11 @@ fn extract_thrown(text: &str) -> Option<AppError> {
     let mut parsed: AppError = serde_json::from_str(text[start..].trim()).ok()?;
     if parsed.code.is_empty() {
         return None;
+    }
+    // A write the connection itself refused (`db::Conn`) is the refusal
+    // `Ctx::refuse_read_only` makes, and the wire carries no status.
+    if parsed.is_read_only() {
+        parsed.status = 403;
     }
     if parsed.code == "erasure.missing_table" {
         return Some(AppError::internal(parsed.code));

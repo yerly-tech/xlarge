@@ -78,6 +78,7 @@ services:
       database:
         condition: service_healthy
     environment:
+      XLARGE_LISTEN: 0.0.0.0
       XLARGE_DB: ws://database:8000
       XLARGE_NS: yerly
       # The namespace user the database imports from namespace.surql at start.

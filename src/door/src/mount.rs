@@ -33,6 +33,7 @@ pub struct Module {
     pub subjects: &'static [SubjectDef],
     pub schema: &'static str,
     pub extends: &'static str,
+    pub backfill_indexes: &'static str,
     pub surfaces: &'static [(&'static str, &'static str)],
     pub help: &'static [&'static str],
     pub dictionary: fn(&str) -> &'static str,
@@ -192,6 +193,7 @@ impl Mount {
         for manifest in &manifests {
             registry.gate_actions(&manifest.key, &manifest.gates)?;
             registry.declare_reviews(&manifest.key, &manifest.reviews)?;
+            registry.declare_approval_labels(&manifest.key, &manifest.approval_labels)?;
             registry.declare_records(&manifest.key, &manifest.records)?;
         }
         // Some queries are supplied by the host. Omit their screens when
@@ -280,6 +282,9 @@ impl Mount {
         for module in self.carried.iter().chain(&self.modules) {
             all.push(module.schema);
             all.push(module.extends);
+            if !module.backfill_indexes.is_empty() {
+                all.push(module.backfill_indexes);
+            }
         }
         all
     }
@@ -414,6 +419,17 @@ macro_rules! mounted_modules {
                 subjects: $module::actions::SUBJECTS,
                 schema: $module::SCHEMA,
                 extends: $module::EXTENDS,
+                // A module can supply a separately versioned index file.
+                // The inner import shadows the fallback even for a renamed crate.
+                backfill_indexes: {
+                    #[allow(dead_code)]
+                    const BACKFILL_INDEXES: &str = "";
+                    {
+                        #[allow(unused_imports)]
+                        use $module::*;
+                        BACKFILL_INDEXES
+                    }
+                },
                 surfaces: &$module::SURFACES,
                 help: &$module::HELP,
                 dictionary: $module::dictionary,

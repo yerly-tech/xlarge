@@ -72,6 +72,8 @@ mod audit;
 mod authorize;
 mod call;
 mod declare;
+mod write_company;
+pub use write_company::WriteCompany;
 mod defs;
 mod document;
 mod lending;
@@ -168,6 +170,7 @@ pub struct Registry {
 #[derive(Debug, Default, Clone)]
 struct Tables {
     actions: BTreeMap<&'static str, ActionDef>,
+    write_companies: BTreeMap<&'static str, WriteCompany>,
     /// What each write is about, for the chain (spec 008).
     subjects: BTreeMap<&'static str, SubjectDef>,
     /// By the action they name, then in the order they were added, which is the
@@ -185,6 +188,9 @@ struct Tables {
     /// The writes that act on many records at once (spec 133): each one a
     /// module declared an approval's work for under `approval::BULK`.
     many: BTreeSet<&'static str>,
+    /// Writes that tell a module what already happened outside, taken in while
+    /// it is read-only (`hears_while_read_only`).
+    heard: BTreeSet<&'static str>,
     /// The events this build raises. A script may subscribe only to one of
     /// these; a dotted name nobody raises is not an event.
     events: BTreeSet<&'static str>,
@@ -219,6 +225,7 @@ struct Tables {
     /// say (spec 211 §3). An action not here is `Gate::None`.
     gates: BTreeMap<&'static str, Gate>,
     /// What the card of a prepared write shows beside its input, by write.
+    approval_labels: BTreeMap<&'static str, crate::manifest::ApprovalLabel>,
     reviews: BTreeMap<&'static str, crate::manifest::ReviewDecl>,
     /// The fields a module says hold a record, by action and path.
     records: std::collections::BTreeSet<(&'static str, String)>,

@@ -67,7 +67,7 @@ field = "from"
 label = "stock.field.from"
 input = "record"
 from = "stock.move_locations"
-show = "code"
+show = "label"
 value = "code"
 checks = ["required"]
 
@@ -82,7 +82,7 @@ field = "to"
 label = "stock.field.to"
 input = "record"
 from = "stock.shelves"
-show = "code"
+show = "label"
 value = "code"
 checks = ["required"]
 
@@ -92,9 +92,9 @@ type = "Field"
 parent = "root"
 field = "qty"
 label = "stock.field.qty"
-input = "text"
+input = "decimal"
 checks = ["required"]
-example = "2.5"
+example = "stock.example.quantity"
 
 [[components]]
 id = "value"
@@ -102,7 +102,7 @@ type = "Field"
 parent = "root"
 field = "value"
 label = "stock.field.value"
-input = "text"
+input = "money"
 example = "100"
 
 [[components]]

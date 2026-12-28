@@ -46,6 +46,7 @@ export function RowList(props: {
   translate: (code: string) => string;
   searchLabel: string;
   emptyLabel: string;
+  pending: (id: string) => boolean;
 }): JSX.Element {
   const { part } = props;
   const read = (name: string): unknown => part.bridge.prop(name)();
@@ -100,9 +101,11 @@ export function RowList(props: {
       <If
         when={rows().length > 0}
         else={
-          <Text testID={`${part.testId}:empty`} class="px-3 py-2 text-sm text-muted-foreground">
-            {props.emptyLabel}
-          </Text>
+          <If when={!props.pending(part.node.componentId)}>
+            <Text testID={`${part.testId}:empty`} class="px-3 py-2 text-sm text-muted-foreground">
+              {props.emptyLabel}
+            </Text>
+          </If>
         }
       >
         <View testID={part.testId} class="rounded-(--radius) border border-border bg-card">

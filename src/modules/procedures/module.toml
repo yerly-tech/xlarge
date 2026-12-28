@@ -2,7 +2,7 @@ key = "procedures"
 name = "Procedures"
 group = "quality"
 edition = "community"
-schema_version = 1
+schema_version = 2
 # An execution copies an active procedure's steps and is approved by
 # somebody other than the operator (spec 107, decision 3).
 depends_on = []

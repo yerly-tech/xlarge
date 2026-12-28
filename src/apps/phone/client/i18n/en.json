@@ -13,6 +13,7 @@
   "connect.checking": "Checking the server…",
   "action.back": "Back",
   "action.retry": "Try again",
+  "action.looking": "Still looking…",
   "action.more": "Show more",
   "action.dismiss": "Close",
   "bar.server": "Connected to",

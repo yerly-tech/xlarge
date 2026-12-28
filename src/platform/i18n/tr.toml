@@ -1,3 +1,4 @@
+"list.looking" = "Arama sürüyor…"
 "list.empty" = "Kayıt yok"
 "list.name" = "Liste"
 "list.more" = "Daha fazla göster"
@@ -110,6 +111,7 @@
 "approvals.nobody_could_decide_this" = "Bu çalışma alanında {role} rolünde başka kimse yok, yani bunu onaylayabilecek kimse yok. Birine bu rolün verilmesini isteyin ya da talebi onun açmasını rica edin."
 "approvals.not_asked" = "Onay istenirken bizim tarafımızda bir sorun oldu."
 "approvals.not_senior_enough" = "Bu adım sizden daha kıdemli birini istiyor."
+"approvals.write_company_changed" = "İşlem artık başka bir şirkete ait. Yeniden onay isteyin."
 "approvals.of_another_company" = "Bu istek başka bir şirkete ait. Karar vermek için o şirkete geçin."
 "approvals.read" = "Karara bağlanmayı bekleyenleri gör"
 "approvals.approve" = "Bekleyenleri onayla veya reddet"
@@ -950,6 +952,7 @@
 "imports.field.ignored_columns" = "Okunmayan sütunlar"
 "registry.subject_of_a_read" = "Bizim tarafımızda bir sorun oldu."
 "registry.duplicate_subject" = "Bizim tarafımızda bir sorun oldu."
+"registry.bad_write_company" = "Bizim tarafımızda bir sorun oldu."
 "company.reached_through_a_loop" = "Bizim tarafımızda bir sorun oldu."
 "audit.subject_needs_both" = "Kaydın hem türünü hem kimliğini verin."
 "audit.not_a_moment" = "{value} bir gün ya da an değil."
@@ -2535,6 +2538,7 @@
 "approvals.write_refused" = "Onaylandı ama şimdi yapılamadı: {code}"
 "approvals.write_unknown" = "Onaylandı, ama yapılırken bağlantı kesildi. Yeniden istemeden önce yapılıp yapılmadığına bakın."
 "approvals.write_waits_again" = "İzin verildi; şimdi bir sonraki onayı bekliyor, henüz yapılmadı."
+"approvals.write_waits_for_module" = "Henüz yapılmadı: {app} salt okunur. İstek yeniden bekliyor; açılınca onaylanabilir."
 "approvals.rule_answered_nothing" = "Kimin karar vereceğini söyleyen kural tablosu bunun için yanıt vermedi. Sahibinden tamamlamasını isteyin."
 "approvals.rule_answered_no_role" = "Kimin karar vereceğini söyleyen kural tablosu {answer} yanıtını verdi; bu, karar veren bir rol değil."
 
@@ -2617,7 +2621,7 @@
 "audit.kind.support_thread" = "Mesajlar"
 
 # A trial (spec 145). The banner, the refusals, and the two reminders.
-"entitlement.read_only" = "Bu uygulama yalnızca okunur: kayıt açılmaz ve var olan değişmez."
+"entitlement.read_only" = "{app} yalnızca okunur: orada kayıt açılmaz ve var olan değişmez."
 "sign_up.too_many_apps" = "Bir deneme en çok 10 uygulamayla başlar. Gerisi deneme sürerken açılır."
 "sign_up.no_such_app" = "Böyle bir uygulama yok."
 "sign_up.not_in_this_plan" = "Bu uygulama bu planda yok."

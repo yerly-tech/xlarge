@@ -145,9 +145,8 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
 /// open portal session is ended, because it was opened before a link named a
 /// company and cannot be given the right scope.
 ///
-/// Whether that is left to do is asked of the links at every start, not of
-/// `applied`: the schema is recorded before the pass runs, so a pass that
-/// failed was otherwise never run again.
+/// The schema can finish before the links do. Record the pass separately
+/// so a failure still leaves the links due on the next start.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
     // A link's company is `give_old_links_a_company`'s to write, from who
@@ -161,7 +160,7 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
         &[("portal_link", "company")],
     )
     .await?;
-    give_old_links_a_company(handle).await?;
+    schema::backfill(handle, &manifest, 1, give_old_links_a_company(handle)).await?;
     Ok(applied)
 }
 

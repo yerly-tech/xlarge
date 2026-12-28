@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 use xlarge_platform::context::Ctx;
+use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 use super::rows::settled;
@@ -109,6 +110,22 @@ pub async fn opened(ctx: &Ctx, id: &str) -> Result<Opened> {
         .map_err(AppError::from)?;
     let found: Option<Opened> = response.take(0).map_err(AppError::from)?;
     found.ok_or_else(|| AppError::not_found("payment.cannot_move").on_field("id"))
+}
+
+/// Of these payments, the ones whose money has been taken and not given back.
+/// The shop asks for the carts that still wait for their order.
+pub async fn paid_of(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id)
+             FROM array::map($ids, |$id| type::record('payment_transaction', $id))
+             WHERE state = 'done'",
+        )
+        .bind(("ids", ids))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
 }
 
 /// Drop a failed cart or course attempt so a later ask can open another.

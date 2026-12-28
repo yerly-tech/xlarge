@@ -33,7 +33,7 @@ pub(super) async fn menu_page(
     {
         return menu_limited(language);
     }
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let Ok(Some(menu)) = xlarge_module_pos::published::menu(&handle, &token).await else {
@@ -187,7 +187,7 @@ pub(super) async fn menu_order(
         .get("note")
         .map(|text| text.trim().to_string())
         .filter(|text| !text.is_empty());
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let asked = xlarge_module_pos::model::GuestOrderInput {
@@ -253,7 +253,7 @@ pub(super) async fn kiosk_page(
     {
         return kiosk_limited(language);
     }
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let Ok(Some(menu)) = xlarge_module_pos::published::kiosk_menu(&handle, &token).await else {

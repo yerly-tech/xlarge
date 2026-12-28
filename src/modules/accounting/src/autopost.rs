@@ -97,8 +97,17 @@ async fn post_bills(ctx: &Ctx) -> Result<u32> {
 /// database that is down among them, stops the run where it is.
 pub async fn run(ctx: &Ctx) -> Result<Posted> {
     let drafts = refusal(post_drafts(ctx).await)?;
-    let invoices = xlarge_module_invoice::published::autopost_due(ctx).await?;
-    let bills = post_bills(ctx).await;
+    // Each kind is posted by itself, and one whose module is read-only waits.
+    let invoices = if ctx.is_read_only("invoice") {
+        0
+    } else {
+        xlarge_module_invoice::published::autopost_due(ctx).await?
+    };
+    let bills = if ctx.is_read_only("purchase") {
+        Ok(0)
+    } else {
+        post_bills(ctx).await
+    };
     Ok(Posted {
         drafts: drafts?,
         invoices,

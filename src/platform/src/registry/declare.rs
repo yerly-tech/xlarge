@@ -40,6 +40,16 @@ impl Registry {
         self.tables.many.contains(action)
     }
 
+    /// A write that says what already happened outside, such as a provider's
+    /// signed notice that a customer paid: it is taken in while its own module
+    /// is read-only, because refusing it does not undo it. Any other read-only
+    /// module stays closed to it, as to every call.
+    pub fn hears_while_read_only(&mut self, action: &'static str) -> Result<()> {
+        self.get(action)?;
+        self.tables_mut().heard.insert(action);
+        Ok(())
+    }
+
     /// Name the events this build raises.
     pub fn declare_events(&mut self, names: &[&'static str]) {
         self.tables_mut().events.extend(names.iter().copied());
@@ -161,6 +171,38 @@ impl Registry {
             .masked_outside
             .get(action)
             .map_or(&[], Vec::as_slice)
+    }
+
+    /// A description can only point to a read, never another write.
+    pub fn declare_approval_labels(
+        &mut self,
+        module: &str,
+        labels: &[crate::manifest::ApprovalLabel],
+    ) -> Result<()> {
+        for label in labels {
+            let read = self.get(&label.reads)?;
+            if read.kind != ActionKind::Read || read.name.starts_with("approvals.") {
+                return Err(AppError::internal("registry.bad_review").with("action", read.name));
+            }
+            for action in &label.actions {
+                let write = self.get(action)?;
+                let name = write.name;
+                if write.kind != ActionKind::Write
+                    || crate::entitlement::module_of(name) != module
+                    || self.tables.approval_labels.contains_key(name)
+                {
+                    return Err(AppError::internal("registry.bad_review").with("action", name));
+                }
+                self.tables_mut()
+                    .approval_labels
+                    .insert(name, label.clone());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn approval_label(&self, action: &str) -> Option<&crate::manifest::ApprovalLabel> {
+        self.tables.approval_labels.get(action)
     }
 
     /// Name the read behind the card of a module's prepared write (ADR 0033),

@@ -118,6 +118,18 @@ const COMPANY_PREDICATE: &str = "the fixed company predicate in `company::READ_I
 /// New entries go in this order: file path, then name.
 const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     (
+        "platform/src/db/conn.rs",
+        "text",
+        "the handle's own `query`, passing on what its caller wrote: every caller \
+         is held to this rule where it calls",
+    ),
+    (
+        "platform/src/db/conn.rs",
+        "refusal",
+        "one THROW built here from an action's name and a module's key, both the \
+         build's own",
+    ),
+    (
         "modules/accounting/src/ledger/journal.rs",
         "entry.sql",
         "the journal entry's own `format!` in `prepare`, which splices only the \
@@ -228,6 +240,16 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "one of two fixed `&'static str` literals — an empty string, or the \
          fold-key predicate on the budget's name — chosen by whether the page \
          asked for a search. What was typed travels as the bound `$query`",
+    ),
+    (
+        "modules/accounting/src/ledger.rs",
+        "base_count",
+        "the first fixed SELECT from journal_counts, with no input",
+    ),
+    (
+        "modules/accounting/src/ledger.rs",
+        "mirror_count",
+        "the second fixed SELECT from journal_counts, with no input",
     ),
     (
         "modules/accounting/src/ledger/corrections.rs",
@@ -1090,6 +1112,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "modules/website/src/cart.rs",
+        "ORDER",
+        "this file's own constant: the shop order of a cart with no code, whole; \
+         every value is bound",
+    ),
+    (
+        "modules/website/src/cart.rs",
         "spend",
         "`coupon::spend_extra()`: the host's `&'static str`, empty or the \
          loyalty spend (a single-use `used_on`, a gift card's balance, one \
@@ -1526,6 +1554,11 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          field names and its own fixed SurrealQL; every value from the caller, \
          including the limit and each filter, is a bound parameter (spec 148, \
          part D)",
+    ),
+    (
+        "platform/src/schema.rs",
+        "INVALIDATE",
+        "the fixed epoch update shared by import boundaries, expiry and manual repair",
     ),
     (
         "platform/src/schema.rs",

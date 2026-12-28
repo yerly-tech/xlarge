@@ -10,7 +10,7 @@ changed once it has been issued.
 | Edition | community |
 | Group | master data |
 | Depends on | `uom` |
-| Schema version | 11 |
+| Schema version | 12 |
 
 ## What it holds
 

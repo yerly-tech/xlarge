@@ -286,6 +286,50 @@ there stops the apply before the fingerprint is written, so a fold that makes
 two rows collide leaves the workspace refusing to come up to date and naming
 them, rather than holding a duplicate nobody can see.
 
+**A repair after the schema.** When a module needs Rust to finish an
+upgrade, call `schema::backfill(handle, &manifest, 1, work)` after applying
+its file. One module has one pass. Raise the pass number when its work
+changes. Two servers can both start the pass, so each write must be safe
+to repeat, including after a partial failure. A pass that can leave work
+for a later boot, such as copying names from records still missing, must
+keep checking those rows.
+
+Only a successful pass over the whole workspace can set the mark on
+`_schema_version`. Its schema application and import epoch must still match
+when it finishes. Replacing the schema clears the mark. A takeout leaves
+marks out on replay, and restore replaces the version table before opening
+the workspace.
+
+Wrap a batch that loads rows in `schema::importing(handle, work)`. It clears
+marks and advances the epoch before the first write and again on success
+or error. The same transactions create and remove a durable note for that
+batch. While any note remains, a pass runs but cannot record success. Row
+writes need no extra work. Spreadsheet steps, ERP commits and demo edits
+use this path.
+
+A cancelled batch leaves its note behind. On startup a pass removes notes
+older than 24 hours and resets the marks in the same transaction. The door
+cuts requests at 30 seconds. Even outside the door a batch ends within
+23 hours, leaving an hour for outstanding writes before recovery. Takeouts
+leave these process-specific notes behind.
+Intercompany bills use their own tables and post through accounting.
+
+Cache a pass only if the schema prevents an old writer from undoing it,
+or use `schema::backfill_checked` to test the result on every start.
+Accounting compares two indexed counts in one transaction. Its
+`backfill_indexes.surql` has the pass number and its own schema row.
+Include that file in the product's schema texts for restore. Raise the
+pass number when changing its indexes. A build without the pass still
+sees the same accounting schema fingerprint.
+
+Each ordinary base needs one mirror, and a unique base link allows at most
+one. Adjustments and their reversals stay in one book. A lone entry from a server still
+running an older build makes the counts differ even if its date is old.
+The next start or `admin schema apply --all` repairs it.
+
+To force every pass after an out-of-band load, run
+`xlarge-server admin schema apply --tenant KEY`.
+
 **Index upgrades.** On the first application after a 3.x upgrade, the
 platform runs a separate `REBUILD INDEX` for each index a module's file
 defines, written `OVERWRITE`, `IF NOT EXISTS` or plain, unless the database
@@ -351,6 +395,20 @@ says so, which is the whole failure this extension point exists to avoid.
 
 **A module's work stops where its grant does — all of it.** A hook runs only where its own module was granted, and so does a subscriber, a job, an approved request's **effect** (added 2026-09-21: approving used to run a lapsed module's write, because the action at the door was `approvals.decide` and its module is the platform's) and a module's **alert rules** (the same day: a revoked module went on ringing the bell every five minutes, for ever, pointing at a screen the door then refused). Rejecting a request is still allowed, because it runs nothing of the module's and somebody has to be able to clear the work a lapsed module left waiting.
 
+**A grant stands only with everything it needs.** A module is live while its own grant is and every module in its `depends_on` is live too, however many steps away (`entitlement::live`). A need that ended, was switched off or was never granted takes the module with it: from the menu, its screens, actions, hooks, jobs and subscribers. A module this server holds back (`entitlement::hold_back`, the till unless `XLARGE_POS` is on) is off by itself and is no missing need: loyalty stays where it was given, on orders, quotes and the shop. The modules page says of a switch what the switch does, by the grants themselves: a module that waits for a need is still switched on, still holds what it needs, and may be switched off. Nothing is written to its own grant, so it is back the moment the need is. A need the build does not offer is not asked for. A released module that gains a `depends_on` is therefore gone in a workspace that lacks the new one until it is granted: the build that adds it grants it too, or says so.
+
+**A read-only module is not written through another one.** The registry refuses a write action of a module that is read-only. The handle an action, a hook or a subscriber is given refuses the rest: a text that writes in a read-only module's table, other than the caller's own, is answered `entitlement.read_only` with that module's name, and none of it is stored. The tables are read from the text, not from what its conditions would have let through; `surql::written_tables` says which shapes it does not read.
+
+**A handler asks before its first write.** One that stores something of its own in an earlier transaction, or asks somebody outside for something, and then writes in another module calls `Ctx::refuse_read_only` for each of those modules before it starts, so a refusal leaves nothing half done: a sale is reversed with its goods or not at all.
+
+**It asks before the money.** Whoever starts something that ends in a payment calls `Ctx::ask_before_the_money` with every module that has to write to finish it, before a payment, a pay link or a pending transaction exists. The payment module holds that list for each kind of document it takes money for (`payment::published::ask_before_the_money`); a door with work of its own around the payment, the till or the shop's cart, adds its own modules. A module the work does not need is not asked for: a cart with no code is paid while loyalty is read-only.
+
+**What was paid is finished.** Money that has already moved at a provider is never refused. It is kept, waits under a name a person can see (`payment_transaction.unrecorded`, a till's sale with its payment received, a cart with its payment), and is recorded once when the module is open again: by a job, or by one press. It does not depend on what has closed meanwhile, a till's session or a visitor's page.
+
+**A door that calls no action is closed too.** Every way of making a `Ctx` gives a handle on which every read-only module is refused, and a public page without one takes `context::for_a_visitor`. A door that has to be heard whatever the business pays for (a provider's notice of a payment, a person who stops the mails) opens that one module by name with `Ctx::still_writing_in`, or `Registry::hears_while_read_only` where the notice is an action. `tests/source.rs` in the platform names each of them with its reason, and each file that opens a workspace with nothing closed. Migrations and the start of the server keep their free hand.
+
+The platform's own actions write whatever is read-only, and an erasure reaches every module. An approved request is the exception: its effect is held to the read-only modules like a call of the module it belongs to. The approver is told which module, the request stays as it was, and it can be approved once that module is open. A role or a person is the platform's record and waits for no module. A held-back action that meets a read-only module after its yes is not done; a new request with the same content waits in its place. An after-hook of a read-only module does not run, because it can only write and cannot refuse.
+
 **A hook runs only where its own module was granted.** A hook reaches into
 another module's call, reads and writes that workspace's database and can refuse
 their write, so it is not something a workspace gets because the module happens
@@ -400,6 +458,12 @@ ledger posting and a mail on it, sent while the mail server was down, posted to
 the ledger five times. And a subscriber belongs to a module, so a workspace that
 did not buy that module does not run it, the same way it cannot call its
 actions.
+
+**An event for a read-only module waits.** Its subscriber is not asked and no
+attempt is spent; the other subscribers have theirs. The event stays in the
+outbox and is looked at again every fifteen minutes, so it is delivered once the
+module is open. If the module is switched off instead, the event ends as any
+event of a module the workspace does not have.
 
 **What the books are owed goes through the platform's own event**,
 `books.entry_due` (`xlarge_platform::books`, spec 079). A module that moves
@@ -482,6 +546,7 @@ tenant.
 | Paging | `page` | `Page` in, `Listing` out, by cursor. |
 | A test's workspace | `compose` | A test builds the modules it exercises and no others (spec 207 step 1.5): `compose(&handle, &[part!(xlarge_module_x), …])` applies every part's schema in order, then every part's `extends.surql`, the order the server keeps. A module you only `uses` is not built for you: your schema links to its tables as optional and you ask `Ctx::workspace_has` before reaching one, so a test that does not exercise it leaves it out, and a test that does composes it on purpose. A core test never composes a sector's module except to exercise it. |
 | A second pair of eyes | `approval` | Work that waits for somebody else's yes asks (`approval::ask`, or `approval::requests_in` to write the request in the same transaction as your document) under a subject, and the effect that runs once it is approved is declared beside it (`EffectDef`). The request waits in the company of the record it is `about`, or else the asker's; work about a shared record that lands in one company says which (`approval::ask_in`). Who decides, in order, and from which amount, is the workspace's: a module sows its default with `approval::ensure_default_policy`, and the owner sets the tiers on the platform's own screen (`approvals.tiers`, spec 009) — one per subject, transition and amount, removed for good when they go. A subject nobody set a tier for is blocked, not free. A write that acts on many records at once — its `ids` — is gated with no code of yours: declare its work as an `EffectDef` under `approval::BULK` (`platform.bulk`, spec 133), and where the owner gave that subject a tier the registry asks rather than runs it. |
+| Naming a request | `[[approval_labels]]` | Give the waiting writes in `actions`, a single-record read in `reads`, and its wire `fields` in display order. Optional `money = ["net", "currency"]` shows both together. The platform passes the request’s `about` as `id` through the registry as the viewer, including for a write gated as itself. A missing declaration or denied read leaves the requester’s name. The database finds requester and subject matches first. Description search uses at most 100 source reads per answer, including the labels of direct hits. Clients follow up to ten empty pages before offering to continue. |
 | A row of another list | `input = "record"` | A dropdown filled from a list action (`from`), storing one field of the row (`value`) and showing another (`show`). It is one page of that list, so a long one gets a box beside it that asks the action again with `query`: **a list a picker reads answers `query`**, narrowing to rows whose shown field — and whatever else a person would type — contains it, folded on both sides with `fn::fold_key` (`page.searched()`, `page.query_binds()`). The server's forms test asks every picker in the build for a piece of its first row and for something no row holds. A picker of dictionary codes (`option_prefix`) is a fixed list and has no box. |
 | Formulas | `formula` | A workspace's expression over decimals: which names it needs, and its value, exact to 28 places, every failure named (ADR 0020). Its checked `add`, `subtract`, `multiply` and `divide` are what a module converting an amount uses instead of the operators, which panic. |
 | Identifiers | `ids::new_id` | Sortable, unique, and safe to show. |
@@ -501,6 +566,7 @@ tenant.
 | A screen about one thing | `[query] about` | A screen can be opened **about** a record: a table row leads to it by sending its id, and the query names the field it arrives as (`about = "job"`). That one field and nothing else, so a caller cannot put fields of their own into an action. A `[[reads]]` entry may add constants its action is always asked with, `with = { kind = "sample" }`: never something the caller chose. |
 | A document in its reader's language | `[query] language = true` | A file of the screen is asked for in the language it is printed in, as `language` (spec 133): a document whose own words (`document_words`, the platform's) or layout the workspace keeps for each language. The screen itself is asked without it. |
 | Search in a list | `search = true` | A table bound to the screen's own list, or to one of its `[[reads]]`, gets a box above it. What is typed asks the same action again, with the same input and `query`, on the server, and "more" goes on inside the search (spec 008). The action must answer `query`, the way a picker's list does. A form with `filters = "<table id>"` narrows the same way with what its fields hold, instead of sending anything: the audit log's filters are one. The palette asks the same lists (`shell.search`): every menu screen whose own list has a box, as the person asking, three rows each, each opening the table's `row_action` about that row, or the list itself narrowed to what was typed. So a list in the menu with a box is also found from anywhere, with nothing more to write. |
+| Where a write leads | `next = { screen, about }` | A write may choose its destination from the saved record. If it returns an array of rows, the first row carries `next` for the whole write. Without it the form follows its usual `after`. |
 | A row that points elsewhere | `row_opens` | A table whose rows lead to different screens, as notices do, names the action that says where (`row_opens = "notify.open"`) instead of a `row_action`. A click sends the row's id; the action answers with `next = { screen, about }`, and the client opens that. An answer may also carry `said = { code, params }`, a sentence the client shows once above the next screen: "3 marked as read". |
 | A screen read for a period | `period = "this_month"` | A screen can be read **for a period** (spec 038): the preset it opens on, one of `xlarge_catalog::period::ALL`. The door works the period out on the workspace's own today — a preset it was opened with (`period`), or two days (`from`, `to`) — and hands it to the query and every read as `period` (its preset, its first and last days, and the days of the period of the same length before), and keeps it at `/_period` for the screen's own choice: a `Form` whose `submit` is the screen itself, with boxes whose `default` is a path (`"/_period/preset"`), and `row = true` to stand them side by side. An action reads it with `clock::Period::handed`, which works it out again whoever sent it, and a figure's change against the period before is `Period::change`. A download of the screen is for the period on display. A fill hung in a period screen's slot is read for the same period; `order = 10` says where it stands among the others in its slot. |
 | A record's history | `SUBJECTS` and `audit.history` | Every write's chain entry names the record it was about, by the `SubjectDef`s your `actions.rs` declares: the action, the kind of record, and the field of its answer (or its input) that holds the id. A screen shows the history with a `[[reads]]` of `audit.history`, `about = "id"` and `with = { kind = "<kind>" }`; anybody who may read your module may read it. A write left out of `SUBJECTS` is still in the chain, and in no record's history. The history and the record's talk stay in its company: the kind's table is company-tagged, or reached through a tagged record (`REACHED_THROUGH` in `company.rs`, a kind named apart from its table in `NAMED`), or listed as shared on purpose in `company_reads_walks`, which fails for a kind that is none of them. |
@@ -975,6 +1041,48 @@ if let Some(request) = did.approval {
 Whoever counts what was done (a job, an import, a runner) uses `dispatch` and
 counts `approval` as waiting. A call made in a context of its own
 (`Ctx::for_one_call`, or a task of its own) is not the caller's to wait for.
+
+Use `approval::outcomes(ctx.handle(), &ids)` to read the requests your
+module raised. One query follows further approvals, with a budget of 200
+distinct ids including follow-ups. Only the requested ids appear in the map.
+A missing, inaccessible, cyclic or incomplete chain has no entry. Treat an
+absent entry as unknown.
+
+- `Waiting` means a decision is still outstanding.
+- `Rejected` means a person said no.
+- `Ran { record }` names the record if its id was saved. An older row or
+  an effect that supplied no id gives `None`.
+- `Refused { code }` carries the reason the approved write failed.
+- `ExecutionUnknown` means a person approved the write and no result is
+  recorded. It may still be running, or the server may have stopped before
+  or after the write. Check what happened before attempting it again.
+
+For pending inputs under one subject, `approval::waiting_under_with_company`
+adds the company to the id and input available through `approval::waiting_under`.
+Both reads and each link in an outcome chain respect the calling module,
+the person's access and the inbox's company rule. A write gated as itself
+is visible only in the current company. A guest or stranger sees no requests.
+
+A gated write follows its record's company. A create normally uses the
+current company. When the write instead follows a related record, declare
+a `registry::WriteCompany` beside the action and register it with
+`declare_write_companies` when building the registry. Name only the fields
+needed for the lookup. Reuse the write's read of the account, shelf or
+other source. Return `None` only when the write uses the current company.
+An unknown or inaccessible source must fail before the request is queued.
+A field named `company` has no special meaning. On leads and visits it
+holds the name a person typed. The mail action `mail.set_reply_to`
+explicitly declares that field as the workspace company. Stock movements
+follow their internal shelf. A draft transfer needs two internal shelves
+in the same company.
+
+The request transaction checks that the chosen workspace company still
+exists. At approval the registry resolves the destination again before
+running the write's guards, hooks or handler. A different destination
+gives `approvals.write_company_changed`, including on older requests.
+An undeclared write runs with the approver's own company memberships.
+The module must check the company of each record it uses. Approval
+does not protect a record whose module omits that check.
 
 **What the card of a prepared write shows** (ADR 0033). The person reads the
 write's own fields before they press. Where one of them is an id, or a figure

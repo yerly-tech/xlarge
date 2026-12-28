@@ -275,6 +275,8 @@ pub(crate) async fn known(
 /// A company charged once is asked again even when the wallet is empty: the
 /// lead may still need writing, and it is not charged a second time.
 pub async fn run(ctx: &xlarge_platform::context::Ctx, filters: Filters) -> Result<Run> {
+    // The wallet is the partners' own: asked before the provider is.
+    ctx.refuse_read_only("partners", "crm.mine")?;
     let handle = ctx.handle();
     let cost = xlarge_module_partners::published::MINING;
     let left = xlarge_module_partners::published::wallet(handle)

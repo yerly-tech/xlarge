@@ -307,6 +307,15 @@ pub async fn update_location(handle: &Handle, change: LocationChange) -> Result<
     location(handle, &change.id).await
 }
 
+const DEFAULTS: [(&str, &str, &str, bool); 6] = [
+    ("STOCK", "Warehouse", "internal", false),
+    ("SUPPLIER", "Suppliers", "supplier", false),
+    ("CUSTOMER", "Customers", "customer", true),
+    ("PRODUCTION", "Production", "production", true),
+    ("COUNT", "Stocktake", "inventory", false),
+    ("SCRAP", "Scrap", "scrap", false),
+];
+
 /// The six places every warehouse needs, made once.
 ///
 /// Idempotent by code, which is the whole of the rule: a workspace that is
@@ -323,14 +332,6 @@ pub async fn update_location(handle: &Handle, change: LocationChange) -> Result<
 /// on 2026-09-19; until then only production was held, and a
 /// batch past its day could be sold.
 pub async fn seed_locations(handle: &Handle) -> Result<usize> {
-    const DEFAULTS: [(&str, &str, &str, bool); 6] = [
-        ("STOCK", "Warehouse", "internal", false),
-        ("SUPPLIER", "Suppliers", "supplier", false),
-        ("CUSTOMER", "Customers", "customer", true),
-        ("PRODUCTION", "Production", "production", true),
-        ("COUNT", "Stocktake", "inventory", false),
-        ("SCRAP", "Scrap", "scrap", false),
-    ];
     let mut added = 0;
     for (code, name, kind, issues_to_work) in DEFAULTS {
         if location_by_code(handle, code, "code").await.is_ok() {
@@ -372,24 +373,27 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
     crate::warehouses::ensure_default(handle).await?;
     xlarge_platform::approval::ensure_default_policy(handle, "stock.adjustment", &["manager"])
         .await?;
-    xlarge_platform::notify::put_rule(
-        handle,
-        xlarge_platform::notify::NewRule {
-            key: "stock.lot_expired".into(),
-            name: "Expired batch still on a shelf".into(),
-            query: "SELECT record::id(id) AS id, code, expires_on AS expiredOn FROM stock_lot \
-                    WHERE expires_on != NONE AND expires_on < $today \
-                    AND id IN (SELECT VALUE lot FROM stock_on_hand \
-                               WHERE qty > 0dec AND location.kind = 'internal')"
-                .into(),
-            code: "stock.alert.lot_expired".into(),
-            level: Some(xlarge_platform::notify::Level::Warning),
-            role: Some(xlarge_platform::identity::Role::Manager),
-            link: Some("screen:stock.list".into()),
-        },
-    )
-    .await?;
+    xlarge_platform::notify::put_rule(handle, expired_rule()).await?;
     Ok(places + 2)
+}
+
+// Drive both alerts from distinct lots on shelves. In an IN subquery
+// 4.1.5 reads every shelf again for each lot past its date.
+fn expired_rule() -> xlarge_platform::notify::NewRule {
+    use xlarge_platform::notify;
+    notify::NewRule {
+        key: "stock.lot_expired".into(),
+        name: "Expired batch still on a shelf".into(),
+        query: "SELECT record::id(id) AS id, code, expires_on AS expiredOn \
+                FROM array::distinct((SELECT VALUE lot FROM stock_on_hand \
+                    WHERE lot != NONE AND qty > 0dec AND location.kind = 'internal')) \
+                WHERE expires_on != NONE AND expires_on < $today"
+            .into(),
+        code: "stock.alert.lot_expired".into(),
+        level: Some(notify::Level::Warning),
+        role: Some(xlarge_platform::identity::Role::Manager),
+        link: Some("screen:stock.list".into()),
+    }
 }
 
 /// The warnings this module keeps declared on every start (spec 016): a batch
@@ -405,15 +409,27 @@ pub async fn declare_rules(handle: &Handle) -> Result<()> {
                        AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + 30d, '%Y-%m-%d') \
                        AND id IN (SELECT VALUE lot FROM stock_on_hand \
                                   WHERE qty > 0dec AND location.kind = 'internal')";
-    let rule = notify::NewRule {
-        key: "stock.lot_expiring".into(),
-        name: "A batch on a shelf expires within the product's alert window".into(),
-        query: "SELECT record::id(id) AS id, code, expires_on AS expiresOn FROM stock_lot \
+    const EXPIRED: &str = "SELECT record::id(id) AS id, code, expires_on AS expiredOn FROM stock_lot \
+                    WHERE expires_on != NONE AND expires_on < $today \
+                    AND id IN (SELECT VALUE lot FROM stock_on_hand \
+                               WHERE qty > 0dec AND location.kind = 'internal')";
+    const EXPIRING: &str = "SELECT record::id(id) AS id, code, expires_on AS expiresOn FROM stock_lot \
                 WHERE expires_on != NONE AND expires_on >= $today \
                 AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + \
                     duration::from_days(type::record('stock_item', record::id(product)).alert_days ?? 30), '%Y-%m-%d') \
                 AND id IN (SELECT VALUE lot FROM stock_on_hand \
-                           WHERE qty > 0dec AND location.kind = 'internal')"
+                           WHERE qty > 0dec AND location.kind = 'internal')";
+    let expired = expired_rule();
+    notify::replace_shipped_rule(handle, &expired.name, EXPIRED, &expired).await?;
+    let rule = notify::NewRule {
+        key: "stock.lot_expiring".into(),
+        name: "A batch on a shelf expires within the product's alert window".into(),
+        query: "SELECT record::id(id) AS id, code, expires_on AS expiresOn \
+                FROM array::distinct((SELECT VALUE lot FROM stock_on_hand \
+                    WHERE lot != NONE AND qty > 0dec AND location.kind = 'internal')) \
+                WHERE expires_on != NONE AND expires_on >= $today \
+                AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + \
+                    duration::from_days(type::record('stock_item', record::id(product)).alert_days ?? 30), '%Y-%m-%d')"
             .into(),
         code: "stock.alert.lot_expiring".into(),
         level: Some(notify::Level::Warning),
@@ -422,6 +438,7 @@ pub async fn declare_rules(handle: &Handle) -> Result<()> {
     };
     if !notify::ensure_rule(handle, rule.clone()).await? {
         notify::replace_shipped_rule(handle, OLD_NAME, OLD_QUERY, &rule).await?;
+        notify::replace_shipped_rule(handle, &rule.name, EXPIRING, &rule).await?;
     }
     Ok(())
 }
@@ -503,4 +520,128 @@ pub(crate) async fn location_by_code(
     rows.into_iter()
         .next()
         .ok_or_else(|| AppError::not_found("stock.no_such_location").on_field(field))
+}
+
+/// The seed predates translated names. Match its original name too so a
+/// warehouse keeper's edit wins, including on workspaces already in use.
+fn translated(language: &str, code: &str, name: &str) -> Option<String> {
+    let kind = if (code, name) == (crate::transfers::TRANSIT, "In transit") {
+        "transit"
+    } else {
+        DEFAULTS
+            .iter()
+            .find(|(c, n, _, _)| (code, name) == (*c, *n))?
+            .2
+    };
+    let key = if kind == "internal" {
+        "stock.warehouse_name".to_owned()
+    } else {
+        format!("stock.location_kind.{kind}")
+    };
+    Some(xlarge_platform::i18n::say_from(
+        crate::dictionary,
+        language,
+        &key,
+        &[],
+    ))
+}
+
+pub(super) fn display(language: &str, row: &mut Location) {
+    if let Some(name) = translated(language, &row.code, &row.name) {
+        row.name = name;
+    }
+}
+
+pub(super) fn choices(language: &str, mut page: Listing<Location>) -> Result<serde_json::Value> {
+    for row in &mut page.rows {
+        display(language, row);
+    }
+    let mut answer =
+        serde_json::to_value(&page).map_err(|_| AppError::internal("action.bad_output"))?;
+    for (i, row) in page.rows.iter().enumerate() {
+        answer["rows"][i]["label"] = if row.name == row.code {
+            row.path.clone()
+        } else {
+            format!("{} · {}", row.path, row.name)
+        }
+        .into();
+    }
+    Ok(answer)
+}
+
+/// Resolve the seven seed names once per screen read. Leave the raw code
+/// on the wire for writes and paper, adding a companion field for display.
+pub async fn with_places(
+    ctx: &xlarge_platform::context::Ctx,
+    mut answer: serde_json::Value,
+) -> Result<serde_json::Value> {
+    let codes: Vec<_> = DEFAULTS
+        .iter()
+        .map(|d| d.0)
+        .chain([crate::transfers::TRANSIT])
+        .collect();
+    let rows: Vec<serde_json::Value> = ctx
+        .handle()
+        .conn()
+        .query("SELECT code, name FROM stock_location WHERE code IN $codes")
+        .bind(("codes", codes))
+        .await?
+        .take(0)?;
+    let mut names = std::collections::BTreeMap::new();
+    for row in &rows {
+        if let (Some(code), Some(name)) = (row["code"].as_str(), row["name"].as_str()) {
+            names.insert(
+                code,
+                translated(ctx.language(), code, name).unwrap_or_else(|| name.to_owned()),
+            );
+        }
+    }
+    fn label(row: &mut serde_json::Value, names: &std::collections::BTreeMap<&str, String>) {
+        for field in [
+            "place", "parent", "shelf", "from", "to", "fromCode", "toCode",
+        ] {
+            if let Some(path) = row[field].as_str() {
+                let shown = path
+                    .split(" / ")
+                    .map(|code| match names.get(code) {
+                        Some(name) if name != code => format!("{code} · {name}"),
+                        _ => code.to_owned(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+                row[format!("{field}Label")] = shown.into();
+            }
+        }
+    }
+    label(&mut answer, &names);
+    for key in ["rows", "places", "moves", "lines", "picks"] {
+        if let Some(rows) = answer.get_mut(key).and_then(|v| v.as_array_mut()) {
+            for row in rows {
+                label(row, &names);
+            }
+        }
+    }
+    Ok(answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_seed_has_words_and_a_rename_wins() {
+        for (code, original, _, _) in DEFAULTS.into_iter().chain([(
+            crate::transfers::TRANSIT,
+            "In transit",
+            "transit",
+            false,
+        )]) {
+            for language in ["en", "tr", "de"] {
+                let name = translated(language, code, original).expect("a seed");
+                assert!(!name.starts_with("stock.") && !name.is_empty() && name != code);
+                assert_eq!(translated(language, code, "East wing"), None);
+                assert_eq!(translated(language, "EAST", original), None);
+            }
+        }
+    }
 }

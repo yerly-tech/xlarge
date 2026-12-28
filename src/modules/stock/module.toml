@@ -2,7 +2,7 @@ key = "stock"
 name = "Stock"
 group = "master_data"
 edition = "community"
-schema_version = 53
+schema_version = 54
 # uom as well as products: a move counted in another unit carries the unit it
 # was counted in, and its write compares that unit with the product's.
 depends_on = ["products", "uom", "sales", "partners"]
@@ -407,3 +407,8 @@ sort = true
 # card shows the record's name, and has no press when nobody can name it.
 [records]
 "stock.move_package" = ["to"]
+
+[[approval_labels]]
+actions = ["stock.adjust", "stock.issue"]
+reads = "products.get"
+fields = ["sku", "name"]

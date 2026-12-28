@@ -94,13 +94,15 @@ fn in_a_comment(text: &str, at: usize) -> bool {
     line.starts_with("//") || line.starts_with("--")
 }
 
-/// Where the brace opened at `open` closes.
+/// Where the brace or parenthesis opened at `open` closes.
 fn closes_at(text: &str, open: usize) -> usize {
+    let left = text.as_bytes()[open];
+    let right = if left == b'(' { b')' } else { b'}' };
     let mut depth = 0usize;
     for (at, byte) in text.bytes().enumerate().skip(open) {
         match byte {
-            b'{' => depth += 1,
-            b'}' => {
+            c if c == left => depth += 1,
+            c if c == right => {
                 depth -= 1;
                 if depth == 0 {
                     return at;
@@ -316,5 +318,84 @@ fn the_scan_sees_every_shape_of_the_mistake() {
     ];
     for (what, text, expected) in shapes {
         assert_eq!(scan(text), expected, "{what}");
+    }
+}
+
+// In a 4.1.5 event even an indexed WHERE on a table write scans every row.
+// A SELECT of the keys can use the index if its parameter stands alone.
+fn dotted_lookup(query: &str) -> bool {
+    let Some(at) = words(query, "WHERE").first().copied() else {
+        return false;
+    };
+    query[at..].split('$').skip(1).any(|tail| {
+        tail.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            .trim_start()
+            .starts_with('.')
+    })
+}
+
+fn scans_on_write(statement: &str) -> bool {
+    ["DELETE", "UPDATE"].iter().any(|verb| {
+        words(statement, verb).into_iter().any(|start| {
+            // A module spells out the target table inside a FOR over the
+            // selected ids, so the module ownership check can verify it.
+            let before = &statement[..start];
+            if let Some(at) = words(before, "FOR").last()
+                && let Some((_, lookup)) = before[*at..].split_once('(')
+                && dotted_lookup(lookup)
+            {
+                return true;
+            }
+            let target = statement[start + verb.len()..].trim_start();
+            if target.starts_with('(') {
+                // Only check the lookup. SET may use the event row freely.
+                return dotted_lookup(&target[..closes_at(target, 0)]);
+            }
+            !target.starts_with('$')
+                && !target.starts_with("TYPE::RECORD(")
+                && !words(target, "WHERE").is_empty()
+        })
+    })
+}
+
+#[test]
+fn event_writes_look_up_keys_first() {
+    use xlarge_platform::surql::{code_only, statements};
+
+    assert!(scans_on_write("DELETE t WHERE k = $P"));
+    assert!(scans_on_write("UPDATE t SET v = 1 WHERE k = $P"));
+    assert!(scans_on_write(
+        "DELETE (SELECT VALUE id FROM t WHERE k = $M.id)"
+    ));
+    assert!(scans_on_write(
+        "UPDATE(SELECT VALUE id FROM t WHERE k=$before.id) SET v=1"
+    ));
+    assert!(scans_on_write(
+        "FOR $id IN (SELECT VALUE id FROM t WHERE k = $before.id) { DELETE $id"
+    ));
+    assert!(!scans_on_write(
+        "DELETE (SELECT VALUE id FROM t WHERE k = $P)"
+    ));
+
+    assert!(!scans_on_write(
+        "UPDATE (SELECT VALUE id FROM t WHERE k = $P) SET v = $after.v"
+    ));
+
+    for file in product_sources()
+        .into_iter()
+        .filter(|p| p.extension().is_some_and(|e| e == "surql"))
+    {
+        for sql in statements(&std::fs::read_to_string(&file).expect("schema")) {
+            let code = code_only(&sql).to_ascii_uppercase();
+            if code.split_whitespace().take(2).eq(["DEFINE", "EVENT"]) {
+                for part in code.split(';') {
+                    assert!(
+                        !scans_on_write(part),
+                        "{}: look up ids by a plain parameter before writing: {part}",
+                        file.display()
+                    );
+                }
+            }
+        }
     }
 }

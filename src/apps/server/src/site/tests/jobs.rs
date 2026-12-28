@@ -43,9 +43,7 @@ async fn an_application_becomes_an_applicant() {
         .await
         .expect("the website schema");
     for module in ["website", "recruitment"] {
-        xlarge_platform::entitlement::grant(&db, "acme", module, None, None)
-            .await
-            .expect("a grant");
+        grant_with_needs(&db, module).await;
     }
     let ctx = xlarge_platform::context::Ctx::system(
         &db,

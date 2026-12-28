@@ -46,6 +46,25 @@ after = "screen:purchase.order"
 icon = "check"
 
 [[components]]
+id = "approval"
+type = "Button"
+parent = "root"
+label = "approvals.field.step"
+action = "screen:approvals.request"
+context = { id = "/order/request" }
+when = "/order/needsRole"
+
+[[components]]
+id = "approval_role"
+type = "Detail"
+parent = "root"
+record = "/order"
+when = "/order/needsRole"
+rows = [
+  { field = "needs_role", label = "approvals.field.needs_role", enum_prefix = "identity.role." },
+]
+
+[[components]]
 id = "withdraw"
 type = "Button"
 parent = "root"
@@ -90,8 +109,8 @@ rows = [
   { field = "state", label = "purchase.field.state", enum_prefix = "purchase.order_state." },
   { field = "billing", label = "purchase.field.billing", enum_prefix = "purchase.billing." },
   { field = "billable_qty", label = "purchase.field.billable_qty", format = "decimal" },
-  { field = "qty_warns", label = "purchase.field.qty_warns" },
-  { field = "locked", label = "purchase.field.locked" },
+  { field = "qty_warns", label = "purchase.field.qty_warns", format = "flag" },
+  { field = "locked", label = "purchase.field.locked", format = "flag" },
   { field = "dropship", label = "purchase.field.dropship", format = "flag" },
   { field = "supplier_despatch", label = "purchase.field.supplier_despatch" },
   { field = "net", label = "purchase.field.net", format = "decimal" },
@@ -110,8 +129,8 @@ rows = [
   { field = "state", label = "purchase.field.state", enum_prefix = "purchase.order_state." },
   { field = "billing", label = "purchase.field.billing", enum_prefix = "purchase.billing." },
   { field = "billable_qty", label = "purchase.field.billable_qty", format = "decimal" },
-  { field = "qty_warns", label = "purchase.field.qty_warns" },
-  { field = "locked", label = "purchase.field.locked" },
+  { field = "qty_warns", label = "purchase.field.qty_warns", format = "flag" },
+  { field = "locked", label = "purchase.field.locked", format = "flag" },
   { field = "dropship", label = "purchase.field.dropship", format = "flag" },
   { field = "supplier_despatch", label = "purchase.field.supplier_despatch" },
   { field = "net", label = "purchase.field.net", format = "decimal" },
