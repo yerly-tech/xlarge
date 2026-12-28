@@ -279,6 +279,7 @@ pub(super) async fn counted(handle: &Handle, rows: Vec<JobRow>) -> Result<Vec<Jo
                     Standing::Waiting => job.awaiting_approval += 1,
                     Standing::Done(_) => job.done += 1,
                     Standing::Refused => job.failed += 1,
+                    Standing::Unknown => job.unknown += 1,
                 }
             }
             // The file is made once nothing waits. While something still waits
@@ -299,6 +300,8 @@ pub(super) async fn counted(handle: &Handle, rows: Vec<JobRow>) -> Result<Vec<Jo
 pub(super) const WAITS_APPROVAL: &str = "imports.waits_approval";
 /// The approval was refused, or the write was when it ran.
 pub(super) const NOT_APPROVED: &str = "imports.not_approved";
+/// Nobody knows whether the row went in, before an approval or after one.
+pub(super) const NOT_CONFIRMED: &str = "imports.not_confirmed";
 
 /// The rows of these jobs that asked for an approval: the job, the row's
 /// number and where its request stands. One this reader may not see waits.

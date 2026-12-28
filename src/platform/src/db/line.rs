@@ -194,7 +194,7 @@ tokio::task_local! {
     static DOING: Cell<Doing>;
 }
 
-async fn unless_lost<T>(
+pub(super) async fn unless_lost<T>(
     work: impl Future<Output = T>,
     lost: impl Future<Output = ()>,
 ) -> Result<T> {

@@ -1263,8 +1263,9 @@ bits for every new intent** (an order, a line, a payment noted) and sends the
 same key only when it sends the same thing again.
 
 What became of a write stands beside its answer, in `x-xl-outcome`: `done`,
-`waiting` (an approval is asked for and nothing is written), `approved` or
-`refused`, and `; repeat` after it on a repeat. A module may give its answer
+`waiting` (an approval is asked for and nothing is written), `approved`,
+`refused` or `unknown` (the approval was given, and nobody knows whether the
+write behind it was done), and `; repeat` after it on a repeat. A module may give its answer
 fields of those names; no client takes them for this. A client that sent a key
 and finds no such header does not know what became of the write: it sends the
 same key again to ask.

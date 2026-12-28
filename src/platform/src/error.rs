@@ -105,6 +105,13 @@ impl AppError {
         }
     }
 
+    /// Whether nobody knows if what failed was saved, because the reply was
+    /// lost. Whoever takes back what they did, gives a key back or says that
+    /// nothing was saved asks this first, and then does none of the three.
+    pub fn outcome_is_unknown(&self) -> bool {
+        matches!(self.code.as_str(), "db.outcome_unknown" | "db.unreachable")
+    }
+
     /// What a lost reply means to whoever was saving: the write may have been
     /// saved, and nobody knows. Any other failure is unchanged.
     pub(crate) fn of_a_write(self) -> Self {

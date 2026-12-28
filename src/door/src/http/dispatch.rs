@@ -288,8 +288,8 @@ pub(super) fn answer_of(did: Dispatched) -> Response {
     response
 }
 
-/// What became of a write (`registry::Became`): `done`, `waiting`, `approved`
-/// or `refused`, and `; repeat` after it on the answer of one that was sent
+/// What became of a write (`registry::Became`): `done`, `waiting`, `approved`,
+/// `refused` or `unknown`, and `; repeat` after it on the answer of one that was sent
 /// again with its key and ran nothing. On the answer of every write, and of
 /// everything sent with a key. An error's answer has none: its status and code
 /// say what it is. Beside the answer and not in it, because an action may call

@@ -26,8 +26,6 @@ mod sign_in;
 #[cfg(test)]
 mod tests;
 
-#[cfg(feature = "test-support")]
-pub use guarded::conflict_once;
 pub(crate) use guarded::first_real_error;
 use guarded::use_database;
 pub use guarded::{Committed, Guarded, READ_DEADLINE, TEST_BUDGET, read_timeout_clause, spent};
@@ -35,6 +33,8 @@ pub(crate) use guarded::{
     SCHEMA_RETRY_FOR, again_on_conflict, again_on_conflict_for, define_again_on_conflict,
     pause_before, worth_another_try,
 };
+#[cfg(feature = "test-support")]
+pub use guarded::{conflict_once, lost_after, reply_lost, stopped_after};
 use guarded::{refuse_early_return, refuse_own_transaction};
 pub(crate) use line::writing;
 pub use line::{goes_on, of_this_request};
@@ -664,7 +664,11 @@ impl Guarded<'_> {
                 }
             };
             match checked {
-                Ok(committed) => return Ok(committed),
+                Ok(committed) => {
+                    #[cfg(feature = "test-support")]
+                    guarded::interrupt(&self.body).await?;
+                    return Ok(committed);
+                }
                 // The pause is between two transactions, each sent whole as
                 // `BEGIN … COMMIT`: while this writer waits it holds nothing,
                 // and the one that beat it has already committed.

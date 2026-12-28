@@ -742,6 +742,7 @@ async fn converse_part(
                         }
                         Receipt::Waiting => "approval_waiting",
                         Receipt::Refused => "approval_refused",
+                        Receipt::Unknown => "approval_unknown",
                     }
                     .into();
                 }

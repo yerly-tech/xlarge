@@ -11,8 +11,8 @@ use crate::page::{Cursor, Listing, SortKey, Source};
 use crate::report::defused;
 
 use super::job::{
-    Asking, ById, Continuing, JOB_FIELDS, Job, JobRow, NOT_APPROVED, PROBLEM_FIELDS, Problem, SEEN,
-    Stored, WAITS_APPROVAL, asked_for, counted, job, seen_binds, stored,
+    Asking, ById, Continuing, JOB_FIELDS, Job, JobRow, NOT_APPROVED, NOT_CONFIRMED, PROBLEM_FIELDS,
+    Problem, SEEN, Stored, WAITS_APPROVAL, asked_for, counted, job, seen_binds, stored,
 };
 use super::reading::{parse, parse_with};
 use super::value::row_input;
@@ -326,13 +326,16 @@ async fn hand_back(ctx: &Ctx, id: &str, file: &str, kept: &Stored) -> Result<()>
         .take(0)
         .map_err(AppError::from)?;
     for (_, n, standing) in asked_for(handle, &[id.to_string()]).await? {
-        if standing == Standing::Refused {
-            refused.push(Refused {
-                n,
-                code: Some(NOT_APPROVED.into()),
-                field_label: None,
-            });
-        }
+        let code = match standing {
+            Standing::Refused => NOT_APPROVED,
+            Standing::Unknown => NOT_CONFIRMED,
+            Standing::Waiting | Standing::Done(_) => continue,
+        };
+        refused.push(Refused {
+            n,
+            code: Some(code.into()),
+            field_label: None,
+        });
     }
     refused.sort_by_key(|row| row.n);
     let language = kept.language.clone().unwrap_or_else(|| "tr".into());
@@ -576,6 +579,7 @@ pub async fn problems(handle: &Handle, asking: &Asking) -> Result<Listing<Proble
             None | Some(Standing::Done(_)) => continue,
             Some(Standing::Waiting) => ("approval", WAITS_APPROVAL),
             Some(Standing::Refused) => ("failed", NOT_APPROVED),
+            Some(Standing::Unknown) => ("unknown", NOT_CONFIRMED),
         };
         row.state = state.into();
         row.code = Some(code.into());

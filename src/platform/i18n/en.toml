@@ -2536,6 +2536,7 @@
 "approvals.subject.any_write" = "Every occurrence of “{action}”"
 "approvals.write_waiting" = "This waits for a second person's yes, and is done once it is given."
 "approvals.write_refused" = "Approved, but it could not be done now: {code}"
+"approvals.write_unknown" = "Approved, but the connection broke while it was being done. Look whether it is there before you ask for it again."
 "approvals.write_waits_again" = "Approved. It now waits for the next approval and is not done yet."
 "approvals.rule_answered_nothing" = "The rule table that says who decides answered nothing for this. Ask the owner to complete it."
 "approvals.rule_answered_no_role" = "The rule table that says who decides answered {answer}, which is not a role that decides."

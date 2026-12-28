@@ -413,13 +413,15 @@ impl Registry {
             return self
                 .run_the_approved_write(ctx, result)
                 .await
-                .map(Dispatched::done);
+                .map(Dispatched::done)
+                .map_err(AppError::of_a_write);
         }
         if def.name == crate::proposal::APPROVE {
             return self
                 .run_the_proposal(ctx, result)
                 .await
-                .map(Dispatched::done);
+                .map(Dispatched::done)
+                .map_err(AppError::of_a_write);
         }
         Ok(Dispatched::first(result, waits))
     }
@@ -459,6 +461,9 @@ impl Registry {
         approved["ran"] = serde_json::Value::String(how.clone());
         match ran {
             Ok(did) => approved["answer"] = did.answer,
+            Err(err) if err.outcome_is_unknown() => {
+                approved["said"] = serde_json::json!({ "code": "approvals.write_unknown" });
+            }
             Err(_) => {
                 approved["said"] = serde_json::json!({
                     "code": "agents.proposal_run_refused",
@@ -479,6 +484,12 @@ impl Registry {
     /// and on the request, and asked for again if it is still wanted. Two
     /// people saying the last yes at once are one decision, because the step
     /// is one row; only the one whose decision stood runs the write.
+    ///
+    /// Nobody else ever runs it. Where its reply was lost, or the server
+    /// stopped after the decision, the decision stands and a second press is
+    /// told that it was decided: asker and approver are told that nobody knows
+    /// (`approval::Standing::Unknown`), and the asker asks again if it is not
+    /// there.
     async fn run_the_approved_write(
         &self,
         ctx: &Ctx,
@@ -519,6 +530,8 @@ impl Registry {
         decided["ran"] = serde_json::Value::String(how.clone());
         if next.is_some() {
             decided["said"] = serde_json::json!({ "code": "approvals.write_waits_again" });
+        } else if ran.as_ref().is_err_and(AppError::outcome_is_unknown) {
+            decided["said"] = serde_json::json!({ "code": "approvals.write_unknown" });
         } else if ran.is_err() {
             decided["said"] = serde_json::json!({
                 "code": "approvals.write_refused",

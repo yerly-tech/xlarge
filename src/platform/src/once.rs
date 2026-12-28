@@ -220,6 +220,7 @@ fn status(receipt: Receipt) -> serde_json::Value {
     match receipt {
         Receipt::Waiting => serde_json::json!({"waiting":true}),
         Receipt::Refused => serde_json::json!({"refused":true}),
+        Receipt::Unknown => serde_json::json!({"unknown":true}),
         Receipt::Done(id) => serde_json::json!({"approved":true,"id":id}),
     }
 }
@@ -229,6 +230,7 @@ fn became(receipt: &Receipt, asked: bool) -> Became {
     match receipt {
         Receipt::Waiting => Became::Waiting,
         Receipt::Refused => Became::Refused,
+        Receipt::Unknown => Became::Unknown,
         Receipt::Done(_) if asked => Became::Approved,
         Receipt::Done(_) => Became::Done,
     }
