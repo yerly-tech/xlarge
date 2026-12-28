@@ -1,6 +1,7 @@
 //! What the laboratory does with a customer's portal link, and what the
 //! customer may read through it.
 
+use xlarge_platform::clock::LocalDay;
 use xlarge_platform::company;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -288,17 +289,27 @@ pub async fn samples(ctx: &Ctx, page: Page) -> Result<Listing<serde_json::Value>
     .await?;
     let mut listing = found.unwrap_or(none);
     for row in &mut listing.rows {
-        // Earlier publishers sent a timestamp. Keep its calendar day in
-        // the publisher's zone, without converting through the browser.
+        // An older listing sends the moment instead of the day.
         if row["receivedOn"].is_null()
             && let Some(day) = row["receivedAt"]
                 .as_str()
-                .and_then(|at| at.split('T').next())
+                .and_then(|at| day_of(at, ctx.timezone()))
         {
             row["receivedOn"] = serde_json::json!(day);
         }
     }
     Ok(listing)
+}
+
+/// The day this moment falls on where the workspace is. The database writes
+/// moments in UTC, whose day is another one for hours every night. A plain
+/// date is that day already.
+fn day_of(at: &str, timezone: &str) -> Option<String> {
+    if at.parse::<chrono::NaiveDate>().is_ok() {
+        return Some(at.to_owned());
+    }
+    let at = chrono::DateTime::parse_from_rfc3339(at).ok()?;
+    Some(LocalDay::of(at.to_utc(), timezone).to_string())
 }
 
 /// This customer's report for one sample. A sample that is not theirs is not

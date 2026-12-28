@@ -122,7 +122,8 @@ fn samples_of(handle: &Handle, question: serde_json::Value) -> Answer<'_, serde_
         let rows: Vec<serde_json::Value> = handle
             .conn()
             .query(
-                "SELECT record::id(id) AS id, description, '2026-01-09' AS receivedAt FROM sample
+                "SELECT record::id(id) AS id, description,
+                     receivedAt ?? <datetime>'2026-01-09T22:30:00Z' AS receivedAt FROM sample
                  WHERE partner = $partner ORDER BY id DESC",
             )
             .bind(("partner", partner))
@@ -220,7 +221,8 @@ async fn a_customer_reads_their_own_samples_and_nothing_else() -> Result<()> {
     let rows = listed["rows"].as_array().expect("rows");
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["id"], serde_json::json!(world.ours.1));
-    assert_eq!(rows[0]["receivedOn"], "2026-01-09");
+    // Half past ten at night in UTC is already the next day in Istanbul.
+    assert_eq!(rows[0]["receivedOn"], "2026-01-10");
 
     registry
         .call(
@@ -994,5 +996,40 @@ async fn an_upgrade_that_could_not_place_the_links_places_them_at_the_next_start
         dead.err().map(|err| err.code),
         Some("customer_portal.no_such_link".to_string())
     );
+    Ok(())
+}
+
+/// **The day a sample arrived is the workspace's day.** A timestamp is read in
+/// the workspace's zone, whatever offset it was written with; a plain date is
+/// that date already; and what is no time at all shows no day.
+#[tokio::test]
+async fn the_day_received_is_the_workspace_s_day() -> Result<()> {
+    let world = ready().await?;
+    let registry = registry()?;
+    let link = issued(&world, &world.ours.0).await?;
+    let customer = following(&world, &link).await?;
+    for (given, day) in [
+        ("2026-01-09T20:59:59Z", serde_json::json!("2026-01-09")),
+        ("2026-01-09T21:00:00Z", serde_json::json!("2026-01-10")),
+        ("2026-01-09T22:30:00Z", serde_json::json!("2026-01-10")),
+        ("2026-01-09T18:30:00-05:00", serde_json::json!("2026-01-10")),
+        ("2026-01-09", serde_json::json!("2026-01-09")),
+        ("yesterday", serde_json::Value::Null),
+    ] {
+        world
+            .handle
+            .conn()
+            .query("UPDATE type::record('sample', $id) SET receivedAt = $at")
+            .bind(("id", world.ours.1.clone()))
+            .bind(("at", given))
+            .await
+            .map_err(AppError::from)?
+            .check()
+            .map_err(AppError::from)?;
+        let listed = registry
+            .call(&customer, "customer_portal.samples", serde_json::json!({}))
+            .await?;
+        assert_eq!(listed["rows"][0]["receivedOn"], day, "{given}");
+    }
     Ok(())
 }

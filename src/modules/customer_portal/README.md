@@ -76,7 +76,8 @@ where the workspace has them) through the platform's lookups by name
 workspace without them lists no sample.
 
 The `lab_samples.samples_of` listing supplies `receivedOn` as a calendar date
-(`YYYY-MM-DD`). The portal also reads the day of an older `receivedAt`.
+(`YYYY-MM-DD`). An older listing sends the moment, `receivedAt`; the day shown is
+that moment's day in the workspace's time zone.
 For a rejected sample, `lab_reports.report` answers
 `{"rows":[{"state":"rejected"}]}`. Only an expected report uses
 `no_report_yet`. Neither answer offers a download. Issued files and older
