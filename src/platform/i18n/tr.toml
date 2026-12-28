@@ -187,7 +187,7 @@
 "door.slow_down" = "Biraz yavaş. {minutes} dakika sonra yeniden deneyin."
 "identity.no_session" = "Lütfen yeniden giriş yapın."
 "identity.disabled" = "Bu hesap kapalı."
-"identity.last_owner" = "Bu çalışma alanının bir sahibi olmak zorunda."
+"identity.last_owner" = "Bu çalışma alanının, giriş yapabilen bir sahibi olmak zorunda. Önce başka bir sahibin kendine ait bir parolası ya da geçiş anahtarı olmalı."
 "identity.unknown_role" = "Böyle bir rol yok."
 "identity.user_not_found" = "Bu e-postada kimse yok."
 "identity.no_such_company" = "Bu çalışma alanında böyle bir şirket yok."
@@ -3111,7 +3111,9 @@
 "identity.invitation_unavailable" = "Yeni kod yalnızca e-posta ayarlanmamışsa ve kişinin girecek başka yolu yoksa alınır."
 "identity.text.needs_fresh_code" = 'Önceki kod ya da parola bu hesabı artık açmıyor. “Yeni kod göster” düğmesine basın ve kodu kendisine verin.'
 "identity.text.asks_for_a_code" = "E-postasına gelen kodla girer. Giriş ekranından kod istemesini söyleyin."
-"identity.text.needs_the_server" = 'Tek sahip bu kişi; parolası ve geçiş anahtarı yok, çalışma alanı da e-posta göndermiyor. Oturum açıkken bir parola seçin. Oturum kapandıktan sonra kodu yalnızca sunucuyu işleten kişi üretebilir: xlarge-server admin user code --tenant <çalışma alanı> --email <adres>'
+"identity.text.needs_the_server" = 'Bu kişinin parolası ve geçiş anahtarı yok, çalışma alanı e-posta göndermiyor ve onu içeri alabilecek başka bir sahip yok. Oturum açıkken bir parola seçin. Oturum kapandıktan sonra kodu yalnızca sunucuyu işleten kişi üretebilir: xlarge-server admin user code --tenant <çalışma alanı> --email <adres>'
+"identity.text.asks_for_the_app" = 'Koddan sonra bu hesap kimlik doğrulama uygulamasından da bir kod ister. Uygulama elde değilse önce bir sahip “Doğrulama uygulamasını sıfırla” düğmesine basar.'
+"identity.text.app_needs_the_server" = 'Bu hesap ayrıca kimlik doğrulama uygulamasından bir kod ister. Uygulama elde değilse önce sunucuyu işleten kişi onu kaldırır: xlarge-server admin user reset-second-step --tenant <çalışma alanı> --email <adres>'
 "identity.invite_once" = "Adresi ve kodu şimdi paylaşın. Kod {minutes} dakika boyunca bir kez kullanılabilir."
 "identity.copy_invite" = "Adresi ve kodu kopyala"
 "identity.copied" = "Kopyalandı"

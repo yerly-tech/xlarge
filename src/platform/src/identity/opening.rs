@@ -208,6 +208,7 @@ pub(crate) async fn open_for_a_connector(
     user_id: &str,
     connector: &str,
     lasts: Duration,
+    mark: Option<&str>,
 ) -> Result<(String, DateTime<Utc>)> {
     let user = get_by_id(handle, user_id).await?;
     if !user.state()?.may_sign_in() {
@@ -220,12 +221,14 @@ pub(crate) async fn open_for_a_connector(
         .query(
             "CREATE type::record('session', $id) SET
                  token_hash = $hash, user = type::record('app_user', $user),
-                 kind = 'agent', subject = $subject, expires_at = $expires",
+                 kind = 'agent', subject = $subject, expires_at = $expires,
+                 opened_by = $mark",
         )
         .bind(("id", crate::ids::new_id()))
         .bind(("hash", digest(&token)))
         .bind(("user", user.id.clone()))
         .bind(("subject", format!("connector:{connector}")))
+        .bind(("mark", mark.map(str::to_string)))
         .bind(("expires", expires_at))
         .await
         .and_then(|response| response.check())

@@ -20,7 +20,10 @@
 //!   program asked to write in (`xl.write.<module>`, spec 211). Its access
 //!   token is an agent's session that names it, an hour long; its refresh
 //!   token is spent at its first use and hands out the next.
-//!   Disconnecting it ends both at once.
+//!   Disconnecting it ends both at once. It is never more than its person was
+//!   on the day they agreed, nor more than they are; one agreed to in a session
+//!   somebody else could have opened ends when the account is given more
+//!   (`docs/platform-auth.md`).
 //!
 //! Every call the agent makes goes through the registry as the person, holding
 //! the lending, and the chain names the person, that an agent acted, the

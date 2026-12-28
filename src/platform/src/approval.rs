@@ -433,6 +433,9 @@ pub async fn decide(
         .bind("step_id", step)
         .bind("decider_id", decider)
         .bind("on_behalf", on_behalf)
+        // An owner who stops being one leaves somebody who can get in, and a
+        // code by the operator's mail is a way in.
+        .bind("mails", crate::mail::configured())
         .bind("today", ctx.today().to_string())
         .bind("decision", decision)
         .bind(

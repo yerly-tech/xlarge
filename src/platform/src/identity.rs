@@ -356,6 +356,16 @@ impl Role {
         }
     }
 
+    /// What two roles may both do, as a role: the lower one. An operator and an
+    /// accountant each do what the other may not, and share what staff do.
+    pub fn shared_with(self, other: Role) -> Role {
+        match (self, other) {
+            (Role::Operator, Role::Accountant) | (Role::Accountant, Role::Operator) => Role::Staff,
+            _ if self.rank() <= other.rank() => self,
+            _ => other,
+        }
+    }
+
     /// Whether somebody holding this role also stands where that one does. An
     /// owner sees what a manager is told, because an owner can act on it.
     pub fn stands_for(self, other: Role) -> bool {
@@ -802,10 +812,11 @@ pub(crate) use opening::{
 pub(crate) use principal::{lapse_due_delegations, lapse_if_due, note_delegation_lapsed};
 pub(crate) use sign_in::sign_in_with_passkey;
 pub(crate) use users::{
-    add_permission, choose_password, delegations_held_for, end_living_codes,
-    end_ways_in_of_the_old_role, end_what_others_hold, give_password, is_signed_in,
-    is_the_last_owner, keeps_a_way_in, made_in, store_added, store_delegation, wait_for_a_code,
-    ways_in, who_else_knows,
+    a_living_session, add_permission, choose_password, delegations_held_for, end_living_codes,
+    end_ways_in_of_the_old_role, end_what_a_former_owner_holds, end_what_others_hold,
+    give_password, is_signed_in, is_the_last_owner, keeps_a_way_in, keeps_one_to_come_back,
+    key_ends, made_in, mark_before, mark_ends, other_owners, store_added, store_delegation,
+    wait_for_a_code, ways_in, who_else_knows,
 };
 
 #[cfg(test)]

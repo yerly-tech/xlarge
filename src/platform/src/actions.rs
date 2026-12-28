@@ -31,6 +31,7 @@ pub use grants::{SUBJECTS, delegate, give, recall, take};
 pub use people::{
     ACCOUNT_CLOSED, MODULE_ACCESS, ROLE_CHANGE, may_mail_an_invitation, sensitive_effects,
 };
+pub(crate) use shared::guard_way_in;
 
 pub fn definitions() -> Vec<ActionDef> {
     let mut defined = Vec::new();

@@ -74,7 +74,7 @@ pub(super) fn guard_authority(
 /// signing in as them. Beside the owner's own rule above, an account an owner
 /// gave more than its role is let in again by an owner alone, or a manager
 /// could open the authority that was lent to a colleague.
-pub(super) fn guard_way_in(ctx: &Ctx, target: &identity::User) -> Result<()> {
+pub(crate) fn guard_way_in(ctx: &Ctx, target: &identity::User) -> Result<()> {
     guard_authority(ctx, target, None)?;
     let given_more = target.added.as_ref().is_some_and(|added| !added.is_empty())
         || target

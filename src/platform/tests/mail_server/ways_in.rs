@@ -4,10 +4,15 @@
 //! who lost every way in is walked back through the person's page.
 
 use xlarge_platform::apikeys::{self, NewKey};
+use xlarge_platform::identity::Credential;
 use xlarge_platform::{passkey, reset};
 
 use super::vectors::{authenticate_with, register_finished};
 use super::*;
+
+/// What speaks for an account beside its ways in, and who is left to help.
+#[path = "ends.rs"]
+mod ends;
 
 const OWN: &str = "one I chose myself";
 
@@ -73,7 +78,7 @@ fn kind_of(was: Role, change: Change) -> Kind {
 
 /// The table: a way in, who else holds it, and whether it is held after a step
 /// down, after any other role, and after a permission or a delegation.
-const TABLE: [(&str, Holder, [bool; 3]); 19] = [
+const TABLE: [(&str, Holder, [bool; 3]); 25] = [
     ("code shown", Manager, [false, false, false]),
     ("code by mail", Nobody, [false, false, false]),
     ("reset link", Nobody, [false, false, false]),
@@ -85,6 +90,12 @@ const TABLE: [(&str, Holder, [bool; 3]); 19] = [
     ("passkey", Nobody, [true, true, true]),
     ("passkey", Manager, [true, false, false]),
     ("passkey", Owner, [true, false, true]),
+    ("app", Nobody, [true, true, true]),
+    ("app", Manager, [true, false, false]),
+    ("app", Owner, [true, false, true]),
+    ("program", Nobody, [true, true, true]),
+    ("program", Manager, [true, false, false]),
+    ("program", Owner, [true, false, true]),
     ("own key", Nobody, [true, true, true]),
     ("own key", Manager, [true, false, false]),
     ("own key", Owner, [true, true, true]),
@@ -215,6 +226,7 @@ async fn happens(ready: &Ready, who: &Account, change: Change) -> Result<()> {
 /// is held after it, by the names of the table.
 async fn after(
     ready: &Ready,
+    registry: &Registry,
     was: Role,
     change: Change,
     n: usize,
@@ -247,7 +259,25 @@ async fn after(
         let sid = session.principal().session.clone().expect("a session");
         register_finished(handle, &sid, &credential).await?;
         let own_key = a_key(&session, &inside.email).await?;
-        let their_key = a_key(by, &inside.email).await?;
+        let program = ends::agrees(ready, registry, &session).await?;
+        // An owner's key is made by that owner alone.
+        let their_key = if was == Role::Owner {
+            None
+        } else {
+            Some(a_key(by, &inside.email).await?)
+        };
+        // The authenticator app set up on the way in.
+        let (apped, first) = joins(ready, by, &email("apped"), was).await?;
+        let sent_too = mailed(ready, &apped.email).await?;
+        let offered = match holder {
+            Nobody => Credential::Code(&sent_too),
+            _ if by_code => Credential::Code(&first),
+            _ => {
+                given_a_password(ready, by, &apped.email).await?;
+                Credential::Password(PASSWORD)
+            }
+        };
+        ends::sets_up_an_app(ready, &apped.email, offered).await?;
         // The password chosen there.
         let (chose, first) = joins(ready, by, &email("chose"), was).await?;
         let there = a_session(ready, &chose, &first, holder, by_code).await?;
@@ -258,7 +288,7 @@ async fn after(
             given_a_password(ready, by, &given.email).await?;
         }
 
-        for who in [&waits, &inside, &chose, &given] {
+        for who in [&waits, &inside, &chose, &given, &apped] {
             happens(ready, who, change).await?;
         }
 
@@ -280,8 +310,10 @@ async fn after(
         } else {
             let password = identity::sign_in(handle, &given.email, PASSWORD).await;
             held.push(("password given", holder, password.is_ok()));
-            let key = identity::authenticate(handle, &their_key).await;
-            held.push(("key made for them", holder, key.is_ok()));
+            if let Some(key) = &their_key {
+                let key = identity::authenticate(handle, key).await;
+                held.push(("key made for them", holder, key.is_ok()));
+            }
         }
         let password = identity::sign_in(handle, &chose.email, OWN).await;
         held.push(("password chosen", holder, password.is_ok()));
@@ -291,6 +323,10 @@ async fn after(
         held.push(("own key", holder, key.is_ok()));
         let passkey = authenticate_with(handle, &credential, 0).await;
         held.push(("passkey", holder, passkey.is_ok()));
+        let next = ends::next_role(ready, &program).await;
+        held.push(("program", holder, next.is_ok()));
+        let app = second_step::has_app(handle, &apped.id).await?;
+        held.push(("app", holder, app));
     }
     Ok(held)
 }
@@ -315,10 +351,11 @@ fn every_change() -> Vec<(Role, Change)> {
 fn every_way_in_is_held_or_lost_as_the_document_says() {
     deep(|| async {
         let ready = ready().await?;
+        let registry = ends::with_connectors(&ready).await?;
         let mut wrong = Vec::new();
         for (n, (was, change)) in every_change().into_iter().enumerate() {
             let column = kind_of(was, change) as usize;
-            for (way, holder, held) in after(&ready, was, change, n).await? {
+            for (way, holder, held) in after(&ready, &registry, was, change, n).await? {
                 let row = TABLE.iter().find(|row| row.0 == way && row.1 == holder);
                 let says = row.expect("a row for every way in").2[column];
                 if held != says {

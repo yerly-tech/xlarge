@@ -485,10 +485,13 @@ pub async fn finish(
         }
         return Err(AppError::new("identity.wrong_second_step_code").on_field("code"));
     };
-    let keep = if setting_up.is_some() {
+    let keep: &'static str = if setting_up.is_some() {
         // The first right code keeps this sign-in's secret as the account's
-        // app, and every other secret being set up goes.
-        "LET $setup = (SELECT * FROM ONLY authenticator_setup
+        // app, and every other secret being set up goes. Who else may have
+        // taken the first step may hold the app: its id says so.
+        concat!(
+            identity::who_else_knows!(),
+            "LET $setup = (SELECT * FROM ONLY authenticator_setup
                        WHERE session = type::record('session', $waiting) LIMIT 1);
          IF $setup = NONE OR $setup.sealed != $sealed {
              THROW '{\"code\":\"identity.second_step_not_set_up\"}'
@@ -497,10 +500,13 @@ pub async fn finish(
                        WHERE user = type::record('app_user', $user)) > 0 {
              THROW '{\"code\":\"identity.second_step_set_up_already\",\"status\":403}'
          };
-         CREATE authenticator SET user = type::record('app_user', $user),
+         CREATE type::record('authenticator',
+                 IF $mark = NONE { $fresh } ELSE { $mark + ':' + $fresh }) SET
+             user = type::record('app_user', $user),
              sealed = $setup.sealed, key_id = $setup.key_id,
              confirmed_at = time::now(), last_step = $step;
          DELETE authenticator_setup WHERE user = type::record('app_user', $user);"
+        )
     } else {
         // The step written down, and only if no other request took this step
         // first.
@@ -532,6 +538,8 @@ pub async fn finish(
         .bind("user", &user.id)
         .bind("step", step)
         .bind("waiting", &session)
+        .bind("from", identity::made_in(&session))
+        .bind("fresh", crate::ids::new_id())
         .bind("sealed", setting_up.unwrap_or_default())
         .run()
         .await?;
@@ -763,9 +771,11 @@ pub async fn turn_on(
     let step = matching(&secret, None, code, now).ok_or_else(wrong_code)?;
     // The app kept, every other secret being set up gone, the person's other
     // sessions ended and this one marked, in one write; and only for the
-    // secret the code was checked against.
+    // secret the code was checked against. Who else may be signed in here may
+    // hold the app: its id says so.
     handle
-        .guarded(
+        .guarded(concat!(
+            identity::who_else_knows!(),
             "LET $setup = (SELECT * FROM ONLY authenticator_setup
                            WHERE session = type::record('session', $kept) LIMIT 1);
              IF $setup = NONE OR $setup.sealed != $sealed {
@@ -775,7 +785,9 @@ pub async fn turn_on(
                            WHERE user = type::record('app_user', $user)) > 0 {
                  THROW '{\"code\":\"identity.second_step_set_up_already\",\"status\":403}'
              };
-             CREATE authenticator SET user = type::record('app_user', $user),
+             CREATE type::record('authenticator',
+                     IF $mark = NONE { $fresh } ELSE { $mark + ':' + $fresh }) SET
+                 user = type::record('app_user', $user),
                  sealed = $setup.sealed, key_id = $setup.key_id,
                  confirmed_at = time::now(), last_step = $step;
              DELETE authenticator_setup WHERE user = type::record('app_user', $user);
@@ -784,8 +796,10 @@ pub async fn turn_on(
                        AND id != type::record('session', $kept);
              UPDATE type::record('session', $kept)
                  SET stepped = true, proven_at = <datetime> $now;",
-        )
+        ))
         .bind("user", &user.id)
+        .bind("from", identity::made_in(session))
+        .bind("fresh", crate::ids::new_id())
         .bind("sealed", &setup.sealed)
         .bind("step", step)
         .bind("kept", session)

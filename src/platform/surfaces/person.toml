@@ -74,14 +74,29 @@ parent = "root"
 code = "identity.text.asks_for_a_code"
 when = "/person/asksForACode"
 
-# The only owner with nothing but a code to come back with: nobody here may
-# show them one.
+# An app the person may not have stands behind the code: what takes it away.
+[[components]]
+id = "asks_for_the_app"
+type = "Text"
+parent = "root"
+code = "identity.text.asks_for_the_app"
+when = "/person/asksForTheApp"
+
+# An owner with nothing but a code to come back with, and no other owner who
+# will be able to show them one.
 [[components]]
 id = "needs_the_server"
 type = "Text"
 parent = "root"
 code = "identity.text.needs_the_server"
 when = "/person/needsTheServer"
+
+[[components]]
+id = "app_needs_the_server"
+type = "Text"
+parent = "root"
+code = "identity.text.app_needs_the_server"
+when = "/person/appNeedsTheServer"
 
 [[components]]
 id = "renew_invitation"
