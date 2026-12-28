@@ -835,6 +835,28 @@ test("a grid asks about a number that could be two at its cell", async ({ page }
   await expect(cell("M Blue")).toBeFocused();
 });
 
+test("a grid's late answer leaves the grid opened since", async ({ page }) => {
+  const { text, box, cell, name, save } = await grid(page);
+  await cell("M Red").fill("2");
+  const sending = await hold(page, "sales.apply_matrix");
+  await save.click();
+  await sending.reached;
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  await page.getByRole("button", { name: text("sales.action.matrix"), exact: true }).click();
+  await expect(cell("L Blue")).toBeVisible({ timeout: 15_000 });
+  await cell("L Blue").fill("7");
+  sending.release();
+  // The first grid's line is on the order, under the second grid.
+  await expect(page.locator("td", { hasText: name })).toHaveCount(1);
+  await page.waitForTimeout(500);
+  await expect(cell("L Blue")).toHaveValue("7");
+  await expect(cell("M Red")).toHaveValue("");
+  await save.click();
+  await expect(box).toBeHidden();
+  await expect(page.locator("td", { hasText: name })).toHaveCount(2);
+});
+
 /** The till with the line down: its boxes, and what the queue holds. */
 async function downTill(page: Page) {
   await signIn(page);
