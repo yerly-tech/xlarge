@@ -5,19 +5,32 @@
 // key. When the line is back the queue is sent in order, and the badge says
 // how many are still waiting, and how many of those wait for an approval.
 //
-// One sale is one `Counter`, with one key, from the moment it is begun:
+// One sale is one `Counter`, with one key, from the moment it is begun. The
+// counter is always the next sale's. The ones taken off it and not stored yet
+// are one line, in order (`pos-line.ts`), and what the counter does never
+// waits for the line:
 //
-//   state   | a line, a price typed | Queue, or Enter              | stored            | not stored
-//   --------|-----------------------|------------------------------|-------------------|-----------
-//   at rest | typed                 | nothing                      | -                 | -
-//   typed   | typed                 | storing; or says what is     | -                 | -
-//           |                       | typed and not added          |                   |
-//   storing | the next sale's       | nothing                      | gone, and counted | held, and said
-//   held    | the next sale's       | storing, under the same key  | -                 | -
+//   the counter | a line, a price typed | Queue, or Enter
+//   ------------|-----------------------|---------------------------------------------
+//   empty       | begun                 | nothing; a line that is held is tried again
+//   begun       | goes on               | whole: to the end of the line, and the counter
+//               |                       | is empty; not whole: stays, and what is typed
+//               |                       | and not added is said; a held line as above
 //
-// Pressing Queue takes the sale off the counter and the next one begins there
-// empty, so what is typed meanwhile is the next sale's and nothing is cleared
-// afterwards. The store keeps a key once.
+//   a sale in the line | Queue again, line up,  | stored             | not stored
+//                      | or a till opened       |                    |
+//   -------------------|------------------------|--------------------|--------------
+//   first, storing     | nothing                | gone, counted, and | held, and said
+//                      |                        | the next is first  |
+//   first, held        | storing, under its key | -                  | -
+//   behind another     | waits its turn         | -                  | -
+//
+// How many are in the line is said all the while, in every tab. A page that is
+// reloaded finds the line where it was; where the browser keeps no second copy
+// of it, that is said, and the page asks before it is left.
+//
+// The store keeps a key once, so a sale is stored under its own however often
+// it is tried.
 
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
@@ -28,17 +41,16 @@ import { PROTOCOL_VERSION, type Component } from "./protocol";
 import { request } from "./request";
 import { headers } from "./session";
 import type { Outcome } from "./write-key";
+import { isHeld, joinLine, notStored, onQueueChange, onlyHere, queueChanged, storeLine, type Taken } from "./pos-line";
 import {
   OFFLINE_QUEUE,
   badgeText,
   browserStore,
-  enqueue,
   offlineSpec,
   replay,
   sendBatch,
   standing,
   newKey,
-  type NewSale,
   type QueueStore,
   type QueuedLine,
 } from "./pos-queue";
@@ -48,8 +60,8 @@ const TILL_KEY = "offline-till";
 /** The sale being rung up. Its key is made with it and not when it is queued. */
 type Counter = { key: string; lines: QueuedLine[]; cash: Record<string, unknown> };
 const nextSale = (): Counter => ({ key: newKey(), lines: [], cash: { cash: "" } });
-/** The one before it, on its way to the store or held because it is not there. */
-type Taken = { sale: NewSale; held: boolean } | null;
+/** The sales before it that are not stored yet, as the page says them. */
+const lineNow = () => ({ sales: notStored(), held: isHeld(), onlyHere: onlyHere() });
 /** The line being typed. The quantity starts at one, which nobody typed. */
 const nextLine = (): Record<string, unknown> => ({ product: "", qty: "1" });
 
@@ -119,14 +131,9 @@ export function PosOffline(props: {
     setUnsure({ ...unsure(), [box]: figure });
     return "";
   };
-  // The sale taken off the counter: being stored, or held because it was not.
-  // The handlers read this one, since two presses may come before a drawing.
-  let taken: Taken = null;
-  const [leaving, setLeaving] = createSignal<Taken>(null);
-  const take = (next: Taken): void => {
-    taken = next;
-    setLeaving(next);
-  };
+  const [behind, setBehind] = createSignal(lineNow());
+  // Two presses may come before a drawing, and find the same sale there.
+  let lastTaken = "";
   let store: QueueStore | null = null;
 
   function bag(): QueueStore {
@@ -163,7 +170,15 @@ export function PosOffline(props: {
     );
   }
 
-  async function flush(): Promise<void> {
+  // One flush after another: a sale stored while a batch is on its way goes in
+  // the next one, and not in a second batch beside the first.
+  let flushing: Promise<void> = Promise.resolve();
+  function flush(): Promise<void> {
+    flushing = flushing.then(flushOnce);
+    return flushing;
+  }
+
+  async function flushOnce(): Promise<void> {
     const named = spec();
     if (!named || !lineIsUp()) return;
     try {
@@ -171,7 +186,13 @@ export function PosOffline(props: {
     } catch {
       // A store or a door that fails leaves the sales where they are.
     }
-    await refresh();
+    queueChanged();
+  }
+
+  /** Store the line, then send what is stored. */
+  async function settle(): Promise<void> {
+    await storeLine(bag());
+    await flush();
   }
 
   createEffect(
@@ -182,13 +203,17 @@ export function PosOffline(props: {
     },
   );
 
-  void refresh().then(() => {
-    if (lineIsUp()) void flush();
-  });
+  onCleanup(
+    onQueueChange(() => {
+      setBehind(lineNow());
+      void refresh();
+    }),
+  );
+  // What an earlier page could not store is stored now.
+  void refresh().then(settle);
   const up = () => {
     setOnline(true);
-    // One that is held is tried again, and goes with the others.
-    void (taken?.held ? queueSale() : flush());
+    void settle();
   };
   const down = () => setOnline(false);
   window.addEventListener("online", up);
@@ -209,34 +234,24 @@ export function PosOffline(props: {
   }
 
   /** The sale on the counter when it is whole, and the next one in its place. */
-  function offTheCounter(): NewSale | null {
+  function offTheCounter(): Taken | null {
     const id = till().trim();
     const cash = figureOf("cash");
     const { key, lines } = sale();
     const typed = figureIn(line(), "qty");
     const left = String(line().product).trim() !== "" || (typed !== undefined && typed !== "");
     setNotAdded(left);
-    if (left || !id || lines.length === 0 || !cash) return null;
+    if (left || !id || lines.length === 0 || !cash || key === lastTaken) return null;
+    lastTaken = key;
     rememberTill(id);
     setSale(nextSale());
     return { key, till: id, lines, cash };
   }
 
-  async function queueSale(): Promise<void> {
-    if (taken && !taken.held) return;
-    const next = taken?.sale ?? offTheCounter();
-    if (!next) return;
-    take({ sale: next, held: false });
-    try {
-      await enqueue(bag(), next);
-    } catch {
-      take({ sale: next, held: true });
-      return;
-    }
-    take(null);
-    await refresh();
-    // The line may have come back while it was being stored.
-    void flush();
+  function queueSale(): void {
+    const next = offTheCounter();
+    if (next) joinLine(next);
+    if (next || isHeld()) void settle();
   }
 
   const waiting = () => {
@@ -249,29 +264,33 @@ export function PosOffline(props: {
     <Show when={spec()}>
       {(named) => (
         <div class="offline-queue">
-          <Show when={waiting()}>
-            {(said) => (
-              <p
-                role="status"
-                data-pos-waiting={String(count())}
-                class="bg-xl-warning-tint px-4 py-2 text-sm font-medium text-xl-warning"
-              >
-                {said()}
-                <Show when={held().waiting > 0}>
-                  {" "}{t("shell.write_till_waiting", { n: String(held().waiting) })}
-                </Show>
-                <Show when={held().refused > 0}>
-                  {" "}{t("shell.write_till_refused", { n: String(held().refused) })}
-                </Show>
-              </p>
-            )}
+          <Show when={waiting() !== null || behind().sales.length > 0}>
+            <p
+              role="status"
+              data-pos-waiting={String(count())}
+              class="bg-xl-warning-tint px-4 py-2 text-sm font-medium text-xl-warning"
+            >
+              {waiting()}
+              <Show when={held().waiting > 0}>
+                {" "}{t("shell.write_till_waiting", { n: String(held().waiting) })}
+              </Show>
+              <Show when={held().refused > 0}>
+                {" "}{t("shell.write_till_refused", { n: String(held().refused) })}
+              </Show>
+              <Show when={behind().sales.length > 0}>
+                {" "}{t("shell.write_till_not_stored", { n: String(behind().sales.length) })}
+              </Show>
+              <Show when={behind().onlyHere > 0}>
+                {" "}{t("shell.write_till_only_here")}
+              </Show>
+            </p>
           </Show>
-          <Show when={!online() || leaving()?.held}>
+          <Show when={!online() || behind().held}>
             <form
               class="flex flex-col gap-2 border-b border-xl-stroke px-4 py-3"
               onSubmit={(event) => {
                 event.preventDefault();
-                void queueSale();
+                queueSale();
               }}
             >
               <p class="text-sm text-xl-navy">{t(named().away)}</p>
@@ -348,11 +367,11 @@ export function PosOffline(props: {
                 </p>
               )}
             </Show>
-            <Show when={leaving()?.held ? leaving() : null}>
-              {(kept) => (
+            <Show when={behind().held ? behind().sales[0] : null}>
+              {(first) => (
                 <p role="alert" class="xl-field-error">
                   {t("shell.write_till_not_kept", {
-                    sale: kept().sale.lines.map((each) => `${each.product} × ${each.qty}`).join(", "),
+                    sale: first().lines.map((each) => `${each.product} × ${each.qty}`).join(", "),
                   })}
                 </p>
               )}

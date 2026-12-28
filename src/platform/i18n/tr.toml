@@ -314,6 +314,8 @@
 "shell.write_till_refused" = "Bunların {n} tanesini onaylaması gereken kişi reddetti. Bu kasada kalır, kaydedilmedi. Onaylar'a bakın."
 "shell.write_till_not_added" = "Yazdığınız henüz satışta değil. Ekleyin ya da kutusunu boşaltın."
 "shell.write_till_not_kept" = "Bu cihaz {sale} satışını saklayamadı. Bu sayfayı kapatmayın ve düğmeye yeniden basın."
+"shell.write_till_not_stored" = "Bu cihaza henüz kaydedilmeyen satış: {n}."
+"shell.write_till_only_here" = "Bu tarayıcı bunun kopyasını tutmuyor. Bu sayfa şimdi kapatılır ya da yenilenirse kaybolur."
 "shell.saved_not_shown" = "Kaydedildi, ama sayfa yeniden okunamadı ve hâlâ eski hâlini gösteriyor. Görmek için sayfayı yenileyin."
 "shell.server_busy" = "Sunucu şu anda meşgul. Tekrar denemeden önce {seconds} saniye bekleniyor."
 "shell.reload" = "Yenile"

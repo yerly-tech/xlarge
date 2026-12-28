@@ -317,6 +317,8 @@
 "shell.write_till_refused" = "{n} davon wurden von der Person abgelehnt, die zustimmen muss. Sie bleiben an dieser Kasse und wurden nicht gebucht. Sehen Sie unter Freigaben nach."
 "shell.write_till_not_added" = "Das Eingetippte ist noch nicht im Verkauf. Fügen Sie es hinzu oder leeren Sie das Feld."
 "shell.write_till_not_kept" = "Dieses Gerät hat den Verkauf {sale} nicht gespeichert. Lassen Sie diese Seite offen und drücken Sie die Schaltfläche noch einmal."
+"shell.write_till_not_stored" = "Noch nicht auf diesem Gerät gespeichert: {n}."
+"shell.write_till_only_here" = "Dieser Browser behält davon keine Kopie. Wird diese Seite jetzt geschlossen oder neu geladen, ist es verloren."
 "shell.saved_not_shown" = "Es wurde gespeichert, aber die Seite konnte nicht neu gelesen werden und zeigt noch den alten Stand. Laden Sie die Seite neu, um es zu sehen."
 "shell.server_busy" = "Der Server ist gerade beschäftigt. Vor dem nächsten Versuch {seconds} Sekunden warten."
 "shell.reload" = "Neu laden"
