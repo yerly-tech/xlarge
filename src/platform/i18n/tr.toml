@@ -632,6 +632,7 @@
 "imports.state.unknown" = "Bilinmiyor"
 "imports.state.dropped" = "Düştü"
 "file.on_its_way" = "Yolda…"
+"file.wait_for_it" = "Bir dosya hâlâ yolda. Form, dosya ulaşınca gönderilebilir."
 "surface.needs_a_subject" = "Bu ekran bir şey hakkında açılır ve o şey söylenmedi."
 "branding.title" = "Çalışma alanının antetli kâğıdı"
 "branding.nav.branding" = "Antet"

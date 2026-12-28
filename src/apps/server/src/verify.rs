@@ -50,46 +50,92 @@ fn escaped(text: &str) -> String {
         .replace('\'', "&#39;")
 }
 
-fn word(dict: &serde_json::Value, key: &str, fallback: &str) -> String {
-    dict.get(key)
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or(fallback)
-        .to_string()
+fn word<'a>(dict: &'a serde_json::Value, key: &str) -> &'a str {
+    // A build without the signature module still serves the missing page.
+    static ENGLISH: std::sync::LazyLock<toml::Table> = std::sync::LazyLock::new(|| {
+        toml::from_str(xlarge_module_esign::EN).expect("English verification dictionary")
+    });
+    dict[key]
+        .as_str()
+        .or_else(|| ENGLISH.get(key)?.as_str())
+        .unwrap_or_default()
 }
 
-/// Fields a verification may show. Anything else the action answered — an
-/// address, a customer — is left off the page.
-const SHOWN: &[(&str, &str)] = &[
-    ("signerName", "Signed by"),
-    ("meaning", "Meaning"),
-    ("documentKind", "Document"),
-    ("documentId", "Document"),
-    ("number", "Number"),
-    ("revision", "Revision"),
-    ("currentRevision", "Current revision"),
-    ("lot", "Lot"),
-    ("day", "Day"),
-    ("replaced", "Replaced"),
-    ("at", "When"),
-    ("digest", "Digest"),
-    ("algorithm", "Algorithm"),
-    ("kind", "Kind"),
-    ("publicKey", "Public key"),
-    ("signature", "Signature"),
-    ("equipment", "Instrument"),
+/// The only values the public HTML page may render.
+const SHOWN: &[&str] = &[
+    "companyName",
+    "signerName",
+    "meaning",
+    "documentKind",
+    "documentId",
+    "number",
+    "revision",
+    "currentRevision",
+    "lot",
+    "day",
+    "replaced",
+    "at",
+    "digest",
+    "algorithm",
+    "kind",
+    "publicKey",
+    "signature",
+    "equipment",
 ];
 
-fn shown_value(value: &serde_json::Value) -> Option<String> {
-    match value {
-        serde_json::Value::String(text) if !text.is_empty() => Some(text.clone()),
-        serde_json::Value::Number(number) => Some(number.to_string()),
-        serde_json::Value::Bool(flag) => Some(flag.to_string()),
-        _ => None,
+fn shown_value(dict: &serde_json::Value, key: &str, value: &serde_json::Value) -> Option<String> {
+    let text = match value {
+        serde_json::Value::String(text) if !text.is_empty() => text,
+        serde_json::Value::Number(number) => return Some(number.to_string()),
+        serde_json::Value::Bool(flag) => return Some(flag.to_string()),
+        _ => return None,
+    };
+    let prefix = match key {
+        "meaning" => "esign.meaning",
+        "documentKind" => "esign.kind",
+        "kind" => "esign.signature_kind",
+        _ => return Some(text.clone()),
+    };
+    // A value this build has no word for is shown as it came.
+    let label = word(dict, &format!("{prefix}.{text}"));
+    Some(if label.is_empty() { text } else { label }.to_owned())
+}
+
+fn localized_rows(dict: &serde_json::Value, lang: &str, mut value: serde_json::Value) -> String {
+    use xlarge_platform::cldr::{DateLength, date};
+    if let Some(replaced) = value["replaced"].as_bool() {
+        let key = if replaced {
+            "esign.page.yes"
+        } else {
+            "esign.page.no"
+        };
+        value["replaced"] = word(dict, key).into();
     }
+    if let Some(day) = value["day"]
+        .as_str()
+        .and_then(|day| day.parse::<chrono::NaiveDate>().ok())
+    {
+        value["day"] = date(
+            lang,
+            day.and_time(chrono::NaiveTime::MIN).and_utc(),
+            "UTC",
+            DateLength::Long,
+        )
+        .into();
+    }
+    if let Some(at) = value["at"]
+        .as_str()
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+    {
+        let utc = at.to_utc();
+        let day = date(lang, utc, "UTC", DateLength::Long);
+        value["at"] = format!("{day} {}", utc.format("%H:%M:%S UTC")).into();
+    }
+    rows_of(dict, &value)
 }
 
 fn page_of(dict: &serde_json::Value, lang: &str, heading: &str, said: &str, rows: &str) -> String {
-    let title = escaped(&word(dict, "esign.page.title", "Verification"));
+    let title = escaped(word(dict, "esign.page.title"));
     format!(
         "<!doctype html><html lang=\"{lang}\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
@@ -109,13 +155,16 @@ fn page_of(dict: &serde_json::Value, lang: &str, heading: &str, said: &str, rows
 
 fn rows_of(dict: &serde_json::Value, value: &serde_json::Value) -> String {
     let mut rows = String::from("<dl>");
-    for (key, fallback) in SHOWN {
-        let Some(text) = value.get(*key).and_then(shown_value) else {
+    for &key in SHOWN {
+        if key == "companyName" && !value[key].is_string() {
+            continue;
+        }
+        let Some(text) = shown_value(dict, key, &value[key]) else {
             continue;
         };
-        let label = word(dict, &format!("esign.page.{key}"), fallback);
+        let label = word(dict, &format!("esign.page.{key}"));
         rows.push_str("<dt>");
-        rows.push_str(&escaped(&label));
+        rows.push_str(&escaped(label));
         rows.push_str("</dt><dd>");
         rows.push_str(&escaped(&text));
         rows.push_str("</dd>");
@@ -152,18 +201,14 @@ fn missing(headers: &HeaderMap, dict: &serde_json::Value) -> Response {
         )
             .into_response();
     }
-    let said = word(
-        dict,
-        "esign.page.missing",
-        "This is not one of this workspace.",
-    );
+    let said = word(dict, "esign.page.missing");
     html(
         StatusCode::NOT_FOUND,
         page_of(
             dict,
             &language(headers),
-            &word(dict, "esign.page.title", "Verification"),
-            &said,
+            word(dict, "esign.page.title"),
+            said,
             "",
         ),
     )
@@ -217,19 +262,15 @@ async fn page(
                 )
                     .into_response();
             }
-            let said = word(
-                &dict,
-                "esign.page.found",
-                "This record is this workspace's.",
-            );
+            let said = word(&dict, "esign.page.found");
             html(
                 StatusCode::OK,
                 page_of(
                     &dict,
                     &lang,
-                    &word(&dict, "esign.page.title", "Verification"),
-                    &said,
-                    &rows_of(&dict, &value),
+                    word(&dict, "esign.page.title"),
+                    said,
+                    &localized_rows(&dict, &lang, value),
                 ),
             )
         }
@@ -332,5 +373,85 @@ mod tests {
         assert!(rows.contains("BAL-1"));
         assert!(rows.contains("CAL-000001"));
         assert!(!rows.contains("Acme"));
+    }
+
+    #[test]
+    fn a_public_check_reads_like_the_document_in_each_language() {
+        for (language, date) in [
+            ("tr", "9 Ocak 2026"),
+            ("en", "January 9, 2026"),
+            ("de", "9. Januar 2026"),
+        ] {
+            let dict = crate::modules::dictionary(language).unwrap();
+            for flag in [true, false] {
+                let value = serde_json::json!({
+                    "companyName": "A & <B>", "company": "internal-key",
+                    "replaced": flag, "day": "2026-01-09", "kind": "ordinary",
+                    "documentKind": "report", "meaning": "approved",
+                    "customer": "private", "state": "draft", "address": "private",
+                    "frozen": {"companyName":"private"}, "result": "private"
+                });
+                let rows = localized_rows(&dict, language, value);
+                assert!(rows.contains("A &amp; &lt;B&gt;"), "{rows}");
+                assert!(rows.contains(date), "{rows}");
+                for key in [
+                    "esign.signature_kind.ordinary",
+                    "esign.kind.report",
+                    "esign.meaning.approved",
+                    if flag {
+                        "esign.page.yes"
+                    } else {
+                        "esign.page.no"
+                    },
+                ] {
+                    assert!(
+                        rows.contains(&format!(">{}<", dict[key].as_str().unwrap())),
+                        "{rows}"
+                    );
+                }
+                for denied in ["private", "internal-key", "draft", ">true<", ">false<"] {
+                    assert!(!rows.contains(denied), "{rows}");
+                }
+            }
+        }
+    }
+
+    /// A value this build has no word for is shown as it came. Left out, the
+    /// page would be silent about something the record does say.
+    #[test]
+    fn a_value_without_a_word_shows_its_code() {
+        for language in ["tr", "en", "de"] {
+            let dict = crate::modules::dictionary(language).unwrap();
+            let value = serde_json::json!({
+                "meaning": "witnessed", "documentKind": "waybill", "kind": "<advanced>",
+            });
+            let rows = localized_rows(&dict, language, value);
+            for (key, code) in [
+                ("meaning", "witnessed"),
+                ("documentKind", "waybill"),
+                ("kind", "&lt;advanced&gt;"),
+            ] {
+                let label = word(&dict, &format!("esign.page.{key}"));
+                assert!(
+                    rows.contains(&format!("<dt>{label}</dt><dd>{code}</dd>")),
+                    "{rows}"
+                );
+            }
+        }
+    }
+
+    /// The page looks the record up and does not check its signature, so it
+    /// says the record is here and nothing about it being genuine.
+    #[test]
+    fn the_page_claims_no_more_than_that_the_record_is_here() {
+        // turkish-on-purpose: the sentence the public page shows in Turkish.
+        for (language, sentence) in [
+            ("tr", "Bu kayıt bulundu."),
+            ("en", "This record was found."),
+            ("de", "Dieser Eintrag wurde gefunden."),
+        ] {
+            let dict = crate::modules::dictionary(language).unwrap();
+            assert_eq!(word(&dict, "esign.page.found"), sentence);
+        }
     }
 }

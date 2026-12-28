@@ -1,6 +1,7 @@
 //! What the laboratory does with a customer's portal link, and what the
 //! customer may read through it.
 
+use xlarge_platform::clock::LocalDay;
 use xlarge_platform::company;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -286,7 +287,29 @@ pub async fn samples(ctx: &Ctx, page: Page) -> Result<Listing<serde_json::Value>
         serde_json::json!({ "partner": partner, "page": page }),
     )
     .await?;
-    Ok(found.unwrap_or(none))
+    let mut listing = found.unwrap_or(none);
+    for row in &mut listing.rows {
+        // An older listing sends the moment instead of the day.
+        if row["receivedOn"].is_null()
+            && let Some(day) = row["receivedAt"]
+                .as_str()
+                .and_then(|at| day_of(at, ctx.timezone()))
+        {
+            row["receivedOn"] = serde_json::json!(day);
+        }
+    }
+    Ok(listing)
+}
+
+/// The day this moment falls on where the workspace is. The database writes
+/// moments in UTC, whose day is another one for hours every night. A plain
+/// date is that day already.
+fn day_of(at: &str, timezone: &str) -> Option<String> {
+    if at.parse::<chrono::NaiveDate>().is_ok() {
+        return Some(at.to_owned());
+    }
+    let at = chrono::DateTime::parse_from_rfc3339(at).ok()?;
+    Some(LocalDay::of(at.to_utc(), timezone).to_string())
 }
 
 /// This customer's report for one sample. A sample that is not theirs is not
@@ -333,10 +356,16 @@ async fn report_answer(listing: Listing<serde_json::Value>) -> Result<serde_json
     // a withdrawn report or a word this build does not know is no report.
     match row["state"].as_str() {
         Some("issued") => {}
-        Some("no_report_yet") => {
+        Some(state @ ("no_report_yet" | "rejected")) => {
+            let rejected = state == "rejected";
+            let code = if rejected {
+                "customer_portal.rejected"
+            } else {
+                "customer_portal.no_report_yet"
+            };
             return Ok(json!({
-                "rows": [{"noReportYet": true}],
-                "printed": {"unavailable": "customer_portal.no_report_yet"}
+                "rows": [{"unavailable": true, "noReportYet": !rejected, "rejected": rejected}],
+                "printed": {"unavailable": code}
             }));
         }
         _ => return Err(AppError::internal("lookup.bad_answer")),
