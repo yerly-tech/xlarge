@@ -51,8 +51,8 @@ pub async fn apply(
     handle
         .guarded(
             "LET $bill = type::record('purchase_invoice', $id);
-             DELETE purchase_invoice_term_line
-                 WHERE term IN (SELECT VALUE id FROM purchase_invoice_term WHERE invoice = $bill);
+             LET $old = (SELECT VALUE id FROM purchase_invoice_term WHERE invoice = $bill);
+             DELETE purchase_invoice_term_line WHERE term IN $old;
              DELETE purchase_invoice_term WHERE invoice = $bill;
              LET $term = type::record('purchase_invoice_term', $term_id);
              CREATE $term SET

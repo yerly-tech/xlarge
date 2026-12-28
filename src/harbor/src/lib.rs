@@ -164,7 +164,7 @@ mod tests {
         for needle in [
             "workflow_dispatch:",
             "tags: [\"v*\"]",
-            "cron: \"0 2 * * *\"",
+            "\n  schedule:\n    - cron: \"0 2 * * *\"",
             "os: [ubuntu-latest, macos-latest, windows-latest]",
             "runs-on: ubuntu-latest",
             "if: runner.os == 'Linux'",

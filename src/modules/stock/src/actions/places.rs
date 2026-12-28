@@ -372,24 +372,27 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
     crate::warehouses::ensure_default(handle).await?;
     xlarge_platform::approval::ensure_default_policy(handle, "stock.adjustment", &["manager"])
         .await?;
-    xlarge_platform::notify::put_rule(
-        handle,
-        xlarge_platform::notify::NewRule {
-            key: "stock.lot_expired".into(),
-            name: "Expired batch still on a shelf".into(),
-            query: "SELECT record::id(id) AS id, code, expires_on AS expiredOn FROM stock_lot \
-                    WHERE expires_on != NONE AND expires_on < $today \
-                    AND id IN (SELECT VALUE lot FROM stock_on_hand \
-                               WHERE qty > 0dec AND location.kind = 'internal')"
-                .into(),
-            code: "stock.alert.lot_expired".into(),
-            level: Some(xlarge_platform::notify::Level::Warning),
-            role: Some(xlarge_platform::identity::Role::Manager),
-            link: Some("screen:stock.list".into()),
-        },
-    )
-    .await?;
+    xlarge_platform::notify::put_rule(handle, expired_rule()).await?;
     Ok(places + 2)
+}
+
+// Drive both alerts from distinct lots on shelves. In an IN subquery
+// 4.1.5 reads every shelf again for each lot past its date.
+fn expired_rule() -> xlarge_platform::notify::NewRule {
+    use xlarge_platform::notify;
+    notify::NewRule {
+        key: "stock.lot_expired".into(),
+        name: "Expired batch still on a shelf".into(),
+        query: "SELECT record::id(id) AS id, code, expires_on AS expiredOn \
+                FROM array::distinct((SELECT VALUE lot FROM stock_on_hand \
+                    WHERE lot != NONE AND qty > 0dec AND location.kind = 'internal')) \
+                WHERE expires_on != NONE AND expires_on < $today"
+            .into(),
+        code: "stock.alert.lot_expired".into(),
+        level: Some(notify::Level::Warning),
+        role: Some(xlarge_platform::identity::Role::Manager),
+        link: Some("screen:stock.list".into()),
+    }
 }
 
 /// The warnings this module keeps declared on every start (spec 016): a batch
@@ -405,15 +408,27 @@ pub async fn declare_rules(handle: &Handle) -> Result<()> {
                        AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + 30d, '%Y-%m-%d') \
                        AND id IN (SELECT VALUE lot FROM stock_on_hand \
                                   WHERE qty > 0dec AND location.kind = 'internal')";
-    let rule = notify::NewRule {
-        key: "stock.lot_expiring".into(),
-        name: "A batch on a shelf expires within the product's alert window".into(),
-        query: "SELECT record::id(id) AS id, code, expires_on AS expiresOn FROM stock_lot \
+    const EXPIRED: &str = "SELECT record::id(id) AS id, code, expires_on AS expiredOn FROM stock_lot \
+                    WHERE expires_on != NONE AND expires_on < $today \
+                    AND id IN (SELECT VALUE lot FROM stock_on_hand \
+                               WHERE qty > 0dec AND location.kind = 'internal')";
+    const EXPIRING: &str = "SELECT record::id(id) AS id, code, expires_on AS expiresOn FROM stock_lot \
                 WHERE expires_on != NONE AND expires_on >= $today \
                 AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + \
                     duration::from_days(type::record('stock_item', record::id(product)).alert_days ?? 30), '%Y-%m-%d') \
                 AND id IN (SELECT VALUE lot FROM stock_on_hand \
-                           WHERE qty > 0dec AND location.kind = 'internal')"
+                           WHERE qty > 0dec AND location.kind = 'internal')";
+    let expired = expired_rule();
+    notify::replace_shipped_rule(handle, &expired.name, EXPIRED, &expired).await?;
+    let rule = notify::NewRule {
+        key: "stock.lot_expiring".into(),
+        name: "A batch on a shelf expires within the product's alert window".into(),
+        query: "SELECT record::id(id) AS id, code, expires_on AS expiresOn \
+                FROM array::distinct((SELECT VALUE lot FROM stock_on_hand \
+                    WHERE lot != NONE AND qty > 0dec AND location.kind = 'internal')) \
+                WHERE expires_on != NONE AND expires_on >= $today \
+                AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + \
+                    duration::from_days(type::record('stock_item', record::id(product)).alert_days ?? 30), '%Y-%m-%d')"
             .into(),
         code: "stock.alert.lot_expiring".into(),
         level: Some(notify::Level::Warning),
@@ -422,6 +437,7 @@ pub async fn declare_rules(handle: &Handle) -> Result<()> {
     };
     if !notify::ensure_rule(handle, rule.clone()).await? {
         notify::replace_shipped_rule(handle, OLD_NAME, OLD_QUERY, &rule).await?;
+        notify::replace_shipped_rule(handle, &rule.name, EXPIRING, &rule).await?;
     }
     Ok(())
 }

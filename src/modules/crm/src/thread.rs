@@ -668,11 +668,12 @@ async fn lines(handle: &Handle, thread: &str) -> Result<Vec<serde_json::Value>> 
         .query(format!(
             "SELECT meta_id, body, type::string(sent_at) AS at FROM crm_whatsapp_reply
              WHERE thread = type::record('crm_whatsapp_thread', $thread) AND {READ_IN_REF};
-             SELECT reply, state FROM crm_whatsapp_receipt
-             WHERE {READ_IN_REF} AND reply IN (
-                 SELECT VALUE meta_id FROM crm_whatsapp_reply
-                 WHERE thread = type::record('crm_whatsapp_thread', $thread) AND {READ_IN_REF}
-             );"
+             RETURN {{
+                 LET $ids = (SELECT VALUE meta_id FROM crm_whatsapp_reply
+                     WHERE thread = type::record('crm_whatsapp_thread', $thread) AND {READ_IN_REF});
+                 (SELECT reply, state FROM crm_whatsapp_receipt
+                  WHERE {READ_IN_REF} AND reply IN $ids)
+             }};"
         ))
         .bind(("thread", thread.to_string()))
         .bind(("xl_open", open))

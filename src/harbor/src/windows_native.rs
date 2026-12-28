@@ -158,6 +158,7 @@ fn control_steps(verb: &'static str, reverse: bool) -> Vec<Step> {
 /// the Linux unit already points at; it is not copied into the command line.
 pub fn server_environment(install: &Path, data: &Path, domain: &str) -> Vec<(String, String)> {
     vec![
+        ("XLARGE_LISTEN".into(), "127.0.0.1".into()),
         ("XLARGE_DB".into(), "ws://127.0.0.1:8000".into()),
         ("XLARGE_NS".into(), "yerly".into()),
         ("XLARGE_DB_USER".into(), "xlarge".into()),

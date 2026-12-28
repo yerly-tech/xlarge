@@ -1,0 +1,1 @@
+- A calibration reading can be saved from the certificate form. Retrying the same submission records it once.

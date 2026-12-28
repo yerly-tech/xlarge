@@ -79,6 +79,7 @@ umask 077
   sed '/^XLARGE_DB_PASSWORD=/d' deploy/.env.example > deploy/.env
   echo "XLARGE_DB_PASSWORD=$root" >> deploy/.env
 }
+chmod 600 deploy/.env
 mkdir -p deploy/secrets
 chmod 700 deploy/secrets
 [ -s deploy/secrets/db_password ] || openssl rand -hex 32 > deploy/secrets/db_password

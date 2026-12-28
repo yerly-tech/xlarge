@@ -1,3 +1,5 @@
+-- documents, schema version 4: look up children, links and revisions by their parent.
+--
 -- documents, schema version 3: controlled documents with their files and
 -- versions, folders, required reading, signature requests, and contracts
 -- (spec 021). Version 3 checks a folder cycle inside the write.
@@ -67,8 +69,9 @@ DEFINE EVENT OVERWRITE document_changes_by_a_new_version ON TABLE document
         IF $after.revision != $before.revision + 1 {
             THROW '{"code":"documents.publish_a_version","field":"title"}'
         };
+        LET $document = $after.id;
         IF count(SELECT id FROM document_revision
-                 WHERE document = $after.id AND revision = $before.revision
+                 WHERE document = $document AND revision = $before.revision
                    AND title = $before.title AND file = $before.file
                    AND reference = $before.reference) != 1 {
             THROW '{"code":"documents.history_first","field":"revision"}'
@@ -86,6 +89,7 @@ DEFINE FIELD OVERWRITE file_name ON document_revision TYPE option<string> READON
 DEFINE FIELD OVERWRITE published_at ON document_revision TYPE datetime READONLY;
 DEFINE FIELD OVERWRITE published_by ON document_revision TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE replaced_at ON document_revision TYPE datetime DEFAULT time::now() READONLY;
+DEFINE INDEX OVERWRITE document_revision_document ON document_revision FIELDS document;
 DEFINE INDEX OVERWRITE document_revision_of ON document_revision FIELDS document, revision UNIQUE;
 DEFINE EVENT OVERWRITE document_revision_is_kept ON TABLE document_revision
     WHEN $event = "UPDATE" OR $event = "DELETE"
@@ -151,9 +155,14 @@ DEFINE EVENT OVERWRITE document_folder_lock_stays ON TABLE document_folder_lock
 DEFINE EVENT OVERWRITE document_folder_leaves_its_children ON TABLE document_folder
     WHEN $event = "DELETE"
     THEN {
-        UPDATE document_folder SET parent = NONE, version = version + 1
-            WHERE parent = $before.id;
-        DELETE document_in_folder WHERE folder = $before.id;
+        LET $folder = $before.id;
+        FOR $child IN (SELECT VALUE id FROM document_folder WHERE parent = $folder) {
+            UPDATE type::record('document_folder', record::id($child))
+                SET parent = NONE, version = version + 1;
+        };
+        FOR $row IN (SELECT VALUE id FROM document_in_folder WHERE folder = $folder) {
+            DELETE type::record('document_in_folder', record::id($row));
+        };
     };
 
 DEFINE TABLE OVERWRITE document_in_folder SCHEMAFULL PERMISSIONS FOR select FULL;
@@ -162,6 +171,7 @@ DEFINE FIELD OVERWRITE document ON document_in_folder TYPE record<document> READ
 DEFINE FIELD OVERWRITE folder ON document_in_folder TYPE record<document_folder> READONLY
     ASSERT record::exists($value);
 DEFINE INDEX OVERWRITE document_in_folder_once ON document_in_folder FIELDS folder, document UNIQUE;
+DEFINE INDEX OVERWRITE document_in_folder_folder ON document_in_folder FIELDS folder;
 DEFINE INDEX OVERWRITE document_in_folder_of ON document_in_folder FIELDS document;
 
 -- ─────────────────────────── required reading ───────────────────────────

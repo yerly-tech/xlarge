@@ -123,12 +123,16 @@ const FILE_PLACES: u32 = 2;
 /// line on: what the draft shows is what the file says, what the invoice keeps
 /// and what the books post. Another workspace's keep their currency's own.
 pub(crate) async fn file_places_of(handle: &Handle, currency: &str, base: &str) -> Result<u32> {
-    let own = places_of(handle, currency).await?;
-    Ok(if base == "TRY" {
+    Ok(file_places(places_of(handle, currency).await?, base))
+}
+
+/// Notes start with the places saved on the sale.
+pub(crate) fn file_places(own: u32, base: &str) -> u32 {
+    if base == "TRY" {
         own.min(FILE_PLACES)
     } else {
         own
-    })
+    }
 }
 
 /// An amount that comes from elsewhere (a payment, an order's discount) and is

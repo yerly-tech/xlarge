@@ -231,8 +231,10 @@ function formatter(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
  * is a `decimal`, not a `money`, and the catalog has both for this reason.
  */
 export function money(value: unknown, currency?: string): string {
-  const exact = exactly(value);
-  if (exact === null) return "";
+  const amount = exactly(value);
+  if (amount === null) return "";
+  // A settled credit can arrive as -0.00. Keep every nonzero digit intact.
+  const exact = /^-0+(\.0+)?$/.test(amount) ? "0" : amount;
   const here = workspace();
   const code = currency ?? here?.workspace.baseCurrency ?? "TRY";
   const places = placesOf(code);

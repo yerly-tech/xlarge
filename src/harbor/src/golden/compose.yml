@@ -47,6 +47,7 @@ services:
       database:
         condition: service_healthy
     environment:
+      XLARGE_LISTEN: 0.0.0.0
       XLARGE_DB: ws://database:8000
       XLARGE_NS: yerly
       XLARGE_DB_USER: xlarge

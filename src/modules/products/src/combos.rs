@@ -258,9 +258,9 @@ pub async fn set(handle: &Handle, draft: ComboDraft) -> Result<Combo> {
             "LET $moved = (UPDATE type::record('product', $id) SET version = version + 1
                  WHERE version = $version RETURN VALUE id);
              IF array::len($moved) = 0 { THROW '{\"code\":\"products.stale\",\"field\":\"version\"}' };
-             DELETE product_combo_choice
-                 WHERE group IN (SELECT VALUE id FROM product_combo_group
-                                 WHERE product = type::record('product', $id));
+             LET $old = (SELECT VALUE id FROM product_combo_group
+                         WHERE product = type::record('product', $id));
+             DELETE product_combo_choice WHERE group IN $old;
              DELETE product_combo_group WHERE product = type::record('product', $id);
              FOR $group IN $groups {
                  CREATE type::record('product_combo_group', $group.id) SET
