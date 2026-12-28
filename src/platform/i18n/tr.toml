@@ -949,6 +949,7 @@
 "imports.field.ignored_columns" = "Okunmayan sütunlar"
 "registry.subject_of_a_read" = "Bizim tarafımızda bir sorun oldu."
 "registry.duplicate_subject" = "Bizim tarafımızda bir sorun oldu."
+"registry.bad_write_company" = "Bizim tarafımızda bir sorun oldu."
 "company.reached_through_a_loop" = "Bizim tarafımızda bir sorun oldu."
 "audit.subject_needs_both" = "Kaydın hem türünü hem kimliğini verin."
 "audit.not_a_moment" = "{value} bir gün ya da an değil."

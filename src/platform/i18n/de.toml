@@ -952,6 +952,7 @@
 "imports.field.ignored_columns" = "Nicht gelesene Spalten"
 "registry.subject_of_a_read" = "Bei uns ist etwas schiefgelaufen."
 "registry.duplicate_subject" = "Bei uns ist etwas schiefgelaufen."
+"registry.bad_write_company" = "Bei uns ist etwas schiefgelaufen."
 "company.reached_through_a_loop" = "Bei uns ist etwas schiefgelaufen."
 "audit.subject_needs_both" = "Nennen Sie sowohl die Art des Datensatzes als auch seine ID."
 "audit.not_a_moment" = "{value} ist weder ein Datum noch ein Zeitpunkt."

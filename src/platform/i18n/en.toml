@@ -952,6 +952,7 @@
 "imports.field.ignored_columns" = "Columns not read"
 "registry.subject_of_a_read" = "Something went wrong at our end."
 "registry.duplicate_subject" = "Something went wrong at our end."
+"registry.bad_write_company" = "Something went wrong at our end."
 "company.reached_through_a_loop" = "Something went wrong at our end."
 "audit.subject_needs_both" = "Name both the kind of record and its id."
 "audit.not_a_moment" = "{value} is not a day or a moment."
