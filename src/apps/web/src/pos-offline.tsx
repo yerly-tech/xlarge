@@ -4,6 +4,20 @@
 // the clerk rings a sale here. It waits in IndexedDB with its idempotency
 // key. When the line is back the queue is sent in order, and the badge says
 // how many are still waiting, and how many of those wait for an approval.
+//
+// One sale is one `Counter`, with one key, from the moment it is begun:
+//
+//   state   | a line, a price typed | Queue, or Enter              | stored            | not stored
+//   --------|-----------------------|------------------------------|-------------------|-----------
+//   at rest | typed                 | nothing                      | -                 | -
+//   typed   | typed                 | storing; or says what is     | -                 | -
+//           |                       | typed and not added          |                   |
+//   storing | the next sale's       | nothing                      | gone, and counted | held, and said
+//   held    | the next sale's       | storing, under the same key  | -                 | -
+//
+// Pressing Queue takes the sale off the counter and the next one begins there
+// empty, so what is typed meanwhile is the next sale's and nothing is cleared
+// afterwards. The store keeps a key once.
 
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
@@ -23,11 +37,21 @@ import {
   replay,
   sendBatch,
   standing,
+  newKey,
+  type NewSale,
   type QueueStore,
   type QueuedLine,
 } from "./pos-queue";
 
 const TILL_KEY = "offline-till";
+
+/** The sale being rung up. Its key is made with it and not when it is queued. */
+type Counter = { key: string; lines: QueuedLine[]; cash: Record<string, unknown> };
+const nextSale = (): Counter => ({ key: newKey(), lines: [], cash: { cash: "" } });
+/** The one before it, on its way to the store or held because it is not there. */
+type Taken = { sale: NewSale; held: boolean } | null;
+/** The line being typed. The quantity starts at one, which nobody typed. */
+const nextLine = (): Record<string, unknown> => ({ product: "", qty: "1" });
 
 /** One id per drawn till, for the refusal a box names. */
 let nextTillId = 0;
@@ -69,28 +93,40 @@ export function PosOffline(props: {
   const [held, setHeld] = createSignal(standing([]));
   const [online, setOnline] = createSignal(lineIsUp());
   const [till, setTill] = createSignal(rememberedTill());
-  const [product, setProduct] = createSignal("");
-  // The two boxes that hold a number, with the language each was typed in.
-  const [figures, setFigures] = createSignal<Record<string, unknown>>({ qty: "1", cash: "" });
+  // What each holds keeps the language it was typed in.
+  const [sale, setSale] = createSignal(nextSale());
+  const [line, setLine] = createSignal(nextLine());
   // A refusal is its box's own, and stays until that box changes.
   const [unsure, setUnsure] = createSignal<{ qty?: Record<string, string>; cash?: Record<string, string> }>({});
   // The sale was asked for with something typed and not added to it.
   const [notAdded, setNotAdded] = createSignal(false);
   const refusedId = `xl-till-${++nextTillId}`;
-  const typeIn = (box: "qty" | "cash", text: string) => {
+  const typeIn = (box: "product" | "qty" | "cash", text: string) => {
     setUnsure({ ...unsure(), [box]: undefined });
-    if (box === "qty") setNotAdded(false);
-    setFigures(typedInto(figures(), box, text));
+    if (box === "cash") {
+      setSale({ ...sale(), cash: typedInto(sale().cash, box, text) });
+      return;
+    }
+    setNotAdded(false);
+    setLine(typedInto(line(), box, text));
   };
   /** The number in a box, or nothing when it is empty or could be two: the
    *  person is asked here, since the sale is sent when they are long gone. */
   const figureOf = (box: "qty" | "cash"): string => {
-    const figure = figureIn(figures(), box) ?? String(figures()[box] ?? "").trim();
+    const held = box === "cash" ? sale().cash : line();
+    const figure = figureIn(held, box) ?? String(held[box] ?? "").trim();
     if (typeof figure === "string") return figure;
     setUnsure({ ...unsure(), [box]: figure });
     return "";
   };
-  const [lines, setLines] = createSignal<QueuedLine[]>([]);
+  // The sale taken off the counter: being stored, or held because it was not.
+  // The handlers read this one, since two presses may come before a drawing.
+  let taken: Taken = null;
+  const [leaving, setLeaving] = createSignal<Taken>(null);
+  const take = (next: Taken): void => {
+    taken = next;
+    setLeaving(next);
+  };
   let store: QueueStore | null = null;
 
   function bag(): QueueStore {
@@ -151,7 +187,8 @@ export function PosOffline(props: {
   });
   const up = () => {
     setOnline(true);
-    void flush();
+    // One that is held is tried again, and goes with the others.
+    void (taken?.held ? queueSale() : flush());
   };
   const down = () => setOnline(false);
   window.addEventListener("online", up);
@@ -163,32 +200,43 @@ export function PosOffline(props: {
 
   function addLine(event: Event): void {
     event.preventDefault();
-    const sku = product().trim();
+    const sku = String(line().product).trim();
     const amount = figureOf("qty");
     if (!sku || !amount) return;
-    setLines([...lines(), { product: sku, qty: amount }]);
-    setProduct("");
-    setFigures({ ...figures(), qty: "1" });
+    setSale({ ...sale(), lines: [...sale().lines, { product: sku, qty: amount }] });
+    setLine(nextLine());
     setNotAdded(false);
   }
 
-  async function queueSale(): Promise<void> {
+  /** The sale on the counter when it is whole, and the next one in its place. */
+  function offTheCounter(): NewSale | null {
     const id = till().trim();
-    const taken = figureOf("cash");
-    const queued = lines();
-    // One is what the quantity starts at, and nobody typed it.
-    const left = product().trim() !== "" || !["", "1"].includes(String(figures().qty).trim());
+    const cash = figureOf("cash");
+    const { key, lines } = sale();
+    const typed = figureIn(line(), "qty");
+    const left = String(line().product).trim() !== "" || (typed !== undefined && typed !== "");
     setNotAdded(left);
-    if (left || !id || queued.length === 0 || !taken) return;
+    if (left || !id || lines.length === 0 || !cash) return null;
     rememberTill(id);
+    setSale(nextSale());
+    return { key, till: id, lines, cash };
+  }
+
+  async function queueSale(): Promise<void> {
+    if (taken && !taken.held) return;
+    const next = taken?.sale ?? offTheCounter();
+    if (!next) return;
+    take({ sale: next, held: false });
     try {
-      await enqueue(bag(), { till: id, lines: queued, cash: taken });
+      await enqueue(bag(), next);
     } catch {
+      take({ sale: next, held: true });
       return;
     }
-    setLines([]);
-    setFigures({ ...figures(), cash: "" });
+    take(null);
     await refresh();
+    // The line may have come back while it was being stored.
+    void flush();
   }
 
   const waiting = () => {
@@ -218,7 +266,7 @@ export function PosOffline(props: {
               </p>
             )}
           </Show>
-          <Show when={!online()}>
+          <Show when={!online() || leaving()?.held}>
             <form
               class="flex flex-col gap-2 border-b border-xl-stroke px-4 py-3"
               onSubmit={(event) => {
@@ -240,20 +288,17 @@ export function PosOffline(props: {
                   {t(named().product)}
                   <input
                     class="xl-input"
-                    value={product()}
+                    value={String(line().product)}
                     aria-invalid={notAdded() ? "true" : undefined}
                     aria-describedby={notAdded() ? `${refusedId}-line` : undefined}
-                    onInput={(event) => {
-                      setNotAdded(false);
-                      setProduct(event.currentTarget.value);
-                    }}
+                    onInput={(event) => typeIn("product", event.currentTarget.value)}
                   />
                 </label>
                 <label class="flex flex-col gap-1 text-sm">
                   {t(named().qty)}
                   <input
                     class="xl-input"
-                    value={String(figures().qty)}
+                    value={String(line().qty)}
                     aria-invalid={unsure().qty ? "true" : undefined}
                     aria-describedby={unsure().qty ? `${refusedId}-qty` : undefined}
                     onInput={(event) => typeIn("qty", event.currentTarget.value)}
@@ -275,9 +320,9 @@ export function PosOffline(props: {
                   {t("shell.write_till_not_added")}
                 </p>
               </Show>
-              <Show when={lines().length > 0}>
+              <Show when={sale().lines.length > 0}>
                 <ul class="text-sm text-xl-navy">
-                  <For each={lines()}>
+                  <For each={sale().lines}>
                     {(line) => (
                       <li>
                         {line.product} × {line.qty}
@@ -290,7 +335,7 @@ export function PosOffline(props: {
               {t(named().cash)}
               <input
                 class="xl-input"
-                value={String(figures().cash)}
+                value={String(sale().cash.cash)}
                 aria-invalid={unsure().cash ? "true" : undefined}
                 aria-describedby={unsure().cash ? `${refusedId}-cash` : undefined}
                 onInput={(event) => typeIn("cash", event.currentTarget.value)}
@@ -300,6 +345,15 @@ export function PosOffline(props: {
               {(figure) => (
                 <p id={`${refusedId}-cash`} role="alert" class="xl-field-error">
                   {refusalText("field.ambiguous_number", figure())}
+                </p>
+              )}
+            </Show>
+            <Show when={leaving()?.held ? leaving() : null}>
+              {(kept) => (
+                <p role="alert" class="xl-field-error">
+                  {t("shell.write_till_not_kept", {
+                    sale: kept().sale.lines.map((each) => `${each.product} × ${each.qty}`).join(", "),
+                  })}
                 </p>
               )}
             </Show>

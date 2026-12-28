@@ -834,3 +834,161 @@ test("a grid asks about a number that could be two at its cell", async ({ page }
   await expect(cell("M Blue")).toHaveAttribute("aria-invalid", "true");
   await expect(cell("M Blue")).toBeFocused();
 });
+
+/** The till with the line down: its boxes, and what the queue holds. */
+async function downTill(page: Page) {
+  await signIn(page);
+  const text = await labels(page);
+  await openEntry(page, text("pos.nav.sales"));
+  await expect(page.getByRole("heading", { level: 1, name: text("pos.title.sales"), exact: true })).toBeVisible();
+  await page.context().setOffline(true);
+  const till = page.locator(".offline-queue");
+  const box = (field: string) => till.getByLabel(text("pos.field." + field), { exact: true });
+  const queue = till.getByRole("button", { name: text("pos.action.queue_sale"), exact: true });
+  const waiting = till.locator("[data-pos-waiting]");
+  await box("till").fill("till-" + unique());
+  const add = async (product: string) => {
+    await box("product").fill(product);
+    await till.getByRole("button", { name: text("pos.action.add_line"), exact: true }).click();
+  };
+  const kept = () =>
+    page.evaluate(
+      () =>
+        new Promise<{ key: string; cash: string; lines: string }[]>((resolve, reject) => {
+          const opening = indexedDB.open("pos-offline-2", 1);
+          opening.onerror = () => reject(opening.error);
+          opening.onsuccess = () => {
+            const all = opening.result.transaction("sales").objectStore("sales").getAll();
+            all.onsuccess = () => {
+              opening.result.close();
+              resolve(all.result.map((row) => ({ key: row.key, cash: row.cash, lines: row.lines.map((line: { product: string }) => line.product).join() })));
+            };
+          };
+        }),
+    );
+  return { text, till, box, add, queue, waiting, kept };
+}
+
+/** Another writer at the till's store, which everybody else waits for. */
+async function busyStore(page: Page): Promise<() => Promise<void>> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const opening = indexedDB.open("pos-offline-2", 1);
+        opening.onsuccess = () => {
+          const tx = opening.result.transaction(["sales", "state"], "readwrite");
+          const held = window as unknown as { letGo?: boolean };
+          held.letGo = false;
+          const again = () => {
+            if (held.letGo) return;
+            tx.objectStore("state").get("nothing").onsuccess = again;
+          };
+          tx.oncomplete = () => opening.result.close();
+          again();
+          resolve();
+        };
+      }),
+  );
+  return () => page.evaluate(() => void ((window as unknown as { letGo?: boolean }).letGo = true));
+}
+
+test("a double press, and Enter held down, queue one sale", async ({ page }) => {
+  const { box, add, queue, waiting, kept } = await downTill(page);
+  await add("PAPER");
+  await box("cash").fill("120");
+  await queue.dblclick();
+  await expect(waiting).toHaveAttribute("data-pos-waiting", "1");
+  await add("INK");
+  await box("cash").fill("30");
+  for (let press = 0; press < 6; press += 1) await page.keyboard.down("Enter");
+  await page.keyboard.up("Enter");
+  await expect(waiting).toHaveAttribute("data-pos-waiting", "2");
+  await page.waitForTimeout(500);
+  const sales = await kept();
+  expect(sales.map(({ lines, cash }) => lines + " " + cash)).toEqual(["PAPER 120", "INK 30"]);
+  expect(new Set(sales.map((sale) => sale.key)).size).toBe(2);
+  const flushed = page.waitForRequest((request) => (request.postData() ?? "").includes("pos.flush_offline"));
+  await page.context().setOffline(false);
+  expect((await flushed).postDataJSON().action.context.sales).toHaveLength(2);
+});
+
+test("two tabs keep one sale of one key, and each its own", async ({ page }) => {
+  const one = await downTill(page);
+  await page.context().setOffline(false);
+  const other = await page.context().newPage();
+  const second = await downTill(other);
+  for (const at of [one, second]) {
+    await at.add("PAPER");
+    await at.box("cash").fill("120");
+  }
+  await Promise.all([one.queue.dblclick(), second.queue.dblclick()]);
+  await expect.poll(async () => (await one.kept()).length).toBe(2);
+  await page.context().setOffline(false);
+  // The same sale handed over by both.
+  const keep = (at: Page) =>
+    at.evaluate(async (from) => {
+      const { browserStore, enqueue } = await import(/* @vite-ignore */ from);
+      await enqueue(browserStore(), { key: "ab".repeat(16), till: "nobody", lines: [{ product: "PAPER", qty: "1" }], cash: "7" });
+    }, "/src/pos-queue.ts");
+  await Promise.all([keep(page), keep(other)]);
+  expect((await one.kept()).filter((sale) => sale.key === "ab".repeat(16))).toHaveLength(1);
+});
+
+test("what is rung up while a sale is being stored is the next sale", async ({ page }) => {
+  const { till, box, add, queue, waiting, kept } = await downTill(page);
+  await add("PAPER");
+  await box("cash").fill("120");
+  const free = await busyStore(page);
+  await queue.click();
+  await add("INK");
+  await box("cash").fill("200");
+  // Still being stored: a press does nothing, and takes nothing.
+  await queue.click();
+  await box("product").fill("PEN");
+  await free();
+  await expect(waiting).toHaveAttribute("data-pos-waiting", "1");
+  await expect(till.getByRole("listitem")).toHaveText([/INK/]);
+  await expect(box("cash")).toHaveValue("200");
+  await expect(box("product")).toHaveValue("PEN");
+  await box("product").fill("");
+  await queue.click();
+  await expect(waiting).toHaveAttribute("data-pos-waiting", "2");
+  expect((await kept()).map(({ lines, cash }) => lines + " " + cash)).toEqual(["PAPER 120", "INK 200"]);
+  await expect(till.getByRole("listitem")).toHaveCount(0);
+  await expect(box("cash")).toHaveValue("");
+});
+
+test("a sale the browser could not store is told, and stored by the next press", async ({ page }) => {
+  const { text, till, box, add, queue, waiting, kept } = await downTill(page);
+  await add("PAPER");
+  await box("cash").fill("120");
+  await page.evaluate(() => {
+    const add = IDBObjectStore.prototype.add;
+    IDBObjectStore.prototype.add = function () {
+      IDBObjectStore.prototype.add = add;
+      throw new DOMException("full", "QuotaExceededError");
+    };
+  });
+  await queue.click();
+  await expect(till.getByRole("alert")).toContainText(text("shell.write_till_not_kept").replace("{sale}", "PAPER × 1"));
+  await add("INK");
+  await queue.click();
+  await expect(waiting).toHaveAttribute("data-pos-waiting", "1");
+  await expect(till.getByRole("alert")).toHaveCount(0);
+  await expect(till.getByRole("listitem")).toHaveText([/INK/]);
+  expect((await kept()).map(({ lines, cash }) => lines + " " + cash)).toEqual(["PAPER 120"]);
+});
+
+test("a quantity of 1 typed by hand is something typed", async ({ page }) => {
+  const { text, till, box, add, queue, waiting } = await downTill(page);
+  await add("PAPER");
+  await box("cash").fill("120");
+  await box("qty").fill("");
+  await box("qty").fill("1");
+  await queue.click();
+  await expect(till.getByRole("alert")).toContainText(text("shell.write_till_not_added"));
+  await expect(waiting).toHaveCount(0);
+  await box("qty").fill("");
+  await queue.click();
+  await expect(waiting).toHaveAttribute("data-pos-waiting", "1");
+});

@@ -1,0 +1,2 @@
+- One press at the offline till queues one sale. A sale has its key from the moment it is begun, so a double press, Enter held down or a second tab cannot store it twice. What is added or typed while it is being stored is the next sale and stays. A sale the device could not store is said, kept in sight and stored by the next press. A quantity of 1 typed by hand counts as something typed.
+- Enter in a value corrected in place saves what stood there at that press, and nothing typed later. After a save that never arrived, Enter sends the same value again.

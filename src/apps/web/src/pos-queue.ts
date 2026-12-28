@@ -106,7 +106,8 @@ export type Mark = { batch: string; stands: NonNullable<StoredSale["stands"]> };
 export interface QueueStore {
   /** Every waiting sale, earliest first. */
   list(): Promise<StoredSale[]>;
-  /** Keep a sale at the next number, in one step. A number is used once. */
+  /** Keep a sale at the next number, in one step. A number is used once, and
+   *  so is a key: the same sale handed over again is the one already kept. */
   append(sale: NewSale): Promise<StoredSale>;
   /** Mark the sales of a batch, all of them or none. */
   mark(sent: readonly Sent[], mark: Mark): Promise<void>;
@@ -139,6 +140,8 @@ export function memoryStore(): QueueStore {
       return rows.slice();
     },
     async append(sale) {
+      const kept = rows.find((row) => row.key === sale.key);
+      if (kept) return kept;
       last += 1;
       const stored = withSeq(sale, last);
       rows.push(stored);
@@ -258,8 +261,12 @@ export function browserStore(): QueueStore {
     }),
     append: (sale) => takingOver<StoredSale>((sales, next, say) => {
       const stored = withSeq(sale, next());
-      sales.add(stored);
-      say(stored);
+      const request = sales.getAll();
+      request.onsuccess = () => {
+        const kept = (request.result as StoredSale[]).find((row) => row.key === stored.key);
+        if (!kept) sales.add(stored);
+        say(kept ?? stored);
+      };
     }),
     mark: (sent, mark) => toSent(sent, (sales, row) => sales.put({ ...row, ...mark })),
     remove: (sent) => toSent(sent, (sales, row) => sales.delete(row.seq)),

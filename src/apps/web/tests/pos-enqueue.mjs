@@ -18,6 +18,13 @@ if (waiting.length !== 2) throw new Error(`one sale replaced the other (${waitin
 const keys = new Set(waiting.map((row) => row.key));
 if (keys.size !== 2) throw new Error("the two sales share a key");
 
+// The same sale handed over twice, by a second press or a second tab, is one.
+const pressed = memoryStore();
+const named = { ...sale, key: "ab".repeat(16) };
+await Promise.all([enqueue(pressed, named), enqueue(pressed, named)]);
+const once = await pressed.list();
+if (once.length !== 1) throw new Error(`one sale is in the queue ${once.length} times`);
+
 let appends = 0;
 const atomic = {
   async append(body) {
