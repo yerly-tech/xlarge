@@ -976,6 +976,249 @@ fn a_tall_last_row_and_its_payment_code_all_reach_the_paper() {
     }
 }
 
+/// One run of letters on the paper: where it starts and ends, where it stands,
+/// and how big it is.
+#[derive(Debug, Clone)]
+struct Stood {
+    page: usize,
+    left: f64,
+    right: f64,
+    base: f64,
+    size: f64,
+    text: String,
+}
+
+/// Every run of letters on the paper, once none was found outside the margins
+/// or over another. A space at the end of a line may stand where it likes.
+fn all_on_paper(table: &Table, what: &str) -> Vec<Stood> {
+    use typst::layout::{Frame, FrameItem, Point};
+    fn walk(frame: &Frame, from: Point, page: usize, into: &mut Vec<Stood>) {
+        for (at, item) in frame.items() {
+            let at = from + *at;
+            match item {
+                FrameItem::Group(group) => walk(&group.frame, at, page, into),
+                FrameItem::Text(run) => {
+                    let said = run.text.trim_end().len();
+                    let width: f64 = run
+                        .glyphs
+                        .iter()
+                        .filter(|glyph| usize::from(glyph.range.start) < said)
+                        .map(|glyph| glyph.x_advance.at(run.size).to_pt())
+                        .sum();
+                    if said > 0 {
+                        into.push(Stood {
+                            page,
+                            left: at.x.to_pt(),
+                            right: at.x.to_pt() + width,
+                            base: at.y.to_pt(),
+                            size: run.size.to_pt(),
+                            text: run.text[..said].to_owned(),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let margin = match table.paper {
+        Paper::A4 => 20.0,
+        Paper::Roll => 3.0,
+    } * 72.0
+        / 25.4;
+    let document = laid_out(table).expect("a laid out page");
+    let mut all = Vec::new();
+    for (number, page) in document.pages().iter().enumerate() {
+        let from = all.len();
+        walk(&page.frame, Point::zero(), number, &mut all);
+        let (width, height) = (page.frame.width().to_pt(), page.frame.height().to_pt());
+        for (at, one) in all.iter().enumerate().skip(from) {
+            assert!(
+                one.left >= margin - 0.1 && one.right <= width - margin + 0.1 && one.base < height,
+                "{what}: off the paper: {one:?}"
+            );
+            for other in &all[from..at] {
+                assert!(
+                    (one.base - other.base).abs() >= 0.7 * one.size.min(other.size)
+                        || one.left >= other.right - 0.05
+                        || other.left >= one.right - 0.05,
+                    "{what}: {one:?} lies over {other:?}"
+                );
+            }
+        }
+    }
+    all
+}
+
+/// A receipt or an invoice of one line: its words, and as many figures.
+fn figured(paper: Paper, words: &[&str], figures: &[&str]) -> Table {
+    let labels = ["Net", "Tax", "Total", "Paid", "Still to be paid"];
+    let mut columns: Vec<Column> = Vec::new();
+    let mut row = serde_json::Map::new();
+    for (at, word) in words.iter().enumerate() {
+        columns.push(Column::new(format!("w{at}"), "Item"));
+        row.insert(format!("w{at}"), serde_json::json!(word));
+    }
+    for (at, figure) in figures.iter().enumerate() {
+        columns.push(Column::new(format!("f{at}"), labels[at]).numeric());
+        row.insert(format!("f{at}"), serde_json::json!(figure));
+    }
+    Table::new("Receipt", columns, vec![serde_json::Value::Object(row)]).with_paper(paper)
+}
+
+#[test]
+fn a_figure_is_never_cut_and_never_lies_over_another() {
+    for paper in [Paper::A4, Paper::Roll] {
+        for count in 1..=5 {
+            for digits in [4, 12, 20, 26, 34, 48] {
+                for words in [&[][..], &["Filter paper"], &["Filter paper", "Shelf"]] {
+                    // Each figure its own, so one printed for another is seen.
+                    let figures: Vec<String> = (1..=count)
+                        .map(|at| {
+                            format!("{at}{}.00", "2345678901".repeat(5).split_at(digits - 1).0)
+                        })
+                        .collect();
+                    let given: Vec<&str> = figures.iter().map(String::as_str).collect();
+                    let table = figured(paper, words, &given).with_closing(vec![Line {
+                        label: "The whole amount to be paid by the day named above".into(),
+                        value: format!("7{}", figures[0]),
+                    }]);
+                    let what = format!("{paper:?}, {count} figures of {digits}, {words:?}");
+                    let stood = all_on_paper(&table, &what);
+                    for figure in figures.iter().chain([&format!("7{}", figures[0])]) {
+                        let found: Vec<_> =
+                            stood.iter().filter(|run| run.text == *figure).collect();
+                        assert_eq!(found.len(), 1, "{what}: {figure} in {stood:?}");
+                        assert!(found[0].size >= 6.0, "{what}: too small to read");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn figures_get_smaller_then_stand_under_their_words_then_one_to_a_line() {
+    let of = |digits: usize| format!("{}.00", "1234567890".repeat(6).split_at(digits).0);
+    let stood = |digits: usize| {
+        let (net, tax) = (of(digits), of(digits).replacen('1', "9", 1));
+        let table = figured(Paper::Roll, &["Filter"], &[&net, &tax]);
+        let all = all_on_paper(&table, &format!("{digits} digits"));
+        let one = |text: &str| {
+            all.iter()
+                .find(|run| run.text == text)
+                .cloned()
+                .expect("a run")
+        };
+        (one("Filter"), one(&net), one(&tax))
+    };
+    let (word, net, tax) = stood(12);
+    assert_eq!((word.base, net.base, net.size), (net.base, tax.base, 7.0));
+    let (word, net, tax) = stood(28);
+    assert_eq!((word.base, net.base), (net.base, tax.base));
+    assert!((6.0..7.0).contains(&net.size), "{net:?}");
+    let (word, net, tax) = stood(32);
+    assert!(
+        word.base < net.base && net.base == tax.base,
+        "{net:?} {tax:?}"
+    );
+    let (word, net, tax) = stood(48);
+    assert!(
+        word.base < net.base && net.base < tax.base,
+        "{net:?} {tax:?}"
+    );
+    assert_eq!(net.size, 7.0);
+}
+
+#[test]
+fn a_word_with_no_space_in_it_breaks_inside_its_own_column() {
+    let long = format!("{}END", "W".repeat(140));
+    let line = |label: &str, value: &str| Line {
+        label: label.into(),
+        value: value.into(),
+    };
+    for paper in [Paper::A4, Paper::Roll] {
+        let columns = vec![
+            Column::new("item", "Item"),
+            Column::new("note", "Note"),
+            Column::new("place", "Place"),
+            Column::new("amount", "Amount").numeric(),
+        ];
+        let row = |note: &str, place: &str, amount: &str| serde_json::json!({"item":"Water","note":note,"place":place,"amount":amount});
+        let rows = vec![row("short", "Hall", "10.00"), row(&long, "Well", "1250.50")];
+        let table = Table::new(format!("Invoice {long}"), columns, rows)
+            .with_paper(paper)
+            .with_marks(vec![long.clone()])
+            .with_footer(long.clone())
+            .with_qr("pay", Some(long.clone()))
+            .with_blocks(vec![
+                Block::Lines {
+                    lines: vec![line("Customer", &long), line(&long, "a customer")],
+                },
+                Block::Table,
+                Block::Totals {
+                    lines: vec![line("Total", "1260.50"), line(&long, "0.00")],
+                },
+                Block::Text {
+                    label: Some(long.clone()),
+                    text: format!("Thanks {long} again\n{long}"),
+                },
+                Block::Signatures {
+                    lines: vec![line("Prepared by", &long), line(&long, "A. Person")],
+                },
+            ]);
+        let stood = all_on_paper(&table, &format!("{paper:?}"));
+        let pages = stood.last().map_or(0, |run| run.page) + 1;
+        let said: String = stood.iter().map(|run| run.text.as_str()).collect();
+        // Twelve in the document, and the footer's on each page.
+        assert_eq!(said.matches("END").count(), 12 + pages, "{paper:?}: {said}");
+        let letters = said.matches('W').count() - ["Water", "Water", "Well"].len();
+        assert_eq!(letters, 140 * (12 + pages), "{paper:?}");
+        for whole in ["Hall", "Well", "10.00", "1250.50", "1260.50"] {
+            assert_eq!(
+                stood.iter().filter(|run| run.text == whole).count(),
+                1,
+                "{whole}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_word_that_fits_is_not_broken_and_one_with_a_hyphen_breaks_there() {
+    let columns = vec![Column::new("a", "A"), Column::new("b", "B")];
+    let note = "a donaudampfschiff goes by a-very-long-address-with-many-hyphens-in-it-and-more@example.com";
+    let table = Table::new(
+        "Words",
+        columns,
+        vec![serde_json::json!({"a": note, "b": "x"})],
+    )
+    .with_paper(Paper::Roll);
+    let stood = all_on_paper(&table, "words");
+    assert!(
+        stood
+            .iter()
+            .any(|run| run.text.contains("donaudampfschiff"))
+    );
+    assert!(stood.iter().any(|run| run.text.ends_with('-')), "{stood:?}");
+}
+
+#[test]
+fn a_long_line_at_the_bottom_of_a_roll_is_all_on_the_paper() {
+    let footer = "A company with a very long name for its trade and industry, limited · 2026-12-28 18:40 · printed at the counter by hand";
+    let table = figured(Paper::Roll, &["Filter"], &["1.00"]);
+    let short = laid_out(&table.clone().with_footer("Thanks")).unwrap();
+    let long = laid_out(&table.clone().with_footer(footer)).unwrap();
+    let height = |it: &typst_layout::PagedDocument| it.pages()[0].frame.height().to_pt();
+    assert!(height(&long) > height(&short) + 6.0);
+    assert_eq!(long.pages().len(), 1);
+    let stood = all_on_paper(&table.with_footer(footer), "a long footer");
+    let said: Vec<&str> = stood.iter().flat_map(|run| run.text.split(' ')).collect();
+    assert!(
+        footer.split(' ').all(|word| said.contains(&word)),
+        "{said:?}"
+    );
+}
+
 #[test]
 fn short_rows_keep_their_payment_code_beside_what_stands_before_it() {
     for count in [1, 42, 43, 44, 200] {
