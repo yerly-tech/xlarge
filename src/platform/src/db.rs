@@ -26,8 +26,8 @@ mod sign_in;
 #[cfg(test)]
 mod tests;
 
-#[cfg(feature = "test-support")]
 pub use conn::Conn;
+#[cfg(feature = "test-support")]
 pub use guarded::conflict_once;
 pub(crate) use guarded::first_real_error;
 use guarded::use_database;
