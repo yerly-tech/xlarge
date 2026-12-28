@@ -481,6 +481,7 @@ async fn restore_enables_required_modules_and_keeps_their_terms()
         Some("2099-01-01T00:00:00Z".parse().expect("term"))
     );
     assert!(report.not_granted.is_empty());
+    assert_eq!(report.required.len(), 4, "{report:?}");
     for module in ["products", "invoice", "accounting", "uom"] {
         assert!(
             report.required.iter().any(|key| key == module),
@@ -524,6 +525,10 @@ async fn an_ended_term_blocks_every_dependent_on_either_side_of_export()
         }
         let rows = entitlement::list(&db, "copy").await?;
         assert_eq!(report.expired, ["uom"]);
+        assert_eq!(report.blocked_by["products"], "uom");
+        assert_eq!(report.blocked_by["accounting"], "invoice");
+        assert_eq!(report.blocked_by["invoice"], "products");
+        assert_eq!(report.blocked_by["bank"], "invoice");
         let ended = rows
             .iter()
             .find(|row| row.module == "uom")
@@ -558,4 +563,60 @@ fn the_operator_and_password_help_use_the_reader_s_words() {
     assert!(say("de", "auth.reset_no_mail", &[]).contains("ausgeben"));
     // turkish-on-purpose: the person running the server, in everyday Turkish.
     assert!(say("tr", "auth.reset_no_mail", &[]).contains("Sunucuyu yöneten kişi"));
+}
+
+// Both paths use the same instant. A grant that ends later does not shorten
+// its dependent's saved term. The runtime policy for that case is #422.
+async fn check_terms(db: &Db, key: &str) -> xlarge_platform::error::Result<()> {
+    let rows = xlarge_platform::entitlement::list(db, key).await?;
+    let units = rows.iter().find(|row| row.module == "uom").expect("units");
+    let products = rows
+        .iter()
+        .find(|row| row.module == "products")
+        .expect("products");
+    let end = "2099-01-01T00:00:00Z".parse().expect("term");
+    assert_eq!(units.until, Some(end));
+    assert_eq!(products.until, None);
+    assert!(units.is_live() && products.is_live());
+    assert!(!units.is_live_at(end));
+    assert!(products.is_live_at(end));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_direct_grant_keeps_its_term_when_its_dependency_ends()
+-> xlarge_platform::error::Result<()> {
+    use xlarge_platform::entitlement;
+    let (db, _) = an_apiary().await;
+    let until = "2099-01-01T00:00:00Z".parse().expect("term");
+    entitlement::grant(&db, "apiary", "uom", None, Some(until)).await?;
+    entitlement::grant(&db, "apiary", "products", None, None).await?;
+    check_terms(&db, "apiary").await
+}
+
+#[tokio::test]
+async fn a_restored_grant_keeps_its_term_when_its_dependency_ends()
+-> xlarge_platform::error::Result<()> {
+    let dump = edited_takeout(
+        &["products", "uom"],
+        &[],
+        serde_json::json!({"uom":{"until":"2099-01-01T00:00:00Z"}}),
+    )
+    .await?;
+    let db = Db::in_memory().await?;
+    let to = tenant::Landing {
+        key: "copy",
+        name: "",
+        over_deleted: false,
+    };
+    let (_, report) = xlarge::restore_onto(
+        &db,
+        &Store::in_memory(),
+        to,
+        || Ok(std::io::Cursor::new(dump.as_bytes())),
+        "move",
+    )
+    .await?;
+    assert!(report.is_empty(), "{report:?}");
+    check_terms(&db, "copy").await
 }

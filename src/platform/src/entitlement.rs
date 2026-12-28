@@ -37,7 +37,12 @@ impl Entitlement {
     /// Whether this row allows the module right now. A row that is switched off
     /// or has run out is a row, and it still means no.
     pub fn is_live(&self) -> bool {
-        self.enabled && self.until.is_none_or(|until| until > Utc::now())
+        self.is_live_at(Utc::now())
+    }
+
+    /// Evaluate this grant at a specific instant without changing its term.
+    pub fn is_live_at(&self, at: DateTime<Utc>) -> bool {
+        self.enabled && self.until.is_none_or(|until| until > at)
     }
 }
 

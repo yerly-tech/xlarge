@@ -245,9 +245,13 @@ Import keeps the workspace name unless you pass `--name`. For older takeouts
 without a name, it uses the previous name on a deleted key or the new key.
 It restores grant notes, expiry dates and read-only access for modules this
 server can grant. A module stays off unless an active module needs it. Import
-names the modules it switches on for that reason. It keeps expired grants
-as expired and lists both unavailable modules and the modules that depend
-on them. The rest of the workspace is restored as usual.
+names only modules that were off in the source workspace as switched back
+on. It keeps expired grants as expired. For each module it cannot enable
+because a dependency is unavailable, it names that dependency too.
+
+At startup, if a new module in the workspace's kind or bundle needs a
+module that is off, expired or held back by the server, the server records
+the new module as disabled and logs the refusal. A restart leaves it off.
 
 A takeout made by an older build is brought up to this one as it is restored.
 

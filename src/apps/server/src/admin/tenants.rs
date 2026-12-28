@@ -361,6 +361,10 @@ pub(crate) async fn tenant_command(db: &Db, store: &Store, command: TenantComman
             for module in report.not_granted {
                 if report.expired.contains(&module) {
                     eprintln!("The grant for module {module:?} has expired.");
+                } else if let Some(dependency) = report.blocked_by.get(&module) {
+                    eprintln!(
+                        "This server could not grant module {module:?} because it needs {dependency:?}."
+                    );
                 } else {
                     eprintln!("This server could not grant module {module:?}.");
                 }

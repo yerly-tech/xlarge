@@ -487,9 +487,11 @@ pub async fn remove_what_this_build_does_not_define(
 pub struct GrantReport {
     /// Includes expired grants and modules blocked by a missing dependency.
     pub not_granted: Vec<String>,
-    /// Modules enabled only to satisfy another grant.
+    /// Modules switched off at the source that had to be enabled here.
     pub required: Vec<String>,
     pub expired: Vec<String>,
+    /// Each blocked module and a direct dependency that prevented its grant.
+    pub blocked_by: BTreeMap<String, String>,
 }
 
 impl GrantReport {

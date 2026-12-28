@@ -8,17 +8,11 @@ fn a_takeout_cannot_grant_an_enterprise_module() {
     let switched_on = vec!["campaigns".to_string(), "partners".into(), "absent".into()];
     let (granted, skipped) = grants(&manifests, &switched_on, |m| Free(None).gives(m));
     assert_eq!(granted, ["partners"]);
-    assert_eq!(
-        skipped.into_iter().collect::<Vec<_>>(),
-        ["absent", "campaigns"]
-    );
+    assert_eq!(skipped.not_granted, ["absent", "campaigns"]);
     let free = Free(Some(BTreeSet::new()));
     let (granted, skipped) = grants(&manifests, &switched_on, |m| free.gives(m));
     assert!(granted.is_empty());
-    assert_eq!(
-        skipped.into_iter().collect::<Vec<_>>(),
-        ["absent", "campaigns", "partners"]
-    );
+    assert_eq!(skipped.not_granted, ["absent", "campaigns", "partners"]);
 }
 
 /// The free list is read at boot and refused there when it names
@@ -613,7 +607,75 @@ fn grants_keep_exactly_the_complete_branches_of_random_dependency_graphs() {
         let (live, refused) = grants(&manifests, &roots, |m| allowed.contains(&m.key));
         assert_eq!(live.into_iter().collect::<BTreeSet<_>>(), expected);
         for key in &roots {
-            assert_eq!(refused.contains(key), !expected.contains(key));
+            assert_eq!(refused.not_granted.contains(key), !expected.contains(key));
         }
     }
+}
+
+#[tokio::test]
+async fn arrivals_refuse_a_switched_off_dependency() -> Result<()> {
+    refused_arrival("off").await
+}
+
+#[tokio::test]
+async fn arrivals_refuse_an_expired_dependency() -> Result<()> {
+    refused_arrival("expired").await
+}
+
+#[tokio::test]
+async fn arrivals_refuse_a_held_back_dependency() -> Result<()> {
+    refused_arrival("held").await
+}
+
+async fn refused_arrival(reason: &str) -> Result<()> {
+    let db = Db::in_memory().await?;
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await?;
+    // A private name keeps the server-wide hold out of concurrent tests.
+    let key = format!("units_{reason}");
+    let mut manifests = modules::manifests()?;
+    for m in &mut manifests {
+        match m.key.as_str() {
+            "uom" => m.key = key.clone(),
+            "products" => m.depends_on = vec![key.clone()],
+            _ => (),
+        }
+    }
+    let until = (reason == "expired").then_some(chrono::DateTime::UNIX_EPOCH);
+    entitlement::grant(&db, "acme", &key, None, until).await?;
+    if reason == "off" {
+        entitlement::revoke(&db, "acme", &key).await?;
+    }
+    if reason == "held" {
+        entitlement::hold_back(&key, true);
+    }
+    let log = xlarge_platform::test_support::log::read(tracing::Level::WARN);
+    let wants = ["products".into(), "partners".into()];
+    let result = switch_arrivals(&db, "acme", &manifests, &Free(None), &wants).await;
+    if reason == "held" {
+        entitlement::hold_back(&key, false);
+    }
+    assert_eq!(result?, ["partners"]);
+    let rows = entitlement::list(&db, "acme").await?;
+    assert!(rows.iter().any(|r| r.module == "products" && !r.enabled));
+    assert!(
+        log.text().contains("products") && log.text().contains(&key),
+        "{}",
+        log.text()
+    );
+    assert!(
+        switch_arrivals(&db, "acme", &manifests, &Free(None), &wants)
+            .await?
+            .is_empty()
+    );
+    Ok(())
 }

@@ -492,27 +492,23 @@ fn restore_grants(
         .filter(|key| !origin.switched_off.contains(key))
         .cloned()
         .collect();
-    let (wanted, mut blocked) = grants(manifests, &roots, |m| {
+    let (wanted, mut report) = grants(manifests, &roots, |m| {
         !entitlement::is_held_back(&m.key)
             && !expired.contains(&m.key)
             && (free.gives(m) || sources.contains_key(&m.key))
     });
     // A term that ended before export is already in switchedOff. Report
     // and preserve it just like one that ended on the way here.
-    blocked.extend(expired.iter().cloned());
-    let required = wanted
+    report.not_granted.extend(expired.iter().cloned());
+    report.not_granted.sort();
+    report.not_granted.dedup();
+    report.expired = expired.into_iter().collect();
+    report.required = wanted
         .iter()
-        .filter(|key| !roots.contains(key))
+        .filter(|key| origin.switched_off.contains(key))
         .cloned()
         .collect();
-    (
-        wanted,
-        GrantReport {
-            not_granted: blocked.into_iter().collect(),
-            required,
-            expired: expired.into_iter().collect(),
-        },
-    )
+    (wanted, report)
 }
 
 /// Walk from each requested module down to the first unavailable dependency.
@@ -522,7 +518,7 @@ pub(super) fn grants(
     manifests: &[ModuleManifest],
     roots: &[String],
     allowed: impl Fn(&ModuleManifest) -> bool,
-) -> (Vec<String>, BTreeSet<String>) {
+) -> (Vec<String>, GrantReport) {
     let mut visited = BTreeSet::new();
     let mut blocked = BTreeSet::new();
     let mut pending = roots.to_vec();
@@ -537,16 +533,27 @@ pub(super) fn grants(
             }
         }
     }
-    pending.extend(blocked.iter().cloned());
-    while let Some(key) = pending.pop() {
+    // Record one direct cause on a shortest path to a refusal. Even in a
+    // cycle, following the reported causes always ends at the unavailable module.
+    let mut blocked_by = BTreeMap::new();
+    let mut queue = std::collections::VecDeque::from_iter(blocked.iter().cloned());
+    while let Some(key) = queue.pop_front() {
         for parent in dependents(manifests, &key) {
             if visited.contains(&parent) && blocked.insert(parent.clone()) {
-                pending.push(parent);
+                blocked_by.insert(parent.clone(), key.clone());
+                queue.push_back(parent);
             }
         }
     }
     let wanted = dependencies(manifests, roots, |m| !blocked.contains(&m.key));
-    (wanted, blocked)
+    (
+        wanted,
+        GrantReport {
+            not_granted: blocked.into_iter().collect(),
+            blocked_by,
+            ..GrantReport::default()
+        },
+    )
 }
 
 /// A module a workspace's kind or bundles wanted, which this build is the
@@ -574,21 +581,7 @@ pub async fn arrivals(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<Stri
     let manifests = modules::manifests()?;
     let free = Free::on(db).await?;
     let wants: Vec<String> = chosen.iter().flat_map(|p| p.modules.clone()).collect();
-    let rows: BTreeSet<String> = entitlement::list(db, tenant)
-        .await?
-        .into_iter()
-        .map(|row| row.module)
-        .collect();
-    let new: Vec<String> = free
-        .keep(&manifests, given(&manifests, &wants))
-        .into_iter()
-        .filter(|key| !rows.contains(key))
-        .collect();
-    if new.is_empty() {
-        return Ok(new);
-    }
-    let platform = db.platform().await?;
-    let switched = entitlement::switch_on_in(&platform, tenant, &new, ARRIVED).await?;
+    let switched = switch_arrivals(db, tenant, &manifests, &free, &wants).await?;
     for key in &switched {
         modules::enable(handle, key).await?;
     }
@@ -596,4 +589,43 @@ pub async fn arrivals(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<Stri
         tracing::info!(tenant, ?switched, "modules arrived with this build");
     }
     Ok(switched)
+}
+
+pub(super) async fn switch_arrivals(
+    db: &Db,
+    tenant: &str,
+    manifests: &[ModuleManifest],
+    free: &Free,
+    wants: &[String],
+) -> Result<Vec<String>> {
+    let rows: BTreeMap<_, _> = entitlement::list(db, tenant)
+        .await?
+        .into_iter()
+        .map(|row| (row.module.clone(), row.is_live()))
+        .collect();
+    let new: Vec<String> = free
+        .keep(manifests, given(manifests, wants))
+        .into_iter()
+        .filter(|key| !rows.contains_key(key))
+        .collect();
+    if new.is_empty() {
+        return Ok(new);
+    }
+    // Existing rows keep their terms and switches. A new module can use
+    // another arrival only if its whole dependency chain is available.
+    let (wanted, report) = grants(manifests, &new, |m| {
+        !entitlement::is_held_back(&m.key)
+            && (new.contains(&m.key) || rows.get(&m.key) == Some(&true))
+    });
+    for module in &report.not_granted {
+        if new.contains(module) {
+            entitlement::restore_disabled(db, tenant, module, None).await?;
+            tracing::warn!(tenant, module, blocked_by = ?report.blocked_by.get(module), "new module could not be granted");
+        }
+    }
+    let arrivals: Vec<_> = wanted.into_iter().filter(|key| new.contains(key)).collect();
+    if arrivals.is_empty() {
+        return Ok(arrivals);
+    }
+    entitlement::switch_on_in(&db.platform().await?, tenant, &arrivals, ARRIVED).await
 }
