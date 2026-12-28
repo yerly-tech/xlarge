@@ -1,10 +1,19 @@
 use super::*;
 
 /// What stands before the hash of a password somebody else set, until the
-/// account's own person chooses one: whoever set it knows it. Signing in with
-/// it does not take the mark away, because nobody can say which of the two
-/// signed in.
-pub(super) const GIVEN: &str = "given:";
+/// account's own person chooses one: whoever set it knows it. It is
+/// `given:<who set it>:<hash>`. Signing in with it does not take the mark
+/// away, because nobody can say which of the two signed in.
+const GIVEN: &str = "given:";
+
+/// The hash alone, whoever set the password.
+pub(super) fn hash_alone(stored: String) -> String {
+    stored
+        .strip_prefix(GIVEN)
+        .and_then(|rest| rest.split_once(':'))
+        .map(|(_, hash)| hash.to_string())
+        .unwrap_or(stored)
+}
 
 /// Ends every living code and reset link of the account in `$who`: each was
 /// made for what the account could do then.
@@ -20,11 +29,11 @@ macro_rules! end_living_codes {
 /// it is given more than they were trusted with: a password they set, with the
 /// sessions it opened, and an API key made by somebody who is no owner. An
 /// account left with no password waits for a code again, as a new one does. A
-/// password its own person chose stays.
+/// password its own person chose stays. `$but` narrows which given ones end.
 macro_rules! end_what_others_hold {
-    () => {
-        "LET $given = (SELECT VALUE id FROM $who
-             WHERE string::starts_with(password_hash ?? '', 'given:'));
+    ($($but:literal)?) => {
+        concat!("LET $given = (SELECT VALUE id FROM $who
+             WHERE string::starts_with(password_hash ?? '', 'given:')", $($but,)? ");
          IF array::len($given) > 0 {
              UPDATE $who SET password_hash = NONE,
                  state = IF state = 'active' THEN 'invited' ELSE state END;
@@ -33,7 +42,7 @@ macro_rules! end_what_others_hold {
          };
          UPDATE api_key SET revoked_at = time::now()
              WHERE user = $who AND revoked_at = NONE AND created_by != $who
-               AND created_by.role != NONE AND created_by.role != 'owner';"
+               AND created_by.role != NONE AND created_by.role != 'owner';")
     };
 }
 
@@ -289,8 +298,14 @@ pub async fn set_password(handle: &Handle, email: &str, password: &str) -> Resul
 /// A password somebody else gives an account, which they therefore know. It
 /// opens the account until its person chooses their own, and does not survive
 /// the account being given more ([`set_role`]).
-pub(crate) async fn give_password(handle: &Handle, email: &str, password: &str) -> Result<User> {
-    store_password(handle, email, [GIVEN, &hash_password(password)?].concat()).await
+pub(crate) async fn give_password(
+    handle: &Handle,
+    email: &str,
+    password: &str,
+    by: &str,
+) -> Result<User> {
+    let hash = hash_password(password)?;
+    store_password(handle, email, format!("{GIVEN}{by}:{hash}")).await
 }
 
 async fn store_password(handle: &Handle, email: &str, hash: String) -> Result<User> {
@@ -456,7 +471,8 @@ pub(crate) async fn is_the_last_owner(handle: &Handle, user: &User) -> Result<bo
 
 /// What an account is given beside its role: a permission, or an owner's
 /// authority. Every living code of it ends first, and what somebody else
-/// holds to get in, as with a higher role ([`set_role`]).
+/// holds to get in, as with a higher role ([`set_role`]), but for a password
+/// an owner set: an owner gains nothing from what an owner gives here.
 async fn store_more(handle: &Handle, id: &str, set: &str, more: serde_json::Value) -> Result<User> {
     let mut committed = handle
         .guarded(format!(
@@ -465,7 +481,10 @@ async fn store_more(handle: &Handle, id: &str, set: &str, more: serde_json::Valu
              UPDATE $who SET {set}, version += 1;
              RETURN (SELECT {USER_FIELDS} FROM ONLY type::record('app_user', $id));",
             codes = end_living_codes!(),
-            held = end_what_others_hold!(),
+            held = end_what_others_hold!(
+                " AND array::len(SELECT VALUE id FROM app_user WHERE role = 'owner'
+                    AND record::id(id) = string::split($parent.password_hash, ':')[1]) = 0"
+            ),
         ))
         .bind("id", id.to_string())
         .bind("more", more)

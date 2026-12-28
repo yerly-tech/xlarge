@@ -114,13 +114,14 @@ transaction that writes the role:
 - every living sign-in code and reset link of the account ends, up or down;
 - unless the new role is a step down, a password somebody else set ends with the
   sessions it opened, and the account waits for a code again. Such a password is
-  stored with `given:` before its hash until the person chooses their own.
+  stored as `given:<who set it>:<hash>` until the person chooses their own.
   Signing in with it does not make it theirs: whoever set it could have;
 - in the same case an API key ends when its maker is neither the person nor an
   owner. One an owner made keeps following its person's role.
 
-`identity.give` and `identity.delegate` end the same things, and only an owner
-may then renew the code or set the password of that account. A sign-in that was
+`identity.give` and `identity.delegate` end the same things, but for a password
+an owner set, and only an owner may then renew the code or set the password of
+that account. A sign-in that was
 let through before the role changed opens no session after it. A password set
 before this rule has no mark and counts as the person's own.
 

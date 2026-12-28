@@ -646,12 +646,7 @@ async fn password_hash_of(handle: &Handle, user_id: &str) -> Result<Option<Strin
         .map_err(AppError::from)?;
     let hashes: Vec<Option<String>> = response.take(0).map_err(AppError::from)?;
     // The hash alone: who set it matters when the account is given more.
-    Ok(hashes.into_iter().flatten().next().map(|stored| {
-        stored
-            .strip_prefix(users::GIVEN)
-            .map(str::to_string)
-            .unwrap_or(stored)
-    }))
+    Ok(hashes.into_iter().flatten().next().map(users::hash_alone))
 }
 
 /// The kinds of principal the platform makes itself. An outside actor is

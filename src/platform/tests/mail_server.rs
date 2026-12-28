@@ -1267,6 +1267,41 @@ async fn a_delegation_and_an_added_permission_end_the_ways_in_somebody_else_hold
     Ok(())
 }
 
+/// An owner who set a password gains nothing from what an owner then gives the
+/// account, so its person is not locked out. A manager who set it does.
+#[tokio::test]
+async fn a_delegation_ends_a_managers_password_and_keeps_an_owners() -> Result<()> {
+    let ready = ready().await?;
+    for (email, setter, stays) in [
+        ("ownerset@acme.com", &ready.owner, true),
+        ("managerset@acme.com", &ready.manager, false),
+    ] {
+        let made = ready
+            .call(
+                &ready.owner,
+                "identity.invite",
+                serde_json::json!({"email": email, "role": "manager"}),
+            )
+            .await?;
+        given_a_password(&ready, setter, email).await?;
+        ready
+            .call(
+                &ready.owner,
+                "identity.delegate",
+                serde_json::json!({"id": made["id"]}),
+            )
+            .await?;
+        assert_eq!(
+            identity::sign_in(&ready.handle, email, PASSWORD)
+                .await
+                .is_ok(),
+            stays,
+            "{email}"
+        );
+    }
+    Ok(())
+}
+
 /// Offered is taken: every role the page offers, the action accepts.
 #[tokio::test]
 async fn every_role_offered_is_a_role_the_action_takes() -> Result<()> {

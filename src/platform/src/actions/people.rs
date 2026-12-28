@@ -507,10 +507,11 @@ pub(super) fn set_password() -> Vec<ActionDef> {
                 if crate::plan::adds_a_seat(Some(target.state()?)) {
                     crate::plan::ensure_seat(&ctx).await?;
                 }
-                let user = if ctx.principal().user == target.id {
+                let me = &ctx.principal().user;
+                let user = if *me == target.id {
                     identity::set_password(ctx.handle(), &args.email, &args.password).await?
                 } else {
-                    identity::give_password(ctx.handle(), &args.email, &args.password).await?
+                    identity::give_password(ctx.handle(), &args.email, &args.password, me).await?
                 };
                 out(&user)
             })
