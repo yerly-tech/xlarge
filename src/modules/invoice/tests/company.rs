@@ -15,6 +15,7 @@ use xlarge_platform::error::Result;
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::page::Page;
+use xlarge_platform::registry::Registry;
 use xlarge_platform::tenant;
 
 struct World {
@@ -595,5 +596,346 @@ async fn a_down_payment_invoice_takes_the_orders_company() -> Result<()> {
         .await?;
     let company: Option<String> = response.take(0)?;
     assert_eq!(company.as_deref(), Some("subsidiary"));
+    Ok(())
+}
+
+/// What is wrong with a refusal, if anything. `asked` names another company's
+/// record where it says THEIRS; the answer has to be `refusal`, and word for
+/// word what the same question about a record that is not there is answered.
+async fn wrongly_refused(
+    registry: &Registry,
+    who: &Ctx,
+    (action, asked, theirs, refusal): (&str, serde_json::Value, &str, &str),
+) -> Option<String> {
+    let mut told = Vec::new();
+    for about in [theirs, "not-there"] {
+        let asked = asked.to_string().replace("THEIRS", about);
+        let asked = serde_json::from_str(&asked).expect("an input");
+        told.push(match registry.call(who, action, asked).await {
+            Ok(answer) => format!("answered {answer}"),
+            Err(err) => format!(
+                "{} {} {:?} {:?}",
+                err.code, err.status, err.field, err.params
+            )
+            .replace(about, "it"),
+        });
+    }
+    let refused = told[0].starts_with(&format!("{refusal} "));
+    (!refused || told[0] != told[1]).then(|| format!("{action} of {theirs}: {told:?}"))
+}
+
+/// What one company sold: an invoice, a payment, a return and a price note.
+struct SoldBy {
+    invoice: String,
+    payment: String,
+    back: String,
+    note: String,
+}
+
+async fn sold_by(registry: &Registry, who: &Ctx, customer: &str, price: &str) -> Result<SoldBy> {
+    let text = |value: &serde_json::Value| value.as_str().expect("an id").to_string();
+    let draft = registry
+        .call(who, "invoice.create", json!({ "partner": customer }))
+        .await?;
+    registry
+        .call(
+            who,
+            "invoice.add_line",
+            json!({ "id": draft["id"], "description": "Analysis", "qty": "1",
+                    "unitPrice": price, "vatCode": "KDV20" }),
+        )
+        .await?;
+    let draft = invoices::get(who.handle(), &text(&draft["id"])).await?;
+    let id = draft.row.id.clone();
+    registry
+        .call(
+            who,
+            "invoice.issue",
+            json!({ "id": id, "version": draft.row.version }),
+        )
+        .await?;
+    let payment = registry
+        .call(
+            who,
+            "invoice.record_payment",
+            json!({ "id": id, "paidOn": "2026-09-30", "amount": "10", "method": "cash" }),
+        )
+        .await?;
+    let back = registry
+        .call(
+            who,
+            "invoice.start_return",
+            json!({ "id": id, "documentKind": "expense_voucher", "documentOn": "2026-09-30" }),
+        )
+        .await?;
+    registry
+        .call(
+            who,
+            "invoice.add_return_line",
+            json!({ "id": back["id"], "position": 1, "qty": "0.1" }),
+        )
+        .await?;
+    let note = registry
+        .call(
+            who,
+            "invoice.credit_note",
+            json!({ "invoice": id, "lines": [{ "position": 1, "net": "5" }] }),
+        )
+        .await?;
+    Ok(SoldBy {
+        invoice: id,
+        payment: text(&payment["id"]),
+        back: text(&back["id"]),
+        note: text(&note["id"]),
+    })
+}
+
+/// Everything a refused write could have touched.
+async fn sold_so_far(handle: &Handle) -> Result<Option<String>> {
+    handle
+        .conn()
+        .query(
+            "RETURN <string> [(SELECT * FROM invoice ORDER BY id),
+                 (SELECT * FROM invoice_line ORDER BY id),
+                 (SELECT * FROM invoice_payment ORDER BY id),
+                 (SELECT * FROM invoice_return ORDER BY id),
+                 (SELECT * FROM invoice_return_line ORDER BY id),
+                 (SELECT * FROM invoice_note ORDER BY id)]",
+        )
+        .await?
+        .take(0)
+        .map_err(Into::into)
+}
+
+/// Every door on a payment, a return and a price note, and what sums them,
+/// asked by a person of one company about the other's, both ways.
+#[tokio::test]
+async fn what_hangs_from_an_invoice_is_not_there_for_the_other_company() -> Result<()> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
+    tenant::create(
+        &db,
+        tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: Some("Europe/Istanbul".into()),
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await?;
+    let handle = db.tenant(&TenantId::parse("acme")?).await?;
+    identity::migrate(&handle).await?;
+    xlarge_module_partners::migrate(&handle).await?;
+    xlarge_module_uom::migrate(&handle).await?;
+    xlarge_module_uom::actions::seed(&handle).await?;
+    xlarge_module_tax::migrate(&handle).await?;
+    xlarge_module_tax::actions::seed(&handle).await?;
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::actions::seed(&handle).await?;
+    xlarge_module_products::migrate(&handle).await?;
+    xlarge_module_sales::migrate(&handle).await?;
+    xlarge_module_sales::extend(&handle).await?;
+    xlarge_module_sales::actions::seed(&handle).await?;
+    xlarge_module_invoice::migrate(&handle).await?;
+    xlarge_module_invoice::extend(&handle).await?;
+    xlarge_platform::entitlement::grant(&db, "acme", "invoice", None, None).await?;
+    handle
+        .conn()
+        .query(
+            "CREATE type::record('company', 'south') SET
+                 name = 'South', tax_number = '1234567890',
+                 tax_office = 'Kadikoy', address = 'Istanbul'",
+        )
+        .await?
+        .check()?;
+    let rate = xlarge_module_tax::actions::by_code(&handle, "KDV20")
+        .await?
+        .expect("the rate");
+    xlarge_module_tax::actions::update(
+        &handle,
+        serde_json::from_value(json!({
+            "id": rate.id, "version": rate.version, "declarationTag": "sales-20",
+        }))
+        .expect("a change"),
+    )
+    .await?;
+    let mut people = Vec::new();
+    for companies in [&["the"][..], &["south"][..], &["the", "south"][..]] {
+        let email = format!("{}@example.com", companies.join("-"));
+        let person = identity::create_user(
+            &handle,
+            NewUser {
+                email: email.clone(),
+                name: "Somebody".into(),
+                role: Role::Owner,
+                password: Some("a long enough password".into()),
+            },
+        )
+        .await?;
+        for company in companies {
+            identity::add_company_member(&handle, company, &person.id).await?;
+        }
+        let grant = identity::sign_in(&handle, &email, "a long enough password").await?;
+        people.push(Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?);
+    }
+    let [first, south, both] = &people[..] else {
+        panic!("three people");
+    };
+    let customer = xlarge_module_partners::actions::create(
+        &handle,
+        serde_json::from_value(json!({
+            "name": "Deniz Su", "kind": "customer", "taxNumber": "1234567890",
+            "address": "Kordon 1", "city": "Izmir",
+        }))
+        .expect("a partner"),
+    )
+    .await?
+    .id;
+    crate::filing::seller(both).await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_invoice::actions::definitions())?;
+    let of_first = sold_by(&registry, first, &customer, "100").await?;
+    let of_south = sold_by(&registry, south, &customer, "300").await?;
+
+    let before = sold_so_far(&handle).await?;
+    let mut wrong = Vec::new();
+    for (who, own, other, base) in [
+        (first, &of_first, &of_south, "100"),
+        (south, &of_south, &of_first, "300"),
+    ] {
+        let (invoice, payment) = (other.invoice.as_str(), other.payment.as_str());
+        let lines = json!([{ "position": 1, "net": "1" }]);
+        for row in [
+            (
+                "invoice.record_payment",
+                json!({ "id": "THEIRS", "paidOn": "2026-09-30", "amount": "1", "method": "cash" }),
+                invoice,
+                "invoice.no_such_invoice",
+            ),
+            (
+                "invoice.start_return",
+                json!({ "id": "THEIRS", "documentKind": "expense_voucher",
+                        "documentOn": "2026-09-30" }),
+                invoice,
+                "invoice.no_such_invoice",
+            ),
+            (
+                "invoice.credit_note",
+                json!({ "invoice": "THEIRS", "lines": lines }),
+                invoice,
+                "invoice.no_such_invoice",
+            ),
+            (
+                "invoice.debit_note",
+                json!({ "invoice": "THEIRS", "lines": lines }),
+                invoice,
+                "invoice.no_such_invoice",
+            ),
+            (
+                "invoice.invoice",
+                json!({ "id": "THEIRS" }),
+                invoice,
+                "invoice.no_such_invoice",
+            ),
+        ] {
+            wrong.extend(wrongly_refused(&registry, who, row).await);
+        }
+        // Refused too, in the words of an invoice that is not there.
+        for (action, asked) in [
+            ("invoice.payment", json!({ "id": payment })),
+            (
+                "invoice.void_payment",
+                json!({ "id": payment, "version": 1, "voidReason": "not theirs" }),
+            ),
+            ("invoice.return", json!({ "id": other.back })),
+            ("invoice.return_sheet", json!({ "id": other.back })),
+            (
+                "invoice.add_return_line",
+                json!({ "id": other.back, "position": 1, "qty": "0.1" }),
+            ),
+            (
+                "invoice.void_return",
+                json!({ "id": other.back, "version": 1, "voidReason": "not theirs" }),
+            ),
+        ] {
+            match registry.call(who, action, asked).await {
+                Err(err) if err.status == 404 => {}
+                other => wrong.push(format!("{action}: {other:?}")),
+            }
+        }
+        for (action, asked) in [
+            ("invoice.invoices", json!({})),
+            ("invoice.receivables", json!({ "show": "all" })),
+            ("invoice.receivables", json!({ "query": "Deniz" })),
+            ("invoice.credits", json!({})),
+            ("invoice.aging", json!({})),
+        ] {
+            let told = registry.call(who, action, asked).await?.to_string();
+            for word in [invoice, payment, &other.back, &other.note] {
+                if told.contains(word) {
+                    wrong.push(format!("{action} shows {word}: {told}"));
+                }
+            }
+        }
+        // The sums are of one's own documents alone.
+        let declared = grids::by_tag(who.handle()).await?;
+        assert_eq!(declared.len(), 1, "{declared:?}");
+        assert_eq!(declared[0].base, d(base));
+        let month = registry
+            .call(who, "invoice.invoiced_month", json!({ "month": "2026-09" }))
+            .await?;
+        assert_eq!(month["rows"].as_array().map(Vec::len), Some(1), "{month}");
+        let posted: Vec<String> = published::to_post(who.handle(), "Europe/Istanbul")
+            .await?
+            .into_iter()
+            .map(|entry| entry.document)
+            .collect();
+        for (of, there) in [(own, true), (other, false)] {
+            for id in [&of.invoice, &of.payment, &of.back, &of.note] {
+                assert_eq!(
+                    posted.iter().any(|document| document.contains(id.as_str())),
+                    there,
+                    "{id} in {posted:?}"
+                );
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(sold_so_far(&handle).await?, before, "a refused write wrote");
+
+    // Each on their own, somebody of both, and the server's own handle.
+    for (who, own) in [
+        (first, &of_first),
+        (south, &of_south),
+        (both, &of_first),
+        (both, &of_south),
+    ] {
+        for (action, id) in [
+            ("invoice.payment", &own.payment),
+            ("invoice.return", &own.back),
+            ("invoice.invoice", &own.invoice),
+        ] {
+            registry.call(who, action, json!({ "id": id })).await?;
+        }
+        collections::payment(&handle, &own.payment).await?;
+        notes::get(&handle, &own.note).await?;
+    }
+    for everything in [both.handle(), &handle] {
+        assert_eq!(grids::by_tag(everything).await?[0].base, d("400"));
+        let posted = published::to_post(everything, "Europe/Istanbul").await?;
+        assert_eq!(posted.len(), 8, "{posted:?}");
+    }
+    // A tag rewritten in one company stays as it was in the other.
+    registry
+        .call(
+            south,
+            "invoice.rewrite_tax_tags",
+            json!({ "fromOn": "2026-09-01", "oldTag": "sales-20", "newTag": "southern" }),
+        )
+        .await?;
+    assert_eq!(grids::by_tag(first.handle()).await?[0].tag, "sales-20");
+    assert_eq!(grids::by_tag(south.handle()).await?[0].tag, "southern");
     Ok(())
 }

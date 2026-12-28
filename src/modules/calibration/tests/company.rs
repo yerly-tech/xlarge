@@ -484,3 +484,121 @@ async fn what_is_kept_about_a_programme_is_read_in_its_company() -> Result<()> {
     }
     Ok(())
 }
+
+/// The questions that may name another company's instrument: the action, what
+/// it is asked, and the id or the code that stands where THEIRS is written.
+fn questions(about: &Held, version: i64) -> Vec<(&'static str, Value, &str)> {
+    let (code, programme) = (about.code, about.programme());
+    vec![
+        ("calibration.get", json!({"id": "THEIRS"}), programme),
+        (
+            "calibration.readings",
+            json!({"calibration": "THEIRS"}),
+            programme,
+        ),
+        (
+            "calibration.lock_status",
+            json!({"equipment": "THEIRS"}),
+            code,
+        ),
+        (
+            "calibration.lock_status",
+            json!({"equipment": "THEIRS"}),
+            about.equipment.as_str(),
+        ),
+        ("calibration.usable", json!({"query": "THEIRS"}), code),
+        (
+            "calibration.enrol",
+            json!({"equipment": "THEIRS", "intervalDays": 5}),
+            code,
+        ),
+        (
+            "calibration.record",
+            json!({"equipment": "THEIRS", "calibratedOn": "2026-10-03", "outcome": "fail"}),
+            code,
+        ),
+        (
+            "calibration.update",
+            json!({"id": "THEIRS", "version": version, "intervalDays": 5}),
+            programme,
+        ),
+        (
+            "calibration.retire",
+            json!({"id": "THEIRS", "version": version}),
+            programme,
+        ),
+        (
+            "calibration.reissue",
+            json!({"record": "THEIRS", "outcome": "fail", "reason": "not theirs"}),
+            about.reading.as_str(),
+        ),
+        (
+            "equipment.get",
+            json!({"id": "THEIRS"}),
+            about.equipment.as_str(),
+        ),
+        (
+            "equipment.book",
+            json!({"id": "THEIRS", "startsAt": "2026-11-19T09:00:00Z",
+                   "endsAt": "2026-11-20T09:00:00Z", "purpose": "not theirs"}),
+            about.equipment.as_str(),
+        ),
+    ]
+}
+
+/// Another company's instrument is answered word for word as one that is not
+/// there: the same code, status, field and words, in every door that is
+/// handed an id or a code.
+#[tokio::test]
+async fn another_company_s_instrument_is_answered_as_one_that_is_not_there() -> Result<()> {
+    let mut world = ready().await?;
+    world
+        .registry
+        .add_hooks(xlarge_module_calibration::hooks::definitions())?;
+    let mut wrong = Vec::new();
+    let before = everything(&world.handle).await?;
+    for (who, other) in [
+        (&world.first, &world.of_south),
+        (&world.south, &world.of_first),
+    ] {
+        let version = published_version(&world, other).await?;
+        for (action, asked, theirs) in questions(other, version) {
+            let mut told = Vec::new();
+            for about in [theirs, "not-there"] {
+                let asked = asked.to_string().replace("THEIRS", about);
+                let asked = serde_json::from_str(&asked).expect("an input");
+                told.push(match world.registry.call(who, action, asked).await {
+                    Ok(answer) => format!("answered {answer}").replace(about, "it"),
+                    Err(err) => format!(
+                        "{} {} {:?} {:?}",
+                        err.code, err.status, err.field, err.params
+                    )
+                    .replace(about, "it"),
+                });
+            }
+            if told[0] != told[1] {
+                wrong.push(format!("{action} of {}: {told:?}", other.code));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(everything(&world.handle).await?, before);
+    // The same questions of one's own, and of either by somebody of both.
+    for (who, own) in [
+        (&world.first, &world.of_first),
+        (&world.south, &world.of_south),
+        (&world.both, &world.of_first),
+        (&world.both, &world.of_south),
+    ] {
+        for (action, asked, theirs) in questions(own, 0).into_iter().take(2) {
+            let asked = asked.to_string().replace("THEIRS", theirs);
+            let asked = serde_json::from_str(&asked).expect("an input");
+            let told = world.registry.call(who, action, asked).await?.to_string();
+            assert!(
+                own.words().iter().any(|word| told.contains(word)),
+                "{action}: {told}"
+            );
+        }
+    }
+    Ok(())
+}
