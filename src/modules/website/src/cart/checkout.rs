@@ -601,7 +601,7 @@ async fn order_for_cart(handle: &Handle, cart_id: &str) -> Result<Option<Order>>
 }
 
 /// The lines of one order. A line that stored no variant reads as the
-/// product's default (spec 187). The kuruş are what was written.
+/// product's default (spec 187). The minor units are what was written.
 pub async fn order_lines(handle: &Handle, order_id: &str) -> Result<Vec<OrderLine>> {
     let mut response = handle
         .conn()
