@@ -316,6 +316,7 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
   const listId = `${fieldId}-places`;
   const labelId = `${fieldId}-label`;
   const errorId = `${fieldId}-error`;
+  const fileId = `${fieldId}-file`;
   const requiredId = `${fieldId}-required`;
   // A refused box says why in words a screen reader reads with it (the
   // accessibility audit), and a required one says so in words: the asterisk
@@ -611,44 +612,61 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
             should say so beside the box that asked for it, while the person is
             still looking at it, rather than as a refusal of the whole form
             after everything else was filled in. */}
-        <input
-          id={fieldId}
-          type="file"
-          name={name()}
-          class="text-sm text-xl-navy file:me-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-xl-blue-tint file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-xl-blue"
-          accept={p().accept ? String(p().accept) : undefined}
-          aria-invalid={error() ? "true" : undefined}
-          aria-describedby={describedBy()}
-          disabled={sending()}
-          onChange={async (event) => {
-            const box = event.currentTarget;
-            const chosen = box.files?.[0];
-            // The draft holds the upload id and carried shows the name.
-            // Release the path so correcting the same file fires change.
-            box.value = "";
-            props.ctx.setDraft(name(), undefined);
-            setCarried(null);
-            if (!chosen) return;
-            setSending(true);
-            props.ctx.setBusy(true);
-            try {
-              const id = await props.ctx.upload(chosen, String(p().retention));
-              props.ctx.setDraft(name(), id);
-              setCarried(chosen.name);
-            } catch (refused) {
-              props.ctx.refuse({ [name()]: refused as AppError });
-            } finally {
-              setSending(false);
-              props.ctx.setBusy(false);
-            }
-          }}
-        />
-        <Show when={sending()}>
-          <span class="text-xs text-xl-muted">{props.ctx.t("file.on_its_way")}</span>
-        </Show>
-        <Show when={carried()}>
-          {(kept) => <span class="text-xs text-xl-muted">{kept()}</span>}
-        </Show>
+        <div class="flex min-w-0 flex-col">
+          <input
+            id={fieldId}
+            type="file"
+            name={name()}
+            class="max-w-full text-sm text-xl-navy file:me-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-xl-blue-tint file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-xl-blue"
+            accept={p().accept ? String(p().accept) : undefined}
+            aria-invalid={error() ? "true" : undefined}
+            aria-describedby={[describedBy(), carried() ? fileId : undefined].filter(Boolean).join(" ") || undefined}
+            disabled={sending()}
+            onChange={async (event) => {
+              const box = event.currentTarget;
+              const chosen = box.files?.[0];
+              props.ctx.setDraft(name(), undefined);
+              setCarried(null);
+              if (!chosen) return;
+              // A browser fires no change when the file from the same place is
+              // chosen again, so a corrected one would never go up. The box is
+              // given a copy that came from no place: it still says the name,
+              // to the eye and to a screen reader, and any choice is a new one.
+              const held = new DataTransfer();
+              held.items.add(new File([chosen], chosen.name, { type: chosen.type }));
+              box.files = held.files;
+              setSending(true);
+              props.ctx.setBusy(true);
+              try {
+                const id = await props.ctx.upload(chosen, String(p().retention));
+                props.ctx.setDraft(name(), id);
+                setCarried(chosen.name);
+              } catch (refused) {
+                // The box shows the name of what was chosen, and it is not
+                // attached.
+                box.value = "";
+                props.ctx.refuse({ [name()]: refused as AppError });
+              } finally {
+                setSending(false);
+                props.ctx.setBusy(false);
+              }
+            }}
+          />
+          {/* Drawn while it is empty too: a screen reader says what changes in
+              a status that was already there, not one that appears. */}
+          <div role="status" class="min-w-0 text-xs text-xl-muted [overflow-wrap:anywhere]">
+            <Show when={sending()}>
+              <p class="mt-1.5">{props.ctx.t("file.on_its_way")}</p>
+            </Show>
+            <Show when={carried()}>
+              {(kept) => (
+                <p id={fileId} class="mt-1.5">
+                  {kept()}
+                </p>
+              )}
+            </Show>
+          </div>
+        </div>
       </Show>
       <Show when={error()}>
         {(err) => (
