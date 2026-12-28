@@ -201,6 +201,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn draft_and_submitted_orders_format_their_flags() {
+        let order = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/order.toml"))
+            .expect("purchase order");
+        for id in ["details", "as_sent"] {
+            let detail = order.components.iter().find(|part| part.id == id).unwrap();
+            let rows = detail.properties["rows"].as_array().unwrap();
+            for field in ["qty_warns", "locked"] {
+                let row = rows
+                    .iter()
+                    .find(|row| row["field"].as_str() == Some(field))
+                    .unwrap();
+                assert_eq!(
+                    row.get("format").and_then(|v| v.as_str()),
+                    Some("flag"),
+                    "{id}.{field}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn rfq_help_ships_in_every_language() {
         for page in [
             include_str!("../help/rfq.de.md"),

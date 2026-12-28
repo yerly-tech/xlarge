@@ -696,17 +696,18 @@ export function createSurface(
       return true;
     }
 
-    // A screen answers with messages; a record answers with itself.
-    if (Array.isArray(body)) {
+    // A write can return rows too (the movements of a stock receipt).
+    // Only a screen's array contains messages. A write still follows after.
+    if (action.startsWith("screen:") && Array.isArray(body)) {
       // A screen asked for before another one was is not drawn over it: a
       // refresh of the sample still on its way when the person pressed back
       // drew the sample again on top of the list they went back to.
-      if (turn !== 0 && turn !== screenTurn) return false;
-      if (turn !== 0) shownBy(turn);
+      if (turn !== screenTurn) return false;
+      shownBy(turn);
       // And this is what that screen is about, until another one is opened.
       // Set here rather than before the request, so a refused screen does not
       // leave the last one's subject behind for the next button to act on.
-      about = action.startsWith("screen:") ? (context ?? {}) : about;
+      about = context ?? {};
       applyingRefresh = asRefresh;
       openedFromPalette = fromPalette;
       try {
@@ -718,7 +719,7 @@ export function createSurface(
       followIfAsked();
       // A screen opened is a step back to; one read again because its record
       // changed is the same step (spec 078).
-      if (action.startsWith("screen:") && !asRefresh) {
+      if (!asRefresh) {
         if (turn !== landingTurn) setNavigation(turn);
         remember(action, context);
         // The count is written after the screen is open. A failed write is

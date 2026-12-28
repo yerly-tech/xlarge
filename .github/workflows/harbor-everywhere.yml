@@ -1,7 +1,7 @@
 # Spec 182 §9, task 12, first half. It does not replace
 # `.github/workflows/self-host-drill.yml`.
 #
-# On a `v*` tag and by hand (each night too, once public) this compiles `xlarge-server` and runs the
+# Every night, on a `v*` tag and by hand this compiles `xlarge-server` and runs the
 # harbor tests on ubuntu-latest, macos-latest and windows-latest. Those
 # tests drive a fake host. They do not call systemd, launchd, sc.exe or
 # Docker. They are not the hand walk (install, then update, then a failed
@@ -13,10 +13,6 @@
 # Docker, and its Windows runners run no Linux containers (spec 182 §9).
 # It runs the same harbor tests against that fake host. It does not start
 # a stack.
-#
-# Until the product is public, spec 182 §9 says this stays on tags and by
-# hand, inside the Pro minutes. GitHub runs `schedule` only from the
-# default branch, and only after this file is on that branch.
 
 name: harbor everywhere
 
@@ -24,10 +20,8 @@ on:
   workflow_dispatch:
   push:
     tags: ["v*"]
-  # The nightly run waits for the opening (spec 182 §9: until xlarge is
-  # public, tags and by hand only, inside the Pro minutes). Then:
-  # schedule:
-  #   - cron: "0 2 * * *"
+  schedule:
+    - cron: "0 2 * * *"
 
 # A tag and the night can land together. Neither cancels the other: a
 # half-finished compile on a slow runner is not something to throw away.

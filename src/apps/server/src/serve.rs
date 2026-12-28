@@ -388,6 +388,7 @@ pub(crate) async fn serve(
     sign_up: Option<sign_up::SignUp>,
     legal: Option<String>,
     site_domain: Option<String>,
+    listen: std::net::IpAddr,
     port: u16,
     web: Option<PathBuf>,
     client_header: Option<xlarge_door::http::ClientHeader>,
@@ -433,7 +434,7 @@ pub(crate) async fn serve(
             },
             crate::company::routes(),
         );
-        let listener = tokio::net::TcpListener::bind(("0.0.0.0", company_port))
+        let listener = tokio::net::TcpListener::bind((listen, company_port))
             .await
             .map_err(|err| {
                 tracing::error!(error = %err, port = company_port, "cannot bind the company door");
@@ -474,7 +475,7 @@ pub(crate) async fn serve(
         },
         web.as_deref(),
     );
-    let listener = tokio::net::TcpListener::bind(("0.0.0.0", port))
+    let listener = tokio::net::TcpListener::bind((listen, port))
         .await
         .map_err(|err| {
             tracing::error!(error = %err, port, "cannot bind");

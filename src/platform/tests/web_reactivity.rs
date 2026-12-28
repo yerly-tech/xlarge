@@ -81,3 +81,13 @@ fn a_write_keeps_one_key_until_the_server_has_answered_it() {
 fn assistant_steps_are_reviewed_and_sent_once() {
     run_web("tests/assistant-step.mjs");
 }
+
+#[test]
+fn a_write_uses_the_outcome_the_door_reports() {
+    run_web("tests/outcome.mjs");
+}
+
+#[test]
+fn an_older_till_cannot_reuse_a_newer_sale() {
+    run_web("tests/older-till.mjs");
+}

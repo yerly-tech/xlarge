@@ -142,3 +142,32 @@ test("the batch list shows the batches", async ({ page }) => {
   await expect(page.getByRole("heading", { name: text("stock.title.list") })).toBeVisible();
   await expect(page.getByRole("cell", { name: code })).toBeVisible();
 });
+
+test("a receipt and an issue each leave the completed form", async ({ page }) => {
+  await signIn(page);
+  const text = await labels(page);
+  const sku = `WIRE-${unique()}`;
+  await openEntry(page, text("products.nav.products"));
+  await page.getByRole("button", { name: text("products.action.create") }).click();
+  await page.getByLabel(text("products.field.sku")).fill(sku);
+  await page.getByLabel(text("products.field.name")).fill(sku);
+  await page.getByLabel(text("products.field.unit")).selectOption({ label: "KG" });
+  await page.getByRole("button", { name: text("action.save") }).click();
+  await expect(page.getByRole("heading", { name: text("products.title.list") })).toBeVisible();
+
+  for (const [move, from, to, qty] of [
+    ["receive", "SUPPLIER", "STOCK", "2,5"],
+    ["issue", "STOCK", "PRODUCTION", "1,5"],
+  ] as const) {
+    await openEntry(page, text(`stock.nav.${move}`));
+    await page.getByLabel(text("stock.field.product")).selectOption({ label: sku });
+    await page.getByLabel(text("stock.field.from")).selectOption({ label: from });
+    await page.getByLabel(text("stock.field.to")).selectOption({ label: to });
+    const quantity = page.getByLabel(text("stock.field.qty"));
+    await expect(quantity).toHaveAttribute("placeholder", "2,5");
+    await quantity.fill(qty);
+    if (move === "receive") await page.getByLabel(text("stock.field.value")).fill("62,50");
+    await page.getByRole("button", { name: text(`stock.action.${move}`), exact: true }).click();
+    await expect(page.getByRole("heading", { name: text("stock.title.list"), exact: true })).toBeVisible();
+  }
+});

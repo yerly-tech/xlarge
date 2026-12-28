@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { namesTheSeller, taxNumber } from "./filing";
-import { labels, openEntry, signIn, unique } from "./session";
+import { labels, openEntry, signIn, unique, valueBeside } from "./session";
 
 // Payments and returns (spec 026). Every label comes from the dictionary the
 // server sends. What may never be paid, returned or cancelled is proved in
@@ -74,4 +74,13 @@ test("a payment and a return lower what is open on an issued invoice", { tag: "@
   // 1200 less 400 paid and 600 returned: 200 still open.
   await openEntry(page, text("invoice.nav.receivables"));
   await expect(page.getByRole("row").filter({ hasText: issued.number })).toContainText(/200[.,]00/);
+
+  // Settling the balance leaves neither debt nor a negative zero credit.
+  await row.click();
+  await page.getByRole("button", { name: text("invoice.action.record_payment"), exact: true }).click();
+  await paying.getByLabel(text("invoice.field.paid_on"), { exact: true }).fill(today);
+  await paying.getByLabel(text("invoice.field.amount"), { exact: true }).fill("200");
+  await paying.getByRole("button", { name: text("invoice.action.record_payment"), exact: true }).click();
+  await expect(valueBeside(page, text("invoice.field.open"))).toHaveText("₺0,00");
+  await expect(valueBeside(page, text("invoice.field.credit"))).toHaveText("₺0,00");
 });

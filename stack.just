@@ -87,7 +87,7 @@ meaning-check:
     #!/usr/bin/env bash
     set -euo pipefail
     folder="$(just meaning-model)"
-    XLARGE_MEANING_MODEL="$folder" {{nice}} cargo test --release -p xlarge-server --bin xlarge-server \
+    XLARGE_MEANING_MODEL="$folder" {{nice}} scripts/test-nonempty.sh --release -p xlarge-server --lib \
       -- --ignored --nocapture the_frozen_questions_find_their_article_in_the_list_shown
 
 # Measure the model choice (spec 148, part E): granite, Qwen3 at 512 and at 1024, on the thirty frozen help questions and a hundred record searches over a seeded two thousand; writes docs/measurements/148-meaning-<date>-<machine>.json, the machine `mac` unless XLARGE_BENCH_MACHINE says otherwise. It takes a while, and is run once per machine
@@ -207,7 +207,7 @@ test-release crate filter="":
 [doc("Write one real screen per catalog component to target/a2ui-captures/ (spec 208)")]
 a2ui-captures:
     rm -rf target/a2ui-captures
-    env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) XLARGE_A2UI_COMMIT=$(git rev-parse --short HEAD) RUST_MIN_STACK=16777216 {{nice}} cargo test -p xlarge-server --lib screen_walks::one_real_screen_shows_each_component_of_the_catalog -- --ignored --nocapture
+    env $(just --justfile ../../Justfile --working-directory ../.. _build-wait) XLARGE_A2UI_COMMIT=$(git rev-parse --short HEAD) RUST_MIN_STACK=16777216 {{nice}} scripts/test-nonempty.sh -p xlarge-server --lib screen_walks::one_real_screen_shows_each_component_of_the_catalog -- --ignored --nocapture
     ls -l target/a2ui-captures
 
 # Drive the local signer against SoftHSM (spec 159). The Homebrew module is
@@ -1046,7 +1046,7 @@ db what="start":
 # Write the API document this build serves to docs/api/openapi.json, for review
 [group('rust')]
 api:
-    XLARGE_WRITE_API=1 cargo test -p xlarge-server --lib the_committed_api_description_matches_a_fresh_build --quiet
+    XLARGE_WRITE_API=1 scripts/test-nonempty.sh -p xlarge-server --lib the_committed_api_description_matches_a_fresh_build --quiet
 
 # Scaffold or check a module: just module new samples · just module check stock
 [group('modules')]
@@ -1066,13 +1066,15 @@ module action key="":
       # And contract rule 10, which is global rather than per module: a name
       # defined twice, or a dependency missing, cannot be judged one module at
       # a time, so module_boundary reads every folder whatever the key.
-      XLARGE_MODULE="{{key}}" cargo test -p xlarge-platform --test it -- --nocapture --test-threads=1 invariants:: module_boundary::
+      for group in invariants:: module_boundary::; do
+        XLARGE_MODULE="{{key}}" scripts/test-nonempty.sh -p xlarge-platform --test it -- --nocapture --test-threads=1 "$group"
+      done
       # And its menu entries: each in a group, with an icon the client draws
       # (spec 007). Read from every manifest, as the menu is.
-      cargo test -p xlarge-server --lib modules::tests::every_menu_entry_has_an_icon_the_client_draws -- --quiet
+      scripts/test-nonempty.sh -p xlarge-server --lib modules::tests::every_menu_entry_has_an_icon_the_client_draws -- --quiet
       # And a field's article id: one this build ships, or the check refuses
       # it (spec 153), the way an icon the client cannot draw is refused.
-      cargo test -p xlarge-server --lib modules::tests::every_named_article_is_one_this_build_ships -- --quiet
+      scripts/test-nonempty.sh -p xlarge-server --lib modules::tests::every_named_article_is_one_this_build_ships -- --quiet
       exit 0
     fi
     if [ "{{action}}" != "new" ]; then echo "Usage: just module new <key>  |  just module check [<key>]"; exit 1; fi
@@ -1103,7 +1105,7 @@ module action key="":
     # get, list, update, archive, restore, the version handshake and the field
     # a caller did not mention — and the tests are what say that shape is real.
     # Compiling proves the types line up; running proves the rules do.
-    if ! cargo test -p "xlarge-module-{{key}}" --quiet 2>&1 | tail -20; then
+    if ! scripts/test-nonempty.sh -p "xlarge-module-{{key}}" --quiet 2>&1 | tail -20; then
       echo "  FAIL    the template produced tests that do not pass."
       echo "          That is a bug in src/modules/_template, not in your module."
       exit 1
@@ -1121,7 +1123,7 @@ module action key="":
     # an empty legacy_tables is refused. Dry run 2 (spec 087) was told it was a
     # bug in the template and stopped before reading the steps below.
     contract=ok
-    if ! XLARGE_MODULE="{{key}}" cargo test -p xlarge-platform --test it --quiet -- invariants:: module_boundary:: 2>&1 | tail -20; then
+    if ! XLARGE_MODULE="{{key}}" scripts/test-nonempty.sh -p xlarge-platform --test it --quiet -- invariants:: module_boundary:: 2>&1 | tail -20; then
       contract=owed
       echo "  OWED    the contract check wants something of this key (above)."
       echo "          Most often the previous system had a table of this name:"
