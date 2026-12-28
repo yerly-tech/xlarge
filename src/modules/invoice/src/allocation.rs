@@ -19,8 +19,8 @@
 
 use std::collections::BTreeMap;
 
-use rust_decimal::Decimal;
-use serde::Deserialize;
+use rust_decimal::{Decimal, RoundingStrategy};
+use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::db::Handle;
@@ -28,7 +28,12 @@ use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::money::Rounding;
 
 use crate::collections::THROUGH_INVOICE;
-use crate::model::Invoice;
+use crate::model::{Invoice, Line};
+
+mod closing;
+mod running;
+pub(crate) use closing::{Closing, Ending, KEEP_CLOSINGS, entries, words};
+pub(crate) use running::reversible;
 
 fn too_large() -> AppError {
     AppError::new("invoice.amount_too_large")
@@ -174,6 +179,7 @@ pub(crate) async fn freeze_payments(handle: &Handle) -> Result<()> {
 pub(crate) struct Standing {
     /// The invoice's version this was read at.
     pub version: i64,
+    pub credits: Credits,
     pub rate: Option<Decimal>,
     /// The places of the workspace's currency.
     pub base_places: u32,
@@ -185,6 +191,8 @@ pub(crate) struct Standing {
     pub settled: i64,
     /// S0, in the workspace's currency.
     pub taken: i64,
+    /// The differences already closed, counted above.
+    closed: Vec<Closing>,
 }
 
 impl Standing {
@@ -236,6 +244,7 @@ impl Standing {
 #[derive(Deserialize, SurrealValue)]
 struct InvoiceStored {
     differences: Vec<i64>,
+    closings: Vec<Closing>,
     base_owed: Option<i64>,
 }
 
@@ -254,18 +263,23 @@ struct RefundStored {
 
 #[derive(Deserialize, SurrealValue)]
 struct ReturnStored {
+    base_vat: Option<i64>,
+    base_withheld: Option<i64>,
     id: String,
     base_settled: Option<i64>,
 }
 
 #[derive(Deserialize, SurrealValue)]
 struct ReturnLineStored {
+    net: Option<Decimal>,
+    vat: Option<Decimal>,
+    withheld: Option<Decimal>,
     document: String,
     line: String,
     qty: Decimal,
 }
 
-/// What one live customer return of an invoice comes to, in its currency.
+/// Amounts taken back by a credit or a live return, in invoice currency.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Returned {
     pub net: Decimal,
@@ -273,14 +287,209 @@ pub(crate) struct Returned {
     pub withheld: Decimal,
 }
 
+impl Returned {
+    /// What a whole invoice comes to.
+    pub(crate) fn whole(invoice: &Invoice) -> Returned {
+        Returned {
+            net: invoice.net,
+            vat: invoice.vat,
+            withheld: invoice.withheld,
+        }
+    }
+
+    /// What a whole line came to.
+    pub(crate) fn of_line(line: &Line) -> Returned {
+        Returned {
+            net: line.net,
+            vat: line.vat,
+            withheld: line.withheld,
+        }
+    }
+
+    pub(crate) fn add(&mut self, other: &Returned) {
+        self.net += other.net;
+        self.vat += other.vat;
+        self.withheld += other.withheld;
+    }
+
+    pub(crate) fn less(&self, other: &Returned) -> Returned {
+        Returned {
+            net: self.net - other.net,
+            vat: self.vat - other.vat,
+            withheld: self.withheld - other.withheld,
+        }
+    }
+
+    /// Whether each amount lies between nought and what `all` has of it.
+    fn part_of(&self, all: &Returned) -> bool {
+        let part = |own: Decimal, all: Decimal| {
+            own >= all.min(Decimal::ZERO) && own <= all.max(Decimal::ZERO)
+        };
+        part(self.net, all.net) && part(self.vat, all.vat) && part(self.withheld, all.withheld)
+    }
+
+    /// Each amount no further above nought than what `left` still has of it.
+    fn at_most(&self, left: &Returned) -> Returned {
+        let most = |own: Decimal, left: Decimal| own.min(left.max(Decimal::ZERO));
+        Returned {
+            net: most(self.net, left.net),
+            vat: most(self.vat, left.vat),
+            withheld: most(self.withheld, left.withheld),
+        }
+    }
+}
+
+/// What the documents of one line did, the differences closed beside them left
+/// out.
+#[derive(Debug, Clone, Default)]
+struct Documents {
+    /// The net and quantity sold. A deduction has neither to take back.
+    sold_net: Decimal,
+    sold_qty: Decimal,
+    took: Returned,
+    /// A new price credit can finish an old line only to the last whole cent.
+    note_places: Option<u32>,
+    /// How much its live returns brought back.
+    goods: Decimal,
+    /// The same of the returns recorded before schema 43.
+    old: Returned,
+    old_goods: Decimal,
+}
+
+impl Documents {
+    fn ended(&self) -> bool {
+        // A credit cannot exceed the net left or name a fraction of its
+        // smallest unit. Close that fraction in the sale's units.
+        let least = self.note_places.map(|places| Decimal::new(1, places));
+        self.took.net >= self.sold_net
+            || least.is_some_and(|least| self.sold_net - self.took.net < least)
+            || self.goods >= self.sold_qty
+    }
+}
+
+/// Tax already reversed by live returns and price credits. The sale rounded
+/// each line in document currency, then converted the invoice totals once.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Credits {
+    pub lines: BTreeMap<String, Returned>,
+    /// What the price credits took, with the differences they closed.
+    pub priced: Returned,
+    pub total: Returned,
+    /// Whether any of them was recorded before schema 43.
+    pub older: bool,
+    documents: BTreeMap<String, Documents>,
+    base_vat: i64,
+    base_withheld: i64,
+}
+
+impl Credits {
+    /// Include untouched lines so a document can tell if it ends the sale.
+    fn for_lines(lines: &[Line]) -> Self {
+        let mut credits = Self::default();
+        for line in lines {
+            if line.row.line_kind != "down_payment" {
+                let did = credits.documents.entry(line.row.id.clone()).or_default();
+                did.sold_net = line.net;
+                did.sold_qty = line.row.qty;
+            }
+        }
+        credits
+    }
+
+    /// A document's amounts on a line, counted with the ones before it.
+    pub(crate) fn add(&mut self, line: &str, of: &Returned) {
+        self.documents.entry(line.into()).or_default().took.add(of);
+        self.close(line, of);
+    }
+
+    pub(crate) fn add_credit(&mut self, line: &str, of: &Returned, places: u32) {
+        self.add(line, of);
+        self.documents.entry(line.into()).or_default().note_places = Some(places);
+    }
+
+    /// A difference closed beside a document of a line.
+    pub(crate) fn close(&mut self, line: &str, of: &Returned) {
+        self.lines.entry(line.into()).or_default().add(of);
+        self.total.add(of);
+    }
+
+    /// The goods a return brought back of a line. `old` is what it took, when
+    /// it was recorded before schema 43.
+    pub(crate) fn came_back(&mut self, line: &str, goods: Decimal, old: Option<&Returned>) {
+        let line = self.documents.entry(line.into()).or_default();
+        line.goods += goods;
+        if let Some(took) = old {
+            line.old.add(took);
+            line.old_goods += goods;
+            self.older = true;
+        }
+    }
+
+    /// The net a line has left. What was closed beside it can have been for
+    /// another line, whose return was voided since: that gives this one nothing
+    /// back to take again.
+    pub(crate) fn net_left(&self, line: &Line) -> Decimal {
+        let id = &line.row.id;
+        let counted = self.lines.get(id).map_or(Decimal::ZERO, |all| all.net);
+        let took = self.documents.get(id).map_or(counted, |did| did.took.net);
+        line.net - counted.max(took)
+    }
+
+    /// What a line has left after the live returns and credits. An older
+    /// credit could pass its line, and a down payment taken off the invoice
+    /// leaves it less than its lines, so the invoice's own remainder holds
+    /// too.
+    pub(crate) fn left(&self, invoice: &Returned, line: &Line) -> Returned {
+        let prior = self.lines.get(&line.row.id).cloned().unwrap_or_default();
+        let left =
+            |on_line: Decimal, on_invoice: Decimal| on_line.min(on_invoice).max(Decimal::ZERO);
+        Returned {
+            net: left(self.net_left(line), invoice.net - self.total.net),
+            vat: left(line.vat - prior.vat, invoice.vat - self.total.vat),
+            withheld: left(
+                line.withheld - prior.withheld,
+                invoice.withheld - self.total.withheld,
+            ),
+        }
+    }
+
+    fn add_base(&mut self, vat: i64, held: i64) -> Result<()> {
+        self.base_vat = plus(self.base_vat, vat)?;
+        self.base_withheld = plus(self.base_withheld, held)?;
+        Ok(())
+    }
+}
+
+impl Standing {
+    /// Subtract what the earlier documents actually posted, including any
+    /// rounding in the base currency. The last part clears both tax accounts.
+    pub fn credit_taxes(&self, vat: Decimal, held: Decimal) -> Result<(i64, i64)> {
+        Ok((
+            minus(
+                self.convert(self.credits.total.vat + vat)?,
+                self.credits.base_vat,
+            )?,
+            minus(
+                self.convert(self.credits.total.withheld + held)?,
+                self.credits.base_withheld,
+            )?,
+        ))
+    }
+}
+
 /// The live returns of an invoice, each priced as the part of the lines it
 /// reverses, as `collections::get_return` prices them.
-async fn returned(handle: &Handle, invoice: &Invoice) -> Result<BTreeMap<String, Returned>> {
+async fn returned(
+    handle: &Handle,
+    invoice: &Invoice,
+    except: Option<&str>,
+    credits: &mut Credits,
+) -> Result<BTreeMap<String, Returned>> {
     let places = u32::try_from(invoice.row.places).unwrap_or(2);
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(document) AS document, record::id(line) AS line, qty
+            "SELECT record::id(document) AS document, record::id(line) AS line, qty, net, vat, withheld
              FROM invoice_return_line
              WHERE invoice = type::record('invoice', $id) AND document.voided_at = NONE",
         )
@@ -290,16 +499,23 @@ async fn returned(handle: &Handle, invoice: &Invoice) -> Result<BTreeMap<String,
     let rows: Vec<ReturnLineStored> = response.take(0).map_err(AppError::from)?;
     let mut out: BTreeMap<String, Returned> = BTreeMap::new();
     for row in rows {
+        if Some(row.document.as_str()) == except {
+            continue;
+        }
         let line = invoice
             .lines
             .iter()
             .find(|line| line.row.id == row.line)
             .ok_or_else(|| AppError::internal("invoice.no_such_line"))?;
         let (net, vat, withheld) = crate::collections::returned_part(line, row.qty, places)?;
-        let sum = out.entry(row.document).or_default();
-        sum.net += net;
-        sum.vat += vat;
-        sum.withheld += withheld;
+        let took = Returned {
+            net: row.net.unwrap_or(net),
+            vat: row.vat.unwrap_or(vat),
+            withheld: row.withheld.unwrap_or(withheld),
+        };
+        credits.add(&row.line, &took);
+        credits.came_back(&row.line, row.qty, row.net.is_none().then_some(&took));
+        out.entry(row.document).or_default().add(&took);
     }
     for sum in out.values_mut() {
         sum.net.rescale(places);
@@ -321,6 +537,23 @@ pub(crate) fn legacy_return(back: &Returned, rate: Option<Decimal>, places: u32)
     )
 }
 
+/// The differences closed on an invoice.
+pub(crate) async fn closings_of(handle: &Handle, id: &str) -> Result<Vec<Closing>> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE reversal_closings ?? [] FROM type::record('invoice', $id) WHERE {READ_IN}"
+        ))
+        .bind(("id", id.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?;
+    let found: Vec<Vec<Closing>> = response.take(0)?;
+    Ok(found.into_iter().flatten().collect())
+}
+
 /// The invoice as its settling documents stand, leaving out `except`: the
 /// payment or return being voided, or a return being recomputed.
 pub(crate) async fn standing(
@@ -337,7 +570,8 @@ pub(crate) async fn standing(
         .company_read()
         .conn()
         .query(format!(
-            "SELECT base_owed, settlement_fx.amount ?? [] AS differences
+            "SELECT base_owed, settlement_fx.amount ?? [] AS differences,
+                    reversal_closings ?? [] AS closings
              FROM type::record('invoice', $id) WHERE {READ_IN}"
         ))
         .bind(("id", row.id.clone()))
@@ -350,7 +584,7 @@ pub(crate) async fn standing(
         .query(format!(
             "SELECT record::id(id) AS id, amount, base_settled FROM invoice_payment
                  WHERE invoice = type::record('invoice', $id) AND voided_at = NONE AND {THROUGH_INVOICE};
-             SELECT record::id(id) AS id, base_settled FROM invoice_return
+             SELECT record::id(id) AS id, base_settled, base_vat, base_withheld FROM invoice_return
                  WHERE invoice = type::record('invoice', $id) AND voided_at = NONE AND {THROUGH_INVOICE};
              SELECT amount, base_settled FROM invoice_refund
                  WHERE invoice = type::record('invoice', $id) AND {THROUGH_INVOICE};",
@@ -385,10 +619,13 @@ pub(crate) async fn standing(
     }
     let mut owed = minor(invoice.gross - invoice.withheld, places)?;
     let (mut settled, mut taken) = (0i64, 0i64);
+    let mut credits = Credits::for_lines(&invoice.lines);
     for note in crate::notes::of_invoice(handle, &row.id, places, &invoice.lines).await? {
-        let gross = note.net + note.vat;
+        let payable = minor(note.net + note.vat - note.withheld, places)?;
         let stored = if note.direction == "debit" {
             note.base_gross
+                .map(|gross| minus(gross, note.base_withheld.unwrap_or_default()))
+                .transpose()?
         } else {
             note.base_settled
         };
@@ -400,17 +637,50 @@ pub(crate) async fn standing(
             )?,
         };
         if note.direction == "debit" {
-            owed = plus(owed, minor(gross, places)?)?;
+            owed = plus(owed, payable)?;
             base = plus(base, lira)?;
         } else {
-            settled = plus(settled, minor(gross, places)?)?;
+            credits.priced.add(&Returned {
+                net: note.net,
+                vat: note.vat,
+                withheld: note.withheld,
+            });
+            credits.add_base(
+                match note.base_vat {
+                    Some(stored) => stored,
+                    None => converted(note.vat, rate, base_places)?,
+                },
+                note.base_withheld.unwrap_or_default(),
+            )?;
+            credits.older |= note.older;
+            for (line, amounts) in note.lines {
+                if note.older {
+                    credits.add(&line, &amounts);
+                } else {
+                    let at = crate::invoices::file_places(places, &row.base_currency);
+                    credits.add_credit(&line, &amounts, at);
+                }
+            }
+            settled = plus(settled, payable)?;
             taken = plus(taken, lira)?;
         }
     }
+    let mut closed = Vec::new();
     if let Some(stored) = stored {
         for difference in stored.differences {
             taken = minus(taken, difference)?;
         }
+        closed = stored.closings;
+    }
+    for closing in &closed {
+        let of = closing.amounts(places);
+        if closing.document.starts_with("note:") {
+            credits.priced.add(&of);
+        }
+        credits.close(&closing.line, &of);
+        credits.add_base(closing.base_vat, closing.base_withheld)?;
+        settled = plus(settled, closing.payable()?)?;
+        taken = plus(taken, closing.base_settled)?;
     }
     for payment in payments {
         if except == Some(payment.id.as_str()) {
@@ -425,7 +695,7 @@ pub(crate) async fn standing(
         settled = minus(settled, minor(refund.amount, places)?)?;
         taken = minus(taken, refund.base_settled)?;
     }
-    let backs = returned(handle, invoice).await?;
+    let backs = returned(handle, invoice, except, &mut credits).await?;
     for back in returns {
         if except == Some(back.id.as_str()) {
             continue;
@@ -434,6 +704,14 @@ pub(crate) async fn standing(
             // A return with no line yet settles nothing.
             continue;
         };
+        let (vat, held) = match (back.base_vat, back.base_withheld) {
+            (Some(vat), Some(held)) => (vat, held),
+            _ => (
+                converted(sum.vat, rate, base_places)?,
+                converted(sum.withheld, rate, base_places)?,
+            ),
+        };
+        credits.add_base(vat, held)?;
         settled = plus(settled, minor(sum.net + sum.vat - sum.withheld, places)?)?;
         taken = plus(
             taken,
@@ -444,6 +722,7 @@ pub(crate) async fn standing(
         )?;
     }
     Ok(Standing {
+        credits,
         version: row.version,
         rate,
         base_places,
@@ -451,6 +730,7 @@ pub(crate) async fn standing(
         base,
         settled,
         taken,
+        closed,
     })
 }
 
@@ -501,5 +781,9 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod every_order;
+#[cfg(test)]
+mod parts;
 #[cfg(test)]
 mod sequences;

@@ -48,19 +48,31 @@ async fn sequence(
     mask: u16,
 ) -> Result<()> {
     let db = november().await?;
-    let units = |n| Decimal::new(n, places);
+    // An invoice still counted in thousandths takes new notes at the two places
+    // of their files. Its other amounts keep an odd thousandth.
+    let thousandths = (code, places) == ("KWD", 3);
+    let units = |n| {
+        if thousandths {
+            Decimal::new(n * 11, 3)
+        } else {
+            Decimal::new(n, places)
+        }
+    };
+    let noted = if thousandths {
+        Decimal::new(1, 2)
+    } else {
+        units(1)
+    };
     let w = crate::fx::in_currency(&db, &units(4).to_string(), rate, code).await?;
-    if (code, places) == ("KWD", 3) {
+    if thousandths {
         issued_in_thousandths(&w, units(4), rate).await?;
     }
     // What the provider is asked for is in the currency's own minor units: a
     // hundredth of a dinar is ten of them.
-    let minor = |n: i64| {
-        if (code, places) == ("KWD", 2) {
-            n * 10
-        } else {
-            n
-        }
+    let minor = |n: i64| match (code, places) {
+        ("KWD", 2) => n * 10,
+        ("KWD", _) => n * 11,
+        _ => n,
     };
     crate::fx::rate_today(&w, code, paid_at).await?;
     let mut journal = Journal::default();
@@ -85,10 +97,10 @@ async fn sequence(
                 cleared = true;
             }
             Step::Credit => {
-                note(&w, units(1), false).await?;
+                note(&w, noted, false).await?;
             }
             Step::Debit => {
-                note(&w, units(1), true).await?;
+                note(&w, noted, true).await?;
             }
             Step::Return => {
                 back = returned(&w, "0.75").await?.id;
@@ -98,7 +110,7 @@ async fn sequence(
                 collections::void_return(&w.owner, voiding(&back, version)).await?;
             }
             Step::Other => {
-                other = collections::record_payment(&w.owner, payment_input(&w, "cash", units(1)))
+                other = collections::record_payment(&w.owner, payment_input(&w, "cash", noted))
                     .await?
                     .id;
             }

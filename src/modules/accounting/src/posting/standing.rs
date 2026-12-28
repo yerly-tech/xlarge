@@ -15,6 +15,10 @@ pub(super) fn loss(document: &ToPost) -> Decimal {
     (document.other - document.net).max(Decimal::ZERO)
 }
 
+fn debits(lines: &[DraftLine]) -> Decimal {
+    lines.iter().map(|line| line.debit).sum()
+}
+
 impl Posted {
     /// Whether the entry still says what the document comes to. A loss is a
     /// debit of its own beside the gross. An entry written before the profile
@@ -25,14 +29,18 @@ impl Posted {
     /// they are its amount: a refund already posted stays posted. With the lines
     /// drafted, every account the entry and the document both name has to
     /// sit on the same side: the same amount the other way round is wrong.
+    /// Rounding at the rate can put one part of a small document below nought
+    /// beside a gross above it: the entry then debits what the draft does.
     pub(crate) fn says(&self, document: &ToPost, drafted: Option<&[DraftLine]>) -> bool {
         let amount = if document.gross <= Decimal::ZERO {
             match drafted {
-                Some(lines) => self.gross == lines.iter().map(|line| line.debit).sum::<Decimal>(),
+                Some(lines) => self.gross == debits(lines),
                 None => !document.gross.is_zero() && self.gross == -document.gross,
             }
         } else {
-            self.gross == document.gross || self.gross == document.gross + loss(document)
+            self.gross == document.gross
+                || self.gross == document.gross + loss(document)
+                || drafted.is_some_and(|lines| self.gross == debits(lines))
         };
         amount && drafted.is_none_or(|lines| self.same_sides(lines))
     }

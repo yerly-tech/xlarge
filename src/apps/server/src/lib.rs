@@ -500,6 +500,9 @@ struct Cli {
 enum Command {
     /// Run the HTTP server
     Serve {
+        /// The IP address the server and the company door listen on.
+        #[arg(long, env = "XLARGE_LISTEN", default_value = "127.0.0.1")]
+        listen: std::net::IpAddr,
         #[arg(long, env = "XLARGE_PORT", default_value_t = 3001)]
         port: u16,
         /// The one workspace this server answers for, whatever address a
@@ -1095,6 +1098,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
             Ok(())
         }
         Command::Serve {
+            listen,
             port,
             tenant,
             domain,
@@ -1470,6 +1474,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
                 sign_up,
                 demo::notice_of(legal),
                 site_domain,
+                listen,
                 port,
                 web,
                 client_header,

@@ -77,6 +77,7 @@ ENV XLARGE_DB=ws://database:8000 \
     XLARGE_NS=yerly \
     XLARGE_FILES=/srv/xlarge/files \
     XLARGE_WEB=/usr/share/xlarge/web \
+    XLARGE_LISTEN=0.0.0.0 \
     XLARGE_PORT=3001
 EXPOSE 3001
 

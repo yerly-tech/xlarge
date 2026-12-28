@@ -131,6 +131,22 @@ fn the_self_host_stack_trusts_the_configured_proxy_for_caller_addresses() {
 }
 
 #[test]
+fn the_image_accepts_connections_from_outside_even_with_an_older_compose_file() {
+    let dockerfile = std::fs::read_to_string(root().join("deploy/Dockerfile")).expect("Dockerfile");
+    let runtime = dockerfile.rsplit_once("\nFROM ").expect("runtime stage").1;
+    assert!(
+        runtime
+            .replace("\\\n", " ")
+            .lines()
+            .filter_map(|line| line.strip_prefix("ENV "))
+            .any(|vars| vars
+                .split_whitespace()
+                .any(|var| var == "XLARGE_LISTEN=0.0.0.0")),
+        "the image itself must listen beyond loopback"
+    );
+}
+
+#[test]
 fn the_self_host_stack_has_no_root_login_open_http_or_environment_secrets() {
     let Some(config) = rendered() else {
         eprintln!("docker compose is not installed: the stack contract was not rendered here");
@@ -140,6 +156,8 @@ fn the_self_host_stack_has_no_root_login_open_http_or_environment_secrets() {
     let server = between(&config, "  server:\n", "\nnetworks:\n");
     assert!(!database.is_empty(), "the database service is missing");
     assert!(!server.is_empty(), "the server service is missing");
+
+    assert!(server.contains("XLARGE_LISTEN: 0.0.0.0"), "{server}");
 
     // S-01: the server is the namespace user, and the database imports that
     // user from a file at every start.
