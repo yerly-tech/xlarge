@@ -198,6 +198,7 @@
 "stock.field.kind" = "Art"
 "stock.field.inside" = "Befindet sich in"
 "stock.example.place_name" = "Gang A, Regal 3"
+"stock.example.quantity" = "2,5"
 "stock.location_kind.internal" = "Lagerplatz"
 "stock.location_kind.supplier" = "Lieferanten"
 "stock.location_kind.customer" = "Kunden"

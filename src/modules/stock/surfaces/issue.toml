@@ -89,12 +89,9 @@ type = "Field"
 parent = "root"
 field = "qty"
 label = "stock.field.qty"
-input = "text"
+input = "decimal"
 checks = ["required"]
-# A number, and the placeholder says so: the quantity is decimal everywhere, so
-# a person typing 2.5 kilograms is right and the box has to look like it takes
-# one.
-example = "2.5"
+example = "stock.example.quantity"
 
 [[components]]
 id = "reference"

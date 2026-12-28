@@ -190,6 +190,7 @@
 "stock.field.kind" = "Tür"
 "stock.field.inside" = "İçinde olduğu yer"
 "stock.example.place_name" = "A koridoru, 3. raf"
+"stock.example.quantity" = "2,5"
 "stock.location_kind.internal" = "Raf"
 "stock.location_kind.supplier" = "Tedarikçiler"
 "stock.location_kind.customer" = "Müşteriler"
