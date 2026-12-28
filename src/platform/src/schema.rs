@@ -727,7 +727,7 @@ async fn ensure_version_table(handle: &Handle) -> Result<()> {
              DEFINE FIELD IF NOT EXISTS backfill ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS backfill_epoch ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS fingerprint ON {VERSION_TABLE} TYPE option<string>;
-             DEFINE TABLE IF NOT EXISTS _backfill_import SCHEMAFULL;
+             DEFINE TABLE IF NOT EXISTS _backfill_import SCHEMAFULL PERMISSIONS FOR select FULL;
              DEFINE FIELD IF NOT EXISTS started ON _backfill_import TYPE datetime;"
         ),
     )
