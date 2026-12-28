@@ -227,8 +227,9 @@ function ErrorMark(): JSX.Element {
  * attachment's id. Not at submit: a file that fails to arrive should say so
  * beside the box that asked for it, while the person is still looking at it,
  * rather than as a refusal of the whole form after everything else was filled
- * in. What it holds is the screen's (`files.ts`), so a box drawn again, on a
- * wizard's step gone back to, still says which file it has.
+ * in. What it holds is kept beside the draft it writes into (`files.ts`), so a
+ * box drawn again, on a wizard's step gone back to, still says which file it
+ * has, and one whose draft sends something else says none.
  */
 function FileBox(props: {
   component: Component;
@@ -241,15 +242,13 @@ function FileBox(props: {
   const name = () => String(p().field);
   const held = () => props.ctx.files.held()[name()];
   const sending = () => held()?.id === null;
-  // The file that arrived, while it is still what the form would send.
-  const carried = () => {
-    const kept = held();
-    return kept && kept.id !== null && kept.id === props.ctx.draft()[name()] ? kept.file.name : null;
-  };
+  const file = createMemo(() => held()?.file);
+  // The file that arrived, which is what the form would send.
+  const carried = () => (sending() ? null : (file()?.name ?? null));
   const fileId = untrack(() => `${props.id}-file`);
   let box: HTMLInputElement | undefined;
   createEffect(
-    () => held()?.file,
+    () => file(),
     (file) => {
       if (!box) return;
       if (!file) {

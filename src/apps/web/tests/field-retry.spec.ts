@@ -32,14 +32,18 @@ async function form(page: Page, fields: Box[], language = "tr", drawn?: Record<s
           children: fields.map((field) => field.field) },
         ...fields.map((field) => ({ id: field.field, component: "Field", ...field })),
       ];
-      const value = { chosen: ["b", "c"], "lab.list": ["a", "b", "c"].map((id) => ({ id })) };
+      const value = {
+        chosen: ["b", "c"],
+        "lab.list": ["a", "b", "c"].map((id) => ({ id })),
+        card: { id: "card1", version: 1, plan: "the plan it has" },
+      };
       return route.fulfill({ json: [
         { version: "1.0", createSurface: { surfaceId, catalogId: "tech.yerly.xlarge/v1" } },
         { version: "1.0", updateComponents: { surfaceId, components } },
         { version: "1.0", updateDataModel: { surfaceId, path: "/", value } },
       ] });
     }
-    if (action?.name === "lab.save") {
+    if (action?.name === "lab.save" || action?.name === "lab.fix") {
       sent.push(action.context);
       return route.fulfill({ status: 422, json: { code: "field.required", field: "sheet" } });
     }
@@ -307,5 +311,234 @@ test("a wizard goes back to the step whose file was refused", async ({ page }) =
   const sheet = page.getByLabel("Sheet", { exact: true });
   await expect(sheet).toHaveAccessibleDescription(say("files.empty"));
   expect(await inTheBox(sheet)).toEqual([]);
+  expect(sent).toEqual([]);
+});
+
+const NOTE = { field: "sheet", label: "Note" };
+
+/** A screen with a form on it, a form in a dialog, and a record whose values
+ *  are corrected in place. A box belongs to the first two by its `field`. */
+const desk = (form: Box, dialog: Box, rows: Box[] = []) => [
+  { id: "root", component: "Card", title: "Desk", children: ["form", "ask", "card"] },
+  { id: "form", component: "Form", submit: "lab.save", submitLabel: "Save", children: ["formBox"] },
+  { id: "formBox", component: "Field", ...form },
+  { id: "ask", component: "Form", dialog: true, title: "Attach", submit: "lab.save", submitLabel: "Send",
+    children: ["dialogBox"] },
+  { id: "dialogBox", component: "Field", ...dialog },
+  { id: "card", component: "Detail", record: "/card", update: "lab.fix",
+    rows: rows.map(({ field, label, ...edit }) => ({ field, label, edit })) },
+];
+
+/** Neither the box's own words nor the browser's control names a file. */
+async function holdsNothing(page: Page, box: Locator) {
+  expect(await inTheBox(box)).toEqual([]);
+  await expect(box).toHaveAccessibleDescription("");
+  await expect(page.getByRole("status").filter({ hasText: ".csv" })).toHaveCount(0);
+  if (page.context().browser()?.browserType().name() === "chromium") {
+    expect(await spoken(page, box)).not.toContain(".csv");
+  }
+}
+
+async function openDialog(page: Page) {
+  await page.getByRole("button", { name: "Attach", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Attach" });
+  return { dialog, box: dialog.locator("input[type=file]"), send: dialog.getByRole("button", { name: "Send" }) };
+}
+
+test("a box does not show a file its form no longer sends", async ({ page }) => {
+  const end = await slowUploads(page);
+  const sent = await form(page, [], "tr", desk(NOTE, SHEET));
+  const first = await openDialog(page);
+  await first.box.setInputFiles(chosen("original.csv"));
+  await end("original.csv", "arrives");
+  await expect(first.dialog.getByRole("status").filter({ hasText: "original.csv" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Note", { exact: true }).fill("");
+  await page.getByLabel("Note", { exact: true }).fill("words");
+  await page.getByLabel("Note", { exact: true }).fill("");
+  const again = await openDialog(page);
+  await holdsNothing(page, again.box);
+  await again.send.click();
+  await expect.poll(() => sent[0]).toMatchObject({ sheet: "" });
+});
+
+test("a box on the page empties when its draft is written by another", async ({ page }) => {
+  const end = await slowUploads(page);
+  const sent = await form(page, [SHEET, NOTE], "tr", [
+    { id: "root", component: "Form", submit: "lab.save", submitLabel: "Save", children: ["one", "two"] },
+    { id: "one", component: "Field", ...SHEET },
+    { id: "two", component: "Field", ...NOTE },
+  ]);
+  const box = page.getByLabel("Sheet", { exact: true });
+  await box.setInputFiles(chosen("sheet.csv"));
+  await end("sheet.csv", "arrives");
+  await expect(page.getByRole("status").filter({ hasText: "sheet.csv" })).toBeVisible();
+  await page.getByLabel("Note", { exact: true }).fill("words");
+  await holdsNothing(page, box);
+  // The same while a file is on its way: it is no longer waited for, and it
+  // does not write over the words when it comes.
+  await box.setInputFiles(chosen("late.csv"));
+  await expect(box).toBeDisabled();
+  await page.getByLabel("Note", { exact: true }).fill("later words");
+  await expect(box).toBeEnabled();
+  await holdsNothing(page, box);
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+  const arrived = page.waitForResponse("**/api/v1/files");
+  await end("late.csv", "arrives");
+  await arrived;
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => sent[0]).toMatchObject({ sheet: "later words" });
+});
+
+test("a form and a dialog over one draft show the same file and send it", async ({ page }) => {
+  const end = await slowUploads(page);
+  const sent = await form(page, [], "tr", desk(SHEET, SHEET));
+  await page.getByLabel("Sheet", { exact: true }).setInputFiles(chosen("sheet.csv"));
+  await end("sheet.csv", "arrives");
+  await expect(page.getByRole("status").filter({ hasText: "sheet.csv" })).toBeVisible();
+  const { dialog, box, send } = await openDialog(page);
+  expect(await inTheBox(box)).toEqual(["sheet.csv"]);
+  await expect(dialog.getByRole("status").filter({ hasText: "sheet.csv" })).toBeVisible();
+  // Changed in the dialog, it is changed in the form.
+  await box.setInputFiles(chosen("other.csv"));
+  await end("other.csv", "arrives");
+  await expect(dialog.getByRole("status").filter({ hasText: "other.csv" })).toBeVisible();
+  await send.click();
+  await expect.poll(() => sent[0]).toMatchObject({ sheet: "id of other.csv" });
+  await page.keyboard.press("Escape");
+  expect(await inTheBox(page.getByLabel("Sheet", { exact: true }))).toEqual(["other.csv"]);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => sent[1]).toMatchObject({ sheet: "id of other.csv" });
+});
+
+test("a dialog closed while its file is on its way has it when it is opened again", async ({ page }) => {
+  const end = await slowUploads(page);
+  const sent = await form(page, [], "tr", desk({ field: "name", label: "Name" }, { ...SHEET, checks: ["required"] }));
+  const first = await openDialog(page);
+  await first.box.setInputFiles(chosen("slow.csv"));
+  await expect(first.send).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await expect(first.dialog).toHaveCount(0);
+  const again = await openDialog(page);
+  await expect(again.box).toBeDisabled();
+  await expect(again.send).toBeDisabled();
+  await page.keyboard.press("Escape");
+  const arrived = page.waitForResponse("**/api/v1/files");
+  await end("slow.csv", "arrives");
+  await arrived;
+  const last = await openDialog(page);
+  await expect(last.dialog.getByRole("status").filter({ hasText: "slow.csv" })).toBeVisible();
+  expect(await inTheBox(last.box)).toEqual(["slow.csv"]);
+  await last.send.click();
+  await expect.poll(() => sent[0]).toMatchObject({ sheet: "id of slow.csv" });
+});
+
+const ROW = { ...SHEET, checks: ["required"] };
+const row = (page: Page, at = 0) => page.locator("dl dd").nth(at);
+
+/** Open the row's box and choose a file in it. */
+async function correctRow(page: Page, name: string, at = 0) {
+  await row(page, at).getByRole("button").click();
+  const box = row(page, at).locator("input[type=file]");
+  await expect(box).toBeFocused();
+  await box.setInputFiles(chosen(name));
+  await expect(box).toBeDisabled();
+  return box;
+}
+
+for (const key of ["Enter", "Tab"]) {
+  test(`a corrected row sends the file its box shows, on ${key}`, async ({ page }) => {
+    const end = await slowUploads(page);
+    const sent = await form(page, [], "tr", desk(SHEET, SHEET, [ROW]));
+    const box = await correctRow(page, "proof.csv");
+    // The row's file is the row's: no form beside it waits for it or shows it.
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+    await end("proof.csv", "arrives");
+    await expect(row(page).getByRole("status").filter({ hasText: "proof.csv" })).toBeVisible();
+    expect(await inTheBox(box)).toEqual(["proof.csv"]);
+    await expect(box).not.toHaveAttribute("aria-invalid", "true");
+    expect(await inTheBox(page.locator("form input[type=file]"))).toEqual([]);
+    expect(sent).toEqual([]);
+    await expect(box).toBeFocused();
+    await page.keyboard.press(key);
+    await expect.poll(() => sent).toHaveLength(1);
+    expect(sent[0]).toEqual({ id: "card1", version: 1, sheet: "id of proof.csv" });
+    // Refused, it still holds the file it shows.
+    await expect(box).toHaveAttribute("aria-invalid", "true");
+    expect(await inTheBox(box)).toEqual(["proof.csv"]);
+    const { box: other } = await openDialog(page);
+    expect(await inTheBox(other)).toEqual([]);
+    expect(sent).toHaveLength(1);
+  });
+}
+
+test("a form's file is not in a corrected row of the same name", async ({ page }) => {
+  const end = await slowUploads(page);
+  await form(page, [], "tr", desk(SHEET, SHEET, [SHEET]));
+  await page.getByLabel("Sheet", { exact: true }).setInputFiles(chosen("sheet.csv"));
+  await end("sheet.csv", "arrives");
+  await expect(page.getByRole("status").filter({ hasText: "sheet.csv" })).toBeVisible();
+  await row(page).getByRole("button").click();
+  expect(await inTheBox(row(page).locator("input[type=file]"))).toEqual([]);
+  await expect(row(page).getByRole("status").filter({ hasText: "sheet.csv" })).toHaveCount(0);
+});
+
+test("a row left while its file is on its way is saved when it arrives", async ({ page }) => {
+  const end = await slowUploads(page);
+  const sent = await form(page, [], "tr", desk({ field: "name", label: "Name" }, SHEET, [ROW]));
+  const box = await correctRow(page, "proof.csv");
+  await page.getByLabel("Name", { exact: true }).click();
+  await expect(box).not.toHaveAttribute("aria-invalid", "true");
+  expect(sent).toEqual([]);
+  await end("proof.csv", "arrives");
+  await expect.poll(() => sent).toEqual([{ id: "card1", version: 1, sheet: "id of proof.csv" }]);
+  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
+});
+
+test("a row put back while its file is on its way forgets the file", async ({ page }) => {
+  const end = await slowUploads(page);
+  const sent = await form(page, [], "tr", desk({ field: "name", label: "Name" }, SHEET, [SHEET]));
+  await correctRow(page, "proof.csv");
+  await page.keyboard.press("Escape");
+  await expect(row(page).locator("input[type=file]")).toHaveCount(0);
+  await row(page).getByRole("button").click();
+  const box = row(page).locator("input[type=file]");
+  await expect(box).toBeEnabled();
+  const arrived = page.waitForResponse("**/api/v1/files");
+  await end("proof.csv", "arrives");
+  await arrived;
+  await holdsNothing(page, box);
+  await expect(box).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(box).toHaveCount(0);
+  expect(sent).toEqual([]);
+});
+
+test("a file that did not reach a row leaves the record's own value", async ({ page }) => {
+  const end = await slowUploads(page);
+  const sent = await form(page, [], "tr", desk({ field: "name", label: "Name" }, SHEET, [PLAN]));
+  const say = await labels(page);
+  const box = await correctRow(page, "plan.csv");
+  await end("plan.csv", "refused");
+  await expect(box).toHaveAccessibleDescription(say("files.empty"));
+  await expect(box).toBeFocused();
+  expect(await inTheBox(box)).toEqual([]);
+  await page.keyboard.press("Tab");
+  await expect(box).toHaveCount(0);
+  expect(sent).toEqual([]);
+});
+
+test("a row stays open while the window of files is in front of it", async ({ page }) => {
+  const end = await slowUploads(page);
+  const sent = await form(page, [], "tr", desk({ field: "name", label: "Name" }, SHEET, [SHEET]));
+  await row(page).getByRole("button").click();
+  const box = row(page).locator("input[type=file]");
+  await expect(box).toBeFocused();
+  // What a browser says when its own window of files opens: the page has lost
+  // the focus, and the box still has it in the page.
+  await box.evaluate((input) => input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })));
+  await box.setInputFiles(chosen("proof.csv"));
+  await end("proof.csv", "arrives");
+  await expect(row(page).getByRole("status").filter({ hasText: "proof.csv" })).toBeVisible();
   expect(sent).toEqual([]);
 });

@@ -1,6 +1,6 @@
 // One record read, its values corrected in place. Moved out of renderer.tsx (spec 213, 1D).
 
-import { createMemo, createSignal } from "solid-js";
+import { createMemo, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { type AppError, type Component } from "../protocol";
 import { draftKey, refusals, withDefaults } from "../checks";
@@ -168,6 +168,27 @@ function Correctable(props: {
     componentType: "Field",
     properties: { ...edit(), field: name(), label: props.row.label, bare: true },
   });
+  // The files of this row's own draft (`files.ts`), which go with it.
+  const files = props.ctx.files.apart({
+    draft: held,
+    setDraft: (field, value) => setHeld({ ...held(), [field]: value }),
+    mark: (_, refusal) => setRefused(refusal),
+  });
+  onCleanup(() => files.clear());
+  const isFile = () => edit().input === "file";
+  // The box is off while its file goes up, and a box that is switched off drops
+  // the focus with nobody having left it. The row holds it meanwhile; somebody
+  // who did leave has their file saved when it arrives.
+  const takeFile: typeof files.take = async (...chosen) => {
+    area?.focus();
+    const became = await files.take(...chosen);
+    if (became === "dropped") return became;
+    // A file that did not arrive changes nothing: the record keeps its value.
+    if (became === "refused") setHeld({ [name()]: current() });
+    if (area?.contains(document.activeElement)) enter();
+    else if (became === "held") void save();
+    return became;
+  };
   // A form's box with a draft and a refusal of its own: what is typed here is
   // nobody else's, and a refusal is this value's.
   const local: RenderContext = {
@@ -179,6 +200,7 @@ function Correctable(props: {
       return said ? { [name()]: said } : {};
     },
     refuse: (errors) => setRefused(Object.values(errors)[0] ?? null),
+    files: { ...files, take: takeFile },
   };
   const current = () => props.record[name()];
   const same = (one: unknown, other: unknown) => String(one ?? "") === String(other ?? "");
@@ -191,21 +213,24 @@ function Correctable(props: {
     closing = false;
     setOpen(true);
     // The box has the cursor at once, as a dialog's first box has.
-    queueMicrotask(() => {
-      area?.querySelector<HTMLElement>(
-        "input:not([type=hidden]), select, textarea, [contenteditable]",
-      )?.focus();
-    });
+    queueMicrotask(enter);
+  }
+
+  function enter(): void {
+    area?.querySelector<HTMLElement>(
+      "input:not([type=hidden]), select, textarea, [contenteditable]",
+    )?.focus();
   }
 
   function close(): void {
     closing = true;
+    files.clear();
     setOpen(false);
     setRefused(null);
   }
 
   async function save(): Promise<void> {
-    if (closing || sending) return;
+    if (closing || sending || files.waiting()) return;
     const fields = [box()];
     // The box's own checks first, on the box, the way a form's are.
     const checked = Object.values(refusals(fields, held()))[0];
@@ -319,6 +344,7 @@ function Correctable(props: {
     >
       <div
         ref={(element) => (area = element)}
+        tabindex={isFile() ? -1 : undefined}
         class="flex flex-col gap-2 py-0.5"
         aria-busy={saving() ? "true" : undefined}
         onKeyDown={(event) => {
@@ -346,6 +372,9 @@ function Correctable(props: {
           // search beside it are one box.
           const next = event.relatedTarget;
           if (next instanceof Node && area?.contains(next)) return;
+          // The browser's own window of files takes the focus from the page,
+          // and the box keeps it in the page.
+          if (isFile() && area?.contains(document.activeElement)) return;
           void save();
         }}
       >

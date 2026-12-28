@@ -198,11 +198,11 @@ export function createSurface(
   const [answer, setAnswer] = createSignal<Record<string, unknown> | null>(null);
   // Something this screen is waiting for: the signature from this computer.
   const [busy, setBusy] = createSignal(false);
-  // And its files on their way up. Cleared with the screen, because a
-  // half-finished upload belongs to the screen that asked for it and to no
-  // other.
-  const shelf = fileShelf({
-    upload,
+  // And the files of its draft, on their way up. Cleared with the draft,
+  // because a half-finished upload belongs to the screen that asked for it and
+  // to no other.
+  const shelf = fileShelf(upload, {
+    draft,
     setDraft: keepDraft,
     mark: (field, refusal) => {
       setErrors((current) => {
