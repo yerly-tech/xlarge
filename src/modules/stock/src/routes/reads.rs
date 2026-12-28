@@ -117,16 +117,11 @@ pub async fn procurements_of(handle: &Handle, origin: &str) -> Result<Vec<Procur
 pub async fn procurements(handle: &Handle, state: Option<&str>) -> Result<Vec<Procurement>> {
     let state = state.map(str::trim).filter(|state| !state.is_empty());
     let (open, companies) = company::bound(handle);
-    let asked = if state.is_some() {
-        "state = $state"
-    } else {
-        "true"
-    };
     let mut response = handle
         .conn()
         .query(format!(
             "SELECT {PROCUREMENT_FIELDS} FROM stock_procurement
-             WHERE {asked}{WAREHOUSE_AND} ORDER BY state, id DESC"
+             WHERE (($state ?? NONE) = NONE OR state = $state){WAREHOUSE_AND} ORDER BY state, id DESC"
         ))
         .bind(("state", state.map(str::to_string)))
         .bind(("xl_open", open))

@@ -10,7 +10,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 
-use crate::counter;
+use crate::counter::{self, THROUGH_TILL};
 use crate::model::{
     GuestLine, GuestLineRow, GuestOrder, GuestOrderInput, KioskAsk, KioskMenu, KioskTicket, Line,
     Menu, MenuItem, PosTable,
@@ -354,8 +354,7 @@ pub async fn guest_order_row(handle: &Handle, id: &str) -> Result<GuestOrder> {
         .conn()
         .query(format!(
             "SELECT {GUEST_FIELDS} FROM type::record('pos_guest_order', $id)
-             WHERE {}",
-            counter::THROUGH_TILL
+             WHERE {THROUGH_TILL}"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
