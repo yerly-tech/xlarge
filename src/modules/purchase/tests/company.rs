@@ -126,9 +126,30 @@ async fn a_person_in_one_company_does_not_touch_anothers_buying() -> Result<()> 
         Some("the".to_string())
     );
 
+    let paid = payments::record(
+        &world.buyer,
+        NewSupplierPayment {
+            id: bill.id.clone(),
+            paid_on: world.buyer.today().to_string(),
+            amount: d("1"),
+            method: "cash".into(),
+            reference: None,
+        },
+    )
+    .await?;
+
     let south = south_of(&world).await?;
     assert_eq!(south.current_company().as_deref(), Some("south"));
 
+    let hidden = payments::payment(south.handle(), &paid.id).await;
+    assert_eq!(
+        hidden.expect_err("south does not open the payment").code,
+        "purchase.no_such_payment"
+    );
+    assert_eq!(
+        payments::payment(world.buyer.handle(), &paid.id).await?.id,
+        paid.id
+    );
     let hidden = orders::get(south.handle(), &order.row.id).await;
     assert_eq!(
         hidden.expect_err("south does not open the order").code,

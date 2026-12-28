@@ -4,8 +4,10 @@
 
 use rust_decimal::Decimal;
 use serde_json::json;
-use xlarge_module_invoice::model::{InvoiceFilter, Issuing, NewInvoice, NewLine};
-use xlarge_module_invoice::{down, invoices, notes};
+use xlarge_module_invoice::model::{
+    InvoiceFilter, Issuing, NewInvoice, NewLine, NewPayment, NewReturn, NewReturnLine,
+};
+use xlarge_module_invoice::{collections, down, grids, invoices, notes, published};
 use xlarge_platform::clock::Clock;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
@@ -242,6 +244,17 @@ async fn each_company_keeps_its_own_invoice_sequence() -> Result<()> {
         }
     };
 
+    let rate = xlarge_module_tax::actions::by_code(&handle, "KDV20")
+        .await?
+        .expect("the rate");
+    xlarge_module_tax::actions::update(
+        &handle,
+        serde_json::from_value(json!({
+            "id": rate.id, "version": rate.version, "declarationTag": "sales-20",
+        }))
+        .expect("a change"),
+    )
+    .await?;
     let first = issue(ctx.clone()).await?;
     let second = issue(ctx.clone()).await?;
     assert_eq!(first.row.number.as_deref(), Some("EAR2026000000001"));
@@ -280,6 +293,74 @@ async fn each_company_keeps_its_own_invoice_sequence() -> Result<()> {
     // The note draws the subsidiary's next invoice number, not the first
     // company's. That company's series is still waiting at 3.
     assert_eq!(note.number, "EAR2026000000002");
+    collections::record_payment(
+        &there,
+        NewPayment {
+            id: theirs.row.id.clone(),
+            paid_on: "2026-09-30".into(),
+            amount: d("10"),
+            method: "cash".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    let back = collections::start_return(
+        &there,
+        NewReturn {
+            id: theirs.row.id.clone(),
+            document_kind: "expense_voucher".into(),
+            document_number: None,
+            document_on: "2026-09-30".into(),
+            note: None,
+        },
+    )
+    .await?;
+    collections::add_return_line(
+        &there,
+        NewReturnLine {
+            id: back.row.id.clone(),
+            position: 1,
+            qty: d("0.1"),
+        },
+    )
+    .await?;
+
+    // Somebody of the first company alone: what the books post, what was sold
+    // and the VAT by declaration tag are their company's documents only.
+    let clerk = identity::create_user(
+        &handle,
+        NewUser {
+            email: "clerk@example.com".into(),
+            name: "Clerk".into(),
+            role: Role::Owner,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    identity::add_company_member(&handle, "the", &clerk.id).await?;
+    let clerk_grant =
+        identity::sign_in(&handle, "clerk@example.com", "a long enough password").await?;
+    let clerk = Ctx::open(&db, &files, "acme", &clerk_grant.token).await?;
+    assert_eq!(clerk.companies(), vec!["the".to_string()]);
+    let mut posted: Vec<String> = published::to_post(clerk.handle(), "Europe/Istanbul")
+        .await?
+        .into_iter()
+        .map(|entry| entry.document)
+        .collect();
+    posted.sort();
+    let mut own = vec![
+        format!("invoice:{}", first.row.id),
+        format!("invoice:{}", second.row.id),
+    ];
+    own.sort();
+    assert_eq!(posted, own);
+    let sold = published::sold(clerk.handle(), "2026-09-01", "2026-09-30").await?;
+    assert_eq!(sold.iter().map(|line| line.net).sum::<Decimal>(), d("200"));
+    let declared = grids::by_tag(clerk.handle()).await?;
+    assert_eq!(declared.len(), 1, "{declared:?}");
+    assert_eq!((declared[0].base, declared[0].vat), (d("200"), d("40")));
+    let all = grids::by_tag(&handle).await?;
+    assert_eq!((all[0].base, all[0].vat), (d("300"), d("60")));
 
     let session = there.principal().session.clone().expect("a session");
     identity::set_current_company(&handle, &session, &owner.id, "the").await?;

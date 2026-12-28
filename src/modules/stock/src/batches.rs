@@ -9,6 +9,8 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::registry::{ActionDef, ActionKind};
 
+use crate::SHELF_AND;
+
 /// How many days ahead "expiring soon" looks: the previous system's window.
 pub const SOON_DAYS: i64 = 30;
 
@@ -151,18 +153,21 @@ pub struct Expiring {
 pub async fn expiring(handle: &Handle, today: &str) -> Result<Vec<Expiring>> {
     let day = chrono::NaiveDate::parse_from_str(today, "%Y-%m-%d")
         .map_err(|_| AppError::internal("stock.bad_today"))?;
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(lot) AS id, lot.code AS code, product.sku AS sku,
                     product.name AS product_name, record::id(product) AS product,
                     lot.expires_on AS expires_on, math::sum(qty) AS on_hand
              FROM stock_on_hand
              WHERE lot != NONE AND location.kind = 'internal' AND qty > 0dec
-               AND lot.expires_on != NONE AND lot.expires_on >= $today
+               AND lot.expires_on != NONE AND lot.expires_on >= $today{SHELF_AND}
              GROUP BY id, code, sku, product_name, product, expires_on;
-             SELECT record::id(product) AS product, alert_days FROM stock_item",
-        )
+             SELECT record::id(product) AS product, alert_days FROM stock_item"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("today", today.to_string()))
         .await
         .map_err(AppError::from)?;

@@ -9,10 +9,13 @@
 use std::cmp::Ordering;
 
 use serde::Deserialize;
+use xlarge_platform::company;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::wire::read;
+
+use crate::WAREHOUSE_AND;
 
 /// A removal day is inclusive. An expired lot has its own refusal when issued.
 pub(crate) fn past_removal(
@@ -153,13 +156,16 @@ pub async fn set_on_location(
 ) -> Result<Option<String>> {
     let removal = known(removal)?;
     let place = place.trim();
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "UPDATE stock_location SET removal = $removal, version = version + 1
-             WHERE code_key = fn::fold_key($code)
-             RETURN VALUE code",
-        )
+             WHERE code_key = fn::fold_key($code){WAREHOUSE_AND}
+             RETURN VALUE code"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("removal", removal.clone()))
         .bind(("code", place.to_string()))
         .await

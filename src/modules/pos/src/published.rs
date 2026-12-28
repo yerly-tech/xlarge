@@ -349,11 +349,16 @@ async fn priced_lines(handle: &Handle, asked: &[GuestLine]) -> Result<Vec<GuestL
 }
 
 pub async fn guest_order_row(handle: &Handle, id: &str) -> Result<GuestOrder> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {GUEST_FIELDS} FROM type::record('pos_guest_order', $id)"
+            "SELECT {GUEST_FIELDS} FROM type::record('pos_guest_order', $id)
+             WHERE {}",
+            counter::THROUGH_TILL
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("id", id.to_string()))
         .await
         .map_err(AppError::from)?;

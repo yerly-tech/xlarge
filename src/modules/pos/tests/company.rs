@@ -687,6 +687,11 @@ async fn another_companys_kitchen_tables_and_quick_keys_stay_behind_its_till() -
     assert!(refused.is_err(), "refused another company's guest order");
     let pending = published::guest_order_row(&world.handle, &guest.id).await?;
     assert_eq!(pending.state, "pending");
+    let opened = published::guest_order_row(clerk.handle(), &guest.id).await;
+    assert_eq!(
+        opened.expect_err("another company's guest order").code,
+        "pos.no_such_guest_order"
+    );
 
     let removed =
         counter::remove_quick_key(clerk.handle(), QuickKeyGone { id: key.id.clone() }).await;
@@ -699,6 +704,14 @@ async fn another_companys_kitchen_tables_and_quick_keys_stay_behind_its_till() -
     )
     .await?;
     assert_eq!(keys.len(), 1);
+    let theirs = counter::quick_keys(
+        clerk.handle(),
+        QuickKeyFilter {
+            till: south_till.id.clone(),
+        },
+    )
+    .await?;
+    assert!(theirs.is_empty(), "another company's quick keys were shown");
 
     let planted = restaurant::add_table(
         clerk.handle(),

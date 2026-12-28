@@ -4,12 +4,12 @@
 
 use rust_decimal::Decimal;
 use serde_json::json;
-use xlarge_module_accounting::ledger;
 use xlarge_module_accounting::model::{
     AdjustmentLine, LedgerKind, NewAdjustment, NewEntry, NewLine, Reversing,
 };
 use xlarge_module_accounting::posting;
 use xlarge_module_accounting::statements::{self, ConsolidatedRow, Range};
+use xlarge_module_accounting::{check, intake, ledger};
 use xlarge_module_invoice::invoices;
 use xlarge_module_invoice::model::{At, InvoiceFilter};
 use xlarge_platform::context::Ctx;
@@ -434,6 +434,42 @@ async fn a_person_sees_only_the_companies_they_are_in() -> Result<()> {
         .take(0)
         .map_err(xlarge_platform::error::AppError::from)?;
     assert_eq!(draft.as_deref(), Some("Bey Draft"));
+
+    // What another module told the books keeps to its company too: the check
+    // names it, and the run posts it, for the people of that company.
+    intake::keep(
+        &bey_ctx,
+        &json!({
+            "document": "stock_scrap:b", "kind": "stock.scrap", "day": "2026-09-30",
+            "reference": "SCRAP-B", "amount": "25", "company": "subsidiary",
+        }),
+    )
+    .await?;
+    intake::keep(
+        &bey_ctx,
+        &json!({
+            "document": "supplier_payment:b", "kind": "supplier.payment.refused",
+            "day": "2026-08-31", "reference": "REFUSED-B", "amount": "40",
+            "company": "subsidiary",
+        }),
+    )
+    .await?;
+    ledger::close(
+        &bey_ctx,
+        serde_json::from_value(json!({ "id": "2026-08" })).expect("a month"),
+    )
+    .await?;
+    let named = |findings: Vec<check::Finding>| -> Vec<String> {
+        findings
+            .into_iter()
+            .map(|finding| finding.document)
+            .filter(|document| document == "stock_scrap:b" || document == "supplier_payment:b")
+            .collect()
+    };
+    assert!(named(check::findings(&ada_ctx).await?).is_empty());
+    let mut told = named(check::findings(&bey_ctx).await?);
+    told.sort();
+    assert_eq!(told, ["stock_scrap:b", "supplier_payment:b"]);
     Ok(())
 }
 

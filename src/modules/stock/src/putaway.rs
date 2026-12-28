@@ -14,11 +14,14 @@ use std::collections::BTreeMap;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::wire::{read, tidy};
+
+use crate::WAREHOUSE_AND;
 
 /// One shelf a rule offers, already known to sit somewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -327,10 +330,17 @@ async fn occupied_at(handle: &Handle, code: &str) -> Result<Decimal> {
     Ok(found.unwrap_or_default())
 }
 
+/// The kind of a place of a company this request sees (spec 189). None is a
+/// place that is not there, or another company's.
 async fn place_kind(handle: &Handle, code: &str) -> Result<Option<String>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query("SELECT VALUE kind FROM stock_location WHERE code = $code LIMIT 1")
+        .query(format!(
+            "SELECT VALUE kind FROM stock_location WHERE code = $code{WAREHOUSE_AND} LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("code", code.to_string()))
         .await
         .map_err(AppError::from)?;

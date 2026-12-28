@@ -12,11 +12,14 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::wire::{read, tidy};
+
+use crate::{SHELF_AND, WAREHOUSE_AND};
 
 /// The GS1 check digit of a digit string. Positions count from the right,
 /// and the first of those is multiplied by 3.
@@ -197,18 +200,22 @@ struct Shelf {
     kind: String,
 }
 
+/// A shelf of a company this request sees (spec 189).
 async fn shelf(handle: &Handle, code: &str) -> Result<Shelf> {
     #[derive(Deserialize, SurrealValue)]
     struct Row {
         id: String,
         kind: String,
     }
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(id) AS id, kind FROM stock_location
-             WHERE code_key = fn::fold_key($code) AND archived = false LIMIT 1",
-        )
+             WHERE code_key = fn::fold_key($code) AND archived = false{WAREHOUSE_AND} LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("code", code.trim().to_string()))
         .await
         .map_err(AppError::from)?;
@@ -395,7 +402,8 @@ pub async fn pack(handle: &Handle, input: NewPackage) -> Result<Package> {
     package(handle, code).await
 }
 
-/// The package and what it holds. The code is matched however it is typed.
+/// The package and what it holds. The code is matched however it is typed. A
+/// package belongs to the company of the shelf it stands on (spec 189).
 pub async fn package(handle: &Handle, code: &str) -> Result<Package> {
     #[derive(Deserialize, SurrealValue)]
     struct Head {
@@ -406,15 +414,18 @@ pub async fn package(handle: &Handle, code: &str) -> Result<Package> {
         location: String,
         parent: Option<String>,
     }
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(id) AS id, code, sscc,
                     IF package_type = NONE THEN NONE ELSE record::id(package_type) END AS package_type,
                     location.code AS location,
                     IF parent_package = NONE THEN NONE ELSE record::id(parent_package) END AS parent
-                 FROM stock_package WHERE code_key = fn::fold_key($code) LIMIT 1",
-        )
+                 FROM stock_package WHERE code_key = fn::fold_key($code){SHELF_AND} LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("code", code.trim().to_string()))
         .await
         .map_err(AppError::from)?;
