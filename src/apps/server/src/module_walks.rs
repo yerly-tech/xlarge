@@ -3,6 +3,7 @@
 
 use crate::walk_helpers::*;
 
+mod halves;
 mod terms;
 
 #[tokio::test]

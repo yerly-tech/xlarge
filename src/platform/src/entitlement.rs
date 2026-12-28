@@ -214,21 +214,31 @@ pub fn is_held_back(module: &str) -> bool {
         .contains(module)
 }
 
-/// Which modules a tenant may use right now: those granted and live, less
-/// any this server holds back, and less any that needs one of those missing,
-/// however many steps away. A module whose dependency's term has ended would
+/// Which modules a tenant may use right now: those granted and live, less any
+/// that needs one which is not, however many steps away, and less any this
+/// server holds back. A module whose dependency's term has ended would
 /// otherwise be offered with half of it refusing. Nothing is written for it:
 /// the row keeps saying what was granted, and the module is back the moment
 /// what it needs is.
+///
+/// A module held back is taken out last, by itself: the workspace has it, and
+/// what needs it stays. Loyalty names the till among its needs and serves
+/// orders, quotes and the shop where the server has no till.
 pub async fn live(db: &Db, tenant: &str) -> Result<BTreeSet<String>> {
     let rows = list(db, tenant).await?;
-    build::with_all_they_need(
-        rows.into_iter()
-            .filter(Entitlement::is_live)
-            .map(|row| row.module)
-            .filter(|module| !is_held_back(module))
-            .collect(),
-    )
+    let mut live = build::with_all_they_need(granted(&rows))?;
+    live.retain(|module| !is_held_back(module));
+    Ok(live)
+}
+
+/// The modules these rows give right now, each by itself: whether or not what
+/// it needs is there too, and whether or not the server holds it back. It is
+/// what a switch reads and writes (`switch_off_in`).
+pub fn granted(rows: &[Entitlement]) -> BTreeSet<String> {
+    rows.iter()
+        .filter(|row| row.is_live())
+        .map(|row| row.module.clone())
+        .collect()
 }
 
 /// The live modules a write must not touch. The platform's own names are

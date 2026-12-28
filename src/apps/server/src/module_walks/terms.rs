@@ -8,7 +8,12 @@ use xlarge_platform::entitlement;
 
 use crate::walk_helpers::*;
 
-async fn call(server: &Fixture, token: &str, action: &str, context: Value) -> (u16, Value) {
+pub(super) async fn call(
+    server: &Fixture,
+    token: &str,
+    action: &str,
+    context: Value,
+) -> (u16, Value) {
     server
         .post(
             json!({ "surfaceId": "", "action": action, "context": context }),
@@ -17,14 +22,14 @@ async fn call(server: &Fixture, token: &str, action: &str, context: Value) -> (u
         .await
 }
 
-async fn done(server: &Fixture, token: &str, action: &str, context: Value) -> Value {
+pub(super) async fn done(server: &Fixture, token: &str, action: &str, context: Value) -> Value {
     let (status, body) = call(server, token, action, context).await;
     assert_eq!(status, 200, "{action}: {body}");
     body
 }
 
 /// The numbers a query on the workspace's own database answers.
-async fn counted(server: &Fixture, query: &str) -> i64 {
+pub(super) async fn counted(server: &Fixture, query: &str) -> i64 {
     let handle = server.db.tenant(&server.tenant).await.expect("a handle");
     let mut response = handle
         .conn()
@@ -219,7 +224,7 @@ async fn switching_on_a_module_whose_dependency_ended_brings_both() {
     done(&server, &owner, "products.list", json!({})).await;
 }
 
-async fn read_only(server: &Fixture, module: &str, on: bool) {
+pub(super) async fn read_only(server: &Fixture, module: &str, on: bool) {
     let platform = server.db.platform().await.expect("the platform");
     let modules = [module.to_string()];
     if on {
