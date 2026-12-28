@@ -51,3 +51,48 @@ pub fn definitions() -> Vec<ActionDef> {
     all.extend(defs_budget::definitions());
     all
 }
+
+/// The shares are put on a document of any kind, by its id alone.
+const WRITE_COMPANIES: &[xlarge_platform::registry::WriteCompany] =
+    &[xlarge_platform::registry::WriteCompany {
+        action: "accounting.set_distribution",
+        fields: &["document", "id"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                match input["document"].as_str().or(input["id"].as_str()) {
+                    Some(id) => xlarge_platform::company::of_bare_id(ctx.handle(), id.trim()).await,
+                    None => Ok(None),
+                }
+            })
+        },
+    }];
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: WRITE_COMPANIES,
+        records: &[],
+        current: &[
+            "accounting.add_account",
+            "accounting.add_analytic_account",
+            "accounting.add_analytic_model",
+            "accounting.add_analytic_plan",
+            "accounting.add_budget",
+            "accounting.add_budget_line",
+            "accounting.add_deferral",
+            "accounting.add_entry",
+            "accounting.add_kpi",
+            "accounting.add_simple_entry",
+            "accounting.archive_budget",
+            "accounting.autopost",
+            "accounting.check",
+            "accounting.grant_exception",
+            "accounting.hold_entry",
+            "accounting.load_chart",
+            "accounting.post",
+            "accounting.recognize_deferrals",
+            "accounting.restore_budget",
+            "accounting.set_kpi",
+            "accounting.update_profile",
+        ],
+    };

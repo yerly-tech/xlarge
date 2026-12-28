@@ -180,3 +180,11 @@ pub fn definitions(build: Build) -> Vec<ActionDef> {
         },
     ]
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &["scripts.create", "scripts.propose"],
+    };

@@ -789,3 +789,36 @@ pub fn definitions() -> Vec<ActionDef> {
     .chain(crate::overtime::definitions())
     .collect()
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &[
+            "attendance.acknowledge",
+            "attendance.add_resource_leave",
+            "attendance.add_shift",
+            "attendance.allocate",
+            "attendance.ask_leave",
+            "attendance.clock_in",
+            "attendance.clock_out",
+            "attendance.correct",
+            "attendance.end_break",
+            "attendance.hand_over",
+            "attendance.kiosk",
+            "attendance.put_on",
+            "attendance.refresh_work",
+            "attendance.save_calendar",
+            "attendance.save_leave_type",
+            "attendance.set_badge",
+            "attendance.set_balance",
+            "attendance.set_location",
+            "attendance.set_location_rule",
+            "attendance.set_overtime_rule",
+            "attendance.set_settings",
+            "attendance.start_break",
+            "attendance.take_off",
+            "attendance.turn_overtime_into_leave",
+        ],
+    };

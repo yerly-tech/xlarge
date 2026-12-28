@@ -114,6 +114,7 @@
 "approvals.not_asked" = "Something went wrong at our end while asking for approval."
 "approvals.not_senior_enough" = "This step asks for somebody more senior than you."
 "approvals.write_company_changed" = "The write now belongs to another company. Request approval again."
+"approvals.no_such_record" = "There is no such record, so nobody was asked to approve this."
 "approvals.of_another_company" = "This request belongs to another company. Switch to that company to decide it."
 "approvals.read" = "See what is waiting to be decided"
 "approvals.approve" = "Approve or reject what is waiting"

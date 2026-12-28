@@ -587,3 +587,40 @@ pub fn definitions() -> Vec<ActionDef> {
 struct Removing {
     id: String,
 }
+
+/// An answer names the applicant's survey by its link alone.
+const WRITE_COMPANIES: &[xlarge_platform::registry::WriteCompany] =
+    &[xlarge_platform::registry::WriteCompany {
+        action: "recruitment.survey_answer",
+        fields: &["token"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let token: String = xlarge_platform::wire::read(input["token"].clone())?;
+                survey::company_of(ctx.handle(), &token).await.map(Some)
+            })
+        },
+    }];
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: WRITE_COMPANIES,
+        records: &[
+            ("recruitment.add_interview", "applicant", "applicant"),
+            ("recruitment.archive_stage", "id", "recruitment_stage"),
+            ("recruitment.rate", "interview", "interview"),
+            ("recruitment.restore_stage", "id", "recruitment_stage"),
+            ("recruitment.send_survey", "opening", "job_opening"),
+            ("recruitment.set_survey", "opening", "job_opening"),
+            ("recruitment.update_stage", "id", "recruitment_stage"),
+        ],
+        current: &[
+            "recruitment.add_degree",
+            "recruitment.add_source",
+            "recruitment.add_stage",
+            "recruitment.add_tag",
+            "recruitment.create_opening",
+            "recruitment.set_settings",
+            "recruitment.sweep",
+        ],
+    };

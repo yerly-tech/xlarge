@@ -11,7 +11,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
 use xlarge_platform::event::SubscriberDef;
 use xlarge_platform::manifest::ModuleManifest;
-use xlarge_platform::registry::{ActionDef, HookDef, PolicyGate, SubjectDef};
+use xlarge_platform::registry::{ActionDef, HookDef, PolicyGate, SubjectDef, WriteCompanies};
 
 /// A future an extra module answers with. Named, so the trait stays object-safe.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -29,6 +29,14 @@ pub trait ExtraModule: Send + Sync + 'static {
     fn dictionary(&self, language: &str) -> &'static str;
     fn actions(&self) -> Vec<ActionDef>;
     fn subjects(&self) -> &'static [SubjectDef];
+    /// Whose managers its gated writes ask, beside its subjects.
+    fn write_companies(&self) -> WriteCompanies {
+        WriteCompanies {
+            lookups: &[],
+            records: &[],
+            current: &[],
+        }
+    }
     fn hooks(&self) -> Vec<HookDef>;
     fn approvals(&self) -> Vec<xlarge_platform::approval::EffectDef>;
     fn events(&self) -> Vec<SubscriberDef>;

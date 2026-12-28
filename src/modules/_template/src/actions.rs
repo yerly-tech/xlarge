@@ -305,3 +305,14 @@ pub fn definitions() -> Vec<ActionDef> {
         },
     ]
 }
+
+/// Whose managers approve a write the owner put behind a second person's yes.
+/// A write that changes the row its `id` names, with a `SUBJECTS` line, needs
+/// no line here. One that hangs its row on another record goes in `records`:
+/// the action, the field that holds the parent's id, the parent's kind. One
+/// that makes something new, on nothing, is the current company's.
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies = xlarge_platform::registry::WriteCompanies {
+    lookups: &[],
+    records: &[],
+    current: &["__KEY__.create"],
+};

@@ -41,7 +41,7 @@ pub(crate) use places::{add_location_in, location_by_code, place_warehouse};
 pub use crate::published::lot_status;
 
 use xlarge_platform::error::AppError;
-use xlarge_platform::registry::WriteCompany;
+use xlarge_platform::registry::{WriteCompany, record_company};
 use xlarge_platform::wire::read;
 
 /// Use the shelf or documents the write uses, even when somebody works
@@ -52,6 +52,28 @@ pub const WRITE_COMPANIES: &[WriteCompany] = &[
     at_shelf("stock.receive", &["to"]),
     at_shelf("stock.issue", &["from"]),
     at_shelf("stock.scrap", &["from"]),
+    at_shelf("stock.pack", &["location"]),
+    at_shelf("stock.add_putaway_rule", &["location"]),
+    at_shelf("stock.set_storage", &["location"]),
+    at_shelf("stock.set_removal", &["location"]),
+    of_package("stock.move_package"),
+    of_package("stock.nest"),
+    WriteCompany {
+        action: "stock.set_warehouse_flow",
+        fields: &["code"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let handle = ctx.handle();
+                let code: String = read(input["code"].clone())?;
+                let warehouse = crate::warehouses::by_code(handle, code.trim())
+                    .await?
+                    .ok_or_else(|| {
+                        AppError::not_found("stock.no_such_warehouse").on_field("code")
+                    })?;
+                record_company(handle, "stock_warehouse", &warehouse.id, "code").await
+            })
+        },
+    },
     WriteCompany {
         action: "stock.new_transfer",
         fields: &["from", "to"],
@@ -95,7 +117,7 @@ const fn at_shelf(action: &'static str, fields: &'static [&'static str]) -> Writ
         resolve: |ctx, input| {
             Box::pin(async move {
                 let handle = ctx.handle();
-                let field = ["place", "parent", "from", "to"]
+                let field = ["place", "parent", "from", "to", "location"]
                     .into_iter()
                     .find(|key| input.get(*key).is_some())
                     .expect("one declared shelf");
@@ -108,6 +130,25 @@ const fn at_shelf(action: &'static str, fields: &'static [&'static str]) -> Writ
                 let code: String = read(input[field].clone())?;
                 let place = location_by_code(handle, &code, field).await?;
                 crate::transfers::shelf_company(handle, &place, field)
+                    .await
+                    .map(Some)
+            })
+        },
+    }
+}
+
+/// A package follows the shelf it stands on.
+const fn of_package(action: &'static str) -> WriteCompany {
+    WriteCompany {
+        action,
+        fields: &["code"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let handle = ctx.handle();
+                let code: String = read(input["code"].clone())?;
+                let package = crate::packages::package(handle, &code).await?;
+                let place = location_by_code(handle, &package.location, "code").await?;
+                crate::transfers::shelf_company(handle, &place, "code")
                     .await
                     .map(Some)
             })
@@ -169,3 +210,39 @@ async fn documents(
         .map(Some)
         .ok_or_else(|| AppError::new("field.required").on_field(field))
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: WRITE_COMPANIES,
+        records: &[
+            ("stock.charge_shipping", "order|id", "sales_order"),
+            ("stock.fulfil_procurement", "id", "stock_procurement"),
+            ("stock.plan_dispatch", "id", "stock_pick_batch"),
+            ("stock.post_landed_cost", "id", "stock_landed_cost"),
+            ("stock.reserve_order", "order|id", "sales_order"),
+            ("stock.scan_pick", "id", "stock_pick_batch"),
+            ("stock.ship_line", "line", "sales_order_line"),
+            ("stock.ship_order", "order|id", "sales_order"),
+            ("stock.update_location", "id", "stock_location"),
+            ("stock.validate_picking", "id", "stock_picking"),
+        ],
+        current: &[
+            "stock.add_package_type",
+            "stock.add_storage_category",
+            "stock.add_warehouse",
+            "stock.adjust",
+            "stock.find_or_create_lot",
+            "stock.keep_by_serial",
+            "stock.keep_in_batches",
+            "stock.record_lot_event",
+            "stock.save_carrier",
+            "stock.set_allow_new",
+            "stock.set_carrier_rule",
+            "stock.set_category_removal",
+            "stock.set_product_stock",
+            "stock.set_reorder_rule",
+            "stock.set_supply",
+            "stock.tell_low",
+        ],
+    };

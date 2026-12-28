@@ -576,3 +576,29 @@ pub fn definitions() -> Vec<ActionDef> {
     defs.extend(crate::share::definitions());
     defs
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[
+            ("project.add_dependency", "task", "project_task"),
+            ("project.add_link", "project", "project"),
+            ("project.add_milestone", "project", "project"),
+            ("project.add_stage", "project", "project"),
+            ("project.add_status", "id", "project"),
+            ("project.add_template_line", "template", "project_template"),
+            ("project.apply_template", "project", "project"),
+            ("project.arm_sale_line", "line", "sales_order_line"),
+            ("project.clear_recurrence", "task", "project_task"),
+            ("project.log_hours", "task|id", "project_task"),
+            ("project.remove_dependency", "task", "project_task"),
+            ("project.remove_hours", "id", "project_hours"),
+            ("project.set_recurrence", "task", "project_task"),
+            ("project.share", "project|id", "project"),
+            ("project.tag_task", "task", "project_task"),
+            ("project.unshare", "project|id", "project"),
+            ("project.untag_task", "task", "project_task"),
+        ],
+        current: &["project.add_tag", "project.add_template", "project.create"],
+    };

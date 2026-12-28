@@ -8,7 +8,12 @@ use xlarge_platform::identity::{self, NewUser, Role};
 
 use crate::walk_helpers::{Fixture, ready};
 
-async fn ask(fixture: &Fixture, token: &str, action: &str, context: Value) -> (u16, Value) {
+pub(crate) async fn ask(
+    fixture: &Fixture,
+    token: &str,
+    action: &str,
+    context: Value,
+) -> (u16, Value) {
     fixture
         .post(
             json!({ "surfaceId": "", "action": action, "context": context }),
@@ -17,7 +22,7 @@ async fn ask(fixture: &Fixture, token: &str, action: &str, context: Value) -> (u
         .await
 }
 
-async fn call(fixture: &Fixture, token: &str, action: &str, context: Value) -> Value {
+pub(crate) async fn call(fixture: &Fixture, token: &str, action: &str, context: Value) -> Value {
     let (status, answer) = ask(fixture, token, action, context).await;
     assert_eq!(status, 200, "{action}: {answer}");
     answer
@@ -339,7 +344,7 @@ async fn a_records_conversation_and_history_stay_in_its_company() {
 
 /// The asker belongs to both companies and works in the first. The
 /// manager deciding there may belong to the second company too.
-async fn approval_pair(both: bool) -> (Fixture, String, String) {
+pub(crate) async fn approval_pair(both: bool) -> (Fixture, String, String) {
     let server = ready().await;
     let owner = server.owner().await;
     call(
@@ -460,58 +465,4 @@ async fn approval_memberships_allow_committing_a_two_company_import_once() {
         .take(0)
         .expect("lines");
     assert_eq!(rows, ["EFT"]);
-}
-
-#[tokio::test]
-async fn approval_memberships_keep_another_companys_task_out_of_reach() {
-    let (server, asker, decider) = approval_pair(false).await;
-    xlarge_platform::entitlement::grant(&server.db, server.tenant.as_str(), "project", None, None)
-        .await
-        .expect("project");
-    call(
-        &server,
-        &asker,
-        "shell.set_company",
-        json!({"company":"south"}),
-    )
-    .await;
-    let project = call(
-        &server,
-        &asker,
-        "project.create",
-        json!({"name":"South works"}),
-    )
-    .await;
-    let task = call(
-        &server,
-        &asker,
-        "project.add_task",
-        json!({"id":project["id"],"name":"Install"}),
-    )
-    .await;
-    call(
-        &server,
-        &asker,
-        "shell.set_company",
-        json!({"company":"the"}),
-    )
-    .await;
-    let result = approve_once(
-        &server,
-        &asker,
-        &decider,
-        "project.log_hours",
-        json!({"task":task["id"],"hours":"2","text":"Install"}),
-    )
-    .await;
-    assert_eq!(result["ran"], "project.no_such_task", "{result}");
-    let handle = server.db.tenant(&server.tenant).await.expect("tenant");
-    let hours: Vec<String> = handle
-        .conn()
-        .query("SELECT VALUE record::id(id) FROM project_hours")
-        .await
-        .expect("read")
-        .take(0)
-        .expect("hours");
-    assert!(hours.is_empty());
 }

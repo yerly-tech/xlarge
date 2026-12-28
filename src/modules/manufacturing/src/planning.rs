@@ -222,17 +222,36 @@ pub async fn suggestions(ctx: &Ctx) -> Result<Vec<Suggestion>> {
     Ok(out)
 }
 
-/// A product's suggestion turned into a draft manufacturing order by its bill
-/// (made) or a material request (bought), and then covered by what is on
-/// order.
-pub async fn convert(ctx: &Ctx, product: &str) -> Result<Converted> {
-    let found = suggestions(ctx)
+async fn suggested(ctx: &Ctx, product: &str) -> Result<Suggestion> {
+    suggestions(ctx)
         .await?
         .into_iter()
         .find(|one| {
             one.plan.id == product.trim() || one.plan.sku.eq_ignore_ascii_case(product.trim())
         })
-        .ok_or_else(|| AppError::new("manufacturing.nothing_suggested").on_field("id"))?;
+        .ok_or_else(|| AppError::new("manufacturing.nothing_suggested").on_field("id"))
+}
+
+/// The company a suggestion's order is made in: its bill's. None for a
+/// request to buy, which belongs to nobody's record yet.
+pub(crate) async fn converts_in(ctx: &Ctx, product: &str) -> Result<Option<String>> {
+    let found = suggested(ctx, product).await?;
+    if found.plan.source != "make" {
+        return Ok(None);
+    }
+    match bill_of(ctx.handle(), &found.plan.id).await? {
+        Some(bill) => Ok(Some(
+            crate::making::bill_row(ctx.handle(), &bill).await?.company,
+        )),
+        None => Ok(None),
+    }
+}
+
+/// A product's suggestion turned into a draft manufacturing order by its bill
+/// (made) or a material request (bought), and then covered by what is on
+/// order.
+pub async fn convert(ctx: &Ctx, product: &str) -> Result<Converted> {
+    let found = suggested(ctx, product).await?;
     if found.plan.source == "make" {
         let bill = bill_of(ctx.handle(), &found.plan.id)
             .await?

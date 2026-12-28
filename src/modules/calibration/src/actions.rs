@@ -74,3 +74,36 @@ pub use overview::{DUE_SOON_DAYS, figures, overview};
 pub use programmes::{due, enrol, get, list, retire, update};
 pub use readings::{reading, readings, record, reissue};
 pub use seed::{seed, seed_due_soon};
+
+use xlarge_platform::registry::WriteCompany;
+
+/// A programme and its readings follow the instrument, which these two name by
+/// its code.
+const WRITE_COMPANIES: &[WriteCompany] = &[
+    by_instrument("calibration.enrol"),
+    by_instrument("calibration.record"),
+];
+
+const fn by_instrument(action: &'static str) -> WriteCompany {
+    WriteCompany {
+        action,
+        fields: &["equipment"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let code: String = xlarge_platform::wire::read(input["equipment"].clone())?;
+                Ok(Some(instrument(ctx.handle(), &code).await?.company))
+            })
+        },
+    }
+}
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: WRITE_COMPANIES,
+        records: &[
+            ("calibration.reissue", "record", "calibration_record"),
+            ("calibration.update", "id", "calibration"),
+        ],
+        current: &[],
+    };

@@ -1041,12 +1041,25 @@ Both reads and each link in an outcome chain respect the calling module,
 the person's access and the inbox's company rule. A write gated as itself
 is visible only in the current company. A guest or stranger sees no requests.
 
-A gated write follows its record's company. A create normally uses the
-current company. When the write instead follows a related record, declare
-a `registry::WriteCompany` beside the action and register it with
-`declare_write_companies` when building the registry. Name only the fields
-needed for the lookup. Reuse the write's read of the account, shelf or
-other source. Return `None` only when the write uses the current company.
+Say in your `actions.rs`, beside `SUBJECTS`, whose managers each gated write
+asks: `COMPANIES`, a `registry::WriteCompanies`. Only a write that changes
+the record its `id` names, and has a line in `SUBJECTS`, needs none.
+
+- `records`: the write hangs on another record. Give the action, the field
+  that holds the parent's id and the parent's kind:
+  `("project.log_hours", "task|id", "project_task")`, with both names where
+  the field has an alias. The company is found by the platform's one rule, so
+  a parent with no company of its own needs one line in `REACHED_THROUGH` in
+  `company.rs`. A field left empty is the current company.
+- `lookups`: the module has to read the parent itself, because a code or a
+  second field names it. Write a `registry::WriteCompany`, name only the
+  fields the lookup needs, and reuse the write's own read of the account,
+  shelf or other source. Return `None` only for the current company.
+- `current`: the write makes something new that hangs on nothing, or changes
+  what every company shares. The asker's current company is asked.
+
+`every_gated_write_says_which_company_is_asked` names a write that says
+nothing.
 An unknown or inaccessible source must fail before the request is queued.
 A field named `company` has no special meaning. On leads and visits it
 holds the name a person typed. The mail action `mail.set_reply_to`
