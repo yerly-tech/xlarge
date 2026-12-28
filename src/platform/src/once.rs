@@ -181,15 +181,15 @@ pub async fn dispatch(
     // Spawned tasks do not inherit task locals. A single-workspace server
     // and callers outside the door have no turn to carry.
     let turn = TURN.try_with(Arc::clone).ok();
+    // The request stops waiting when its database is lost
+    // (`Db::while_connected`). The write does not stop with it: it ends when
+    // the driver answers it, and its key says what became of it.
+    crate::db::writing();
     tokio::spawn(
         async move {
             let _active = active;
             let _turn = turn;
-            let write = async {
-                ctx.db()
-                    .while_connected(keyed(&registry, &ctx, &name, input, id))
-                    .await?
-            };
+            let write = keyed(&registry, &ctx, &name, input, id);
             match shown {
                 Some(shown) => crate::review::pressed(&name, &shown, write).await,
                 None => write.await,

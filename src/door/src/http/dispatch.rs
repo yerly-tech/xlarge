@@ -40,7 +40,7 @@ pub async fn action(
     .await;
     match dispatch_from(api, headers, request, &client).await {
         Ok(response) => response,
-        Err(err) => err.into_response(),
+        Err(ApiError(err)) => ApiError(xlarge_platform::db::of_this_request(err)).into_response(),
     }
 }
 
@@ -151,6 +151,7 @@ async fn answered(
     // where the registry is, because each of its steps is a call to it. It is
     // not an action, so no agent finds it among its tools.
     if request.name == xlarge_platform::agents::ASK {
+        xlarge_platform::db::goes_on();
         let ctx = context_of(&api, &headers).await?;
         let answered =
             xlarge_platform::agents::ask_in_words(&api.registry, &ctx, request.context).await?;
@@ -160,6 +161,7 @@ async fn answered(
     // A first version of one field (spec 095): answered here too, because the
     // person must be allowed the action the field's form submits.
     if request.name == xlarge_platform::agents::memory::DRAFT {
+        xlarge_platform::db::goes_on();
         let ctx = context_of(&api, &headers).await?;
         let drafted =
             xlarge_platform::agents::draft_in_words(&api.registry, &ctx, request.context).await?;

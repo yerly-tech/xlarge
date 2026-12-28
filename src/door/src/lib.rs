@@ -30,6 +30,7 @@ pub mod health;
 pub mod helper;
 pub mod http;
 pub mod jobs;
+mod lost;
 pub mod mount;
 pub mod rate;
 pub mod restore;

@@ -20,6 +20,7 @@ mod connect;
 mod databases;
 mod guarded;
 mod handle;
+mod line;
 mod pool;
 mod sign_in;
 #[cfg(test)]
@@ -35,6 +36,8 @@ pub(crate) use guarded::{
     pause_before, worth_another_try,
 };
 use guarded::{refuse_early_return, refuse_own_transaction};
+pub(crate) use line::writing;
+pub use line::{goes_on, of_this_request};
 use sign_in::{SigningIn, http_twin, open};
 
 /// A tenant's identity. Also the suffix of its database name.
@@ -86,7 +89,9 @@ pub fn workspace_idle_after() -> Duration {
     Duration::from_secs(secs)
 }
 
-type Opening = HashMap<(String, As), std::sync::Weak<Mutex<()>>>;
+/// Who is opening a connection now, and when the last try of those waiting
+/// for it failed: one frozen server is waited for once, not once each.
+type Opening = HashMap<(String, As), std::sync::Weak<Mutex<Option<Instant>>>>;
 
 /// Which workspaces this process has opened, and which still have a follow,
 /// a bell or a turn. The pool is the connection; this is the clock and the
@@ -382,8 +387,9 @@ fn door_secret(credentials: Option<&Credentials>, namespace: &str) -> Arc<[u8; 3
     Arc::new(secret)
 }
 
-/// One open database: its connection, and the turn its handles share.
-type Pooled = (Arc<Surreal<Any>>, Arc<Mutex<()>>);
+/// One open database: its connection, the turn its handles share, and when the
+/// connection last answered.
+type Pooled = (Arc<Surreal<Any>>, Arc<Mutex<()>>, Arc<line::Heard>);
 /// Who the server is when it talks to the database.
 ///
 /// A database started the way `deploy/` starts it refuses anybody who has not
@@ -670,7 +676,8 @@ impl Guarded<'_> {
                     tracing::debug!(attempt, "two writers collided; running the body again");
                     tokio::time::sleep(pause_before(attempt)).await;
                 }
-                Err(err) => return Err(spent(err)),
+                // A transaction whose answer never came may have committed.
+                Err(err) => return Err(spent(err).of_a_write()),
             }
         }
     }

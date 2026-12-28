@@ -105,6 +105,25 @@ impl AppError {
         }
     }
 
+    /// What a lost reply means to whoever was saving: the write may have been
+    /// saved, and nobody knows. Any other failure is unchanged.
+    pub(crate) fn of_a_write(self) -> Self {
+        if self.code == "db.unreachable" {
+            Self::busy("db.outcome_unknown")
+        } else {
+            self
+        }
+    }
+
+    /// The other way round: a read that lost its reply has saved nothing.
+    pub(crate) fn of_a_read(self) -> Self {
+        if self.code == "db.outcome_unknown" {
+            Self::busy("db.unreachable")
+        } else {
+            self
+        }
+    }
+
     pub fn internal(code: impl Into<String>) -> Self {
         Self {
             status: 500,
@@ -259,12 +278,28 @@ pub(crate) fn from_database_error_at(err: &surrealdb::Error, statement: Option<u
 /// Map a database failure without logging it, for a caller that logs the line
 /// itself with the action it knows.
 pub(crate) fn map_database_error(err: &surrealdb::Error) -> AppError {
-    // A lost reply is not evidence of rollback, even if the transport
-    // describes its error as retryable. Only a confirmed conflict can retry.
-    if err.is_connection() {
-        return AppError::busy("db.outcome_unknown");
+    // The reply was lost. That is no evidence of a rollback, even where the
+    // transport calls its error retryable: only a confirmed conflict can be
+    // tried again. What it means is the caller's to say (`of_a_write`).
+    if err.is_connection() || session_ended(err) {
+        return AppError::busy("db.unreachable");
     }
     from_database_text(&err.to_string())
+}
+
+/// Whether the driver's session is over: the database came back without it, or
+/// refused to sign it in again. The driver then answers every statement itself
+/// and sends none (surrealdb 4.1.5, remote/ws/mod.rs 337-353), until the pool
+/// has replaced the connection. A replay refused earlier is kept as its words.
+fn session_ended(err: &surrealdb::Error) -> bool {
+    use surrealdb::types::{AuthError, NotAllowedError, NotFoundError};
+    matches!(
+        err.not_allowed_details(),
+        Some(NotAllowedError::Auth(
+            AuthError::InvalidAuth | AuthError::SessionExpired | AuthError::TokenExpired
+        ))
+    ) || matches!(err.not_found_details(), Some(NotFoundError::Session { .. }))
+        || (err.is_internal() && err.message() == "There was a problem with authentication")
 }
 
 /// What the database said, turned into what the caller is told.

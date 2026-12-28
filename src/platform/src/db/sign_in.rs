@@ -49,7 +49,12 @@ pub(super) async fn open(
             ))
             .await
         }
-        _ => surrealdb::engine::any::connect(endpoint).await,
+        _ => {
+            let connected = line::in_time(endpoint, async {
+                Ok(surrealdb::engine::any::connect(endpoint).await)
+            });
+            connected.await?
+        }
     }
     .map_err(|err| {
         tracing::error!(
@@ -61,7 +66,7 @@ pub(super) async fn open(
         AppError::busy("db.unreachable")
     })?;
     if let Some(signing_in) = signing_in {
-        sign_in(&conn, namespace, endpoint, &signing_in).await?;
+        line::in_time(endpoint, sign_in(&conn, namespace, endpoint, &signing_in)).await?;
     }
     Ok(conn)
 }

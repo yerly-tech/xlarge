@@ -55,27 +55,24 @@ pub(crate) async fn only_the_site(
     {
         return next.run(request).await;
     }
-    let db = gate.api.db.clone();
-    match db.while_connected(route_host(gate, request, next)).await {
-        Ok(response) => response,
-        Err(err) => crate::http::ApiError::from(err).into_response(),
-    }
-}
-
-async fn route_host(gate: State<Gate>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
-    let (tenant, answers_as_site) = match tenant_of(&gate.api, &parts.headers).await {
-        Some(tenant) => {
-            if still_there(&gate.api, &tenant).await {
-                (Some(tenant), true)
-            } else {
-                parts.extensions.insert(NoSuchSite);
-                (None, true)
-            }
+    // Only the lookup is given up when the database is lost. What the request
+    // asks for is the app's door's or the site's to answer.
+    let found = gate
+        .api
+        .db
+        .while_connected(site_of(&gate.api, &parts.headers))
+        .await;
+    let (tenant, answers_as_site) = match found {
+        Err(err) => return crate::http::ApiError::from(err).into_response(),
+        Ok(Some(Ok(tenant))) => (Some(tenant), true),
+        Ok(Some(Err(missing))) => {
+            parts.extensions.insert(missing);
+            (None, true)
         }
         // A restaurant that is this server's only workspace has no site host.
         // The table QR and the counter kiosk are still its own (spec 178).
-        None => match guest_counter_on_its_own_server(&gate.api, parts.uri.path()) {
+        Ok(None) => match guest_counter_on_its_own_server(&gate.api, parts.uri.path()) {
             Some(tenant) => (Some(tenant), true),
             None => (None, false),
         },
@@ -97,6 +94,20 @@ async fn route_host(gate: State<Gate>, request: Request, next: Next) -> Response
         .extensions_mut()
         .insert(xlarge_door::http::PublishedSite);
     response
+}
+
+/// The workspace whose site this host is, or that the site's workspace is gone.
+/// None is a host that is no site.
+async fn site_of(
+    api: &Api,
+    headers: &HeaderMap,
+) -> Option<std::result::Result<TenantId, NoSuchSite>> {
+    let tenant = tenant_of(api, headers).await?;
+    Some(if still_there(api, &tenant).await {
+        Ok(tenant)
+    } else {
+        Err(NoSuchSite)
+    })
 }
 
 /// The site's origin, as a link in a mail opens it: the host this request

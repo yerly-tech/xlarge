@@ -754,6 +754,29 @@ async fn tries_a_slow_contended_write_needs() -> Result<()> {
     Ok(())
 }
 
+/// A session the database no longer knows, or refused to sign in again after
+/// its restart, sends nothing. That is a database out of reach, not an
+/// unexpected failure; a refused permission still is what it was.
+#[test]
+fn a_session_that_is_over_is_a_database_out_of_reach() {
+    use surrealdb::Error;
+    use surrealdb::types::{AuthError, NotFoundError};
+    let refused = "There was a problem with authentication";
+    for over in [
+        Error::not_allowed(refused.into(), AuthError::InvalidAuth),
+        Error::internal(refused.into()),
+        Error::not_found(
+            "Session not found".into(),
+            NotFoundError::Session { id: None },
+        ),
+    ] {
+        let said = AppError::from(over);
+        assert_eq!((said.code.as_str(), said.status), ("db.unreachable", 503));
+    }
+    let permission = Error::internal("Not enough permissions to perform this action".into());
+    assert_eq!(AppError::from(permission).code, "db.not_permitted");
+}
+
 #[tokio::test]
 async fn losing_the_reply_is_never_a_conflict() {
     let mut attempts = 0;
@@ -769,6 +792,13 @@ async fn losing_the_reply_is_never_a_conflict() {
     .await
     .expect_err("no reply");
     assert_eq!(attempts, 1);
-    assert_eq!(err.code, "db.outcome_unknown");
+    assert_eq!(err.code, "db.unreachable");
     assert_eq!(err.status, 503);
+    // A read says that. Whoever was saving says that nobody knows.
+    let write = err.of_a_write();
+    assert_eq!(
+        (write.code.as_str(), write.status),
+        ("db.outcome_unknown", 503)
+    );
+    assert_eq!(write.of_a_read().code, "db.unreachable");
 }

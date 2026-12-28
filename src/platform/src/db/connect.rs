@@ -185,31 +185,6 @@ impl Db {
         &self.endpoint
     }
 
-    pub(super) fn is_websocket(&self) -> bool {
-        self.endpoint.starts_with("ws://") || self.endpoint.starts_with("wss://")
-    }
-
-    /// A peer can stop after checkout. Bound silence without imposing a
-    /// short deadline on a healthy long-running operation. Once started,
-    /// the work may have committed, even if its future is dropped.
-    pub async fn while_connected<T>(&self, work: impl Future<Output = T>) -> Result<T> {
-        if !self.is_websocket() {
-            return Ok(work.await);
-        }
-        let lost = async {
-            loop {
-                tokio::time::sleep(Duration::from_secs(2)).await;
-                if !self.answers().await {
-                    return AppError::busy("db.outcome_unknown");
-                }
-            }
-        };
-        tokio::select! {
-            result = work => Ok(result),
-            err = lost => Err(err),
-        }
-    }
-
     /// Whether this database lives only in this process. An in-memory database
     /// is empty at every boot and thrown away at exit, so the few places that
     /// may set themselves up rather than refuse are allowed to ask.

@@ -1,1 +1,2 @@
-- When the database goes away, the server tells you within seconds. If the connection broke while saving, check the record before trying again.
+- When the database restarts, freezes or goes away, the server carries on by itself once it is back, and nobody has to restart it. Meanwhile people are told within seconds that the database cannot be reached. A database that is only slow is waited for.
+- If the connection broke while something was being saved, the message says that nobody knows whether it was saved. Pressing the same button again does not save it twice.

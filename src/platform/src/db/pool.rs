@@ -1,3 +1,4 @@
+use super::line::{Answer, Heard, in_time};
 use super::sign_in::sign_in;
 use super::*;
 
@@ -144,13 +145,11 @@ impl Db {
         // one workspace would be two workspaces.
         let role = self.as_whoever(who);
         if self.is_websocket() {
-            return tokio::time::timeout(Duration::from_secs(3), self.websocket(name, role))
-                .await
-                .map_err(|_| AppError::busy("db.unreachable"))?;
+            return Box::pin(self.websocket(name, role)).await;
         }
         let key = (name.to_string(), role);
         let mut pool = self.pool.lock().await;
-        if let Some((conn, turn)) = pool.get(&key) {
+        if let Some((conn, turn, _)) = pool.get(&key) {
             let handle = self.assembled(name, conn.clone(), turn.clone());
             drop(pool);
             // An HTTP session can expire even while its workspace stays busy.
@@ -175,7 +174,7 @@ impl Db {
         // The turn is the database's, not the user's: two handles on the same
         // database take their turns in order whoever they signed in as.
         let turn = shared_turn(&pool, name);
-        pool.insert(key, (conn.clone(), turn.clone()));
+        pool.insert(key, (conn.clone(), turn.clone(), Heard::now()));
         Ok(self.assembled(name, conn, turn))
     }
 
@@ -207,35 +206,42 @@ impl Db {
             Err(err) => return Err(err),
         };
         if role == As::Server {
-            self.ensure_database(&conn, name).await?;
+            in_time(&self.endpoint, self.ensure_database(&conn, name)).await?;
         }
-        use_database(&conn, &self.namespace, name).await?;
+        in_time(&self.endpoint, use_database(&conn, &self.namespace, name)).await?;
         Ok(conn)
     }
 
     /// The WebSocket router waits inside reconnect, and a failed replay
     /// permanently poisons that session (surrealdb 4.1.5, remote/ws/native.rs
-    /// 207-237 and remote/ws/mod.rs 931-940). Only queue a harmless read
-    /// until we know it can answer. Never replay the caller's operation.
+    /// 207-237 and remote/ws/mod.rs 931-940). So a connection that has not
+    /// answered for a while is asked something harmless first (`line.rs`), and
+    /// the caller's operation is never replayed.
     async fn websocket(&self, name: &str, role: As) -> Result<Handle> {
+        let arrived = Instant::now();
         let key = (name.to_owned(), role);
         let cached = self.pool.lock().await.get(&key).cloned();
-        if let Some((conn, turn)) = &cached {
-            let probe = async { conn.query("RETURN true").await?.check() };
-            match tokio::time::timeout(Duration::from_secs(1), probe).await {
-                Ok(Ok(_)) => return Ok(self.assembled(name, conn.clone(), turn.clone())),
-                Ok(Err(err)) => tracing::warn!(
-                    database = name,
-                    ?role,
-                    kind = err.kind_str(),
-                    "replacing a failed database session"
-                ),
-                Err(_) => {
-                    // Don't let a late timeout evict somebody else's replacement.
+        if let Some(line) = &cached {
+            match self.ask(line).await {
+                Answer::Heard => return Ok(self.assembled(name, line.0.clone(), line.1.clone())),
+                Answer::Broken => {
+                    tracing::warn!(
+                        database = name,
+                        ?role,
+                        "replacing a failed database session"
+                    );
+                }
+                // The server is gone, and every connection to it with it.
+                Answer::Refused => {
+                    self.pool.lock().await.clear();
+                    return Err(AppError::busy("db.unreachable"));
+                }
+                Answer::Silent => {
+                    // Don't let a late answer evict somebody else's replacement.
                     let mut pool = self.pool.lock().await;
                     if pool
                         .get(&key)
-                        .is_some_and(|(current, _)| Arc::ptr_eq(current, conn))
+                        .is_some_and(|now| Arc::ptr_eq(&now.0, &line.0))
                     {
                         pool.remove(&key);
                     }
@@ -251,20 +257,27 @@ impl Db {
             openings.retain(|_, gate| gate.strong_count() != 0);
             let slot = openings.entry(key.clone()).or_default();
             slot.upgrade().unwrap_or_else(|| {
-                let gate = Arc::new(Mutex::new(()));
+                let gate = Arc::new(Mutex::new(None));
                 *slot = Arc::downgrade(&gate);
                 gate
             })
         };
-        let _guard = opening.lock().await;
-        if let Some((current, turn)) = self.pool.lock().await.get(&key)
+        let mut failed = opening.lock().await;
+        if let Some(now) = self.pool.lock().await.get(&key)
             && cached
                 .as_ref()
-                .is_none_or(|(old, _)| !Arc::ptr_eq(current, old))
+                .is_none_or(|old| !Arc::ptr_eq(&now.0, &old.0))
         {
-            return Ok(self.assembled(name, current.clone(), turn.clone()));
+            return Ok(self.assembled(name, now.0.clone(), now.1.clone()));
+        }
+        // Somebody else tried while this one waited, and nobody answered.
+        if failed.is_some_and(|at| at >= arrived) {
+            return Err(AppError::busy("db.unreachable"));
         }
         let conn = self.new_connection(name, role).await.map_err(|err| {
+            if err.code == "db.unreachable" {
+                *failed = Some(Instant::now());
+            }
             if err.code == "db.refused_sign_in" {
                 AppError::busy("db.refused_sign_in")
             } else {
@@ -274,7 +287,7 @@ impl Db {
         let conn = Arc::new(conn);
         let mut pool = self.pool.lock().await;
         let turn = shared_turn(&pool, name);
-        pool.insert(key, (conn.clone(), turn.clone()));
+        pool.insert(key, (conn.clone(), turn.clone(), Heard::now()));
         Ok(self.assembled(name, conn, turn))
     }
 
@@ -299,7 +312,7 @@ impl Db {
         }
         let name = &handle.database;
         let mut pool = self.pool.lock().await;
-        let Some((conn, turn)) = pool.get_mut(&(name.clone(), role)) else {
+        let Some((conn, turn, _)) = pool.get_mut(&(name.clone(), role)) else {
             return Err(sign_in::session_error(&err));
         };
         if Arc::ptr_eq(conn, &handle.conn) {
@@ -336,7 +349,7 @@ impl Db {
         };
         pool.insert(
             (name.to_string(), role),
-            (session.conn.clone(), session.turn.clone()),
+            (session.conn.clone(), session.turn.clone(), Heard::now()),
         );
         Ok(session)
     }
@@ -349,7 +362,7 @@ impl Db {
         name: &str,
     ) -> Result<Handle> {
         let key = (name.to_string(), As::Server);
-        if let Some((conn, turn)) = pool.get(&key) {
+        if let Some((conn, turn, _)) = pool.get(&key) {
             return Ok(self.assembled(name, conn.clone(), turn.clone()));
         }
         let conn = open(
@@ -362,7 +375,7 @@ impl Db {
         use_database(&conn, &self.namespace, name).await?;
         let conn = Arc::new(conn);
         let turn = shared_turn(pool, name);
-        pool.insert(key, (conn.clone(), turn.clone()));
+        pool.insert(key, (conn.clone(), turn.clone(), Heard::now()));
         Ok(self.assembled(name, conn, turn))
     }
 
@@ -399,7 +412,10 @@ impl Db {
 fn shared_turn(pool: &HashMap<(String, As), Pooled>, name: &str) -> Arc<Mutex<()>> {
     pool.iter()
         .find(|((database, _), _)| database == name)
-        .map_or_else(|| Arc::new(Mutex::new(())), |(_, (_, turn))| turn.clone())
+        .map_or_else(
+            || Arc::new(Mutex::new(())),
+            |(_, (_, turn, _))| turn.clone(),
+        )
 }
 
 impl Db {

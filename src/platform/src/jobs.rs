@@ -450,12 +450,6 @@ pub struct Pass {
 /// the registry as the machine, so a job that names an action the tenant may
 /// not use is refused by the same rule that refuses a person.
 pub async fn tick(ctx: &Ctx, registry: &Registry, timezone: &str, runner: &str) -> Result<Pass> {
-    ctx.db()
-        .while_connected(run_due(ctx, registry, timezone, runner))
-        .await?
-}
-
-async fn run_due(ctx: &Ctx, registry: &Registry, timezone: &str, runner: &str) -> Result<Pass> {
     let mut pass = Pass::default();
     for job in due(ctx.handle()).await? {
         let Some(claimed) = claim(ctx.handle(), &job.key, runner).await? else {

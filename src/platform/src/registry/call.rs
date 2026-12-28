@@ -280,6 +280,9 @@ impl Registry {
         shown: serde_json::Value,
         opened: Option<&crate::audit::Opened>,
     ) -> Result<Dispatched> {
+        if def.kind == ActionKind::Write {
+            crate::db::writing();
+        }
         // What was asked for, by this call and no other: `ctx` is this call's.
         let asked = |answer| Dispatched::first(answer, ctx.waiting_for());
         // A write of many records at once waits for a second person's yes
@@ -329,7 +332,7 @@ impl Registry {
                 match tokio::time::timeout(deadline, (def.handler)(ctx.clone(), input.clone()))
                     .await
                 {
-                    Ok(result) => result,
+                    Ok(result) => result.map_err(AppError::of_a_read),
                     Err(_) => {
                         tracing::warn!(
                             action = def.name,
@@ -343,7 +346,11 @@ impl Registry {
                     }
                 }
             } else {
-                (def.handler)(ctx.clone(), input.clone()).await
+                // A statement of a write whose reply was lost may have been
+                // saved, whichever statement it was.
+                (def.handler)(ctx.clone(), input.clone())
+                    .await
+                    .map_err(AppError::of_a_write)
             }
         });
         let result = CALLING
