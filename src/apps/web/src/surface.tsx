@@ -719,6 +719,7 @@ export function createSurface(
       // A screen opened is a step back to; one read again because its record
       // changed is the same step (spec 078).
       if (action.startsWith("screen:") && !asRefresh) {
+        if (turn !== landingTurn) setNavigation(turn);
         remember(action, context);
         // The count is written after the screen is open. A failed write is
         // dropped: it does not set a notice and it does not stop the screen
@@ -771,7 +772,7 @@ export function createSurface(
       const going = pending;
       pending = null;
       replaceNext = true;
-      await (going ? dispatch(going.screen, going.about) : dispatch(home()));
+      await (going ? dispatch(going.screen, going.about) : start());
       return true;
     }
 
@@ -1181,6 +1182,10 @@ export function createSurface(
   /** The number of the newest screen asked for, and of the refresh's own. */
   let screenTurn = 0;
   let refreshTurn = 0;
+  // The automatic landing request predates any choice in the new menu.
+  // Opening the same screen later is a new navigation, even with the same id.
+  let landingTurn = 0;
+  const [navigation, setNavigation] = createSignal(0);
   /** The number of the last screen that was asked for and did not come. */
   let lostTurn = 0;
 
@@ -1384,6 +1389,7 @@ export function createSurface(
 
   /** Open the screen this client calls home, or the door if it is locked. */
   async function start(): Promise<void> {
+    landingTurn = screenTurn + 1;
     await dispatch(home());
   }
 
@@ -1392,6 +1398,7 @@ export function createSurface(
     dispatch,
     send: ctx.send,
     start,
+    navigation,
     view,
     notice,
     told,

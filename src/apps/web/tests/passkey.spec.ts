@@ -56,8 +56,6 @@ async function signOut(page: Page, text: Words): Promise<void> {
 /** Open a menu entry in whatever language this person reads. */
 async function openEntryAs(page: Page, label: string): Promise<void> {
   const entry = page.getByRole("button", { name: label, exact: true });
-  // The shell appears before its landing screen selects a menu group.
-  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   await revealEntry(page, entry, label);
   await entry.click();
 }
