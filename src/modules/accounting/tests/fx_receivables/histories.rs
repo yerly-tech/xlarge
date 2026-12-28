@@ -19,7 +19,7 @@ async fn cancel(world: &World, id: &str) -> Result<()> {
     Ok(())
 }
 
-async fn void(world: &World, id: String) -> Result<()> {
+pub(super) async fn void(world: &World, id: String) -> Result<()> {
     collections::void_payment(
         &world.ctx,
         Voiding {

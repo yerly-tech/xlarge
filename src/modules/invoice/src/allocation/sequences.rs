@@ -100,7 +100,11 @@ fn exercise(
             Payment if open > 0 => {
                 let held = (open - 1).max(1);
                 principal = invoice.takes(held)?;
-                cash = principal + converted(amount(held, places), Some(paid_at - rate), 2)?;
+                cash = if rate == paid_at {
+                    principal
+                } else {
+                    converted(amount(held, places), Some(paid_at), 2)?
+                };
                 invoice.settled += held;
                 payments.push(self::Payment {
                     held,

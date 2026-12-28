@@ -215,8 +215,12 @@ name it (spec 020).
   what it comes to in whole minor units (`base_net`, `base_vat`,
   `base_owed`): its gross at its rate, its VAT converted on its own, the net
   the gross less that VAT, and what is owed, the gross less the withheld VAT.
-  A payment, a price credit note and a customer return store, when they are
-  recorded, what they take off the receivable (`base_settled`): their share
+  A local sale always uses rate one. Payments, refunds, returns, notes and
+  their corrections count at their own amounts, even when an older build
+  stored a different share. The posting run corrects a changed entry once
+  in an open month. The source rows stay as recorded.
+  In another currency a payment, price credit or return stores its share
+  of the receivable (`base_settled`). This is the part
   of what the invoice put there, worked out in integers from all the invoice
   has settled so far (B·C1/F half up, less what the others took), so the
   document that settles the last cent takes the last kuruş and 120 ends at
@@ -229,18 +233,18 @@ name it (spec 020).
   payment also stores the rate of its day (`cash_rate`, the latest typed on
   or before the day; none at all is refused with `invoice.no_rate_for_the_day`,
   naming the currency and the day) and the cash that arrived (`base_cash`):
-  its share plus what that rate makes on its amount against the invoice's,
-  so equal rates leave no exchange difference. Each is worked out in the
-  transaction that moves the invoice's version from the one it was read at:
-  a document recorded in between refuses it as stale, and `record_payment`
-  works it out again. The posting run only reads these, so a later document
-  or a rate typed later moves nothing posted.
+  the amount at that day's rate. Ordinary instalments share conversion
+  rounding. After a return or price credit, convert the receipt on its own.
+  On prepaid sales the books also correct old receipts that absorbed a
+  missing share and refunds that shared that cash.
+  The transaction checks the invoice version. If another document moved
+  it, `record_payment` tries again. Later rates leave posted entries alone.
   On upgrade or restore, payments missing amounts keep the independent
   conversions of their remaining amount at the invoice and payment-day
   rates, using the invoice rate if the payment day has none.
   In `upgraded_payment_split_cash`, USD 3.33 at 41.50 then 41.80 settles TRY
   138.20 and returns TRY 139.19 after upgrade or one kurus more for a new
-  payment because new payments round the exchange difference separately.
+  instalment that rounds the exchange difference separately.
   Imported invoices use the workspace currency, so cash equals settlement.
   The version is moved, and the stale refusal
   thrown, ahead of the row it guards, and an invoice's version is read before
@@ -384,8 +388,7 @@ name it (spec 020).
   this entry. A void that reopens the sale restores the rounding.
   A payment void counts the rounding at the point the goods came back,
   before later payments or refunds. In the company's own currency there
-  is no exchange difference. Use the receipt or refund amount even when
-  an older void left rounding in its settlement. If the rounded gross equals the withholding,
+  is no exchange difference. If the rounded gross equals the withholding,
   the sale leaves nothing on the receivable in either currency.
   This adjustment is in the books only. The customer supplies their own
   return invoice. Our return form and expense voucher show the goods, and

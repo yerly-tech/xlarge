@@ -124,13 +124,7 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
     if paid_on > ctx.today().to_string() {
         return Err(AppError::new("invoice.paid_in_the_future").on_field("paidOn"));
     }
-    // The lira this payment takes off the receivable, its share of what the
-    // invoice put there (the receivables spec, section 3), and the lira that
-    // arrived: that share and the difference the rate of the payment day
-    // (the latest one typed on or before it) makes on the amount against the
-    // invoice's rate, so equal rates bring exactly what 120 gives up. No rate
-    // at all is refused by name: the invoice's rate in its place would hide
-    // the difference.
+    // Keep cash independent of what an older return left on 120.
     let standing = crate::allocation::standing(handle, &invoice, None).await?;
     let settled = standing.takes(crate::allocation::minor(input.amount, places)?)?;
     let cash_rate = if invoice
@@ -146,15 +140,23 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
                 .map_err(|err| err.on_field("paidOn"))?,
         )
     };
-    let difference = match (cash_rate, invoice.row.rate) {
-        (Some(paid_at), Some(issued_at)) => crate::allocation::converted(
-            input.amount,
-            Some(paid_at - issued_at),
-            standing.base_places,
-        )?,
-        _ => 0,
+    let cash = match (cash_rate, standing.rate) {
+        // Ordinary instalments share conversion rounding. A return or
+        // credit must never change what arrived at the bank.
+        (Some(paid), Some(issued))
+            if standing.credits.lines.is_empty()
+                && invoice.gross != invoice.withheld
+                && (input.amount < invoice.open || !invoice.payments.is_empty()) =>
+        {
+            let difference = crate::allocation::converted(
+                input.amount,
+                Some(paid - issued),
+                standing.base_places,
+            )?;
+            crate::allocation::plus(settled, difference)?
+        }
+        _ => crate::allocation::converted(input.amount, cash_rate, standing.base_places)?,
     };
-    let cash = crate::allocation::plus(settled, difference)?;
     let id = ids::new_id();
     Ok(PaymentWrite {
         values: serde_json::json!({
@@ -348,7 +350,13 @@ pub(crate) async fn refund_write(
     };
     let receipt = crate::allocation::Receipt {
         amount: crate::allocation::minor(paid.amount, places)?,
-        cash: paid.base_cash,
+        cash: if invoice.gross == invoice.withheld || standing.rate.is_none() {
+            let rate =
+                crate::invoices::exchange_rate(&row.currency, &row.base_currency, paid.cash_rate);
+            crate::allocation::converted(paid.amount, rate, standing.base_places)?
+        } else {
+            paid.base_cash
+        },
         rate: paid.cash_rate,
         returned_at_rate: paid
             .given

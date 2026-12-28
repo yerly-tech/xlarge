@@ -13,7 +13,7 @@
 //! B − S0, so 120 ends at exactly nought. A refund moves C down, and its A is
 //! below nought: what 120 gets back. If F is zero, convert the running
 //! credit at the issue rate. Cash rounding keeps its own conversion.
-//! Older rows count at the formula they were posted with.
+//! In local currency every document settles its own amount.
 //!
 //! The recording action reads this and writes its row in the transaction that
 //! moves the invoice's version from the one read here, so two writers never
@@ -60,6 +60,83 @@ pub(crate) fn converted(value: Decimal, rate: Option<Decimal>, places: u32) -> R
         .checked_mul(rate.unwrap_or(Decimal::ONE))
         .ok_or_else(too_large)?;
     minor(product, places)
+}
+
+/// On a fully prepaid foreign sale the old allocator gave the first
+/// credits zero. Convert their running total once, in document order.
+#[derive(Default)]
+pub(crate) struct Unallocated {
+    shares: BTreeMap<String, i64>,
+    total: i64,
+}
+
+impl Unallocated {
+    pub(crate) async fn read(
+        handle: &Handle,
+        id: &str,
+        rate: Option<Decimal>,
+        places: u32,
+        prepaid: bool,
+    ) -> Result<Self> {
+        let mut out = Self::default();
+        if !prepaid || rate.is_none() {
+            return Ok(out);
+        }
+        #[derive(Deserialize, SurrealValue)]
+        struct Part {
+            id: String,
+            due: Decimal,
+            allocation_version: i64,
+        }
+        let mut response = handle
+            .conn()
+            .query(
+                "SELECT record::id(document) AS id, allocation_version, net + vat - (withheld ?? 0dec) AS due
+             FROM invoice_return_line WHERE invoice = type::record('invoice',$id)
+                 AND allocation_version != NONE AND document.base_settled = 0;
+             SELECT record::id(document) AS id, allocation_version, net + vat - (withheld ?? 0dec) AS due
+             FROM invoice_note_line WHERE invoice = type::record('invoice',$id)
+                 AND allocation_version != NONE AND document.base_settled = 0;",
+            )
+            .bind(("id", id.to_owned()))
+            .await?;
+        let mut rows: Vec<Part> = response.take(0)?;
+        rows.extend(response.take::<Vec<Part>>(1)?);
+        rows.sort_by_key(|part| part.allocation_version);
+        let mut credit = Decimal::ZERO;
+        for row in rows {
+            credit = credit.checked_add(row.due).ok_or_else(too_large)?;
+            let next = converted(credit, rate, places)?;
+            let share = out.shares.entry(row.id).or_default();
+            *share = plus(*share, minus(next, out.total)?)?;
+            out.total = next;
+        }
+        Ok(out)
+    }
+
+    /// Only remove a credit from a later share that actually includes it.
+    pub(crate) fn applied(
+        &self,
+        id: &str,
+        value: Decimal,
+        stored: i64,
+        rate: Option<Decimal>,
+        places: u32,
+    ) -> Result<i64> {
+        if rate.is_none() {
+            return minor(value, places);
+        }
+        if let Some(share) = self.shares.get(id) {
+            return Ok(*share);
+        }
+        if self.total != 0 {
+            let rest = minus(stored, self.total)?;
+            if rest == converted(value, rate, places)? {
+                return Ok(rest);
+            }
+        }
+        Ok(stored)
+    }
 }
 
 /// Two sums of whole minor units, or the named refusal when they pass what
@@ -149,13 +226,14 @@ pub(crate) async fn freeze_payments(handle: &Handle) -> Result<()> {
         }
         for row in rows {
             let places = crate::invoices::places_of(handle, &row.base).await?;
+            let issued = crate::invoices::exchange_rate(&row.currency, &row.base, row.rate);
             let rate = if row.currency.eq_ignore_ascii_case(&row.base) {
-                row.rate
+                None
             } else {
                 xlarge_module_currency::published::rate_on(handle, &row.currency, &row.paid_on)
                     .await?
                     .map(|day| day.rate)
-                    .or(row.rate)
+                    .or(issued)
             };
             handle
                 .conn()
@@ -166,7 +244,7 @@ pub(crate) async fn freeze_payments(handle: &Handle) -> Result<()> {
                 )
                 .bind(("id", row.id))
                 .bind(("amount", row.amount))
-                .bind(("settled", converted(row.amount, row.rate, places)?))
+                .bind(("settled", converted(row.amount, issued, places)?))
                 .bind(("cash", converted(row.amount, rate, places)?))
                 .bind(("rate", rate))
                 .await?
@@ -207,12 +285,13 @@ impl Standing {
     /// passed this one's share.
     pub(crate) fn takes(&self, more: i64) -> Result<i64> {
         let settled = plus(self.settled, more)?;
+        if self.rate.is_none() {
+            return Ok(more);
+        }
         // Cash rounding was converted on its own. Leave exactly that entry
         // when the goods have all been settled.
         let plug = self.credits.rounding;
-        let target = if self.rate.is_none() {
-            settled
-        } else if !plug.is_zero() && settled == minus(self.owed, minor(plug, self.places)?)? {
+        let target = if !plug.is_zero() && settled == minus(self.owed, minor(plug, self.places)?)? {
             minus(self.base, self.convert(plug)?)?
         } else if self.owed <= 0 {
             // Rounding can leave less than the withholding. Value the
@@ -753,7 +832,10 @@ pub(crate) async fn standing(
     let places = u32::try_from(row.places).unwrap_or(2);
     let base_places = crate::invoices::places_of(handle, &row.base_currency).await?;
     let local = row.currency.eq_ignore_ascii_case(&row.base_currency);
-    let rate = if local { None } else { row.rate };
+    let rate = row.rate;
+    let prepaid = invoice.gross == invoice.withheld;
+    let old = Unallocated::read(handle, &row.id, rate, base_places, prepaid).await?;
+    let applied = |id: &str, value, stored| old.applied(id, value, stored, rate, base_places);
     let (open, companies) = company::bound(handle);
     let mut invoice_response = handle
         .company_read()
@@ -814,12 +896,16 @@ pub(crate) async fn standing(
     let mut movements = Vec::new();
     for note in crate::notes::of_invoice(handle, &row.id, places, &invoice.lines).await? {
         let payable = minor(note.net + note.vat - note.withheld, places)?;
-        let stored = if note.direction == "debit" {
+        let stored = if local {
+            Some(payable)
+        } else if note.direction == "debit" {
             note.base_gross
                 .map(|gross| minus(gross, note.base_withheld.unwrap_or_default()))
                 .transpose()?
         } else {
             note.base_settled
+                .map(|stored| applied(&note.id, note.net + note.vat - note.withheld, stored))
+                .transpose()?
         };
         let lira = match stored {
             Some(stored) => stored,
@@ -886,6 +972,11 @@ pub(crate) async fn standing(
             }
         }
         closed = stored.closings;
+        if local {
+            for closing in &mut closed {
+                closing.base_settled = closing.payable()?;
+            }
+        }
     }
     for closing in &closed {
         let of = closing.amounts(places);
@@ -906,13 +997,14 @@ pub(crate) async fn standing(
             continue;
         }
         let amount = minor(payment.amount, places)?;
+        let posted = applied(&payment.id, payment.amount, payment.base_settled)?;
         movements.push(Movement {
             at: payment.id,
             amount,
             debit: None,
         });
         settled = plus(settled, amount)?;
-        taken = plus(taken, if local { amount } else { payment.base_settled })?;
+        taken = plus(taken, posted)?;
     }
     // A payment with a refund is never voided, so each of these is of one
     // counted above.
@@ -959,7 +1051,7 @@ pub(crate) async fn standing(
         credits.add_base(vat, held)?;
         settled = plus(settled, minor(sum.net + sum.vat - sum.withheld, places)?)?;
         let posted = match back.base_settled {
-            Some(stored) => stored,
+            Some(stored) => applied(&back.id, sum.net + sum.vat - sum.withheld, stored)?,
             None => legacy_return(sum, rate, base_places)?,
         };
         // A return can straddle an upgrade. Its one head includes both

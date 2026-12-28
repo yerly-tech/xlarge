@@ -24,6 +24,7 @@ use crate::posting::{World, an_invoice, d, posted, ready};
 mod histories;
 mod old_rounding;
 mod price_credits;
+mod upgrade;
 
 type Lines = Vec<(String, Decimal, Decimal, Option<String>)>;
 
@@ -135,6 +136,7 @@ struct Books {
     loss: Decimal,
     /// 600 credit less debit, and 391 the same.
     revenue: Decimal,
+    returns: Decimal,
     output_vat: Decimal,
     input_vat: Decimal,
 }
@@ -165,6 +167,7 @@ async fn books(world: &World) -> Result<Books> {
                 "646" => out.gain -= moved,
                 "656" => out.loss += moved,
                 "600" => out.revenue -= moved,
+                "610" => out.returns += moved,
                 "391" => out.output_vat -= moved,
                 "191" => out.input_vat += moved,
                 _ => {}
@@ -836,12 +839,16 @@ async fn a_lira_invoice_posts_what_it_posted_before() -> Result<()> {
 }
 
 async fn debit(world: &World, invoice: &str, net: &str) -> Result<String> {
+    debit_at(world, invoice, 1, net).await
+}
+
+async fn debit_at(world: &World, invoice: &str, position: i64, net: &str) -> Result<String> {
     Ok(notes::debit_note(
         &world.ctx,
         notes::NewNote {
             invoice: invoice.to_string(),
             lines: vec![notes::NewNoteLine {
-                position: 1,
+                position,
                 net: d(net),
             }],
             note: None,

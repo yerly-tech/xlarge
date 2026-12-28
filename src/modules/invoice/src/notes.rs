@@ -492,6 +492,7 @@ fn assemble(
     net.rescale(places);
     vat.rescale(places);
     withheld.rescale(places);
+    let rate = crate::invoices::exchange_rate(&row.currency, &row.base_currency, row.rate);
     Ok(Note {
         withheld,
         id: row.id,
@@ -505,7 +506,7 @@ fn assemble(
         partner: row.partner,
         currency: row.currency,
         base_currency: row.base_currency,
-        rate: row.rate,
+        rate,
         customer_name: row.customer_name,
         customer_tax_number: row.customer_tax_number,
         customer_address: row.customer_address,

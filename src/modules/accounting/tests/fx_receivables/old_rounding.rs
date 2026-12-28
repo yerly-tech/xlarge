@@ -1033,6 +1033,29 @@ async fn sale_at(
     held: bool,
     rate: &str,
 ) -> Result<Invoice> {
+    let lines: Vec<_> = lines
+        .iter()
+        .map(|&(qty, price, vat)| (qty, Decimal::from(price), vat))
+        .collect();
+    sale_with_prices(
+        world,
+        currency,
+        &lines,
+        down.map(|(n, vat)| (Decimal::from(n), vat)),
+        held,
+        rate,
+    )
+    .await
+}
+
+pub(super) async fn sale_with_prices(
+    world: &World,
+    currency: &str,
+    lines: &[(i64, Decimal, i64)],
+    down: Option<(Decimal, i64)>,
+    held: bool,
+    rate: &str,
+) -> Result<Invoice> {
     let draft = invoices::create(
         &world.ctx,
         NewInvoice {
@@ -1053,7 +1076,7 @@ async fn sale_at(
                 description: Some("Goods".into()),
                 qty: Decimal::from(qty),
                 unit: None,
-                unit_price: Decimal::from(net),
+                unit_price: net,
                 discount: None,
                 vat_code: format!("KDV{rate}"),
                 withholding_code: (held && rate == 20).then(|| "604".into()),
@@ -1074,11 +1097,11 @@ async fn sale_at(
             )
             .bind((
                 "net",
-                (-Decimal::from(gross) * Decimal::ONE_HUNDRED / Decimal::from(100 + rate))
+                (-gross * Decimal::ONE_HUNDRED / Decimal::from(100 + rate))
                     .round_dp(2)
                     .to_string(),
             ))
-            .bind(("down", -gross))
+            .bind(("down", (-gross).to_string()))
             .bind(("sale", id.clone()))
             .bind(("position", lines.len() as i64 + 1))
             .bind(("code", format!("KDV{rate}")))

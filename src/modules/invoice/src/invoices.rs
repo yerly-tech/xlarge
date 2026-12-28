@@ -291,6 +291,19 @@ pub(crate) async fn customer_named(handle: &Handle, id: &str) -> Result<Customer
     })
 }
 
+/// Local amounts need no conversion, even on a restored row with a rate.
+pub(crate) fn exchange_rate(
+    currency: &str,
+    base: &str,
+    stored: Option<Decimal>,
+) -> Option<Decimal> {
+    if currency.eq_ignore_ascii_case(base) {
+        None
+    } else {
+        stored
+    }
+}
+
 pub(crate) async fn row(handle: &Handle, id: &str) -> Result<InvoiceRow> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
@@ -307,6 +320,7 @@ pub(crate) async fn row(handle: &Handle, id: &str) -> Result<InvoiceRow> {
     let found: Option<InvoiceRow> = response.take(0).map_err(AppError::from)?;
     let mut found =
         found.ok_or_else(|| AppError::not_found("invoice.no_such_invoice").on_field("id"))?;
+    found.rate = exchange_rate(&found.currency, &found.base_currency, found.rate);
     // `app_user` grants nothing to this session (spec 177). The id is on the
     // invoice; the address is read on the editor connection.
     if let Some(person) = found.salesperson.clone()

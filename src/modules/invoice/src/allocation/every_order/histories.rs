@@ -379,16 +379,7 @@ impl Book {
                     let rate = self.rate.map(|r| r + Decimal::from(3));
                     -receipt.refund_cash(back, p, rate, 2)?
                 } else {
-                    doc.base
-                        + converted(
-                            amount(n, p),
-                            Some(if paid_at.is_some() {
-                                Decimal::TWO
-                            } else {
-                                Decimal::ZERO
-                            }),
-                            2,
-                        )?
+                    converted(amount(n, p), paid_at, 2)?
                 };
                 now.movements.insert(
                     0,
@@ -831,12 +822,8 @@ impl Book {
             match d.act {
                 Pay(n) => {
                     paid += n;
-                    cash += d.base
-                        + if self.rate.is_some() {
-                            units(amount(n, p) * Decimal::TWO, 2)
-                        } else {
-                            0
-                        };
+                    let rate = self.rate.map_or(Decimal::ONE, |r| r + Decimal::TWO);
+                    cash += units(amount(n, p) * rate, 2);
                 }
                 Refund(_, n) => {
                     paid -= n;
