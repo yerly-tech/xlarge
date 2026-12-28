@@ -155,3 +155,26 @@ pub struct Part {
     /// The opening entry, when this file would create one.
     pub opening: Option<OpeningDraft>,
 }
+
+impl Part {
+    /// The modules the rows this file would create are written in.
+    pub fn writes_in(&self) -> BTreeSet<&'static str> {
+        let mut modules = BTreeSet::new();
+        let created = |row: &&Row| row.outcome == CREATE;
+        for row in self.rows.iter().filter(created) {
+            match row.role.as_str() {
+                "accounts" | "opening" => modules.insert("accounting"),
+                "partners" => modules.insert("partners"),
+                "products" => modules.insert("products"),
+                "invoices" => modules.insert("invoice"),
+                _ => false,
+            };
+        }
+        // The e-invoice mark of a partner is the invoice's own row.
+        let marked = |draft: &PartnerDraft| draft.e_invoice.is_some();
+        if modules.contains("partners") && self.partners.iter().any(marked) {
+            modules.insert("invoice");
+        }
+        modules
+    }
+}

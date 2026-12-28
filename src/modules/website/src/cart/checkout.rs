@@ -104,6 +104,7 @@ pub async fn pay(ctx: &Ctx, cart_id: &str, ask: PayAsk) -> Result<Paid> {
     if cart.order_id.is_some() {
         return paid_existing(ctx, &cart).await;
     }
+    ctx.refuse_read_only("payment", "payment.begin")?;
     if !ask.distance || !ask.preliminary {
         return Err(AppError::new("website.cart.consent"));
     }

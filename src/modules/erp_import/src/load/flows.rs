@@ -87,6 +87,12 @@ pub async fn commit(ctx: &Ctx, input: Value) -> Result<Value> {
         });
     }
     let planned = plan_loaded(ctx, &loaded, true).await?;
+    // Each file goes into its module row by row: asked before the first row.
+    for part in planned.iter().filter_map(|item| item.part.as_ref().ok()) {
+        for module in part.writes_in() {
+            ctx.refuse_read_only(module, "erp_import.commit")?;
+        }
+    }
     // The report is written row by row as each settles, not at the end: the
     // door drops a request at its time limit, and what a dropped load had
     // already made must still be what the screen reads back.

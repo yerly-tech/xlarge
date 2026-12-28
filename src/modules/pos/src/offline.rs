@@ -106,6 +106,9 @@ async fn flush_one(ctx: &Ctx, till: &str, item: QueuedSale) -> Result<FlushedSal
             repeated: true,
         });
     }
+    // A sale that cannot be completed is not rung up: it stays in the till's
+    // queue with its key free.
+    ctx.refuse_read_only("stock", "pos.complete")?;
     if let Some(id) = take_key(ctx, key, till, local).await? {
         let sale = counter::sale(ctx, &id).await?;
         return Ok(FlushedSale {

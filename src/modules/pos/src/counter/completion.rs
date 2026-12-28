@@ -75,6 +75,8 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
     }
     let today = ctx.today().date.format("%Y-%m-%d").to_string();
     let (open, companies) = company::bound(handle);
+    // The goods leave the shelf after the sale is numbered: asked before both.
+    ctx.refuse_read_only("stock", "pos.complete")?;
 
     // The number and the money, in the step that leaves the draft.
     the_series(handle).await?;
@@ -264,6 +266,8 @@ pub async fn reverse(ctx: &Ctx, reversing: Reversing) -> Result<Sale> {
     let today = ctx.today().date.format("%Y-%m-%d").to_string();
     let code = now.row.code.clone().unwrap_or_default();
     let (open, companies) = company::bound(handle);
+    // The goods go back after the sale is marked: asked before both.
+    ctx.refuse_read_only("stock", "pos.reverse")?;
     // Taken first, at the version read, so two reversals at once make one.
     handle
         .guarded(format!(

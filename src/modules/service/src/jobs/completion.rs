@@ -178,6 +178,9 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Job> {
     if note.is_empty() {
         return Err(AppError::new("service.note_needed").on_field("note"));
     }
+    if job.used.iter().any(|line| line.kind == "part") {
+        ctx.refuse_read_only("stock", "service.complete")?;
+    }
     let mut version = input.version;
     if job.state == "in_progress" {
         // Taking the job out of progress at the version read leaves one winner.

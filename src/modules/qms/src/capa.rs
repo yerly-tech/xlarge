@@ -21,6 +21,8 @@ use crate::model::{
 };
 
 const SERIES: &str = "qms.capa";
+/// The sources whose own row in quality keeps the mark of an open CAPA.
+const QUALITY_MARKS: [&str; 2] = ["nonconformity", "complaint"];
 
 const FIELDS: &str = "record::id(id) AS id, number, title, source_kind, source_id, state, \
      fn::named(opened_by) AS opened_by, <string> opened_at AS opened_at, \
@@ -288,6 +290,9 @@ pub async fn open_for(ctx: &Ctx, kind: &str, source: &str) -> Result<Opened> {
         return Ok(opened(get(ctx, &existing.id).await?, true));
     }
     let title = source_title(ctx.handle(), kind, source).await?;
+    if QUALITY_MARKS.contains(&kind) {
+        ctx.refuse_read_only("quality", "qms.open")?;
+    }
     let id = ids::new_id();
     let take = numbered(ctx).await?;
     let wrote = {

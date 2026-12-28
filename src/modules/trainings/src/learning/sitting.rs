@@ -127,6 +127,10 @@ pub async fn finish(ctx: &Ctx, input: Finish) -> Result<Attempt> {
         assessor: open.published_by.unwrap_or_else(|| ctx.actor().to_string()),
         day: day.format("%Y-%m-%d").to_string(),
     };
+    // A pass is written on the person's card too, after the sitting is closed.
+    if write.passed {
+        ctx.refuse_read_only("employees", "trainings.attempt_finish")?;
+    }
     // Two writers can pass the same revision together. The unique key keeps
     // one record; the loser is rolled back and run once more, and then sees
     // the record and writes only the attempt.

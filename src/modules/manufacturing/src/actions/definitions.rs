@@ -118,6 +118,8 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let bill: NewBill = read(input)?;
+                    // A kit is told to stock after the bill is written: asked before.
+                    ctx.refuse_read_only("stock", "manufacturing.add_bill")?;
                     let made = making::add_bill(ctx.handle(), bill).await?;
                     let mut answer = out(&made)?;
                     answer["next"] = serde_json::json!({ "screen": "screen:manufacturing.bill", "about": { "id": made.id } });
@@ -137,6 +139,8 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let change: BillChange = read(input)?;
                     ctx.remember(&making::bill_row(ctx.handle(), &change.id).await?);
+                    // A kit is told to stock after the bill is written: asked before.
+                    ctx.refuse_read_only("stock", "manufacturing.update_bill")?;
                     out(&making::update_bill(ctx.handle(), change).await?)
                 })
             },
@@ -152,6 +156,8 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let part: NewPart = read(input)?;
+                    // A kit is told to stock after the bill is written: asked before.
+                    ctx.refuse_read_only("stock", "manufacturing.add_part")?;
                     out(&making::add_part(ctx.handle(), part).await?)
                 })
             },
@@ -167,6 +173,8 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let gone: LineGone = read(input)?;
+                    // A kit is told to stock after the bill is written: asked before.
+                    ctx.refuse_read_only("stock", "manufacturing.remove_part")?;
                     out(&making::remove_line(ctx.handle(), gone, "parts").await?)
                 })
             },

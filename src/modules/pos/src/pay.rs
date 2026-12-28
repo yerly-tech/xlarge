@@ -235,7 +235,7 @@ async fn close(ctx: &Ctx, sale: &Sale, amount_kurus: i64) -> Result<Sale> {
     if kurus(sale.due, places)? != amount_kurus {
         return Err(AppError::new("pos.pay_amount"));
     }
-    let closed = counter::complete(
+    let closed = match counter::complete(
         ctx,
         Paying {
             id: sale.row.id.clone(),
@@ -245,7 +245,19 @@ async fn close(ctx: &Ctx, sale: &Sale, amount_kurus: i64) -> Result<Sale> {
             transfer: None,
         },
     )
-    .await?;
+    .await
+    {
+        Ok(closed) => closed,
+        Err(err) => {
+            // The customer has paid. Where stock is read-only the sale stays a
+            // draft marked paid, and settling it again completes it once stock
+            // is open.
+            if err.is_read_only() {
+                mark(ctx, &sale.row.id, "paid").await?;
+            }
+            return Err(err);
+        }
+    };
     mark(ctx, &sale.row.id, "paid").await?;
     counter::sale(ctx, &closed.row.id).await
 }
@@ -261,6 +273,8 @@ pub async fn open(ctx: &Ctx, id: &str) -> Result<Sale> {
     if sale.row.lines.is_empty() {
         return Err(AppError::new("pos.no_lines"));
     }
+    // Nobody is asked to pay for goods this till may not hand over.
+    ctx.refuse_read_only("stock", "pos.complete")?;
     let (currency, places) = counter::currency(ctx).await?;
     let due = kurus(sale.due, places)?;
     let answer = port()?.open(ctx, &sale.row.id, due, &currency).await?;

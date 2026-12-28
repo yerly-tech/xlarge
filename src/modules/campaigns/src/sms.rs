@@ -248,6 +248,11 @@ pub async fn send_using(
     if registry.is_none() {
         return Err(AppError::new("campaigns.iys_not_configured"));
     }
+    // A number is claimed before it is handed to communication, which charges
+    // the partners' wallet: both are asked before the first claim.
+    for module in ["communication", "partners"] {
+        ctx.refuse_read_only(module, "campaigns.send_sms_campaign")?;
+    }
     let (open, companies) = company::bound(ctx.handle());
     const EVIDENCE_FIELDS: &str = crate::iys::FIELDS;
     let mut found = ctx

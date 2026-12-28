@@ -4,11 +4,46 @@
 #![cfg(test)]
 
 use chrono::{Duration, Utc};
-use serde_json::json;
+use serde_json::{Value, json};
 use xlarge_platform::entitlement;
 
-use super::terms::{call, counted, done};
+use super::terms::{call, counted, done, read_only};
 use crate::walk_helpers::*;
+
+/// Everything stored in these tables, as text to compare.
+async fn stored(server: &Fixture, tables: &[&str]) -> String {
+    let handle = server.db.tenant(&server.tenant).await.expect("a handle");
+    let mut all = String::new();
+    for table in tables {
+        let mut found = handle
+            .conn()
+            .query(format!("SELECT * FROM {table} ORDER BY id"))
+            .await
+            .expect("a question");
+        let rows: Vec<Value> = found.take(0).expect("rows");
+        all.push_str(&format!("{table}: {rows:?}\n"));
+    }
+    all
+}
+
+/// Refused as read-only, naming the module, with nothing stored in `tables`.
+async fn refused_whole(
+    server: &Fixture,
+    owner: &str,
+    (action, input): (&str, &Value),
+    module: &str,
+    tables: &[&str],
+) {
+    read_only(server, module, true).await;
+    let before = stored(server, tables).await;
+    let (status, refused) = call(server, owner, action, input.clone()).await;
+    assert_eq!(status, 403, "{action}: {refused}");
+    assert_eq!(refused["code"], "entitlement.read_only", "{refused}");
+    assert_eq!(refused["params"]["module"], module, "{refused}");
+    assert_eq!(refused["params"]["action"], action, "{refused}");
+    assert_eq!(stored(server, tables).await, before, "{action} was kept");
+    read_only(server, module, false).await;
+}
 
 async fn paper(server: &Fixture, owner: &str) {
     let paper = done(
@@ -26,6 +61,133 @@ async fn paper(server: &Fixture, owner: &str) {
         json!({ "id": id, "price": "100", "vat": "KDV20" }),
     )
     .await;
+}
+
+/// A sale is completed, and taken back, with its goods or not at all.
+#[tokio::test]
+async fn a_till_neither_completes_nor_reverses_a_sale_without_its_goods() {
+    let server = ready().await;
+    entitlement::grant(&server.db, "acme", "pos", None, None)
+        .await
+        .expect("a till");
+    let owner = server.owner().await;
+    paper(&server, &owner).await;
+    done(
+        &server,
+        &owner,
+        "stock.receive",
+        json!({ "sku": "PAPER", "from": "SUPPLIER", "to": "STOCK", "qty": "9", "value": "360" }),
+    )
+    .await;
+    let till = done(
+        &server,
+        &owner,
+        "pos.add_till",
+        json!({ "name": "Front counter", "shelf": "STOCK" }),
+    )
+    .await;
+    done(
+        &server,
+        &owner,
+        "pos.open_session",
+        json!({ "till": till["id"], "openingCash": "0" }),
+    )
+    .await;
+    let sale = done(
+        &server,
+        &owner,
+        "pos.open_sale",
+        json!({ "till": till["id"] }),
+    )
+    .await;
+    let sale = done(
+        &server,
+        &owner,
+        "pos.add_line",
+        json!({ "id": sale["id"], "version": sale["version"], "product": "PAPER", "qty": "2" }),
+    )
+    .await;
+
+    let tables = ["pos_sale", "stock_move", "stock_on_hand"];
+    let complete = json!({ "id": sale["id"], "version": sale["version"], "cash": "240" });
+    let asked = ("pos.complete", &complete);
+    refused_whole(&server, &owner, asked, "stock", &tables).await;
+    let sold = done(&server, &owner, "pos.complete", complete).await;
+    assert_eq!(sold["state"], "completed", "{sold}");
+
+    let reverse = json!({ "id": sold["id"], "version": sold["version"], "reason": "Returned" });
+    let asked = ("pos.reverse", &reverse);
+    refused_whole(&server, &owner, asked, "stock", &tables).await;
+    let back = done(&server, &owner, "pos.reverse", reverse).await;
+    assert_eq!(back["state"], "reversed", "{back}");
+}
+
+/// A delivery that comes in is on the order and on the shelf, or on neither.
+#[tokio::test]
+async fn a_delivery_is_kept_whole_or_not_at_all() {
+    let server = ready().await;
+    let handle = server.db.tenant(&server.tenant).await.expect("a handle");
+    handle
+        .conn()
+        .query("DELETE approval_policy WHERE subject = 'purchase.order'")
+        .await
+        .and_then(|response| response.check())
+        .expect("the tier put away");
+    let owner = server.owner().await;
+    paper(&server, &owner).await;
+    let supplier = done(
+        &server,
+        &owner,
+        "partners.create",
+        json!({ "name": "Reagent Co", "kind": "supplier" }),
+    )
+    .await;
+    let order = done(
+        &server,
+        &owner,
+        "purchase.create_order",
+        json!({ "partner": supplier["id"] }),
+    )
+    .await;
+    let line = done(
+        &server,
+        &owner,
+        "purchase.add_line",
+        json!({ "id": order["id"], "product": "PAPER", "qty": "10", "unitPrice": "1",
+                "vatCode": "KDV20A" }),
+    )
+    .await;
+    let now = done(
+        &server,
+        &owner,
+        "purchase.order",
+        json!({ "id": order["id"] }),
+    )
+    .await;
+    done(
+        &server,
+        &owner,
+        "purchase.submit",
+        json!({ "id": order["id"], "version": now["version"] }),
+    )
+    .await;
+
+    let tables = [
+        "purchase_order_line",
+        "purchase_receipt",
+        "stock_move",
+        "stock_on_hand",
+    ];
+    let receive = json!({ "id": line["id"], "qty": "10", "place": "STOCK" });
+    let before = stored(&server, &tables).await;
+    read_only(&server, "stock", true).await;
+    let (status, refused) = call(&server, &owner, "purchase.receive", receive.clone()).await;
+    assert_eq!(status, 403, "{refused}");
+    assert_eq!(refused["code"], "entitlement.read_only", "{refused}");
+    assert_eq!(stored(&server, &tables).await, before, "half a delivery");
+    read_only(&server, "stock", false).await;
+    done(&server, &owner, "purchase.receive", receive).await;
+    assert_ne!(stored(&server, &tables).await, before);
 }
 
 const ALONE: &str = "XLARGE_WALK_ALONE";
