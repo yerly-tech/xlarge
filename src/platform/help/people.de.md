@@ -18,6 +18,6 @@ Der Bildschirm **Personen** zeigt alle, die sich im Arbeitsbereich anmelden dür
 - Rollen: Ein **Inhaber** darf alles; ein **Manager** führt das Geschäft und lädt Personen ein, besitzt den Arbeitsbereich aber nicht; **Bearbeiter** und **Buchhaltung** erledigen ihre Arbeit und sehen die Personen, ändern sie aber nicht; **Mitarbeiter** sehen nur.
 - Nur ein Inhaber kann jemand anderen zum Inhaber machen.
 - Ändert sich die Rolle einer Person, enden ihre offenen Sitzungen; sie meldet sich mit der neuen Rolle neu an.
-- Mit der Rolle enden auch alle vorher ausgegebenen Codes. Darf die neue Rolle mehr, endet auch ein Passwort, das jemand anderes gesetzt hat, ebenso wenn Sie eine Berechtigung hinzufügen oder eine Vollmacht erteilen; ein selbst gewähltes Passwort bleibt. Öffnen Sie die Person: Die Seite sagt, wie sie sich jetzt anmeldet.
+- Mit der Rolle enden auch alle vorher ausgegebenen Codes. Darf die neue Rolle mehr, endet auch ein Passwort, das jemand anderes gesetzt hat. Es endet auch, wenn Sie eine Berechtigung hinzufügen oder eine Vollmacht erteilen, außer ein Inhaber hat es gesetzt. Ein selbst gewähltes Passwort bleibt. Öffnen Sie die Person: Die Seite sagt, wie sie sich jetzt anmeldet.
 - Wer den Status **Geschlossen** hat, kann sich nicht anmelden und erhält keine Erinnerungsmail und keine Browserbenachrichtigung.
 - Dem letzten Inhaber kann die Rolle nicht genommen und das Konto nicht geschlossen werden.

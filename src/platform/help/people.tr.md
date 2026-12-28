@@ -18,6 +18,6 @@ asks = ["yeni kullanıcı nasıl eklenir", "operatör ile personel rolü arasın
 - Roller: **Sahip** her şeyi yapar; **Yönetici** işi yürütür ve kişi davet eder ama çalışma alanının sahibi değildir; **Operatör** ve **Muhasebe** işlerini yapar, kişileri görür ama değiştiremez; **Personel** yalnız bakar.
 - Yalnız bir sahip başka birini sahip yapabilir.
 - Bir kişinin rolü değişince açık oturumları kapanır; yeni rolüyle yeniden girer.
-- Rol değişince daha önce verilmiş kodlar da geçersiz olur. Yeni rol daha fazlasını yapabiliyorsa başkasının belirlediği parola da geçersiz olur; izin eklediğinizde ya da vekâlet verdiğinizde de böyledir. Kişinin kendi seçtiği parola kalır. Kişiyi açın: sayfa artık nasıl gireceğini söyler.
+- Rol değişince daha önce verilmiş kodlar da geçersiz olur. Yeni rol daha fazlasını yapabiliyorsa başkasının belirlediği parola da geçersiz olur. İzin eklediğinizde ya da vekâlet verdiğinizde de geçersiz olur; parolayı bir sahip belirlediyse geçerli kalır. Kişinin kendi seçtiği parola kalır. Kişiyi açın: sayfa artık nasıl gireceğini söyler.
 - Durumu **Kapalı** olan biri giremez; hatırlatma postası ve tarayıcı bildirimi almaz.
 - Son sahip, rolü düşürülemez ve kapatılamaz.
