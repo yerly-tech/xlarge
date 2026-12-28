@@ -221,6 +221,10 @@ pub struct LineRow {
     /// they came to (spec 178, C41).
     pub overtime_hours: Decimal,
     pub overtime_pay: Decimal,
+    /// The last day a week ended on for its overtime to be in this line: a
+    /// week is paid once, in the month it ends in. None on a line worked out
+    /// before this was kept, and where attendance is not used.
+    pub overtime_weeks_until: Option<String>,
     pub gross: Decimal,
     pub meal_cash: Decimal,
     pub travel_cash: Decimal,

@@ -33,6 +33,10 @@ pub struct ClosedLine {
     pub tax_base: Decimal,
     pub income_tax_worked: Decimal,
     pub min_wage_tax_exemption: Decimal,
+    /// Its overtime, and the day the weeks it paid ran to: which weeks the
+    /// month after pays (`runs.rs`).
+    pub overtime_hours: Decimal,
+    pub overtime_weeks_until: Option<String>,
 }
 
 /// Each person's closed lines from the January of the year before until
@@ -51,7 +55,8 @@ pub async fn closed_lines(
         .query(
             "SELECT record::id(employee) AS employee,
                     record::id(run.company ?? type::record('company', 'the')) AS company,
-                    run.month AS month, tax_base, income_tax_worked, min_wage_tax_exemption
+                    run.month AS month, tax_base, income_tax_worked, min_wage_tax_exemption,
+                    overtime_hours, overtime_weeks_until
                  FROM payroll_line
                  WHERE record::id(employee) IN $employees AND run.state = 'closed'
                    AND paid_on >= $from AND paid_on < $first

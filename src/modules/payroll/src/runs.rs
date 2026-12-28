@@ -7,9 +7,12 @@
 
 use std::collections::HashMap;
 
-use chrono::{Datelike, NaiveDate};
+use chrono::{Datelike, Duration, NaiveDate};
 use rust_decimal::Decimal;
+use rust_decimal::prelude::ToPrimitive;
 use serde::Serialize;
+use xlarge_module_attendance::published as attendance;
+use xlarge_module_employees::published::ContractSpan;
 use xlarge_platform::books;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
@@ -17,7 +20,7 @@ use xlarge_platform::db::{Guarded, Handle};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::money::Rounding;
 
-use crate::exemption::{self, ExemptBases, Started};
+use crate::exemption::{self, ClosedLine, ExemptBases, Started};
 use crate::model::{At, LineChange, LineRow, NewRun, Run, RunRow, ShortLine, ShortMonth};
 use crate::rates::{self, day_text};
 use crate::working::{self, Pay};
@@ -28,7 +31,7 @@ const RUN_FIELDS: &str = "record::id(id) AS id, \
 
 const LINE_FIELDS: &str = "record::id(id) AS id, record::id(run) AS run, run.month AS month, \
      run.state AS run_state, (run.state = 'draft') AS may_change, record::id(employee) AS employee, employee_name, paid_on, days, meal_days, \
-     extra, overtime_hours, overtime_pay, gross, meal_cash, travel_cash, total_pay, sgk_base, employee_sgk, employee_unemployment, \
+     extra, overtime_hours, overtime_pay, overtime_weeks_until, gross, meal_cash, travel_cash, total_pay, sgk_base, employee_sgk, employee_unemployment, \
      employer_sgk, employer_unemployment, treasury_discount, tax_exempt_allowances, \
      (tax_short ?? 0dec) AS tax_short, (tax_short_months ?? []) AS tax_short_months, \
      ((tax_short ?? 0dec) > 0dec) AS has_tax_short, \
@@ -248,7 +251,7 @@ pub async fn create(ctx: &Ctx, input: NewRun) -> Result<Run> {
 /// where attendance is not granted.
 async fn calendar(ctx: &Ctx) -> Result<(Vec<u32>, Vec<String>)> {
     if ctx.workspace_has("attendance") {
-        xlarge_module_attendance::published::working_days(ctx.handle()).await
+        attendance::working_days(ctx.handle()).await
     } else {
         Ok((vec![1, 2, 3, 4, 5], Vec::new()))
     }
@@ -284,6 +287,7 @@ struct Written {
     extra: String,
     overtime_hours: String,
     overtime_pay: String,
+    overtime_weeks_until: Option<String>,
     figures: serde_json::Map<String, serde_json::Value>,
     tax_short: String,
     tax_short_months: Vec<ShortMonth>,
@@ -385,6 +389,81 @@ fn month_spans(
     }
     spans.reverse();
     Ok(spans)
+}
+
+/// The last day a week may end on for its overtime to be paid in this month:
+/// the month's own last day. For somebody whose last contract ends in the
+/// week the month's end divides, that week's Sunday: no later month pays them.
+fn weeks_until(
+    contracts: &[ContractSpan],
+    employee: &str,
+    first: NaiveDate,
+    last: NaiveDate,
+) -> NaiveDate {
+    let sunday = attendance::week_ends_on(last);
+    let monday = sunday - Duration::days(6);
+    let mut theirs = contracts
+        .iter()
+        .filter(|span| span.employee == employee)
+        .peekable();
+    if theirs.peek().is_none() {
+        return last;
+    }
+    let ends: Option<Vec<NaiveDate>> = theirs
+        .map(|span| rates::a_day(span.ends_on.as_deref()?, "endsOn").ok())
+        .collect();
+    match ends.and_then(|ends| ends.into_iter().max()) {
+        Some(end) if end >= monday.max(first) && end <= last => sunday,
+        _ => last,
+    }
+}
+
+/// The days and the weeks whose overtime a month pays one person: its own
+/// days, and every week that ends in it (attendance's README has the rule).
+///
+/// The month before says which weeks it has already paid. Its closed line
+/// names the day they ran to; one worked out before that was kept
+/// (payroll 9) judged the days of the divided week that were its own, and
+/// what it paid of the week is not paid again.
+fn overtime_period(
+    person: &str,
+    employee: &str,
+    contracts: &[ContractSpan],
+    before: Option<&ClosedLine>,
+    first: NaiveDate,
+    last: NaiveDate,
+) -> attendance::OvertimePeriod {
+    let day_before = first - Duration::days(1);
+    let (weeks_after, paid_before) = match before {
+        Some(line) => match line.overtime_weeks_until.as_deref() {
+            Some(until) => (
+                rates::a_day(until, "overtimeWeeksUntil").unwrap_or(day_before),
+                None,
+            ),
+            None => (
+                day_before,
+                (line.overtime_hours * Decimal::from(60)).round().to_i64(),
+            ),
+        },
+        // Not closed: it is worked out by the same rule before it is.
+        None => (
+            weeks_until(
+                contracts,
+                employee,
+                day_before.with_day(1).unwrap_or(day_before),
+                day_before,
+            ),
+            None,
+        ),
+    };
+    attendance::OvertimePeriod {
+        person: person.to_string(),
+        from: first,
+        to: last,
+        weeks_after,
+        weeks_until: weeks_until(contracts, employee, first, last),
+        paid_before,
+    }
 }
 
 /// Worked out, again while a draft: a line for every pay card in force of a
@@ -496,14 +575,21 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
         HashMap::new()
     };
     let overtime = if ctx.workspace_has("attendance") && !users.is_empty() {
-        let accounts: Vec<String> = users.values().cloned().collect();
-        xlarge_module_attendance::published::overtime_of_people(
-            ctx,
-            &accounts,
-            &day_text(first),
-            &last_day,
-        )
-        .await?
+        let month_before = (first - Duration::days(1)).format("%Y-%m").to_string();
+        let periods: Vec<attendance::OvertimePeriod> = users
+            .iter()
+            .map(|(employee, user)| {
+                // This company's line, or the one another company paid.
+                let before = closed_lines.get(employee).and_then(|lines| {
+                    lines
+                        .iter()
+                        .filter(|line| line.month == month_before)
+                        .max_by_key(|line| line.company == was.company)
+                });
+                overtime_period(user, employee, &contracts, before, first, last)
+            })
+            .collect();
+        attendance::overtime_of_people(ctx, &periods).await?
     } else {
         std::collections::BTreeMap::new()
     };
@@ -638,6 +724,9 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
             extra: extra.to_string(),
             overtime_hours: overtime_hours.to_string(),
             overtime_pay: overtime_pay.to_string(),
+            overtime_weeks_until: ctx
+                .workspace_has("attendance")
+                .then(|| day_text(weeks_until(&contracts, &card.employee, first, last))),
             figures,
             tax_short: before
                 .short
@@ -665,6 +754,7 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
                      meal_days = $line.meal_days, extra = <decimal> $line.extra,
                      overtime_hours = <decimal> $line.overtime_hours,
                      overtime_pay = <decimal> $line.overtime_pay,
+                     overtime_weeks_until = $line.overtime_weeks_until ?? NONE,
                      gross = <decimal> $f.gross, meal_cash = <decimal> $f.meal_cash,
                      travel_cash = <decimal> $f.travel_cash, total_pay = <decimal> $f.total_pay,
                      sgk_base = <decimal> $f.sgk_base, employee_sgk = <decimal> $f.employee_sgk,
@@ -826,7 +916,8 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Run> {
 /// on those same closed months, which the minimum wage's exemption counts. A
 /// line worked out before an earlier month closed would close for good
 /// without that month's base: the run is refused, to be
-/// taken back to a draft and worked out again.
+/// taken back to a draft and worked out again. So is one worked out before a
+/// line said which weeks' overtime it paid: the month after could not tell.
 pub async fn close(ctx: &Ctx, at: At) -> Result<Run> {
     let was = row(ctx.handle(), &at.id).await?;
     if was.state != "reviewed" {
@@ -851,7 +942,7 @@ pub async fn close(ctx: &Ctx, at: At) -> Result<Run> {
                  THROW string::concat('{{\"code\":\"payroll.earlier_open\",\"field\":\"month\",\"params\":{{\"month\":\"',
                      $earlier[0], '\"}}}}')
              }};
-             LET $lines = (SELECT employee, cumulative_before, employer_cost, income_tax, stamp_tax,
+             LET $lines = (SELECT employee, overtime_weeks_until, cumulative_before, employer_cost, income_tax, stamp_tax,
                  employee_sgk, employee_unemployment, employer_sgk, employer_unemployment
                  FROM payroll_line WHERE run = $run);
              LET $prior = (SELECT employee, <decimal> math::sum(tax_base) AS base FROM payroll_line
@@ -867,6 +958,9 @@ pub async fn close(ctx: &Ctx, at: At) -> Result<Run> {
              IF array::len($moved_base) > 0
                  OR ($run.closed_before != NONE AND $run.closed_before != $closed_now) {{
                  THROW '{{\"code\":\"payroll.prior_changed\",\"field\":\"state\"}}'
+             }};
+             IF $weeks_kept AND array::len($lines.filter(|$l| $l.overtime_weeks_until = NONE)) > 0 {{
+                 THROW '{{\"code\":\"payroll.weeks_changed\",\"field\":\"state\"}}'
              }};
              IF array::len($lines) > 0 {{
                  LET $books_document = string::concat('payroll_run:', $id);
@@ -886,6 +980,7 @@ pub async fn close(ctx: &Ctx, at: At) -> Result<Run> {
         .bind("id", &was.id)
         .bind("version", at.version)
         .bind("today", day_text(ctx.today().date))
+        .bind("weeks_kept", ctx.workspace_has("attendance"))
         .bind("year_start", format!("{}-01-01", first.year()))
         .bind("first", day_text(first))
         .bind("books_kind", books::kind::PAYROLL_CLOSED)

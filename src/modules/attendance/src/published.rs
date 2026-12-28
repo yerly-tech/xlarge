@@ -89,9 +89,11 @@ pub fn forget_work_hours_in<'a>(transaction: Guarded<'a>, id: &str) -> Guarded<'
     crate::entries::forget_hours_in(transaction, id)
 }
 
+pub use crate::overtime::{Period as OvertimePeriod, week_ends_on};
+
 /// A person's overtime hours between two days, and the rule's multiplier
-/// (spec 178, C41): payroll asks this and puts the hours on the month's
-/// extra. Nought for a person with no lines.
+/// (spec 178, C41): each day's own, and that of every week that ended in
+/// them. Nought for a person with no lines.
 pub async fn overtime_hours(
     ctx: &Ctx,
     person: &str,
@@ -101,15 +103,14 @@ pub async fn overtime_hours(
     crate::overtime::hours_of(ctx, person, from, to).await
 }
 
-/// The overtime of several accounts in one read (spec 178, C41): payroll's
-/// month asks this once and its queries do not grow with the roster.
+/// The overtime of several accounts in one read, each its own period (spec
+/// 178, C41): payroll's month asks this once, puts the hours on the month's
+/// extra, and its queries do not grow with the roster.
 pub async fn overtime_of_people(
     ctx: &Ctx,
-    people: &[String],
-    from: &str,
-    to: &str,
+    periods: &[OvertimePeriod],
 ) -> Result<std::collections::BTreeMap<String, (rust_decimal::Decimal, rust_decimal::Decimal)>> {
-    let found = crate::overtime::of_people(ctx, people, from, to).await?;
+    let found = crate::overtime::of_periods(ctx, periods).await?;
     Ok(found
         .into_iter()
         .map(|(person, overtime)| (person, (overtime.hours, overtime.multiplier)))

@@ -59,6 +59,16 @@ rewritten.
   that passed, so a night the clocks change does not move it. Once a break is
   that long the person is out: the clock offers "in" beside "back", the kiosk
   checks them in, and the presence list no longer says they are here.
+- **A day's overtime is what is past the daily minutes.** It is in every range
+  that has the day.
+- **A week is judged whole, Monday to Sunday, whichever range asks**, and its
+  overtime, what is past the weekly minutes and not already a day's, belongs
+  to its Sunday. A range that has the Sunday has all of it; a range that stops
+  on the Saturday has none. Months that follow each other therefore pay every
+  week once: Monday 28 September to Saturday 3 October is October's.
+
+Payroll asks for a month through `published::overtime_of_people`. Its README
+says how the first payroll after this rule pays no week twice.
 
 ## Statutory annual-leave entitlement
 

@@ -1,0 +1,317 @@
+//! The month a week's overtime is paid in (#425), through the payslip: the
+//! line says it, somebody who joins or leaves in a divided week is paid it
+//! once, the months together pay what the weeks have, and the first payroll
+//! after the update pays no week again and leaves none out.
+
+use chrono::{Duration, NaiveDate};
+use rust_decimal::Decimal;
+use xlarge_module_attendance::overtime as hours;
+use xlarge_module_employees::contracts::{self, NewContract};
+use xlarge_module_payroll::model::{LineRow, Run};
+use xlarge_module_payroll::runs;
+use xlarge_platform::context::Ctx;
+use xlarge_platform::db::Handle;
+use xlarge_platform::error::{AppError, Result};
+
+use crate::overtime::{employee, employee_since, setup, shift, the_year};
+use crate::rules::{a_run, at_version, closed, d, line, refused_with, worked};
+
+fn day(text: &str) -> NaiveDate {
+    text.parse().expect("a day")
+}
+
+/// So many hours from eight o'clock on.
+async fn a_day(handle: &Handle, person: &str, on: NaiveDate, hours: u32) -> Result<()> {
+    let on = on.to_string();
+    shift(
+        handle,
+        person,
+        (&on, &format!("{on}T08:00:00Z")),
+        (&on, &format!("{on}T{:02}:00:00Z", 8 + hours)),
+    )
+    .await
+}
+
+async fn eight_hours_from(handle: &Handle, person: &str, first: &str, days: i64) -> Result<()> {
+    for offset in 0..days {
+        a_day(handle, person, day(first) + Duration::days(offset), 8).await?;
+    }
+    Ok(())
+}
+
+/// The hours, their pay and the day the line's weeks ran to.
+fn paid(run: &Run) -> (Decimal, Decimal, Option<&str>) {
+    let line = line(run, "Ben");
+    (
+        line.overtime_hours,
+        line.overtime_pay,
+        line.overtime_weeks_until.as_deref(),
+    )
+}
+
+#[tokio::test]
+async fn the_payslip_says_which_weeks_it_pays_and_the_books_close_on_it() -> Result<()> {
+    let (_db, handle, owner) = setup("UTC", "2026-11-02T09:00:00Z").await?;
+    let (person, _) = employee(&owner).await?;
+    eight_hours_from(&handle, &person, "2026-09-28", 6).await?;
+    let september = closed(&owner, "2026-09").await?;
+    assert_eq!(paid(&september), (d("0"), d("0"), Some("2026-09-30")));
+    // Worked out twice, it is paid once.
+    let october = worked(&owner, &a_run(&owner, "2026-10").await?).await?;
+    let october = worked(&owner, &october).await?;
+    assert_eq!(paid(&october), (d("3"), d("450.00"), Some("2026-10-31")));
+    assert_eq!(line(&october, "Ben").extra, d("450.00"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_week_over_the_end_of_a_year_is_paid_in_january() -> Result<()> {
+    let (_db, handle, owner) = setup("UTC", "2027-02-02T09:00:00Z").await?;
+    let (person, _) = employee(&owner).await?;
+    the_year(&owner, "2027").await?;
+    eight_hours_from(&handle, &person, "2026-12-28", 6).await?;
+    // January first, with December still open, and again once it closed.
+    let january = worked(&owner, &a_run(&owner, "2027-01").await?).await?;
+    assert_eq!(paid(&january).0, d("3"));
+    assert_eq!(paid(&closed(&owner, "2026-12").await?).0, d("0"));
+    let january = worked(&owner, &january).await?;
+    assert_eq!(paid(&january), (d("3"), d("450.00"), Some("2027-01-31")));
+    Ok(())
+}
+
+/// Hired on Tuesday 29 September, at work every day until the Sunday.
+#[tokio::test]
+async fn somebody_who_joins_in_a_divided_week_has_it_in_the_month_it_ends() -> Result<()> {
+    let (_db, handle, owner) = setup("UTC", "2026-11-02T09:00:00Z").await?;
+    let (person, _) = employee_since(&owner, "2026-09-29", "2026-09-29").await?;
+    eight_hours_from(&handle, &person, "2026-09-29", 6).await?;
+    assert_eq!(paid(&closed(&owner, "2026-09").await?).0, d("0"));
+    assert_eq!(paid(&closed(&owner, "2026-10").await?).0, d("3"));
+    Ok(())
+}
+
+async fn contract(owner: &Ctx, employee: &str, from: &str, until: Option<&str>) -> Result<()> {
+    contracts::add_contract(
+        owner,
+        NewContract {
+            employee: employee.into(),
+            starts_on: from.into(),
+            ends_on: until.map(str::to_string),
+            kind: "fixed".into(),
+            wage_kurus: 3_000_000,
+            calendar: None,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+/// A last contract that ends on Saturday 31 October, after six days of that
+/// week: October pays the week, because November may not know the person any
+/// more, and says so; November does not pay it again. A contract that another
+/// follows is nobody leaving, and one that ends inside a month changes nothing.
+#[tokio::test]
+async fn somebody_who_leaves_in_a_divided_week_is_paid_it_in_their_last_month() -> Result<()> {
+    for (contracts, october_hours, until, november_hours) in [
+        (
+            &[("2026-01-01", Some("2026-10-31"))][..],
+            "3",
+            "2026-11-01",
+            "0",
+        ),
+        (
+            &[("2026-01-01", Some("2026-10-31")), ("2026-11-01", None)],
+            "0",
+            "2026-10-31",
+            "3",
+        ),
+        (&[("2026-01-01", None)], "0", "2026-10-31", "3"),
+        (&[], "0", "2026-10-31", "3"),
+        (
+            &[("2026-01-01", Some("2026-10-01"))],
+            "0",
+            "2026-10-31",
+            "3",
+        ),
+    ] {
+        let (_db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
+        let (person, card) = employee(&owner).await?;
+        for (from, end) in contracts {
+            contract(&owner, &card, from, *end).await?;
+        }
+        eight_hours_from(&handle, &person, "2026-10-26", 6).await?;
+        // November agrees before October is closed, and after.
+        let october = worked(&owner, &a_run(&owner, "2026-10").await?).await?;
+        let november = worked(&owner, &a_run(&owner, "2026-11").await?).await?;
+        assert_eq!(paid(&october).0, d(october_hours), "{contracts:?}");
+        assert_eq!(paid(&october).2, Some(until), "{contracts:?}");
+        assert_eq!(paid(&november).0, d(november_hours), "{contracts:?}");
+        let october = runs::review(&owner, at_version(&october)).await?;
+        runs::close(&owner, at_version(&october)).await?;
+        let november = worked(&owner, &november).await?;
+        assert_eq!(paid(&november).0, d(november_hours), "{contracts:?}");
+    }
+    Ok(())
+}
+
+/// Every month from June to January closed in its turn, on days nobody chose:
+/// the payslips together have the hours the thirty-five weeks have.
+#[tokio::test]
+async fn the_payslips_together_pay_exactly_what_the_weeks_have() -> Result<()> {
+    let (_db, handle, owner) = setup("UTC", "2027-02-02T09:00:00Z").await?;
+    let (person, _) = employee(&owner).await?;
+    the_year(&owner, "2027").await?;
+    let first = day("2026-06-01");
+    let mut dice: u64 = 425;
+    for offset in 0..245 {
+        dice = dice
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        let roll = (dice >> 33) % 16;
+        if roll > 1 {
+            let long = u32::try_from(roll / 4).expect("small");
+            a_day(&handle, &person, first + Duration::days(offset), 7 + long).await?;
+        }
+    }
+    let mut weeks = Decimal::ZERO;
+    for n in 0..35 {
+        let monday = first + Duration::days(7 * n);
+        let sunday = monday + Duration::days(6);
+        weeks += hours::of_person(&owner, &person, &monday.to_string(), &sunday.to_string())
+            .await?
+            .hours;
+    }
+    let mut months = (Decimal::ZERO, Decimal::ZERO);
+    for month in [
+        "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12", "2027-01",
+    ] {
+        let run = closed(&owner, month).await?;
+        months = (months.0 + paid(&run).0, months.1 + paid(&run).1);
+    }
+    assert!(weeks > d("50"), "{weeks}");
+    assert_eq!(months, (weeks, weeks * d("150")));
+    Ok(())
+}
+
+/// The draft as the version before left it: its own part of the divided week
+/// judged by itself, and no word of which weeks it paid.
+async fn as_version_8_worked_it_out(handle: &Handle, line: &LineRow, hours: &str) -> Result<()> {
+    handle
+        .conn()
+        .query(
+            "UPDATE type::record('payroll_line', $id) SET overtime_weeks_until = NONE,
+                 overtime_hours = <decimal> $hours, overtime_pay = <decimal> $hours * 150dec,
+                 extra = <decimal> $hours * 150dec;",
+        )
+        .bind(("id", line.id.clone()))
+        .bind(("hours", hours.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    Ok(())
+}
+
+/// A workspace of version 8 opened by this one. `month` was closed by the old
+/// rule, its own days of the week its end divides judged by themselves; the
+/// month after is the first payroll after the update.
+#[tokio::test]
+async fn the_first_payroll_after_the_update_pays_no_week_again_and_leaves_none_out() -> Result<()> {
+    for (what, month, after, worked_days, was_paid, now_paid) in [
+        // Three days in September came to nothing: all of the week is owed.
+        (
+            "left out",
+            "2026-09",
+            "2026-10",
+            ("2026-09-28", 6),
+            "0",
+            "3",
+        ),
+        // Six days in October were already three hours: nothing is owed.
+        ("paid", "2026-10", "2026-11", ("2026-10-26", 6), "3", "0"),
+        // And a Sunday's eight hours more: those are owed.
+        (
+            "paid in part",
+            "2026-10",
+            "2026-11",
+            ("2026-10-26", 7),
+            "3",
+            "8",
+        ),
+        // The clock was put right after October closed on nothing.
+        (
+            "corrected since",
+            "2026-10",
+            "2026-11",
+            ("2026-10-26", 6),
+            "0",
+            "3",
+        ),
+    ] {
+        let (_db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
+        let (person, _) = employee(&owner).await?;
+        eight_hours_from(&handle, &person, worked_days.0, worked_days.1).await?;
+        let run = worked(&owner, &a_run(&owner, month).await?).await?;
+        as_version_8_worked_it_out(&handle, line(&run, "Ben"), was_paid).await?;
+        let run = runs::review(&owner, at_version(&run)).await?;
+        handle
+            .conn()
+            .query(
+                "UPDATE type::record('payroll_run', $id) SET state = 'closed',
+                     closed_on = '2026-11-30', version = version + 1;
+                 REMOVE FIELD overtime_weeks_until ON payroll_line;
+                 UPDATE _schema_version:payroll SET version = 8, fingerprint = NONE;",
+            )
+            .bind(("id", run.row.id.clone()))
+            .await
+            .map_err(AppError::from)?
+            .check()
+            .map_err(AppError::from)?;
+        let before = kept(&handle).await?;
+
+        assert!(xlarge_module_payroll::migrate(&handle).await?, "{what}");
+        assert_eq!(kept(&handle).await?, before, "{what}: no row is rewritten");
+        let was = runs::get(&owner, &run.row.id).await?;
+        assert_eq!(paid(&was).0, d(was_paid), "{what}");
+        assert_eq!(paid(&was).2, None, "{what}: it does not claim the new rule");
+
+        let next = closed(&owner, after).await?;
+        assert_eq!(paid(&next).0, d(now_paid), "{what}");
+        assert!(paid(&next).2.is_some(), "{what}");
+        assert_eq!(kept(&handle).await?[0], before[0], "{what}: closed stays");
+    }
+    Ok(())
+}
+
+/// Every payslip as it is stored, the oldest month first.
+async fn kept(handle: &Handle) -> Result<Vec<serde_json::Value>> {
+    let mut found = handle
+        .conn()
+        .query("SELECT * OMIT id, run, employee FROM payroll_line ORDER BY paid_on")
+        .await
+        .map_err(AppError::from)?;
+    found.take(0).map_err(AppError::from)
+}
+
+/// A month worked out and reviewed before the update does not close on the old
+/// rule: the month after could not tell. It is worked out again.
+#[tokio::test]
+async fn a_month_worked_out_before_the_update_is_worked_out_again_before_it_closes() -> Result<()> {
+    let (_db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
+    let (person, _) = employee(&owner).await?;
+    eight_hours_from(&handle, &person, "2026-10-26", 6).await?;
+    let october = worked(&owner, &a_run(&owner, "2026-10").await?).await?;
+    as_version_8_worked_it_out(&handle, line(&october, "Ben"), "3").await?;
+    let october = runs::review(&owner, at_version(&october)).await?;
+    refused_with(
+        runs::close(&owner, at_version(&october)).await,
+        "payroll.weeks_changed",
+    );
+    let october = runs::reopen(&owner, at_version(&october)).await?;
+    let october = worked(&owner, &october).await?;
+    let october = runs::review(&owner, at_version(&october)).await?;
+    let october = runs::close(&owner, at_version(&october)).await?;
+    assert_eq!(paid(&october), (d("0"), d("0"), Some("2026-10-31")));
+    assert_eq!(paid(&closed(&owner, "2026-11").await?).0, d("3"));
+    Ok(())
+}

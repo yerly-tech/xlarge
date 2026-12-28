@@ -3,6 +3,13 @@
 //! default is forty-five hours a week at one and a half. The minutes are read
 //! from the clock's lines, never stored; payroll asks for them and puts them
 //! on the month's extra.
+//!
+//! A day's overtime belongs to its day. A week is judged whole, Monday to
+//! Sunday, whichever days are asked about, and its overtime belongs to its
+//! Sunday: a period has it when that Sunday is in it. So months that follow
+//! each other have every week once.
+
+use std::collections::BTreeMap;
 
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use rust_decimal::Decimal;
@@ -35,6 +42,24 @@ impl Default for Rule {
             version: 0,
         }
     }
+}
+
+/// One person's period: the days whose own overtime it has, and the weeks.
+#[derive(Debug, Clone)]
+pub struct Period {
+    pub person: String,
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    /// The weeks whose Sunday is after this day,
+    pub weeks_after: NaiveDate,
+    /// and no later than this one.
+    pub weeks_until: NaiveDate,
+    /// The weekly overtime of the week `from` divides was, until payroll 9,
+    /// counted on each side by itself. When the days before `from` were paid
+    /// that way, the minutes of overtime they were paid in all: what they had
+    /// of the week's is taken off, never more than this. None when they were
+    /// not.
+    pub paid_before: Option<i64>,
 }
 
 /// A period's overtime: the minutes each way, the hours in total, and the
@@ -103,6 +128,11 @@ fn end_of_day(date: NaiveDate, timezone: &str) -> DateTime<Utc> {
     .ends_at()
 }
 
+/// The Sunday of the week `day` is in.
+pub fn week_ends_on(day: NaiveDate) -> NaiveDate {
+    day + Duration::days(i64::from(6 - day.weekday().num_days_from_monday()))
+}
+
 /// Credit a shift to the day it began. A manager can correct an out to
 /// a break or the reverse, so either start can also be a return from lunch.
 ///
@@ -111,7 +141,7 @@ fn end_of_day(date: NaiveDate, timezone: &str) -> DateTime<Utc> {
 /// and the next day's, whichever range they are read for. A break longer than
 /// the rest between two shifts ended the shift where it began.
 fn day_minutes(punches: &[Punch], now: DateTime<Utc>, timezone: &str) -> Vec<(String, i64)> {
-    let mut minutes = std::collections::BTreeMap::<String, i64>::new();
+    let mut minutes = BTreeMap::<String, i64>::new();
     let mut lines = punches.iter().peekable();
     while let Some(first) = lines.next() {
         if !matches!(first.kind.as_str(), "in" | "back") {
@@ -221,7 +251,8 @@ fn empty(rule: &Rule) -> Overtime {
     }
 }
 
-/// One person's overtime between two days, both counted.
+/// One person's overtime between two days, both counted: each day's own, and
+/// that of every week that ended in them.
 pub async fn of_person(ctx: &Ctx, person: &str, from: &str, to: &str) -> Result<Overtime> {
     let mut all = of_people(ctx, &[person.to_string()], from, to).await?;
     Ok(all
@@ -229,31 +260,103 @@ pub async fn of_person(ctx: &Ctx, person: &str, from: &str, to: &str) -> Result<
         .unwrap_or_else(|| empty(&Rule::default())))
 }
 
-/// The overtime of several people in one read, keyed by their account. The
-/// rule is read once, and the clock's lines once: a payroll month asks this
-/// and its queries do not grow with the roster.
+/// The overtime of several people between the same two days, keyed by their
+/// account.
 pub async fn of_people(
     ctx: &Ctx,
     people: &[String],
     from: &str,
     to: &str,
-) -> Result<std::collections::BTreeMap<String, Overtime>> {
-    let handle = ctx.handle();
-    let timezone = ctx.timezone();
+) -> Result<BTreeMap<String, Overtime>> {
     let from = a_day(from, "from")?;
     let to = a_day(to, "to")?;
     if to < from || (to - from).num_days() > 366 {
         return Err(AppError::new("attendance.bad_range").on_field("to"));
     }
-    let rule = rule(handle).await?;
-    if people.is_empty() {
-        return Ok(std::collections::BTreeMap::new());
+    let periods: Vec<Period> = people
+        .iter()
+        .map(|person| Period {
+            person: person.clone(),
+            from,
+            to,
+            weeks_after: from - Duration::days(1),
+            weeks_until: to,
+            paid_before: None,
+        })
+        .collect();
+    of_periods(ctx, &periods).await
+}
+
+/// The overtime of each person's own period in one read, keyed by their
+/// account. The rule is read once, and the clock's lines once: a payroll month
+/// asks this and its queries do not grow with the roster.
+pub async fn of_periods(ctx: &Ctx, periods: &[Period]) -> Result<BTreeMap<String, Overtime>> {
+    let rule = rule(ctx.handle()).await?;
+    let mut out = BTreeMap::new();
+    // From the Monday of the first week to the last day anything is asked of.
+    let monday_of = |day: NaiveDate| week_ends_on(day) - Duration::days(6);
+    let (Some(since), Some(through)) = (
+        periods.iter().map(|one| monday_of(one.from)).min(),
+        periods.iter().map(|one| one.to.max(one.weeks_until)).max(),
+    ) else {
+        return Ok(out);
+    };
+    let mut by_person = punches(ctx, periods, since, through).await?;
+    for period in periods {
+        let punches = by_person.remove(&period.person).unwrap_or_default();
+        let mut weeks: BTreeMap<NaiveDate, Vec<(NaiveDate, i64)>> = BTreeMap::new();
+        for (day, minutes) in day_minutes(&punches, ctx.now(), ctx.timezone()) {
+            let Ok(day) = NaiveDate::parse_from_str(&day, "%Y-%m-%d") else {
+                continue;
+            };
+            weeks
+                .entry(week_ends_on(day))
+                .or_default()
+                .push((day, minutes));
+        }
+        let mut extra = empty(&rule);
+        for (sunday, days) in weeks {
+            let of = |wanted: &dyn Fn(NaiveDate) -> bool| {
+                let minutes: Vec<i64> = days
+                    .iter()
+                    .filter(|(day, _)| wanted(*day))
+                    .map(|(_, minutes)| *minutes)
+                    .collect();
+                split(&minutes, rule.daily_minutes, rule.weekly_minutes)
+            };
+            extra.daily_minutes += of(&|day| day >= period.from && day <= period.to).0;
+            if sunday <= period.weeks_after || sunday > period.weeks_until {
+                continue;
+            }
+            let paid = match period.paid_before {
+                Some(paid) if monday_of(sunday) < period.from => {
+                    of(&|day| day < period.from).1.min(paid)
+                }
+                _ => 0,
+            };
+            extra.weekly_minutes += (of(&|_| true).1 - paid).max(0);
+        }
+        extra.total_minutes = extra.daily_minutes + extra.weekly_minutes;
+        extra.hours = Decimal::new(extra.total_minutes, 0) / Decimal::new(60, 0);
+        out.insert(period.person.clone(), extra);
     }
+    Ok(out)
+}
+
+/// The lines that count, of everybody in these periods, oldest first.
+async fn punches(
+    ctx: &Ctx,
+    periods: &[Period],
+    since: NaiveDate,
+    through: NaiveDate,
+) -> Result<BTreeMap<String, Vec<Punch>>> {
     // Read one local day on either side. A return after midnight may
     // belong to yesterday, and a final shift can close tomorrow.
-    let since = from.pred_opt().unwrap_or(from);
-    let through = to.succ_opt().unwrap_or(to);
-    let mut found = handle
+    let since = since.pred_opt().unwrap_or(since);
+    let through = through.succ_opt().unwrap_or(through);
+    let people: Vec<String> = periods.iter().map(|one| one.person.clone()).collect();
+    let mut found = ctx
+        .handle()
         .conn()
         .query(
             "LET $persons = $people.map(|$id| type::record('app_user', $id));
@@ -265,19 +368,17 @@ pub async fn of_people(
                AND day >= $from AND day <= $through
              ORDER BY at, id",
         )
-        .bind(("people", people.to_vec()))
-        .bind(("from", since.format("%Y-%m-%d").to_string()))
-        .bind(("through", through.format("%Y-%m-%d").to_string()))
+        .bind(("people", people))
+        .bind(("from", text(since)))
+        .bind(("through", text(through)))
         .await
         .map_err(AppError::from)?
         .check()
         .map_err(AppError::from)?;
-    let punches: Vec<PunchRow> = found.take(1).map_err(AppError::from)?;
-    let mut by_person: std::collections::BTreeMap<String, Vec<Punch>> =
-        std::collections::BTreeMap::new();
-    let now = ctx.now();
-    for row in punches {
-        if row.corrected || row.at > now {
+    let rows: Vec<PunchRow> = found.take(1).map_err(AppError::from)?;
+    let mut by_person: BTreeMap<String, Vec<Punch>> = BTreeMap::new();
+    for row in rows {
+        if row.corrected || row.at > ctx.now() {
             continue;
         }
         by_person.entry(row.person).or_default().push(Punch {
@@ -286,46 +387,7 @@ pub async fn of_people(
             day: row.day,
         });
     }
-    let mut out = std::collections::BTreeMap::new();
-    for person in people {
-        let Some(punches) = by_person.remove(person) else {
-            out.insert(person.clone(), empty(&rule));
-            continue;
-        };
-        let mut weeks: std::collections::BTreeMap<String, Vec<i64>> =
-            std::collections::BTreeMap::new();
-        for (day, minutes) in day_minutes(&punches, now, timezone) {
-            let Ok(date) = NaiveDate::parse_from_str(&day, "%Y-%m-%d") else {
-                continue;
-            };
-            if date < from || date > to {
-                continue;
-            }
-            let monday = date - Duration::days(i64::from(date.weekday().num_days_from_monday()));
-            weeks
-                .entry(monday.format("%Y-%m-%d").to_string())
-                .or_default()
-                .push(minutes);
-        }
-        let (mut daily_extra, mut weekly_extra) = (0i64, 0i64);
-        for days in weeks.values() {
-            let (daily, weekly) = split(days, rule.daily_minutes, rule.weekly_minutes);
-            daily_extra += daily;
-            weekly_extra += weekly;
-        }
-        let total_minutes = daily_extra + weekly_extra;
-        out.insert(
-            person.clone(),
-            Overtime {
-                daily_minutes: daily_extra,
-                weekly_minutes: weekly_extra,
-                total_minutes,
-                hours: Decimal::new(total_minutes, 0) / Decimal::new(60, 0),
-                multiplier: rule.multiplier,
-            },
-        );
-    }
-    Ok(out)
+    Ok(by_person)
 }
 
 /// The overtime of the signed-in person, or of another when a manager asks.

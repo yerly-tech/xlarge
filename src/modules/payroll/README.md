@@ -8,8 +8,8 @@ worked out to the cent; payslips; and the books told on close.
 |---|---|
 | Edition | community |
 | Group | organisation |
-| Depends on | employees; uses attendance for the working days meal and travel are paid for |
-| Schema version | 8 |
+| Depends on | employees; uses attendance for the working days meal and travel are paid for, and for overtime |
+| Schema version | 9 |
 
 ## No rate in the code
 
@@ -68,6 +68,42 @@ figure to a row; loading it again writes the new rows alone.
   day. A card on the screen shows the contract that covers the card's own
   first day. Meal, travel and disability stay on the card. A pay card is
   still never changed.
+
+## Overtime
+
+The hours are attendance's (its README has the rules for a day, a week and a
+forgotten break); the pay is those hours at the person's hourly cost and the
+rule's multiplier, inside `extra`.
+
+- A day's overtime is paid in the month the shift began. A week is judged
+  whole, Monday to Sunday, and its overtime is paid once, in the month the
+  week ends. Six days of 08:00-16:00 from Monday 28 September are three hours
+  in October's payslip and none in September's.
+- The line says so: `overtime_weeks_until` is the last day a week could end on
+  for its overtime to be in it. The month after starts from the day after.
+- **Somebody who leaves.** When a person's last employment contract ends in
+  the week the month's end divides, no later month pays them, so that month
+  pays the week, and `overtime_weeks_until` is its Sunday. Without an end day
+  on a contract payroll does not know it: the person who runs it types the
+  hours' pay beside the wage.
+- Who joins inside such a week has the days they worked judged with the rest
+  of that week, in the month it ends.
+
+**The first payroll after version 9.** Before it, each month judged only its
+own days of a divided week. A closed payroll keeps its figures, so the month
+after has to know what was paid. It reads that from the closed line: one with
+no `overtime_weeks_until` was worked out the old way. For the week its month's
+end divides, what the days in that month came to by themselves is worked out
+again and taken off the whole week, never more than the overtime the line paid.
+So the week is not paid twice, and what the old way left out of it is paid now.
+In most weeks the old part is nothing, and the whole week's overtime is paid.
+
+This holds because no line of the old kind can close any more: a month worked
+out before the update and still open is refused at closing
+(`payroll.weeks_changed`), goes back to a draft and is worked out again. The
+stored field is the only sure way to tell: the hours alone can be the same
+under both rules. A week left out between two months that were both closed
+before the update stays as it was closed. `tests/weeks.rs` walks each of these.
 
 ## The rules the database keeps
 

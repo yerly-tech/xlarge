@@ -23,3 +23,4 @@ asks = ["Jahresurlaub beantragen", "ein- und ausstempeln", "wer ist heute im Url
 - Die Notiz einer Krankmeldung betrifft Ihre Gesundheit und wird mit Ihrem Konto gelöscht.
 - Arbeitszeilen sind ein Tag, eine Art und Stunden, aus dem Dienstplan, genehmigtem Urlaub und auf ein Projekt gebuchten Stunden. Ein Tag, der sich überschneidet, ist markiert. Sie sind kein Lohn, und die Lohnabrechnung liest sie nicht.
 - Eine Pause von mehr als elf Stunden hat die Schicht beendet, als sie begann. Drücken Sie am nächsten Tag **Einstempeln** oder **Pause beenden**: Beides beginnt eine neue Schicht.
+- Die Überstunden einer Woche zählen von Montag bis Sonntag und gehören zu dem Monat, in dem die Woche endet.

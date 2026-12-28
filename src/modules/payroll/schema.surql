@@ -1,3 +1,9 @@
+-- payroll, schema version 9: a line says until which day the weeks it paid
+-- overtime for ran (`overtime_weeks_until`). One optional field added; no row
+-- is rewritten: a line without it was worked out when each month judged its
+-- own part of a divided week, and the month after reads it that way. Versions
+-- 1 to 8 stay.
+--
 -- payroll, schema version 8: a line says which closed months of its person
 -- withheld too little income tax and by how much (`tax_short`,
 -- `tax_short_months`), and a run keeps the closed months it was worked out on
@@ -186,6 +192,12 @@ DEFINE FIELD OVERWRITE overtime_hours ON payroll_line TYPE decimal DEFAULT 0dec
     ASSERT $value >= 0dec;
 DEFINE FIELD OVERWRITE overtime_pay ON payroll_line TYPE decimal DEFAULT 0dec
     ASSERT $value >= 0dec;
+-- A week is judged whole and its overtime paid once, in the month it ends in:
+-- the last day a week could end on to be in this line. The month's last day,
+-- or that week's Sunday for a person whose last contract ends in it. None on
+-- a line worked out before version 9, or where attendance is not used.
+DEFINE FIELD OVERWRITE overtime_weeks_until ON payroll_line TYPE option<string>
+    ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE gross ON payroll_line TYPE decimal DEFAULT 0dec;
 DEFINE FIELD OVERWRITE meal_cash ON payroll_line TYPE decimal DEFAULT 0dec;
 DEFINE FIELD OVERWRITE travel_cash ON payroll_line TYPE decimal DEFAULT 0dec;

@@ -377,3 +377,38 @@ async fn a_break_left_open_pays_no_overtime_nobody_worked() -> Result<()> {
     }
     Ok(())
 }
+
+/// Forty-eight hours from Monday 28 September to Saturday 3 October: October
+/// pays the three beyond forty-five and September none.
+#[tokio::test]
+async fn a_week_the_month_s_end_divides_is_paid_in_the_month_it_ends() -> Result<()> {
+    let (_db, handle, owner) = setup("UTC", "2026-11-02T09:00:00Z").await?;
+    let (person, card) = employee(&owner).await?;
+    for day in [
+        "2026-09-28",
+        "2026-09-29",
+        "2026-09-30",
+        "2026-10-01",
+        "2026-10-02",
+        "2026-10-03",
+    ] {
+        shift(
+            &handle,
+            &person,
+            (day, &format!("{day}T08:00:00Z")),
+            (day, &format!("{day}T16:00:00Z")),
+        )
+        .await?;
+    }
+    let september = payslip(&owner, &card, "2026-09").await?;
+    let october = payslip(&owner, &card, "2026-10").await?;
+    assert_eq!(
+        (september.overtime_hours, september.overtime_pay),
+        (d("0"), d("0"))
+    );
+    assert_eq!(
+        (october.overtime_hours, october.overtime_pay),
+        (d("3"), d("450.00"))
+    );
+    Ok(())
+}

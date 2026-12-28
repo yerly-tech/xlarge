@@ -24,3 +24,4 @@ A **run** is a month's payroll: a line for every person with a **pay card**, wor
 - A company runs a month once. **Cancel the run** before it closes gives that company's month back.
 - Everybody sees their own payslips in **My payslips**, once the month is closed.
 - Pay cards and payslips are kept 10 years, even if the person asks to be erased.
+- A week's overtime is paid once, in the month the week ends; the payslip says until which day its weeks ran. For somebody who leaves, give their contract its last day: the week is then paid in their last month.

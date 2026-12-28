@@ -138,7 +138,7 @@ async fn a_week_over_forty_five_hours_is_overtime_at_time_and_a_half() -> Result
     ] {
         worked(&handle, &person, day, "08:00", "16:00").await?;
     }
-    let found = overtime::of_person(&manager, &person, "2026-10-05", "2026-10-10").await?;
+    let found = overtime::of_person(&manager, &person, "2026-10-05", "2026-10-11").await?;
     assert_eq!(found.daily_minutes, 0);
     assert_eq!(found.weekly_minutes, 180);
     assert_eq!(found.total_minutes, 180);
@@ -202,7 +202,7 @@ async fn overtime_becomes_hours_of_compensatory_leave_on_request() -> Result<()>
         ToLeave {
             person: None,
             from: "2026-10-05".into(),
-            to: "2026-10-10".into(),
+            to: "2026-10-11".into(),
             year: Some(2026),
         },
     )
@@ -483,7 +483,7 @@ async fn range_end_saturday_night_counts_toward_the_week_once() -> Result<()> {
     // Saturday 18:00 to Sunday 06:00 local gives 52 hours in total.
     punch(handle, person, "2026-10-31", "15:00", "in").await?;
     punch(handle, person, "2026-11-01", "03:00", "out").await?;
-    let week = overtime::of_person(&ctx, person, "2026-10-26", "2026-10-31").await?;
+    let week = overtime::of_person(&ctx, person, "2026-10-26", "2026-11-01").await?;
     assert_eq!((week.daily_minutes, week.weekly_minutes), (240, 180));
     assert_eq!(week.hours, Decimal::from(7));
     Ok(())
