@@ -1497,7 +1497,7 @@ fn the_changed_crates_step_finds_what_to_compare_with() {
 }
 
 #[test]
-fn a_change_to_the_phone_app_runs_its_headless_tests() {
+fn a_change_runs_the_tests_that_read_the_file() {
     // The path check of ci.yml, run on one changed file at a time as the
     // runner runs it (`bash -e`), from the point where it knows the files.
     let (_, text) = workflows()
@@ -1518,7 +1518,7 @@ fn a_change_to_the_phone_app_runs_its_headless_tests() {
         .duration_since(std::time::UNIX_EPOCH)
         .expect("a clock")
         .as_nanos();
-    let work = std::env::temp_dir().join(format!("xlarge-phone-{}-{stamp}", std::process::id()));
+    let work = std::env::temp_dir().join(format!("xlarge-paths-{}-{stamp}", std::process::id()));
     std::fs::create_dir_all(&work).expect("a folder");
     let answer = |changed: &str| {
         let output = work.join("output");
@@ -1531,27 +1531,40 @@ fn a_change_to_the_phone_app_runs_its_headless_tests() {
             .expect("bash runs");
         assert!(status.success(), "{changed}: the path check failed");
         let said = std::fs::read_to_string(&output).expect("the output");
-        said.lines()
-            .find_map(|line| line.strip_prefix("phone="))
-            .map(str::to_string)
+        said.lines().map(str::to_string).collect::<Vec<_>>()
     };
+    // The file that changed, whether the Rust suite runs, whether the phone's does.
     let asked = [
-        ("src/apps/phone/client/shell.ts", "true"),
-        ("src/apps/phone/a2ui-nsh.rev", "true"),
-        ("design/safir/tokens.json", "true"),
-        ("stack.just", "true"),
-        (".github/workflows/ci.yml", "true"),
-        ("src/catalog/catalog.json", "true"),
-        ("src/apps/web/src/write-key.ts", "true"),
+        ("src/apps/phone/client/shell.ts", true, true),
+        ("src/apps/phone/a2ui-nsh.rev", true, true),
+        ("design/safir/tokens.json", true, true),
+        ("stack.just", true, true),
+        (".github/workflows/ci.yml", true, true),
+        ("src/catalog/catalog.json", true, true),
+        ("src/apps/web/src/write-key.ts", true, true),
         // Behind a file that already asks for the Rust suite.
-        ("Cargo.toml\nsrc/apps/phone/client/shell.ts", "true"),
-        ("src/apps/server/src/main.rs", "false"),
-        ("docs/README.md", "false"),
+        ("Cargo.toml\nsrc/apps/phone/client/shell.ts", true, true),
+        ("src/apps/server/src/main.rs", true, false),
+        // Files that tests read and nothing compiles.
+        ("README.md", true, false),
+        ("README.tr.md", true, false),
+        ("CONTRIBUTING.md", true, false),
+        ("docs/self-host.md", true, false),
+        ("docs/invariants.md", true, false),
+        ("deploy/README.md", true, false),
+        ("deploy/docker-compose.yml", true, false),
+        ("src/modules/stock/README.md", true, false),
+        ("scripts/rehearse/self-host.sh", true, false),
+        // Behind a file no test opens.
+        ("changes/fixed-a-thing.md\ndocs/apps.md", true, false),
+        ("changes/fixed-a-thing.md", false, false),
+        ("docs/brand/mark.svg", false, false),
     ];
-    let said: Vec<_> = asked.iter().map(|(path, _)| answer(path)).collect();
+    let said: Vec<_> = asked.iter().map(|(path, ..)| answer(path)).collect();
     let _ = std::fs::remove_dir_all(&work);
-    for ((path, wanted), said) in asked.iter().zip(said) {
-        assert_eq!(said.as_deref(), Some(*wanted), "{path}");
+    for ((path, suite, phone), said) in asked.iter().zip(said) {
+        let wanted = [format!("suite={suite}"), format!("phone={phone}")];
+        assert_eq!(said, wanted, "{path}");
     }
 
     let (_, phone) = jobs

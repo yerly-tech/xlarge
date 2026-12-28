@@ -90,12 +90,15 @@ jobs:
           printf 'changed since %s:\n%s\n' "$BASE" "$changed"
           # Validate the manifests without compiling or fetching dependencies.
           cargo metadata --no-deps --format-version 1 > /dev/null
+          # Tests read the guides, the module pages, the rule list, the deploy
+          # files and the recipes, not only the code: a guide that changed
+          # alone once left `main` red. So the suite runs for every file but
+          # those no test opens.
           suite=false
           while IFS= read -r path; do
             case "$path" in
-              *.[mM][dD]|*.markdown) continue ;;
-              docs/examples/module-hello/*|stack.just|scripts/test-nonempty.sh) suite=true; break ;;
-              src/*|fixtures/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|.config/nextest.toml|.github/workflows/ci.yml|.github/actions/*)
+              ""|changes/*|docs/brand/*|.github/ISSUE_TEMPLATE/*) continue ;;
+              *)
                 suite=true
                 break ;;
             esac
