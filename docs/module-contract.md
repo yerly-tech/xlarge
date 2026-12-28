@@ -1005,8 +1005,18 @@ needed for the lookup. Reuse the write's read of the account, shelf or
 other source. Return `None` only when the write uses the current company.
 An unknown or inaccessible source must fail before the request is queued.
 A field named `company` has no special meaning. On leads and visits it
-holds the name a person typed. The request transaction checks that the
-chosen workspace company still exists.
+holds the name a person typed. The mail action `mail.set_reply_to`
+explicitly declares that field as the workspace company. Stock movements
+follow their internal shelf. A draft transfer needs two internal shelves
+in the same company.
+
+The request transaction checks that the chosen workspace company still
+exists. At approval the registry resolves the destination again before
+running the write's guards, hooks or handler. A different destination
+gives `approvals.write_company_changed`, including on older requests.
+Without a declared lookup the handler's company scope is restricted to
+the approving company. A parent in another company may then be inaccessible.
+Declare its lookup so the request reaches the right inbox in the first place.
 
 **What the card of a prepared write shows** (ADR 0033). The person reads the
 write's own fields before they press. Where one of them is an id, or a figure

@@ -113,6 +113,7 @@
 "approvals.nobody_could_decide_this" = "Nobody else in this workspace holds the {role} role, so there is nobody who could approve this. Ask somebody to be given it, or ask them to make the request."
 "approvals.not_asked" = "Something went wrong at our end while asking for approval."
 "approvals.not_senior_enough" = "This step asks for somebody more senior than you."
+"approvals.write_company_changed" = "The write now belongs to another company. Request approval again."
 "approvals.of_another_company" = "This request belongs to another company. Switch to that company to decide it."
 "approvals.read" = "See what is waiting to be decided"
 "approvals.approve" = "Approve or reject what is waiting"

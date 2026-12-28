@@ -39,8 +39,8 @@ pub use request::{
 pub(crate) use standing::{Standing, standings};
 pub use waiting::{Pending, Waiting, inbox, inbox_page, pending_asked_by, waiting_for, waiting_on};
 
-pub(crate) use request::asked_for_write;
 use request::checked;
+pub(crate) use request::{asked_for_write, write_destination};
 use waiting::of_their_companies;
 
 /// Every row of `$asks` written as a request and its steps.

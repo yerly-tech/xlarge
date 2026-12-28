@@ -52,8 +52,16 @@ pub const WRITE_COMPANIES: &[WriteCompany] = &[
     at_shelf("stock.receive", &["to"]),
     at_shelf("stock.issue", &["from"]),
     at_shelf("stock.scrap", &["from"]),
-    at_shelf("stock.new_transfer", &["from", "to"]),
-    at_shelf("stock.transfer", &["from", "to"]),
+    WriteCompany {
+        action: "stock.new_transfer",
+        fields: &["from", "to"],
+        resolve: |ctx, input| Box::pin(transfer_company(ctx.handle(), input, true)),
+    },
+    WriteCompany {
+        action: "stock.transfer",
+        fields: &["from", "to"],
+        resolve: |ctx, input| Box::pin(transfer_company(ctx.handle(), input, false)),
+    },
     WriteCompany {
         action: "stock.ask_to_adjust",
         fields: &["from", "to"],
@@ -87,28 +95,56 @@ const fn at_shelf(action: &'static str, fields: &'static [&'static str]) -> Writ
         resolve: |ctx, input| {
             Box::pin(async move {
                 let handle = ctx.handle();
-                let mut owner = None;
-                for field in ["place", "parent", "from", "to"] {
-                    let Some(value) = input.get(field) else {
-                        continue;
-                    };
-                    if field == "parent"
-                        && (value.is_null() || value.as_str().is_some_and(|s| s.trim().is_empty()))
-                    {
-                        continue;
-                    }
-                    let code: String = read(value.clone())?;
-                    let place = location_by_code(handle, &code, field).await?;
-                    let company = crate::transfers::shelf_company(handle, &place, field).await?;
-                    if owner.as_ref().is_some_and(|first| first != &company) {
-                        return Err(AppError::new("stock.other_company").on_field(field));
-                    }
-                    owner = Some(company);
+                let field = ["place", "parent", "from", "to"]
+                    .into_iter()
+                    .find(|key| input.get(*key).is_some())
+                    .expect("one declared shelf");
+                if field == "parent"
+                    && (input[field].is_null()
+                        || input[field].as_str().is_some_and(|s| s.trim().is_empty()))
+                {
+                    return Ok(None);
                 }
-                Ok(owner)
+                let code: String = read(input[field].clone())?;
+                let place = location_by_code(handle, &code, field).await?;
+                crate::transfers::shelf_company(handle, &place, field)
+                    .await
+                    .map(Some)
             })
         },
     }
+}
+
+/// A movement follows its internal end, even if an outside place happens
+/// to have a warehouse. Draft transfer documents require two distinct
+/// internal shelves (stock_transfer_between_shelves).
+async fn transfer_company(
+    handle: &xlarge_platform::db::Handle,
+    input: serde_json::Value,
+    draft: bool,
+) -> xlarge_platform::error::Result<Option<String>> {
+    let from: String = read(input["from"].clone())?;
+    let to: String = read(input["to"].clone())?;
+    let from = location_by_code(handle, &from, "from").await?;
+    let to = location_by_code(handle, &to, "to").await?;
+    let leaves = issuing::to_is_internal(handle, &from).await?;
+    let arrives = issuing::to_is_internal(handle, &to).await?;
+    if draft && (!leaves || !arrives || from == to) {
+        return Err(AppError::new("stock.transfer_between_shelves").on_field("to"));
+    }
+    let company = match (leaves, arrives) {
+        (true, true) => {
+            let source = crate::transfers::shelf_company(handle, &from, "from").await?;
+            if source != crate::transfers::shelf_company(handle, &to, "to").await? {
+                return Err(AppError::new("stock.other_company").on_field("to"));
+            }
+            source
+        }
+        (true, false) => crate::transfers::shelf_company(handle, &from, "from").await?,
+        (false, true) => crate::transfers::shelf_company(handle, &to, "to").await?,
+        (false, false) => xlarge_platform::identity::DEFAULT_COMPANY.to_owned(),
+    };
+    Ok(Some(company))
 }
 
 async fn documents(

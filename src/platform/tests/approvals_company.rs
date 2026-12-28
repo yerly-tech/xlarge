@@ -676,3 +676,148 @@ async fn gated_deleted_company_cannot_receive_a_request() -> Result<()> {
     );
     Ok(())
 }
+
+async fn mail_gate() -> Result<(Db, Handle, xlarge_platform::registry::Registry)> {
+    let (db, handle) = ready("manager").await?;
+    for module in ["mail", "approvals"] {
+        xlarge_platform::entitlement::grant(&db, "acme", module, None, None).await?;
+    }
+    approval::ensure_default_policy(&handle, "action:mail.set_reply_to", &["manager"]).await?;
+    let mut registry = xlarge_platform::registry::Registry::new();
+    registry.add(xlarge_platform::outgoing::definitions())?;
+    registry.declare_write_companies(xlarge_platform::outgoing::WRITE_COMPANIES)?;
+    registry.add(approval::definitions(&EFFECTS))?;
+    Ok((db, handle, registry))
+}
+
+#[tokio::test]
+async fn routing_mail_follows_the_company_being_changed() -> Result<()> {
+    let (db, handle, registry) = mail_gate().await?;
+    let both = signed_in(&db, &handle, "both@example.com").await?;
+    let first = signed_in(&db, &handle, "first.manager@example.com").await?;
+    let input = serde_json::json!({"company":"south","address":"reply@example.com"});
+    registry
+        .call(&both, "mail.set_reply_to", input.clone())
+        .await?;
+    let rows = approval::waiting_under_with_company(&handle, "action:mail.set_reply_to").await?;
+    assert_eq!(rows[0].company, "south");
+    let refused = registry
+        .call(&first, "mail.set_reply_to", input)
+        .await
+        .expect_err("foreign company");
+    assert_eq!(refused.code, "identity.not_in_company");
+    assert_eq!(
+        approval::waiting_under(&handle, "action:mail.set_reply_to")
+            .await?
+            .len(),
+        1
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn routing_old_mail_request_cannot_change_a_different_company() -> Result<()> {
+    let (db, handle, registry) = mail_gate().await?;
+    let both = signed_in(&db, &handle, "both@example.com").await?;
+    let first = signed_in(&db, &handle, "first.manager@example.com").await?;
+    // Before the declaration, the request was filed in the current company.
+    let id = approval::ask_in(
+        &first,
+        approval::Asking {
+            subject: "action:mail.set_reply_to",
+            transition: None,
+            about: None,
+            amount: None,
+            action: "mail.set_reply_to",
+            input: serde_json::json!({"company":"south","address":"reply@example.com"}),
+        },
+        Some("the"),
+    )
+    .await?;
+    let steps: Vec<String> = handle.conn().query("SELECT VALUE record::id(id) FROM approval_step WHERE request = type::record('approval_request', $request)").bind(("request",id.clone())).await?.take(0)?;
+    let answer = registry
+        .call(
+            &both,
+            "approvals.decide",
+            serde_json::json!({"step":steps[0],"decision":"approved"}),
+        )
+        .await?;
+    assert_eq!(answer["ran"], "approvals.write_company_changed");
+    let changed: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE reply_to FROM company WHERE reply_to != NONE")
+        .await?
+        .take(0)?;
+    assert!(changed.is_empty());
+    assert_eq!(
+        approval::outcomes(&handle, std::slice::from_ref(&id)).await?[&id],
+        approval::RequestOutcome::Refused {
+            code: "approvals.write_company_changed".into()
+        }
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn routing_approved_create_cannot_use_the_deciders_other_membership() -> Result<()> {
+    use xlarge_platform::registry::{ActionDef, ActionKind, Registry};
+    let (db, handle) = ready("manager").await?;
+    xlarge_platform::entitlement::grant(&db, "acme", "approvals", None, None).await?;
+    let both = signed_in(&db, &handle, "both@example.com").await?;
+    let first = signed_in(&db, &handle, "first.manager@example.com").await?;
+    approval::ensure_default_policy(&handle, "action:purchase.child", &["manager"]).await?;
+    let mut registry = Registry::new();
+    registry.add(approval::definitions(&EFFECTS))?;
+    registry.add([ActionDef {
+        name: "purchase.child",
+        permission: "purchase.write",
+        kind: ActionKind::Write,
+        confirm: false,
+        script_safe: false,
+        personal: &[],
+        summary: "Write under an order",
+        handler: |ctx, input| {
+            Box::pin(async move {
+                let id = input["order"].as_str().expect("order");
+                let parent = company::reads_record(ctx.handle(), "purchase_order", id)
+                    .await?
+                    .flatten()
+                    .expect("order company");
+                company::write_company(ctx.handle(), Some(&parent))?;
+                ctx.handle()
+                    .guarded("CREATE posted SET what = 'child'")
+                    .run()
+                    .await?;
+                Ok(serde_json::json!({}))
+            })
+        },
+    }])?;
+    registry
+        .call(
+            &first,
+            "purchase.child",
+            serde_json::json!({"order":"southern"}),
+        )
+        .await?;
+    let steps: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM approval_step")
+        .await?
+        .take(0)?;
+    let answer = registry
+        .call(
+            &both,
+            "approvals.decide",
+            serde_json::json!({"step":steps[0],"decision":"approved"}),
+        )
+        .await?;
+    assert_eq!(answer["ran"], "identity.not_in_company");
+    let posted: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE what FROM posted")
+        .await?
+        .take(0)?;
+    assert!(posted.is_empty());
+    assert_eq!(both.companies().len(), 2);
+    Ok(())
+}

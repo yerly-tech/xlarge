@@ -207,12 +207,8 @@ pub(crate) async fn asked_for_write(
         action,
         input: input.clone(),
     };
-    let request = if let Some(source) = source {
-        let owner = source.company(ctx, input).await?;
-        ask_in(ctx, asking, owner.as_deref()).await?
-    } else {
-        ask(ctx, asking).await?
-    };
+    let owner = write_destination(ctx, input, source).await?;
+    let request = ask_in(ctx, asking, owner.as_deref()).await?;
     Ok(Some(super::waiting_answer(
         ctx,
         &request,
@@ -222,9 +218,28 @@ pub(crate) async fn asked_for_write(
     )))
 }
 
+/// Resolve again at execution, even for a request filed before the
+/// action declared its destination. Never trust a caller-supplied id
+/// in place of the declared lookup.
+pub(crate) async fn write_destination(
+    ctx: &Ctx,
+    input: &serde_json::Value,
+    source: Option<&crate::registry::WriteCompany>,
+) -> Result<Option<String>> {
+    if let Some(source) = source {
+        source.company(ctx, input).await
+    } else if let Some(id) = input["id"].as_str() {
+        company_about(ctx.handle(), id).await
+    } else {
+        Ok(None)
+    }
+}
+
 /// A write to run once its request is approved.
 #[derive(Debug, Clone)]
 pub struct ApprovedWrite {
+    /// The company that was asked to approve the write.
+    pub company: String,
     pub action: String,
     pub input: serde_json::Value,
     /// What the asker's card showed, when an assistant's card asked
@@ -239,7 +254,8 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
     let mut response = handle
         .conn()
         .query(
-            "SELECT subject, action, input, reviewed FROM type::record('approval_request', $request)
+            "SELECT subject, action, input, reviewed, record::id(company ?? company:the) AS company
+             FROM type::record('approval_request', $request)
              WHERE state = 'approved' AND ran = NONE",
         )
         .bind(("request", request.to_string()))
@@ -249,7 +265,9 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
     Ok(found.into_iter().next().and_then(|row| {
         let subject = row["subject"].as_str()?;
         let action = row["action"].as_str()?;
+        let company = row["company"].as_str()?;
         (gated_write(subject) == Some(action)).then(|| ApprovedWrite {
+            company: company.to_owned(),
             action: action.to_string(),
             input: row["input"].clone(),
             reviewed: row["reviewed"].as_str().map(str::to_string),

@@ -180,6 +180,7 @@ macro_rules! wiring_in_this_build {
             registry.add(xlarge_platform::document_words::definitions())?;
             // The mail a workspace sends, through one outbox (spec 076).
             registry.add(xlarge_platform::outgoing::definitions())?;
+            registry.declare_write_companies(xlarge_platform::outgoing::WRITE_COMPANIES)?;
             registry.about(xlarge_platform::outgoing::SUBJECTS)?;
             // Its own mail server, entered by the owner (spec 076).
             registry.add(xlarge_platform::mail_server::definitions())?;

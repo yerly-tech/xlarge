@@ -667,10 +667,16 @@ fn gated_company_sources_only_receive_declared_fields() {
         declared.push(action.name);
         assert_eq!(source.action, action.name);
         let fields = source.inputs(&input);
-        assert!(fields.get("company").is_none(), "{}", action.name);
+        assert_eq!(
+            fields.get("company").is_some(),
+            action.name == "mail.set_reply_to",
+            "{}",
+            action.name
+        );
         assert_eq!(fields.get("iban").is_some(), action.name == "payment.save");
     }
     for name in [
+        "mail.set_reply_to",
         "payment.save",
         "bank.pay_intercompany",
         "stock.new_transfer",
