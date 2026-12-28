@@ -124,7 +124,6 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
     if paid_on > ctx.today().to_string() {
         return Err(AppError::new("invoice.paid_in_the_future").on_field("paidOn"));
     }
-    // Keep cash independent of what an older return left on 120.
     let standing = crate::allocation::standing(handle, &invoice, None).await?;
     let settled = standing.takes(crate::allocation::minor(input.amount, places)?)?;
     let cash_rate = if invoice
@@ -141,12 +140,11 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
         )
     };
     let cash = match (cash_rate, standing.rate) {
-        // Ordinary instalments share conversion rounding. A return or
-        // credit must never change what arrived at the bank.
+        // Only live instalments share rounding.
         (Some(paid), Some(issued))
             if standing.credits.lines.is_empty()
                 && invoice.gross != invoice.withheld
-                && (input.amount < invoice.open || !invoice.payments.is_empty()) =>
+                && (input.amount < invoice.open || !invoice.paid.is_zero()) =>
         {
             let difference = crate::allocation::converted(
                 input.amount,
@@ -348,12 +346,11 @@ pub(crate) async fn refund_write(
     } else {
         Some(rate_of(handle, &row.currency, &refunded_on).await?)
     };
+    let amount_paid = crate::allocation::minor(paid.amount, places)?;
     let receipt = crate::allocation::Receipt {
-        amount: crate::allocation::minor(paid.amount, places)?,
-        cash: if invoice.gross == invoice.withheld || standing.rate.is_none() {
-            let rate =
-                crate::invoices::exchange_rate(&row.currency, &row.base_currency, paid.cash_rate);
-            crate::allocation::converted(paid.amount, rate, standing.base_places)?
+        amount: amount_paid,
+        cash: if cash_rate.is_none() {
+            amount_paid
         } else {
             paid.base_cash
         },

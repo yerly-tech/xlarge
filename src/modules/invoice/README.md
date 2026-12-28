@@ -233,10 +233,14 @@ name it (spec 020).
   payment also stores the rate of its day (`cash_rate`, the latest typed on
   or before the day; none at all is refused with `invoice.no_rate_for_the_day`,
   naming the currency and the day) and the cash that arrived (`base_cash`):
-  the amount at that day's rate. Ordinary instalments share conversion
-  rounding. After a return or price credit, convert the receipt on its own.
-  On prepaid sales the books also correct old receipts that absorbed a
-  missing share and refunds that shared that cash.
+  the amount at that day's rate. Ordinary instalments share rounding so
+  equal rates leave no exchange difference. A voided or fully refunded
+  receipt no longer counts towards the instalments. After a return or price
+  credit, or on a sale with nothing due at issue, each receipt converts on
+  its own. Foreign entries keep their stored shares and cash.
+  When a new receipt settles a foreign sale after an old return with a zero
+  share, 120 and the bank are right, but the shortfall on 610 appears as
+  an exchange loss on 656 or reduces the gain on 646.
   The transaction checks the invoice version. If another document moved
   it, `record_payment` tries again. Later rates leave posted entries alone.
   On upgrade or restore, payments missing amounts keep the independent

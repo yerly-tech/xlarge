@@ -25,7 +25,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::money::Rounding;
 
-use crate::allocation::{Closing, Receipt, Unallocated, converted, minor, plus};
+use crate::allocation::Closing;
 
 /// One document, as the ledger posts it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,7 +96,6 @@ struct Stored {
     base_settled: Option<i64>,
     base_gross: Option<i64>,
     base_withheld: Option<i64>,
-    prepaid: Option<bool>,
 }
 
 async fn stored(handle: &Handle, table: &str, id: &str) -> Result<Stored> {
@@ -119,7 +118,7 @@ async fn stored(handle: &Handle, table: &str, id: &str) -> Result<Stored> {
             handle
                 .conn()
                 .query(
-                    "SELECT base_settled, base_vat, base_withheld, invoice.base_owed = 0 AS prepaid
+                    "SELECT base_settled, base_vat, base_withheld
                      FROM type::record('invoice_return', $id)",
                 )
                 .bind(("id", id.to_string()))
@@ -129,7 +128,7 @@ async fn stored(handle: &Handle, table: &str, id: &str) -> Result<Stored> {
             handle
                 .conn()
                 .query(
-                    "SELECT base_settled, base_gross, base_vat, base_withheld, invoice.base_owed = 0 AS prepaid
+                    "SELECT base_settled, base_gross, base_vat, base_withheld
                      FROM type::record('invoice_note', $id)",
                 )
                 .bind(("id", id.to_string()))
@@ -161,32 +160,25 @@ async fn invoice_stored(
 /// The journal and profit report must use the same net.
 async fn return_stored(
     handle: &Handle,
-    back: &crate::model::Return,
-    rate: Option<Decimal>,
+    back: &crate::model::ReturnRow,
+    base_currency: &str,
     places: u32,
 ) -> Result<Option<(Decimal, Decimal, Decimal, Decimal)>> {
-    if rate.is_none() {
+    if back.currency.eq_ignore_ascii_case(base_currency) {
         return Ok(None);
     }
-    let found = stored(handle, "invoice_return", &back.row.id).await?;
-    let (Some(taken), Some(vat), Some(held)) =
-        (found.base_settled, found.base_vat, found.base_withheld)
-    else {
-        return Ok(None);
-    };
-    let payable = back.gross - back.lines.iter().map(|line| line.withheld).sum::<Decimal>();
-    let old = Unallocated::read(
-        handle,
-        &back.row.invoice,
-        rate,
-        places,
-        found.prepaid == Some(true),
+    let found = stored(handle, "invoice_return", &back.id).await?;
+    Ok(
+        match (found.base_settled, found.base_vat, found.base_withheld) {
+            (Some(settled), Some(vat), Some(withheld)) => Some((
+                amount(settled, places) + amount(withheld, places) - amount(vat, places),
+                amount(vat, places),
+                amount(withheld, places),
+                amount(settled, places) + amount(withheld, places),
+            )),
+            _ => None,
+        },
     )
-    .await?;
-    let taken = old.applied(&back.row.id, payable, taken, rate, places)?;
-    let gross = amount(taken, places) + amount(held, places);
-    let vat = amount(vat, places);
-    Ok(Some((gross - vat, vat, amount(held, places), gross)))
 }
 
 /// A foreign credit stores its share of 120, a debit its gross.
@@ -195,32 +187,17 @@ async fn note_stored(
     note: &crate::notes::Note,
     places: u32,
 ) -> Result<Option<(Decimal, Decimal, Decimal, Decimal)>> {
-    if note.rate.is_none() {
+    if note.currency.eq_ignore_ascii_case(&note.base_currency) {
         return Ok(None);
     }
     let found = stored(handle, "invoice_note", &note.id).await?;
     let held = amount(found.base_withheld.unwrap_or_default(), places);
     let gross = if note.direction == "debit" {
         found.base_gross.map(|gross| amount(gross, places))
-    } else if let Some(taken) = found.base_settled {
-        let old = Unallocated::read(
-            handle,
-            &note.invoice,
-            note.rate,
-            places,
-            found.prepaid == Some(true),
-        )
-        .await?;
-        let taken = old.applied(
-            &note.id,
-            note.gross - note.withheld,
-            taken,
-            note.rate,
-            places,
-        )?;
-        Some(amount(taken, places) + held)
     } else {
-        None
+        found
+            .base_settled
+            .map(|settled| amount(settled, places) + held)
     };
     Ok(gross.zip(found.base_vat).map(|(gross, vat)| {
         let vat = amount(vat, places);
@@ -263,9 +240,6 @@ struct Paid {
     company: String,
     base_settled: i64,
     base_cash: i64,
-    cash_rate: Option<Decimal>,
-    rate: Option<Decimal>,
-    prepaid: bool,
 }
 
 /// The realised difference of a payment or a refund, as its own document: a
@@ -344,7 +318,6 @@ pub(crate) struct Refunded {
     /// What it put back on 120 and what left, stored when it was recorded.
     base_settled: i64,
     base_cash: i64,
-    cash_rate: Option<Decimal>,
 }
 
 /// Use the editor connection with the bound company predicate. On a
@@ -360,7 +333,7 @@ pub(crate) async fn refunds(handle: &Handle) -> Result<Vec<Refunded>> {
                     invoice.number AS invoice_number, record::id(invoice) AS invoice,
                     invoice.base_currency AS base_currency,
                     record::id(invoice.company ?? type::record('company', 'the')) AS company,
-                    amount, base_settled, base_cash, cash_rate
+                    amount, base_settled, base_cash
              FROM invoice_refund WHERE invoice.brought != true AND {THROUGH_INVOICE}
              ORDER BY refunded_on, id",
         ))
@@ -430,7 +403,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
     // What the goods of our returns took off the stock, asked of purchase
     // once, at the first return that needs it.
     let mut sent_back: Option<std::collections::HashMap<String, Decimal>> = None;
-    let mut prepaid = std::collections::HashMap::new();
+    let mut unassigned_fx = std::collections::HashMap::new();
     for Issued {
         id,
         partner,
@@ -529,7 +502,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             company: Some(company.clone()),
         };
         if principal.gross == principal.withheld && !differences.is_empty() {
-            prepaid.insert(id.clone(), out.len()..out.len() + differences.len());
+            unassigned_fx.insert(id.clone(), out.len()..out.len() + differences.len());
         }
         for difference in differences {
             let mut fx = exchange_difference(
@@ -594,7 +567,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
                     invoice.currency AS currency,
                     invoice.base_currency AS base_currency,
                     record::id(invoice.company ?? type::record('company', 'the')) AS company,
-                    amount, base_settled, base_cash, cash_rate, invoice.rate AS rate, invoice.base_owed = 0 AS prepaid
+                    amount, base_settled, base_cash
              FROM invoice_payment WHERE invoice.brought != true AND {THROUGH_INVOICE}
              ORDER BY paid_on, id",
         ))
@@ -603,7 +576,6 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         .await
         .map_err(AppError::from)?;
     let paid: Vec<Paid> = response.take(0).map_err(AppError::from)?;
-    let mut corrected = std::collections::HashMap::new();
     for payment in paid {
         if crate::invoices::paid_by_counter_sale(handle, &payment.invoice).await? {
             continue;
@@ -614,18 +586,11 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         let local = payment
             .currency
             .eq_ignore_ascii_case(&payment.base_currency);
-        let rate =
-            crate::invoices::exchange_rate(&payment.currency, &payment.base_currency, payment.rate);
-        let old =
-            Unallocated::read(handle, &payment.invoice, rate, places, payment.prepaid).await?;
-        let settled = old.applied(
-            &payment.id,
-            payment.amount,
-            payment.base_settled,
-            rate,
-            places,
-        )?;
-        let invoice_base = amount(settled, places);
+        let invoice_base = if local {
+            in_base(payment.amount, None, places)
+        } else {
+            amount(payment.base_settled, places)
+        };
         let reference = payment
             .reference
             .clone()
@@ -661,23 +626,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         // currency it is reported even at nought: a part refund an older build
         // recorded can leave it there, and the run then reverses the one it
         // posted before instead of leaving a kurus of gain standing alone.
-        let difference = if payment.prepaid && !local {
-            let cash = converted(payment.amount, payment.cash_rate, places)?;
-            if cash != payment.base_cash {
-                corrected.insert(
-                    payment.id.clone(),
-                    Receipt {
-                        amount: minor(payment.amount, places_of(&payment.currency).await?)?,
-                        cash,
-                        rate: payment.cash_rate,
-                        returned_at_rate: 0,
-                    },
-                );
-            }
-            amount(cash, places) - invoice_base
-        } else {
-            amount(payment.base_cash, places) - amount(payment.base_settled, places)
-        };
+        let difference = amount(payment.base_cash, places) - amount(payment.base_settled, places);
         let fx = (!local || !difference.is_zero()).then(|| {
             let mut fx = exchange_difference(&document, &payment.id, difference);
             fx.live &= !local;
@@ -698,18 +647,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         let places = places_of(&refund.base_currency).await?;
         let local = refund.currency.eq_ignore_ascii_case(&refund.base_currency);
         let back = amount(refund.base_settled, places);
-        let mut cash = refund.base_cash;
-        // Older refunds shared the inflated receipt. Give back the same
-        // fraction of the actual receipt, in the order recorded.
-        if let Some(receipt) = corrected.get_mut(&refund.payment)
-            && refund.cash_rate == receipt.rate
-        {
-            let digits = places_of(&refund.currency).await?;
-            let part = minor(refund.amount, digits)?;
-            cash = receipt.refund_cash(part, digits, refund.cash_rate, places)?;
-            receipt.returned_at_rate = plus(receipt.returned_at_rate, part)?;
-        }
-        let left = amount(cash, places);
+        let left = amount(refund.base_cash, places);
         let restored = if local {
             in_base(refund.amount, None, places)
         } else {
@@ -739,7 +677,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             company: Some(refund.company),
         };
         let difference = back - left;
-        let fx = (cash != refund.base_cash || !difference.is_zero()).then(|| {
+        let fx = (!difference.is_zero()).then(|| {
             let mut fx = exchange_difference(&document, &refund.id, difference);
             fx.live = !local;
             fx
@@ -766,21 +704,21 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
     for of in returns {
         let back = crate::collections::get_return(handle, &of.id).await?;
         let places = places_of(&of.base_currency).await?;
-        let rate = crate::invoices::exchange_rate(&back.row.currency, &of.base_currency, of.rate);
-        let (net, vat, withheld, gross) = match return_stored(handle, &back, rate, places).await? {
-            Some(found) => found,
-            None => {
-                let net = in_base(back.net, rate, places);
-                let vat = in_base(back.vat, rate, places);
-                // What came back withholds its part of the returned line's
-                // withholding, as the book counts it.
-                let mut held = Decimal::ZERO;
-                for line in &back.lines {
-                    held += line.withheld;
+        let (net, vat, withheld, gross) =
+            match return_stored(handle, &back.row, &of.base_currency, places).await? {
+                Some(found) => found,
+                None => {
+                    let rate = crate::invoices::exchange_rate(
+                        &back.row.currency,
+                        &of.base_currency,
+                        of.rate,
+                    );
+                    let net = in_base(back.net, rate, places);
+                    let vat = in_base(back.vat, rate, places);
+                    let held = back.lines.iter().map(|line| line.withheld).sum();
+                    (net, vat, in_base(held, rate, places), net + vat)
                 }
-                (net, vat, in_base(held, rate, places), net + vat)
-            }
-        };
+            };
         out.push(ToPost {
             document: format!("return:{}", of.id),
             profile: if back.row.document_kind == "return_invoice" {
@@ -849,7 +787,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         // The ledger knows which of these claims actually stand.
         if note.direction == "debit"
             && gross != withheld
-            && let Some(range) = prepaid.get(&note.invoice)
+            && let Some(range) = unassigned_fx.get(&note.invoice)
         {
             for fx in &mut out[range.clone()] {
                 if fx
@@ -987,7 +925,7 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
         let row = &invoice.row;
         let places = crate::invoices::places_of(handle, &row.base_currency).await?;
         let nets: Vec<Decimal> = back.lines.iter().map(|line| line.net).collect();
-        let posted = return_stored(handle, &back, row.rate, places)
+        let posted = return_stored(handle, &back.row, &row.base_currency, places)
             .await?
             .map(|(net, _, _, _)| net);
         for (line, net) in back
