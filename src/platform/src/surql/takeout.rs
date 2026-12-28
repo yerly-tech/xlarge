@@ -8,18 +8,36 @@ use crate::error::{AppError, Result};
 /// after it and defines this build's own. Replayed, an event an older
 /// SurrealDB wrote can be refused by this one, and the whole restore with it:
 /// a takeout of the last build on SurrealDB 3.3.5 sets `$before` in an event,
-/// a protected variable in 4.1. Every other statement, comment and line is
-/// kept as it was.
+/// a protected variable in 4.1. Leave completion out of the version rows
+/// too, even if replay stops before the door can replace the table.
 pub fn without_events(text: &str) -> String {
     let code: Vec<char> = code_only(text).chars().collect();
     let original: Vec<char> = text.chars().collect();
     let mut kept = String::with_capacity(text.len());
     let mut take = |from: usize, to: usize| {
         let head: String = code[from..to].iter().collect();
-        let first_two = words(&head).into_iter().take(2).collect::<Vec<_>>();
+        let tokens = words(&head);
+        // Each exported INSERT holds one table's rows. Omit the marks
+        // here so we never run an UPDATE under the takeout's field rules.
+        if tokens.first().is_some_and(|word| word == "INSERT")
+            && tokens
+                .windows(2)
+                .any(|pair| pair == ["ID", "_SCHEMA_VERSION"])
+            && head.contains("backfill")
+            && let Some(open) = code[from..to].iter().position(|c| *c == '[')
+            && let Some(close) = code[from..to].iter().rposition(|c| *c == ']')
+            && open < close
+        {
+            kept.extend(original[from..from + open].iter());
+            kept.push_str("(SELECT * OMIT backfill, backfill_epoch FROM ");
+            kept.extend(original[from + open..=from + close].iter());
+            kept.push(')');
+            kept.extend(original[from + close + 1..to].iter());
+            return;
+        }
         // The comments and line breaks before the statement stay, an export's
         // banners among them; the statement itself goes.
-        let to = if first_two == ["DEFINE", "EVENT"] {
+        let to = if matches!(&tokens[..], [a, b, ..] if a == "DEFINE" && b == "EVENT") {
             code[from..to]
                 .iter()
                 .position(|c| !c.is_whitespace())

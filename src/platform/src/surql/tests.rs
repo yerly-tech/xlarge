@@ -362,6 +362,12 @@ fn a_block_keeps_its_own_semicolons() {
 }
 
 #[test]
+fn a_reference_to_a_schema_row_keeps_its_own_data() {
+    let dump = "INSERT [{ id: log:a, source: _schema_version:old, backfill: 1 }];";
+    assert_eq!(without_events(dump), dump);
+}
+
+#[test]
 fn a_replay_leaves_out_the_events_and_keeps_everything_else() {
     let dump = "OPTION IMPORT;\n\
         DEFINE TABLE entry SCHEMAFULL;\n\

@@ -52,6 +52,7 @@ use crate::surql::IndexStatement;
 
 tokio::task_local! {
     static ONE_SHOT: ();
+    static IMPORTING: String;
 }
 
 /// Commands must finish each file before reporting success or dropping the
@@ -168,14 +169,44 @@ pub async fn backfill(
     version: u32,
     work: impl Future<Output = Result<()>>,
 ) -> Result<()> {
+    backfill_checked(handle, module, version, "", async { Ok(true) }, work).await
+}
+
+/// Check a finished pass when an older writer can still undo its work.
+pub async fn backfill_checked(
+    handle: &Handle,
+    module: &crate::manifest::ModuleManifest,
+    version: u32,
+    indexes: &'static str,
+    still_done: impl Future<Output = Result<bool>>,
+    work: impl Future<Output = Result<()>>,
+) -> Result<()> {
     let key = module.key.as_str();
     let row: StoredVersion = handle
         .conn()
         .select((VERSION_TABLE, key))
         .await?
         .ok_or_else(|| contended(handle, key))?;
-    if row.defined() > module.schema_version || row.backfill.is_some_and(|done| done >= version) {
+    if row.defined() > module.schema_version || row.backfill.is_some_and(|done| done > version) {
         return Ok(());
+    }
+    // An old server may share the schema version but know no repair.
+    // Keep the indexes on the pass's version so the files never alternate.
+    if !indexes.is_empty() {
+        apply(
+            handle,
+            &format!("{key}__backfill_indexes"),
+            version,
+            indexes,
+        )
+        .await?;
+    }
+    if row.backfill == Some(version) {
+        if still_done.await? {
+            return Ok(());
+        }
+        // A failed repair must leave the pass due, even on an older build.
+        mark(handle, &row, version, None).await?;
     }
 
     work.await?;
@@ -184,15 +215,21 @@ pub async fn backfill(
     if handle.company_scope().restricted || row.definitions_version.is_some() {
         return Ok(());
     }
+    mark(handle, &row, version, Some(version)).await
+}
+
+async fn mark(handle: &Handle, row: &StoredVersion, version: u32, done: Option<u32>) -> Result<()> {
     crate::db::again_on_conflict(|| async {
         handle
             .conn()
             .query(
-                "UPDATE type::record('_schema_version', $module) SET backfill = $step
+                "UPDATE type::record('_schema_version', $module) SET backfill = $done
                  WHERE applied_at = $at AND definitions_version = NONE
-                   AND (backfill_epoch ?? 0) = $epoch AND (backfill ?? 0) < $step;",
+                   AND (backfill_epoch ?? 0) = $epoch
+                   AND (backfill ?? 0) <= $step;",
             )
-            .bind(("module", key.to_owned()))
+            .bind(("module", row.applied.module.clone()))
+            .bind(("done", done))
             .bind(("step", version))
             .bind(("at", row.applied.applied_at))
             .bind(("epoch", row.backfill_epoch.unwrap_or_default()))
@@ -207,18 +244,37 @@ pub async fn backfill(
 /// Advance the epoch even for an unfinished pass: its late completion cannot
 /// certify rows it never saw.
 pub async fn reset_backfills(handle: &Handle) -> Result<()> {
+    ensure_version_table(handle).await?;
+    invalidate(handle).await
+}
+
+const INVALIDATE: &str = "UPDATE _schema_version SET backfill = NONE,
+    backfill_epoch = (backfill_epoch ?? 0) + 1 RETURN NONE;";
+
+async fn invalidate(handle: &Handle) -> Result<()> {
     crate::db::again_on_conflict(|| async {
-        handle
-            .conn()
-            .query(
-                "UPDATE _schema_version SET backfill = NONE,
-                    backfill_epoch = (backfill_epoch ?? 0) + 1 RETURN NONE;",
-            )
-            .await?
-            .check()?;
+        handle.conn().query(INVALIDATE).await?.check()?;
         Ok(())
     })
     .await
+}
+
+/// Bracket one batch, including an early error. A process can die before
+/// the last reset, so its guarded writes also reset in their own transaction.
+pub async fn importing<T>(handle: &Handle, work: impl Future<Output = Result<T>>) -> Result<T> {
+    reset_backfills(handle).await?;
+    let result = IMPORTING.scope(handle.database().to_owned(), work).await;
+    let end = invalidate(handle).await;
+    let value = result?;
+    end?;
+    Ok(value)
+}
+
+pub(crate) fn import_reset(handle: &Handle) -> Option<&'static str> {
+    IMPORTING
+        .try_with(|db| db == handle.database())
+        .unwrap_or(false)
+        .then_some(INVALIDATE)
 }
 
 /// An extension counts changes to its own file instead of sharing the
@@ -1007,6 +1063,66 @@ fn fingerprint(surql: &str) -> String {
 mod tests {
     use super::*;
     use crate::db::{Db, TenantId};
+
+    #[tokio::test]
+    async fn reset_upgrades_a_version_table_without_marks() -> Result<()> {
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        handle
+            .conn()
+            .query(
+                "DEFINE TABLE _schema_version SCHEMAFULL;
+                 DEFINE FIELD module ON _schema_version TYPE string;
+                 DEFINE FIELD version ON _schema_version TYPE int;
+                 DEFINE FIELD applied_at ON _schema_version TYPE datetime;
+                 CREATE _schema_version:old SET module = 'old', version = 2, applied_at = time::now();",
+            )
+            .await?
+            .check()?;
+        reset_backfills(&handle).await?;
+        let row = stored_version(&handle, "old").await?.unwrap();
+        assert_eq!(row.applied.version, 2);
+        assert_eq!(row.backfill_epoch, Some(1));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn each_commit_and_both_exits_leave_a_pass_due() -> Result<()> {
+        let db = Db::in_memory().await?;
+        let id = TenantId::parse("acme")?;
+        let handle = db.tenant(&id).await?;
+        let peer = db.tenant_as_server(&id).await?;
+        let module = crate::manifest()?;
+        apply(&handle, &module.key, module.schema_version, "").await?;
+        let mark = || async {
+            stored_version(&peer, &module.key)
+                .await
+                .map(|row| row.unwrap().backfill)
+        };
+        for fail in [false, true] {
+            let result = importing(&handle, async {
+                backfill(&peer, &module, 1, async { Ok(()) }).await?;
+                assert_eq!(mark().await?, Some(1));
+                let mut written = handle.guarded("CREATE thing; RETURN 42").run().await?;
+                assert_eq!(written.answer::<Option<i64>>()?, Some(42));
+                // No cleanup would run if the process stopped here.
+                assert_eq!(mark().await?, None);
+                backfill(&peer, &module, 1, async { Ok(()) }).await?;
+                if fail {
+                    return Err(AppError::internal("test.cut"));
+                }
+                Ok(())
+            })
+            .await;
+            if fail {
+                assert_eq!(result.unwrap_err().code, "test.cut");
+            } else {
+                result?;
+            }
+            assert_eq!(mark().await?, None);
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn a_new_pass_is_due_until_it_finishes_on_the_same_import() -> Result<()> {

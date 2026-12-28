@@ -629,6 +629,60 @@ async fn completion(handle: &Handle) -> Result<Option<i64>> {
 }
 
 #[tokio::test]
+async fn an_old_server_can_post_after_the_new_one_finished() -> Result<()> {
+    let world = ready().await?;
+    let handle = &world.handle;
+    let old = world.ctx.db().tenant_as_server(world.ctx.tenant()).await?;
+    let cash = ledger::by_code(handle, "100").await?.unwrap().id;
+    for number in ["rolling", "rollback", "still_running"] {
+        if number == "rollback" {
+            old.conn()
+                .query(
+                    "UPSERT _schema_version:accounting CONTENT {
+                    module: 'accounting', version: 29, applied_at: time::now(), fingerprint: 'old'
+                };",
+                )
+                .await?
+                .check()?;
+        }
+        // An old start leaves a newer schema alone. Its post names no ledger.
+        old.conn()
+            .query(
+                "CREATE type::record('journal_entry', $number) SET number = $number,
+                day = '2026-10-01', period = '2026-10', description = 'Opening',
+                source = 'manual', created_by = 'owner', lines = [
+                    { account: type::record('account', $cash), debit: 1dec, credit: 0dec },
+                    { account: type::record('account', $cash), debit: 0dec, credit: 1dec }
+                ], created_at = d'2026-10-01T00:00:00Z';",
+            )
+            .bind(("cash", cash.clone()))
+            .bind(("number", number))
+            .await?
+            .check()?;
+        if number == "still_running" {
+            handle
+                .conn()
+                .query("DEFINE EVENT cut ON ledger_backfill_active WHEN true THEN { THROW 'cut' };")
+                .await?
+                .check()?;
+            assert!(xlarge_module_accounting::migrate(handle).await.is_err());
+            assert_eq!(completion(handle).await?, None);
+            handle
+                .conn()
+                .query("REMOVE EVENT cut ON ledger_backfill_active")
+                .await?
+                .check()?;
+        }
+        xlarge_module_accounting::migrate(handle).await?;
+        let rows = stored(handle).await?;
+        let base = entry(&rows, number, "VUK");
+        assert_mirror(base, mirror_of(&rows, base));
+        assert_eq!(completion(handle).await?, Some(1));
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_second_start_does_not_open_the_ledger_backfill() -> Result<()> {
     let world = ready().await?;
     ledger::add_entry(&world.ctx, hand("probe")).await?;

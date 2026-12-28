@@ -67,8 +67,6 @@ pub(crate) async fn schema_command(db: &Db, tenant: Option<String>, all: bool) -
         let id = TenantId::parse(key.clone())?;
         let handle = db.tenant_as_server(&id).await?;
         if !all {
-            // An explicit repair may be the first command on an old database.
-            xlarge_platform::schema::current_version(&handle, "identity").await?;
             xlarge_platform::schema::reset_backfills(&handle).await?;
         }
         let applied = bring_up_to_date(&handle).await?;

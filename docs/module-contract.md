@@ -294,13 +294,34 @@ to repeat, including after a partial failure. A pass that can leave work
 for a later boot, such as copying names from records still missing, must
 keep checking those rows.
 
-The workspace's `_schema_version` row records completion after success.
-Replacing the schema, restoring a takeout, or loading a spreadsheet or ERP
-export makes the next start check again. To repair one workspace now, run
-`xlarge-server admin schema apply --tenant KEY`. The release command with
-`--all` respects completed passes. Run the single-workspace command after
-an out-of-band data load or after retiring a writer old enough to post a
-journal entry without its mirror.
+Only a successful pass over the whole workspace can set the mark on
+`_schema_version`. Its schema application and import epoch must still match
+when it finishes. Replacing the schema clears the mark. A takeout leaves
+marks out on replay, and restore replaces the version table before opening
+the workspace.
+
+Wrap a batch that loads rows in `schema::importing(handle, work)`. It clears
+marks and advances the epoch before the first write and again on success
+or error. Use `Handle::guarded` for the row writes in that same task. Each
+transaction includes the reset, so a crash after a commit needs no cleanup.
+Spreadsheet steps, ERP commits and demo history edits use this path.
+Intercompany bills use their own tables and post through accounting.
+
+Cache a pass only if the schema prevents an old writer from undoing it,
+or use `schema::backfill_checked` to test the result on every start.
+Accounting compares two indexed counts in one transaction. Its
+`backfill_indexes.surql` has the pass number and its own schema row.
+Include that file in the product's schema texts for restore. Raise the
+pass number when changing its indexes. A build without the pass still
+sees the same accounting schema fingerprint.
+
+Each ordinary base needs one mirror, and a unique base link allows at most
+one. Adjustments and their reversals stay in one book. A lone entry from a server still
+running an older build makes the counts differ even if its date is old.
+The next start or `admin schema apply --all` repairs it.
+
+To force every pass after an out-of-band load, run
+`xlarge-server admin schema apply --tenant KEY`.
 
 **Index upgrades.** On the first application after a 3.x upgrade, the
 platform runs a separate `REBUILD INDEX` for each index a module's file

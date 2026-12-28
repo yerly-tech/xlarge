@@ -83,43 +83,47 @@ pub async fn step(ctx: &Ctx, input: Continuing) -> Result<Job> {
         .take(0)
         .map_err(AppError::from)?;
 
-    if !waiting.is_empty() {
-        crate::schema::reset_backfills(handle).await?;
+    if waiting.is_empty() {
+        return finish(ctx, &input.id).await;
     }
-    for n in waiting {
-        // Claimed on the row's own key: a second person carrying the same job
-        // on at the same moment finds it already sent and moves past it.
-        if !claim(ctx, &input.id, n).await? {
-            continue;
+    crate::schema::importing(handle, async {
+        for n in waiting {
+            // Claimed on the row's own key: a second person carrying the same job
+            // on at the same moment finds it already sent and moves past it.
+            if !claim(ctx, &input.id, n).await? {
+                continue;
+            }
+            let outcome = match by_number.get(&n) {
+                Some(cells) => match row_input(cells, &mapping, &target, sheet.delimiter) {
+                    Ok(row) => registry.dispatch(ctx, &target.action, row).await,
+                    Err(why) => Err(why),
+                },
+                None => Err(AppError::new("imports.row_gone")),
+            };
+            match outcome {
+                // Asked and stored nothing: neither made nor refused, and not to
+                // be sent again, or the next step would ask a second time.
+                Ok(did) if did.approval.is_some() => {
+                    let mut why = AppError::new(WAITS_APPROVAL);
+                    why.field = did.approval;
+                    settle(ctx, &input.id, n, "unknown", Some(&why), None, &target).await?;
+                }
+                Ok(did) => {
+                    let made = did.answer["id"].as_str().map(str::to_string);
+                    settle(ctx, &input.id, n, "done", None, made, &target).await?;
+                }
+                Err(why) if why.status >= 500 => {
+                    // A server error does not prove nothing was written, so the
+                    // row is not offered again, and the step stops here.
+                    settle(ctx, &input.id, n, "unknown", Some(&why), None, &target).await?;
+                    return Err(why);
+                }
+                Err(why) => settle(ctx, &input.id, n, "failed", Some(&why), None, &target).await?,
+            }
         }
-        let outcome = match by_number.get(&n) {
-            Some(cells) => match row_input(cells, &mapping, &target, sheet.delimiter) {
-                Ok(row) => registry.dispatch(ctx, &target.action, row).await,
-                Err(why) => Err(why),
-            },
-            None => Err(AppError::new("imports.row_gone")),
-        };
-        match outcome {
-            // Asked and stored nothing: neither made nor refused, and not to
-            // be sent again, or the next step would ask a second time.
-            Ok(did) if did.approval.is_some() => {
-                let mut why = AppError::new(WAITS_APPROVAL);
-                why.field = did.approval;
-                settle(ctx, &input.id, n, "unknown", Some(&why), None, &target).await?;
-            }
-            Ok(did) => {
-                let made = did.answer["id"].as_str().map(str::to_string);
-                settle(ctx, &input.id, n, "done", None, made, &target).await?;
-            }
-            Err(why) if why.status >= 500 => {
-                // A server error does not prove nothing was written, so the
-                // row is not offered again, and the step stops here.
-                settle(ctx, &input.id, n, "unknown", Some(&why), None, &target).await?;
-                return Err(why);
-            }
-            Err(why) => settle(ctx, &input.id, n, "failed", Some(&why), None, &target).await?,
-        }
-    }
+        Ok(())
+    })
+    .await?;
     finish(ctx, &input.id).await
 }
 

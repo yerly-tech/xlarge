@@ -212,6 +212,32 @@ struct UnmirroredEntry {
     id: String,
 }
 
+// The journal is immutable. Each eligible base has at most one mirror.
+// An older server can still post one base, even with an old timestamp.
+fn journal_counts() -> [&'static str; 2] {
+    [
+        "SELECT count() FROM journal_entry
+         WHERE base = NONE AND source != 'adjustment'
+           AND (reverses = NONE OR reverses.source != 'adjustment') GROUP ALL",
+        "SELECT count() FROM journal_entry
+         WHERE base != NONE AND base.source != 'adjustment'
+           AND (base.reverses = NONE OR base.reverses.source != 'adjustment') GROUP ALL",
+    ]
+}
+
+pub(crate) async fn paired(handle: &Handle) -> Result<bool> {
+    // Read both indexes in one snapshot. A pair may commit at any time.
+    let [base_count, mirror_count] = journal_counts();
+    let mut answer = handle
+        .conn()
+        .query(format!("BEGIN; {base_count}; {mirror_count}; COMMIT;"))
+        .await?
+        .check()?;
+    let bases: Vec<i64> = answer.take((1, "count"))?;
+    let mirrors: Vec<i64> = answer.take((2, "count"))?;
+    Ok(bases == mirrors)
+}
+
 /// Label the pre-ledger journal VUK and mirror every base into TFRS/IFRS.
 /// Adjustments and their reversals deliberately belong to one ledger.
 /// Each write is transactional; a repeat selects only work still missing.
@@ -293,4 +319,30 @@ pub(crate) async fn backfill_ledgers(handle: &Handle) -> Result<()> {
         return Err(AppError::new("accounting.ledger_backfill_stuck").with("entry", row.id));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xlarge_platform::db::{Db, TenantId};
+
+    #[tokio::test]
+    async fn both_counts_use_indexes() -> Result<()> {
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        crate::migrate(&handle).await?;
+        for count in journal_counts() {
+            let plan: Option<String> = handle
+                .conn()
+                .query(format!("EXPLAIN {count}"))
+                .await?
+                .take(0)?;
+            assert!(
+                plan.as_deref()
+                    .is_some_and(|text| text.contains("IndexCountScan")),
+                "{plan:?}"
+            );
+        }
+        Ok(())
+    }
 }

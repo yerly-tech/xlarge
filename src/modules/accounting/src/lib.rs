@@ -41,6 +41,9 @@ pub const EXTENDS: &str = include_str!("../extends.surql");
 /// The schema this module owns.
 pub const SCHEMA: &str = include_str!("../schema.surql");
 
+/// Counts for the ledger repair, versioned with that pass.
+pub const BACKFILL_INDEXES: &str = include_str!("../backfill_indexes.surql");
+
 /// The screens this module ships, as data.
 pub const SURFACES: [(&str, &str); 26] = [
     (
@@ -263,9 +266,16 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     let applied = schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA)
         .await
         .map_err(|err| err.with("migration", "accounting schema"))?;
-    schema::backfill(handle, &manifest, 1, ledger::backfill_ledgers(handle))
-        .await
-        .map_err(|err| err.with("migration", "ledger backfill"))?;
+    schema::backfill_checked(
+        handle,
+        &manifest,
+        1,
+        BACKFILL_INDEXES,
+        ledger::paired(handle),
+        ledger::backfill_ledgers(handle),
+    )
+    .await
+    .map_err(|err| err.with("migration", "ledger backfill"))?;
     Ok(applied)
 }
 

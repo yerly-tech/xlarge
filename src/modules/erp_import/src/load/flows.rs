@@ -92,15 +92,17 @@ pub async fn commit(ctx: &Ctx, input: Value) -> Result<Value> {
     // already made must still be what the screen reads back.
     let kept: Vec<String> = loaded.iter().map(|held| held.role.clone()).collect();
     keep_screen(ctx, &loaded, &kept).await?;
-    xlarge_platform::schema::reset_backfills(ctx.handle()).await?;
-    let mut rows = Vec::new();
-    let mut unmapped = Vec::new();
-    for item in planned {
-        let Ok(mut part) = item.part else {
-            return Err(AppError::internal("action.bad_output"));
-        };
-        unmapped.append(&mut std::mem::take(&mut part.unmapped));
-        rows.extend(apply(ctx, &item.role, part).await?);
-    }
-    report(rows, unmapped)
+    xlarge_platform::schema::importing(ctx.handle(), async {
+        let mut rows = Vec::new();
+        let mut unmapped = Vec::new();
+        for item in planned {
+            let Ok(mut part) = item.part else {
+                return Err(AppError::internal("action.bad_output"));
+            };
+            unmapped.append(&mut std::mem::take(&mut part.unmapped));
+            rows.extend(apply(ctx, &item.role, part).await?);
+        }
+        report(rows, unmapped)
+    })
+    .await
 }

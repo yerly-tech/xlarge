@@ -464,12 +464,20 @@ fn fill(template: &str, constants: &BTreeMap<String, String>) -> String {
     out
 }
 
-fn fragments(world: &World, module: &Module) -> Vec<Fragment> {
-    let mut out = Vec::new();
-    for (file, kind) in [
+fn schema_files(module: &Module) -> Vec<(&'static str, Kind)> {
+    let mut files = vec![
         ("schema.surql", Kind::Schema),
         ("extends.surql", Kind::Extends),
-    ] {
+    ];
+    if module.dir.join("backfill_indexes.surql").is_file() {
+        files.push(("backfill_indexes.surql", Kind::Schema));
+    }
+    files
+}
+
+fn fragments(world: &World, module: &Module) -> Vec<Fragment> {
+    let mut out = Vec::new();
+    for (file, kind) in schema_files(module) {
         let text = read(&module.dir.join(file));
         let name = module
             .dir
@@ -478,6 +486,12 @@ fn fragments(world: &World, module: &Module) -> Vec<Fragment> {
             .map(|p| p.display().to_string())
             .unwrap_or_default();
         for statement in statements(scan::surql_tokens(&text)) {
+            if file == "backfill_indexes.surql" {
+                assert!(
+                    is(statement.first(), "DEFINE") && is(statement.get(1), "INDEX"),
+                    "{name} may only define indexes"
+                );
+            }
             let mut event_on = None;
             let mut this_table = None;
             let mut value_link = None;
@@ -1503,7 +1517,7 @@ fn a_module_defines_only_what_it_owns() {
         files.push((path.display().to_string(), read(&path)));
     }
     for module in &modules {
-        for file in ["schema.surql", "extends.surql"] {
+        for (file, _) in schema_files(module) {
             let path = module.dir.join(file);
             files.push((path.display().to_string(), read(&path)));
         }

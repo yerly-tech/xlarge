@@ -588,11 +588,14 @@ async fn an_opening_whose_link_failed_is_linked_on_the_retry_not_posted_again() 
         .registry
         .call(&owner, "erp_import.preview", body.clone())
         .await?;
+    // Put a peer's completion between the start and the failed link.
     world
         .handle
         .conn()
         .query(
-            "DEFINE EVENT OVERWRITE test_refuses_opening_link ON TABLE erp_import_link
+            "DEFINE EVENT finish_pass ON journal_entry WHEN $event = 'CREATE'
+             THEN { UPDATE _schema_version:accounting SET backfill = 1 };
+             DEFINE EVENT OVERWRITE test_refuses_opening_link ON TABLE erp_import_link
              WHEN $event = 'CREATE' AND $after.kind = 'opening'
              THEN { THROW '{\"code\":\"test.link_down\"}' };",
         )
@@ -606,6 +609,13 @@ async fn an_opening_whose_link_failed_is_linked_on_the_retry_not_posted_again() 
         .call(&owner, "erp_import.commit", body.clone())
         .await;
     assert!(cut.is_err(), "{cut:?}");
+    let mark: Option<i64> = world
+        .handle
+        .conn()
+        .query("RETURN _schema_version:accounting.backfill")
+        .await?
+        .take(0)?;
+    assert_eq!(mark, None);
     assert_eq!(
         count(&world.handle, "journal_entry").await?,
         journals_before + 2,
@@ -614,7 +624,10 @@ async fn an_opening_whose_link_failed_is_linked_on_the_retry_not_posted_again() 
     world
         .handle
         .conn()
-        .query("REMOVE EVENT test_refuses_opening_link ON TABLE erp_import_link;")
+        .query(
+            "REMOVE EVENT finish_pass ON journal_entry;
+             REMOVE EVENT test_refuses_opening_link ON TABLE erp_import_link;",
+        )
         .await
         .map_err(AppError::from)?
         .check()

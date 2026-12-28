@@ -29,6 +29,7 @@ macro_rules! declared_in_this_build {
         /// as the binary carries them.
         pub fn schema_texts() -> Vec<&'static str> {
             let mut all = vec![$($module::SCHEMA, $module::EXTENDS),*];
+            all.push(xlarge_module_accounting::BACKFILL_INDEXES);
             for extra in crate::extras::all() {
                 all.push(extra.schema());
                 all.push(extra.extends());

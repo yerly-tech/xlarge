@@ -1,1 +1,1 @@
-- Restarting a workspace skips the ledger scan once its journal has been repaired. Restoring a workspace checks the journal again.
+- Startup checks indexed counts and repairs missing journal mirrors even after an older server posts. Imports and restores leave repairs due again.
