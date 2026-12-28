@@ -241,18 +241,34 @@ pub(crate) fn credit_taxes(
     net: Decimal,
     places: u32,
 ) -> Result<(Decimal, Decimal)> {
-    let left = credits.net_left(line).max(Decimal::ZERO);
-    within(line, net, left.trunc_with_scale(places))?;
+    within_line(credits, line, net, places)?;
+    let left = credits
+        .unpriced(invoice)
+        .max(Decimal::ZERO)
+        .trunc_with_scale(places);
+    within(net, left, "invoice.credit_exceeds_invoice_net")?;
     credits.taxes_of(invoice, line, net, false, places)
 }
 
-/// Refuses a credit of more than there is `left` to take of a line.
-fn within(line: &crate::model::Line, net: Decimal, left: Decimal) -> Result<()> {
+pub(crate) fn within_line(
+    credits: &Credits,
+    line: &crate::model::Line,
+    net: Decimal,
+    places: u32,
+) -> Result<()> {
+    let line_left = credits
+        .net_left(line)
+        .max(Decimal::ZERO)
+        .trunc_with_scale(places);
+    within(net, line_left, "invoice.credit_exceeds_line")
+        .map_err(|err| err.with("position", line.row.position.to_string()))
+}
+
+fn within(net: Decimal, left: Decimal, code: &str) -> Result<()> {
     if net <= left {
         return Ok(());
     }
-    Err(AppError::new("invoice.credit_exceeds_line")
-        .with("position", line.row.position.to_string())
+    Err(AppError::new(code)
         .with("left", left.normalize().to_string())
         .on_field("net"))
 }
@@ -262,6 +278,8 @@ fn within(line: &crate::model::Line, net: Decimal, left: Decimal) -> Result<()> 
 /// (none on a note an older build issued).
 #[derive(Debug, Clone)]
 pub(crate) struct Noted {
+    pub id: String,
+    pub version: Option<i64>,
     pub lines: Vec<(String, Returned)>,
     /// Whether it was issued before schema 43 kept what a note takes of a line.
     pub older: bool,
@@ -295,6 +313,7 @@ pub(crate) async fn of_invoice(
     }
     #[derive(Deserialize, SurrealValue)]
     struct Row {
+        allocation_version: Option<i64>,
         document: String,
         vat: Option<Decimal>,
         withheld: Option<Decimal>,
@@ -306,8 +325,9 @@ pub(crate) async fn of_invoice(
         .query(
             "SELECT record::id(id) AS id, direction, base_vat, base_settled, base_gross, base_withheld FROM invoice_note
                  WHERE invoice = type::record('invoice', $id) ORDER BY number;
-             SELECT record::id(document) AS document, net, vat, withheld, record::id(line) AS line
-                 FROM invoice_note_line WHERE invoice = type::record('invoice', $id);",
+             SELECT record::id(document) AS document, net, vat, withheld, record::id(line) AS line,
+                    allocation_version, line.position AS position
+                 FROM invoice_note_line WHERE invoice = type::record('invoice', $id) ORDER BY position;",
         )
         .bind(("id", invoice.to_string()))
         .await
@@ -317,6 +337,7 @@ pub(crate) async fn of_invoice(
     let mut out = Vec::with_capacity(heads.len());
     for head in heads {
         let (mut parts, mut older) = (Vec::new(), false);
+        let mut version = None;
         let (mut net, mut vat, mut withheld) = (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
         for row in rows.iter().filter(|row| row.document == head.id) {
             let line = lines
@@ -324,6 +345,7 @@ pub(crate) async fn of_invoice(
                 .find(|line| line.row.id == row.line)
                 .ok_or_else(|| AppError::internal("invoice.no_such_line"))?;
             let (line_net, line_vat) = amounts(row.net, line, places)?;
+            version = row.allocation_version;
             older |= row.vat.is_none();
             let line_vat = row.vat.unwrap_or(line_vat);
             parts.push((
@@ -341,6 +363,8 @@ pub(crate) async fn of_invoice(
         net.rescale(places);
         vat.rescale(places);
         out.push(Noted {
+            id: head.id,
+            version,
             lines: parts,
             older,
             base_vat: head.base_vat,
@@ -627,7 +651,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     let places = crate::invoices::file_places(invoice_places, &invoice.row.base_currency);
     // A debit form names the day and the reason. The lines are the sale's,
     // unless the caller already named amounts.
-    let copied: Vec<NewNoteLine> = if debit && input.lines.is_empty() {
+    let mut copied: Vec<NewNoteLine> = if debit && input.lines.is_empty() {
         invoice
             .lines
             .iter()
@@ -638,12 +662,14 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
             })
             .collect()
     } else {
-        input.lines.clone()
+        input.lines
     };
+    copied.sort_by_key(|line| line.position);
     if copied.is_empty() {
         return Err(AppError::new("invoice.note_needs_a_line").on_field("lines"));
     }
-    let standing = crate::allocation::standing(handle, &invoice, None).await?;
+    let id = ids::new_id();
+    let mut standing = crate::allocation::standing(handle, &invoice, None).await?;
     let sources = crate::allocation::reversible(&invoice.lines, invoice_places)?;
     let mut prepared = Vec::with_capacity(copied.len());
     let mut lines = Vec::with_capacity(copied.len());
@@ -652,9 +678,9 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     // What stays of the lines the note ends, each counted before the next line
     // is worked out.
     let mut stay = Vec::new();
-    let mut credits = standing.credits.clone();
     let whole = Returned::whole(&invoice);
-    for (at, line) in copied.iter().enumerate() {
+    let mut checked = Vec::with_capacity(copied.len());
+    for line in &copied {
         if !seen.insert(line.position) {
             return Err(AppError::new("invoice.note_line_twice").on_field("position"));
         }
@@ -670,6 +696,32 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
             .iter()
             .find(|found| found.row.position == line.position)
             .ok_or_else(|| AppError::not_found("invoice.no_such_line").on_field("position"))?;
+        if !debit {
+            within_line(&standing.credits, original, line.net, places)?;
+        }
+        checked.push((line, original));
+    }
+    let mut closings = if debit {
+        Vec::new()
+    } else {
+        standing.reserve(
+            &whole,
+            &sources,
+            &copied,
+            &id,
+            &ctx.today().to_string(),
+            words(ctx.language(), &invoice, &standing.credits),
+        )?
+    };
+    let mut credits = standing.credits.clone();
+    // Closing a fraction of a cent on one line must leave room for
+    // the other lines of this same credit.
+    if !debit {
+        for (line, original) in &checked {
+            credits.reserve_net(original, line.net);
+        }
+    }
+    for (at, (line, original)) in checked.into_iter().enumerate() {
         let mut net = line.net;
         net.rescale(places);
         let (mut vat, mut held) = if debit {
@@ -679,10 +731,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
                 crate::invoices::withheld_of(vat, original.row.withholding_fraction, places)?,
             )
         } else {
-            // Once every line has ended nobody can take more than the invoice has.
-            if credits.all_ended(&sources) {
-                within(original, net, credits.left(&whole, original).net)?;
-            }
+            credits.reserve_net(original, Decimal::ZERO);
             credit_taxes(&credits, &whole, original, net, places)?
         };
         vat.rescale(places);
@@ -694,6 +743,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         };
         if !debit {
             credits.add_credit(&original.row.id, &took, places);
+            credits.priced.add(&took);
             let more = at + 1 < copied.len();
             if let Some(left) = credits.stays(&whole, &sources, original, more, invoice_places)? {
                 credits.close(&original.row.id, &left);
@@ -832,10 +882,8 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
             series::period_at(series::Reset::Yearly, ctx.now(), ctx.timezone()),
         )
     };
-    let id = ids::new_id();
     // The note as it is about to be written, held to the authority's rules
     // before it takes a number: this one is of its series and nobody's.
-    lines.sort_by_key(|line| line.position);
     let year: String = period.chars().take(4).collect();
     let about_to_be = Note {
         id: id.clone(),
@@ -880,7 +928,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         )?,
         None => Vec::new(),
     };
-    let closings = match base_settled {
+    closings.extend(match base_settled {
         Some(settled) => standing.closings(
             &took,
             settled,
@@ -899,7 +947,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
             invoice_places,
         )?,
         None => Vec::new(),
-    };
+    });
     let lines: Vec<serde_json::Value> = prepared
         .iter()
         .map(|line| {

@@ -203,7 +203,9 @@ pub(crate) const PAYMENT_VOIDED: &str =
          RETURN VALUE id);
      IF array::len($voided) = 0 { THROW '{\"code\":\"invoice.no_such_payment\",\"field\":\"id\"}' };
      LET $moved = (UPDATE type::record('invoice', $voided_payment.invoice) SET version = version + 1,
-         settlement_fx = array::concat(settlement_fx ?? [], $voided_payment.differences)
+         settlement_fx = array::concat(settlement_fx ?? [], $voided_payment.differences),
+         reversal_closings = IF array::len($voided_payment.closings) = 0 THEN reversal_closings
+             ELSE array::concat(reversal_closings ?? [], $voided_payment.closings) END
          WHERE version = $voided_payment.seen AND ($xl_open = true OR record::id(company ?? type::record('company', 'the')) IN $xl_companies) RETURN VALUE id);
      IF array::len($moved) = 0 { THROW '{\"code\":\"invoice.stale\",\"field\":\"version\"}' };";
 
@@ -225,7 +227,15 @@ pub(crate) async fn void_write(ctx: &Ctx, input: Voiding) -> Result<serde_json::
     let reason = tidy(input.void_reason)
         .ok_or_else(|| AppError::new("invoice.void_needs_a_reason").on_field("voidReason"))?;
     let invoice = crate::invoices::get(handle, &found.invoice).await?;
-    let standing = crate::allocation::standing(handle, &invoice, Some(&found.id)).await?;
+    let mut standing = crate::allocation::standing(handle, &invoice, Some(&found.id)).await?;
+    let lines = crate::allocation::reversible(&invoice.lines, standing.places)?;
+    let closings = standing.adjust(
+        &format!("void_payment:{}", found.id),
+        None,
+        &lines,
+        &ctx.today().to_string(),
+        crate::allocation::words(ctx.language(), &invoice, &standing.credits),
+    )?;
     let differences = standing.closing_fx(
         0,
         0,
@@ -235,6 +245,7 @@ pub(crate) async fn void_write(ctx: &Ctx, input: Voiding) -> Result<serde_json::
     Ok(serde_json::json!({
         "seen": standing.version,
         "differences": differences,
+        "closings": closings,
         "id": found.id,
         "invoice": found.invoice,
         "by": ctx.principal().user,

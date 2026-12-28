@@ -37,6 +37,27 @@ pub struct Refused {
     pub account: String,
 }
 
+async fn debit_account(ctx: &Ctx, doc: &ToPost, source: &str) -> Result<Option<String>> {
+    for candidate in std::iter::once(source).chain(doc.other_debits.iter().map(String::as_str)) {
+        let Some(entry) = standing(ctx.handle(), candidate).await? else {
+            continue;
+        };
+        if let Some(line) = entry.lines.iter().find(|line| {
+            if doc.settlement_fx {
+                line.partner.as_ref() == Some(&doc.partner)
+            } else {
+                line.debit > Decimal::ZERO
+            }
+        }) {
+            return Ok(Some(
+                ledger::account(ctx.handle(), &line.account).await?.code,
+            ));
+        }
+    }
+
+    Ok(None)
+}
+
 /// Every document the ledger posts: what invoice issued, was paid and came
 /// back, and what goods cost and were worth as they moved (spec 079).
 pub(crate) async fn documents(
@@ -49,20 +70,14 @@ pub(crate) async fn documents(
     // reverse its invoice. A principal first posted in this run uses the
     // same profile snapshot as its refunds and exchange differences.
     let mut debits = HashMap::new();
-    for source in documents.iter().filter_map(|doc| doc.debit_of.as_ref()) {
+    for doc in &documents {
+        let Some(source) = &doc.debit_of else {
+            continue;
+        };
         if debits.contains_key(source) {
             continue;
         }
-        let debit = standing(ctx.handle(), source).await?.and_then(|entry| {
-            entry
-                .lines
-                .into_iter()
-                .find(|line| line.debit > Decimal::ZERO)
-        });
-        let code = match debit {
-            Some(line) => Some(ledger::account(ctx.handle(), &line.account).await?.code),
-            None => None,
-        };
+        let code = debit_account(ctx, doc, source).await?;
         debits.insert(source.clone(), code);
     }
     let defaults: HashMap<_, _> = documents
@@ -106,13 +121,21 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         .into_iter()
         .map(|found| (found.id.clone(), found))
         .collect();
-    let documents = documents(ctx, &profiles).await?;
+    let mut documents = documents(ctx, &profiles).await?;
+    // Several notes can carry the claim. Let them post or reverse first.
+    documents.sort_by_key(|doc| !doc.other_debits.is_empty());
     let mut drafter = Drafter::new(handle).await?;
     let sides = drafter.sides();
     let places = crate::intake::places(ctx).await?;
     crate::budget::keep_places(ctx).await?;
     let mut ran = Ran::default();
-    for document in documents {
+    for mut document in documents {
+        if !document.other_debits.is_empty()
+            && let Some(source) = &document.debit_of
+            && let Some(account) = debit_account(ctx, &document, source).await?
+        {
+            document.account = Some(account);
+        }
         let standing = standing(handle, &document.document).await?;
         // A share below nought is posted too, as a correction, and so is a
         // gross of nought whose other parts are not: only a document that is
@@ -327,7 +350,9 @@ impl Drafter {
                     let amount = amount.abs();
                     lines.push(DraftLine {
                         account: account.id.clone(),
-                        partner: line.partner.then(|| document.partner.clone()),
+                        partner: (line.partner
+                            || line.account == OWN_ACCOUNT && document.settlement_fx)
+                            .then(|| document.partner.clone()),
                         debit: if on_debit { amount } else { Decimal::ZERO },
                         credit: if on_debit { Decimal::ZERO } else { amount },
                         note: None,
@@ -364,6 +389,19 @@ impl Drafter {
             Some(profile) => self.draft(handle, document, profile).await?.ok(),
             None => None,
         };
+        // Older runs could put a settlement difference on withholding.
+        if document.settlement_fx
+            && let Some(lines) = &drafted
+            && lines.iter().any(|line| {
+                line.partner.is_some()
+                    && !posted
+                        .lines
+                        .iter()
+                        .any(|old| old.account == line.account && old.partner == line.partner)
+            })
+        {
+            return Ok(false);
+        }
         Ok(posted.says(document, drafted.as_deref()))
     }
 }

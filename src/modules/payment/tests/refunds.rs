@@ -1172,6 +1172,7 @@ async fn sale_cancelled_after_voiding_the_return_clears_receivable_and_fx() -> R
     twice(w).await?;
     engine::refund(&w.owner, &p.transaction, 1).await?;
     twice(w).await?;
+    let fx = format!("fx:void_return:{}", back.id);
     collections::void_return(&w.owner, back).await?;
     twice(w).await?;
     at(w, "2026-12-10T09:00:00Z");
@@ -1181,9 +1182,12 @@ async fn sale_cancelled_after_voiding_the_return_clears_receivable_and_fx() -> R
     let b = books(&w.handle).await?;
     assert!(!b.contains_key("120") && !b.contains_key("102"), "{b:?}");
     assert_eq!(b["646"] + b["656"], Decimal::ZERO);
-    assert_eq!(
-        entries(&w.handle, &format!("fx:cancel:{}", w.invoice)).await?[0].1,
-        "2026-12-10"
+    // The void already cleared the difference.
+    assert_eq!(entries(&w.handle, &fx).await?[0].1, "2026-11-20");
+    assert!(
+        entries(&w.handle, &format!("fx:cancel:{}", w.invoice))
+            .await?
+            .is_empty()
     );
     Ok(())
 }

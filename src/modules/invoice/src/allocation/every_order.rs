@@ -99,6 +99,7 @@ struct Way {
     old_note: bool,
     upgraded: bool,
     next: usize,
+    live: Vec<(usize, Vec<(usize, Take)>)>,
     /// What the credits a person typed took off what is owed on each line, and
     /// what the returns that stand did.
     typed: Vec<i64>,
@@ -166,14 +167,18 @@ impl Sale {
                 credits: Credits::for_lines(&self.lines),
                 rate,
                 base_places: 2,
+                places: self.places,
                 owed: payable(&self.whole, self.places)?,
                 base: minus(
-                    plus(base(self.whole.net)?, base(self.whole.vat)?)?,
+                    base(self.whole.net + self.whole.vat)?,
                     base(self.whole.withheld)?,
                 )?,
                 settled: 0,
                 taken: 0,
                 closed: Vec::new(),
+                history: Vec::new(),
+                movements: Vec::new(),
+                replayed: None,
             },
             goods: self.lines.iter().map(|line| line.row.qty).collect(),
             closed: 0,
@@ -185,6 +190,7 @@ impl Sale {
             old_note: false,
             upgraded: false,
             next: 0,
+            live: Vec::new(),
             typed: vec![0; self.lines.len()],
             returned: vec![0; self.lines.len()],
         })
@@ -208,7 +214,7 @@ impl Sale {
         at: usize,
         how: Take,
         more: bool,
-    ) -> Result<(Returned, Option<Returned>)> {
+    ) -> Result<(Returned, Option<closing::Difference>)> {
         let places = self.places;
         let credits = &mut next.now.credits;
         let whole = self.whole.less(&credits.total);
@@ -245,9 +251,11 @@ impl Sale {
             told()
         );
 
-        credits.add(&line.row.id, &took);
         if let Take::Return(qty) = how {
+            credits.add(&line.row.id, &took);
             credits.came_back(&line.row.id, qty, None);
+        } else {
+            credits.add_credit(&line.row.id, &took, places);
         }
         let stay = credits.stays(&self.whole, &self.lines, line, more, places)?;
 
@@ -294,7 +302,17 @@ impl Sale {
             if (more || !last)
                 && let Some(left) = &stay
             {
-                assert!(ends && left.part_of(&before.less(&took)), "{}", told());
+                assert!(ends || left.net.is_zero(), "{}", told());
+                assert!(
+                    left.vat + took.vat <= whole.vat.max(Decimal::ZERO),
+                    "{}",
+                    told()
+                );
+                assert!(
+                    left.withheld + took.withheld <= whole.withheld.max(Decimal::ZERO),
+                    "{}",
+                    told()
+                );
             }
         } else if !way.upgraded {
             assert!(
@@ -314,12 +332,41 @@ impl Sale {
         let mut stays = Vec::new();
         let mut next = way.clone();
         let returning = matches!(items[0].1, Take::Return(_));
+        if !returning && self.has_down_payment() {
+            let note: Vec<_> = items
+                .iter()
+                .map(|&(at, how)| {
+                    let Take::Credit(net) = how else {
+                        unreachable!()
+                    };
+                    crate::notes::NewNoteLine {
+                        position: self.lines[at].row.position,
+                        net: amount(net, places),
+                    }
+                })
+                .collect();
+            let changes = next.now.reserve(
+                &self.whole,
+                &self.lines,
+                &note,
+                &way.next.to_string(),
+                "",
+                String::new(),
+            )?;
+            next.now.closed.extend(changes);
+            next.closed = entries(next.now.closed.clone())
+                .iter()
+                .filter(|(_, opened)| opened.is_none())
+                .count();
+        }
+        let standing = next.now.clone();
         for (index, &(at, how)) in items.iter().enumerate() {
             let more = index + 1 < items.len();
             let (part, stay) = self.take_line(way, &mut next, at, how, more)?;
             took.add(&part);
             if !returning {
                 next.record(at, how, &part, 0, (0, 0), false, places)?;
+                next.now.history.last_mut().unwrap().version = Some(way.next as i64);
             }
             if let Some(left) = stay {
                 let line = &self.lines[at];
@@ -329,16 +376,21 @@ impl Sale {
         }
         counts.documents += 1;
         let told = || format!("{items:?} of {:?}", self.drawn);
-        let base_settled = way.now.takes(payable(&took, places)?)?;
-        let base = way.now.credit_taxes(took.vat, took.withheld)?;
+        let base_settled = standing.takes(payable(&took, places)?)?;
+        let base = standing.credit_taxes(took.vat, took.withheld)?;
         let (kind, profile) = if returning {
             let (at, how) = items[0];
             next.record(at, how, &took, base_settled, base, false, places)?;
             ("return", "return.slip")
         } else {
+            next.now.history.last_mut().unwrap().posted = Posted {
+                taken: base_settled,
+                vat: base.0,
+                held: base.1,
+            };
             ("note", "credit.price")
         };
-        let closings = way.now.closings(
+        let closings = standing.closings(
             &took,
             base_settled,
             base,
@@ -377,6 +429,10 @@ impl Sale {
             self.void(way, &next, &closings, &told)?;
             counts.voids += 1;
         }
+        if self.has_down_payment() && (way.voids > 0 || way.voided) {
+            next.live.push((way.next, items.to_vec()));
+            self.still_open(&next)?;
+        }
         let total = &next.now.credits.total;
         counts.past +=
             u64::from(total.vat > self.whole.vat || total.withheld > self.whole.withheld);
@@ -395,9 +451,12 @@ impl Sale {
     ) -> Result<()> {
         let mut now = before.now.clone();
         now.closed = after.now.closed.clone();
-        // A return of the same line, voided long ago, is not in this history.
-        now.closed.retain(|closing| closings.contains(closing));
         for closing in closings {
+            now.credits
+                .lines
+                .entry(closing.line.clone())
+                .or_default()
+                .add(&closing.amounts(self.places));
             now.count(
                 closing.payable()?,
                 closing.base_settled,
@@ -409,7 +468,7 @@ impl Sale {
             return Ok(());
         };
         let id = document.trim_start_matches("return:");
-        let back = now.reopen(id, &self.lines, "", self.places)?;
+        let back = now.reopen(id, &self.lines, "", String::new())?;
         assert_eq!(back.len(), closings.len(), "{}", told());
         assert_eq!(books(&now), books(&before.now), "{}", told());
         Ok(())
@@ -462,6 +521,14 @@ impl Sale {
     /// Voids the last document of a line, an old return or a new one. None when
     /// there is none, or when it is a credit.
     fn undo(&self, way: &Way, at: usize, counts: &mut Counts) -> Result<Option<Way>> {
+        let next = self.remove_return(way, at, counts)?;
+        if let Some(next) = &next {
+            self.still_open(next)?;
+        }
+        Ok(next)
+    }
+
+    fn remove_return(&self, way: &Way, at: usize, counts: &mut Counts) -> Result<Option<Way>> {
         let mut next = way.clone();
         let Some(Some(back)) = next.documents[at].pop() else {
             return Ok(None);
@@ -482,24 +549,38 @@ impl Sale {
         credits.came_back(id, -back.goods, back.old.then_some(&took));
         credits.add_base(-back.base.0, -back.base.1)?;
         credits.older = next.old_note || next.did.iter().any(|did| did.old_goods > 0);
-        let opened = next.now.reopen(&back.id, &self.lines, "", places)?;
-        for closing in &opened {
-            let line = next.now.credits.lines.entry(closing.line.clone());
-            line.or_default().add(&closing.amounts(places));
-        }
+        let index = next
+            .now
+            .history
+            .iter()
+            .rposition(|row| row.line == *id)
+            .unwrap();
+        next.now.history.remove(index);
+        let opened = next.now.reopen(&back.id, &self.lines, "", String::new())?;
+        let added = opened
+            .iter()
+            .filter(|row| !row.document.ends_with(":void"))
+            .count();
+        assert!(added == 0 || way.upgraded || self.has_down_payment());
         // Count what opened beside another document, even after the last old void.
         let own = format!("return:{}:void", back.id);
-        let others = opened.iter().filter(|closing| closing.document != own);
+        let others = opened
+            .iter()
+            .filter(|closing| closing.document.ends_with(":void") && closing.document != own);
         let others = others.count() as u64;
-        assert!(way.upgraded || others == 0, "{opened:?}");
+        assert!(
+            way.upgraded || self.has_down_payment() || others == 0,
+            "{opened:?}"
+        );
         counts.opened += others;
-        next.closed -= opened.len();
+        next.closed += added;
+        next.closed -= opened.len() - added;
         next.now.closed.extend(opened);
         next.returned[at] -= payable(&back.took, places)?;
         next.voids -= 1;
         next.voided = true;
         next.waits = true;
-        self.still_open(&next)?;
+        next.live.retain(|(id, _)| id.to_string() != back.id);
         // Each is posted once and reversed once, whatever opened it.
         let live = entries(next.now.closed.clone());
         let live = live.iter().filter(|(_, opened)| opened.is_none());
@@ -507,13 +588,28 @@ impl Sale {
         Ok(Some(next))
     }
 
-    /// After a void, in whole numbers and never by asking `closing`. What is
-    /// open is no less than what the goods the customer still has cost by the
-    /// invoice, less what people typed into the credits of each line, as far as
-    /// its returns have not made up for that by taking less than their goods
-    /// cost, and less the rounding of the documents that stand. Nor is it more,
-    /// but for what those returns took less.
+    /// Compare advances with a fresh sale. For old invoices check the
+    /// goods kept less typed credits, allowing for old rounding.
     fn still_open(&self, way: &Way) -> Result<()> {
+        if self.has_down_payment() {
+            // Record the live documents on a fresh sale, with no voids.
+            let mut fresh = self.start(way.now.rate)?;
+            for (_, items) in &way.live {
+                fresh = self.document(&fresh, items, &mut Counts::default())?;
+            }
+            let balance = |now: &Standing| {
+                let due = now.owed - now.settled;
+                (due.max(0), (-due).max(0), books(now))
+            };
+            assert_eq!(
+                balance(&way.now),
+                balance(&fresh.now),
+                "open, credit, goods, 120 and taxes: {:?} {:?}",
+                self.drawn,
+                way.live
+            );
+            return Ok(());
+        }
         let mut all = 1;
         for line in &self.lines {
             all *= minor(line.row.qty, 1)?;
@@ -527,7 +623,13 @@ impl Sale {
             let goods = minor(way.goods[at], 1)?;
             cost += due * goods * (all / qty);
             let back = due * (qty - goods) * (all / qty);
-            let short = (back - way.returned[at] * all).max(0);
+            let mut returned = way.returned[at];
+            for entry in &way.now.closed {
+                if entry.line == line.row.id && entry.document.starts_with("void_return:") {
+                    returned += entry.payable()?;
+                }
+            }
+            let short = (back - returned * all).max(0);
             credit += (way.typed[at] * all - short).max(0);
             less += short;
         }
@@ -579,7 +681,7 @@ impl Sale {
             }
             // Nothing new has closed it yet. Goods that still come back do, for
             // nothing.
-            for at in 0..self.lines.len() {
+            for at in 0..self.drawn.len() {
                 if !way.goods[at].is_zero() {
                     let next = self.take(way, at, Take::Return(way.goods[at]), counts)?;
                     self.ended_well(&next, counts)?;
@@ -590,6 +692,18 @@ impl Sale {
         if documents == 0 || (!self.has_down_payment() && documents < open.len()) {
             return Ok(());
         }
+        let room = if self.has_down_payment() {
+            let typed: Decimal = way
+                .now
+                .history
+                .iter()
+                .filter(|row| row.qty.is_none())
+                .map(|row| row.recorded.net)
+                .sum();
+            minor(self.whole.net - typed, self.places)?
+        } else {
+            i64::MAX
+        };
         for &at in &open {
             if self.has_down_payment() {
                 for &other in &open {
@@ -599,6 +713,9 @@ impl Sale {
                     let first = minor(way.now.credits.net_left(&self.lines[at]), self.places)?;
                     let second = minor(way.now.credits.net_left(&self.lines[other]), self.places)?;
                     for part in self.credits(second) {
+                        if matches!(part, Take::Credit(net) if first + net > room) {
+                            continue;
+                        }
                         let note = [(at, Take::Credit(first)), (other, part)];
                         let next = self.document(way, &note, counts)?;
                         self.walk(&next, documents - 1, 0, counts)?;
@@ -620,6 +737,9 @@ impl Sale {
                 qty += Decimal::ONE;
             }
             for how in takes {
+                if matches!(how, Take::Credit(net) if net > room) {
+                    continue;
+                }
                 let next = self.take(way, at, how, counts)?;
                 self.walk(&next, documents - 1, 0, counts)?;
                 if old > 0
@@ -709,6 +829,23 @@ impl Way {
                 })
             }
         };
+        self.now.history.push(Allocation {
+            version: (!old).then_some(self.next as i64),
+            line: at.to_string(),
+            qty: back.as_ref().map(|part| part.goods),
+            profile: if back.is_some() {
+                "return.slip"
+            } else {
+                "credit.price"
+            },
+            recorded: took.clone(),
+            at: self.next.to_string(),
+            posted: Posted {
+                taken: settled,
+                vat: base.0,
+                held: base.1,
+            },
+        });
         self.documents[at].push(back);
         self.next += 1;
         Ok(())
@@ -973,9 +1110,9 @@ fn every_order_after_a_down_payment_waits_for_the_last_line() -> Result<()> {
     Ok(())
 }
 
-/// The difference fits in a return file, but it belongs to the other line.
+/// The file has two cents of VAT. Only one remains on the sale.
 #[test]
-fn one_cent_of_vat_stays_on_goods_the_customer_keeps() -> Result<()> {
+fn one_cent_of_vat_remains_to_reverse() -> Result<()> {
     let drawn = [(10, 100, 10, 0), (10, 100, 20, 0)];
     let mut sale = Sale::of(&drawn, Price::Excluded, RoundAt::Line, 2)?.expect("two lines");
     super::parts::deduct(&mut sale.lines, &mut sale.whole, 1);
@@ -986,8 +1123,230 @@ fn one_cent_of_vat_stays_on_goods_the_customer_keeps() -> Result<()> {
         Take::Return(Decimal::ONE),
         &mut counts,
     )?;
-    assert_eq!(next.now.credits.base_vat, 2);
-    assert_eq!(next.now.settled - next.now.owed, 1);
+    assert_eq!(next.now.credits.base_vat, 1);
+    assert_eq!(next.now.settled, next.now.owed);
     let end = sale.take(&next, 0, Take::Return(Decimal::ONE), &mut counts)?;
     sale.ended_well(&end, &mut counts)
 }
+
+/// Return two lines and part or all of a third. Then void two returns.
+pub(super) fn void_after_advances(
+    drawn: &[Drawn],
+    first: usize,
+    second: usize,
+    places: u32,
+    size: i64,
+) -> Result<()> {
+    let mut sale = Sale::of(drawn, Price::Excluded, RoundAt::Line, places)?.expect("three lines");
+    for (size, held) in [(size, 0), (50, 5)] {
+        super::parts::deduct_part(
+            &mut sale.lines,
+            &mut sale.whole,
+            0,
+            Decimal::new(size, 2),
+            held,
+        );
+    }
+    let third = 3 - first - second;
+    let mut counts = Counts::default();
+    let mut start = sale.start(Some(Decimal::new(415, 1)))?;
+    start.voids = 2;
+    let full = |at: usize| Take::Return(start.goods[at]);
+    let part = Take::Return(Decimal::ONE);
+    let one = sale.take(&start, first, full(first), &mut counts)?;
+    let both = sale.take(&one, second, part, &mut counts)?;
+    let left = sale.undo(&both, first, &mut counts)?.expect("first return");
+    sale.undo(&left, second, &mut counts)?
+        .expect("second return");
+    let three = sale.take(&both, third, full(third), &mut counts)?;
+    let left = sale
+        .undo(&three, first, &mut counts)?
+        .expect("first return");
+    let mut next = sale.undo(&left, third, &mut counts)?.expect("third return");
+    while !next.goods[second].is_zero() {
+        next = sale.take(&next, second, part, &mut counts)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn two_advances_in_either_return_order() -> Result<()> {
+    for goods in [[(10, 6000); 3], [(10, 6000), (20, 3000), (30, 2000)]] {
+        let drawn: Vec<_> = goods
+            .into_iter()
+            .zip([(20, 5), (10, 0), (20, 7)])
+            .map(|((qty, price), (rate, held))| (qty, price, rate, held))
+            .collect();
+        for first in 0..3 {
+            for second in 0..3 {
+                if first != second {
+                    for size in [125, 150, 175] {
+                        void_after_advances(&drawn, first, second, 2, size)?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "all taxes, advances and void orders"]
+fn every_pair_of_voids_after_two_advances() -> Result<()> {
+    for drawn in lists(3, &[(10, 6000), (20, 3000), (30, 2000)], &TAXES[4..]) {
+        for first in 0..3 {
+            for second in 0..3 {
+                if first != second {
+                    for size in [125, 150, 175] {
+                        for places in [0, 2, 3] {
+                            void_after_advances(&drawn, first, second, places, size)?;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "all orders of returns, price notes and two voids"]
+fn every_order_with_two_advances_and_voids() -> Result<()> {
+    let invoices = lists(3, &[(10, 2000)], &[TAXES[4], TAXES[7], TAXES[8]]);
+    let mut counts = Counts::default();
+    std::thread::scope(|scope| -> Result<()> {
+        let mut jobs = Vec::new();
+        for chunk in invoices.chunks(5) {
+            jobs.push(scope.spawn(move || advance_orders(chunk)));
+        }
+        for job in jobs {
+            counts.add(job.join().expect("the walk")?);
+        }
+        Ok(())
+    })?;
+    assert!(counts.orders > 0 && counts.closed > 0 && counts.opened > 0);
+    Ok(())
+}
+
+fn advance_orders(invoices: &[Vec<Drawn>]) -> Result<Counts> {
+    let mut counts = Counts::default();
+    for drawn in invoices {
+        let mut sale = Sale::of(drawn, Price::Excluded, RoundAt::Line, 2)?.expect("three lines");
+        for (size, held) in [(15, 0), (5, 5)] {
+            super::parts::deduct_part(
+                &mut sale.lines,
+                &mut sale.whole,
+                0,
+                Decimal::new(size, 1),
+                held,
+            );
+        }
+        sale.step = 100;
+        let mut start = sale.start(Some(Decimal::new(415, 1)))?;
+        start.voids = 2;
+        sale.walk(&start, 3, 0, &mut counts)?;
+    }
+    Ok(counts)
+}
+
+// The full return took nothing. After the void the credit has first
+// claim on the line. Compare with crediting the price before the return.
+fn credit_after_return(seed: i64, rate: Decimal) -> Result<()> {
+    let units = 1 + seed % 3;
+    let vat = [10, 20][(seed / 3 % 2) as usize];
+    let held = [0, 5, 7][(seed / 6 % 3) as usize];
+    let drawn = [(units * 10, 60000 / units, vat, held); 3];
+    let mut sale = Sale::of(&drawn, Price::Excluded, RoundAt::Line, 2)?.unwrap();
+    for at in 0..2 {
+        super::parts::deduct(&mut sale.lines, &mut sale.whole, at);
+    }
+    let mut counts = Counts::default();
+    let mut start = sale.start(Some(rate))?;
+    start.voids = 1;
+    let full = Take::Return(Decimal::from(units));
+    let net = 1 + seed * 3571 % 5999;
+    let first = sale.take(&start, 0, full, &mut counts)?;
+    let mut both = sale.take(&first, 1, full, &mut counts)?;
+    both.now.history.last_mut().unwrap().profile = "return.invoice";
+    let mut issued = both;
+    for part in [net / 2, net - net / 2] {
+        if part > 0 {
+            issued = sale.take(&issued, 1, Take::Credit(part), &mut counts)?;
+        }
+    }
+    let after = sale.remove_return(&issued, 0, &mut counts)?.unwrap();
+    let credit = sale.take(&start, 1, Take::Credit(net), &mut counts)?;
+    let fresh = sale.take(&credit, 1, full, &mut counts)?;
+    assert_eq!(books(&after.now), books(&fresh.now), "seed {seed}");
+    let returned: i64 = after
+        .now
+        .closed
+        .iter()
+        .filter(|row| row.profile == "return.invoice")
+        .map(|row| row.net)
+        .sum();
+    assert_eq!(returned, 6000 - net, "seed {seed}");
+    Ok(())
+}
+
+// Two $100 lines with half the VAT withheld and $220 paid in advance.
+fn void_dollar_payment(seed: i64, rate: Decimal) -> Result<i64> {
+    let drawn = [(10, 100000, 20, 5); 2];
+    let mut sale = Sale::of(&drawn, Price::Excluded, RoundAt::Line, 2)?.unwrap();
+    super::parts::deduct_part(
+        &mut sale.lines,
+        &mut sale.whole,
+        0,
+        Decimal::new(18333, 4),
+        0,
+    );
+    sale.whole.vat = sale.whole.vat.round_dp(2);
+    let mut way = sale.start(Some(rate))?;
+    let now = &mut way.now;
+    assert_eq!(now.owed, 0);
+    // A debit note, then three payments.
+    let net = Decimal::new(10 + seed % 900, 1);
+    let vat = net / Decimal::from(5);
+    now.owed = minor(net + vat / Decimal::TWO, 2)?;
+    now.base += now.convert(net + vat)? - now.convert(vat / Decimal::TWO)?;
+    let first = 1 + seed * 47 % (now.owed - 2);
+    let pay = |now: &mut Standing, paid: i64| -> Result<i64> {
+        let took = now.takes(paid)?;
+        now.taken += took;
+        now.settled += paid;
+        Ok(took)
+    };
+    pay(now, first)?;
+    let second = pay(now, 1)?;
+    pay(now, now.owed - now.settled)?;
+    // Credit one cent and void the one-cent payment.
+    let mut after = sale
+        .take(&way, 0, Take::Credit(1), &mut Counts::default())?
+        .now;
+    after.taken -= second;
+    after.settled -= 1;
+    let fx = after.closing_fx(0, 0, "void_payment:2".into(), "2026-09-30")?;
+    let difference = fx.first().map_or(0, |row| row["amount"].as_i64().unwrap());
+    assert_eq!(after.owed, after.settled, "seed {seed}");
+    assert_eq!(after.base + difference, after.taken, "seed {seed}");
+    Ok(difference)
+}
+
+#[test]
+#[ignore = "varies the credit, tax, payment split and dollar rate"]
+fn prepaid_histories() -> Result<()> {
+    let mut differences = 0;
+    for seed in 0..5000 {
+        let rate = Decimal::new(4000 + seed * 73 % 401, 2);
+        credit_after_return(seed, rate)?;
+        differences += i64::from(void_dollar_payment(seed, rate)? != 0);
+    }
+    println!(
+        "5000 seeds, 5000 return voids, 5000 payment voids, {differences} exchange differences"
+    );
+    assert!(differences > 0);
+    Ok(())
+}
+
+mod cash;
+mod histories;

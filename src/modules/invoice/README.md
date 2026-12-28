@@ -204,7 +204,11 @@ name it (spec 020).
   with and gets no refund rows: later refunds are of that amount.
 - **Closing the receivable** (schema 37). When a debit, cancellation or
   void leaves neither debt nor credit, its exchange difference clears any
-  remaining minor units on 120. The invoice keeps these dated differences
+  remaining minor units on 120. A void can also change the rounded share
+  of a surviving payment on an open invoice. Its entry stays as posted and
+  the void records the difference. If the sale had nothing due, follow the
+  first debit note whose customer entry stands in the journal. The invoice
+  keeps these dated differences
   in `settlement_fx`. Later allocations include them and posting uses the
   original day and document key. Earlier invoices need no backfill.
 - **In the workspace's own currency** (schema 35): an issued invoice stores
@@ -216,7 +220,11 @@ name it (spec 020).
   of what the invoice put there, worked out in integers from all the invoice
   has settled so far (B·C1/F half up, less what the others took), so the
   document that settles the last cent takes the last kuruş and 120 ends at
-  exactly nought. A debit note stores its gross. Both kinds of price
+  exactly nought. If a down payment covered the entire payable, there is
+  no share to divide. A return can still leave a credit after withholding.
+  The books convert the running credit at the invoice rate, rounded once.
+  For example, USD 10.01 at 41.5 leaves TRY 415.42 in credit on 120.
+  A debit note stores its gross. Both kinds of price
   note store VAT and withholding, each converted separately. A
   payment also stores the rate of its day (`cash_rate`, the latest typed on
   or before the day; none at all is refused with `invoice.no_rate_for_the_day`,
@@ -250,6 +258,11 @@ name it (spec 020).
   invoice. Each line is a net amount plus VAT at the original line's rate.
   There is no quantity, so stock does not move. Each credit line is limited to
   its original net less earlier credits and live returns on that line.
+  A new credit must also fit the invoice net after earlier credits and
+  down payments. A refusal names the line or gives the remaining invoice
+  net, whichever limit was exceeded. All lines are checked before a note
+  reserves net. A separate entry reduces a return or a fractional closing
+  that used that net.
   The rounded invoice total less earlier credits also limits the gross. Issued,
   it takes the next number of the original invoice's series. Nothing on it
   changes and it is never deleted. Posting reverses the revenue (600, or
@@ -313,7 +326,9 @@ name it (spec 020).
   returning the 100 line at 10% leaves 10 due on the 100 line at 20%.
   Only the last line of a document can close the invoice, and only once
   every line has ended. Until then a line can close only its own difference,
-  up to what the invoice has left.
+  up to what the invoice has left. If a file must show more VAT or
+  withholding than the line or invoice has left, a separate entry
+  corrects the excess that day, even on a partial return.
   At the end the document clears what is still due. An old return may have
   rounded up its share of a line. After taking out that rounding, credit
   beyond both the price of the goods on a line and the invoice total stays
@@ -325,11 +340,22 @@ name it (spec 020).
   which of the two it closes. 120, the withheld account and 391 then end at
   nought, but for such a typed credit. Voiding that return reverses the entry
   with the return's own, and one of a closed month waits as the return does.
-  A void that gives a line back also opens what was closed at the invoice's
-  end, whichever document it was closed beside, and the document that next ends
-  the invoice closes what is left then. It stays closed only where the lines
-  that are still ended leave that much themselves. This also applies after
-  the last return from before schema 43 has been voided.
+  A void leaves the balance, VAT and withholding as if the return had
+  never been recorded. Start with the amounts of documents before schema
+  43. Count later returns and price credits in invoice version order,
+  using invoice line order within each note. If a fresh sale would
+  leave too little for an issued credit, keep the typed net in full and
+  reduce returns only as much as needed to fit both the line and the invoice.
+  Even when all goods have come back, the line waits for those credits
+  before it closes.
+  This includes partial returns and returns recorded at zero. For example,
+  a sale of 120 and two units of 55 less an advance of 110 leaves 120
+  due. Return the first line and one unit of the second, then void the
+  first return. The customer owes 65.
+  The return for one unit still reads zero. The void records the missing
+  55 separately, using that return's VAT account. An existing difference
+  that still applies stays in place. The posting run reverses any entry
+  no longer needed on the run day. A closed month keeps its entries.
   Documents already issued never change. When old documents alone ended every
   line, what they left stays until another document follows. An invoice whose
   documents add up to its totals gets no such entry.
@@ -351,7 +377,22 @@ name it (spec 020).
   own. On an export, where a line needs a customs code, and beside exemption
   555, where GİB takes no line at 0% VAT, it is the totals'
   `PayableRoundingAmount`. It cannot be turned on without an
-  account. A draft may also carry one of the eleven Incoterms 2020 codes,
+  account.
+  A partial return leaves the rounding in place. When the last line ends
+  by return or price credit, a separate entry reverses the original amount
+  on the original rounding account. Position zero in the closings is for
+  this entry. A void that reopens the sale restores the rounding.
+  A payment void counts the rounding at the point the goods came back,
+  before later payments or refunds. In the company's own currency there
+  is no exchange difference. Use the receipt or refund amount even when
+  an older void left rounding in its settlement. If the rounded gross equals the withholding,
+  the sale leaves nothing on the receivable in either currency.
+  This adjustment is in the books only. The customer supplies their own
+  return invoice. Our return form and expense voucher show the goods, and
+  the IADE price credit file carries the note's amounts. Its rounding
+  field reconciles printed withholding and cannot carry the sale's cash
+  rounding. The rounded gross still limits price credits.
+  A draft may also carry one of the eleven Incoterms 2020 codes,
   which the UBL file writes as DeliveryTerms, and how the goods travel
   (`transport_mode`, the eight UNECE codes).
 - **E-mail** (`invoice_sent`, spec 178): an issued invoice is handed to the
@@ -391,7 +432,10 @@ name it (spec 020).
   line keep their entries. A return cannot be voided while a later live
   return or price credit depends on any of its lines. The invoice version
   when each line was added determines the order. For two older rows the
-  document creation times determine it.
+  document creation times determine it. A return with both old and new
+  lines has one posted total. Count the old part once, then the rest with
+  the newer lines. Where a line has a version but no ordered id, use later
+  versions to place it after payments and notes known to precede it.
 - **Withholding** (`invoice_withholding`, spec 163): a line may name a code
   from the table, and the fraction of that line's VAT the customer withholds.
   The fraction is copied onto the line, so a later change to the table does

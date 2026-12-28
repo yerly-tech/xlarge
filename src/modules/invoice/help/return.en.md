@@ -22,6 +22,9 @@ When a customer sends back part of what you invoiced, you record the return on t
 - The VAT and the withholding on every return and price credit note are right for its own net, to within one kuruş, and the withholding is never more than the VAT. This is true of the last one too. Rounding tax on the invoice total can leave a small difference on a line. The journal shows it separately when the line ends.
 - A line ends when you have credited or taken back its full net amount, or when all its goods have come back. A down payment or an older credit can bring the invoice net to zero sooner. Any tax still due or owed to the customer stays on the account until the last line ends.
 - Voiding a return reopens the amount for goods the customer has again, even if you have voided every older return.
+- Cash rounding stays until the last line ends. A separate journal entry then reverses it on the original account. Voiding a return that reopens the sale restores the rounding. The return document stays unchanged.
+- Even if a down payment covered the bill, a return can leave a credit after withholding. The ledger converts that credit at the invoice rate. If a debit note uses up the credit, any exchange difference goes to the customer account.
+- When you void a return, the balance, VAT and withholding reflect the other returns and price credits in their original order. This includes partial returns. A return recorded at zero keeps that amount. The journal shows any difference separately, even if the original month is closed.
 - Returns and price credits recorded before this rule were rounded one by one, and price credits gave back no withholding. When the last part of such a line comes back, what they left is closed by the same kind of entry, saying it closes an old difference. The old documents do not change.
 - A customer's return invoice with the same number cannot be recorded twice.
 - A return is never dated in the future.

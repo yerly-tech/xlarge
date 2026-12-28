@@ -347,7 +347,7 @@ mod reading;
 
 pub use drafts::*;
 pub use editing::*;
-pub(crate) use figures::{Base, KEEP_FIGURES, figures_of};
+pub(crate) use figures::{Base, KEEP_FIGURES, at_issue, figures_of};
 pub use figures::{backfill_figures, drafts_at_the_file_s_places, keep_figures};
 pub use issuing::*;
 pub use orders::*;

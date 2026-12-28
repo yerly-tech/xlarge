@@ -70,6 +70,10 @@ pub struct ToPost {
     pub account: Option<String>,
     /// Principal whose debit account this cash movement or difference follows.
     pub debit_of: Option<String>,
+    /// Other debit notes that may hold the claim on a prepaid sale.
+    pub other_debits: Vec<String>,
+    /// This difference settles the customer balance. Cash differences follow the bank.
+    pub settlement_fx: bool,
     /// Its other own account, which a profile line naming `**` posts to
     /// (spec 114: an asset's accumulated depreciation).
     pub contra: Option<String>,
@@ -219,6 +223,7 @@ fn day_of(instant: &str, timezone: &str) -> Option<String> {
 
 #[derive(Deserialize, SurrealValue)]
 struct Paid {
+    amount: Decimal,
     id: String,
     partner: String,
     paid_on: String,
@@ -286,6 +291,8 @@ fn closing_entry(
         withheld,
         account: None,
         debit_of: None,
+        other_debits: Vec::new(),
+        settlement_fx: false,
         contra: None,
         company: Some(company.to_string()),
     }
@@ -293,9 +300,11 @@ fn closing_entry(
 
 #[derive(Deserialize, SurrealValue)]
 pub(crate) struct Refunded {
+    amount: Decimal,
     id: String,
     partner: String,
     payment: String,
+    currency: String,
     refunded_on: String,
     method: String,
     reference: Option<String>,
@@ -317,11 +326,11 @@ pub(crate) async fn refunds(handle: &Handle) -> Result<Vec<Refunded>> {
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, record::id(invoice.partner) AS partner, record::id(payment) AS payment, refunded_on,
-                    payment.method AS method, payment.reference AS reference,
+                    invoice.currency AS currency, payment.method AS method, payment.reference AS reference,
                     invoice.number AS invoice_number, record::id(invoice) AS invoice,
                     invoice.base_currency AS base_currency,
                     record::id(invoice.company ?? type::record('company', 'the')) AS company,
-                    base_settled, base_cash
+                    amount, base_settled, base_cash
              FROM invoice_refund WHERE invoice.brought != true AND {THROUGH_INVOICE}
              ORDER BY refunded_on, id",
         ))
@@ -370,6 +379,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         base_currency: String,
         differences: Vec<Difference>,
         closings: Vec<Closing>,
+        rounding_account: Option<String>,
     }
     // Invoices that were issued: those standing, and those cancelled since.
     let mut response = handle
@@ -377,7 +387,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, record::id(partner) AS partner, base_currency, number,
-                    settlement_fx ?? [] AS differences, reversal_closings ?? [] AS closings
+                    rounding_account, settlement_fx ?? [] AS differences, reversal_closings ?? [] AS closings
              FROM invoice
              WHERE number != NONE AND brought != true {READ_AND} ORDER BY number"
         ))
@@ -389,12 +399,14 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
     // What the goods of our returns took off the stock, asked of purchase
     // once, at the first return that needs it.
     let mut sent_back: Option<std::collections::HashMap<String, Decimal>> = None;
+    let mut prepaid = std::collections::HashMap::new();
     for Issued {
         id,
         partner,
         base_currency,
         differences,
         closings,
+        rounding_account,
     } in issued
     {
         // Posted by the profile of the note or the return that ended the line,
@@ -403,7 +415,18 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             let company = crate::invoices::company_of(handle, &id).await?;
             let places = places_of(&base_currency).await?;
             for (closing, undone) in crate::allocation::entries(closings) {
-                out.push(closing_entry(closing, undone, &partner, &company, places));
+                let rounding = closing.is_rounding();
+                let mut entry = closing_entry(closing, undone, &partner, &company, places);
+                if rounding {
+                    // Reverse the sale's own profile and frozen account.
+                    if entry.gross.is_zero() {
+                        continue;
+                    }
+                    entry.account.clone_from(&rounding_account);
+                    entry.gross = -entry.gross.abs();
+                    entry.net = entry.gross;
+                }
+                out.push(entry);
             }
         }
         // A counter sale already posted the revenue, the VAT and the money
@@ -465,17 +488,24 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             withheld,
             account: None,
             debit_of: None,
+            other_debits: Vec::new(),
+            settlement_fx: false,
             contra: None,
             company: Some(company.clone()),
         };
+        if principal.gross == principal.withheld && !differences.is_empty() {
+            prepaid.insert(id.clone(), out.len()..out.len() + differences.len());
+        }
         for difference in differences {
             let mut fx = exchange_difference(
                 &principal,
                 &difference.document,
                 amount(difference.amount, places),
             );
+            fx.settlement_fx = true;
             fx.day = difference.day;
-            fx.live = true;
+            // Retire a spurious local difference from an older void.
+            fx.live = !row.currency.eq_ignore_ascii_case(&row.base_currency);
             fx.undone_on = None;
             out.push(fx);
         }
@@ -508,6 +538,8 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
                     withheld: Decimal::ZERO,
                     account: row.rounding_account.clone(),
                     debit_of: None,
+                    other_debits: Vec::new(),
+                    settlement_fx: false,
                     contra: None,
                     company: Some(company.clone()),
                 });
@@ -527,7 +559,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
                     invoice.currency AS currency,
                     invoice.base_currency AS base_currency,
                     record::id(invoice.company ?? type::record('company', 'the')) AS company,
-                    base_settled, base_cash
+                    amount, base_settled, base_cash
              FROM invoice_payment WHERE invoice.brought != true AND {THROUGH_INVOICE}
              ORDER BY paid_on, id",
         ))
@@ -541,7 +573,16 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             continue;
         }
         let places = places_of(&payment.base_currency).await?;
-        let invoice_base = amount(payment.base_settled, places);
+        // An old void could leave cash rounding in the next settlement.
+        // In local currency the receipt itself is the amount off 120.
+        let local = payment
+            .currency
+            .eq_ignore_ascii_case(&payment.base_currency);
+        let invoice_base = if local {
+            in_base(payment.amount, None, places)
+        } else {
+            amount(payment.base_settled, places)
+        };
         let reference = payment
             .reference
             .clone()
@@ -566,6 +607,8 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             withheld: Decimal::ZERO,
             account: None,
             debit_of: None,
+            other_debits: Vec::new(),
+            settlement_fx: false,
             contra: None,
             company: Some(payment.company.clone()),
         };
@@ -575,12 +618,12 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         // currency it is reported even at nought: a part refund an older build
         // recorded can leave it there, and the run then reverses the one it
         // posted before instead of leaving a kurus of gain standing alone.
-        let difference = amount(payment.base_cash, places) - invoice_base;
-        let fx = (!difference.is_zero()
-            || !payment
-                .currency
-                .eq_ignore_ascii_case(&payment.base_currency))
-        .then(|| exchange_difference(&document, &payment.id, difference));
+        let difference = amount(payment.base_cash, places) - amount(payment.base_settled, places);
+        let fx = (!local || !difference.is_zero()).then(|| {
+            let mut fx = exchange_difference(&document, &payment.id, difference);
+            fx.live &= !local;
+            fx
+        });
         out.push(document);
         out.extend(fx);
     }
@@ -594,10 +637,16 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             continue;
         }
         let places = places_of(&refund.base_currency).await?;
+        let local = refund.currency.eq_ignore_ascii_case(&refund.base_currency);
         let (back, left) = (
             amount(refund.base_settled, places),
             amount(refund.base_cash, places),
         );
+        let restored = if local {
+            in_base(refund.amount, None, places)
+        } else {
+            back
+        };
         let document = ToPost {
             document: format!("refund:{}", refund.id),
             profile: format!("payment.{}", refund.method),
@@ -609,19 +658,24 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
                 .unwrap_or_default(),
             live: true,
             undone_on: None,
-            net: -back,
+            net: -restored,
             vat: Decimal::ZERO,
             other: Decimal::ZERO,
-            gross: -back,
+            gross: -restored,
             withheld: Decimal::ZERO,
             account: None,
             debit_of: Some(format!("payment:{}", refund.payment)),
+            other_debits: Vec::new(),
+            settlement_fx: false,
             contra: None,
             company: Some(refund.company),
         };
         let difference = back - left;
-        let fx =
-            (!difference.is_zero()).then(|| exchange_difference(&document, &refund.id, difference));
+        let fx = (!difference.is_zero()).then(|| {
+            let mut fx = exchange_difference(&document, &refund.id, difference);
+            fx.live = !local;
+            fx
+        });
         out.push(document);
         out.extend(fx);
     }
@@ -684,6 +738,8 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             withheld,
             account: None,
             debit_of: None,
+            other_debits: Vec::new(),
+            settlement_fx: false,
             contra: None,
             company: Some(of.company.clone()),
         });
@@ -720,6 +776,23 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             (_, true) => "credit.price.abroad",
             (_, false) => "credit.price",
         };
+        // The ledger knows which of these claims actually stand.
+        if note.direction == "debit"
+            && gross != withheld
+            && let Some(range) = prepaid.get(&note.invoice)
+        {
+            for fx in &mut out[range.clone()] {
+                if fx
+                    .debit_of
+                    .as_deref()
+                    .is_some_and(|from| from.starts_with("invoice:"))
+                {
+                    fx.debit_of = Some(format!("note:{id}"));
+                } else {
+                    fx.other_debits.push(format!("note:{id}"));
+                }
+            }
+        }
         out.push(ToPost {
             document: format!("note:{id}"),
             profile: profile.into(),
@@ -735,6 +808,8 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
             withheld,
             account: None,
             debit_of: None,
+            other_debits: Vec::new(),
+            settlement_fx: false,
             contra: None,
             company: Some(company),
         });
@@ -871,7 +946,11 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
         let places = crate::invoices::places_of(handle, &invoice.row.base_currency).await?;
         let closings = crate::allocation::closings_of(handle, &id).await?;
         for (closing, undone) in crate::allocation::entries(closings) {
-            if undone.is_some() || closing.day.as_str() < from || closing.day.as_str() > to {
+            if closing.is_rounding()
+                || undone.is_some()
+                || closing.day.as_str() < from
+                || closing.day.as_str() > to
+            {
                 continue;
             }
             let line = invoice
