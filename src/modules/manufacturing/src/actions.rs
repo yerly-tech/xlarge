@@ -25,3 +25,18 @@ fn holds(page: &Page, words: &[&str]) -> bool {
 fn out<T: Serialize>(value: &T) -> Result<serde_json::Value> {
     serde_json::to_value(value).map_err(|_| AppError::internal("action.bad_output"))
 }
+
+use xlarge_platform::registry::WriteCompany;
+
+pub const WRITE_COMPANIES: &[WriteCompany] = &[WriteCompany {
+    action: "manufacturing.make",
+    fields: &["bill"],
+    resolve: |ctx, input| {
+        Box::pin(async move {
+            let bill: String = xlarge_platform::wire::read(input["bill"].clone())?;
+            Ok(Some(
+                crate::making::bill_row(ctx.handle(), &bill).await?.company,
+            ))
+        })
+    },
+}];

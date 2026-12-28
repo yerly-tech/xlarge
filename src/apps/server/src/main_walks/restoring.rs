@@ -979,3 +979,52 @@ async fn a_place_in_transit_without_a_warehouse_is_put_right_once() -> Result<()
     assert_eq!(stock_rows(&handle).await?, rows, "a second start wrote");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_restored_journal_does_not_inherit_the_exporters_completion() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    provision(&db, acme()).await?;
+    let handle = db.tenant_as_server(&TenantId::parse("acme")?).await?;
+    crate::modules::enable(&handle, "accounting").await?;
+    // A pre-pair posting, even though the takeout claims to be current.
+    handle
+        .conn()
+        .query(
+            "CREATE account:legacy SET code = '100.OLD', name = 'Legacy', kind = 'asset';
+             DEFINE FIELD OVERWRITE ledger ON journal_entry TYPE option<string>;
+             CREATE journal_entry:legacy SET number = 'OLD', day = '2026-09-30',
+                 period = '2026-09', description = 'Opening', source = 'manual',
+                 created_by = 'owner', lines = [
+                     { account: account:legacy, debit: 1dec, credit: 0dec },
+                     { account: account:legacy, debit: 0dec, credit: 1dec }
+                 ];",
+        )
+        .await?
+        .check()?;
+    let takeout = tenant::export(&db, &store, "acme").await?;
+    let (restored, _) = restore(&db, &store, "acme_back", "Acme", &takeout, "acme.xlarge").await?;
+    let back = db.tenant(&restored.id()?).await?;
+    let mut answer = back
+        .conn()
+        .query(
+            "SELECT VALUE ledger FROM journal_entry WHERE base = journal_entry:legacy;
+             RETURN _schema_version:accounting.backfill;
+             RETURN journal_entry:legacy.ledger;",
+        )
+        .await?
+        .check()?;
+    assert_eq!(answer.take::<Vec<String>>(0)?, ["TFRS_IFRS"]);
+    assert_eq!(answer.take::<Option<String>>(2)?.as_deref(), Some("VUK"));
+    assert_eq!(answer.take::<Option<i64>>(1)?, Some(1));
+    // The original workspace still has the finished mark and the gap.
+    // The single-workspace operator command explicitly checks it again.
+    schema_command(&db, Some("acme".into()), false).await?;
+    let repaired: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE ledger FROM journal_entry WHERE base = journal_entry:legacy")
+        .await?
+        .take(0)?;
+    assert_eq!(repaired, ["TFRS_IFRS"]);
+    Ok(())
+}

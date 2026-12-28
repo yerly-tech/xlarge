@@ -119,10 +119,11 @@ pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Inv
         None
     } else {
         let at = places_of(handle, &found.row.base_currency).await?;
-        Some(super::figures::based(
+        Some(super::at_issue(
             found.net,
             found.vat,
             found.withheld,
+            plug,
             rate,
             at,
         )?)

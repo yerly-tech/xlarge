@@ -203,21 +203,9 @@ fn money(text: &str) -> Decimal {
 async fn an_opening_entry_is_one_and_a_difference_writes_nothing() -> Result<()> {
     let world = World::new().await?;
     let owner = world.owner().await?;
-    let partners = world.attach(&owner, "partners.csv").await?;
-    let products = world.attach(&owner, "products.csv").await?;
-    let accounts = world.attach(&owner, "accounts.csv").await?;
-    let invoices = world.attach(&owner, "invoices.csv").await?;
-    let opening = world.attach(&owner, "opening.csv").await?;
+    let [partners, products, accounts, invoices, pdfs, opening] =
+        with_attachments(&world, &owner).await?;
     let off = world.attach(&owner, "opening-off.csv").await?;
-    let pdf = std::fs::read(fixture("pdfs/invoice_1.pdf")).expect("the sample pdf");
-    let pdfs = world
-        .hold(
-            &owner,
-            "invoices.zip",
-            pdf_zip(&[("pdfs/invoice_1.pdf", &pdf)]),
-            "application/zip",
-        )
-        .await?;
     let body = files(
         &partners,
         &products,
@@ -292,10 +280,22 @@ async fn an_opening_entry_is_one_and_a_difference_writes_nothing() -> Result<()>
         "{preview}"
     );
 
+    let completion = || async {
+        world
+            .handle
+            .conn()
+            .query("RETURN _schema_version:accounting.backfill")
+            .await?
+            .take::<Option<i64>>(0)
+    };
+    assert_eq!(completion().await?, Some(1), "preview keeps the mark");
     let report = world
         .registry
         .call(&owner, "erp_import.commit", body.clone())
         .await?;
+    assert_eq!(completion().await?, None);
+    xlarge_module_accounting::migrate(&world.handle).await?;
+    assert_eq!(completion().await?, Some(1));
     quiet(&report);
     assert_eq!(row(&report, "opening", "2026-01-31")["outcome"], "created");
     assert_eq!(
@@ -576,11 +576,14 @@ async fn an_opening_whose_link_failed_is_linked_on_the_retry_not_posted_again() 
         .registry
         .call(&owner, "erp_import.preview", body.clone())
         .await?;
+    // Put a peer's completion between the start and the failed link.
     world
         .handle
         .conn()
         .query(
-            "DEFINE EVENT OVERWRITE test_refuses_opening_link ON TABLE erp_import_link
+            "DEFINE EVENT finish_pass ON journal_entry WHEN $event = 'CREATE'
+             THEN { UPDATE _schema_version:accounting SET backfill = 1 };
+             DEFINE EVENT OVERWRITE test_refuses_opening_link ON TABLE erp_import_link
              WHEN $event = 'CREATE' AND $after.kind = 'opening'
              THEN { THROW '{\"code\":\"test.link_down\"}' };",
         )
@@ -594,6 +597,13 @@ async fn an_opening_whose_link_failed_is_linked_on_the_retry_not_posted_again() 
         .call(&owner, "erp_import.commit", body.clone())
         .await;
     assert!(cut.is_err(), "{cut:?}");
+    let mark: Option<i64> = world
+        .handle
+        .conn()
+        .query("RETURN _schema_version:accounting.backfill")
+        .await?
+        .take(0)?;
+    assert_eq!(mark, None);
     assert_eq!(
         count(&world.handle, "journal_entry").await?,
         journals_before + 2,
@@ -602,7 +612,10 @@ async fn an_opening_whose_link_failed_is_linked_on_the_retry_not_posted_again() 
     world
         .handle
         .conn()
-        .query("REMOVE EVENT test_refuses_opening_link ON TABLE erp_import_link;")
+        .query(
+            "REMOVE EVENT finish_pass ON journal_entry;
+             REMOVE EVENT test_refuses_opening_link ON TABLE erp_import_link;",
+        )
         .await
         .map_err(AppError::from)?
         .check()
@@ -769,4 +782,79 @@ async fn opening_link(handle: &Handle, day: &str) -> Result<Option<String>> {
         .map_err(AppError::from)?;
     assert!(found.len() <= 1, "{found:?}");
     Ok(found.into_iter().next())
+}
+
+async fn with_attachments(world: &World, owner: &Ctx) -> Result<[String; 6]> {
+    let partners = world.attach(owner, "partners.csv").await?;
+    let products = world.attach(owner, "products.csv").await?;
+    let accounts = world.attach(owner, "accounts.csv").await?;
+    let invoices = world.attach(owner, "invoices.csv").await?;
+    let opening = world.attach(owner, "opening.csv").await?;
+    let pdf = std::fs::read(fixture("pdfs/invoice_1.pdf")).expect("the sample pdf");
+    let pdfs = world
+        .hold(
+            owner,
+            "invoices.zip",
+            pdf_zip(&[("pdfs/invoice_1.pdf", &pdf)]),
+            "application/zip",
+        )
+        .await?;
+    Ok([partners, products, accounts, invoices, pdfs, opening])
+}
+
+#[tokio::test]
+async fn an_opening_cut_after_its_attachment_cannot_keep_a_peer_mark() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.owner().await?;
+    let [partners, products, accounts, invoices, pdfs, opening] =
+        with_attachments(&world, &owner).await?;
+    let body = files(
+        &partners,
+        &products,
+        &accounts,
+        &invoices,
+        &pdfs,
+        &opening,
+        "2026-01-31",
+    );
+    world
+        .registry
+        .call(&owner, "erp_import.preview", body.clone())
+        .await?;
+    let peer = world.db.tenant_as_server(&TenantId::parse("acme")?).await?;
+    let before = count(&peer, "attachment").await?;
+    let module = xlarge_module_accounting::manifest()?;
+    let mut ran = false;
+    {
+        let load = world.registry.call(&owner, "erp_import.commit", body);
+        tokio::pin!(load);
+        tokio::select! {
+            result = &mut load => panic!("load finished before the cut: {result:?}"),
+            seen = tokio::time::timeout(xlarge_platform::db::TEST_BUDGET, async {
+                while count(&peer, "attachment").await? == before {
+                    tokio::task::yield_now().await;
+                }
+                Ok::<_, AppError>(())
+            }) => seen.expect("invoice attachment")?,
+        }
+        // Both handles share the in-process schema lock, which the paused
+        // writer may hold. A peer only needs to finish the post-schema pass.
+        tokio::time::timeout(
+            xlarge_platform::db::TEST_BUDGET,
+            xlarge_platform::schema::backfill(&peer, &module, 1, async {
+                ran = true;
+                Ok(())
+            }),
+        )
+        .await
+        .expect("peer pass")?;
+    }
+    assert!(ran);
+    let mark: Option<i64> = peer
+        .conn()
+        .query("RETURN _schema_version:accounting.backfill")
+        .await?
+        .take(0)?;
+    assert_eq!(mark, None);
+    Ok(())
 }

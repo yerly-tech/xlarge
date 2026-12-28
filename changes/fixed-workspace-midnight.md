@@ -1,0 +1,3 @@
+- Overtime and payroll count a night shift once, on the day it started, even when the next day's clock-out falls outside the requested week or month. A corrected clock-in resumes work after a break without overlapping hours already running. Without a clock-out, the shift stops at midnight in the workspace's time zone.
+- Mailing segment counts now include consent from today on the same day that sending does, in the workspace's time zone.
+- When two people first save the same website at once, the second sees a version conflict and the first save is kept.

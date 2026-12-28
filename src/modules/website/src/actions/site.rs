@@ -175,7 +175,16 @@ async fn create_site(
         .bind(("footer", stored_snippet(change.footer_code.as_ref())))
         .await
         .map_err(AppError::from)?;
-    let row: Option<Site> = response.take(0).map_err(AppError::from)?;
+    // Two first saves can both see an empty site. The second editor is
+    // stale just as if another editor had advanced an existing version.
+    let row: Option<Site> = response
+        .take(0)
+        .map_err(|err| match err.already_exists_details() {
+            Some(surrealdb::types::AlreadyExistsError::Record { id }) if id == "site:site" => {
+                stale_or_gone("site")
+            }
+            _ => AppError::from(err),
+        })?;
     row.ok_or_else(|| AppError::internal("website.not_created"))
 }
 
@@ -264,5 +273,36 @@ fn host_of(raw: &str) -> Result<String> {
         Ok(host)
     } else {
         Err(AppError::new("website.bad_domain").on_field("domain"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xlarge_platform::clock::Clock;
+    use xlarge_platform::db::{Db, TenantId};
+
+    #[tokio::test]
+    async fn two_first_saves_leave_the_winner_intact() -> Result<()> {
+        let db = Db::in_memory()
+            .await?
+            .with_clock(Clock::fixed("2026-12-27T21:05:00Z").expect("an instant"));
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        xlarge_platform::identity::migrate(&handle).await?;
+        crate::migrate(&handle).await?;
+
+        // Both editors read an empty site. Run their inserts in a known order.
+        let mut change = SiteChange {
+            title: "First".into(),
+            ..SiteChange::default()
+        };
+        create_site(&handle, &change, None, false, "default").await?;
+        change.title = "Second".into();
+        let lost = create_site(&handle, &change, None, false, "default")
+            .await
+            .expect_err("lost the race");
+        assert_eq!(lost.code, "website.stale");
+        assert_eq!(stored(&handle).await?.expect("site").title, "First");
+        Ok(())
     }
 }

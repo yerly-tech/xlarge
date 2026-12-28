@@ -586,3 +586,49 @@ async fn an_objective_stays_behind_its_company() -> Result<()> {
     assert!(listed.rows.iter().all(|one| one.row.id != southern.row.id));
     Ok(())
 }
+
+/// Each delete fires the real history event. Seeding and counting stay
+/// outside the clock, so a scan per result dominates the old path.
+#[tokio::test]
+async fn deleting_results_does_not_scan_unrelated_history_per_result() -> Result<()> {
+    use std::time::{Duration, Instant};
+    use xlarge_platform::error::AppError;
+
+    let db = Db::in_memory().await?;
+    let handle = workspace(&db, "acme").await?;
+    handle.conn().query(
+        "CREATE objective:quarter SET title = 'Calls', period = '2026', created_by = app_user:mia;
+         INSERT INTO key_result (<array>0..65).map(|$n| {
+             id: $n, objective: objective:quarter, title: 'Calls',
+             target_value: 10dec, current_value: 1dec
+         }) RETURN NONE;
+         INSERT INTO key_result_value (<array>0..20000).map(|$n| {
+             key_result: type::record('key_result', math::min([$n, 64])),
+             value: 1dec, measured_on: '2026-01-01', written_by: app_user:mia
+         }) RETURN NONE;"
+    ).await.map_err(AppError::from)?.check().map_err(AppError::from)?;
+
+    let start = Instant::now();
+    handle
+        .conn()
+        .query("LET $ids = (<array>0..64).map(|$n| type::record('key_result', $n)); DELETE $ids;")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let elapsed = start.elapsed();
+    let mut response = handle
+        .conn()
+        .query("SELECT VALUE count() FROM key_result_value GROUP ALL")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let left: Vec<i64> = response.take(0).map_err(AppError::from)?;
+    assert_eq!(left, [19_936]);
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "64 deletes took {elapsed:?}"
+    );
+    Ok(())
+}

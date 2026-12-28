@@ -128,10 +128,9 @@ pub async fn delete_account(handle: &Handle, user_id: &str) -> Result<()> {
              DELETE ldap_link WHERE user = type::record('app_user', $id);
              -- A browser they asked to be told on (spec 178, B47), and the
              -- auth secret sealed for that browser.
-             DELETE push_auth WHERE endpoint IN (
-                 SELECT VALUE endpoint FROM push_subscription
-                 WHERE user = type::record('app_user', $id)
-             );
+             LET $endpoints = (SELECT VALUE endpoint FROM push_subscription
+                 WHERE user = type::record('app_user', $id));
+             DELETE (SELECT VALUE id FROM push_auth WHERE endpoint IN $endpoints);
              DELETE push_subscription WHERE user = type::record('app_user', $id);
              -- Their menu, which is theirs and not the workspace's (spec 153).
              DELETE type::record('menu_choice', $id);
@@ -163,7 +162,8 @@ pub async fn delete_account(handle: &Handle, user_id: &str) -> Result<()> {
              UPDATE talk_message SET by = NONE WHERE by = $id;
              DELETE talk_reader WHERE person = $id;
              LET $chats = SELECT VALUE id FROM chat WHERE one = $id OR other = $id;
-             DELETE notification WHERE link IN (SELECT VALUE 'chat:' + record::id(id) FROM $chats);
+             LET $links = (SELECT VALUE 'chat:' + record::id(id) FROM $chats);
+             DELETE (SELECT VALUE id FROM notification WHERE link IN $links);
              DELETE chat_message WHERE talk IN $chats;
              DELETE chat_reader WHERE talk IN $chats;
              DELETE chat WHERE id IN $chats;

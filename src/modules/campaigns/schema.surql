@@ -1,3 +1,5 @@
+-- campaigns, schema version 10: withdraw consent by the erased record id.
+--
 -- campaigns, schema version 9 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 8 stay.
 --
@@ -147,8 +149,8 @@ DEFINE EVENT OVERWRITE contact_consent_erasure_withdraws ON TABLE contact_consen
     WHEN $event = "UPDATE" AND $before.address != NONE AND $after.address = NONE
          AND $after.address_hash != NONE AND $after.withdrawn_on = NONE
     THEN {
-        UPDATE contact_consent SET withdrawn_on = time::format(time::now(), '%Y-%m-%d')
-            WHERE id = $after.id;
+        UPDATE type::record('contact_consent', record::id($after.id))
+            SET withdrawn_on = time::format(time::now(), '%Y-%m-%d');
     };
 
 -- ───────────────────────────── return ─────────────────────────────
@@ -389,8 +391,8 @@ DEFINE EVENT OVERWRITE iys_approval_has_validity ON TABLE iys_evidence
 DEFINE EVENT OVERWRITE iys_erasure_withdraws ON TABLE iys_evidence
     WHEN $event = 'UPDATE' AND $before.phone != NONE AND $after.phone = NONE
     THEN {
-        UPDATE iys_evidence SET status = 'withdrawn', withdrawn_at = time::now()
-            WHERE id = $after.id;
+        UPDATE type::record('iys_evidence', record::id($after.id))
+            SET status = 'withdrawn', withdrawn_at = time::now();
     };
 
 -- spec 201: existing campaigns keep their legacy lack of an expiry visible;

@@ -2,7 +2,7 @@ key = "documents"
 name = "Documents"
 group = "quality"
 edition = "community"
-schema_version = 3
+schema_version = 4
 # A document may concern a partner, and a contract is with one, in a
 # currency the workspace offers.
 depends_on = ["partners", "currency"]

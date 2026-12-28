@@ -124,13 +124,6 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
     if paid_on > ctx.today().to_string() {
         return Err(AppError::new("invoice.paid_in_the_future").on_field("paidOn"));
     }
-    // The lira this payment takes off the receivable, its share of what the
-    // invoice put there (the receivables spec, section 3), and the lira that
-    // arrived: that share and the difference the rate of the payment day
-    // (the latest one typed on or before it) makes on the amount against the
-    // invoice's rate, so equal rates bring exactly what 120 gives up. No rate
-    // at all is refused by name: the invoice's rate in its place would hide
-    // the difference.
     let standing = crate::allocation::standing(handle, &invoice, None).await?;
     let settled = standing.takes(crate::allocation::minor(input.amount, places)?)?;
     let cash_rate = if invoice
@@ -146,15 +139,22 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
                 .map_err(|err| err.on_field("paidOn"))?,
         )
     };
-    let difference = match (cash_rate, invoice.row.rate) {
-        (Some(paid_at), Some(issued_at)) => crate::allocation::converted(
-            input.amount,
-            Some(paid_at - issued_at),
-            standing.base_places,
-        )?,
-        _ => 0,
+    let cash = match (cash_rate, standing.rate) {
+        // Only live instalments share rounding.
+        (Some(paid), Some(issued))
+            if standing.credits.lines.is_empty()
+                && invoice.gross != invoice.withheld
+                && (input.amount < invoice.open || !invoice.paid.is_zero()) =>
+        {
+            let difference = crate::allocation::converted(
+                input.amount,
+                Some(paid - issued),
+                standing.base_places,
+            )?;
+            crate::allocation::plus(settled, difference)?
+        }
+        _ => crate::allocation::converted(input.amount, cash_rate, standing.base_places)?,
     };
-    let cash = crate::allocation::plus(settled, difference)?;
     let id = ids::new_id();
     Ok(PaymentWrite {
         values: serde_json::json!({
@@ -203,7 +203,9 @@ pub(crate) const PAYMENT_VOIDED: &str =
          RETURN VALUE id);
      IF array::len($voided) = 0 { THROW '{\"code\":\"invoice.no_such_payment\",\"field\":\"id\"}' };
      LET $moved = (UPDATE type::record('invoice', $voided_payment.invoice) SET version = version + 1,
-         settlement_fx = array::concat(settlement_fx ?? [], $voided_payment.differences)
+         settlement_fx = array::concat(settlement_fx ?? [], $voided_payment.differences),
+         reversal_closings = IF array::len($voided_payment.closings) = 0 THEN reversal_closings
+             ELSE array::concat(reversal_closings ?? [], $voided_payment.closings) END
          WHERE version = $voided_payment.seen AND ($xl_open = true OR record::id(company ?? type::record('company', 'the')) IN $xl_companies) RETURN VALUE id);
      IF array::len($moved) = 0 { THROW '{\"code\":\"invoice.stale\",\"field\":\"version\"}' };";
 
@@ -225,7 +227,15 @@ pub(crate) async fn void_write(ctx: &Ctx, input: Voiding) -> Result<serde_json::
     let reason = tidy(input.void_reason)
         .ok_or_else(|| AppError::new("invoice.void_needs_a_reason").on_field("voidReason"))?;
     let invoice = crate::invoices::get(handle, &found.invoice).await?;
-    let standing = crate::allocation::standing(handle, &invoice, Some(&found.id)).await?;
+    let mut standing = crate::allocation::standing(handle, &invoice, Some(&found.id)).await?;
+    let lines = crate::allocation::reversible(&invoice.lines, standing.places)?;
+    let closings = standing.adjust(
+        &format!("void_payment:{}", found.id),
+        None,
+        &lines,
+        &ctx.today().to_string(),
+        crate::allocation::words(ctx.language(), &invoice, &standing.credits),
+    )?;
     let differences = standing.closing_fx(
         0,
         0,
@@ -235,6 +245,7 @@ pub(crate) async fn void_write(ctx: &Ctx, input: Voiding) -> Result<serde_json::
     Ok(serde_json::json!({
         "seen": standing.version,
         "differences": differences,
+        "closings": closings,
         "id": found.id,
         "invoice": found.invoice,
         "by": ctx.principal().user,
@@ -335,9 +346,14 @@ pub(crate) async fn refund_write(
     } else {
         Some(rate_of(handle, &row.currency, &refunded_on).await?)
     };
+    let amount_paid = crate::allocation::minor(paid.amount, places)?;
     let receipt = crate::allocation::Receipt {
-        amount: crate::allocation::minor(paid.amount, places)?,
-        cash: paid.base_cash,
+        amount: amount_paid,
+        cash: if cash_rate.is_none() {
+            amount_paid
+        } else {
+            paid.base_cash
+        },
         rate: paid.cash_rate,
         returned_at_rate: paid
             .given

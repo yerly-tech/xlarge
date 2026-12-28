@@ -90,6 +90,7 @@ pub(crate) async fn standing(handle: &Handle, document: &str) -> Result<Option<P
         .query(format!(
             "SELECT record::id(id) AS id, math::sum(lines.debit) AS gross,
                     array::map(lines, |$line| {{ account: record::id($line.account),
+                        partner: IF $line.partner = NONE THEN NONE ELSE record::id($line.partner) END,
                         debit: $line.debit, credit: $line.credit }}) AS lines
              FROM journal_entry
              WHERE document = $document AND source = 'posting'

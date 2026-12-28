@@ -1,3 +1,5 @@
+-- accounting, schema version 41: index the budget check made for each journal line.
+--
 -- The ledger (spec 027): accounts, the journal, periods and posting profiles.
 --
 -- Every rule the previous system kept in one Rust function is kept here, so a
@@ -720,6 +722,7 @@ DEFINE FIELD OVERWRITE amount ON budget_line TYPE decimal ASSERT $value > 0dec;
 DEFINE FIELD OVERWRITE places ON budget_line TYPE option<int>
     ASSERT $value = NONE OR ($value >= 0 AND $value <= 4);
 DEFINE FIELD OVERWRITE version ON budget_line TYPE int DEFAULT 1;
+DEFINE INDEX OVERWRITE budget_line_account ON budget_line FIELDS account;
 DEFINE INDEX OVERWRITE budget_line_once ON budget_line FIELDS budget, account, analytic UNIQUE;
 DEFINE EVENT OVERWRITE budget_line_held_once ON TABLE budget_line
     WHEN $event = "CREATE"

@@ -32,18 +32,23 @@ pub use policy::{
 };
 pub(crate) use request::ran_with_record;
 pub use request::{
-    ApprovedWrite, Asking, Requests, approved_write, ask, asked_for_any, assign_companies,
-    belongs_to, ran, requests_in, waiting_under,
+    ApprovedWrite, Asking, RequestOutcome, Requests, WaitingRequest, approved_write, ask,
+    asked_for_any, assign_companies, belongs_to, outcomes, ran, requests_in, waiting_under,
+    waiting_under_with_company,
 };
 pub(crate) use standing::{Standing, standings};
 pub use waiting::{Pending, Waiting, inbox, inbox_page, pending_asked_by, waiting_for, waiting_on};
 
 use request::checked;
+pub(crate) use request::{asked_for_write, write_destination};
 use waiting::of_their_companies;
 
 /// Every row of `$asks` written as a request and its steps.
 const WRITE_REQUESTS: &str = "
     FOR $ask IN $asks {
+        IF record::exists(type::record('company', $ask.company)) = false {
+            THROW '{\"code\":\"identity.not_in_company\"}'
+        };
         LET $request = type::record('approval_request', $ask.id);
         CREATE $request SET
             subject = $ask.subject,

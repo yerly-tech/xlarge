@@ -364,7 +364,7 @@ fn the_blind_mode_lows_are_in_the_client() {
         "a filter chip is labelled by its field, not the generic change word"
     );
     assert!(
-        report.contains("aria-label={t(chip.label)}"),
+        report.contains("aria-label={t(chip().label)}"),
         "a filter chip's input is labelled by its field"
     );
     assert!(

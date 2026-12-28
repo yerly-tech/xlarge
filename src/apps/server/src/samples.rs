@@ -186,14 +186,19 @@ async fn sow_set(
     let today = owner.today().date;
     let mut saved: BTreeMap<String, Value> = BTreeMap::new();
     let mut written = 0;
-    for step in set.step.iter().chain(history.step.iter()) {
-        if write_step(registry, owner, step, language, today, &mut saved).await? {
-            written += 1;
+    // Both individual steps and the history can edit stored orders directly.
+    xlarge_platform::schema::importing(owner.handle(), async {
+        for step in set.step.iter().chain(history.step.iter()) {
+            if write_step(registry, owner, step, language, today, &mut saved).await? {
+                written += 1;
+            }
         }
-    }
-    for age in &history.age {
-        written += apply_age(owner, age, today, &saved).await?;
-    }
+        for age in &history.age {
+            written += apply_age(owner, age, today, &saved).await?;
+        }
+        Ok(())
+    })
+    .await?;
     Ok((written, saved))
 }
 
@@ -278,17 +283,15 @@ async fn apply_age(
         let assignments = assignments.join(", ");
         let mut query = owner
             .handle()
-            .conn()
-            .query(format!(
+            .guarded(format!(
                 "UPDATE type::record($table, $id) SET {assignments};"
             ))
-            .bind(("table", age.table.clone()))
-            .bind(("id", id));
+            .bind("table", &age.table)
+            .bind("id", id);
         for (at, field) in fields.iter().enumerate() {
-            query = query.bind((format!("v{at}"), values[field].clone()));
+            query = query.bind(format!("v{at}"), &values[field]);
         }
-        let response = query.await.map_err(AppError::from)?;
-        response.check().map_err(AppError::from)?;
+        query.run().await?;
         written += 1;
     }
     Ok(written)
@@ -905,6 +908,14 @@ mod tests {
         let ctx = general_workspace(&db, "general_day").await;
         let started = std::time::Instant::now();
         let written = sow_for_show(&ctx, "general", "en").await.expect("sown");
+        assert!(
+            rows_of(
+                ctx.handle(),
+                "SELECT id FROM _schema_version WHERE backfill != NONE"
+            )
+            .await
+            .is_empty()
+        );
         println!(
             "GENERAL sow written={written} elapsed={:?}",
             started.elapsed()

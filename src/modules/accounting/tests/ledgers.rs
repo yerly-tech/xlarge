@@ -619,3 +619,166 @@ async fn only_the_fixed_ledger_kinds_and_vuk_labelling_are_allowed() -> Result<(
     assert!(wrong_base.is_err());
     Ok(())
 }
+
+async fn completion(handle: &Handle) -> Result<Option<i64>> {
+    Ok(handle
+        .conn()
+        .query("RETURN _schema_version:accounting.backfill")
+        .await?
+        .take(0)?)
+}
+
+#[tokio::test]
+async fn an_old_server_can_post_after_the_new_one_finished() -> Result<()> {
+    let world = ready().await?;
+    let handle = &world.handle;
+    let old = world.ctx.db().tenant_as_server(world.ctx.tenant()).await?;
+    let cash = ledger::by_code(handle, "100").await?.unwrap().id;
+    for number in ["rolling", "rollback", "still_running"] {
+        if number == "rollback" {
+            old.conn()
+                .query(
+                    "UPSERT _schema_version:accounting CONTENT {
+                    module: 'accounting', version: 29, applied_at: time::now(), fingerprint: 'old'
+                };",
+                )
+                .await?
+                .check()?;
+        }
+        // An old start leaves a newer schema alone. Its post names no ledger.
+        old.conn()
+            .query(
+                "CREATE type::record('journal_entry', $number) SET number = $number,
+                day = '2026-10-01', period = '2026-10', description = 'Opening',
+                source = 'manual', created_by = 'owner', lines = [
+                    { account: type::record('account', $cash), debit: 1dec, credit: 0dec },
+                    { account: type::record('account', $cash), debit: 0dec, credit: 1dec }
+                ], created_at = d'2026-10-01T00:00:00Z';",
+            )
+            .bind(("cash", cash.clone()))
+            .bind(("number", number))
+            .await?
+            .check()?;
+        if number == "still_running" {
+            handle
+                .conn()
+                .query("DEFINE EVENT cut ON ledger_backfill_active WHEN true THEN { THROW 'cut' };")
+                .await?
+                .check()?;
+            assert!(xlarge_module_accounting::migrate(handle).await.is_err());
+            assert_eq!(completion(handle).await?, None);
+            handle
+                .conn()
+                .query("REMOVE EVENT cut ON ledger_backfill_active")
+                .await?
+                .check()?;
+        }
+        xlarge_module_accounting::migrate(handle).await?;
+        let rows = stored(handle).await?;
+        let base = entry(&rows, number, "VUK");
+        assert_mirror(base, mirror_of(&rows, base));
+        assert_eq!(completion(handle).await?, Some(1));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_start_does_not_open_the_ledger_backfill() -> Result<()> {
+    let world = ready().await?;
+    ledger::add_entry(&world.ctx, hand("probe")).await?;
+    // A computed field cannot be indexed. Poison both mirror reads and
+    // the transaction that labels legacy rows, independently.
+    world.handle.conn().query(
+        "REMOVE INDEX journal_entry_number ON journal_entry;
+         REMOVE INDEX journal_entry_posted_once ON journal_entry;
+         DEFINE FIELD OVERWRITE ledger ON journal_entry COMPUTED { THROW 'ledger read' };
+         DEFINE EVENT refuse_backfill ON ledger_backfill_active WHEN true THEN { THROW 'ledger touched' };"
+    ).await?.check()?;
+    assert!(
+        world
+            .handle
+            .conn()
+            .query("SELECT ledger FROM journal_entry")
+            .await?
+            .check()
+            .is_err()
+    );
+    assert!(!xlarge_module_accounting::migrate(&world.handle).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_servers_finish_the_same_ledger_version() -> Result<()> {
+    let world = ready().await?;
+    let handle = &world.handle;
+    without_mirrors(&world).await?;
+    let peer = world
+        .ctx
+        .db()
+        .tenant_as_server(&TenantId::parse("acme")?)
+        .await?;
+    let (first, second) = tokio::join!(
+        xlarge_module_accounting::migrate(handle),
+        xlarge_module_accounting::migrate(&peer)
+    );
+    assert!(!first?);
+    assert!(!second?);
+    assert_eq!(stored(handle).await?.len(), 4);
+    assert_eq!(completion(handle).await?, Some(1));
+    Ok(())
+}
+
+async fn without_mirrors(world: &World) -> Result<()> {
+    ledger::add_entry(&world.ctx, hand("first")).await?;
+    ledger::add_entry(&world.ctx, hand("second")).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "REMOVE EVENT journal_entry_is_kept ON TABLE journal_entry;
+             DELETE journal_entry WHERE ledger = 'TFRS_IFRS';
+             UPDATE _schema_version:accounting SET fingerprint = NONE;",
+        )
+        .await?
+        .check()?;
+    // Stop between the version write and the first repair, as on an upgrade.
+    let module = xlarge_module_accounting::manifest()?;
+    xlarge_platform::schema::apply(
+        &world.handle,
+        &module.key,
+        module.schema_version,
+        xlarge_module_accounting::SCHEMA,
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cut_after_one_mirror_leaves_the_repair_due() -> Result<()> {
+    let world = ready().await?;
+    let handle = &world.handle;
+    without_mirrors(&world).await?;
+    handle
+        .conn()
+        .query(
+            "DEFINE EVENT cut ON TABLE journal_entry WHEN $after.ledger = 'TFRS_IFRS' THEN {
+             IF array::len((SELECT VALUE id FROM journal_entry WHERE ledger = 'TFRS_IFRS')) > 1 {
+                 THROW 'cut'
+             };
+         };",
+        )
+        .await?
+        .check()?;
+    assert!(xlarge_module_accounting::migrate(handle).await.is_err());
+    assert_eq!(stored(handle).await?.len(), 3);
+    assert_eq!(completion(handle).await?, None);
+    handle
+        .conn()
+        .query("REMOVE EVENT cut ON TABLE journal_entry")
+        .await?
+        .check()?;
+    assert!(!xlarge_module_accounting::migrate(handle).await?);
+    assert_eq!(stored(handle).await?.len(), 4);
+    assert_eq!(completion(handle).await?, Some(1));
+    Ok(())
+}

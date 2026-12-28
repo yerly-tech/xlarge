@@ -1,3 +1,5 @@
+-- procedures, schema version 2: look up the draft by record id for each new step.
+--
 -- procedures, schema version 1 (spec 107): a versioned template of steps,
 -- and an execution whose approval is a second person's. Applying this twice
 -- must change nothing.
@@ -41,7 +43,7 @@ DEFINE FIELD OVERWRITE check_label ON procedure_step TYPE string READONLY
 DEFINE EVENT OVERWRITE procedure_step_only_on_a_draft ON TABLE procedure_step
     WHEN $event = "CREATE"
     THEN {
-        LET $state = (SELECT VALUE state FROM procedure WHERE id = $after.procedure)[0];
+        LET $state = $after.procedure.state;
         IF $state != 'draft' {
             THROW '{"code":"procedures.active"}'
         };

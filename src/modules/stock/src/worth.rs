@@ -442,7 +442,8 @@ mod tests {
             .collect();
         assert_eq!(bodies.len(), 2, "the event's and the catch-up's");
         assert_eq!(bodies[0], bodies[1]);
-        assert!(bodies[0].contains("DELETE stock_move_cost"));
+        assert!(bodies[0].contains("SELECT VALUE id FROM stock_move_cost WHERE move = $move_id"));
+        assert!(bodies[0].contains("DELETE type::record('stock_move_cost',"));
         assert!(bodies[0].contains("CREATE stock_move_cost"));
     }
 }
