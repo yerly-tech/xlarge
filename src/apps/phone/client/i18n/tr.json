@@ -13,6 +13,7 @@
   "connect.checking": "Sunucu denetleniyor…",
   "action.back": "Geri",
   "action.retry": "Tekrar dene",
+  "action.looking": "Arama sürüyor…",
   "action.more": "Daha fazla göster",
   "action.dismiss": "Kapat",
   "bar.server": "Bağlı olduğunuz sunucu:",

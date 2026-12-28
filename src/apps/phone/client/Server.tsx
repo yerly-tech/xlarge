@@ -110,7 +110,10 @@ export function Server(props: {
               }}
             >
               <A2uiSurface store={page.surface} registry={page.registry} />
-              <If when={page.hasMore()}>
+              <If when={page.looking() !== null}>
+                <Text class="px-3 py-2 text-sm text-muted-foreground">{say("action.looking")}</Text>
+              </If>
+              <If when={page.hasMore() && page.looking() === null}>
                 <Action
                   testID="more"
                   quiet

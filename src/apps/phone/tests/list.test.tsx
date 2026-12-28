@@ -2,7 +2,7 @@
 
 import { describe, expect, test, type App } from "nsh/test";
 import en from "../client/i18n/en.json";
-import { FakeServer } from "./fake";
+import { FakeServer, screen } from "./fake";
 import { place, xl } from "./steps";
 
 const ONE = "https://one.example.com";
@@ -67,6 +67,67 @@ describe("the customers", () => {
     expect(asked(app, "partners.list")).toBe(49);
     // How many, not how fast: a busy machine takes longer than a test's 30 s.
   }, 300_000);
+
+  test("a search follows empty pages and pauses after ten", async () => {
+    const { app, server } = await signedIn(5);
+    const original = server.page.bind(server);
+    server.page = (input) => {
+      const at = Number(input["cursor"] ?? 0);
+      if (input["query"] === "later" && at === 2) return original({ query: "Customer 4" });
+      return { rows: [], nextCursor: at < 10 ? String(at + 1) : null };
+    };
+    const box = "id:partners.list:table:search";
+    await app.type(box, "later");
+    await app.submit(box);
+    await app.waitFor("text:Customer 4 of one");
+    await app.waitFor("text:Customer 1 of one", { state: "gone" });
+    expect(asked(app, "partners.list")).toBe(3);
+    await app.clear(box);
+    await app.type(box, "missing");
+    await app.submit(box);
+    await app.waitFor("id:more");
+    expect(asked(app, "partners.list")).toBe(13);
+    expect(app.shows("id:partners.list:table:empty")).toBe(false);
+    await app.press("id:more");
+    await app.waitFor("id:partners.list:table:empty");
+    expect(asked(app, "partners.list")).toBe(14);
+  });
+
+  test("searches on two pages finish independently when going back", async () => {
+    const { app, server } = await signedIn(5, 2);
+    const other = "screen:partners.partner";
+    server.screens.set(other, screen(other, [
+      { component: "Card", children: ["second"] },
+      { id: "second", component: "Table", rows: { "@path": "/partners" },
+        columns: [{ field: "name", label: "partners.field.name" }],
+        rowAction: other, search: true, searchAction: "partners.list" },
+    ], { partners: [] }));
+    const original = server.page.bind(server);
+    server.page = (input) => {
+      if (input["query"] !== "first") return original(input);
+      if (!input["cursor"]) return { rows: [], nextCursor: "next" };
+      if (input["cursor"] === "next") {
+        server.slow.set("partners.list", 1200);
+        return { rows: [server.rows[2]!], nextCursor: "end" };
+      }
+      return { rows: [server.rows[4]!], nextCursor: null };
+    };
+    await app.type("id:partners.list:table:search", "first");
+    await app.submit("id:partners.list:table:search");
+    await app.waitFor("text:" + en["action.looking"]);
+    server.slow.clear();
+    await app.press("label:Customer 1 of one");
+    const box = "id:partners.partner:second:search";
+    await app.waitFor(box);
+    await app.type(box, "Customer 4");
+    await app.submit(box);
+    await app.waitFor("text:Customer 4 of one");
+    await app.back();
+    await app.waitFor("text:Customer 3 of one");
+    expect(app.shows("text:" + en["action.looking"])).toBe(false);
+    await app.press("id:more");
+    await app.waitFor("text:Customer 5 of one");
+  });
 
   test("a search asks the server, and its pages are the search's", async () => {
     const { app } = await signedIn(450);

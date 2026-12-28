@@ -93,7 +93,7 @@ for (const [width, height, name] of [
 
     await row.click();
     await page.getByLabel(text("purchase.field.qty"), { exact: true }).fill("4");
-    await page.getByRole("combobox", { name: text("purchase.field.place") }).selectOption({ label: "STOCK" });
+    await page.getByRole("combobox", { name: text("purchase.field.place") }).selectOption({ value: "STOCK" });
     await press(page.getByRole("button", { name: text("purchase.action.receive"), exact: true }));
     // The line is fully received: nothing of it is still coming. The screen
     // has other noughts (no discount), so the walk names the one it means.

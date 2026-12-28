@@ -498,11 +498,10 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
     let overtime = if ctx.workspace_has("attendance") && !users.is_empty() {
         let accounts: Vec<String> = users.values().cloned().collect();
         xlarge_module_attendance::published::overtime_of_people(
-            handle,
+            ctx,
             &accounts,
             &day_text(first),
             &last_day,
-            ctx.now(),
         )
         .await?
     } else {

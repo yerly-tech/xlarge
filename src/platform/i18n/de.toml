@@ -1,6 +1,7 @@
 # The shell's own codes: what the product says when no module is speaking.
 # A module ships its own dictionary; these belong to nobody in particular.
 
+"list.looking" = "Suche läuft weiter…"
 "list.empty" = "Noch nichts vorhanden"
 "list.name" = "Die Liste"
 "list.more" = "Mehr anzeigen"

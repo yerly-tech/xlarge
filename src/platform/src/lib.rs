@@ -231,7 +231,7 @@ pub const HELP: [&str; 78] = [
 
 /// The screens the platform itself ships. Only one for now, and it is the one
 /// screen that has to work before anybody is signed in.
-pub const SURFACES: [(&str, &str); 81] = [
+pub const SURFACES: [(&str, &str); 82] = [
     (
         "shell.dashboard",
         include_str!("../surfaces/dashboard.toml"),
@@ -258,6 +258,10 @@ pub const SURFACES: [(&str, &str); 81] = [
     (
         "reports.request",
         include_str!("../surfaces/report-request.toml"),
+    ),
+    (
+        "approvals.request",
+        include_str!("../surfaces/approvals-request.toml"),
     ),
     (
         "approvals.waiting",

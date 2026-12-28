@@ -103,6 +103,20 @@ pub const SUBJECTS: &[SubjectDef] = &[
     },
 ];
 
+/// Keep the ledger array for callers that consume the lines. The first
+/// recorded line carries the destination for the whole completed write.
+pub(super) fn move_answer(rows: &[crate::model::Move]) -> Result<serde_json::Value> {
+    let mut answer = out(&rows)?;
+    if let Some(line) = rows.first() {
+        answer[0]["next"] = if line.lot.is_some() {
+            serde_json::json!({"screen": "screen:stock.list"})
+        } else {
+            serde_json::json!({"screen": "screen:stock.on_hand", "about": {"sku": line.sku}})
+        };
+    }
+    Ok(answer)
+}
+
 pub fn definitions() -> Vec<ActionDef> {
     let moving = |name: &'static str, reason: &'static str, summary: &'static str| ActionDef {
         name,
@@ -139,7 +153,7 @@ pub fn definitions() -> Vec<ActionDef> {
                         serde_json::json!({ "sku": sku }),
                     )
                     .await;
-                    out(&rows)
+                    move_answer(&rows)
                 })
             },
             "issue" => |ctx, input| {
@@ -173,7 +187,7 @@ pub fn definitions() -> Vec<ActionDef> {
                         &ctx.today().to_string(),
                     )
                     .await?;
-                    out(&rows)
+                    move_answer(&rows)
                 })
             },
         },
@@ -206,7 +220,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let page: Page = read(input)?;
-                    out(&shelves(ctx.handle(), page).await?)
+                    super::places::choices(ctx.language(), shelves(ctx.handle(), page).await?)
                 })
             },
         },
@@ -221,7 +235,9 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: crate::delivery::ById = read(input)?;
-                    out(&location(ctx.handle(), &at.id).await?)
+                    let mut row = location(ctx.handle(), &at.id).await?;
+                    super::places::display(ctx.language(), &mut row);
+                    super::places::with_places(&ctx, out(&row)?).await
                 })
             },
         },
@@ -235,9 +251,18 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let change: LocationChange = read(input)?;
-                    ctx.remember(&location(ctx.handle(), &change.id).await?);
-                    out(&update_location(ctx.handle(), change).await?)
+                    let mut change: LocationChange = read(input)?;
+                    let mut before = location(ctx.handle(), &change.id).await?;
+                    ctx.remember(&before);
+                    // A form can send back the translated seed name with a
+                    // parent edit. Only an actual rename belongs in storage.
+                    super::places::display(ctx.language(), &mut before);
+                    if change.name.as_ref() == Some(&before.name) {
+                        change.name = None;
+                    }
+                    let mut saved = update_location(ctx.handle(), change).await?;
+                    super::places::display(ctx.language(), &mut saved);
+                    out(&saved)
                 })
             },
         },
@@ -284,7 +309,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let page: Page = read(input)?;
-                    out(&locations(ctx.handle(), page).await?)
+                    super::places::choices(ctx.language(), locations(ctx.handle(), page).await?)
                 })
             },
         },
@@ -299,7 +324,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let page: Page = read(input)?;
-                    out(&move_locations(ctx.handle(), page).await?)
+                    super::places::choices(ctx.language(), move_locations(ctx.handle(), page).await?)
                 })
             },
         },
@@ -445,7 +470,7 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let page: Page = read(input.clone())?;
                     let of: OnHandOf = read(input)?;
-                    out(&on_hand(ctx.handle(), page, of.sku.as_deref()).await?)
+                    crate::actions::with_places(&ctx, out(&on_hand(ctx.handle(), page, of.sku.as_deref()).await?)?).await
                 })
             },
         },

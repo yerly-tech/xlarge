@@ -571,6 +571,14 @@ pub(crate) async fn drawn_for(
         std::collections::HashMap::new();
     // What the screen's own list was narrowed to when it was opened, if it was.
     let mut searched_for: Option<(String, String)> = None;
+    // An optional list filter declared by the primary query applies to
+    // its companion reads too. A record screen still requires its id.
+    let filter = def
+        .query
+        .as_ref()
+        .and_then(|query| query.about.as_ref())
+        .filter(|_| def.about.is_none())
+        .and_then(|key| about.get(key)?.as_str().map(|value| (key, value)));
     if let Some(query) = &def.query {
         // A screen that shows rows is a screen that reads them, so it needs a
         // session exactly as much as the action behind it does.
@@ -595,6 +603,9 @@ pub(crate) async fn drawn_for(
                     .on_field("id")
             })?;
             input.insert(field.clone(), subject);
+        }
+        if let Some((key, value)) = filter {
+            input.insert(key.clone(), serde_json::json!(value));
         }
         if let Some(size) = query.page_size {
             input.insert("limit".into(), serde_json::json!(size));
@@ -693,6 +704,9 @@ pub(crate) async fn drawn_for(
                         .on_field("id")
                 })?;
                 input.insert(field.clone(), subject);
+            }
+            if let Some((key, value)) = filter {
+                input.insert(key.clone(), serde_json::json!(value));
             }
             if let Some(size) = read.page_size {
                 input.insert("limit".into(), serde_json::json!(size));

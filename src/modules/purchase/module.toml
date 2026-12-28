@@ -327,3 +327,9 @@ money = [
 [[automation]]
 table = "purchase_order"
 company = "company"
+
+[[approval_labels]]
+actions = ["purchase.approve", "purchase.submit", "purchase.update_order", "purchase.withdraw", "purchase.cancel", "purchase.lock_order", "purchase.unlock_order", "purchase.send_order", "purchase.set_billing", "purchase.add_line"]
+reads = "purchase.order"
+fields = ["code", "partnerName"]
+money = ["net", "currency"]

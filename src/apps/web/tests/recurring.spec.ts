@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { DEVELOPER_EMAIL, labels, openEntry, showFullMenu, signIn, unique } from "./session";
+import { DEVELOPER_EMAIL, labels, openEntry, showFullMenu, signIn, unique, workspaceToday } from "./session";
 
 // Subscriptions, a salesperson's month and the customer's answer in the portal
 // (spec 018). Every label comes from the dictionary the server sends. That a
@@ -56,9 +56,9 @@ test("a subscription is started and writes its next order now", async ({ page })
 });
 
 test("a target is set and the month shows it", async ({ page }) => {
-  await signIn(page);
+  const token = await signIn(page);
   const text = await labels(page);
-  const month = new Date().toISOString().slice(0, 7);
+  const month = (await workspaceToday(page, token)).slice(0, 7);
   await openEntry(page, text("sales.nav.performance"));
   await page.getByRole("button", { name: text("sales.action.set_target"), exact: true }).click();
   const dialog = page.getByRole("dialog");

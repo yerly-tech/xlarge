@@ -1,6 +1,7 @@
 # The shell's own codes: what the product says when no module is speaking.
 # A module ships its own dictionary; these belong to nobody in particular.
 
+"list.looking" = "Still looking…"
 "list.empty" = "Nothing here yet"
 "list.name" = "The list"
 "list.more" = "Show more"

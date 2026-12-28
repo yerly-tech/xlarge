@@ -86,7 +86,7 @@ field = "place"
 label = "purchase.field.place"
 input = "record"
 from = "stock.shelves"
-show = "path"
+show = "label"
 value = "code"
 checks = ["required"]
 

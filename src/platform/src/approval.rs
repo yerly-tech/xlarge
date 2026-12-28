@@ -37,7 +37,9 @@ pub use request::{
 };
 pub(crate) use request::{asked_again, ran_with_record};
 pub(crate) use standing::{Standing, standings};
-pub use waiting::{Pending, Waiting, inbox, inbox_page, pending_asked_by, waiting_for, waiting_on};
+pub use waiting::{
+    Pending, Waiting, current_role, inbox, inbox_page, pending_asked_by, waiting_for, waiting_on,
+};
 
 use request::checked;
 pub(crate) use request::{asked_for_write, write_destination};
