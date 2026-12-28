@@ -15,5 +15,5 @@ pub use engine::{
     STRING_MAX, WALL_SECS, digest, run, stopped_clock, version_digest,
 };
 pub use product::{
-    Build, SUBJECTS, definitions, know, offered, run_narrow, set_offered, subscriber,
+    Build, COMPANIES, SUBJECTS, definitions, know, offered, run_narrow, set_offered, subscriber,
 };

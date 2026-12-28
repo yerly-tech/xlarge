@@ -453,9 +453,20 @@ fn shown(
         && answers.get(after).and_then(|value| value.as_str()) == Some(question.when.trim())
 }
 
-/// Answer a survey: the score is kept on the applicant, the answers are not.
-pub async fn answer(handle: &Handle, input: SurveyAnswer) -> Result<SurveyResult> {
-    let token = input.token.trim().trim_start_matches("/#survey=");
+#[derive(Deserialize, SurrealValue)]
+#[serde(rename_all = "camelCase")]
+struct Link {
+    id: String,
+    applicant: String,
+    company: String,
+    #[serde(default)]
+    questions: Vec<SurveyQuestion>,
+    pass_score: i64,
+}
+
+/// The survey an unused link opens.
+async fn link_of(handle: &Handle, token: &str) -> Result<Link> {
+    let token = token.trim().trim_start_matches("/#survey=");
     a_day(token)?;
     let (open, companies) = company::bound(handle);
     let mut found = handle
@@ -475,18 +486,18 @@ pub async fn answer(handle: &Handle, input: SurveyAnswer) -> Result<SurveyResult
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    #[derive(Deserialize, SurrealValue)]
-    #[serde(rename_all = "camelCase")]
-    struct Link {
-        id: String,
-        applicant: String,
-        company: String,
-        #[serde(default)]
-        questions: Vec<SurveyQuestion>,
-        pass_score: i64,
-    }
     let one: Option<Link> = found.take(0).map_err(AppError::from)?;
-    let one = one.ok_or_else(|| AppError::not_found("recruitment.no_such_survey_link"))?;
+    one.ok_or_else(|| AppError::not_found("recruitment.no_such_survey_link"))
+}
+
+/// The company of the applicant whose survey a link opens.
+pub(crate) async fn company_of(handle: &Handle, token: &str) -> Result<String> {
+    Ok(link_of(handle, token).await?.company)
+}
+
+/// Answer a survey: the score is kept on the applicant, the answers are not.
+pub async fn answer(handle: &Handle, input: SurveyAnswer) -> Result<SurveyResult> {
+    let one = link_of(handle, &input.token).await?;
     let questions = one.questions;
     let visible: Vec<&SurveyQuestion> = questions
         .iter()

@@ -88,3 +88,55 @@ pub fn definitions() -> Vec<ActionDef> {
     all.extend(defs_settings::definitions());
     all
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &[
+            // A record named here is one every company shares.
+            "website.add_redirect",
+            "website.archive",
+            "website.choose_collect",
+            "website.create",
+            "website.create_blog",
+            "website.create_category",
+            "website.create_delivery",
+            "website.create_forum",
+            "website.create_listing",
+            "website.create_mail_template",
+            "website.create_pickup",
+            "website.create_post",
+            "website.create_posting",
+            "website.create_tag",
+            "website.moderate_answer",
+            "website.moderate_comment",
+            "website.moderate_question",
+            "website.release_event_seats",
+            "website.remind_carts",
+            "website.remove_redirect",
+            "website.restore",
+            "website.save_blocks",
+            "website.save_menu",
+            "website.save_partner",
+            "website.save_redirect",
+            "website.save_reference",
+            "website.save_shop",
+            "website.save_site",
+            "website.save_terms",
+            "website.set_extra",
+            "website.tell_waiting",
+            "website.update",
+            "website.update_blog",
+            "website.update_category",
+            "website.update_delivery",
+            "website.update_forum",
+            "website.update_listing",
+            "website.update_mail_template",
+            "website.update_pickup",
+            "website.update_post",
+            "website.update_posting",
+            "website.update_tag",
+        ],
+    };

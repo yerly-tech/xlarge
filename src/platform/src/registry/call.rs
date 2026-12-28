@@ -196,7 +196,7 @@ impl Registry {
         if let Some(expected) = approved {
             // Before even a guard or before-hook can write, compare the
             // destination as it stands now with the company that said yes.
-            let source = self.write_company(def.name);
+            let source = self.write_source(def.name);
             let owner = crate::approval::write_destination(&ctx, &input, source).await?;
             let destination = owner
                 .or_else(|| ctx.current_company())
@@ -320,13 +320,9 @@ impl Registry {
             && !ctx.principal().is_operator()
             && crate::approval::may_be_gated(def.name, def.permission)
             && let Some(opened) = opened
-            && let Some(waiting) = crate::approval::asked_for_write(
-                ctx,
-                def.name,
-                &input,
-                self.write_company(def.name),
-            )
-            .await?
+            && let Some(waiting) =
+                crate::approval::asked_for_write(ctx, def.name, &input, self.write_source(def.name))
+                    .await?
         {
             record(self, ctx, def, input, &waiting, opened).await;
             return Ok(asked(waiting));

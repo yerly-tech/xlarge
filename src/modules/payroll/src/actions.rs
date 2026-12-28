@@ -435,3 +435,19 @@ pub fn definitions() -> Vec<ActionDef> {
         },
     ]
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[("payroll.change_line", "id", "payroll_line")],
+        current: &[
+            "payroll.accept",
+            "payroll.add_card",
+            "payroll.add_rate",
+            "payroll.create_run",
+            "payroll.delete_rate",
+            "payroll.load_file",
+            "payroll.set_settings",
+        ],
+    };

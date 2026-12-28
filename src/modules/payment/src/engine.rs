@@ -263,7 +263,7 @@ fn counts(
 /// invoice, quote or sales order, read through the company wall. A document
 /// of a kind every company shares (a shop cart, a course, an event), and one
 /// this request does not see, is paid to the company the request works in.
-async fn document_company(ctx: &Ctx, kind: &str, id: &str) -> Result<String> {
+pub(crate) async fn document_company(ctx: &Ctx, kind: &str, id: &str) -> Result<String> {
     let handle = ctx.handle();
     let found = match kind {
         "invoice" => match xlarge_module_invoice::published::company_of(handle, id).await {
@@ -281,6 +281,13 @@ async fn document_company(ctx: &Ctx, kind: &str, id: &str) -> Result<String> {
         Some(company) => Ok(company),
         None => xlarge_platform::company::write_company(handle, None),
     }
+}
+
+/// [`document_company`] of the document a transaction is for: money follows
+/// what it was asked for.
+pub(crate) async fn transaction_company(ctx: &Ctx, id: &str) -> Result<String> {
+    let (kind, document) = rows::document_of(ctx.handle(), id).await?;
+    document_company(ctx, &kind, &document).await
 }
 
 fn short_reference(id: &str) -> String {

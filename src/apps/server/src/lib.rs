@@ -77,6 +77,8 @@ mod file_walks;
 mod fulfil_port;
 #[cfg(test)]
 mod gate_walks;
+#[cfg(test)]
+mod gated_company_walks;
 mod group;
 #[cfg(test)]
 mod group_walks;

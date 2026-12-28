@@ -270,3 +270,18 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     )
     .await
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &[
+            "partners.add_bank",
+            "partners.add_place",
+            "partners.add_tag",
+            "partners.create",
+            "partners.fill_from_company",
+            "partners.geocode",
+        ],
+    };

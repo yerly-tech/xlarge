@@ -112,6 +112,7 @@
 "approvals.not_asked" = "Onay istenirken bizim tarafımızda bir sorun oldu."
 "approvals.not_senior_enough" = "Bu adım sizden daha kıdemli birini istiyor."
 "approvals.write_company_changed" = "İşlem artık başka bir şirkete ait. Yeniden onay isteyin."
+"approvals.no_such_record" = "Böyle bir kayıt yok, bu yüzden kimseden onay istenmedi."
 "approvals.of_another_company" = "Bu istek başka bir şirkete ait. Karar vermek için o şirkete geçin."
 "approvals.read" = "Karara bağlanmayı bekleyenleri gör"
 "approvals.approve" = "Bekleyenleri onayla veya reddet"

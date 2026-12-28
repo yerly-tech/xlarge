@@ -637,20 +637,23 @@ pub async fn may_read_record(handle: &Handle, kind: &str, id: &str) -> Result<bo
     }
 }
 
-/// The company of the one company-tagged record with this id, whichever table
-/// it is in: an approval names what it is about by a bare id. None when no
-/// such record is there, and when two in different companies are.
-pub(crate) async fn of_bare_id(handle: &Handle, id: &str) -> Result<Option<String>> {
+/// The company of the one record with this id, whichever table behind the wall
+/// it is in, tagged or reached through a tagged one: an approval names what it
+/// is about by a bare id. None when no such record is there, and when two in
+/// different companies are.
+pub async fn of_bare_id(handle: &Handle, id: &str) -> Result<Option<String>> {
     let mut response = handle.conn().query("INFO FOR DB").await?;
     let known: Option<Value> = response.take(0)?;
-    let tables: Vec<&str> = TAGGED
+    let here = |table: &&str| {
+        known
+            .as_ref()
+            .is_some_and(|db| db["tables"].get(*table).is_some())
+    };
+    let tables: Vec<&str> = TAGGED.iter().copied().filter(here).collect();
+    let lines: Vec<&str> = REACHED_THROUGH
         .iter()
-        .copied()
-        .filter(|table| {
-            known
-                .as_ref()
-                .is_some_and(|db| db["tables"].get(*table).is_some())
-        })
+        .map(|(line, _, _)| *line)
+        .filter(here)
         .collect();
     let mut response = handle
         .conn()
@@ -659,12 +662,23 @@ pub(crate) async fn of_bare_id(handle: &Handle, id: &str) -> Result<Option<Strin
              RETURN array::distinct((SELECT VALUE record::id(
                  (IF string::starts_with(record::tb(id), 'crm_') THEN company_ref ELSE company END)
                      ?? type::record('company', 'the'))
-                 FROM $rows));",
+                 FROM $rows));
+             LET $under = array::map($lines, |$table| type::record($table, $id));
+             RETURN (SELECT VALUE record::tb(id) FROM $under WHERE record::exists(id));",
         )
         .bind(("tables", tables))
+        .bind(("lines", lines))
         .bind(("id", id.to_string()))
         .await?;
-    let found: Vec<String> = response.take(1)?;
+    let mut found: Vec<String> = response.take(1)?;
+    let lines: Vec<String> = response.take(3)?;
+    for line in lines {
+        if let Some(company) = reads_record(handle, &line, id).await?.flatten()
+            && !found.contains(&company)
+        {
+            found.push(company);
+        }
+    }
     match found.as_slice() {
         [only] => Ok(Some(only.clone())),
         _ => Ok(None),

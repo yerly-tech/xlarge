@@ -390,3 +390,22 @@ pub fn definitions() -> Vec<ActionDef> {
         },
     ]
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &[
+            "communication.create",
+            "communication.log_mail",
+            "communication.set_sms_settings",
+            "communication.sms_opt_in",
+            "communication.sms_opt_out",
+            "communication.sms_report",
+            "communication.sms_send",
+            "communication.sms_send_many",
+            "communication.social_post",
+            "communication.tell",
+        ],
+    };

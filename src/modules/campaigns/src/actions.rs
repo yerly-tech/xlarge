@@ -668,3 +668,32 @@ pub fn definitions() -> Vec<ActionDef> {
         },
     ]
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[
+            ("campaigns.add_list_members", "list", "mailing_list"),
+            ("campaigns.add_sms_recipients", "id", "sms_campaign"),
+            ("campaigns.archive_list", "id", "mailing_list"),
+            ("campaigns.archive_segment", "id", "mailing_segment"),
+            ("campaigns.create_segment", "list", "mailing_list"),
+            ("campaigns.note_bounce", "id", "campaign"),
+            ("campaigns.note_open", "id", "campaign_recipient"),
+            ("campaigns.send_sms_campaign", "id", "sms_campaign"),
+            ("campaigns.start_trial", "id", "campaign"),
+        ],
+        current: &[
+            "campaigns.check_iys",
+            "campaigns.create",
+            "campaigns.create_list",
+            "campaigns.create_sms_campaign",
+            "campaigns.import_iys_evidence",
+            "campaigns.record_consent",
+            "campaigns.send_due",
+            "campaigns.set_settings",
+            "campaigns.sweep_retention",
+            "campaigns.withdraw_consent",
+        ],
+    };

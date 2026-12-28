@@ -79,3 +79,21 @@ pub(super) async fn settled(handle: &Handle, id: &str) -> Result<Settled> {
     let found: Option<Settled> = response.take(0).map_err(AppError::from)?;
     found.ok_or_else(|| AppError::not_found("payment.cannot_move").on_field("id"))
 }
+
+/// The kind and the id of the document this transaction is for.
+pub(super) async fn document_of(handle: &Handle, id: &str) -> Result<(String, String)> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE [document_kind, document_id]
+             FROM type::record('payment_transaction', $id)",
+        )
+        .bind(("id", id.trim().to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let found: Vec<Vec<String>> = response.take(0).map_err(AppError::from)?;
+    match found.first().map(Vec::as_slice) {
+        Some([kind, id]) => Ok((kind.clone(), id.clone())),
+        _ => Err(AppError::not_found("payment.cannot_move").on_field("id")),
+    }
+}
