@@ -18,7 +18,7 @@ fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a decimal")
 }
 
-async fn setup(timezone: &str, now: &str) -> Result<(Db, Handle, Ctx)> {
+pub(crate) async fn setup(timezone: &str, now: &str) -> Result<(Db, Handle, Ctx)> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed(now).expect("an instant"));
@@ -71,7 +71,7 @@ async fn setup(timezone: &str, now: &str) -> Result<(Db, Handle, Ctx)> {
     Ok((db, handle, ctx))
 }
 
-async fn the_year(ctx: &Ctx) -> Result<()> {
+pub(crate) async fn the_year(ctx: &Ctx, year: &str) -> Result<()> {
     for (key, value) in [
         ("min_wage_monthly", "20000"),
         ("sgk_employee_rate", "0.14"),
@@ -96,8 +96,8 @@ async fn the_year(ctx: &Ctx) -> Result<()> {
             NewParameter {
                 key: key.into(),
                 value: d(value),
-                first_day: "2026-01-01".into(),
-                last_day: Some("2026-12-31".into()),
+                first_day: format!("{year}-01-01"),
+                last_day: Some(format!("{year}-12-31")),
                 kind: None,
                 source: None,
                 note: None,
@@ -108,15 +108,15 @@ async fn the_year(ctx: &Ctx) -> Result<()> {
     rates::accept(
         ctx,
         Accepting {
-            from: "2026-01-01".into(),
-            until: "2026-12-31".into(),
+            from: format!("{year}-01-01"),
+            until: format!("{year}-12-31"),
         },
     )
     .await?;
     Ok(())
 }
 
-async fn shift(
+pub(crate) async fn shift(
     handle: &Handle,
     person: &str,
     start: (&str, &str),
@@ -142,7 +142,16 @@ async fn shift(
     Ok(())
 }
 
-async fn employee(owner: &Ctx) -> Result<(String, String)> {
+pub(crate) async fn employee(owner: &Ctx) -> Result<(String, String)> {
+    employee_since(owner, "2020-01-01", "2026-01-01").await
+}
+
+/// Ben, hired on one day and paid by a card from another.
+pub(crate) async fn employee_since(
+    owner: &Ctx,
+    hired: &str,
+    paid_from: &str,
+) -> Result<(String, String)> {
     let handle = owner.handle();
     let user = identity::create_user(
         handle,
@@ -163,7 +172,7 @@ async fn employee(owner: &Ctx) -> Result<(String, String)> {
             position: None,
             department: None,
             manager: None,
-            hired_at: Some("2020-01-01".into()),
+            hired_at: Some(hired.into()),
         },
     )
     .await?;
@@ -185,12 +194,12 @@ async fn employee(owner: &Ctx) -> Result<(String, String)> {
         },
     )
     .await?;
-    the_year(owner).await?;
+    the_year(owner, "2026").await?;
     cards::create(
         owner,
         NewCard {
             employee: card.id.clone(),
-            from_on: "2026-01-01".into(),
+            from_on: paid_from.into(),
             gross: d("30000"),
             meal_daily: None,
             travel_daily: None,
@@ -202,7 +211,7 @@ async fn employee(owner: &Ctx) -> Result<(String, String)> {
     Ok((user.id, card.id))
 }
 
-async fn payslip(
+pub(crate) async fn payslip(
     owner: &Ctx,
     employee: &str,
     month: &str,
@@ -312,5 +321,59 @@ async fn correction_on_the_clock_pays_only_the_extra_quarter_hour_in_october() -
         (october.overtime_hours, october.overtime_pay),
         (d("0.25"), d("37.50"))
     );
+    Ok(())
+}
+
+/// In 08:00, break 12:00, the next day back (or, put right, in) 08:00 and out
+/// 17:00: the second day's one hour past eight is paid, and not the five an
+/// open break once made of the first. The same where the second day has
+/// twenty-five hours, or twenty-three.
+#[tokio::test]
+async fn a_break_left_open_pays_no_overtime_nobody_worked() -> Result<()> {
+    for (zone, month, first, second, start) in [
+        ("UTC", "2026-10", "2026-10-14", "2026-10-15", "back"),
+        ("UTC", "2026-10", "2026-10-14", "2026-10-15", "in"),
+        (
+            "Europe/Berlin",
+            "2026-10",
+            "2026-10-24",
+            "2026-10-25",
+            "back",
+        ),
+        (
+            "Europe/Berlin",
+            "2026-03",
+            "2026-03-28",
+            "2026-03-29",
+            "back",
+        ),
+    ] {
+        let (_db, _handle, owner) = setup(zone, "2026-11-02T09:00:00Z").await?;
+        let (person, card) = employee(&owner).await?;
+        for (day, time, kind) in [
+            (first, "08:00", "in"),
+            (first, "12:00", "break"),
+            (second, "08:00", start),
+            (second, "17:00", "out"),
+        ] {
+            xlarge_module_attendance::clock::correct(
+                &owner,
+                xlarge_module_attendance::model::Correcting {
+                    person: person.clone(),
+                    kind: kind.into(),
+                    at: format!("{day}T{time}"),
+                    reason: "As it was".into(),
+                    corrects: None,
+                },
+            )
+            .await?;
+        }
+        let line = payslip(&owner, &card, month).await?;
+        assert_eq!(
+            (line.overtime_hours, line.overtime_pay),
+            (d("1"), d("150.00")),
+            "{zone} {second} {start}"
+        );
+    }
     Ok(())
 }

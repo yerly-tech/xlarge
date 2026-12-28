@@ -40,6 +40,26 @@ clock-in is open at most — rules over several rows, held by moving the
 person's own row first in each transaction (`attendance_turn`), which the
 database cannot say as one assertion.
 
+## The hours of a day and of a week
+
+Overtime (`overtime.rs`) and the clock read the same lines by the same rules.
+Nothing is stored, so a correction changes the answer, and a line is never
+rewritten.
+
+- **A shift belongs to the day it began**, also the hours after midnight. In
+  22:00, break 00:30, back 01:00, out 06:00 is one shift of the first day.
+- **A shift ends by the end of the day after it began.** With no clock-out by
+  then it stops at the midnight of its own day; a clock-out pressed days later
+  does not stretch it.
+- **A break longer than eleven hours ended the shift when it began.** What
+  follows is a new shift on its own day, whether the person pressed "back" or
+  a manager corrected it to "in". In 08:00, break 12:00, the next day back
+  08:00, out 17:00 is four hours and nine. Eleven hours is the rest the law
+  puts between two shifts (`clock::REST_BETWEEN_SHIFTS`), counted in hours
+  that passed, so a night the clocks change does not move it. Once a break is
+  that long the person is out: the clock offers "in" beside "back", the kiosk
+  checks them in, and the presence list no longer says they are here.
+
 ## Statutory annual-leave entitlement
 
 `entitlement` is the pure Turkish annual-leave policy in spec 205. Service is

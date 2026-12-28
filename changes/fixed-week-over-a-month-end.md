@@ -1,0 +1,2 @@
+- A break nobody came back from ends its shift where it began, once it is longer than the eleven hours of rest between two shifts. The next day's "back" or "in" starts a new shift on its own day, so the payslip no longer pays overtime nobody worked. The clock offers "in" beside "back" by then, and the kiosk checks the person in. (#428)
+- A clock-out pressed two or more days after a shift began no longer stretches it: the shift stops at the midnight of its own day, as it already did when the clock-out fell outside the month asked about.

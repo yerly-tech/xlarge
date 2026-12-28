@@ -16,11 +16,11 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::registry::Registry;
 use xlarge_platform::tenant;
 
-async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+pub(crate) async fn workspace(db: &Db, key: &str) -> Result<Handle> {
     workspace_in(db, key, "Europe/Istanbul").await
 }
 
-async fn workspace_in(db: &Db, key: &str, timezone: &str) -> Result<Handle> {
+pub(crate) async fn workspace_in(db: &Db, key: &str, timezone: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
@@ -40,7 +40,13 @@ async fn workspace_in(db: &Db, key: &str, timezone: &str) -> Result<Handle> {
     Ok(handle)
 }
 
-async fn signed_in(db: &Db, handle: &Handle, key: &str, email: &str, role: Role) -> Result<Ctx> {
+pub(crate) async fn signed_in(
+    db: &Db,
+    handle: &Handle,
+    key: &str,
+    email: &str,
+    role: Role,
+) -> Result<Ctx> {
     identity::create_user(
         handle,
         NewUser {
@@ -56,7 +62,13 @@ async fn signed_in(db: &Db, handle: &Handle, key: &str, email: &str, role: Role)
 }
 
 /// A closed day of work: in at `from` and out at `to`, both on `day`.
-async fn worked(handle: &Handle, person: &str, day: &str, from: &str, to: &str) -> Result<()> {
+pub(crate) async fn worked(
+    handle: &Handle,
+    person: &str,
+    day: &str,
+    from: &str,
+    to: &str,
+) -> Result<()> {
     for (kind, time) in [("in", from), ("out", to)] {
         let at = format!("{day}T{time}:00Z");
         handle
@@ -80,7 +92,13 @@ fn after() -> Clock {
     Clock::fixed("2026-10-12T00:00:00Z").expect("an instant")
 }
 
-async fn punch(handle: &Handle, person: &str, day: &str, time: &str, kind: &str) -> Result<()> {
+pub(crate) async fn punch(
+    handle: &Handle,
+    person: &str,
+    day: &str,
+    time: &str,
+    kind: &str,
+) -> Result<()> {
     punch_at(handle, person, day, &format!("{day}T{time}:00Z"), kind).await
 }
 
@@ -441,7 +459,7 @@ async fn an_open_shift_stops_at_workspace_midnight() -> Result<()> {
     Ok(())
 }
 
-async fn range_workspace(zone: &str) -> Result<Ctx> {
+pub(crate) async fn range_workspace(zone: &str) -> Result<Ctx> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-11-02T09:00:00Z").expect("an instant"));

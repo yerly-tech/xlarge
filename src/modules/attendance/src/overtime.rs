@@ -105,6 +105,11 @@ fn end_of_day(date: NaiveDate, timezone: &str) -> DateTime<Utc> {
 
 /// Credit a shift to the day it began. A manager can correct an out to
 /// a break or the reverse, so either start can also be a return from lunch.
+///
+/// A shift ends by the end of the day after it began. One without an out by
+/// then stops at its own midnight, so what a day has is told by its own lines
+/// and the next day's, whichever range they are read for. A break longer than
+/// the rest between two shifts ended the shift where it began.
 fn day_minutes(punches: &[Punch], now: DateTime<Utc>, timezone: &str) -> Vec<(String, i64)> {
     let mut minutes = std::collections::BTreeMap::<String, i64>::new();
     let mut lines = punches.iter().peekable();
@@ -114,15 +119,19 @@ fn day_minutes(punches: &[Punch], now: DateTime<Utc>, timezone: &str) -> Vec<(St
         }
         let mut work = crate::clock::Worked::default();
         work.record(&first.kind, first.at);
-        let cap = NaiveDate::parse_from_str(&first.day, "%Y-%m-%d")
-            .map(|date| end_of_day(date, timezone).min(now))
-            .unwrap_or(now);
+        let date = NaiveDate::parse_from_str(&first.day, "%Y-%m-%d").ok();
+        let cap = date.map_or(now, |date| end_of_day(date, timezone).min(now));
+        let last_day = date
+            .and_then(|date| date.succ_opt())
+            .map_or_else(|| first.day.clone(), text);
         let mut credit = None;
         // A later day's in replaces a forgotten running shift. While on
         // break, the same punch resumes the shift even after midnight.
-        while let Some(line) =
-            lines.next_if(|line| !(line.kind == "in" && line.day != first.day && work.running()))
-        {
+        while let Some(line) = lines.next_if(|line| {
+            line.day <= last_day
+                && !work.ended_by_break(line.at)
+                && !(line.kind == "in" && line.day != first.day && work.running())
+        }) {
             // Keep the total at local midnight until an out confirms
             // that the hours after midnight belong to this shift too.
             if line.at >= cap && credit.is_none() {
@@ -133,6 +142,9 @@ fn day_minutes(punches: &[Punch], now: DateTime<Utc>, timezone: &str) -> Vec<(St
                 credit = Some(work.minutes_at(line.at));
                 break;
             }
+        }
+        if work.ended_by_break(now) {
+            credit = Some(work.minutes_at(now));
         }
         *minutes.entry(first.day.clone()).or_default() +=
             credit.unwrap_or_else(|| work.minutes_at(cap));
@@ -193,6 +205,10 @@ pub async fn set_rule(handle: &Handle, change: SetRule) -> Result<Rule> {
 fn a_day(text: &str, field: &str) -> Result<NaiveDate> {
     NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
         .map_err(|_| AppError::new("attendance.bad_day").on_field(field))
+}
+
+fn text(day: NaiveDate) -> String {
+    day.format("%Y-%m-%d").to_string()
 }
 
 fn empty(rule: &Rule) -> Overtime {
