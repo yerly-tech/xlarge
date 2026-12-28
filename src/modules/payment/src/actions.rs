@@ -1,7 +1,7 @@
 //! What a caller may do with a payment provider (spec 185).
 
 use xlarge_platform::error::AppError;
-use xlarge_platform::registry::{ActionDef, ActionKind, SubjectDef};
+use xlarge_platform::registry::{ActionDef, ActionKind, SubjectDef, WriteCompany};
 
 use crate::cards;
 use crate::credits;
@@ -44,6 +44,20 @@ pub const SUBJECTS: &[SubjectDef] = &[
         id: "id",
     },
 ];
+
+/// A transfer names an account by IBAN. Other settings use the current company.
+pub const WRITE_COMPANIES: &[WriteCompany] = &[WriteCompany {
+    action: "payment.save",
+    fields: &["kind", "currency", "iban"],
+    resolve: |ctx, input| {
+        Box::pin(async move {
+            let handle = ctx.handle();
+            let save: Save =
+                serde_json::from_value(input).map_err(|err| AppError::bad_input(&err))?;
+            settings::transfer_company(handle, save).await
+        })
+    },
+}];
 
 pub fn definitions() -> Vec<ActionDef> {
     vec![

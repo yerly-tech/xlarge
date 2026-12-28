@@ -16,13 +16,13 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::outgoing::Limits;
 
-async fn workspace(db: &Db) -> Result<Handle> {
+async fn workspace(db: &Db, timezone: &str) -> Result<Handle> {
     xlarge_platform::tenant::create(
         db,
         xlarge_platform::tenant::NewTenant {
             key: "acme".into(),
             name: "Acme".into(),
-            timezone: Some("UTC".into()),
+            timezone: Some(timezone.into()),
             base_currency: None,
             state: None,
         },
@@ -75,7 +75,7 @@ async fn ready() -> Result<(Db, Handle, Ctx)> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-15T10:00:00Z").expect("an instant"));
-    let handle = workspace(&db).await?;
+    let handle = workspace(&db, "UTC").await?;
     let owner = owner(&db, &handle).await?;
     consented(&owner, &["a@example.com", "b@example.com", "c@example.com"]).await?;
     Ok((db, handle, owner))
@@ -158,7 +158,7 @@ async fn a_list_and_a_segment_choose_only_the_contacts_who_agreed() -> Result<()
         },
     )
     .await?;
-    let segments = mailing::segments(owner.handle(), None).await?;
+    let segments = mailing::segments(&owner, None).await?;
     assert_eq!(segments.len(), 1);
     assert_eq!(segments[0].members, 1);
 
@@ -408,5 +408,43 @@ async fn a_list_write_at_a_moved_version_is_refused() -> Result<()> {
         .await,
         "campaigns.stale",
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn segments_count_consent_given_after_local_midnight() -> Result<()> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(Clock::fixed("2026-12-31T21:05:00Z").expect("an instant"));
+    let handle = workspace(&db, "Europe/Istanbul").await?;
+    let owner = owner(&db, &handle).await?;
+    sending::record_consent(
+        &owner,
+        Consenting {
+            address: "new@example.com".into(),
+            partner: None,
+            given_on: "2027-01-01".into(),
+            how: "Order form".into(),
+        },
+    )
+    .await?;
+    mailing::create_segment(
+        owner.handle(),
+        NewSegment {
+            name: "New".into(),
+            list: None,
+            kind: None,
+            city: None,
+            query: Some("new@".into()),
+        },
+    )
+    .await?;
+    let segments = mailing::segments(&owner, None).await?;
+    assert_eq!(segments[0].members, 1);
+
+    // Replay the same read before midnight. The consent is still in the future.
+    db.set_clock(Clock::fixed("2026-12-31T20:30:00Z").expect("an instant"));
+    let earlier = mailing::segments(&owner, None).await?;
+    assert_eq!(earlier[0].members, 0);
     Ok(())
 }

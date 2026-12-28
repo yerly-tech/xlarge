@@ -1021,6 +1021,48 @@ Whoever counts what was done (a job, an import, a runner) uses `dispatch` and
 counts `approval` as waiting. A call made in a context of its own
 (`Ctx::for_one_call`, or a task of its own) is not the caller's to wait for.
 
+Use `approval::outcomes(ctx.handle(), &ids)` to read the requests your
+module raised. One query follows further approvals, with a budget of 200
+distinct ids including follow-ups. Only the requested ids appear in the map.
+A missing, inaccessible, cyclic or incomplete chain has no entry. Treat an
+absent entry as unknown.
+
+- `Waiting` means a decision is still outstanding.
+- `Rejected` means a person said no.
+- `Ran { record }` names the record if its id was saved. An older row or
+  an effect that supplied no id gives `None`.
+- `Refused { code }` carries the reason the approved write failed.
+- `ExecutionUnknown` means a person approved the write and no result is
+  recorded. It may still be running, or the server may have stopped before
+  or after the write. Check what happened before attempting it again.
+
+For pending inputs under one subject, `approval::waiting_under_with_company`
+adds the company to the id and input available through `approval::waiting_under`.
+Both reads and each link in an outcome chain respect the calling module,
+the person's access and the inbox's company rule. A write gated as itself
+is visible only in the current company. A guest or stranger sees no requests.
+
+A gated write follows its record's company. A create normally uses the
+current company. When the write instead follows a related record, declare
+a `registry::WriteCompany` beside the action and register it with
+`declare_write_companies` when building the registry. Name only the fields
+needed for the lookup. Reuse the write's read of the account, shelf or
+other source. Return `None` only when the write uses the current company.
+An unknown or inaccessible source must fail before the request is queued.
+A field named `company` has no special meaning. On leads and visits it
+holds the name a person typed. The mail action `mail.set_reply_to`
+explicitly declares that field as the workspace company. Stock movements
+follow their internal shelf. A draft transfer needs two internal shelves
+in the same company.
+
+The request transaction checks that the chosen workspace company still
+exists. At approval the registry resolves the destination again before
+running the write's guards, hooks or handler. A different destination
+gives `approvals.write_company_changed`, including on older requests.
+An undeclared write runs with the approver's own company memberships.
+The module must check the company of each record it uses. Approval
+does not protect a record whose module omits that check.
+
 **What the card of a prepared write shows** (ADR 0033). The person reads the
 write's own fields before they press. Where one of them is an id, or a figure
 the action works out was left out, the module names a read that answers the

@@ -125,6 +125,9 @@ fn registry() -> Registry {
         .add(xlarge_module_payment::actions::definitions())
         .expect("payment actions");
     registry
+        .declare_write_companies(xlarge_module_payment::actions::WRITE_COMPANIES)
+        .expect("payment company");
+    registry
         .add(approval::definitions(effects))
         .expect("approval actions");
     registry
@@ -564,5 +567,48 @@ async fn a_transfer_prepared_before_the_copy_keeps_the_iban_it_showed() -> Resul
         .await?
         .check();
     assert!(moved.is_err(), "the copy on a prepared transfer moved");
+    Ok(())
+}
+
+#[tokio::test]
+async fn gated_payment_save_belongs_to_the_account() -> Result<()> {
+    let space = workspace("gatediban").await?;
+    let handle = &space.handle;
+    let user = &space.owner.principal().user;
+    let session = space.owner.principal().session.as_deref();
+    identity::add_company(
+        handle,
+        session,
+        user,
+        &["the".into()],
+        Some("the"),
+        "south",
+        "South",
+    )
+    .await?;
+    account(handle, "the", MAIN).await?;
+    account(handle, "south", SOUTH).await?;
+    let token = signed_in(&space, "operator", Role::Operator).await?;
+    let operator = Ctx::open(&space.db, &Store::in_memory(), &space.key, &token).await?;
+    let id = &operator.principal().user;
+    identity::add_company_member(handle, "the", id).await?;
+    let subject = "action:payment.save";
+    approval::ensure_default_policy(handle, subject, &["manager"]).await?;
+    let registry = registry();
+    let home = Ctx::open(&space.db, &Store::in_memory(), &space.key, &token).await?;
+    assert!(save(&registry, &home, 0, SOUTH).await.is_err());
+    assert!(save(&registry, &home, 0, "bad").await.is_err());
+    assert!(approval::waiting_under(handle, subject).await?.is_empty());
+    identity::add_company_member(handle, "south", id).await?;
+    let both = Ctx::open(&space.db, &Store::in_memory(), &space.key, &token).await?;
+    for (iban, company) in [(MAIN, "the"), (SOUTH, "south")] {
+        let answer = save(&registry, &both, 0, iban).await?;
+        let rows = approval::waiting_under_with_company(handle, subject).await?;
+        let row = rows
+            .iter()
+            .find(|row| row.id == answer["request"])
+            .expect("gated save");
+        assert_eq!(row.company, company);
+    }
     Ok(())
 }

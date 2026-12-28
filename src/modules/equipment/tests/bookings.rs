@@ -619,9 +619,9 @@ async fn one_workspace_s_bookings_and_readings_are_nobody_else_s() -> Result<()>
 #[tokio::test(flavor = "multi_thread", worker_threads = 8)]
 async fn two_people_booking_one_slot_at_once_cannot_both_win() -> Result<()> {
     for window in [false, true] {
+        let world = World::new().await?;
         for round in 0..20 {
-            let world = World::on(World::db().await?, &format!("acme{round}"), None).await?;
-            let hplc = world.instrument("HPLC-1").await?;
+            let hplc = world.instrument(&format!("HPLC-{round}")).await?;
             let pause = if window { "SLEEP 15ms;" } else { "" };
             let mut tasks = Vec::new();
             for (from, to) in [("10:00", "12:00"), ("11:00", "13:00")] {

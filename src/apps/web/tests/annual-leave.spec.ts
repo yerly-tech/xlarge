@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, pickLanguage, press, revealEntry, signIn, unique, valueBeside } from "./session";
+import { labels, pickLanguage, press, revealEntry, signIn, unique, valueBeside, workspaceToday } from "./session";
 
 // Spec 205 round 3: the complete HR workflow in every product language, at a
 // phone and a laptop width. API calls only seed a separate employee per walk.
@@ -15,14 +15,6 @@ async function words(page: Page, language: string): Promise<(code: string) => st
     if (text === undefined) throw new Error(`${language} has no text for ${code}`);
     return text;
   };
-}
-
-function dayYearsAgo(years: number): string {
-  const today = new Date();
-  const year = today.getFullYear() - years;
-  const month = String(today.getMonth() + 1).padStart(2, "0");
-  const day = String(today.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 }
 
 function tableWithColumn(page: Page, label: string) {
@@ -63,7 +55,15 @@ for (const language of ["tr", "en", "de"] as const) {
       const people = await call("identity.list", { limit: 200 });
       const account = (people.rows as { id: string; email: string }[]).find((row) => row.email === email);
       if (!account) throw new Error("the invited employee account was not listed");
-      const card = await call("employees.create", { name, hiredAt: dayYearsAgo(6) });
+      const today = await workspaceToday(page, token);
+      const year = Number(today.slice(0, 4));
+      const monthDay = today.slice(5);
+      // A leap-day anniversary needs a leap-year hire. In the intervening
+      // years the anniversary falls on the last day of February.
+      const years = monthDay === "02-29" ? 8 : 6;
+      const hiredAt = `${year - years}-${monthDay}`;
+      const first = `${year - 2}-${monthDay === "02-29" ? "02-28" : monthDay}`;
+      const card = await call("employees.create", { name, hiredAt });
       await call("employees.link_user", { id: card.id, version: card.version, user: account.id });
       await call("personnel.update", { id: card.id, version: 0, birthDay: "1990-01-01" });
       const seededDue = await call("personnel.annual_due", {});
@@ -86,7 +86,7 @@ for (const language of ["tr", "en", "de"] as const) {
       await historyRow.getByRole("button", { name, exact: true }).click();
 
       await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
-      await expect(valueBeside(page, text("personnel.field.completed_years"))).toHaveText("6");
+      await expect(valueBeside(page, text("personnel.field.completed_years"))).toHaveText(String(years));
       await expect(valueBeside(page, text("personnel.field.base_days"))).toHaveText("20");
       await expect(valueBeside(page, text("personnel.field.age_band"))).toHaveText(text("attendance.age_band.19_to_49"));
       await expect(valueBeside(page, text("personnel.field.effective_days"))).toHaveText("20");
@@ -112,7 +112,7 @@ for (const language of ["tr", "en", "de"] as const) {
       await press(page.getByRole("button", { name: text("personnel.action.preview_annual_catch_up"), exact: true }));
       const choosing = page.getByRole("dialog");
       await choosing.getByRole("combobox", { name: text("attendance.field.person"), exact: true }).selectOption({ label: name });
-      await choosing.getByLabel(text("personnel.field.first_anniversary"), { exact: true }).fill(dayYearsAgo(2));
+      await choosing.getByLabel(text("personnel.field.first_anniversary"), { exact: true }).fill(first);
       await choosing.getByRole("button", { name: text("personnel.action.preview_annual_catch_up"), exact: true }).click();
       await expect(page.getByRole("heading", { level: 1, name, exact: true })).toBeVisible();
       const preview = tableWithColumn(page, text("personnel.field.accrual_state"));

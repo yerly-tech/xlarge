@@ -354,7 +354,7 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let filter: Filter = read(input)?;
                     out(&serde_json::json!({
-                        "rows": mailing::segments(ctx.handle(), filter.query).await?,
+                        "rows": mailing::segments(&ctx, filter.query).await?,
                         "nextCursor": null,
                     }))
                 })

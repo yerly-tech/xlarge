@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, pickLanguage, revealEntry, signIn, unique } from "./session";
+import { labels, pickLanguage, revealEntry, signIn, unique, workspaceToday } from "./session";
 
 // Spec 203 round 3: the accountant's complete accrued-order workflow in every
 // product language, at phone and laptop widths. API calls only seed real orders.
@@ -15,13 +15,6 @@ async function words(page: Page, language: string): Promise<(code: string) => st
     if (text === undefined) throw new Error(`${language} has no text for ${code}`);
     return text;
   };
-}
-
-function today(): string {
-  const now = new Date();
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${now.getFullYear()}-${month}-${day}`;
 }
 
 async function openAccruedOrders(page: Page, text: (code: string) => string): Promise<void> {
@@ -105,7 +98,8 @@ for (const language of ["tr", "en", "de"] as const) {
       await page
         .getByRole("combobox", { name: text("accounting.field.accrual_direction"), exact: true })
         .selectOption(direction);
-      await cutoff.fill(today());
+      const today = await workspaceToday(page, token);
+      await cutoff.fill(today);
       await page.getByRole("button", { name: text("accounting.action.choose_accrual_period"), exact: true }).click();
 
       await expect(
@@ -117,7 +111,7 @@ for (const language of ["tr", "en", "de"] as const) {
         .selectOption([{ label: code }]);
       await page.getByRole("button", { name: text("accounting.action.preview_accrual"), exact: true }).click();
 
-      await expect(page.getByRole("heading", { level: 1, name: today(), exact: true })).toBeVisible();
+      await expect(page.getByRole("heading", { level: 1, name: today, exact: true })).toBeVisible();
       const previewRow = page.getByRole("row").filter({ hasText: code });
       await expect(previewRow).toBeVisible();
       await expect(previewRow).toContainText(direction === "sale" ? /37[.,]50/ : /24[.,]00/);

@@ -31,6 +31,15 @@ impl Handle {
             .clone()
     }
 
+    /// Give the call its own scope. A nested call may belong to a different
+    /// module and must leave its caller's handle alone.
+    pub(crate) fn for_approvals(mut self, modules: std::collections::BTreeSet<String>) -> Self {
+        let mut scope = self.company_scope();
+        scope.approval_modules = Some(Arc::new(modules));
+        self.companies = Arc::new(std::sync::Mutex::new(scope));
+        self
+    }
+
     /// Narrow this request to `companies`, working in `current` when that is
     /// one of them. The connection is untouched, so the next request on it
     /// starts open again.
@@ -43,6 +52,7 @@ impl Handle {
             restricted: true,
             companies,
             current,
+            approval_modules: slot.approval_modules.clone(),
         };
     }
 
