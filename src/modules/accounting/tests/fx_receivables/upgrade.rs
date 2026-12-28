@@ -262,7 +262,7 @@ async fn history(seed: u64) -> Result<()> {
             .wrapping_add(1442695040888963407);
         (bits >> 24) as i64 % n
     };
-    let local = seed % 2 == 0;
+    let local = seed.is_multiple_of(2);
     let currency = if local { "TRY" } else { "USD" };
     let rate = if local { Decimal::ONE } else { d("41.5") };
     let world = &closing_world(currency).await?;
