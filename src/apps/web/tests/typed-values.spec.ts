@@ -746,24 +746,36 @@ test("a dialog's late answer leaves the box opened since", async ({ page }) => {
   expect(await worth()).toMatch(/^300$/);
 });
 
-test("what is written while a note is on its way is the next note", async ({ page }) => {
-  const token = await signIn(page);
-  const text = await labels(page);
-  const name = "Partner " + unique();
-  await caller(page, token)("partners.create", { name });
-  await openEntry(page, text("partners.nav.partners"));
-  await page.getByRole("main").getByText(name, { exact: true }).click();
-  const note = page.getByRole("textbox", { name: text("talk.write_here"), exact: true });
-  await note.fill("First note");
-  const sending = await hold(page, "talk.write");
-  await page.getByRole("button", { name: text("talk.send"), exact: true }).click();
-  await sending.reached;
-  await note.fill("Second note");
-  sending.release();
-  await expect(page.getByRole("main").locator("li").getByText("First note", { exact: true })).toBeVisible();
-  await page.waitForTimeout(500);
-  await expect(note).toHaveValue("Second note");
-});
+for (const [sent, next] of [
+  ["First note", "Second note"],
+  ["Order 1", "Order 12 is late"],
+  ["Order 1", "Order 1 and more"],
+] as const) {
+  test("what stands in the box when a note is sent is the next note, whole: " + next, async ({ page }) => {
+    const token = await signIn(page);
+    const text = await labels(page);
+    const name = "Partner " + unique();
+    await caller(page, token)("partners.create", { name });
+    await openEntry(page, text("partners.nav.partners"));
+    await page.getByRole("main").getByText(name, { exact: true }).click();
+    const note = page.getByRole("textbox", { name: text("talk.write_here"), exact: true });
+    const send = page.getByRole("button", { name: text("talk.send"), exact: true });
+    const said = (words: string) => page.getByRole("main").locator("li").getByText(words, { exact: true });
+    await note.fill(sent);
+    const sending = await hold(page, "talk.write");
+    await send.click();
+    await sending.reached;
+    await note.selectText();
+    await page.keyboard.type(next);
+    sending.release();
+    await expect(said(sent)).toBeVisible();
+    await page.waitForTimeout(500);
+    await expect(note).toHaveValue(next);
+    await send.click();
+    await expect(said(next)).toBeVisible();
+    await expect(note).toHaveValue("");
+  });
+}
 
 /** An order's grid, open on a product of two attributes. */
 async function grid(page: Page, language?: "en") {

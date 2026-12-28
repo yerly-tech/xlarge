@@ -1677,14 +1677,11 @@ function Conversation(props: Props): JSX.Element {
     });
     setSending(false);
     if (sent) {
-      // What was written since the press is the next message.
-      const now = compose();
-      if (now === wrote) {
+      // What stands here and is not what was sent is the next message, whole:
+      // nobody can say which of its words were meant for the last one.
+      if (text() === (wrote.text ?? "")) {
         props.ctx.setDraft(composeKey, {});
         setTelling(false);
-      } else {
-        const [was, is] = [wrote.text ?? "", now.text ?? ""];
-        setCompose({ text: is.startsWith(was) ? is.slice(was.length).trimStart() : is });
       }
       props.ctx.refresh();
     }
