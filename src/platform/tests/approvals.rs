@@ -1852,6 +1852,91 @@ async fn whoever_acted_has_a_name() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn approval_search_limits_description_reads_and_resumes_after_an_empty_page() -> Result<()> {
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use xlarge_platform::registry::{ActionDef, ActionKind, Registry};
+    static READS: AtomicUsize = AtomicUsize::new(0);
+    let (db, handle) = ready().await?;
+    let asker = person(&handle, "asker@example.com").await?;
+    let manager = acting_as(&db, &handle, "decider@example.com").await?;
+    for _ in 0..101 {
+        let request = a_request(&handle, &asker).await?;
+        a_step(&handle, &request, 0, "manager").await?;
+    }
+    let mut registry = Registry::new();
+    registry.add(approval::definitions(effects()))?;
+    registry.add([
+        ActionDef {
+            name: "stock.post_adjustment",
+            kind: ActionKind::Write,
+            permission: "stock.write",
+            confirm: false,
+            script_safe: false,
+            summary: "Test write",
+            personal: &[],
+            handler: |_, _| Box::pin(async { unreachable!() }),
+        },
+        ActionDef {
+            name: "stock.description",
+            kind: ActionKind::Read,
+            permission: "stock.read",
+            confirm: false,
+            script_safe: false,
+            summary: "Count the reads",
+            personal: &[],
+            handler: |_, _| {
+                Box::pin(async {
+                    READS.fetch_add(1, Ordering::Relaxed);
+                    Ok(json!({"name":"Bolt"}))
+                })
+            },
+        },
+    ])?;
+    registry.declare_approval_labels(
+        "stock",
+        &[xlarge_platform::manifest::ApprovalLabel {
+            actions: vec!["stock.post_adjustment".into()],
+            reads: "stock.description".into(),
+            fields: vec!["name".into()],
+            money: None,
+        }],
+    )?;
+    let first = registry
+        .call(&manager, "approvals.inbox", json!({"query":"absent"}))
+        .await?;
+    assert_eq!(READS.load(Ordering::Relaxed), 100);
+    assert_eq!(first["rows"], json!([]));
+    assert!(first["nextCursor"].is_string());
+    let rest = registry
+        .call(
+            &manager,
+            "approvals.inbox",
+            json!({"query":"absent", "cursor":first["nextCursor"]}),
+        )
+        .await?;
+    assert_eq!(READS.load(Ordering::Relaxed), 101);
+    for query in ["asker@", "adjustment"] {
+        READS.store(0, Ordering::Relaxed);
+        let direct = registry
+            .call(
+                &manager,
+                "approvals.inbox",
+                json!({"query":query,"limit":3}),
+            )
+            .await?;
+        assert_eq!(direct["rows"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            READS.load(Ordering::Relaxed),
+            3,
+            "only describe the rows returned by the database"
+        );
+    }
+    assert!(rest.get("nextCursor").is_none());
+    Ok(())
+}
+
 mod outcomes {
     use super::*;
     use approval::RequestOutcome::{Ran, Refused, Waiting};

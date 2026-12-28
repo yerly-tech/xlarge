@@ -9,6 +9,7 @@ profile = "full"
 [query]
 action = "stock.on_hand"
 key = "batches"
+about = "sku"
 page_size = 100
 
 [[reads]]
@@ -123,7 +124,7 @@ field = "lotCode"
 label = "stock.field.lot"
 
 [[components.columns]]
-field = "place"
+field = "place_label"
 label = "stock.field.place"
 grow = true
 

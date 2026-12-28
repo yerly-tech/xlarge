@@ -87,7 +87,7 @@ field = "lot"
 label = "stock.field.lot"
 
 [[components.columns]]
-field = "place"
+field = "place_label"
 label = "stock.field.place"
 
 [[components.columns]]

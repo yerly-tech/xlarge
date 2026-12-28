@@ -206,3 +206,99 @@ test("a palette search that fails says so instead of nothing found", async ({ pa
   await expect(palette.getByRole("alert")).toHaveCount(0);
   await expect(palette.getByText(text("list.empty"))).toBeVisible();
 });
+
+for (const width of [1280, 390]) {
+  for (const palette of [false, true]) {
+    test(`empty pages continue in the ${palette ? "palette" : "list"} (${width})`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await signIn(page);
+      const text = await labels(page);
+      if (palette) await page.keyboard.press("Control+k");
+      else await openEntry(page, text("partners.nav.partners"));
+      const scope = palette ? page.getByRole("dialog") : page.locator("body");
+      const box = palette ? scope.getByRole("combobox") : page.getByPlaceholder(text("list.search"));
+      const calls: number[] = [];
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => { release = resolve; });
+      const later = "zzlater240";
+      const absent = "zzabsent1100";
+      await page.route("**/api/v1/action", async (route) => {
+        const request = route.request();
+        if (request.postDataJSON()?.action === "shell.ask") return route.fulfill({ json: {} });
+        const action = palette ? "shell.search" : "partners.list";
+        const body = request.postDataJSON();
+        const input = body.action?.context ?? body.context;
+        if (!input || !asks(request, action, input.query) || ![later, absent].includes(input.query))
+          return route.continue();
+        const index = Number(input.cursor ?? "0");
+        calls.push(index);
+        if (index === 1 && input.query === later) await gate;
+        const hit = input.query === later && index === 2;
+        const row = palette
+          ? { title: later, screen: "screen:partners.partner", list: "partners.title.list", icon: "book" }
+          : { id: "240", name: later, code: "C240" };
+        await route.fulfill({ json: {
+          rows: hit ? [row] : [],
+          nextCursor: hit || index === 10 ? null : String(index + 1),
+        } });
+      });
+      await box.fill(later);
+      try {
+        await expect.poll(() => calls.length).toBe(2);
+        await expect(scope.getByRole("status").filter({ hasText: text("list.looking") })).toBeVisible();
+      } finally {
+        release();
+      }
+      await expect(scope.getByRole(palette ? "option" : "row", { name: new RegExp(later) })).toBeVisible();
+      expect(calls.splice(0)).toEqual([0, 1, 2]);
+      await box.fill(absent);
+      const more = scope.getByRole("button", { name: text("list.more"), exact: true });
+      await expect(more).toBeVisible();
+      expect(calls).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      await expect(scope.getByText(text("list.empty"), { exact: true })).toHaveCount(0);
+      await more.click();
+      await expect(scope.getByText(text("list.empty"), { exact: true })).toBeVisible();
+      expect(calls.at(-1)).toBe(10);
+      await expect(more).toHaveCount(0);
+    });
+  }
+}
+
+for (const width of [1280, 390]) {
+  test(`the palette keeps early results through a later error (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await signIn(page);
+    const text = await labels(page);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let waiting = false;
+    await page.route("**/api/v1/action", async (route) => {
+      const body = route.request().postDataJSON();
+      if (body.action === "shell.ask") return route.fulfill({ json: {} });
+      if (body.action !== "shell.search") return route.continue();
+      if (body.context.cursor) {
+        waiting = true;
+        await gate;
+        return route.abort("timedout");
+      }
+      await route.fulfill({ json: {
+        rows: [{ title: "Early result", screen: "screen:partners.partner", list: "partners.title.list", icon: "book" }],
+        nextCursor: "pending",
+      } });
+    });
+    await page.keyboard.press("Control+k");
+    const palette = page.getByRole("dialog");
+    await palette.getByRole("combobox").fill("zzearly");
+    const hit = palette.getByRole("option", { name: /Early result/ });
+    try {
+      await expect.poll(() => waiting).toBe(true);
+      await expect(palette.getByRole("status")).toHaveText(text("list.looking"));
+      await expect(hit).toBeVisible();
+    } finally {
+      release();
+    }
+    await expect(palette.getByRole("alert")).toHaveText(text("list.could_not_ask"));
+    await expect(hit).toBeVisible();
+    await expect(palette.getByRole("status")).toHaveCount(0);
+  });
+}

@@ -50,8 +50,8 @@ test("giving out more than there is, is refused and says how much is there", asy
   await expect(product).toBeVisible();
 
   await product.selectOption({ label: sku });
-  await page.getByLabel(text("stock.field.from")).selectOption({ label: "STOCK" });
-  await page.getByLabel(text("stock.field.to")).selectOption({ label: "LINE" });
+  await page.getByLabel(text("stock.field.from")).selectOption({ value: "STOCK" });
+  await page.getByLabel(text("stock.field.to")).selectOption({ value: "LINE" });
   const qty = page.getByLabel(text("stock.field.qty"));
   await qty.fill("5");
   await page.getByRole("button", { name: text("stock.action.issue") }).click();
@@ -83,8 +83,8 @@ test("nothing moved: the shelf holds the same after the refusal", async ({ page 
 
   await openEntry(page, text("stock.nav.issue"));
   await page.getByLabel(text("stock.field.product")).selectOption({ label: sku });
-  await page.getByLabel(text("stock.field.from")).selectOption({ label: "STOCK" });
-  await page.getByLabel(text("stock.field.to")).selectOption({ label: "LINE" });
+  await page.getByLabel(text("stock.field.from")).selectOption({ value: "STOCK" });
+  await page.getByLabel(text("stock.field.to")).selectOption({ value: "LINE" });
   await page.getByLabel(text("stock.field.qty")).fill("5");
   await page.getByRole("button", { name: text("stock.action.issue") }).click();
   await expect(page.getByLabel(text("stock.field.qty"))).toHaveAttribute("aria-invalid", "true");
@@ -161,13 +161,72 @@ test("a receipt and an issue each leave the completed form", async ({ page }) =>
   ] as const) {
     await openEntry(page, text(`stock.nav.${move}`));
     await page.getByLabel(text("stock.field.product")).selectOption({ label: sku });
-    await page.getByLabel(text("stock.field.from")).selectOption({ label: from });
-    await page.getByLabel(text("stock.field.to")).selectOption({ label: to });
+    await page.getByLabel(text("stock.field.from")).selectOption({ value: from });
+    await page.getByLabel(text("stock.field.to")).selectOption({ value: to });
     const quantity = page.getByLabel(text("stock.field.qty"));
     await expect(quantity).toHaveAttribute("placeholder", "2,5");
     await quantity.fill(qty);
     if (move === "receive") await page.getByLabel(text("stock.field.value")).fill("62,50");
     await page.getByRole("button", { name: text(`stock.action.${move}`), exact: true }).click();
-    await expect(page.getByRole("heading", { name: text("stock.title.list"), exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: text("stock.title.on_hand"), exact: true })).toBeVisible();
+  }
+});
+
+for (const width of [1280, 390]) {
+  test(`places show the local name beside the printed code (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await signIn(page);
+    const text = await labels(page);
+    await openEntry(page, text("stock.nav.receive"));
+    const option = page.getByLabel(text("stock.field.from")).locator('option[value="SUPPLIER"]');
+    await expect(option).toContainText("SUPPLIER");
+    await expect(option).toContainText(text("stock.location_kind.supplier"));
+    await openEntry(page, text("stock.nav.places"));
+    await expect(page.getByRole("row").filter({ hasText: "SUPPLIER" })).toContainText(text("stock.location_kind.supplier"));
+  });
+
+  test(`unbatched moves open only the moved product on hand (${width})`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const token = await signIn(page);
+    const text = await labels(page);
+    const other = await aWarehouseWith(page, token, "4");
+    const sku = await aWarehouseWith(page, token, "3");
+    for (const [action, from, to] of [["receive", "SUPPLIER", "STOCK"], ["issue", "STOCK", "PRODUCTION"]] as const) {
+      await openEntry(page, text(`stock.nav.${action}`));
+      await page.getByLabel(text("stock.field.product")).selectOption(sku);
+      await page.getByLabel(text("stock.field.from")).selectOption(from);
+      await page.getByLabel(text("stock.field.to")).selectOption(to);
+      await page.getByLabel(text("stock.field.qty")).fill("1");
+      await page.getByRole("button", { name: text(`stock.action.${action}`), exact: true }).click();
+      await expect(page.getByRole("heading", { name: text("stock.title.on_hand"), exact: true })).toBeVisible();
+      await expect(page.getByText(sku, { exact: true }).first()).toBeVisible();
+      await expect(page.getByText(other, { exact: true })).toHaveCount(0);
+    }
+  });
+}
+
+test("the ledger decides where receipts, issues and transfers lead", async ({ page }) => {
+  const token = await signIn(page);
+  const shelf = `STORE-${unique()}`;
+  const added = await act(page, token, "stock.add_location", { code: shelf, name: "Store room", kind: "internal" });
+  expect(added.status, JSON.stringify(added.body)).toBe(200);
+  for (const lot of [undefined, `LOT-${unique()}`]) {
+    const sku = `WIRE-${unique()}`;
+    const product = await act(page, token, "products.create", { sku, name: "Wire", unit: "KG" });
+    expect(product.status, JSON.stringify(product.body)).toBe(200);
+    if (lot) {
+      const made = await act(page, token, "stock.find_or_create_lot", { sku, code: lot });
+      expect(made.status, JSON.stringify(made.body)).toBe(200);
+    }
+    for (const [move, from, to] of [
+      ["receive", "SUPPLIER", "STOCK"],
+      ["transfer", "STOCK", shelf],
+      ["issue", shelf, "PRODUCTION"],
+    ]) {
+      const result = await act(page, token, `stock.${move}`, { sku, lot, from, to, qty: "1" });
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      const next = lot ? { screen: "screen:stock.list" } : { screen: "screen:stock.on_hand", about: { sku } };
+      expect(result.body[0]).toMatchObject({ sku, next });
+    }
   }
 });

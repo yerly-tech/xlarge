@@ -66,8 +66,8 @@ test("an expired batch cannot be given to a customer, and the bell said so first
   await product.selectOption({ label: sku });
   const batch = page.getByLabel(text("stock.field.lot"));
   await batch.fill(lot);
-  await page.getByLabel(text("stock.field.from")).selectOption({ label: "STOCK" });
-  await page.getByLabel(text("stock.field.to")).selectOption({ label: "CUSTOMER" });
+  await page.getByLabel(text("stock.field.from")).selectOption({ value: "STOCK" });
+  await page.getByLabel(text("stock.field.to")).selectOption({ value: "CUSTOMER" });
   await page.getByLabel(text("stock.field.qty")).fill("1");
   await page.getByRole("button", { name: text("stock.action.issue") }).click();
 

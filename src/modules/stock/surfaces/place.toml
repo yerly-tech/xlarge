@@ -26,5 +26,5 @@ rows = [
   { field = "code", label = "stock.field.code" },
   { field = "name", label = "stock.field.name", edit = { input = "text", checks = ["required"], example = "stock.example.place_name" } },
   { field = "kind", label = "stock.field.kind", enum_prefix = "stock.location_kind." },
-  { field = "parent", label = "stock.field.inside", edit = { input = "record", from = "stock.shelves", show = "path", value = "code" } },
+  { field = "parent_label", label = "stock.field.inside", edit = { field = "parent", input = "record", from = "stock.shelves", show = "label", value = "code" } },
 ]

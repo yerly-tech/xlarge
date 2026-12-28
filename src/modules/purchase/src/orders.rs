@@ -46,7 +46,7 @@ pub const SERIES: &str = "purchase.order";
 pub const SUBJECT: &str = "purchase.order";
 
 const ORDER_FIELDS: &str = "record::id(id) AS id, code, record::id(partner) AS partner, \
-     partner.name AS partner_name, currency, note, state, \
+     partner.name AS partner_name, currency, note, state, request, \
      IF approved_by = NONE THEN NONE ELSE approved_by.email END AS approved_by, \
      approved_at, cancelled_on, billing ?? 'received' AS billing, locked ?? false AS locked, \
      dropship ?? false AS dropship, service ?? false AS service, origin, \
@@ -309,6 +309,10 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Order> {
         sendable: matches!(state, "approved" | "partly_received" | "received"),
         draft: state == "draft",
         waiting: state == "waiting",
+        needs_role: match row.request.as_deref() {
+            Some(id) if state == "waiting" => approval::current_role(handle, id).await?,
+            _ => None,
+        },
         open: !row.locked && (state == "draft" || state == "approved"),
         receivable: !off_the_shelf && (state == "approved" || state == "partly_received"),
         cancellable: matches!(state, "draft" | "waiting" | "approved"),

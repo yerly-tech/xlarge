@@ -513,3 +513,5 @@
 "stock.procurement_already_done" = "This procurement was already handed on."
 "stock.procurement_not_taken" = "No supplier or bill takes this request yet; it stays open."
 "audit.action.stock.fulfil_procurement" = "Procurement handed on"
+
+"stock.warehouse_name" = "Warehouse"

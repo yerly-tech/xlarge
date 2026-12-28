@@ -60,6 +60,9 @@ export interface Page {
   readonly close: (componentId: string) => () => void;
   /** Whether a list on it says it has more rows. */
   readonly hasMore: Accessor<boolean>;
+  searchTurn: number;
+  paging: boolean;
+  readonly looking: ReturnType<typeof signal<{ key: string } | null>>;
   /** Whether a pull has come near enough to its end to ask for them. */
   readonly near: (event: Pulled) => boolean;
   dispose(): void;
@@ -145,7 +148,6 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
   /** The pages a write is on its way from, one at a time from each, and what
    *  opens the part again that sent it. */
   const writing = new Map<Seat, () => void>();
-  let paging = false;
   let gone = false;
   /** Which session this is, counted. What was asked in one that is over changes
    *  nothing after it, a refusal of its token included. */
@@ -184,7 +186,6 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     running.set(0);
     for (const reopen of writing.values()) reopen();
     writing.clear();
-    paging = false;
   }
 
   /** Says of a write that nobody answered what is known of it, after `why`. That
@@ -255,7 +256,9 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     const drawing = registerXlargeCatalogComponents(new ComponentRegistry(), {
       translate,
       requiredMessage: words("action.bad_input"),
-      emptyMessage: words("list.empty"),
+      // The table wrapper distinguishes a finished search from an empty
+      // page with a cursor. The renderer sees only the rows.
+      emptyMessage: "",
       searchPlaceholder: words("list.search"),
       moreLabel: words("list.more"),
       cancelLabel: words("action.cancel"),
@@ -270,6 +273,14 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       translate,
       searchLabel: words("list.search"),
       emptyLabel: words("list.empty"),
+      pending: (id: string) => {
+        const rows = surface.surface.components.get(id)?.properties["rows"];
+        const path = isObject(rows) ? rows["@path"] : undefined;
+        if (typeof path !== "string") return false;
+        const key = path.replace(/^\//, "");
+        const more = rest();
+        return looking()?.key === key || (isObject(more) && isObject(more[key]));
+      },
       isClosed: (componentId) => closed() === componentId,
       sendingLabel: say("part.sending"),
       picture: (source) => door.picture(source),
@@ -294,6 +305,7 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       store.dispose();
       return null;
     }
+    const looking = signal<{ key: string } | null>(null);
     const rest = surface.dataSignal(`/${MORE}`);
     const page: Page = {
       name,
@@ -309,6 +321,9 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
         Keyboard.dismiss();
         return () => closed.set(null);
       },
+      searchTurn: 0,
+      paging: false,
+      looking,
       hasMore: () => listWithMore(surface, rest()) !== undefined,
       near: pulling(),
       dispose: () => store.dispose(),
@@ -636,21 +651,42 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     }
   }
 
-  let searches = 0;
+  /** Empty pages with a cursor are still searching. Give the person a
+   * choice after ten pages, including when continuing with Show more. */
+  async function findRows(
+    page: Page, key: string, name: string, input: Json, retry: () => void,
+    current: () => boolean,
+  ): Promise<Json | null> {
+    // Another search on this page can take over the indicator. Only the
+    // operation that put it there clears it, even if it was superseded.
+    const progress = { key };
+    try {
+      let context = input;
+      for (let count = 1; ; count++) {
+        const answer = await reading(page, name, context, retry);
+        if (!current()) return null;
+        const record = await read(page, answer);
+        if (!record || rowsOf(record).length || !restOf(name, input, record) || count === 10) return record;
+        page.looking.set(progress);
+        context = { ...input, cursor: record["nextCursor"] };
+      }
+    } finally {
+      if (page.looking() === progress) page.looking.set(null);
+    }
+  }
+
   async function search(page: Page, key: string, name: string, input: Json): Promise<void> {
-    const mine = ++searches;
+    const mine = ++page.searchTurn;
     const retry = (): void => void search(page, key, name, input);
-    const answer = await reading(page, name, input, retry);
-    if (mine !== searches) return;
-    const record = await read(page, answer);
-    if (record === null) return;
+    const record = await findRows(page, key, name, input, retry, () => mine === page.searchTurn);
+    if (record === null || mine !== page.searchTurn) return;
     notice.set(null);
     settle(page, key, rowsOf(record), restOf(name, input, record));
   }
 
   async function more(): Promise<void> {
     const page = nav.routes().at(-1);
-    if (page === undefined || paging) return;
+    if (page === undefined || page.paging || page.looking() !== null) return;
     const model = page.surface.surface.dataModel;
     const left = model.get(`/${MORE}`);
     const key = listWithMore(page.surface, left);
@@ -660,15 +696,13 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     if (typeof name !== "string") return;
     const input = isObject(next["input"]) ? next["input"] : {};
     const mine = era;
-    paging = true;
+    page.paging = true;
     try {
-      const answer = await reading(
-        page,
-        name,
-        { ...input, cursor: next["cursor"] },
-        () => void more(),
+      const turn = page.searchTurn;
+      const record = await findRows(
+        page, key, name, { ...input, cursor: next["cursor"] },
+        () => void more(), () => turn === page.searchTurn && mine === era,
       );
-      const record = await read(page, answer);
       // A search that replaced the rows meanwhile has its own next page.
       if (record === null || (model.get(`/${MORE}`) as Json | undefined)?.[key] !== next) return;
       const have = model.get(`/${key}`);
@@ -680,7 +714,7 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
         restOf(name, input, record),
       );
     } finally {
-      if (mine === era) paging = false;
+      page.paging = false;
     }
   }
 

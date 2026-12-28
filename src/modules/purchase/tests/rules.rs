@@ -4438,3 +4438,97 @@ async fn a_supplier_return_already_posted_is_left_as_it_was_written() -> Result<
     assert!(findings.is_empty(), "{findings:?}");
     Ok(())
 }
+
+#[tokio::test]
+async fn the_waiting_order_names_the_current_role_and_request() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "2", "KG", "25").await?;
+    let sent = orders::submit(&world.buyer, at(&order)).await?;
+    let step = step_of(&world.handle, &order.row.id).await?;
+    let waiting = approval::waiting_on(&world.handle, &step).await?;
+    let shown = serde_json::json!(sent);
+    assert_eq!(shown["needsRole"], "manager");
+    assert_eq!(shown["request"], waiting.request);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_request_names_its_order_only_as_the_reader_may_see_it() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "2", "KG", "25").await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    let mut registry = xlarge_platform::registry::Registry::new();
+    registry.add(approval::definitions(&[]))?;
+    registry.add(xlarge_module_purchase::actions::definitions())?;
+    registry.declare_approval_labels(
+        "purchase",
+        &xlarge_module_purchase::manifest()?.approval_labels,
+    )?;
+    let inbox = registry
+        .call(&world.manager, "approvals.inbox", serde_json::json!({}))
+        .await?;
+    let row = &inbox["rows"][0];
+    let label = row["label"].as_str().unwrap_or_default();
+    assert!(label.contains(&order.row.code), "{row}");
+    assert!(
+        label.contains("Reagent Co") && label.contains("50.00 TRY"),
+        "{row}"
+    );
+    for query in ["reagent", "50.00", &order.row.code] {
+        let found = registry
+            .call(
+                &world.manager,
+                "approvals.inbox",
+                serde_json::json!({"query":query}),
+            )
+            .await?;
+        assert_eq!(found["rows"][0]["id"], row["id"]);
+    }
+    let id = &row["request"];
+    let card = registry
+        .call(
+            &world.buyer,
+            "approvals.request",
+            serde_json::json!({"id":id}),
+        )
+        .await?;
+    assert_eq!(card["label"], label);
+    registry.guard_reads(&xlarge_platform::manifest::ReadPolicyDecl {
+        name: "purchase.cost".into(),
+        actions: vec!["purchase.order".into()],
+        fields: vec!["net".into()],
+        hidden_from: vec!["manager".into()],
+        recorded_on: None,
+        kind: None,
+        id: None,
+    })?;
+    let hidden = registry
+        .call(&world.manager, "approvals.inbox", serde_json::json!({}))
+        .await?;
+    let card = registry
+        .call(
+            &world.manager,
+            "approvals.request",
+            serde_json::json!({"id":id}),
+        )
+        .await?;
+    let searched = registry
+        .call(
+            &world.manager,
+            "approvals.inbox",
+            serde_json::json!({"query":"50.00"}),
+        )
+        .await?;
+    assert_eq!(searched["rows"], serde_json::json!([]));
+    for item in [&hidden["rows"][0], &card] {
+        assert!(
+            item["label"]
+                .as_str()
+                .unwrap_or_default()
+                .contains(&order.row.code)
+        );
+        assert!(!item["label"].as_str().unwrap_or_default().contains("50.00"));
+        assert!(item["amount"].is_null());
+    }
+    Ok(())
+}

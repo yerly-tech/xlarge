@@ -1,4 +1,4 @@
-use super::{EffectDef, Outcome, decide, inbox_page, waiting_on};
+use super::{EffectDef, Outcome, decide, waiting_on};
 
 /// What a person may do with an approval, as actions.
 ///
@@ -67,6 +67,25 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
             },
         },
         crate::registry::ActionDef {
+            name: "approvals.request",
+            permission: "approvals.read",
+            kind: crate::registry::ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "One pending approval for its requester or a current decider",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    #[derive(serde::Deserialize)]
+                    struct Args {
+                        id: String,
+                    }
+                    let args: Args = crate::wire::read(input)?;
+                    super::waiting::card(&ctx, &args.id).await
+                })
+            },
+        },
+        crate::registry::ActionDef {
             name: "approvals.inbox",
             permission: "approvals.read",
             kind: crate::registry::ActionKind::Read,
@@ -82,8 +101,7 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
                     // read, and the answer carried no `nextCursor` for the
                     // client to ask again with.
                     let page: crate::page::Page = crate::wire::read(input)?;
-                    let listing = inbox_page(ctx.handle(), &ctx.principal().user, &page).await?;
-                    crate::page::answer(listing).await
+                    crate::page::answer(super::waiting::display_page(&ctx, page).await?).await
                 })
             },
         },
