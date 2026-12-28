@@ -5,6 +5,7 @@
 
 mod company;
 mod discount;
+mod offline;
 mod pay;
 mod rules;
 mod scale;

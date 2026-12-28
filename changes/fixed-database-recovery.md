@@ -1,4 +1,5 @@
 - When the database restarts, freezes or goes away, the server carries on by itself once it is back, and nobody has to restart it. Meanwhile people are told within seconds that the database cannot be reached. A database that is only slow is waited for.
 - If the connection broke while something was being saved, the message says that nobody knows whether it was saved. Pressing the same button again does not save it twice.
+- A sale rung up while the till was offline is written once, also when the connection breaks while it is being sent.
 - An approved change that lost its connection is no longer called refused. Both people are told to look whether it is there before asking for it again.
 - An open conversation in the chat catches up by itself after a break.

@@ -98,7 +98,7 @@ export type NewSale = Omit<StoredSale, "seq" | "key" | "localCode" | "batch" | "
 export type Sent = Pick<StoredSale, "seq" | "key">;
 
 /** What a till remembers of a batch it sent. */
-export type Mark = { batch: string; stands: NonNullable<StoredSale["stands"]> };
+export type Mark = { batch: string; stands: StoredSale["stands"] | undefined };
 
 /** The queue. Two tabs of one browser share it, and an answer may come late,
  *  so a sale that was sent is changed only while its place still holds it, and
@@ -324,6 +324,8 @@ export function batches(rows: StoredSale[]): Batch[] {
 }
 
 function keyOf(group: StoredSale[]): string {
+  const sent = group[0]?.batch;
+  if (sent) return sent;
   const all = group.reduce((sum, row) => sum ^ BigInt(`0x${row.key}`), 0n);
   return all.toString(16).padStart(32, "0");
 }
@@ -334,17 +336,28 @@ export function standing(rows: StoredSale[]): { waiting: number; refused: number
   return { waiting: of("waiting"), refused: of("refused") };
 }
 
+/** What became of a batch, and whether its key is `spent`: the door says that
+ *  nobody knows, and will say no more under that key for a day. */
+export type Sending = Outcome & { readonly spent?: boolean };
+
+const SPENT: readonly unknown[] = ["db.outcome_unknown", "once.in_flight"];
+
 /** One batch sent, and what the door said became of it: an error or an answer
  *  that never came is unknown, and the batch goes again with the next flush. */
 export async function sendBatch(
   key: string,
   headers: Record<string, string>,
   post: (headers: Record<string, string>) => Promise<Response>,
-): Promise<Outcome> {
+): Promise<Sending> {
   const send = () => post(withRetryKey(headers, key));
   try {
     const response = await send();
-    return response.ok ? await learnt(response, send) : UNKNOWN;
+    if (response.ok) {
+      const said = await learnt(response, send);
+      return said.became === "unknown" && said.request ? { ...said, spent: true } : said;
+    }
+    const { code } = (await response.json()) as { code?: unknown };
+    return SPENT.includes(code) ? { ...UNKNOWN, spent: true } : UNKNOWN;
   } catch {
     return UNKNOWN;
   }
@@ -367,21 +380,24 @@ function withoutPlace(row: StoredSale): QueuedSale {
  * Send the queue. `send` answers what became of the batch, or true when it was
  * made. A batch nobody can say of, or false, stops the walk and leaves that
  * till, and every till after it, where they are. One that waits for an approval
- * or was refused one stays too, marked, and the walk goes on. Returns how many
- * sales were made.
+ * or was refused one stays too, marked, and the walk goes on. One whose key is
+ * spent goes under a new key next time: each sale has a key of its own, and the
+ * door finds out by it what became of that sale. Returns how many sales were
+ * made.
  */
 export async function replay(
   store: QueueStore,
-  send: (body: FlushBody, key: string) => Promise<boolean | Outcome>,
+  send: (body: FlushBody, key: string) => Promise<boolean | Sending>,
 ): Promise<number> {
   let sent = 0;
   for (const batch of batches(await store.list())) {
     const said = await send({ till: batch.till, sales: batch.sales }, batch.key);
-    const outcome = typeof said === "boolean" ? { became: becameOf(said), repeat: false } : said;
+    const outcome: Sending = typeof said === "boolean" ? { became: becameOf(said), repeat: false } : said;
     if (outcome.became === "waiting" || outcome.became === "refused") {
       await store.mark(batch.sent, { batch: batch.key, stands: outcome.became });
       continue;
     }
+    if (outcome.spent) await store.mark(batch.sent, { batch: newKey(), stands: undefined });
     if (!isMade(outcome)) break;
     await store.remove(batch.sent);
     sent += batch.sales.length;

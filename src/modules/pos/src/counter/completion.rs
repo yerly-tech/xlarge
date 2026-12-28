@@ -53,7 +53,6 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
     if now.row.lines.is_empty() {
         return Err(AppError::new("pos.no_lines"));
     }
-    let (_, places) = currency(ctx).await?;
     let cash = paying.cash.unwrap_or(Decimal::ZERO);
     let card = paying.card.unwrap_or(Decimal::ZERO);
     let transfer = paying.transfer.unwrap_or(Decimal::ZERO);
@@ -73,7 +72,6 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
     if change > cash {
         return Err(AppError::new("pos.change_is_not_cash").on_field("cash"));
     }
-    let today = ctx.today().date.format("%Y-%m-%d").to_string();
     let (open, companies) = company::bound(handle);
 
     // The number and the money, in the step that leaves the draft.
@@ -101,61 +99,82 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
         .bind("transfer", transfer.to_string())
         .bind("change", change.to_string())
         .bind("xl_open", open)
-        .bind("xl_companies", companies.clone())
+        .bind("xl_companies", companies)
         .run()
         .await?;
     drop(_one_at_a_time);
-    let code: String = taken
+    taken
         .answer::<Option<String>>()?
         .ok_or_else(|| AppError::internal("pos.not_numbered"))?;
+    finish(ctx, &paying.id).await
+}
 
-    // The goods, line by line; a line the shelf has not got undoes the rest.
-    let by = ctx.principal().user.clone();
-    let mut sold = 0;
-    let mut short = None;
-    for line in &now.row.lines {
-        let selling = xlarge_module_stock::published::Selling {
+/// The second half of completing: a sale that has its number and its money is
+/// completed, or it has failed. Whoever finds one left between the two, because
+/// a reply was lost or the server stopped there, calls this again. It is
+/// finished once, however many call it at the same moment.
+pub(crate) async fn finish(ctx: &Ctx, id: &str) -> Result<Sale> {
+    let handle = ctx.handle();
+    let now = sale(ctx, id).await?;
+    match hand_over(ctx, &now).await {
+        Ok(()) => {
+            crate::display::show(handle, &now.row.till, None).await?;
+            sale(ctx, id).await
+        }
+        // It may be completed: left as it is, for the next call to find out.
+        Err(err) if err.outcome_is_unknown() => Err(err),
+        Err(err) => {
+            let after = sale(ctx, id).await?;
+            if matches!(after.row.state.as_str(), "completed" | "reversed") {
+                return Ok(after);
+            }
+            let (open, companies) = company::bound(handle);
+            handle
+                .guarded(format!(
+                    "UPDATE type::record('pos_sale', $id) SET state = 'failed', version = version + 1
+                     WHERE state = 'completing'{READ_AND};",
+                ))
+                .bind("id", id)
+                .bind("xl_open", open)
+                .bind("xl_companies", companies)
+                .run()
+                .await?;
+            Err(err)
+        }
+    }
+}
+
+/// One transaction: the sale completed, its goods off the shelf, and the books
+/// told. A line the shelf has not got refuses all of it.
+async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
+    let handle = ctx.handle();
+    let id = &now.row.id;
+    let code = now
+        .row
+        .code
+        .clone()
+        .ok_or_else(|| AppError::internal("pos.not_numbered"))?;
+    let today = ctx.today().date.format("%Y-%m-%d").to_string();
+    let (_, places) = currency(ctx).await?;
+    let selling = now
+        .row
+        .lines
+        .iter()
+        .map(|line| xlarge_module_stock::published::Selling {
             sku: line.sku.clone(),
             lot: None,
             shelf: now.row.shelf.clone(),
             qty: line.qty,
             reference: code.clone(),
-        };
-        match xlarge_module_stock::published::sell(handle, &by, selling, &today).await {
-            Ok(()) => sold += 1,
-            Err(err) => {
-                short = Some(err);
-                break;
-            }
-        }
-    }
-    if let Some(err) = short {
-        for line in now.row.lines.iter().take(sold) {
-            let back = xlarge_module_stock::published::Selling {
-                sku: line.sku.clone(),
-                lot: None,
-                shelf: now.row.shelf.clone(),
-                qty: line.qty,
-                reference: code.clone(),
-            };
-            xlarge_module_stock::published::unsell(handle, &by, back, &today).await?;
-        }
-        handle
-            .guarded(format!(
-                "UPDATE type::record('pos_sale', $id) SET state = 'failed', version = version + 1
-                 WHERE state = 'completing'{READ_AND};",
-            ))
-            .bind("id", &paying.id)
-            .bind("xl_open", open)
-            .bind("xl_companies", companies.clone())
-            .run()
-            .await?;
-        return Err(err);
-    }
+        })
+        .collect();
+    let by = ctx.principal().user.clone();
+    let goods = xlarge_module_stock::published::sale_moves(handle, &by, selling, &today).await?;
 
-    // Completed, and the books told: the cash, card and transfer halves, each
-    // with its share of the VAT. A tip is part of what was paid and no part of
-    // the VAT.
+    // The books are told the cash, card and transfer halves, each with its
+    // share of the VAT. A tip is part of what was paid and no part of the VAT.
+    let card = now.row.card.unwrap_or(Decimal::ZERO);
+    let transfer = now.row.transfer.unwrap_or(Decimal::ZERO);
     let paid_in_cash = now.due - card - transfer;
     let card_vat = if now.due.is_zero() {
         Decimal::ZERO
@@ -168,7 +187,7 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
         at_places(now.vat * transfer / now.due, places)
     };
     let cash_vat = now.vat - card_vat - transfer_vat;
-    let company = document_company(handle, "pos_sale", &paying.id, "pos.no_such_sale").await?;
+    let company = document_company(handle, "pos_sale", id, "pos.no_such_sale").await?;
     let (cash_books, card_books, transfer_books) = (
         the_books("$cash_"),
         the_books("$card_"),
@@ -178,28 +197,34 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
     // A54). The event goes in with the write that completed it.
     let outbox = event::statement();
     let event_payload = serde_json::json!({
-        "sale": now.row.id,
+        "sale": id,
         "code": code,
         "partner": now.row.partner,
         "gross": now.due.to_string(),
         "day": today,
     });
-    handle
+    let moves = &goods.statement;
+    let (open, companies) = company::bound(handle);
+    let mut write = handle
         .guarded(format!(
-            "UPDATE type::record('pos_sale', $id) SET state = 'completed',
+            "LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'completed',
                  completed_at = time::now(), completed_on = $today, version = version + 1
-             WHERE state = 'completing'{READ_AND};
+             WHERE state = 'completing'{READ_AND} RETURN VALUE id);
+             IF array::len($moved) = 0 {{
+                 THROW '{{\"code\":\"pos.stale\",\"field\":\"version\"}}'
+             }};
+             {moves};
              IF <decimal>$cash_amount > 0dec {{ {cash_books}; }};
              IF <decimal>$card_amount > 0dec {{ {card_books}; }};
              IF <decimal>$transfer_amount > 0dec {{ {transfer_books}; }};
              {outbox};"
         ))
-        .bind("id", &paying.id)
+        .bind("id", id)
         .bind("today", &today)
         .bind("event_name", "pos.sale_completed")
         .bind("event_payload", event_payload)
         .bind("script_depth", i64::from(event::script_depth()))
-        .bind("cash_document", format!("pos_sale:{}:cash", paying.id))
+        .bind("cash_document", format!("pos_sale:{id}:cash"))
         .bind("cash_kind", books::kind::COUNTER_CASH)
         .bind("cash_day", &today)
         .bind("cash_reference", &code)
@@ -207,7 +232,7 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
         .bind("cash_amount", paid_in_cash.to_string())
         .bind("cash_vat", cash_vat.to_string())
         .bind("cash_company", &company)
-        .bind("card_document", format!("pos_sale:{}:card", paying.id))
+        .bind("card_document", format!("pos_sale:{id}:card"))
         .bind("card_kind", books::kind::COUNTER_CARD)
         .bind("card_day", &today)
         .bind("card_reference", &code)
@@ -215,10 +240,7 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
         .bind("card_amount", card.to_string())
         .bind("card_vat", card_vat.to_string())
         .bind("card_company", &company)
-        .bind(
-            "transfer_document",
-            format!("pos_sale:{}:transfer", paying.id),
-        )
+        .bind("transfer_document", format!("pos_sale:{id}:transfer"))
         .bind("transfer_kind", books::kind::COUNTER_TRANSFER)
         .bind("transfer_day", &today)
         .bind("transfer_reference", &code)
@@ -227,11 +249,12 @@ pub async fn complete(ctx: &Ctx, paying: Paying) -> Result<Sale> {
         .bind("transfer_vat", transfer_vat.to_string())
         .bind("transfer_company", &company)
         .bind("xl_open", open)
-        .bind("xl_companies", companies)
-        .run()
-        .await?;
-    crate::display::show(handle, &now.row.till, None).await?;
-    sale(ctx, &paying.id).await
+        .bind("xl_companies", companies);
+    for (key, value) in goods.binds {
+        write = write.bind(key, value);
+    }
+    write.run().await?;
+    Ok(())
 }
 
 /// Undo a completed sale: its goods back on the shelf (their cost back in the

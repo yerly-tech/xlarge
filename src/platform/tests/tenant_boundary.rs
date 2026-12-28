@@ -675,6 +675,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          are one transaction (spec 079)",
     ),
     (
+        "modules/pos/src/counter/completion.rs",
+        "moves",
+        "`published::sale_moves`'s statement, which is stock's own: the literal \
+         statements of one move run per row of the bound `$moves`; every value is \
+         bound, so a sale and its goods are one write",
+    ),
+    (
         "modules/purchase/src/orders/receiving.rs",
         "moves",
         "`published::receipt_move`'s statement, which is stock's          `actions::moves_statement()`: the literal statements of one move run          per row of the bound `$moves`; every value is bound",

@@ -128,7 +128,8 @@ Where the door limits concurrent requests per workspace, the task shares
 the request’s turn until it finishes settling the key. Graceful shutdown
 waits for these tasks within the same bound as other work (normally 20 seconds).
 
-An ordinary refusal gives the key back. A panic can happen after the record
+An ordinary refusal gives the key back. A write whose answer was lost keeps it:
+it may have been written (2026-12-28). A panic can happen after the record
 has been written, so the server answers 500 and keeps the key held. A retry
 then gets `once.in_flight` until the key is a day old, just as for a killed
 process.

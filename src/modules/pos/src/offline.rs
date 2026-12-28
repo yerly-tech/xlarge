@@ -4,14 +4,20 @@
 //! from that payload. When the line is back the queue is sent once; each
 //! sale carries an idempotency key, so a queue sent twice writes each sale
 //! once.
+//!
+//! The key names its sale from the moment the draft is made. A flush that finds
+//! one looks at that sale: completed, it is the answer; numbered and not
+//! completed, it is finished; still a draft, it is put away and rung up anew.
+//! So a reply that was lost, or a server that stopped, leaves nothing the next
+//! flush does not settle.
 
 use rust_decimal::Decimal;
 use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::{AppError, Result};
-use xlarge_platform::once;
+use xlarge_platform::{ids, once};
 
-use crate::counter;
+use crate::counter::{self, Queued};
 use crate::model::{
     Flushed, FlushedSale, NewLine, NewSale, OfflineQueue, Paying, QueuedSale, Sale,
 };
@@ -94,167 +100,179 @@ async fn flush_one(ctx: &Ctx, till: &str, item: QueuedSale) -> Result<FlushedSal
     if item.lines.is_empty() {
         return Err(AppError::new("pos.no_lines").on_field("lines"));
     }
-    if let Some(id) = existing(ctx, key).await? {
-        let sale = counter::sale(ctx, &id).await?;
-        return Ok(FlushedSale {
-            local_code: sale
-                .row
-                .local_code
-                .clone()
-                .unwrap_or_else(|| local.to_string()),
-            sale,
-            repeated: true,
-        });
-    }
-    if let Some(id) = take_key(ctx, key, till, local).await? {
-        let sale = counter::sale(ctx, &id).await?;
-        return Ok(FlushedSale {
-            local_code: sale
-                .row
-                .local_code
-                .clone()
-                .unwrap_or_else(|| local.to_string()),
-            sale,
-            repeated: true,
-        });
-    }
-    match ring_up(ctx, till, &item, local).await {
-        Ok(sale) => {
-            bind_key(ctx, key, &sale.row.id).await?;
-            Ok(FlushedSale {
-                local_code: local.to_string(),
+    let kept = look(ctx, key).await?;
+    match (kept.sale.as_deref(), kept.state.as_deref()) {
+        (Some(id), Some("completed" | "reversed")) => {
+            let sale = counter::sale(ctx, id).await?;
+            return Ok(FlushedSale {
+                local_code: sale
+                    .row
+                    .local_code
+                    .clone()
+                    .unwrap_or_else(|| local.to_string()),
                 sale,
-                repeated: false,
-            })
+                repeated: true,
+            });
         }
-        Err(err) => {
-            drop_key(ctx, key).await;
-            Err(err)
+        // An earlier version left this one, and its goods may be half out:
+        // a person looks at it.
+        (Some(_), Some("completing")) if !kept.named => return Err(in_flight()),
+        // It has its number, and nobody saw it end.
+        (Some(id), Some("completing")) => {
+            return match counter::finish(ctx, id).await {
+                Ok(sale) => Ok(rung_up(local, sale)),
+                Err(err) => Err(put_away(ctx, key, id, err).await),
+            };
         }
+        _ => {}
+    }
+    let id = ids::new_id();
+    let queued = Queued {
+        key,
+        local,
+        left: kept.sale.as_deref(),
+    };
+    match ring_up(ctx, till, &item, &id, queued).await {
+        Ok(sale) => Ok(rung_up(local, sale)),
+        Err(err) => Err(put_away(ctx, key, &id, err).await),
     }
 }
 
-async fn existing(ctx: &Ctx, key: &str) -> Result<Option<String>> {
+fn rung_up(local: &str, sale: Sale) -> FlushedSale {
+    FlushedSale {
+        local_code: local.to_string(),
+        sale,
+        repeated: false,
+    }
+}
+
+fn in_flight() -> AppError {
+    AppError::conflict("pos.offline_in_flight").on_field("key")
+}
+
+/// What became of a key so far.
+#[derive(Default, serde::Deserialize)]
+struct Kept {
+    /// The sale it names. An earlier version named the sale only once it was
+    /// completed, so a stop left a key without one: what it had numbered by
+    /// then is found by the till's own number, among those no key names.
+    sale: Option<String>,
+    named: bool,
+    state: Option<String>,
+}
+
+async fn look(ctx: &Ctx, key: &str) -> Result<Kept> {
+    let (open, companies) = company::bound(ctx.handle());
     let mut response = ctx
         .handle()
+        .company_read()
         .conn()
-        .query(
-            "RETURN (SELECT VALUE record::id(sale) FROM pos_offline_key
-                 WHERE key = $key AND sale != NONE)[0]",
-        )
+        .query(format!(
+            "LET $key_row = (SELECT * FROM pos_offline_key WHERE key = $key)[0];
+             LET $sale = IF $key_row = NONE {{ NONE }}
+                 ELSE IF $key_row.sale != NONE {{ $key_row.sale }}
+                 ELSE {{ (SELECT id, created_at FROM pos_sale
+                     WHERE till = $key_row.till AND local_code = $key_row.local_code
+                       AND created_at >= $key_row.created_at
+                       AND state IN ['completing', 'completed', 'reversed']
+                       AND id NOT IN (SELECT VALUE sale FROM pos_offline_key
+                           WHERE local_code = $key_row.local_code AND sale != NONE){READ_AND}
+                     ORDER BY created_at LIMIT 1)[0].id }};
+             RETURN IF $sale = NONE {{ NONE }} ELSE {{ {{
+                 sale: record::id($sale),
+                 named: $key_row.sale != NONE,
+                 state: (SELECT VALUE state
+                     FROM type::record('pos_sale', record::id($sale)))[0]
+             }} }};",
+        ))
         .bind(("key", key.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let found: Option<String> = response.take(0).map_err(AppError::from)?;
-    Ok(found)
+    let found: Option<serde_json::Value> = response.take(2).map_err(AppError::from)?;
+    found
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| AppError::internal("action.bad_output"))
+        .map(Option::unwrap_or_default)
 }
 
-async fn take_key(ctx: &Ctx, key: &str, till: &str, local: &str) -> Result<Option<String>> {
-    match ctx
-        .handle()
-        .guarded(
-            "LET $was = (SELECT record::id(sale) AS sale FROM pos_offline_key
-                 WHERE key = $key)[0];
-             IF $was != NONE {
-                 IF $was.sale = NONE {
-                     THROW '{\"code\":\"pos.offline_in_flight\",\"field\":\"key\"}'
-                 };
-                 RETURN $was.sale;
-             };
-             CREATE pos_offline_key SET key = $key,
-                 till = type::record('pos_till', $till),
-                 local_code = $local, sale = NONE;
-             RETURN NONE;",
-        )
-        .bind("key", key.to_string())
-        .bind("till", till.to_string())
-        .bind("local", local.to_string())
-        .run_block()
-        .await
-    {
-        Ok(mut rows) => Ok(rows.answer()?),
-        Err(err) if err.code == "db.duplicate" => match existing(ctx, key).await? {
-            Some(id) => Ok(Some(id)),
-            None => Err(AppError::conflict("pos.offline_in_flight").on_field("key")),
-        },
-        Err(err) => Err(err),
+/// A try that was refused gives its key back with its draft, so the same sale
+/// can be sent again. A sale that may have been completed keeps its key: the
+/// next flush finds out what became of it.
+async fn put_away(ctx: &Ctx, key: &str, id: &str, err: AppError) -> AppError {
+    if err.outcome_is_unknown() {
+        return err;
     }
-}
-
-async fn bind_key(ctx: &Ctx, key: &str, sale: &str) -> Result<()> {
-    ctx.handle()
-        .guarded(
-            "UPDATE pos_offline_key SET sale = type::record('pos_sale', $sale)
-             WHERE key = $key;",
-        )
-        .bind("key", key.to_string())
-        .bind("sale", sale.to_string())
-        .run()
-        .await?;
-    Ok(())
-}
-
-async fn drop_key(ctx: &Ctx, key: &str) {
-    let _ = ctx
-        .handle()
-        .guarded("DELETE pos_offline_key WHERE key = $key AND sale = NONE;")
-        .bind("key", key.to_string())
-        .run()
-        .await;
-}
-
-async fn ring_up(ctx: &Ctx, till: &str, item: &QueuedSale, local: &str) -> Result<Sale> {
-    let mut draft = counter::open(
-        ctx,
-        NewSale {
-            till: till.to_string(),
-            partner: item.partner.clone(),
-        },
-    )
-    .await?;
     let (open, companies) = company::bound(ctx.handle());
-    if let Err(err) = ctx
+    let given_back = ctx
         .handle()
         .guarded(format!(
-            "UPDATE type::record('pos_sale', $id) SET local_code = $local, version = version + 1
-             WHERE state = 'draft'{READ_AND};",
+            "LET $sale = type::record('pos_sale', $id);
+             LET $mine = array::len((SELECT VALUE id FROM pos_offline_key
+                 WHERE key = $key AND sale = $sale)) > 0;
+             IF $mine AND ((SELECT VALUE state FROM $sale)[0] ?? 'draft') IN ['draft', 'failed'] {{
+                 DELETE pos_offline_key WHERE key = $key;
+                 DELETE $sale WHERE state = 'draft'{READ_AND};
+             }};
+             RETURN $mine;",
         ))
-        .bind("id", draft.row.id.clone())
-        .bind("local", local.to_string())
+        .bind("key", key)
+        .bind("id", id)
         .bind("xl_open", open)
-        .bind("xl_companies", companies.clone())
+        .bind("xl_companies", companies)
         .run()
         .await
-    {
-        abandon(ctx, &draft.row.id).await;
-        return Err(err);
+        .and_then(|mut done| done.answer::<Option<bool>>());
+    match given_back {
+        // Somebody else sent the same sale and took the key over, with the
+        // draft this try was filling.
+        Ok(Some(false))
+            if matches!(
+                err.code.as_str(),
+                "pos.stale" | "pos.no_such_sale" | "pos.not_a_draft" | "db.duplicate"
+            ) =>
+        {
+            in_flight()
+        }
+        Ok(_) => err,
+        Err(kept) => {
+            tracing::warn!(kind = %kept.code, "a queued sale's key was not given back");
+            err
+        }
     }
-    draft.row.version += 1;
-    draft.row.local_code = Some(local.to_string());
+}
+
+async fn ring_up(
+    ctx: &Ctx,
+    till: &str,
+    item: &QueuedSale,
+    id: &str,
+    queued: Queued<'_>,
+) -> Result<Sale> {
+    let opening = NewSale {
+        till: till.to_string(),
+        partner: item.partner.clone(),
+    };
+    let mut draft = counter::open_queued(ctx, opening, id, queued).await?;
     for queued in &item.lines {
-        draft = match counter::add_line(
+        draft = counter::add_line(
             ctx,
             NewLine {
-                id: draft.row.id.clone(),
+                id: id.to_string(),
                 version: draft.row.version,
                 product: queued.product.clone(),
                 qty: queued.qty,
                 price: None,
             },
         )
-        .await
-        {
-            Ok(sale) => sale,
-            Err(err) => {
-                abandon(ctx, &draft.row.id).await;
-                return Err(err);
-            }
-        };
+        .await?;
     }
-    match counter::complete(
+    counter::complete(
         ctx,
         Paying {
-            id: draft.row.id.clone(),
+            id: id.to_string(),
             version: draft.row.version,
             cash: item.cash,
             card: item.card,
@@ -262,25 +280,4 @@ async fn ring_up(ctx: &Ctx, till: &str, item: &QueuedSale, local: &str) -> Resul
         },
     )
     .await
-    {
-        Ok(sale) => Ok(sale),
-        Err(err) => {
-            abandon(ctx, &draft.row.id).await;
-            Err(err)
-        }
-    }
-}
-
-async fn abandon(ctx: &Ctx, id: &str) {
-    let (open, companies) = company::bound(ctx.handle());
-    let _ = ctx
-        .handle()
-        .guarded(format!(
-            "DELETE type::record('pos_sale', $id) WHERE state = 'draft'{READ_AND};",
-        ))
-        .bind("id", id.to_string())
-        .bind("xl_open", open)
-        .bind("xl_companies", companies)
-        .run()
-        .await;
 }

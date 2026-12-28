@@ -1,14 +1,15 @@
 //! Tills and the sales made over them (spec 088).
 //!
-//! Completing a sale is three writes, each whole: its number and its money
-//! (the workspace's gapless series, in the transaction that moves the sale out
-//! of its draft); each line off the till's shelf, through stock's own move,
-//! which refuses a shelf going below zero and tells the books what the goods
-//! cost (`delivery.cost`); and the sale completed with the books told its
-//! revenue, its VAT and its money (`counter.cash`, `counter.card`). A line the
-//! shelf has not got undoes the lines before it (stock's `unsell`, which puts
-//! their cost back) and leaves the sale failed with its number, so the series
-//! keeps no hole and nobody's shelf is short (docs/invariants.md 243, 256).
+//! Completing a sale is two writes, each whole. The first is its number and its
+//! money (the workspace's gapless series, in the transaction that moves the
+//! sale out of its draft). The second is every line off the till's shelf,
+//! through stock's own moves, which refuse a shelf going below zero and tell
+//! the books what the goods cost (`delivery.cost`), with the sale completed and
+//! the books told its revenue, its VAT and its money (`counter.cash`,
+//! `counter.card`). A line the shelf has not got refuses the second whole and
+//! leaves the sale failed with its number, so the series keeps no hole and
+//! nobody's shelf is short (docs/invariants.md 243, 256). One left between the
+//! two is finished by whoever finds it (`completion::finish`).
 
 use rust_decimal::{Decimal, RoundingStrategy};
 use xlarge_platform::company::{self, READ_AND, READ_IN};
@@ -203,7 +204,9 @@ mod receipts;
 mod sessions;
 mod till_setup;
 
+pub(crate) use completion::finish;
 pub use completion::{complete, reverse};
+pub(crate) use drafts::{Queued, open_queued};
 pub use drafts::{
     add_line, discount, invoice, open, remove_line, remove_sale, sale, totals, totals_of,
     totals_with, variant_choices,

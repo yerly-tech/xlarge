@@ -384,6 +384,47 @@ pub async fn sell(handle: &Handle, by: &str, selling: Selling, on_day: &str) -> 
     .map(|_| ())
 }
 
+/// The goods of one counter sale, not yet written ([`sale_moves`]).
+pub struct SaleMoves {
+    /// The statements that write the moves, every value a parameter of `binds`.
+    pub statement: String,
+    /// The parameters of `statement`, `$moves` among them.
+    pub binds: Vec<(&'static str, serde_json::Value)>,
+}
+
+/// The goods of a counter sale, each as [`sell`] moves it, checked and named
+/// here and handed back unwritten, as [`receipt_move`] does: the till runs them
+/// in the one transaction that completes the sale, so all of them leave the
+/// shelf with it or none does.
+pub async fn sale_moves(
+    handle: &Handle,
+    by: &str,
+    selling: Vec<Selling>,
+    on_day: &str,
+) -> Result<SaleMoves> {
+    let to = customer_place(handle).await?;
+    let mut rows = Vec::with_capacity(selling.len());
+    for one in selling {
+        let moving = crate::model::Moving {
+            sku: one.sku,
+            lot: one.lot,
+            from: one.shelf,
+            to: to.clone(),
+            qty: one.qty,
+            unit: None,
+            value: None,
+            reference: Some(one.reference),
+        };
+        rows.push(crate::actions::prepared(handle, "issue", moving).await?);
+    }
+    let mut binds = crate::actions::move_binds(handle, by, on_day)?;
+    binds.push(("moves", serde_json::Value::Array(rows)));
+    Ok(SaleMoves {
+        statement: crate::actions::moves_statement(),
+        binds,
+    })
+}
+
 /// Goods of a counter sale undone, back onto the shelf they left (spec 088):
 /// the books put their cost back (`return.cost`).
 pub async fn unsell(handle: &Handle, by: &str, selling: Selling, on_day: &str) -> Result<()> {

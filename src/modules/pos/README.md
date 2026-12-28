@@ -39,13 +39,14 @@ PIN signs in to the till, and the session and each receipt carry who it was.
 
 ## The rules in Rust
 
-- Completing takes the number and the money in the step that leaves the
-  draft (the workspace's gapless series), then each line off the shelf
-  through stock's `sell` (stock's guard refuses a shelf below nought and tells
-  the books the cost), then the sale completed with the books told its
-  revenue, VAT and money (`counter.cash`, `counter.card`, `counter.transfer`).
-  A line the shelf cannot cover undoes the lines before it and leaves the sale
-  failed with its number. Rehearsed in `scripts/rehearse/pos.sh`.
+- Completing is two writes. The first takes the number and the money in the
+  step that leaves the draft (the workspace's gapless series). The second takes
+  every line off the shelf (stock's guard refuses a shelf below nought and tells
+  the books the cost), completes the sale and tells the books its revenue, VAT
+  and money (`counter.cash`, `counter.card`, `counter.transfer`): all of it or
+  nothing. A line the shelf cannot cover leaves the sale failed with its number.
+  A sale whose second write was lost stays `completing`, and is not called
+  refused. Rehearsed in `scripts/rehearse/pos.sh`.
 - Cash, card and transfer add up to the total; the card and the transfer never
   take more than the total, so the change comes out of the cash. The VAT is
   split between the three halves in proportion, at the currency's places.
@@ -72,7 +73,10 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   workspace's name and logo are the printed page's own. It carries no fiscal
   claim. A till that is offline prints from the queued sale's own number.
   The browser keeps that queue and shows how many sales are waiting; sending
-  it twice writes each sale once (`pos.flush_offline`).
+  it twice writes each sale once (`pos.flush_offline`). The queued sale's key
+  names its sale from the write that opens it. When a connection breaks, the key
+  stays, and the next sending finishes that very sale or, if it never got past
+  its draft, rings it up anew in its place. Two tabs sending at once make one.
 - A tip is at the places the till's currency has, added to what is paid and
   not to the VAT.
 - A restaurant split bill is one guarded transaction: if the original cannot
