@@ -44,8 +44,8 @@ test("the help says which password an added permission leaves alone", async ({ p
     ["de", "außer ein Inhaber hat es gesetzt"],
   ] as const) {
     const response = await page.request.post("/api/v1/action", {
-      headers: { authorization: `Bearer ${token}`, "x-xl-language": language },
-      data: { surfaceId: "", action: "help.article", context: { id: "identity.people" } },
+      headers: { authorization: `Bearer ${token}` },
+      data: { surfaceId: "", action: "help.article", context: { id: "identity.people", lang: language } },
     });
     expect(await response.text(), language).toContain(sentence);
   }
