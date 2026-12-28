@@ -39,7 +39,7 @@ impl Registry {
         // before the early returns, so a public write and a script's write
         // are the same refusal.
         let module = crate::entitlement::module_of(def.name);
-        if def.kind == ActionKind::Write {
+        if def.kind == ActionKind::Write && !self.tables.heard.contains(def.name) {
             ctx.refuse_read_only(module, def.name)?;
         }
 

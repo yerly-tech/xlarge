@@ -40,6 +40,16 @@ impl Registry {
         self.tables.many.contains(action)
     }
 
+    /// A write that says what already happened outside, such as a provider's
+    /// signed notice that a customer paid: it is taken in while its own module
+    /// is read-only, because refusing it does not undo it. Any other read-only
+    /// module stays closed to it, as to every call.
+    pub fn hears_while_read_only(&mut self, action: &'static str) -> Result<()> {
+        self.get(action)?;
+        self.tables_mut().heard.insert(action);
+        Ok(())
+    }
+
     /// Name the events this build raises.
     pub fn declare_events(&mut self, names: &[&'static str]) {
         self.tables_mut().events.extend(names.iter().copied());

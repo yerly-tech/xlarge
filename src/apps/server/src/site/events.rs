@@ -12,7 +12,7 @@ pub(super) async fn event_ticket(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let Ok(pass) = xlarge_module_website::tickets::pass(&handle, &code).await else {
@@ -38,7 +38,7 @@ pub(super) async fn events_index(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let Ok(rows) = xlarge_module_company_events::published::upcoming(&handle).await else {
@@ -58,7 +58,7 @@ pub(super) async fn exhibitors_page(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let Ok(page) = xlarge_module_company_events::published::index(&handle, &id).await else {
@@ -81,7 +81,7 @@ pub(super) async fn exhibitor_page(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let Ok(page) = xlarge_module_company_events::published::card(&handle, &id, &sponsor).await
@@ -125,7 +125,7 @@ async fn booths_at(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let mut notice: Option<String> = None;
@@ -171,6 +171,9 @@ async fn booths_at(
                         .to_string(),
                     );
                 }
+                Err(err) if err.is_read_only() => {
+                    notice = Some("company_events.booths.no_payment".to_string());
+                }
                 Err(err) => notice = Some(err.code),
             },
             Err(_) => notice = Some("company_events.booths.no_payment".to_string()),
@@ -212,6 +215,15 @@ pub(super) async fn event_send(
     event_at(&api, headers, tenant, fields, id).await
 }
 
+/// A refusal as a visitor reads it: nothing is on sale where the seller's
+/// apps are read-only.
+fn ticket_notice(err: xlarge_platform::error::AppError) -> String {
+    if err.is_read_only() {
+        return "website.event.closed".to_string();
+    }
+    err.code
+}
+
 async fn event_at(
     api: &Api,
     headers: HeaderMap,
@@ -222,7 +234,7 @@ async fn event_at(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     // Read before a form is acted on: what cannot be shown is not sold.
@@ -270,12 +282,12 @@ async fn event_at(
                 };
                 match xlarge_module_website::tickets::submit(&ctx, &id, sign_up, ask).await {
                     Ok(done) => outcome = Some(done),
-                    Err(err) => notice = Some(err.code),
+                    Err(err) => notice = Some(ticket_notice(err)),
                 }
             }
             Err(_) => match xlarge_module_website::tickets::sign_up(&handle, &id, sign_up).await {
                 Ok(done) => outcome = Some(done),
-                Err(err) => notice = Some(err.code),
+                Err(err) => notice = Some(ticket_notice(err)),
             },
         }
     }

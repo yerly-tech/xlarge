@@ -173,6 +173,8 @@ async fn opened(
     };
     match xlarge_module_campaigns::sending::opened(ctx.handle(), &token).await {
         Ok(_) => pixel(),
+        // Not counted while campaigns are read-only, and still a pixel.
+        Err(err) if err.is_read_only() => pixel(),
         Err(err) => {
             tracing::warn!(code = %err.code, "an open of campaign mail was not kept");
             StatusCode::SERVICE_UNAVAILABLE.into_response()
@@ -227,6 +229,8 @@ async fn withdraw(
         return html(StatusCode::NOT_FOUND, drawn(&words, &lang, "unknown", None));
     };
     let today = ctx.today().date.format("%Y-%m-%d").to_string();
+    // A person who takes their consent back is heard, read-only or not.
+    let ctx = ctx.still_writing_in("campaigns");
     match xlarge_module_campaigns::sending::withdraw_by_token(ctx.handle(), &token, &today).await {
         Ok(true) => html(StatusCode::OK, drawn(&words, &lang, "done", None)),
         Ok(false) => html(StatusCode::NOT_FOUND, drawn(&words, &lang, "unknown", None)),

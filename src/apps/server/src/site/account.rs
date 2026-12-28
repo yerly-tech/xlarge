@@ -21,7 +21,7 @@ async fn portal_workspace(
     if !live.contains("customer_portal") {
         return None;
     }
-    api.db.tenant(&tenant.0).await.ok()
+    for_a_visitor(&api.db, &tenant.0).await.ok()
 }
 
 pub(super) async fn account_sign_up(
@@ -308,6 +308,8 @@ async fn newsletter_post(
                     .await
                     .is_ok()
             } else {
+                // Consent taken back is heard, read-only or not.
+                let ctx = ctx.still_writing_in("website");
                 xlarge_module_website::newsletter::stop(&ctx, &token)
                     .await
                     .is_ok()
@@ -362,7 +364,7 @@ pub(super) async fn collect_submit(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let Some(item) = xlarge_module_website::shop::offering(&handle, &slug)

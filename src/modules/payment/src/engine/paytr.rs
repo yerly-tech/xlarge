@@ -1009,7 +1009,12 @@ async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> 
         id: String,
         unrecorded: Option<String>,
     }
-    let credits = credits_not_given(ctx.handle()).await?;
+    // Nothing is given while the partners' wallet is read-only: it waits here.
+    let credits = if ctx.is_read_only("partners") {
+        Vec::new()
+    } else {
+        credits_not_given(ctx.handle()).await?
+    };
     let mut response = ctx
         .handle()
         .conn()

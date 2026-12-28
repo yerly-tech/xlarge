@@ -20,6 +20,10 @@ use crate::files::Store;
 use crate::identity::{self, Principal, Role};
 use crate::tenant;
 
+/// What a refusal names where no action was running: a public page, a
+/// provider's notice.
+const OUTSIDE_A_CALL: &str = "door";
+
 /// The approval requests one call waits for, shared by every copy of its
 /// context.
 #[derive(Clone, Default)]
@@ -121,7 +125,7 @@ impl Ctx {
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle,
+            handle: handle.closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
             files: files.clone(),
             principal,
@@ -156,7 +160,7 @@ impl Ctx {
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle,
+            handle: handle.closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
             files: files.clone(),
             principal,
@@ -184,7 +188,7 @@ impl Ctx {
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle,
+            handle: handle.closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
             files: files.clone(),
             principal: Principal::system(),
@@ -209,7 +213,7 @@ impl Ctx {
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle,
+            handle: handle.closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
             files: files.clone(),
             principal: Principal::operator(),
@@ -234,7 +238,7 @@ impl Ctx {
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle,
+            handle: handle.closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
             files: files.clone(),
             principal: Principal::stranger(),
@@ -441,7 +445,7 @@ impl Ctx {
     /// asks it here itself, so every way in says the same refusal.
     pub fn refuse_read_only(&self, module: &str, action: &str) -> Result<()> {
         if self.is_read_only(module) {
-            return Err(AppError::forbidden("entitlement.read_only")
+            return Err(AppError::forbidden(crate::error::READ_ONLY)
                 .with("action", action)
                 .with("module", module)
                 .with("app", format!("{module}.module_name")));
@@ -492,21 +496,42 @@ impl Ctx {
     /// reached through what modules offer each other, where nobody asks whose
     /// table it is. The platform's own actions stay open: a person's erasure
     /// and a takeout reach every module.
+    ///
+    /// Outside a call every read-only module is closed: each way of making a
+    /// context says so (`OUTSIDE_A_CALL`), so a door that writes without the
+    /// registry is refused without having to ask.
     pub(crate) fn for_action(&self, name: &str) -> Self {
         let own = entitlement::module_of(name);
         let closed = if entitlement::is_platform(own) {
             BTreeSet::new()
         } else {
-            self.read_only
-                .iter()
-                .filter(|module| module.as_str() != own)
-                .cloned()
-                .collect()
+            self.read_only_but(own)
         };
         Self {
             handle: self.handle.closed_to(name, closed),
             ..self.for_one_call()
         }
+    }
+
+    /// The same context, for a door that has to write in this one module
+    /// whether or not it is read-only: what happened outside has happened, and
+    /// refusing to hear of it does not undo it. Every other read-only module
+    /// stays closed. `tests/source.rs` holds the doors that may, each with why.
+    pub fn still_writing_in(&self, module: &str) -> Self {
+        Self {
+            handle: self
+                .handle
+                .closed_to(OUTSIDE_A_CALL, self.read_only_but(module)),
+            ..self.clone()
+        }
+    }
+
+    fn read_only_but(&self, own: &str) -> BTreeSet<String> {
+        self.read_only
+            .iter()
+            .filter(|module| module.as_str() != own)
+            .cloned()
+            .collect()
     }
 
     /// The same person, with an agent holding the authority (spec 033): every
@@ -642,6 +667,18 @@ pub async fn door(db: &Db, tenant_key: &str) -> Result<Handle> {
     // idle (spec 154).
     handle.note_request();
     Ok(handle)
+}
+
+/// A workspace's database for a public page that opens no context: a visitor
+/// reads all of it and writes in no read-only module. A page that took
+/// `Db::tenant` instead would write in every one, so `tests/source.rs` lets a
+/// public page have this one alone.
+pub async fn for_a_visitor(db: &Db, tenant: &TenantId) -> Result<Handle> {
+    let read_only = entitlement::read_only(db, tenant.as_str()).await?;
+    Ok(db
+        .tenant(tenant)
+        .await?
+        .closed_to(OUTSIDE_A_CALL, read_only))
 }
 
 /// A tenant that exists, is open for business, and has a database to work in.

@@ -98,7 +98,7 @@ pub(super) async fn robots(
 
 async fn quiet_of(api: &Api, tenant: Option<&Extension<TenantId>>) -> Option<Vec<String>> {
     let tenant = &tenant?.0;
-    let handle = api.db.tenant(tenant).await.ok()?;
+    let handle = for_a_visitor(&api.db, tenant).await.ok()?;
     xlarge_module_website::published::quiet_paths(&handle)
         .await
         .ok()
@@ -106,7 +106,7 @@ async fn quiet_of(api: &Api, tenant: Option<&Extension<TenantId>>) -> Option<Vec
 
 async fn paths_of(api: &Api, tenant: Option<&Extension<TenantId>>) -> Option<Vec<String>> {
     let tenant = &tenant?.0;
-    let handle = api.db.tenant(tenant).await.ok()?;
+    let handle = for_a_visitor(&api.db, tenant).await.ok()?;
     xlarge_module_website::published::paths(&handle).await.ok()
 }
 
@@ -118,7 +118,7 @@ async fn bare_language_path(
     path: &str,
 ) -> Option<String> {
     let tenant = &tenant?.0;
-    let handle = api.db.tenant(tenant).await.ok()?;
+    let handle = for_a_visitor(&api.db, tenant).await.ok()?;
     xlarge_module_website::published::is_page(&handle, path)
         .await
         .ok()?
@@ -135,7 +135,7 @@ async fn rendered(
     headers: &HeaderMap,
 ) -> Option<String> {
     let tenant = &tenant?.0;
-    let handle = api.db.tenant(tenant).await.ok()?;
+    let handle = for_a_visitor(&api.db, tenant).await.ok()?;
     // The home page stays at `/`; every other page is read under its language
     // prefix, and the bare path moves there below.
     if path != "/" && xlarge_module_website::published::language_of(path).is_none() {
@@ -182,7 +182,7 @@ async fn remember_visit(
     let Some(tenant) = tenant else {
         return response;
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return response;
     };
     let cookie = headers
@@ -225,9 +225,13 @@ pub(super) async fn cookies_send(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(ctx) =
+        xlarge_platform::context::Ctx::system(&api.db, &api.files, tenant.0.as_str()).await
+    else {
         return missing_page(&headers);
     };
+    // What a visitor allows or takes back is kept, read-only or not.
+    let ctx = ctx.still_writing_in("website");
     let cookie = headers
         .get(axum::http::header::COOKIE)
         .and_then(|value| value.to_str().ok())
@@ -240,7 +244,7 @@ pub(super) async fn cookies_send(
         }
     };
     if xlarge_module_website::parity::record_choice(
-        &handle,
+        ctx.handle(),
         &token,
         fields.contains_key("statistics"),
         fields.contains_key("marketing"),
@@ -275,7 +279,7 @@ pub(super) async fn site_json(
     let Some(tenant) = tenant.as_ref() else {
         return json_missing();
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return json_missing();
     };
     match xlarge_module_website::published::site(&handle).await {

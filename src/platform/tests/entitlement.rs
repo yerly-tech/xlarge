@@ -754,3 +754,69 @@ async fn a_call_does_not_write_in_another_module_that_is_read_only() -> Result<(
         .await?;
     Ok(())
 }
+
+/// Outside a call a context writes in no read-only module, whoever it was
+/// opened as, and neither does the database a visitor's page is given. A door
+/// that has to be heard opens one module by name and no other.
+#[tokio::test]
+async fn a_door_that_calls_no_action_writes_in_no_read_only_module() -> Result<()> {
+    a_build_of_three();
+    async fn code(handle: &Handle, module: &str) -> String {
+        match handle
+            .guarded(format!("CREATE {module}_row SET n = 1"))
+            .run()
+            .await
+        {
+            Ok(_) => "written".into(),
+            Err(err) => err.code,
+        }
+    }
+    let db = Db::in_memory().await?;
+    let handle = workspace(&db, "acme").await?;
+    handle
+        .conn()
+        .query("DEFINE TABLE probe_top_row SCHEMALESS; DEFINE TABLE probe_ground_row SCHEMALESS")
+        .await?
+        .check()?;
+    for module in ["probe_ground", "probe_middle", "probe_top"] {
+        entitlement::grant(&db, "acme", module, None, None).await?;
+    }
+    let platform = db.platform().await?;
+    let both = ["probe_ground".to_string(), "probe_top".to_string()];
+    entitlement::mark_read_only(&platform, "acme", &both).await?;
+
+    let files = Store::in_memory();
+    let system = Ctx::system(&db, &files, "acme").await?;
+    let person = signed_in(&db, &handle, "acme", "owner@example.com").await?;
+    for (who, ctx) in [
+        ("signed in", person),
+        ("system", system.clone()),
+        ("operator", Ctx::operator(&db, &files, "acme").await?),
+        ("stranger", Ctx::stranger(&db, &files, "acme").await?),
+    ] {
+        for module in ["probe_ground", "probe_top"] {
+            assert_eq!(
+                code(ctx.handle(), module).await,
+                "entitlement.read_only",
+                "{who} in {module}"
+            );
+        }
+    }
+    let visitor = xlarge_platform::context::for_a_visitor(&db, &TenantId::parse("acme")?).await?;
+    assert_eq!(
+        code(&visitor, "probe_ground").await,
+        "entitlement.read_only"
+    );
+
+    let heard = system.still_writing_in("probe_ground");
+    assert_eq!(code(heard.handle(), "probe_ground").await, "written");
+    assert_eq!(
+        code(heard.handle(), "probe_top").await,
+        "entitlement.read_only"
+    );
+    assert!(heard.is_read_only("probe_ground"), "and it still says so");
+
+    // The server's own hand, for a migration, is free.
+    assert_eq!(code(&handle, "probe_top").await, "written");
+    Ok(())
+}

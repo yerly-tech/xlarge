@@ -405,7 +405,7 @@ pub async fn drain(
             match outcome {
                 Ok(()) => done.push(def.name.to_string()),
                 // It writes in another module, and that one is read-only.
-                Err(err) if err.code == READ_ONLY => held = true,
+                Err(err) if err.is_read_only() => held = true,
                 Err(err) => {
                     tracing::error!(
                         subscriber = def.name,
@@ -462,9 +462,6 @@ async fn mark_delivered(handle: &Handle, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// What a write in a read-only module is refused with (`Ctx::refuse_read_only`).
-const READ_ONLY: &str = "entitlement.read_only";
-
 /// How long a held event waits before it is looked at again. Longer than a
 /// pass, so that the held ones do not fill the page every pass works through.
 const HELD_MINUTES: u32 = 15;
@@ -480,7 +477,7 @@ async fn mark_held(handle: &Handle, id: &str, done: &[String]) -> Result<()> {
                  claimed_by = NONE, claimed_until = time::now() + {HELD_MINUTES}m"
         ))
         .bind(("id", id.to_string()))
-        .bind(("code", READ_ONLY))
+        .bind(("code", crate::error::READ_ONLY))
         .bind(("done", done.to_vec()))
         .await
         .map_err(AppError::from)?

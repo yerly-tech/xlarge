@@ -19,6 +19,7 @@ use axum::routing::{get, post};
 
 use tower::ServiceExt;
 
+use xlarge_platform::context::for_a_visitor;
 use xlarge_platform::db::TenantId;
 
 use crate::http::Api;
@@ -407,7 +408,7 @@ async fn opened(
     headers: &HeaderMap,
 ) -> Option<(xlarge_platform::db::Handle, String, &'static str)> {
     let tenant = &tenant?.0;
-    let handle = api.db.tenant(tenant).await.ok()?;
+    let handle = for_a_visitor(&api.db, tenant).await.ok()?;
     let theme = xlarge_module_website::shop::theme(&handle)
         .await
         .unwrap_or_else(|_| "default".into());
@@ -420,7 +421,7 @@ async fn opened(
 async fn tender_of(api: &Api, tenant: &TenantId) -> Option<xlarge_module_website::tender::Tender> {
     let found = async {
         let workspace = xlarge_platform::tenant::get(&api.db, tenant.as_str()).await?;
-        let handle = api.db.tenant(tenant).await?;
+        let handle = for_a_visitor(&api.db, tenant).await?;
         xlarge_module_website::tender::Tender::named(&handle, &workspace.base_currency).await
     };
     match found.await {
@@ -436,7 +437,7 @@ async fn page_at(api: &Api, tenant: Option<&Extension<TenantId>>, path: &str) ->
     let Some(tenant) = tenant else {
         return json_missing();
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return json_missing();
     };
     match xlarge_module_website::published::reading(&handle, path).await {
@@ -466,7 +467,7 @@ async fn redirect_to(
     path: &str,
 ) -> Option<xlarge_module_website::model::Redirect> {
     let tenant = &tenant?.0;
-    let handle = api.db.tenant(tenant).await.ok()?;
+    let handle = for_a_visitor(&api.db, tenant).await.ok()?;
     xlarge_module_website::published::redirect_of(&handle, path)
         .await
         .ok()
@@ -560,7 +561,7 @@ async fn chat_button(
     if !live.iter().any(|module| module == "livechat") {
         return "hide".to_string();
     }
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return "hide".to_string();
     };
     let country = headers

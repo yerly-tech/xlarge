@@ -86,7 +86,7 @@ async fn shop_cart_at(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let Some(tender) = tender_of(api, &tenant.0).await else {
@@ -102,11 +102,18 @@ async fn shop_cart_at(
         Some(token) => portal_subject(&handle, &token).await,
         None => None,
     };
-    let Ok(cart_id) =
-        xlarge_module_website::cart::open(&handle, &visitor, customer.as_deref(), handle.now())
-            .await
-    else {
-        return missing_page(&headers);
+    let cart_id = match xlarge_module_website::cart::open(
+        &handle,
+        &visitor,
+        customer.as_deref(),
+        handle.now(),
+    )
+    .await
+    {
+        Ok(id) => id,
+        // The shop is there to look at and takes no new cart.
+        Err(err) if err.is_read_only() => return unread_page(&headers),
+        Err(_) => return missing_page(&headers),
     };
     let mut notice = None;
     let intent = text_field(&fields, "intent");
@@ -305,7 +312,11 @@ async fn shop_cart_at(
 
 /// Refusals only the merchant can fix: the visitor reads that payment is not
 /// available, not the merchant's instruction.
-const MERCHANT_ONLY: &[&str] = &["payment.keys_missing", "iyzico.keys_missing"];
+const MERCHANT_ONLY: &[&str] = &[
+    "payment.keys_missing",
+    "iyzico.keys_missing",
+    "entitlement.read_only",
+];
 
 /// A refusal as the shop's visitor reads it (issue #26). The page draws a
 /// `website.*` code from the website's own dictionary, so that one stays a
@@ -366,7 +377,7 @@ async fn shop_compare_at(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let cookie = headers
@@ -527,7 +538,7 @@ async fn shop_html(
     cookie: &str,
     tender: &xlarge_module_website::tender::Tender,
 ) -> Option<Drawn> {
-    let handle = api.db.tenant(tenant).await.ok()?;
+    let handle = for_a_visitor(&api.db, tenant).await.ok()?;
     let theme = xlarge_module_website::shop::theme(&handle)
         .await
         .unwrap_or_else(|_| "default".into());

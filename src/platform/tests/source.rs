@@ -2724,3 +2724,155 @@ fn the_changelog_fold_appends_each_entry_once_in_filename_order() {
     }
     fs::remove_dir_all(work).expect("remove the test folder");
 }
+
+/// The files of the server and its door that open a workspace's database with
+/// nothing closed, each with what it does there. A read-only module can be
+/// written through such a handle, so none of these writes in one for whoever
+/// is outside: a door that does opens a `Ctx`, or `context::for_a_visitor`.
+const OPENS_WITH_NOTHING_CLOSED: [(&str, &str); 18] = [
+    ("server/src/admin/auditing.rs", "the operator's own command"),
+    ("server/src/admin/backups.rs", "the operator's own command"),
+    ("server/src/admin/tenants.rs", "the operator's own command"),
+    ("server/src/admin/users.rs", "the operator's own command"),
+    (
+        "server/src/background.rs",
+        "declares the platform's jobs and builds the search index",
+    ),
+    ("server/src/company.rs", "the console: counts and people"),
+    (
+        "server/src/connector.rs",
+        "reads whether the connector is open",
+    ),
+    ("server/src/demo.rs", "makes and seeds a demo workspace"),
+    (
+        "server/src/demo/pool.rs",
+        "takes a demo workspace that was made ahead",
+    ),
+    (
+        "server/src/eval148/seeding.rs",
+        "seeds a workspace to measure with",
+    ),
+    (
+        "server/src/instrument_door.rs",
+        "reads whose key it is; the readings go through a `Ctx`",
+    ),
+    (
+        "server/src/pay.rs",
+        "writes the audit line of a card payment",
+    ),
+    (
+        "server/src/sign_up.rs",
+        "makes the owner of a new workspace",
+    ),
+    (
+        "server/src/trial.rs",
+        "reads the chain for the most used app",
+    ),
+    ("door/src/company.rs", "the console: support conversations"),
+    ("door/src/http/export.rs", "reads for an export"),
+    ("door/src/jobs.rs", "declares the drain of the outbox"),
+    ("door/src/workspaces.rs", "reads who is signed in"),
+];
+
+/// The doors that write in a module although it is read-only, each with why.
+const HEARD_WHILE_READ_ONLY: [(&str, &str, &str); 5] = [
+    (
+        "server/src/paytr_door.rs",
+        "still_writing_in(\"payment\")",
+        "the customer has paid, and a provider that is refused asks again and again",
+    ),
+    (
+        "server/src/modules/wiring.rs",
+        "hears_while_read_only(\"payment.iyzico_webhook\")",
+        "the same, for a notice that is an action",
+    ),
+    (
+        "server/src/unsubscribe.rs",
+        "still_writing_in(\"campaigns\")",
+        "a person may stop the mails whatever the business pays for",
+    ),
+    (
+        "server/src/site/account.rs",
+        "still_writing_in(\"website\")",
+        "a person may stop the newsletter whatever the business pays for",
+    ),
+    (
+        "server/src/site/pages.rs",
+        "still_writing_in(\"website\")",
+        "a visitor's answer about cookies is kept as it was given",
+    ),
+];
+
+/// Every way of making a context closes the read-only modules, and a public
+/// page takes `for_a_visitor`. What is left is a door that takes the open
+/// handle by itself, or that opens a module it should not: both are named here.
+#[test]
+fn no_door_writes_in_a_read_only_module_without_being_named() {
+    let mut open = BTreeSet::new();
+    let mut heard = Vec::new();
+    for path in product_sources() {
+        let name = path.to_string_lossy().replace('\\', "/");
+        if name.contains("/fixtures/") || name.contains("walk") || name.ends_with("tests.rs") {
+            continue;
+        }
+        let whole = std::fs::read_to_string(&path).expect("a source file");
+        // Its tests come last.
+        let text = whole
+            .split("#[cfg(test)]\nmod tests {")
+            .next()
+            .unwrap_or_default();
+        for call in [".still_writing_in(", ".hears_while_read_only("] {
+            for (at, _) in text.match_indices(call) {
+                let said: String = text[at + 1..].chars().take(80).collect();
+                heard.push((name.clone(), said));
+            }
+        }
+        if !name.contains("/server/src/") && !name.contains("/door/src/") {
+            continue;
+        }
+        if text.match_indices(".tenant(").any(|(at, _)| {
+            let before = text[..at].trim_end();
+            before.ends_with("db") || before.ends_with("db()")
+        }) {
+            open.insert(name);
+        }
+    }
+    let unnamed: Vec<_> = open
+        .iter()
+        .filter(|name| {
+            !OPENS_WITH_NOTHING_CLOSED
+                .iter()
+                .any(|(file, _)| name.ends_with(file))
+        })
+        .collect();
+    assert!(
+        unnamed.is_empty(),
+        "these open a workspace with nothing closed; use a Ctx or for_a_visitor: {unnamed:#?}"
+    );
+    let gone: Vec<_> = OPENS_WITH_NOTHING_CLOSED
+        .iter()
+        .filter(|(file, _)| !open.iter().any(|name| name.ends_with(file)))
+        .collect();
+    assert!(gone.is_empty(), "named and no longer there: {gone:#?}");
+
+    let unnamed: Vec<_> = heard
+        .iter()
+        .filter(|(name, said)| {
+            !HEARD_WHILE_READ_ONLY
+                .iter()
+                .any(|(file, call, _)| name.ends_with(file) && said.starts_with(call))
+        })
+        .collect();
+    assert!(
+        unnamed.is_empty(),
+        "these write in a module that is read-only; name them with why: {unnamed:#?}"
+    );
+    for (file, call, _) in HEARD_WHILE_READ_ONLY {
+        assert!(
+            heard
+                .iter()
+                .any(|(name, said)| name.ends_with(file) && said.starts_with(call)),
+            "{file} no longer has {call}"
+        );
+    }
+}

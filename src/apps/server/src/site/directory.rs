@@ -228,7 +228,7 @@ async fn portal_leads_page(
     let Some(tenant) = tenant else {
         return missing_page(headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(headers);
     };
     let Ok(live) = xlarge_platform::entitlement::live(&api.db, tenant.0.as_str()).await else {

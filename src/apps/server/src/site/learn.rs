@@ -17,7 +17,8 @@ pub(super) fn quiz_notice(code: &str) -> String {
         "company_events.quiz_after" => "website.event.quiz_after",
         "company_events.quiz_missing"
         | "company_events.no_quiz"
-        | "company_events.no_such_session" => "website.event.quiz_closed",
+        | "company_events.no_such_session"
+        | "entitlement.read_only" => "website.event.quiz_closed",
         other => other,
     }
     .to_string()
@@ -128,7 +129,7 @@ async fn learn_at(
     if !live.is_ok_and(|live| live.contains("trainings")) {
         return missing_page(&headers);
     }
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     // Read before a form is acted on: what cannot be shown is not sold.
@@ -304,7 +305,7 @@ pub(super) async fn verify_page(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let view = xlarge_module_trainings::outside::certificate_by_code(&handle, &code)
@@ -331,7 +332,7 @@ pub(super) async fn verify_pdf(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return missing_page(&headers);
     };
     let code = code.trim();

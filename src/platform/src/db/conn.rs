@@ -103,7 +103,7 @@ impl Closed {
             "refused: a write in a module that is read-only"
         );
         let thrown = serde_json::json!({
-            "code": "entitlement.read_only",
+            "code": crate::error::READ_ONLY,
             "params": {
                 "action": self.action,
                 "module": module,

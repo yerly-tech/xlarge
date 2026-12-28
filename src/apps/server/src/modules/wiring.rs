@@ -306,6 +306,9 @@ macro_rules! wiring_in_this_build {
             registry.add(xlarge_platform::dashboards::definitions(
                 crate::dashboards::ready(),
             ))?;
+            // The customer has paid, whatever the workspace may write now, and a
+            // provider that is refused only says so again.
+            registry.hears_while_read_only("payment.iyzico_webhook")?;
             // What a model is not offered (spec 148, test 3): each manifest says
             // which of its actions navigate or configure the product rather than
             // answer a question about records. The platform's own manifest names

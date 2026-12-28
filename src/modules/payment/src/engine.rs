@@ -219,8 +219,24 @@ async fn begin_with_key(
 /// Asked wherever a payer is about to be asked for money: when a payment is
 /// opened, and before a provider is asked for its page.
 async fn can_be_recorded(ctx: &Ctx, kind: &str, id: &str, minor_units: i64) -> Result<()> {
+    is_open_to_write(ctx, kind)?;
     invoice_needs(ctx, kind, id, minor_units).await?;
     invoice_counts(ctx, kind, id, minor_units).await
+}
+
+/// The modules a payment of this kind writes in once it is taken, asked while
+/// nobody has paid: money is not asked for what cannot be written down. What
+/// was paid meanwhile is kept and waits (`unrecorded`).
+fn is_open_to_write(ctx: &Ctx, kind: &str) -> Result<()> {
+    let written: &[&str] = match kind {
+        "order" => &["invoice", "sales"],
+        "invoice" => &["invoice"],
+        "credit" => &["partners"],
+        _ => &[],
+    };
+    written
+        .iter()
+        .try_for_each(|module| ctx.refuse_read_only(module, "payment.begin"))
 }
 
 /// What the invoice of an order's prepayment will need, asked before anybody
@@ -310,6 +326,7 @@ pub async fn collect(ctx: &Ctx, id: &str) -> Result<Attempt> {
         return Err(AppError::new("payment.demo_live"));
     }
     let row = settled(ctx.handle(), &attempt.id).await?;
+    is_open_to_write(ctx, &row.document_kind)?;
     invoice_needs(ctx, &row.document_kind, &row.document_id, row.amount_kurus).await?;
     let taken = match provider_for(&attempt.provider)?.take(attempt.amount_kurus)? {
         Reply::Settled(taken) => taken,
@@ -630,8 +647,22 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
         settle_or_mark(ctx, &row).await?;
     }
     if row.document_kind == "credit" {
-        xlarge_module_partners::published::payment::settle_purchase(ctx.handle(), &row.document_id)
-            .await?;
+        match xlarge_module_partners::published::payment::settle_purchase(
+            ctx.handle(),
+            &row.document_id,
+        )
+        .await
+        {
+            // The money stays done and its credits are owed: the pass that
+            // finishes what is left gives them once partners are open.
+            Err(err) if err.is_read_only() => tracing::warn!(
+                payment = %row.id,
+                "credits that were paid for wait for a read-only module"
+            ),
+            settled => {
+                settled?;
+            }
+        }
     }
     load(ctx.handle(), id).await
 }
