@@ -424,6 +424,37 @@ function boxesOf(component: Component, ctx: RenderContext): Component[] {
 }
 
 /**
+ * A form on its way: its boxes hold still until the answer. What was typed
+ * into them after the press was in nobody's save, and the next screen threw it
+ * away. A held box loses the cursor, so it is given back afterwards, unless a
+ * refusal or the next screen has put it somewhere already.
+ */
+function untilAnswered<T>(hold: (held: boolean) => void, work: () => Promise<T>, from = document.activeElement): Promise<T> {
+  hold(true);
+  return work().finally(() => {
+    hold(false);
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body && from instanceof HTMLElement) from.focus();
+    });
+  });
+}
+
+/** The boxes that are held, and the word for it to whoever reads by ear. The
+ *  word is outside them: what is busy or disabled is not read out. */
+function Held(props: { while: boolean; t: RenderContext["t"]; children: JSX.Element }): JSX.Element {
+  return (
+    <>
+      <fieldset class="xl-form-boxes" disabled={props.while}>
+        {props.children}
+      </fieldset>
+      <span class="sr-only" aria-live="polite">
+        {props.while ? props.t("file.on_its_way") : ""}
+      </span>
+    </>
+  );
+}
+
+/**
  * A form. In a dialog it has a cancel beside its save, and closes itself once
  * the save went through — unless the answer is part of what it shows, like a
  * portal link that is shown once and must not vanish with the dialog.
@@ -448,6 +479,8 @@ function Form(props: {
   // A second submit while the first write is in flight is ignored.
   const [sending, setSending] = createSignal(false);
   const once = flightGuard();
+  // Where the person was when they sent it, before the question it may ask.
+  let from: Element | null = null;
   // The variant chosen on a till line. The product box still holds the code
   // that was typed or scanned; this replaces it only as the line is sent.
   const [pickedVariant, setPickedVariant] = createSignal("");
@@ -480,6 +513,7 @@ function Form(props: {
       novalidate
       onSubmit={(event) => {
         event.preventDefault();
+        if (!asking()) from = document.activeElement;
         const fields = allFields();
         if (!passes(fields, props.ctx)) return;
         if (p().confirm && !asking()) {
@@ -493,7 +527,9 @@ function Form(props: {
         // One read: a second call of `p()` is a new value and stays unknown.
         const pairPath = p().pair;
         if (typeof pairPath === "string") {
-          void pairOnThisComputer(props.ctx, props.component, pairPath);
+          void once(() =>
+            untilAnswered(setSending, () => pairOnThisComputer(props.ctx, props.component, pairPath), from),
+          );
           return;
         }
         // A form that filters a list on this screen asks the list again with
@@ -552,12 +588,13 @@ function Form(props: {
           }
           held.cells = cells;
         }
-        const sent = once(() => {
-          setSending(true);
-          return props.ctx.send(String(p().submit), held, p().after as string | undefined, props.component.id).finally(() => {
-            setSending(false);
-          });
-        });
+        const sent = once(() =>
+          untilAnswered(
+            setSending,
+            () => props.ctx.send(String(p().submit), held, p().after as string | undefined, props.component.id),
+            from,
+          ),
+        );
         const done = p().answer ? undefined : props.onDone;
         if (sent) {
           void sent.then((through) => {
@@ -573,31 +610,33 @@ function Form(props: {
           period and its two days (spec 038). Otherwise two columns from
           1024 px, a short field in one and a long one across both, in the
           surface's order (spec 213, 2B; `styles/form.css`). */}
-      <div class={p().row === true ? "grid gap-4 sm:grid-cols-3" : "xl-form-grid"}>
-        <For each={kids()}>{(child) => <Render component={child} ctx={props.ctx} />}</For>
-        <For each={boxes()}>{(field) => <Field component={field} ctx={props.ctx} />}</For>
-      </div>
-      <Show when={typeof p().variantChoices === "string" && p().variantChoices !== ""}>
-        <TillVariants
-          ctx={props.ctx}
-          action={String(p().variantChoices)}
-          field={typeof p().variantField === "string" && p().variantField !== "" ? String(p().variantField) : "product"}
-          label={typeof p().variantLabel === "string" ? String(p().variantLabel) : ""}
-          prompt={typeof p().variantPrompt === "string" ? String(p().variantPrompt) : ""}
-          error={typeof p().variantError === "string" ? String(p().variantError) : ""}
-          onPick={setPickedVariant}
-        />
-      </Show>
-      <Show when={typeof p().matrix === "string" && p().matrix !== ""}>
-        <MatrixEntry
-          ctx={props.ctx}
-          action={String(p().matrix)}
-          field={
-            typeof p().matrixField === "string" && p().matrixField !== "" ? String(p().matrixField) : "product"
-          }
-          onCells={setMatrixCells}
-        />
-      </Show>
+      <Held while={sending()} t={props.ctx.t}>
+        <div class={p().row === true ? "grid gap-4 sm:grid-cols-3" : "xl-form-grid"}>
+          <For each={kids()}>{(child) => <Render component={child} ctx={props.ctx} />}</For>
+          <For each={boxes()}>{(field) => <Field component={field} ctx={props.ctx} />}</For>
+        </div>
+        <Show when={typeof p().variantChoices === "string" && p().variantChoices !== ""}>
+          <TillVariants
+            ctx={props.ctx}
+            action={String(p().variantChoices)}
+            field={typeof p().variantField === "string" && p().variantField !== "" ? String(p().variantField) : "product"}
+            label={typeof p().variantLabel === "string" ? String(p().variantLabel) : ""}
+            prompt={typeof p().variantPrompt === "string" ? String(p().variantPrompt) : ""}
+            error={typeof p().variantError === "string" ? String(p().variantError) : ""}
+            onPick={setPickedVariant}
+          />
+        </Show>
+        <Show when={typeof p().matrix === "string" && p().matrix !== ""}>
+          <MatrixEntry
+            ctx={props.ctx}
+            action={String(p().matrix)}
+            field={
+              typeof p().matrixField === "string" && p().matrixField !== "" ? String(p().matrixField) : "product"
+            }
+            onCells={setMatrixCells}
+          />
+        </Show>
+      </Held>
       <FormFooter
         label={() => props.ctx.t(String(p().submitLabel ?? "action.save"))}
         // Not while a file is still going up: the box shows the file and
@@ -740,19 +779,21 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
 
       {/* A step is a card in the surface and is drawn without its frame: the
           wizard's own card is the frame. */}
-      <Show when={steps()[at()]} keyed>
-        {(step) => (
-          <div class="flex flex-col gap-4">
-            <For each={props.ctx.childrenOf(step.id)}>
-              {(child) => <Render component={child} ctx={props.ctx} />}
-            </For>
-          </div>
-        )}
-      </Show>
+      <Held while={sending()} t={props.ctx.t}>
+        <Show when={steps()[at()]} keyed>
+          {(step) => (
+            <div class="flex flex-col gap-4">
+              <For each={props.ctx.childrenOf(step.id)}>
+                {(child) => <Render component={child} ctx={props.ctx} />}
+              </For>
+            </div>
+          )}
+        </Show>
+      </Held>
 
       <div class="flex gap-2">
         <Show when={at() > 0}>
-          <button type="button" class="xl-button" onClick={() => setAt(at() - 1)}>
+          <button type="button" class="xl-button" disabled={sending()} onClick={() => setAt(at() - 1)}>
             {props.ctx.t("action.back")}
           </button>
         </Show>
@@ -790,17 +831,16 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
               }
               // Every step's boxes, showing what they show: an untouched
               // control sends its own default (`checks.ts`).
-              once(() => {
-                setSending(true);
-                return props.ctx
-                  .send(
+              once(() =>
+                untilAnswered(setSending, () =>
+                  props.ctx.send(
                     String(p().submit),
                     withDefaults(fieldsUnder(props.component.id, props.ctx), props.ctx.draft()),
                     p().after as string | undefined,
                     props.component.id,
-                  )
-                  .finally(() => setSending(false));
-              });
+                  ),
+                ),
+              );
             }}
           >
             {props.ctx.t(String(p().submitLabel ?? "action.save"))}

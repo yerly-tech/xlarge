@@ -163,6 +163,10 @@ function HtmlBox(props: {
         aria-invalid={props.invalid ? "true" : undefined}
         aria-describedby={props.describedBy}
         aria-required={props.required ? "true" : undefined}
+        // A held form holds what the browser knows as boxes; this is a `div`.
+        onBeforeInput={(event) => {
+          if (box?.closest("fieldset:disabled")) event.preventDefault();
+        }}
         onInput={() => {
           if (box) props.onInput(htmlOf(box));
         }}

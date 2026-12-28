@@ -29,6 +29,9 @@ import {
 
 const TILL_KEY = "offline-till";
 
+/** One id per drawn till, for the refusal a box names. */
+let nextTillId = 0;
+
 function lineIsUp(): boolean {
   return typeof navigator === "undefined" || navigator.onLine;
 }
@@ -69,9 +72,14 @@ export function PosOffline(props: {
   const [product, setProduct] = createSignal("");
   // The two boxes that hold a number, with the language each was typed in.
   const [figures, setFigures] = createSignal<Record<string, unknown>>({ qty: "1", cash: "" });
-  const [unsure, setUnsure] = createSignal<Record<string, string> | null>(null);
+  // A refusal is its box's own, and stays until that box changes.
+  const [unsure, setUnsure] = createSignal<{ qty?: Record<string, string>; cash?: Record<string, string> }>({});
+  // The sale was asked for with something typed and not added to it.
+  const [notAdded, setNotAdded] = createSignal(false);
+  const refusedId = `xl-till-${++nextTillId}`;
   const typeIn = (box: "qty" | "cash", text: string) => {
-    setUnsure(null);
+    setUnsure({ ...unsure(), [box]: undefined });
+    if (box === "qty") setNotAdded(false);
     setFigures(typedInto(figures(), box, text));
   };
   /** The number in a box, or nothing when it is empty or could be two: the
@@ -79,7 +87,7 @@ export function PosOffline(props: {
   const figureOf = (box: "qty" | "cash"): string => {
     const figure = figureIn(figures(), box) ?? String(figures()[box] ?? "").trim();
     if (typeof figure === "string") return figure;
-    setUnsure(figure);
+    setUnsure({ ...unsure(), [box]: figure });
     return "";
   };
   const [lines, setLines] = createSignal<QueuedLine[]>([]);
@@ -160,13 +168,17 @@ export function PosOffline(props: {
     setLines([...lines(), { product: sku, qty: amount }]);
     setProduct("");
     setFigures({ ...figures(), qty: "1" });
+    setNotAdded(false);
   }
 
   async function queueSale(): Promise<void> {
     const id = till().trim();
     const taken = figureOf("cash");
     const queued = lines();
-    if (!id || queued.length === 0 || !taken) return;
+    // One is what the quantity starts at, and nobody typed it.
+    const left = product().trim() !== "" || !["", "1"].includes(String(figures().qty).trim());
+    setNotAdded(left);
+    if (left || !id || queued.length === 0 || !taken) return;
     rememberTill(id);
     try {
       await enqueue(bag(), { till: id, lines: queued, cash: taken });
@@ -228,7 +240,12 @@ export function PosOffline(props: {
                   <input
                     class="xl-input"
                     value={product()}
-                    onInput={(event) => setProduct(event.currentTarget.value)}
+                    aria-invalid={notAdded() ? "true" : undefined}
+                    aria-describedby={notAdded() ? `${refusedId}-line` : undefined}
+                    onInput={(event) => {
+                      setNotAdded(false);
+                      setProduct(event.currentTarget.value);
+                    }}
                   />
                 </label>
                 <label class="flex flex-col gap-1 text-sm">
@@ -236,6 +253,8 @@ export function PosOffline(props: {
                   <input
                     class="xl-input"
                     value={String(figures().qty)}
+                    aria-invalid={unsure().qty ? "true" : undefined}
+                    aria-describedby={unsure().qty ? `${refusedId}-qty` : undefined}
                     onInput={(event) => typeIn("qty", event.currentTarget.value)}
                   />
                 </label>
@@ -243,6 +262,18 @@ export function PosOffline(props: {
                   {t(named().add)}
                 </button>
               </div>
+              <Show when={unsure().qty}>
+                {(figure) => (
+                  <p id={`${refusedId}-qty`} role="alert" class="xl-field-error">
+                    {refusalText("field.ambiguous_number", figure())}
+                  </p>
+                )}
+              </Show>
+              <Show when={notAdded()}>
+                <p id={`${refusedId}-line`} role="alert" class="xl-field-error">
+                  {t("shell.write_till_not_added")}
+                </p>
+              </Show>
               <Show when={lines().length > 0}>
                 <ul class="text-sm text-xl-navy">
                   <For each={lines()}>
@@ -259,12 +290,14 @@ export function PosOffline(props: {
               <input
                 class="xl-input"
                 value={String(figures().cash)}
+                aria-invalid={unsure().cash ? "true" : undefined}
+                aria-describedby={unsure().cash ? `${refusedId}-cash` : undefined}
                 onInput={(event) => typeIn("cash", event.currentTarget.value)}
               />
             </label>
-            <Show when={unsure()}>
+            <Show when={unsure().cash}>
               {(figure) => (
-                <p role="alert" class="xl-field-error">
+                <p id={`${refusedId}-cash`} role="alert" class="xl-field-error">
                   {refusalText("field.ambiguous_number", figure())}
                 </p>
               )}

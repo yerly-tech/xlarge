@@ -1135,9 +1135,13 @@ export function createSurface(
    * through a link — says the new one, and the next correction carries the
    * new version. A refusal is handed back to the box instead of being put on
    * the screen: it belongs beside the value that was refused, and the box
-   * stays open with what the person typed.
+   * stays open with what the person typed. The version the save made goes
+   * back too, so what is typed next is typed over that one.
    */
-  async function correct(action: string, context: Record<string, unknown>): Promise<AppError | null> {
+  async function correct(
+    action: string,
+    context: Record<string, unknown>,
+  ): Promise<{ error?: AppError; version?: unknown }> {
     setNotice(null);
     setTold(null);
     const generation = opened;
@@ -1165,16 +1169,17 @@ export function createSurface(
         setToken(null);
         events.signedOut?.();
         await dispatch(SIGN_IN);
-        return null;
+        return {};
       }
-      if (!response.ok) return body as AppError;
+      if (!response.ok) return { error: body as AppError };
       const waits = unmade && outcome.became === "waiting";
-      if (unmade && !waits) return { code: whyNotMade(outcome) } as AppError;
+      if (unmade && !waits) return { error: { code: whyNotMade(outcome) } };
+      const made = { version: waits ? undefined : (body as { version?: unknown } | null)?.version };
       events.acted?.(action);
-      if (generation !== opened) return null;
+      if (generation !== opened) return made;
       await refresh();
       if (waits) setTold({ code: whyNotMade(outcome), waits });
-      return null;
+      return made;
     } finally {
       if (!settled) retry.finish("uncertain");
     }
@@ -1460,6 +1465,8 @@ export function createSurface(
     apply,
     dispatch,
     send: ctx.send,
+    /** The screen on display read again, with what was typed into it kept. */
+    refresh,
     start,
     navigation,
     view,
@@ -1471,7 +1478,7 @@ export function createSurface(
     components,
     surfaceId,
     // What the screen on display is about, for drawing it again: the
-    // language switch asks for the same screen about the same record.
+    // company switch asks for the same screen about the same record.
     about: () => about,
     /** Remember a filled open before its screen is asked for. */
     holdOpen,

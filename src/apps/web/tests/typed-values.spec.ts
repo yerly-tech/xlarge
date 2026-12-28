@@ -149,18 +149,28 @@ for (const typed of ["1.234", "+1.234", "01.234"]) {
 }
 
 /** Settings, chosen by keyboard or from behind a dialog: the words of the
- *  page change, and the next reading of the screen does not come. */
+ *  page change, and the screen is read again. */
+async function switchLanguage(page: Page, settings: string, to: string): Promise<void> {
+  const asked = page.waitForRequest((request) => {
+    const name = request.method() === "POST" && request.url().endsWith("/api/v1/action") ? request.postDataJSON()?.action?.name : "";
+    return String(name ?? "").startsWith("screen:");
+  });
+  await page.evaluate(() => (document.querySelector("#xl-account") as HTMLElement).click());
+  await page.getByRole("menuitem", { name: settings, exact: true }).dispatchEvent("click");
+  await page.locator('[data-language="' + to + '"]').dispatchEvent("click");
+  await expect(page.locator("html")).toHaveAttribute("lang", to);
+  await asked;
+  await page.waitForTimeout(1000);
+}
+
+/** The same, and the next reading of the screen does not come. */
 async function switchWithoutReading(page: Page, settings: string, to: string): Promise<void> {
   await page.route("**/api/v1/action", async (route) => {
     const name = String(route.request().postDataJSON()?.action?.name ?? "");
     if (name.startsWith("screen:")) return route.abort();
     return route.fallback();
   });
-  await page.evaluate(() => (document.querySelector("#xl-account") as HTMLElement).click());
-  await page.getByRole("menuitem", { name: settings, exact: true }).dispatchEvent("click");
-  await page.locator('[data-language="' + to + '"]').dispatchEvent("click");
-  await expect(page.locator("html")).toHaveAttribute("lang", to);
-  await page.waitForTimeout(1000);
+  await switchLanguage(page, settings, to);
 }
 
 async function inGerman(page: Page) {
@@ -187,7 +197,11 @@ test("a German number is not sent as an English one after the language changes",
   const save = page.locator("form").getByRole("button", { name: english["crm.action.create"]!, exact: true });
   const rows = async () => (await call("crm.leads", { query: title })).rows as { worth: string }[];
   // Typed on in the other language, it could be either, and is asked about.
-  await worth.press("End");
+  // Not the End key, which moves no caret in Safari on a Mac.
+  await worth.evaluate((input: HTMLInputElement) => {
+    input.focus();
+    input.setSelectionRange(input.value.length, input.value.length);
+  });
   await page.keyboard.type("4");
   await save.click();
   await expect(page.locator("form").getByRole("alert")).toContainText("1.234");
@@ -264,4 +278,306 @@ test("a grid cell typed in German keeps its value in English", async ({ page }) 
   const body = JSON.stringify((await sent).postDataJSON());
   expect(body).toContain('"1.234"');
   await expect(box).toBeHidden();
+});
+
+/** The value a detail row shows, as the button that corrects it. */
+const shown = (page: Page, text: (code: string) => string, field: string) =>
+  page.getByTitle(text("detail.correct").replace("{field}", text("crm.field." + field)), { exact: true });
+
+for (const next of ["100", "25000"]) {
+  test("a box typed on in while it is saved goes on from what was saved: " + next, async ({ page }) => {
+    const { edit, box, worth } = await lead(page, { worth: "100" });
+    await edit("worth");
+    const saving = await hold(page, "crm.update");
+    await box("worth").fill("25");
+    await box("worth").press("Enter");
+    await saving.reached;
+    await box("worth").fill(next);
+    saving.release();
+    await expect.poll(worth).toMatch(/^25$/);
+    await page.waitForTimeout(1000);
+    await expect(box("worth")).toHaveValue(next);
+    await box("worth").press("Enter");
+    await expect(box("worth")).toHaveCount(0);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(Number(await worth())).toBe(Number(next));
+  });
+}
+
+test("a page that was not read again after a save does not hide the next change", async ({ page }) => {
+  const { edit, box, worth } = await lead(page, { worth: "100" });
+  await edit("worth");
+  const saving = await hold(page, "crm.update");
+  await box("worth").fill("25");
+  await box("worth").press("Enter");
+  await saving.reached;
+  await box("worth").fill("100");
+  await page.route("**/api/v1/action", async (route) => {
+    const name = String(route.request().postDataJSON()?.action?.name ?? "");
+    return name === "screen:crm.lead" ? route.abort() : route.fallback();
+  });
+  saving.release();
+  await expect.poll(worth).toMatch(/^25$/);
+  await page.waitForTimeout(1000);
+  await box("worth").press("Enter");
+  await expect.poll(worth).toMatch(/^100$/);
+});
+
+test("a box left while its last save is on its way is saved too", async ({ page }) => {
+  const { edit, box, worth } = await lead(page, { worth: "100" });
+  await edit("worth");
+  const saving = await hold(page, "crm.update");
+  await box("worth").fill("25");
+  await box("worth").press("Enter");
+  await saving.reached;
+  await box("worth").fill("300");
+  await page.mouse.click(5, 5);
+  saving.release();
+  await expect(box("worth")).toHaveCount(0);
+  await expect.poll(worth).toMatch(/^300$/);
+});
+
+test("a colleague's change after one's own save is still told", async ({ page }) => {
+  const { call, id, edit, box, worth, text } = await lead(page, { worth: "100" });
+  await edit("worth");
+  const saving = await hold(page, "crm.update");
+  const reread = await hold(page, "screen:crm.lead");
+  await box("worth").fill("25");
+  await box("worth").press("Enter");
+  await saving.reached;
+  await box("worth").fill("300");
+  saving.release();
+  await reread.reached;
+  const now = await call("crm.lead", { id });
+  await call("crm.update", { id, version: now.version, worth: "900" });
+  reread.release();
+  await page.waitForTimeout(1000);
+  await box("worth").press("Enter");
+  await expect(page.getByRole("alert")).toContainText(text("crm.stale"));
+  await expect(box("worth")).toHaveValue("300");
+  expect(await worth()).toMatch(/^900/);
+});
+
+test("the keyboard is back on the value after Enter and after Escape", async ({ page }) => {
+  const { edit, box, text, worth } = await lead(page, { worth: "100" });
+  await edit("worth");
+  await box("worth").fill("25");
+  await box("worth").press("Enter");
+  await expect(box("worth")).toHaveCount(0);
+  await expect(shown(page, text, "worth")).toBeFocused();
+  // The next Enter opens it again, and Escape gives the keyboard back.
+  await page.keyboard.press("Enter");
+  await box("worth").fill("7");
+  await box("worth").press("Escape");
+  await expect(box("worth")).toHaveCount(0);
+  await expect(shown(page, text, "worth")).toBeFocused();
+  // Nothing typed, and Enter.
+  await page.keyboard.press("Enter");
+  await box("worth").press("Enter");
+  await expect(shown(page, text, "worth")).toBeFocused();
+  // Left for another box, the keyboard is where the person went.
+  await page.keyboard.press("Enter");
+  await box("worth").fill("26");
+  await edit("likelihood");
+  await expect(box("worth")).toHaveCount(0);
+  await expect(box("likelihood")).toBeFocused();
+  expect(await worth()).toMatch(/^26$/);
+});
+
+/** The new lead's form, filled, on the leads' screen. */
+async function newLead(page: Page, worth: string) {
+  const token = await signIn(page);
+  const text = await labels(page);
+  const call = caller(page, token);
+  await openEntry(page, text("crm.nav.leads"));
+  await page.getByRole("button", { name: text("crm.action.create"), exact: true }).first().click();
+  const title = "Lead " + unique();
+  const form = page.locator("form").filter({ has: page.getByLabel(text("crm.field.worth"), { exact: true }) });
+  const box = (field: string) => form.getByLabel(text("crm.field." + field), { exact: true });
+  await box("title").fill(title);
+  await box("worth").fill(worth);
+  const worths = async () =>
+    ((await call("crm.leads", { query: title })).rows as { worth: string }[]).map((row) => Number(row.worth));
+  return { text, title, form, box, worths };
+}
+
+test("a form holds still while it is sent, and a second Enter sends nothing", async ({ page }) => {
+  const { text, form, box, worths } = await newLead(page, "25");
+  let sends = 0;
+  page.on("request", (request) => {
+    if ((request.postData() ?? "").includes('"crm.create"')) sends += 1;
+  });
+  const sending = await hold(page, "crm.create");
+  await box("worth").press("Enter");
+  await sending.reached;
+  await expect(box("worth")).toBeDisabled();
+  await expect(box("title")).toBeDisabled();
+  await expect(form.locator("[aria-live=polite]")).toHaveText(text("file.on_its_way"));
+  await page.keyboard.type("000");
+  await page.keyboard.press("Enter");
+  await expect(box("worth")).toHaveValue("25");
+  await expect(form.locator("fieldset").first()).toHaveCSS("opacity", "0.5");
+  sending.release();
+  await expect(form).toHaveCount(0);
+  await expect.poll(worths).toEqual([25]);
+  expect(sends).toBe(1);
+});
+
+test("a refused form gives everything back as it was", async ({ page }) => {
+  const { title, form, box, worths } = await newLead(page, "-25");
+  const sending = await hold(page, "crm.create");
+  await box("title").press("Enter");
+  await sending.reached;
+  await expect(box("worth")).toBeDisabled();
+  sending.release();
+  await expect(page.getByRole("alert").first()).toBeVisible();
+  await expect(box("worth")).toBeEnabled();
+  await expect(box("title")).toHaveValue(title);
+  await expect(box("worth")).toHaveValue("-25");
+  // The keyboard is in the form again, on the box refused or where it was.
+  await expect(form.locator("input:focus")).toHaveCount(1);
+  await expect(form.locator("[aria-live=polite]")).toHaveText("");
+  await box("worth").fill("25");
+  await box("worth").press("Enter");
+  await expect(form).toHaveCount(0);
+  await expect.poll(worths).toEqual([25]);
+});
+
+test("a form whose answer never comes gives the cursor back", async ({ page }) => {
+  const { title, box } = await newLead(page, "25");
+  await page.route("**/api/v1/action", async (route) => {
+    const action = route.request().postDataJSON()?.action;
+    return (action?.name ?? action) === "crm.create" ? route.abort() : route.fallback();
+  });
+  await box("worth").press("Enter");
+  await expect(page.getByRole("alert").first()).toBeVisible();
+  await expect(box("worth")).toBeFocused();
+  await expect(box("worth")).toHaveValue("25");
+  await expect(box("title")).toHaveValue(title);
+});
+
+test("a form in steps holds still while it is sent, and comes back whole when it is refused", async ({ page }) => {
+  const token = await signIn(page);
+  const text = await labels(page);
+  const sku = "HOLD-" + unique();
+  await caller(page, token)("products.create", { sku, name: "A drum", unit: "KG" });
+  for (const [code, kind] of [["STOCK", "internal"], ["COUNT", "inventory"]]) {
+    // Already there from another walk: the places are the workspace's.
+    await page.request.post("/api/v1/action", {
+      headers: { authorization: "Bearer " + token },
+      data: { surfaceId: "", action: "stock.add_location", context: { code, name: code, kind } },
+    });
+  }
+  await openEntry(page, text("stock.nav.adjust"));
+  const box = (field: string) => page.getByLabel(text("stock.field." + field), { exact: true });
+  await box("product").selectOption({ label: sku });
+  await box("from").selectOption({ label: "COUNT" });
+  await box("to").selectOption({ label: "COUNT" });
+  await box("qty").fill("2");
+  const next = page.getByRole("button", { name: text("action.next"), exact: true });
+  const finish = page.getByRole("button", { name: text("stock.action.ask_to_adjust"), exact: true });
+  await next.click();
+  const sending = await hold(page, "stock.ask_to_adjust");
+  await finish.click();
+  await sending.reached;
+  await expect(finish).toBeDisabled();
+  await expect(page.getByRole("button", { name: text("action.back"), exact: true })).toBeDisabled();
+  sending.release();
+  // Back on the step that holds the refused box, with everything in it.
+  await expect(box("to")).toHaveAttribute("aria-invalid", "true");
+  await expect(box("to")).toBeEnabled();
+  await expect(box("to")).toBeFocused();
+  await expect(box("product")).toHaveValue(sku);
+  await expect(box("qty")).toHaveValue("2");
+  await box("to").selectOption({ label: "STOCK" });
+  await next.click();
+  const again = page.waitForRequest((request) => (request.postData() ?? "").includes('"stock.ask_to_adjust"'));
+  await finish.click();
+  expect((await again).postDataJSON().action.context).toMatchObject({ sku, from: "COUNT", to: "STOCK", qty: "2" });
+});
+
+test("a German draft outlives a change of language, and is read as German", async ({ page }) => {
+  const { german, english, call } = await inGerman(page);
+  await openEntry(page, german["crm.nav.leads"]!, (code) => german[code]!);
+  await page.getByRole("button", { name: german["crm.action.create"]!, exact: true }).first().click();
+  const title = "Sprache " + unique();
+  await page.getByLabel(german["crm.field.title"]!, { exact: true }).fill(title);
+  await page.getByLabel(german["crm.field.worth"]!, { exact: true }).fill("1,234");
+  await switchLanguage(page, german["shell.settings"]!, "en");
+  await expect(page.getByLabel(english["crm.field.title"]!, { exact: true })).toHaveValue(title);
+  await expect(page.getByLabel(english["crm.field.worth"]!, { exact: true })).toHaveValue("1,234");
+  await page.locator("form").getByRole("button", { name: english["crm.action.create"]!, exact: true }).click();
+  await expect
+    .poll(async () => ((await call("crm.leads", { query: title })).rows as { worth: string }[]).map((row) => Number(row.worth)))
+    .toEqual([1.234]);
+});
+
+test("a value being corrected outlives a change of language", async ({ page }) => {
+  const { text, edit, box, worth } = await lead(page, { worth: "100" });
+  const english: Record<string, string> = await (await page.request.get("/api/v1/i18n/en")).json();
+  await edit("worth");
+  // Asked about, so it is still open when the menu takes the keyboard.
+  await box("worth").fill("1.234");
+  await box("worth").press("Enter");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await switchLanguage(page, text("shell.settings"), "en");
+  const now = page.getByLabel(english["crm.field.worth"]!, { exact: true });
+  await expect(now).toHaveValue("1.234");
+  await expect(page.getByRole("alert")).toContainText("Did you mean");
+  expect(Number(await worth())).toBe(100);
+  await now.fill("");
+  await now.fill("1.234");
+  await now.press("Enter");
+  await expect(now).toHaveCount(0);
+  expect(Number(await worth())).toBe(1.234);
+});
+
+test("the offline till keeps a refusal at its box, and queues no sale without what is typed", async ({ page, context }) => {
+  await signIn(page);
+  const text = await labels(page);
+  await openEntry(page, text("pos.nav.sales"));
+  await expect(page.getByRole("heading", { level: 1, name: text("pos.title.sales"), exact: true })).toBeVisible();
+  await context.setOffline(true);
+  const till = page.locator(".offline-queue");
+  const box = (field: string) => till.getByLabel(text("pos.field." + field), { exact: true });
+  const add = till.getByRole("button", { name: text("pos.action.add_line"), exact: true });
+  const queue = till.getByRole("button", { name: text("pos.action.queue_sale"), exact: true });
+  await box("till").fill("till-" + unique());
+  await box("product").fill("PAPER");
+  await add.click();
+  await expect(till.getByRole("listitem")).toHaveCount(1);
+  await box("product").fill("INK");
+  await box("qty").fill("1.500");
+  await add.click();
+  const asked = till.getByRole("alert").filter({ hasText: "1,500" });
+  await expect(asked).toBeVisible();
+  // Another box changes, and the refusal stays where it is.
+  await box("cash").fill("100");
+  await expect(asked).toBeVisible();
+  await expect(box("qty")).toHaveAttribute("aria-invalid", "true");
+  await expect(box("cash")).not.toHaveAttribute("aria-invalid", "true");
+  await queue.click();
+  const notAdded = till.getByRole("alert").filter({ hasText: text("shell.write_till_not_added") });
+  await expect(notAdded).toBeVisible();
+  await expect(asked).toBeVisible();
+  await expect(till.locator("[data-pos-waiting]")).toHaveCount(0);
+  await expect(box("cash")).toHaveValue("100");
+  // Its own box changes, and it goes.
+  await box("qty").fill("1500");
+  await expect(till.getByRole("alert")).toHaveCount(0);
+  // A quantity alone is something typed too.
+  await box("product").fill("");
+  await queue.click();
+  await expect(notAdded).toBeVisible();
+  await box("product").fill("INK");
+  await add.click();
+  await expect(till.getByRole("listitem")).toHaveCount(2);
+  await queue.click();
+  await expect(till.locator("[data-pos-waiting]")).toHaveAttribute("data-pos-waiting", "1");
+  const flushed = page.waitForRequest((request) => (request.postData() ?? "").includes("pos.flush_offline"));
+  await context.setOffline(false);
+  const sales = (await flushed).postDataJSON().action.context.sales as { lines: unknown[]; cash: string }[];
+  expect(sales).toHaveLength(1);
+  expect(sales[0]!.lines).toEqual([{ product: "PAPER", qty: "1" }, { product: "INK", qty: "1500" }]);
+  expect(sales[0]!.cash).toBe("100");
 });

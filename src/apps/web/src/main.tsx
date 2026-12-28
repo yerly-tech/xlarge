@@ -358,13 +358,10 @@ function App() {
     // The screen is drawn from codes, so it has to be asked for again to be
     // read in the new language — about the record it was about. Asked for
     // bare, a sample's screen refused itself (the phase-3 audit, spec 010).
-    const here = surface.surfaceId();
-    if (here) {
-      const about = surface.about();
-      await surface.dispatch(
-        `screen:${here}`,
-        typeof about === "object" && about !== null ? (about as Record<string, unknown>) : undefined,
-      );
+    // Read again rather than opened again: what somebody was typing stays in
+    // its boxes, and is still in the language it was typed in.
+    if (surface.surfaceId()) {
+      await surface.refresh();
     } else {
       await surface.dispatch(home());
     }

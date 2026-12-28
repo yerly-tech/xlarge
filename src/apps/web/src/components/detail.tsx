@@ -140,7 +140,8 @@ function Said(props: {
  * sent at the version it opened at, which the server refuses. A refusal is
  * said under the box, which stays open with what was typed; a value somebody
  * else changed first says so in the module's words, with a way to open the
- * record again as it is now.
+ * record again as it is now. Typed on in while its save is on its way, the box
+ * stays open and goes on from what was saved.
  */
 function Correctable(props: {
   row: Row;
@@ -157,7 +158,17 @@ function Correctable(props: {
   const [saving, setSaving] = createSignal(false);
   // The value and the version as they were when the box opened. The screen is
   // read again under an open box, and what the person changes is what they saw.
-  let opened: { value: unknown; version: unknown } = { value: undefined, version: undefined };
+  // After a save of this box's own it goes on from that: `value` is what was
+  // sent, `shown` how the page writes it, and `before` the version the page
+  // showed until then.
+  let opened: { value: unknown; shown: unknown; version: unknown; before?: { version: unknown } } = {
+    value: undefined,
+    shown: undefined,
+    version: undefined,
+  };
+  // One number for each time the box was opened: a save answered after Escape
+  // is not about the box opened since.
+  let turn = 0;
   // What was last sent and refused: leaving the box again says it once.
   let tried: { value: unknown; version: unknown } | null = null;
   // Plain flags rather than signals, read by the event handlers: a box taken
@@ -166,6 +177,8 @@ function Correctable(props: {
   // gone, and what Escape was meant to throw away was saved.
   let closing = false;
   let sending = false;
+  // Enter, or leaving, while a save is on its way: said again after it.
+  let asked = false;
   let area: HTMLDivElement | undefined;
   // Drawn again from other controls, the box goes: that is no leaving either.
   onCleanup(() => {
@@ -194,7 +207,9 @@ function Correctable(props: {
 
   function begin(): void {
     const component = box();
-    opened = { value: current(), version: props.record.version };
+    opened = { value: current(), shown: current(), version: props.record.version };
+    turn += 1;
+    asked = false;
     setHeld({ [draftKey(component)]: opened.value });
     setRefused(null);
     tried = null;
@@ -209,16 +224,23 @@ function Correctable(props: {
   }
 
   function close(): void {
+    // The keyboard goes back to the value, unless it already went elsewhere.
+    const place = area?.contains(document.activeElement) ? area.parentElement : null;
     closing = true;
     setOpen(false);
     setRefused(null);
+    queueMicrotask(() => place?.querySelector<HTMLElement>("button, [role=button]")?.focus());
   }
 
   async function save(): Promise<void> {
-    if (closing || sending) return;
+    if (closing) return;
+    if (sending) {
+      asked = true;
+      return;
+    }
     const fields = [box()];
     // Nothing typed, or typed back to what it was.
-    if (same(held()[draftKey(fields[0]!)], opened.value)) {
+    if (!opened.before && same(held()[draftKey(fields[0]!)], opened.value)) {
       close();
       return;
     }
@@ -229,37 +251,54 @@ function Correctable(props: {
       return;
     }
     const typed = withDefaults(fields, held())[name()];
-    if (same(typed, current())) {
+    // A page not read again since this box's own save shows what was there
+    // before it: typing that again is a change.
+    const fresh = !opened.before || props.record.version !== opened.before.version;
+    if ((opened.before && same(typed, opened.value)) || (fresh && same(typed, current()))) {
       close();
       return;
     }
     // The same value still: another field of the record may have moved on,
     // often by this person's own last correction, and that is no conflict.
-    const version = same(current(), opened.value) ? props.record.version : opened.version;
+    const version = fresh && same(current(), opened.shown) ? props.record.version : opened.version;
     if (tried && same(typed, tried.value) && tried.version === version) return;
     sending = true;
+    asked = false;
     setSaving(true);
-    let answer: AppError | null;
+    const mine = turn;
+    let saved: Awaited<ReturnType<RenderContext["correct"]>>;
     try {
-      answer = await props.ctx.correct(props.update, {
+      saved = await props.ctx.correct(props.update, {
         id: props.record.id,
         version,
         // An emptied box clears the value (contract rule 17).
         [name()]: typed === "" || typed === undefined ? null : typed,
       });
     } catch {
-      answer = { code: "db.unreachable" };
+      saved = { error: { code: "db.unreachable" } };
     } finally {
       sending = false;
       setSaving(false);
     }
-    if (answer) {
+    if (closing || mine !== turn) return;
+    if (saved.error) {
       tried = { value: typed, version };
-      setRefused(answer);
+      setRefused(saved.error);
       return;
     }
+    const now = props.record.version;
+    const read = saved.version === undefined ? now !== version : now === saved.version;
+    opened = {
+      value: typed,
+      shown: read ? current() : typed,
+      version: saved.version ?? now,
+      before: { version },
+    };
+    tried = null;
     // The reread preserves live editors. Close only the draft we sent.
-    if (same(typed, withDefaults(fields, held())[name()])) close();
+    const settled = Object.keys(refusals(fields, held())).length === 0;
+    if (settled && same(typed, withDefaults(fields, held())[name()])) close();
+    else if (asked) void save();
   }
 
   return (

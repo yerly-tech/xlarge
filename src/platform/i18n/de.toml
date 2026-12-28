@@ -313,6 +313,7 @@
 "shell.write_unknown" = "Wir wissen nicht, ob dies gespeichert wurde: Die Antwort des Servers sagte es nicht. Sehen Sie beim Datensatz selbst und unter Freigaben nach, bevor Sie es wiederholen."
 "shell.write_till_waiting" = "{n} davon warten auf die Zustimmung einer zweiten Person. Bis dahin bleiben sie an dieser Kasse."
 "shell.write_till_refused" = "{n} davon wurden von der Person abgelehnt, die zustimmen muss. Sie bleiben an dieser Kasse und wurden nicht gebucht. Sehen Sie unter Freigaben nach."
+"shell.write_till_not_added" = "Das Eingetippte ist noch nicht im Verkauf. Fügen Sie es hinzu oder leeren Sie das Feld."
 "shell.saved_not_shown" = "Es wurde gespeichert, aber die Seite konnte nicht neu gelesen werden und zeigt noch den alten Stand. Laden Sie die Seite neu, um es zu sehen."
 "shell.server_busy" = "Der Server ist gerade beschäftigt. Vor dem nächsten Versuch {seconds} Sekunden warten."
 "shell.reload" = "Neu laden"

@@ -85,8 +85,9 @@ export type RenderContext = {
   setSearchText: (key: string, text: string) => void;
   /** Save one corrected value through the action a detail names (spec 009),
    *  and read the screen again when it went through; answers the refusal,
-   *  which belongs beside the value rather than on the screen. */
-  correct: (action: string, context: Record<string, unknown>) => Promise<AppError | null>;
+   *  which belongs beside the value rather than on the screen, or the version
+   *  the record has now, where the action says it. */
+  correct: (action: string, context: Record<string, unknown>) => Promise<{ error?: AppError; version?: unknown }>;
   /** Ask the server for something that goes into a box rather than onto the
    *  screen — a first version of a text (spec 095): the answer, or why it was
    *  refused. Nothing is saved and the screen is not read again. */

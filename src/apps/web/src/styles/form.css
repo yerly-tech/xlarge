@@ -21,6 +21,22 @@
     border-color: var(--color-xl-danger);
   }
 
+  /* A form's boxes, held while it is on its way (form.tsx). A quick answer
+     comes before they fade. */
+  .xl-form-boxes {
+    display: flex;
+    flex-direction: column;
+    gap: calc(4 * var(--safir-space));
+    min-width: 0;
+  }
+  .xl-form-boxes:disabled {
+    opacity: 0.5;
+    transition: opacity var(--safir-motion) 150ms;
+  }
+  .xl-form-boxes:disabled :is(input, select, textarea, [contenteditable]) {
+    cursor: not-allowed;
+  }
+
   @media (max-width: 760px), (any-pointer: coarse) {
     /* The existing label is also a hit target for a native checkbox. */
     :is(.xl-field-short, .xl-field-long) input[type="file"]::file-selector-button,
