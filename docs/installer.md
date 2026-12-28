@@ -6,16 +6,17 @@ calling the same core (`src/harbor`). ADR 0044 says why, and ADR 0049 names it.
 `xlharbor` is the previous name: it prints `xlharbor is now xlarge` and runs
 the same command.
 
-`cargo install xlarge` builds it from crates.io (Rust 1.98 or newer and a C
-compiler). Two crates are published: `xlarge`, the command (`src/apps/harbor`),
-and `xlarge-installer`, the core it calls. From a checkout,
-`cargo run -p xlarge --bin xlarge` runs the same command.
+Build the console from this checkout with stable Rust (1.98+), a C
+compiler and Git. The registry package and signed server images are
+unavailable. **To run the ERP today follow [self-host](self-host.md).**
+The install, backup and update commands below target an installer-managed
+stack (`compose.yml`), separate from that source build.
 
-This slice (spec 147, tasks 1–6) can check a machine, show what the stack is
-doing, install it, print a service's log, take, list, restore and schedule
-backups, update from a signed release, and offer all of that to an agent over
-MCP. Spec 172 adds the fleet: the same binary, from a laptop, for every
-server that already runs `xlarge`.
+```sh
+cargo build --locked -p xlarge --bin xlarge
+export PATH="$PWD/target/debug:$PATH"
+xlarge check
+```
 
 ## What the machine needs
 
@@ -35,27 +36,26 @@ xlarge doctor               # findings, in sentences. Nothing is changed.
 xlarge doctor --fix         # each safe fix's plan. Nothing is changed.
 xlarge doctor --fix --yes   # apply those fixes. A Defender exclusion is Windows only.
 xlarge logs server          # the last 200 lines; --lines N for fewer
+# With a real signed release, set domain and owner first
 xlarge install --manifest release.json \
-  --domain xl.example.com --email you@example.com
+  --domain "${domain:?}" --email "${owner:?}"
 ```
 
 `install` writes the stack under `/opt/yerly-xl` (change it with
 `--install-dir`), creates the database and admin secrets in
 the mode-0700 folder `/opt/yerly-xl/secrets`, and starts the Compose project.
-The server waits for a healthy database. Caddy starts when the server process
-starts, so Compose returns while the server is still waiting for its workspace.
-Harbor can then run the admin command inside the server container. The same
-ordering lets a store move import its backup before Harbor checks HTTP health.
+It waits for a healthy database, provisions the owner in a
+temporary container without HTTP and then starts the server and Caddy.
 
 The admin command creates the `acme` workspace and makes the install's e-mail
-address its owner, then prints that owner's password once. Open the `https://`
+address its owner, then prints the initial password (also in `secrets/admin_password`). Open the `https://`
 address and sign in with the e-mail address and password. Backup folders are
 mode 0700 and their files mode 0600, including folders an earlier install left
 more open. The command prints the firewall rules it would add and applies them
 only with `--yes`.
 
 ```sh
-xlarge install --manifest release.json --yes
+xlarge install --manifest release.json --domain "${domain:?}" --email "${owner:?}" --yes
 ```
 
 `install` reads the manifest the way `update` does (see Update): both of its
@@ -69,7 +69,7 @@ refused, the same as an update. A manifest you built yourself installs with
 `install` prints a line on standard error saying so.
 
 ```sh
-xlarge install --manifest release.json --unsigned-manifest
+xlarge install --manifest release.json --domain "${domain:?}" --email "${owner:?}" --unsigned-manifest
 ```
 
 The wizard asks five questions, each with a default: the domain, the e-mail
@@ -93,8 +93,9 @@ Set `database_version` to the exact SurrealDB version of the pinned image.
 Harbor requires it for new Docker installs and updates. Only an already
 installed legacy release may omit it, in which case Harbor assumes 3.3.5.
 
-For now the manifest is a file. It names the version and the three images,
-each pinned by digest; `deploy/harbor/release.json.example` is the shape.
+The manifest names the version and three images. Replace all placeholder
+digests and the server image in `deploy/harbor/release.json.example`.
+The unsigned flag cannot supply missing images.
 
 ```json
 {
@@ -112,7 +113,7 @@ A digest is `sha256:` and sixty-four hex characters. A tag is refused.
 
 ## Release signatures
 
-Every release artefact (`release.json`, `xlarge` and `xlarge.exe`) is signed
+Once releases ship, each artefact (`release.json`, `xlarge` and `xlarge.exe`) is signed
 twice, and the installer takes one only when both signatures hold (spec 234, ADR 0044
 decision 4):
 
@@ -166,7 +167,7 @@ exists. The downloaded binary does not check itself: a forged binary would say
 yes.
 
 On a machine with OpenSSL 3.5 or newer, `xlarge.mldsa` can be checked by hand
-against `xlarge.mldsa.pub` (beside the get scripts), in the folder that holds
+against `xlarge.mldsa.pub` (absent until key day), in the folder that holds
 the three files. The first line makes the raw key a `SubjectPublicKeyInfo`;
 OpenSSL prints `Signature Verified Successfully` and exits 0, or exits 1.
 `the_hand_check_in_the_docs_verifies_with_openssl` runs this block as written;
@@ -243,7 +244,8 @@ name and moved into place only when both parts are there, so a list or a
 restore never picks up half a backup. The folder is the wizard's fourth answer
 (`--backup-dir`, `/var/backups/yerly-xl` when nothing is said).
 
-A restore deletes nothing until the backup is proved good: its checksum and file
+A restore replaces the existing workspace. For an empty server see
+[self-host](self-host.md#5-backups). It deletes nothing until the backup is proved good: its checksum and file
 count are checked, and its export is replayed under a throwaway name, which is
 removed again. Then maintenance is turned on, so nothing more is written,
 everybody is signed out, and a backup of the stack as it is is taken. Only then
@@ -284,9 +286,6 @@ signature, a signature that does not match, or a build with no key in it
 refuses the release. With no key written into `src/harbor/src/update.rs` yet
 (the maintainer's key day writes all four), every update is refused, which is
 the safe side.
-
-On a fresh install Harbor runs the owner setup in a container with no
-HTTP server. It starts the normal server once provisioning finishes.
 
 Before moving between database majors on Linux, Harbor checks the mounted
 namespace, password files and Caddyfile and grants each service its file

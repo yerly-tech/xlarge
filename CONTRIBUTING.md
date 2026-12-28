@@ -23,8 +23,20 @@ step 5).
 ## Your first run
 
 You need git, [Rust](https://rustup.rs) (`rust-toolchain.toml` picks the
-version), a C compiler, [Node.js](https://nodejs.org) 22.12 or newer, and
-[just](https://just.systems). Then, in a fresh clone:
+version), a C compiler, [Node.js](https://nodejs.org) 22.12 or newer with npm,
+and [just](https://just.systems) (`cargo install just --locked`). To try one
+module first, which needs far less time and disk than the whole workspace:
+
+```bash
+git clone https://github.com/yerly-tech/xlarge && cd xlarge
+just module check uom
+RUST_MIN_STACK=16777216 cargo test -p xlarge-module-uom --test it
+```
+
+The first line of the two checks the module's boundaries, invariants and menu
+entries, and compiles the server for it; the second runs the module's own tests.
+
+For everything, keep 120 GB of disk free and run:
 
 ```bash
 just contributor-check
@@ -35,6 +47,9 @@ where to get it. Then it builds the workspace, runs the core's tests, clippy
 and rustfmt, and ends with `contributor check passed`. Each step's output goes
 to `target/contributor-check.log`; a failing step prints its last lines and
 stops there. The first run compiles everything and takes a while.
+
+To send a change you need no write access: fork the repository on GitHub, push
+your branch to your fork, and open the pull request against `main` here.
 
 ## Running the tests
 
