@@ -185,3 +185,6 @@
 "campaigns.reason.refused" = "İYS refused consent"
 "campaigns.reason.stale_evidence" = "İYS evidence expired"
 "campaigns.reason.opted_out" = "Opted out of SMS"
+"erasure.kind.campaign_recipient" = "Campaign recipient"
+"erasure.kind.sms_campaign_recipient" = "SMS campaign recipient"
+"erasure.kind.iys_evidence" = "İYS consent record"

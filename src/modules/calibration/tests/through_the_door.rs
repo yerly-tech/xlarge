@@ -135,7 +135,7 @@ async fn recording_a_reading_from_the_form_is_idempotent() -> Result<()> {
             json!({"equipment": "BAL-1", "intervalDays": 365}),
         )
         .await?;
-    let input = json!({"equipment": "BAL-1", "calibratedOn": "2026-01-01",
+    let input = json!({"idempotencyKey": "record-walk", "equipment": "BAL-1", "calibratedOn": "2026-01-01",
                        "dueOn": "2027-01-01", "outcome": "pass"});
     let first = xlarge_platform::once::call(
         &world.registry,

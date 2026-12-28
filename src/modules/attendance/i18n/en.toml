@@ -288,3 +288,4 @@
 "attendance.correction_reason_needed" = "Give a reason for the correction, in 500 characters at most."
 "attendance.accrual_no_change" = "Choose a different day count, or 0 to withdraw the grant."
 "attendance.accrual_correction_not_written" = "The annual-leave correction could not be read after it was written."
+"erasure.kind.leave_request" = "Leave request"

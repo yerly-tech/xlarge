@@ -1376,6 +1376,7 @@ services:
     entrypoint: ["xlarge-server"]
     command: ["serve", "--domain", "${DOMAIN}", "--port", "3001"]
     environment:
+      XLARGE_LISTEN: 0.0.0.0
       XLARGE_DB: ws://database:8000
       XLARGE_NS: yerly
       XLARGE_DB_USER: root
@@ -1460,6 +1461,7 @@ COPY xlarge-server /usr/local/bin/xlarge-server
 COPY backup.sh /usr/local/bin/xlarge-backup
 RUN chmod 755 /usr/local/bin/xlarge-server /usr/local/bin/xlarge-backup \
     && mkdir -p /srv/xlarge/files
+ENV XLARGE_LISTEN=0.0.0.0
 ENTRYPOINT ["xlarge-server"]
 EOF
   docker build --pull=false -t xlarge-151-server:local "$WORK/image" >"$WORK/docker-build.log" 2>&1 ||

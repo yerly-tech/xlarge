@@ -158,6 +158,7 @@ fn environment(
             ("SURREAL_PASS".into(), db_password.into()),
         ],
         "xlarge-server" => vec![
+            ("XLARGE_LISTEN".into(), "127.0.0.1".into()),
             ("XLARGE_DB".into(), "ws://127.0.0.1:8000".into()),
             ("XLARGE_NS".into(), "yerly".into()),
             ("XLARGE_DB_USER".into(), "xlarge".into()),

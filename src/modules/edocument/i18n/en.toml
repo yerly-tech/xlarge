@@ -163,3 +163,5 @@
 "edocument.file_state.kept" = "Complete, and kept as it was written"
 "edocument.file_state.incomplete" = "Not complete, so it is not kept, and the tax authority would refuse it. Put right what is listed below: the customer on the partner's card, your own company under Invoice identity, the driver, the carrier and the plate on the E-despatch screen. Then write the file again."
 "edocument.despatch_plate_stays" = "The plate “{about}” has a character the tax authority does not take. It was stored with the number and cannot be changed, so this file stays incomplete."
+"erasure.kind.edocument_despatch" = "Electronic despatch advice"
+"erasure.from.written_at" = "The day it was written"

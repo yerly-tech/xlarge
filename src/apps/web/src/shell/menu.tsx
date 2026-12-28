@@ -61,6 +61,8 @@ export function Sidebar(props: {
   here: Workspace;
   /** The screen on display, as a menu entry. */
   current: string | null;
+  /** The last completed navigation, excluding the automatic landing screen. */
+  navigation: number;
   /** Whether the drawer is open, on a screen too narrow to keep the menu beside. */
   drawer: boolean;
   closeDrawer: () => void;
@@ -233,8 +235,9 @@ export function Sidebar(props: {
   // A screen opened from somewhere else (the palette, a link, YerlyBot) takes
   // the panel to its own group, unless the place shown already lists it.
   createEffect(
-    () => props.current,
-    (screen) => {
+    () => props.navigation,
+    () => {
+      const screen = untrack(() => props.current);
       const chosen = untrack(picked);
       if (chosen && !untrack(() => entriesOf(chosen)).some((entry) => entry.screen === screen)) {
         setPicked(null);

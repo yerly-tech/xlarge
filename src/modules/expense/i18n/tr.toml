@@ -185,3 +185,4 @@
 "audit.kind.expense_category" = "Masraf türü"
 "audit.kind.expense_claim" = "Masraf beyanı"
 "audit.kind.expense_line" = "Masraf"
+"erasure.kind.expense_line" = "Masraf kalemi"

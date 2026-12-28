@@ -163,3 +163,5 @@
 "edocument.file_state.kept" = "Vollständig und so aufbewahrt, wie sie geschrieben wurde"
 "edocument.file_state.incomplete" = "Nicht vollständig, darum nicht aufbewahrt, und die Steuerbehörde würde sie ablehnen. Ergänzen Sie, was unten steht: den Kunden auf der Karte des Partners, Ihre eigene Firma unter Rechnungsangaben, Fahrer, Frachtführer und Kennzeichen auf der Seite E-Lieferschein. Schreiben Sie die Datei dann noch einmal."
 "edocument.despatch_plate_stays" = "Das Kennzeichen „{about}“ hat ein Zeichen, das die Steuerbehörde nicht nimmt. Es wurde mit der Nummer gespeichert und lässt sich nicht ändern, darum bleibt diese Datei unvollständig."
+"erasure.kind.edocument_despatch" = "Elektronischer Lieferschein"
+"erasure.from.written_at" = "Ausstellungsdatum"

@@ -1,0 +1,1 @@
+- Without Docker the server now listens on `127.0.0.1` only. If you reached it from another machine, set `XLARGE_LISTEN` to the server’s IP address on that network.

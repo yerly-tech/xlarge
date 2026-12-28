@@ -1,0 +1,1 @@
+- `just module check` now runs the menu icon and help article tests in the server library. The binary target used to report success with zero tests.

@@ -7,7 +7,9 @@ use serde::Deserialize;
 use serde_json::json;
 use surrealdb::types::SurrealValue;
 use xlarge_module_invoice::model::{Invoice, Issuing};
-use xlarge_module_invoice::{fiscal, identity as papers, invoices, rounding, tax_engine};
+use xlarge_module_invoice::{
+    fiscal, identity as papers, invoices, notes, published, rounding, tax_engine,
+};
 use xlarge_module_purchase::intercompany;
 use xlarge_module_purchase::model::At;
 use xlarge_platform::clock::Clock;
@@ -1380,6 +1382,87 @@ async fn one_withheld_line_among_others_is_proven_too() -> Result<()> {
         (d("1144.04"), d("228.81"), d("100.00"))
     );
     gives_no_figures(&world, &id).await
+}
+
+/// Price notes on the invoice, and what is closed beside the one that ends a
+/// line, are not the invoice's own figures: what proves those stays what it
+/// was, and the bill takes the invoice as it was issued.
+#[tokio::test]
+async fn a_withheld_price_note_and_its_closing_change_no_proof() -> Result<()> {
+    let world = ready().await?;
+    policy(&world, false, "total").await?;
+    let (id, _) = draft(&world).await?;
+    half_withheld(&world, &id, "Advice", "1000").await?;
+    // Of these four the last has the invoice's rounded VAT, more than a note's
+    // file may say on its net.
+    for name in ["First", "Second", "Third", "Fourth"] {
+        half_withheld(&world, &id, name, "0.02").await?;
+    }
+    let issued = issue(&world, &id).await?;
+    let took = books(&world, &id).await?;
+    let seller = sold(&world, &id).await?;
+    for (debiting, position, net) in [
+        (false, 3, "250"),
+        (true, 3, "100"),
+        (false, 7, "0.02"),
+        (false, 3, "750"),
+    ] {
+        let note = notes::NewNote {
+            invoice: id.clone(),
+            lines: vec![notes::NewNoteLine {
+                position,
+                net: d(net),
+            }],
+            note: None,
+            day: None,
+            credit_note: None,
+            id: None,
+        };
+        if debiting {
+            notes::debit_note(&world.owner, note).await?;
+        } else {
+            notes::credit_note(&world.owner, note).await?;
+        }
+    }
+    let mut response = world
+        .handle
+        .conn()
+        .query("SELECT VALUE array::len(reversal_closings ?? []) FROM type::record('invoice', $id)")
+        .bind(("id", id.clone()))
+        .await?;
+    let closed: Option<i64> = response.take(0)?;
+    assert!(closed > Some(0), "a line was closed on its own: {closed:?}");
+
+    let proven = async || -> Result<bool> {
+        Ok(published::intercompany_standing(&world.handle, &id)
+            .await?
+            .expect("the invoice")
+            .proven)
+    };
+    assert!(proven().await?, "with its lines' figures as they were kept");
+    assert_eq!(books(&world, &id).await?, took);
+    // The same for an invoice whose lines kept nothing: they are proven by what
+    // its books took at issue.
+    left_behind(&world, &id, true).await?;
+    upgrade(&world).await?;
+    assert!(proven().await?, "with the figures worked out again");
+    let bill = the_bill(&world, &id).await?;
+    assert_eq!(
+        (bill.net, bill.vat, bill.withheld, bill.payable),
+        (
+            Some(issued.net),
+            Some(issued.vat),
+            Some(issued.withheld),
+            Some(issued.gross - issued.withheld)
+        )
+    );
+    // A withheld bill is not posted in this version, whatever its invoice: that
+    // is what it is refused for, not for figures nothing proves.
+    let err = post(&world, &id).await.expect_err("a withheld bill");
+    assert_eq!(err.code, "purchase.intercompany_withholding");
+    assert_eq!(sold(&world, &id).await?, seller);
+    assert_eq!(books(&world, &id).await?, took);
+    Ok(())
 }
 
 /// From 28 and from 29: a draft takes the figures its invoice kept, a

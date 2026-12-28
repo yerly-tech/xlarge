@@ -426,3 +426,7 @@
 "audit.action.crm.apply_activity_plan" = "Applied an activity plan to a lead"
 "audit.action.crm.add_recurring_plan" = "Added a recurring plan"
 "audit.action.crm.set_recurring_plan" = "Set a deal's recurring plan"
+"erasure.kind.crm_whatsapp_thread" = "WhatsApp conversation"
+"erasure.kind.crm_whatsapp_message" = "WhatsApp message"
+"erasure.kind.crm_whatsapp_reply" = "WhatsApp reply"
+"erasure.kind.crm_whatsapp_intent" = "Planned WhatsApp message"

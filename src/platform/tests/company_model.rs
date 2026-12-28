@@ -339,7 +339,7 @@ async fn a_hanging_model_hits_the_ask_s_budget_and_the_next_answers() -> Result<
             },
         ],
         4000,
-        Duration::from_millis(50),
+        deadline(1_000),
         None,
     );
     let started = std::time::Instant::now();

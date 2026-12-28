@@ -65,32 +65,40 @@ alınan kararlar `docs/adr/` altında.
 
 ## Deneyin
 
-Çalıştırmak için Docker ve 4 GB bellek yeterli. Programı derlemek daha çok
-bellek ister: 8 GB bellek ve 4 GB takas alanı (ayrıntısı
-`docs/self-host.md` içinde). Deponun bir kopyasında:
+Çalıştırmak için Docker (Compose v2 ile), OpenSSL ve 4 GB bellek yeterli.
+Programı derlemek daha çok bellek ister: 12 GB, ya da 8 GB bellek ve 4 GB takas
+alanı (ayrıntısı `docs/self-host.md` içinde). Deponun bir kopyasında:
 
 ```sh
+(
+set -eu
+umask 077
 [ -e deploy/.env ] || {
+  root=$(openssl rand -hex 32)
   sed '/^XLARGE_DB_PASSWORD=/d' deploy/.env.example > deploy/.env
-  chmod 600 deploy/.env && openssl rand -hex 32 | sed 's/^/XLARGE_DB_PASSWORD=/' >> deploy/.env
+  echo "XLARGE_DB_PASSWORD=$root" >> deploy/.env
 }
 mkdir -p deploy/secrets
 chmod 700 deploy/secrets
-openssl rand -hex 32 > deploy/secrets/db_password
+[ -s deploy/secrets/db_password ] || openssl rand -hex 32 > deploy/secrets/db_password
 printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\n" \
   "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
 [ -e deploy/secrets/smtp_url ] || : > deploy/secrets/smtp_url
 chmod 644 deploy/secrets/*
 docker compose -f deploy/docker-compose.yml up -d --build
+printf 'E-posta: '
+read -r owner
 docker compose -f deploy/docker-compose.yml exec server \
-  xlarge-server admin tenant create --tenant acme --name "Acme" --owner siz@example.com
+  xlarge-server admin tenant create --tenant acme --name Acme --owner "${owner:?}"
+)
 ```
 
-Son komut, bütün topluluk modülleriyle bir çalışma alanı açar ve bir giriş kodu
-yazar. http://localhost:3001 adresini açın, "Kodum var" seçeneğine tıklayın
+Son komut e-posta adresinizi sorar, bütün topluluk modülleriyle bir çalışma
+alanı açar ve bir giriş kodu yazar. Aynı makinede http://127.0.0.1:3001
+adresini açın, "Kodum var" seçeneğine tıklayın
 (tarayıcınız İngilizceyse "I have a code") ve e-posta adresinizle bu kodu
-girin. Arayüzün dilini sonra menüden değiştirebilirsiniz. Her satırın ne
-yaptığını
+girin. Arayüzün dilini sonra menüden değiştirebilirsiniz. Sonrasını
+[`docs/first-day.md`](docs/first-day.md), her satırın ne yaptığını
 [`docs/self-host.md`](docs/self-host.md) anlatıyor.
 
 ## Buradan başlayın
@@ -147,6 +155,7 @@ Yerly XL bu projelerin emeği üzerine kurulu. Teşekkürler.
 
 - [SurrealDB](https://surrealdb.com): veritabanı.
 - [Solid](https://www.solidjs.com): web arayüzü.
+- [A2UI](https://a2ui.org): ekran protokolü.
 - [Rust](https://www.rust-lang.org), [Tokio](https://tokio.rs) ve [axum](https://github.com/tokio-rs/axum): sunucu.
 - [Typst](https://typst.app): faturalar, raporlar ve basılan her belge.
 - [Ratatui](https://ratatui.rs/): `xlarge` kurulum aracının ekranı.

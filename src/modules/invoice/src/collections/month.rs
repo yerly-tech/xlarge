@@ -38,6 +38,7 @@ pub async fn invoiced_month(ctx: &Ctx, month: Option<&str>) -> Result<InvoicedMo
         vat_rate: Decimal,
         /// The net the line kept when its invoice was issued.
         issued_net: Option<Decimal>,
+        net: Option<Decimal>,
     }
     let handle = ctx.handle();
     let month = match month.map(str::trim).filter(|month| !month.is_empty()) {
@@ -66,7 +67,7 @@ pub async fn invoiced_month(ctx: &Ctx, month: Option<&str>) -> Result<InvoicedMo
                    AND {THROUGH_INVOICE};
              SELECT record::id(invoice) AS invoice, qty, line.qty AS line_qty,
                     line.unit_price AS unit_price, line.discount AS discount,
-                    line.vat_rate AS vat_rate, line.issued_net AS issued_net
+                    line.vat_rate AS vat_rate, line.issued_net AS issued_net, net
                  FROM invoice_return_line
                  WHERE document.voided_at = NONE AND invoice.state = 'issued'
                    AND invoice.kind != 'return'
@@ -124,7 +125,7 @@ pub async fn invoiced_month(ctx: &Ctx, month: Option<&str>) -> Result<InvoicedMo
                         .0
                     }
                 };
-                net += sign * line_net;
+                net += sign * line.net.unwrap_or(line_net);
             }
         }
         if head.currency != head.base_currency {

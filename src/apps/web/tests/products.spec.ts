@@ -81,58 +81,61 @@ test("a rule the schema keeps is shown on the field that broke it", async ({ pag
 /** The largest page the server will send anybody, `page::MAX_LIMIT`. */
 const LARGEST_PAGE = 200;
 
-/**
- * More products than fit in one page, and one that sorts after every other
- * product any test makes, so it can only be reached by asking for what comes
- * after the first page.
- *
- * Seeded through the same action a person's button calls, like the other bulk
- * seeding in this suite. The names begin at `ZZ` for the sake of the tests that
- * share this workspace: a list is ordered by its code, so rows seeded here sit
- * after everything they look for rather than pushing it off its first page.
- */
-async function moreProductsThanOnePage(page: Page, token: string): Promise<string> {
+// Both picker walks read the same catalogue. Import it once, through the
+// product form, before either walk starts. The ZZ codes keep these rows after
+// the products other walks look for on their first page.
+async function moreProductsThanOnePage(page: Page): Promise<string> {
+  const token = await signIn(page);
   const stamp = unique();
   const last = `ZZZ-LAST-${stamp}`;
-  const create = (sku: string, name: string) =>
-    page.request.post("/api/v1/action", {
-      headers: { authorization: `Bearer ${token}` },
-      data: { surfaceId: "", action: "products.create", context: { sku, name, unit: "KG" } },
-    });
-  const rows: [string, string][] = [];
+  const rows: string[] = [];
   for (let n = 0; n < LARGEST_PAGE; n += 1) {
-    rows.push([`ZZA-${stamp}-${String(n).padStart(4, "0")}`, `Bulk product ${n}`]);
+    rows.push(`ZZA-${stamp}-${String(n).padStart(4, "0")},Bulk product ${n},KG`);
   }
-  rows.push([last, "The one at the end"]);
-  // A few at a time. Two hundred opens at once fill the accept queue and the
-  // proxy reports 502, which is not a short page.
-  const refused = [];
-  for (let start = 0; start < rows.length; start += 8) {
-    const answers = await Promise.all(
-      rows.slice(start, start + 8).map(([sku, name]) => create(sku, name)),
-    );
-    refused.push(...answers.filter((answer) => !answer.ok()));
-  }
-  // Every answer is looked at: a refused create shows up later as a picker that
-  // is one row short, which reads like a paging bug and is not one.
-  const first = refused[0];
-  if (first) {
-    throw new Error(
-      `seeding ${rows.length} products: ${refused.length} refused, the first with ${first.status()} ${await first.text()}`,
-    );
-  }
+  rows.push(`${last},The one at the end,KG`);
+
+  const call = async (action: string, context: Record<string, unknown>) => {
+    const response = await page.request.post("/api/v1/action", {
+      headers: { authorization: `Bearer ${token}` },
+      data: { surfaceId: "", action, context },
+    });
+    expect(response.ok(), `${action}: ${await response.text()}`).toBeTruthy();
+    return response.json();
+  };
+  // A job loads its rows serially. Split the catalogue into four independent
+  // files, keeping the number of requests in flight small even on a cold run.
+  const size = Math.ceil(rows.length / 4);
+  const load = async (batch: string[]) => {
+    const job = await call("imports.start", {
+      action: "products.create",
+      rows: ["sku,name,unit", ...batch].join("\n"),
+    });
+    expect(job).toMatchObject({ waiting: batch.length, failed: 0 });
+    const loaded = await call("imports.commit", { id: job.id, limit: batch.length });
+    expect(loaded).toMatchObject({ done: batch.length, waiting: 0, failed: 0, unknown: 0 });
+  };
+  await Promise.all(Array.from({ length: 4 }, (_, i) => load(rows.slice(i * size, (i + 1) * size))));
   return last;
 }
 
-test("a picker says where its list stopped, and the rest of it can be reached", async ({ page }) => {
+// Importing a full catalogue has its own setup budget. The walks still have
+// the same time to open the picker, page through it and choose a product.
+const pickerTest = test.extend<{}, { last: string }>({
+  last: [async ({ browser }, use, worker) => {
+    const page = await browser.newPage({ baseURL: worker.project.use.baseURL, locale: worker.project.use.locale });
+    const last = await moreProductsThanOnePage(page).finally(() => page.close());
+    await use(last);
+  }, { scope: "worker", timeout: 300_000 }],
+});
+
+pickerTest("a picker says where its list stopped, and the rest of it can be reached", async ({ page, last }) => {
   // The server fills a picker with the largest page there is and says where it
   // stopped. Nothing drew that: the dropdown ended at two hundred rows and
   // looked whole, so in a workspace with twenty thousand products a clerk
   // opening this screen could not choose the two-hundred-and-first — not by
   // scrolling, not by typing, not ever.
-  const token = await signIn(page);
+  await signIn(page);
   const text = await labels(page);
-  const last = await moreProductsThanOnePage(page, token);
 
   await openEntry(page, text("stock.nav.issue"));
   const product = page.getByLabel(text("stock.field.product"));
@@ -165,13 +168,12 @@ test("a picker says where its list stopped, and the rest of it can be reached", 
   await expect(product).toHaveValue(last);
 });
 
-test("a picker can be typed into, and finds what is past its first page", async ({ page }) => {
+pickerTest("a picker can be typed into, and finds what is past its first page", async ({ page, last }) => {
   // Pressing "more" a hundred times is a way to the two-hundred-and-first row,
   // not a way anybody would use. The box beside the picker asks the list's own
   // action for what was typed, so the row is found wherever it sits.
-  const token = await signIn(page);
+  await signIn(page);
   const text = await labels(page);
-  const last = await moreProductsThanOnePage(page, token);
 
   await openEntry(page, text("stock.nav.issue"));
   const product = page.getByLabel(text("stock.field.product"));

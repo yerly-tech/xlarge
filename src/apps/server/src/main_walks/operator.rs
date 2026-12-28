@@ -4,6 +4,36 @@
 use super::*;
 
 #[test]
+fn serve_listens_on_loopback_by_default() {
+    let cli = Cli::try_parse_from(["xlarge-server", "serve"]).expect("serve");
+    let Command::Serve { listen, .. } = cli.command else {
+        panic!("expected serve");
+    };
+    assert_eq!(listen, std::net::Ipv4Addr::LOCALHOST);
+}
+
+#[test]
+fn serve_accepts_an_ipv4_or_ipv6_address() {
+    for address in ["0.0.0.0", "::1", "::"] {
+        let cli = Cli::try_parse_from(["xlarge-server", "serve", "--listen", address])
+            .expect("an IP address");
+        let Command::Serve { listen, .. } = cli.command else {
+            panic!("expected serve");
+        };
+        assert_eq!(listen.to_string(), address);
+    }
+}
+
+#[test]
+fn serve_refuses_a_name_in_place_of_an_ip_address() {
+    let Err(error) = Cli::try_parse_from(["xlarge-server", "serve", "--listen", "localhost"])
+    else {
+        panic!("accepted a host name");
+    };
+    assert!(error.to_string().contains("--listen"), "{error}");
+}
+
+#[test]
 fn a_release_build_refuses_a_clock_that_is_not_the_wall_s() {
     let refused = clock_setting(31, true).expect_err("a release build a month ahead");
     assert_eq!(refused.code, "server.clock_ahead_in_a_release_build");

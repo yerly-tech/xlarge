@@ -81,6 +81,10 @@ pub struct Change {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct NewReading {
+    /// The key a form marked `once` sends beside its fields. The door's own
+    /// header keeps a repeat from writing twice; this one is not read here.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
     /// The instrument's code.
     pub equipment: String,
     pub calibrated_on: String,

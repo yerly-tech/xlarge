@@ -354,3 +354,50 @@ async fn one_real_screen_shows_each_component_of_the_catalog() {
     )
     .expect("the index written");
 }
+
+/// Send the browser's extra field through each actual handler. Each example
+/// deliberately fails a business rule *after* decoding, without making a write.
+#[tokio::test]
+async fn every_once_form_accepts_the_browser_key() {
+    use serde_json::json;
+    let server = ready().await;
+    let owner = server.owner().await;
+    let mut checked = 0;
+    for (surface, source) in modules::surfaces() {
+        let def = xlarge_catalog::SurfaceDef::parse(source).expect("a surface");
+        for form in def.components {
+            let props = &form.properties;
+            if form.component_type != "Form"
+                || props.get("once").and_then(|v| v.as_bool()) != Some(true)
+            {
+                continue;
+            }
+            let action = props["submit"].as_str().expect("once form submit");
+            let (mut context, expected) = match action {
+                "calibration.record" => (
+                    json!({"equipment":"missing-instrument","calibratedOn":"2026-01-01","outcome":"pass"}),
+                    "calibration.no_such_equipment",
+                ),
+                "payment.charge_card" => (
+                    json!({"card":"missing-card","amountKurus":0}),
+                    "payment.card_bad_amount",
+                ),
+                "accounting.post_accrual" => (
+                    json!({"id":"invalid","journal":"missing"}),
+                    "accounting.accrual_request_invalid",
+                ),
+                _ => panic!("{surface}: supply a decoding example for {action}"),
+            };
+            context["idempotencyKey"] = json!("once-form-example");
+            let (_, body) = server
+                .post(
+                    json!({"surfaceId":surface,"action":action,"context":context}),
+                    Some(&owner),
+                )
+                .await;
+            assert_eq!(body["code"], expected, "{surface}: {action}: {body}");
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}

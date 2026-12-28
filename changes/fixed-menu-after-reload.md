@@ -1,0 +1,1 @@
+- If you choose a menu group while the first screen is loading, the group stays open and keyboard focus stays where you put it.

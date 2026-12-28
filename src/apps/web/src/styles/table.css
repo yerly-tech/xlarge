@@ -180,6 +180,13 @@
 
 /* ── The table ── */
 
+.xl-list-table tbody td {
+  padding: calc(1.5 * var(--safir-space)) calc(3.5 * var(--safir-space));
+  vertical-align: middle;
+  font-size: var(--xl-table-text);
+  line-height: var(--xl-table-leading);
+}
+
 /* At a laptop's width a table that fits its card needs neither the box nor the
    card to clip it, and the header can stay in view against the page that
    scrolls. "clip" rounds the card's corners as "hidden" did without making the
@@ -268,13 +275,6 @@
     min-width: var(--safir-touch);
   }
 }
-.xl-list-table tbody td {
-  padding: calc(1.5 * var(--safir-space)) calc(3.5 * var(--safir-space));
-  vertical-align: middle;
-  font-size: var(--xl-table-text);
-  line-height: var(--xl-table-leading);
-}
-
 /* Compact: a badge (24 px) and the row's line still fit in 32 px, and the
    bar and the header row give up their air, so that sixteen rows are in view
    at 1280 × 800 (spec 213's acceptance). */

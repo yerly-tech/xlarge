@@ -108,7 +108,14 @@ test("a customer sees a sent quote in the portal and a wrong code is refused", a
   await customer.getByRole("cell", { name: quote.label }).click();
   await expect(customer.getByRole("heading", { name: quote.label })).toBeVisible();
 
+  // A customer can only try the mailed code once the request has succeeded.
+  const sent = customer.waitForResponse((response) => {
+    if (!response.url().endsWith("/api/v1/action")) return false;
+    const action = response.request().postDataJSON()?.action;
+    return action?.name === "customer_portal.request_quote_code";
+  });
   await customer.getByRole("button", { name: text("customer_portal.action.send_code"), exact: true }).click();
+  expect((await sent).ok()).toBeTruthy();
   await customer.getByLabel(text("customer_portal.field.code"), { exact: true }).fill("000000");
   await customer.getByRole("button", { name: text("customer_portal.action.decide"), exact: true }).click();
   await customer.getByRole("alertdialog").getByRole("button", { name: text("action.yes_go_ahead"), exact: true }).click();

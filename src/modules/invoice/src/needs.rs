@@ -642,7 +642,7 @@ pub(crate) fn for_note(
         .map(|line| Said {
             description: &line.description,
             exemption: line.exemption_code.as_deref(),
-            withholding: None,
+            withholding: line.withholding_code.as_deref(),
             free: line.vat.is_zero(),
         })
         .collect();

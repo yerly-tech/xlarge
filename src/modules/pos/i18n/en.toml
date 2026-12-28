@@ -333,3 +333,5 @@
 "pos.no_discount_product" = "That discount product does not exist."
 "pos.bad_sms_template" = "An SMS receipt may name the receipt number, the amount, the currency and the till, each in braces, and it is at most 500 characters."
 "pos.example.sms_template" = "Receipt number, amount, currency and till"
+"erasure.kind.pos_cashier" = "Cashier"
+"approvals.subject.pos.discount" = "Point-of-sale discount"
