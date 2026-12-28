@@ -98,6 +98,11 @@ impl Registry {
         if def.kind == ActionKind::Write && ctx.files().maintenance() {
             return Err(AppError::busy("updating"));
         }
+        // Said before the first thing this call may save: a lending spent, a
+        // proposal kept, what a hook or the handler writes.
+        if def.kind == ActionKind::Write {
+            crate::db::writing();
+        }
         // Each call an agent under a lending makes spends one of the
         // lending's, after the lending is read again, so one taken back stops
         // it here. Of several, the one whose set names the action is spent,
@@ -136,9 +141,11 @@ impl Registry {
                 Gate::None => "confirm",
                 class => class.as_str(),
             };
+            crate::db::writing();
             return crate::proposal::propose(ctx, def, gate, input)
                 .await
-                .map(Dispatched::done);
+                .map(Dispatched::done)
+                .map_err(AppError::of_a_write);
         }
         // A script never answers the question a confirm is. The person who
         // approved the script is not sitting at that call.
@@ -280,9 +287,6 @@ impl Registry {
         shown: serde_json::Value,
         opened: Option<&crate::audit::Opened>,
     ) -> Result<Dispatched> {
-        if def.kind == ActionKind::Write {
-            crate::db::writing();
-        }
         // What was asked for, by this call and no other: `ctx` is this call's.
         let asked = |answer| Dispatched::first(answer, ctx.waiting_for());
         // A write of many records at once waits for a second person's yes

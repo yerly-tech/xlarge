@@ -175,7 +175,21 @@ async fn an_approved_row_whose_reply_was_lost_is_not_told_as_not_approved() -> R
     Ok(())
 }
 
-/// What an agent proposed and a person approved, and the reply was lost.
+/// What an agent proposed is kept, and the database goes before anybody is
+/// told: the agent is told that nobody knows, not that nothing was saved.
+#[tokio::test]
+async fn a_proposal_kept_as_the_database_went_is_not_told_as_unreachable() -> Result<()> {
+    let world = World::new("acme").await?;
+    let agent = world.as_("manager").await?.as_an_agent();
+    let input = json!({ "code": "asked", "name": "One", "agentReason": "they asked" });
+    let asking = world.registry.call(&agent, "things.confirmed", input);
+    let kept = |body: &str| body.contains("CREATE type::record('proposal'");
+    let told = db::lost_after(kept, asking).await;
+    assert_eq!(told.expect_err("no answer").code, "db.outcome_unknown");
+    Ok(())
+}
+
+/// The same for what an agent proposed, once a person approved it.
 #[tokio::test]
 async fn an_approved_proposal_whose_reply_was_lost_is_not_told_as_refused() -> Result<()> {
     let world = World::new("acme").await?;
