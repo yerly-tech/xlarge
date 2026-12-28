@@ -345,7 +345,7 @@ fn options() -> Options {
 }
 
 #[tokio::test]
-async fn the_right_model_scores_high_and_the_wrong_model_scores_low() {
+async fn the_right_model_scores_high() {
     let questions = eval148::questions().expect("the set");
     assert_eq!(questions.len(), ASKED);
 
@@ -450,7 +450,14 @@ async fn the_right_model_scores_high_and_the_wrong_model_scores_low() {
             .take(8)
             .collect::<Vec<_>>()
     );
+}
 
+// Each model gets a complete, independent run. Let nextest schedule them
+// separately without splitting a report or resetting its budget mid-run.
+#[tokio::test]
+async fn the_wrong_model_scores_low() {
+    let questions = eval148::questions().expect("the set");
+    assert_eq!(questions.len(), ASKED);
     let wrong = eval148::run(
         &options(),
         wire(Arc::new(Mutex::new(State {
