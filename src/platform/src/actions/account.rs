@@ -507,9 +507,9 @@ pub(super) fn sessions_and_second_step() -> Vec<ActionDef> {
                     guard_password(ctx.handle(), &args.password).await?;
                     // Their own, by the session rather than by what was typed:
                     // an e-mail in the request would be somebody else's to name.
-                    let me = identity::get_by_id(ctx.handle(), &ctx.principal().user).await?;
                     let user =
-                        identity::set_password(ctx.handle(), &me.email, &args.password).await?;
+                        identity::choose_password(ctx.handle(), ctx.principal(), &args.password)
+                            .await?;
                     out(&user)
                 })
             },

@@ -149,22 +149,35 @@ pub async fn add(ctx: &Ctx, input: NewKey) -> Result<Made> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("the operating system has a random source");
     let secret = format!("{PREFIX}{id}_{}", hex::encode(bytes));
+    let by = ctx.principal().user.clone();
+    // One's own key, made where somebody else may be signed in, is theirs too:
+    // it counts as made by them.
+    let (mark, from) = match ctx.principal().session.as_deref() {
+        Some(session) if person.id == by => (
+            crate::identity::who_else_knows!(),
+            crate::identity::made_in(session),
+        ),
+        _ => ("LET $mark = NONE;", serde_json::Value::Null),
+    };
     handle
-        .guarded(
-            "CREATE type::record('api_key', $id) SET name = $name,
+        .guarded(format!(
+            "{mark}
+             CREATE type::record('api_key', $id) SET name = $name,
                  user = type::record('app_user', $user), secret_hash = $hash,
                  expires_on = $expires_on ?? NONE,
                  expires_at = IF ($expires_at ?? NONE) = NONE THEN NONE
                               ELSE <datetime> $expires_at END,
-                 created_by = type::record('app_user', $by);",
-        )
+                 created_by = type::record('app_user',
+                     IF $mark = NONE THEN $by ELSE string::slice($mark, 6) END);"
+        ))
+        .bind("from", from)
         .bind("id", id.clone())
         .bind("name", name)
         .bind("user", person.id)
         .bind("hash", crate::identity::digest_of(&secret))
         .bind("expires_on", expires_on)
         .bind("expires_at", expires_at)
-        .bind("by", ctx.principal().user.clone())
+        .bind("by", by)
         .run()
         .await?;
     Ok(Made {

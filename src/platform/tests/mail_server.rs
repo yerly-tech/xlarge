@@ -26,6 +26,12 @@ use xlarge_platform::registry::Registry;
 use xlarge_platform::second_step::{self, Key};
 use xlarge_platform::tenant::{self, NewTenant};
 
+mod vectors;
+/// Every way into an account, held or lost as the document says. It stands
+/// here for the sealing key and the mail server.
+#[path = "mail_server/ways_in.rs"]
+mod ways_in;
+
 const PASSWORD: &str = "a long enough password";
 
 static KEY: LazyLock<Key> = LazyLock::new(Key::generate);
@@ -1184,7 +1190,11 @@ async fn a_password_of_their_own_survives_a_raise_and_a_given_one_a_lower_role()
     let email = "own@acme.com";
     invited(&ready, &ready.manager, email).await?;
     given_a_password(&ready, &ready.manager, email).await?;
-    let grant = identity::sign_in(&ready.handle, email, PASSWORD).await?;
+    // A code sent to their address: nobody else could have used it.
+    let mailed = identity::request_code(&ready.handle, email)
+        .await?
+        .expect("a code");
+    let grant = identity::sign_in_with_code(&ready.handle, email, &mailed.code).await?;
     let files = Store::in_memory();
     let me = Ctx::open(&ready.db, &files, "acme", &grant.token).await?;
     let own = "one I chose myself";

@@ -281,8 +281,9 @@ async fn app_of(handle: &Handle, user: &str) -> Result<Option<App>> {
     Ok(found)
 }
 
-/// Open the waiting sign-in for a person whose first step was right.
-pub(crate) async fn hold(handle: &Handle, user: &User) -> Result<Held> {
+/// Open the waiting sign-in for a person whose first step was right, with the
+/// mark of somebody else who may have taken it.
+pub(crate) async fn hold(handle: &Handle, user: &User, mark: Option<&str>) -> Result<Held> {
     let next = match app_of(handle, &user.id).await? {
         // An app that is set up — under this key or, after a restore, under
         // another one — is asked for, never replaced here.
@@ -290,7 +291,7 @@ pub(crate) async fn hold(handle: &Handle, user: &User) -> Result<Held> {
         _ => SET_UP,
     };
     let (token, expires_at) =
-        identity::open_waiting(handle, user, Duration::minutes(WAIT_MINUTES)).await?;
+        identity::open_waiting(handle, user, Duration::minutes(WAIT_MINUTES), mark).await?;
     Ok(Held {
         token,
         expires_at,

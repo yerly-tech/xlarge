@@ -6,7 +6,11 @@ use super::*;
 /// A session for a person who took one step. Refused when the product or the
 /// workspace asks them for a second (spec 035), so that no way in — a
 /// password, a mailed code, joining with one — goes round it.
-pub(super) async fn open_one_step(handle: &Handle, user: &User) -> Result<Grant> {
+pub(super) async fn open_one_step(
+    handle: &Handle,
+    user: &User,
+    mark: Option<&str>,
+) -> Result<Grant> {
     if crate::second_step::is_asked_of(handle, &user.id).await? {
         tracing::warn!(
             user = user.id,
@@ -14,7 +18,7 @@ pub(super) async fn open_one_step(handle: &Handle, user: &User) -> Result<Grant>
         );
         return Err(AppError::unauthorized("identity.second_step_needed"));
     }
-    let grant = open_session(handle, user, "person", false, None).await?;
+    let grant = open_session(handle, user, "person", false, None, mark).await?;
     // The mistakes are cleared when a session opens, not when the first step
     // is right: a sign-in that waits for a second step clears them when that
     // step is taken (spec 080), or a product counting its own wrong second
@@ -24,12 +28,15 @@ pub(super) async fn open_one_step(handle: &Handle, user: &User) -> Result<Grant>
     Ok(grant)
 }
 
+/// `mark` says who else may hold what opened it (`users::mark_of`); a
+/// passkey carries its own.
 pub(super) async fn open_session(
     handle: &Handle,
     user: &User,
     kind: &str,
     stepped: bool,
     passkey: Option<&str>,
+    mark: Option<&str>,
 ) -> Result<Grant> {
     // A person's session lasts as long as the product says for their role; an
     // agent's as it always has (spec 035).
@@ -38,7 +45,7 @@ pub(super) async fn open_session(
     } else {
         Duration::days(SESSION_DAYS)
     };
-    let (token, expires_at) = open_bound(handle, user, kind, lasts, stepped, passkey).await?;
+    let (token, expires_at) = open_bound(handle, user, kind, lasts, stepped, passkey, mark).await?;
     tracing::info!(user = user.id, kind, "signed in");
     Ok(Grant {
         token,
@@ -48,13 +55,15 @@ pub(super) async fn open_session(
 }
 
 /// A sign-in that waits for its second step (spec 031): a session that the
-/// door alone answers, for as long as the product waits.
+/// door alone answers, for as long as the product waits. It keeps the mark of
+/// the first step for the session the second one opens.
 pub(crate) async fn open_waiting(
     handle: &Handle,
     user: &User,
     lasts: Duration,
+    mark: Option<&str>,
 ) -> Result<(String, DateTime<Utc>)> {
-    open(handle, user, "waiting", lasts, false).await
+    open_bound(handle, user, "waiting", lasts, false, None, mark).await
 }
 
 /// A person's session, made ready to be written inside the transaction that
@@ -70,12 +79,14 @@ pub(crate) struct Opening {
     proven_at: DateTime<Utc>,
 }
 
-/// The statement that writes an `Opening`, with `$user` and the binds
-/// `Opening::bind` adds.
+/// The statement that writes an `Opening`, with `$user`, the sign-in that
+/// waited in `$waiting`, whose mark it keeps, and the binds `Opening::bind`
+/// adds.
 pub(crate) const OPEN_SESSION: &str = "CREATE type::record('session', $opening_id) SET
          token_hash = $opening_hash, user = type::record('app_user', $user),
          kind = 'person', expires_at = type::datetime($opening_expires),
-         stepped = $opening_stepped, proven_at = <datetime> $opening_proven;";
+         stepped = $opening_stepped, proven_at = <datetime> $opening_proven,
+         opened_by = type::record('session', $waiting).opened_by;";
 
 impl Opening {
     /// A person's session, as long as their role's, proved now by the step
@@ -110,14 +121,12 @@ impl Opening {
     }
 }
 
-async fn open(
-    handle: &Handle,
-    user: &User,
-    kind: &str,
-    lasts: Duration,
-    stepped: bool,
-) -> Result<(String, DateTime<Utc>)> {
-    open_bound(handle, user, kind, lasts, stepped, None).await
+/// What an account may do, read again while a session of it opens.
+#[derive(Debug, Deserialize, SurrealValue)]
+struct MayDo {
+    role: String,
+    added: Option<Vec<String>>,
+    delegation: Option<Delegation>,
 }
 
 async fn open_bound(
@@ -127,23 +136,29 @@ async fn open_bound(
     lasts: Duration,
     stepped: bool,
     passkey: Option<&str>,
+    mark: Option<&str>,
 ) -> Result<(String, DateTime<Utc>)> {
     let token = random_token();
     let expires_at = Utc::now() + lasts;
     let id = crate::ids::new_id();
-    // The role is read again once the session stands. One changed before that
-    // is seen here, and one changed after ends this session with the others,
-    // so a sign-in let through as staff never opens an owner.
+    // What the account may do is read again once the session stands. A role, a
+    // permission or a delegation changed before that is seen here, and one
+    // changed after ends this session if it ends the others, so a sign-in let
+    // through as staff never opens an owner.
     let mut response = handle
         .conn()
         .query(
-            "CREATE type::record('session', $id) SET
+            "LET $credential = IF $passkey = NONE { '' }
+                 ELSE { type::record('passkey', $passkey).credential ?? '' };
+             CREATE type::record('session', $id) SET
                  token_hash = $hash, user = type::record('app_user', $user),
                  kind = $kind, expires_at = $expires, stepped = $stepped,
                  proven_at = $proven,
+                 opened_by = IF string::starts_with($credential, '{\"given\":\"')
+                     THEN 'given:' + string::split($credential, '\"')[3] ELSE $mark END,
                  passkey = IF $passkey = NONE THEN NONE
                            ELSE type::record('passkey', $passkey) END;
-             SELECT VALUE role FROM type::record('app_user', $user);",
+             SELECT role, added, delegation FROM type::record('app_user', $user);",
         )
         .bind(("id", id.clone()))
         .bind(("hash", digest(&token)))
@@ -153,11 +168,14 @@ async fn open_bound(
         .bind(("stepped", stepped))
         .bind(("proven", handle.now()))
         .bind(("passkey", passkey.map(str::to_string)))
+        .bind(("mark", mark.map(str::to_string)))
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
-    let role: Option<String> = response.take(1).map_err(AppError::from)?;
-    if role.as_deref() != Some(user.role.as_str()) {
+    let now: Option<MayDo> = response.take(2).map_err(AppError::from)?;
+    if now.is_none_or(|now| {
+        now.role != user.role || now.added != user.added || now.delegation != user.delegation
+    }) {
         handle
             .conn()
             .query("UPDATE type::record('session', $id) SET revoked_at = time::now()")
@@ -165,7 +183,10 @@ async fn open_bound(
             .await
             .and_then(|response| response.check())
             .map_err(AppError::from)?;
-        tracing::info!(user = user.id, "a role changed during a sign-in");
+        tracing::info!(
+            user = user.id,
+            "what an account may do changed during a sign-in"
+        );
         return Err(bad_credentials());
     }
     // An invitation to two-step sign-in, once, when the workspace asked and

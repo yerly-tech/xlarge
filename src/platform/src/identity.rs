@@ -638,6 +638,12 @@ async fn find_by_email(handle: &Handle, email: &str) -> Result<Option<User>> {
 }
 
 async fn password_hash_of(handle: &Handle, user_id: &str) -> Result<Option<String>> {
+    // The hash alone: who set it matters when the account is given more.
+    Ok(password_of(handle, user_id).await?.map(|(_, hash)| hash))
+}
+
+/// The password's mark, when somebody else set it, and its hash.
+async fn password_of(handle: &Handle, user_id: &str) -> Result<Option<(Option<String>, String)>> {
     let mut response = handle
         .conn()
         .query("SELECT VALUE password_hash FROM type::record('app_user', $id)")
@@ -645,8 +651,11 @@ async fn password_hash_of(handle: &Handle, user_id: &str) -> Result<Option<Strin
         .await
         .map_err(AppError::from)?;
     let hashes: Vec<Option<String>> = response.take(0).map_err(AppError::from)?;
-    // The hash alone: who set it matters when the account is given more.
-    Ok(hashes.into_iter().flatten().next().map(users::hash_alone))
+    Ok(hashes
+        .into_iter()
+        .flatten()
+        .next()
+        .map(users::mark_and_hash))
 }
 
 /// The kinds of principal the platform makes itself. An outside actor is
@@ -793,8 +802,10 @@ pub(crate) use opening::{
 pub(crate) use principal::{lapse_due_delegations, lapse_if_due, note_delegation_lapsed};
 pub(crate) use sign_in::sign_in_with_passkey;
 pub(crate) use users::{
-    add_permission, delegations_held_for, end_living_codes, end_ways_in_of_the_old_role,
-    end_what_others_hold, give_password, is_the_last_owner, store_added, store_delegation,
+    add_permission, choose_password, delegations_held_for, end_living_codes,
+    end_ways_in_of_the_old_role, end_what_others_hold, give_password, is_signed_in,
+    is_the_last_owner, keeps_a_way_in, made_in, store_added, store_delegation, wait_for_a_code,
+    ways_in, who_else_knows,
 };
 
 #[cfg(test)]

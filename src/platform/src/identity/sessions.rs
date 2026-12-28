@@ -19,7 +19,7 @@ pub async fn issue_agent_session(handle: &Handle, email: &str) -> Result<Grant> 
     if !user.state()?.may_sign_in() {
         return Err(AppError::unauthorized("identity.disabled"));
     }
-    open_session(handle, &user, "agent", false, None).await
+    open_session(handle, &user, "agent", false, None, None).await
 }
 
 /// How long a ticket for an event stream is good for. Long enough to open a

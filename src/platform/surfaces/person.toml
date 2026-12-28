@@ -74,6 +74,15 @@ parent = "root"
 code = "identity.text.asks_for_a_code"
 when = "/person/asksForACode"
 
+# The only owner with nothing but a code to come back with: nobody here may
+# show them one.
+[[components]]
+id = "needs_the_server"
+type = "Text"
+parent = "root"
+code = "identity.text.needs_the_server"
+when = "/person/needsTheServer"
+
 [[components]]
 id = "renew_invitation"
 type = "Form"
