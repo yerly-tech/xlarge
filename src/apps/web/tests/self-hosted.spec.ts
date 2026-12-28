@@ -13,13 +13,15 @@ const guide = readFileSync("../../../docs/self-host.md", "utf8");
 const install = guide.match(/## 1\. Install\s+```sh\n([\s\S]*?)\n```/)?.[1];
 if (!install) throw new Error("Missing install commands in docs/self-host.md");
 const commands = install.split("\n").slice(1);
+const starts = commands.filter((line) => line.startsWith("docker compose "));
+const preparation = commands.filter((line) => !starts.includes(line)).join("\n");
 
 function prepare(cwd: string) {
   const deploy = join(cwd, "deploy");
   mkdirSync(deploy, { recursive: true });
   writeFileSync(join(deploy, ".env.example"), readFileSync("../../../deploy/.env.example", "utf8"));
   // Run the preparation between cloning the repository and starting Compose.
-  execFileSync("sh", ["-e"], { cwd, input: commands.slice(0, -1).join("\n") });
+  execFileSync("sh", ["-e"], { cwd, input: preparation });
   const read = (file: string) => readFileSync(join(deploy, file), "utf8");
   const root = read(".env").match(/^XLARGE_DB_PASSWORD=(.*)$/m)?.[1];
   const namespace = read("secrets/db_password").trim();
@@ -34,7 +36,7 @@ function prepare(cwd: string) {
 
 test("a fresh install generates separate root and namespace passwords", async ({}, info) => {
   const deployment = readFileSync("../../../deploy/README.md", "utf8");
-  expect(commands.at(-1)).toMatch(/^docker compose /);
+  expect(starts).toEqual(["docker compose -f deploy/docker-compose.yml up -d --build"]);
   const first = prepare(info.outputPath("first"));
   const second = prepare(info.outputPath("second"));
   const kept = info.outputPath("kept");
@@ -45,9 +47,15 @@ test("a fresh install generates separate root and namespace passwords", async ({
   writeFileSync(smtpFile, "smtps://example.com:465\n");
   const envBefore = readFileSync(envFile, "utf8");
   const smtpBefore = readFileSync(smtpFile, "utf8");
-  execFileSync("sh", ["-e"], { cwd: kept, input: commands.slice(0, -1).join("\n") });
+  const passwordFile = join(kept, "deploy", "secrets", "db_password");
+  const passwordBefore = readFileSync(passwordFile, "utf8");
+  // An older install may have left it open to other users.
+  execFileSync("sh", [], { cwd: kept, input: "chmod 644 deploy/.env" });
+  execFileSync("sh", ["-e"], { cwd: kept, input: preparation });
   expect(readFileSync(envFile, "utf8")).toBe(envBefore);
   expect(readFileSync(smtpFile, "utf8")).toBe(smtpBefore);
+  expect(readFileSync(passwordFile, "utf8")).toBe(passwordBefore);
+  expect(statSync(envFile).mode & 0o777).toBe(0o600);
   expect(first.root).not.toBe(second.root);
   expect(first.namespace).not.toBe(second.namespace);
   expect(deployment).toContain(commands.join("\n"));
