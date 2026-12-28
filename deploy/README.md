@@ -7,20 +7,27 @@ folder for files, and nothing else to operate.
 ## With Docker
 
 ```sh
+(
+set -eu
+umask 077
 [ -e deploy/.env ] || {
+  root=$(openssl rand -hex 32)
   sed '/^XLARGE_DB_PASSWORD=/d' deploy/.env.example > deploy/.env
-  chmod 600 deploy/.env && openssl rand -hex 32 | sed 's/^/XLARGE_DB_PASSWORD=/' >> deploy/.env
+  echo "XLARGE_DB_PASSWORD=$root" >> deploy/.env
 }
+chmod 600 deploy/.env
 mkdir -p deploy/secrets
 chmod 700 deploy/secrets
-openssl rand -hex 32 > deploy/secrets/db_password
-printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\n" "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
+[ -s deploy/secrets/db_password ] || openssl rand -hex 32 > deploy/secrets/db_password
+printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\n" \
+  "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
 [ -e deploy/secrets/smtp_url ] || : > deploy/secrets/smtp_url
 chmod 644 deploy/secrets/*
 docker compose -f deploy/docker-compose.yml up -d --build
+)
 ```
 
-First install only: an existing deploy/.env is kept.
+Run again, it keeps an existing `.env` and database password.
 
 The database imports `namespace.surql` every time it starts, so it always
 defines the namespace user `xlarge`; the server signs in as that user with the
