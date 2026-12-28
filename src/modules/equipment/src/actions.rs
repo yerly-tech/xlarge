@@ -117,3 +117,65 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
 fn answer<T: serde::Serialize>(value: T) -> Result<serde_json::Value> {
     serde_json::to_value(value).map_err(|_| AppError::internal("action.bad_output"))
 }
+
+use xlarge_platform::registry::WriteCompany;
+use xlarge_platform::wire::read;
+
+pub const WRITE_COMPANIES: &[WriteCompany] = &[
+    by_equipment("equipment.create_request"),
+    by_equipment("equipment.create_plan"),
+    WriteCompany {
+        action: "equipment.report_fault",
+        fields: &["equipment"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                match tidy(read(input["equipment"].clone())?) {
+                    Some(code) => register::equipment_company(ctx.handle(), &code, "equipment")
+                        .await
+                        .map(Some),
+                    None => Ok(None),
+                }
+            })
+        },
+    },
+    WriteCompany {
+        action: "equipment.book",
+        fields: &["id", "equipment"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let id = crate::bookings::instrument(
+                    ctx.handle(),
+                    read(input["id"].clone())?,
+                    read(input["equipment"].clone())?,
+                )
+                .await?;
+                Ok(Some(get(ctx.handle(), &id).await?.company))
+            })
+        },
+    },
+    WriteCompany {
+        action: "equipment.add_team_member",
+        fields: &["team"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let team: String = read(input["team"].clone())?;
+                Ok(Some(crate::teams::team(ctx.handle(), &team).await?.company))
+            })
+        },
+    },
+];
+
+const fn by_equipment(action: &'static str) -> WriteCompany {
+    WriteCompany {
+        action,
+        fields: &["equipment"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let code: String = read(input["equipment"].clone())?;
+                register::equipment_company(ctx.handle(), &code, "equipment")
+                    .await
+                    .map(Some)
+            })
+        },
+    }
+}

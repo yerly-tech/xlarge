@@ -180,29 +180,38 @@ pub async fn asked_for_any(
     action: &str,
     input: &serde_json::Value,
 ) -> Result<Option<serde_json::Value>> {
+    asked_for_write(ctx, action, input, None).await
+}
+
+pub(crate) async fn asked_for_write(
+    ctx: &Ctx,
+    action: &str,
+    input: &serde_json::Value,
+    source: Option<&crate::registry::WriteCompany>,
+) -> Result<Option<serde_json::Value>> {
     let subject = any_write(action);
     if !applies(ctx.handle(), &subject, None, Decimal::ZERO).await? {
         return Ok(None);
     }
     // What the write is about, for the inbox to name, where it says.
-    let about = input
-        .get("id")
-        .and_then(serde_json::Value::as_str)
-        .map(str::to_string);
+    // A declared create has no target id. An extra field must not
+    // redirect the request away from the account or shelf it will use.
+    let about = input["id"]
+        .as_str()
+        .filter(|_| source.is_none_or(|s| s.fields.contains(&"id")));
     let asking = Asking {
         subject: &subject,
         transition: None,
-        about: about.as_deref(),
+        about,
         amount: None,
         action,
         input: input.clone(),
     };
-    let request = if about.is_some() {
-        ask(ctx, asking).await?
+    let request = if let Some(source) = source {
+        let owner = source.company(ctx, input).await?;
+        ask_in(ctx, asking, owner.as_deref()).await?
     } else {
-        // A create has no row to look up. Validate its explicit company
-        // against the caller's membership through the same path as ask_in.
-        ask_in(ctx, asking, input["company"].as_str()).await?
+        ask(ctx, asking).await?
     };
     Ok(Some(super::waiting_answer(
         ctx,

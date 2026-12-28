@@ -995,8 +995,18 @@ For pending inputs under one subject, `approval::waiting_under_with_company`
 adds the company to the id and input available through `approval::waiting_under`.
 Both reads and each link in an outcome chain respect the calling module,
 the person's access and the inbox's company rule. A write gated as itself
-is visible only in the current company. A create without an id can name
-the company in `input.company`. A guest or stranger sees no requests.
+is visible only in the current company. A guest or stranger sees no requests.
+
+A gated write follows its record's company. A create normally uses the
+current company. When the write instead follows a related record, declare
+a `registry::WriteCompany` beside the action and register it with
+`declare_write_companies` when building the registry. Name only the fields
+needed for the lookup. Reuse the write's read of the account, shelf or
+other source. Return `None` only when the write uses the current company.
+An unknown or inaccessible source must fail before the request is queued.
+A field named `company` has no special meaning. On leads and visits it
+holds the name a person typed. The request transaction checks that the
+chosen workspace company still exists.
 
 **What the card of a prepared write shows** (ADR 0033). The person reads the
 write's own fields before they press. Where one of them is an id, or a figure

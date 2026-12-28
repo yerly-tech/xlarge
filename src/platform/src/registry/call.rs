@@ -306,7 +306,13 @@ impl Registry {
             && !ctx.principal().is_operator()
             && crate::approval::may_be_gated(def.name, def.permission)
             && let Some(opened) = opened
-            && let Some(waiting) = crate::approval::asked_for_any(ctx, def.name, &input).await?
+            && let Some(waiting) = crate::approval::asked_for_write(
+                ctx,
+                def.name,
+                &input,
+                self.write_company(def.name),
+            )
+            .await?
         {
             record(self, ctx, def, input, &waiting, opened).await;
             return Ok(asked(waiting));

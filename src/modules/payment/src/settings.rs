@@ -531,6 +531,13 @@ async fn seal_paytr(
     .map(Some)
 }
 
+pub(crate) async fn transfer_company(handle: &Handle, input: Save) -> Result<Option<String>> {
+    let kind = kind_of(&input.kind)?;
+    Ok(named_iban(handle, kind, input.currency, input.iban)
+        .await?
+        .map(|named| named.company))
+}
+
 /// The IBAN a transfer for a document of `company` shows in this currency:
 /// the one that company named, still a live account of that company and
 /// currency. Otherwise `payment.iban_currency`. Another company's IBAN is

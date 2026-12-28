@@ -34,7 +34,7 @@ async fn touched(committed: xlarge_platform::db::Guarded<'_>) -> Result<bool> {
     Ok(!ids.is_empty())
 }
 
-async fn team(handle: &Handle, id: &str) -> Result<Team> {
+pub(crate) async fn team(handle: &Handle, id: &str) -> Result<Team> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .company_read()

@@ -370,6 +370,13 @@ macro_rules! wiring_in_this_build {
             // action is in: a subject names an action, and one naming nobody's
             // is refused here rather than being a history that stays empty.
             $(registry.about($module::actions::SUBJECTS)?;)*
+            registry.declare_write_companies(xlarge_module_payment::actions::WRITE_COMPANIES)?;
+            registry.declare_write_companies(xlarge_module_bank::actions::WRITE_COMPANIES)?;
+            registry.declare_write_companies(xlarge_module_stock::actions::WRITE_COMPANIES)?;
+            registry.declare_write_companies(xlarge_module_pos::actions::WRITE_COMPANIES)?;
+            registry.declare_write_companies(xlarge_module_equipment::actions::WRITE_COMPANIES)?;
+            registry.declare_write_companies(xlarge_module_manufacturing::actions::WRITE_COMPANIES)?;
+            registry.declare_write_companies(xlarge_module_loyalty::actions::WRITE_COMPANIES)?;
             for extra in crate::extras::all() {
                 registry.about(extra.subjects())?;
             }

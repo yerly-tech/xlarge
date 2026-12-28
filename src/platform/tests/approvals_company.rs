@@ -620,36 +620,59 @@ async fn outcomes_are_private_to_the_module_even_when_the_person_reads_both() ->
 }
 
 #[tokio::test]
-async fn outcomes_of_a_create_belong_to_the_named_company_and_its_current_session() -> Result<()> {
+async fn gated_crm_company_name() -> Result<()> {
+    gated_name("crm.create", "Northwind Ltd").await
+}
+
+#[tokio::test]
+async fn gated_crm_company_matching_another_company() -> Result<()> {
+    gated_name("crm.create", "south").await
+}
+
+#[tokio::test]
+async fn gated_visitor_company() -> Result<()> {
+    gated_name("visitors.expect", "south").await
+}
+
+async fn gated_name(action: &str, name: &str) -> Result<()> {
     let (db, handle) = ready("manager").await?;
+    let module = action.split_once('.').expect("module.action").0;
+    xlarge_platform::entitlement::grant(&db, "acme", module, None, None).await?;
     let asker = signed_in(&db, &handle, "asker@example.com").await?;
     let south = signed_in(&db, &handle, "south.manager@example.com").await?;
-    approval::ensure_default_policy(&handle, "action:purchase.save", &["manager"]).await?;
-    let answer = approval::asked_for_any(
-        &asker,
-        "purchase.save",
-        &serde_json::json!({"company":"south"}),
-    )
-    .await?
-    .unwrap();
-    let ids = [answer["request"].as_str().unwrap().to_owned()];
-    let subject = "action:purchase.save";
-    assert_eq!(
-        approval::waiting_under_with_company(&handle, subject).await?[0].company,
-        "south"
-    );
-    assert!(approval::outcomes(asker.handle(), &ids).await?.is_empty());
+    let subject = format!("action:{action}");
+    approval::ensure_default_policy(&handle, &subject, &["manager"]).await?;
+    let input = serde_json::json!({"company":name});
+    let answer = approval::asked_for_any(&asker, action, &input)
+        .await?
+        .expect("gated create");
+    let ids = [answer["request"].as_str().expect("request id").to_owned()];
+    let rows = approval::waiting_under_with_company(asker.handle(), &subject).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].company, "the");
+    assert_eq!(rows[0].input, input);
+    assert!(approval::outcomes(south.handle(), &ids).await?.is_empty());
     assert!(
-        approval::waiting_under_with_company(asker.handle(), subject)
+        approval::waiting_under_with_company(south.handle(), &subject)
             .await?
             .is_empty()
     );
-    assert_eq!(approval::outcomes(south.handle(), &ids).await?.len(), 1);
-    assert_eq!(
-        approval::waiting_under_with_company(south.handle(), subject)
+    Ok(())
+}
+
+#[tokio::test]
+async fn gated_deleted_company_cannot_receive_a_request() -> Result<()> {
+    let (db, handle) = ready("manager").await?;
+    let asker = signed_in(&db, &handle, "south.owner@example.com").await?;
+    handle.conn().query("DELETE company:south").await?.check()?;
+    let error = asked(&asker, &handle, None)
+        .await
+        .expect_err("deleted while signed in");
+    assert_eq!(error.code, "identity.not_in_company");
+    assert!(
+        approval::waiting_under(&handle, "purchase.order")
             .await?
-            .len(),
-        1
+            .is_empty()
     );
     Ok(())
 }
