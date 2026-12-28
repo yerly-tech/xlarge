@@ -405,36 +405,42 @@ fn pdf_image_widths(document: &typst_layout::PagedDocument) -> Vec<f64> {
 }
 
 /// How many pictures a laid-out page drew.
+fn frame_images(frame: &typst::layout::Frame) -> usize {
+    frame
+        .items()
+        .map(|(_, item)| match item {
+            typst::layout::FrameItem::Group(group) => frame_images(&group.frame),
+            typst::layout::FrameItem::Image(_, _, _) => 1,
+            _ => 0,
+        })
+        .sum()
+}
+
 fn images_on(document: &typst_layout::PagedDocument) -> usize {
-    fn walk(frame: &typst::layout::Frame) -> usize {
-        frame
-            .items()
-            .map(|(_, item)| match item {
-                typst::layout::FrameItem::Group(group) => walk(&group.frame),
-                typst::layout::FrameItem::Image(_, _, _) => 1,
-                _ => 0,
-            })
-            .sum()
+    document
+        .pages()
+        .iter()
+        .map(|page| frame_images(&page.frame))
+        .sum()
+}
+
+fn frame_words(frame: &typst::layout::Frame, into: &mut String) {
+    for (_, item) in frame.items() {
+        match item {
+            typst::layout::FrameItem::Group(group) => frame_words(&group.frame, into),
+            typst::layout::FrameItem::Text(text) => {
+                into.push_str(text.text.as_str());
+                into.push(' ');
+            }
+            _ => {}
+        }
     }
-    document.pages().iter().map(|page| walk(&page.frame)).sum()
 }
 
 fn words_on(document: &typst_layout::PagedDocument) -> String {
-    fn walk(frame: &typst::layout::Frame, into: &mut String) {
-        for (_, item) in frame.items() {
-            match item {
-                typst::layout::FrameItem::Group(group) => walk(&group.frame, into),
-                typst::layout::FrameItem::Text(text) => {
-                    into.push_str(text.text.as_str());
-                    into.push(' ');
-                }
-                _ => {}
-            }
-        }
-    }
     let mut words = String::new();
     for page in document.pages() {
-        walk(&page.frame, &mut words);
+        frame_words(&page.frame, &mut words);
     }
     words
 }
@@ -810,4 +816,34 @@ fn every_csv_writer_defuses_a_formula() {
         writers > 0,
         "no CSV writer found; the scan looked in the wrong place"
     );
+}
+
+#[test]
+fn the_payment_code_stays_with_the_last_line_at_the_page_boundary() {
+    let lines = |count: usize| {
+        Table::new(
+            "Invoice",
+            vec![Column::new("item", "Item")],
+            (1..=count)
+                .map(|i| serde_json::json!({"item":format!("Line-{i}")}))
+                .collect(),
+        )
+    };
+    // With the bundled fonts, 43 single-line rows fill an A4 page.
+    for (n, pages) in [(42, 1), (43, 1), (44, 2)] {
+        let plain = laid_out(&lines(n)).unwrap();
+        assert_eq!(plain.pages().len(), pages, "{n} rows");
+        let invoice = lines(n).with_qr("pay", Some("Transfer".into()));
+        let paid = laid_out(&invoice).unwrap();
+        assert_eq!(paid.pages().len(), 2);
+        assert_eq!(images_on(&paid), 1);
+        let last = &paid.pages()[1].frame;
+        assert_eq!(frame_images(last), 1);
+        let mut text = String::new();
+        frame_words(last, &mut text);
+        assert!(
+            text.contains("Transfer") && text.contains(&format!("Line-{n}")),
+            "{n} rows: {text}"
+        );
+    }
 }

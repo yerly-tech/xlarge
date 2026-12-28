@@ -38,6 +38,7 @@ impl ReportSource for FakeReports {
             match subject {
                 REPORT => serde_json::to_vec(&serde_json::json!({
                     "subject": subject,
+                    "companyName": "Water Works",
                     "rows": [{ "parameter": "pH", "value": "7.1" }],
                 }))
                 .map_err(|_| AppError::internal("fake.unwritten")),
@@ -563,5 +564,17 @@ async fn one_with_the_right_signs_and_one_without_is_refused() -> Result<()> {
         .map_err(AppError::from)
         .expect_err("a right names one");
     assert_eq!(broken.code, "esign.one_holder");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_public_name_comes_from_the_signed_document() -> Result<()> {
+    let desk = ready().await?;
+    let signer = signed_in(&desk.db, "analyst@example.com").await?;
+    signing::generate(&signer).await?;
+    let signed = signing::sign(&signer, as_reviewed(&desk.report, Some(PASSWORD), None)).await?;
+    let answer = serde_json::to_value(signing::verify(&signer, &signed.id).await?).unwrap();
+    assert_eq!(answer["companyName"], "Water Works");
+    assert!(answer.get("rows").is_none());
     Ok(())
 }

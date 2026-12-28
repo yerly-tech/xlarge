@@ -1,0 +1,5 @@
+- Multi-select fields show the default rows that the form sends.
+- After a form is refused, choosing a corrected file under the same name uploads it again.
+- Public verification pages translate dates, signature details and replacement status. They show the company name when the document supplies it.
+- The customer portal explains that a rejected sample will have no report and shows the day the laboratory received it.
+- A payment QR code stays with the final invoice row or totals when the page fills up.

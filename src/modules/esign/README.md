@@ -9,7 +9,7 @@ the digest, the signer, the meaning and the chain entry, and is never changed.
 | Edition | community (the core's since spec 207 step 3.B) |
 | Group | quality |
 | Depends on | nothing |
-| Schema version | 3 |
+| Schema version | 4 |
 
 It came from the old commercial tier with amendment 1 of spec 207 ("what two
 or more verticals can use belongs to the core"): any vertical signs. An
@@ -17,6 +17,12 @@ accredited provider's qualified signature, if one is contracted, is not here
 (`kind = 'qualified'` is reserved and unused).
 
 ## Where the signed bytes come from
+
+When a signed JSON document carries the printed issuer in its top-level
+`companyName`, the signature keeps that name for public verification.
+Other formats and earlier signatures omit it. Public certificate and
+calibration lookups can supply the same field from the frozen document.
+The current workspace name never substitutes for a missing issuer.
 
 A report's bytes come from the `reports::ReportSource` a host wires at boot
 (`reports::wire`, spec 207 step 3.2). esign names no vertical's crate. With

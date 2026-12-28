@@ -12,6 +12,8 @@ pub struct Signature {
     pub id: String,
     pub document_kind: String,
     pub document_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub company_name: Option<String>,
     pub digest: String,
     pub signature: String,
     pub signer: String,
@@ -31,6 +33,8 @@ pub struct Checked {
     pub id: String,
     pub document_kind: String,
     pub document_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub company_name: Option<String>,
     pub digest: String,
     pub signer_name: String,
     pub meaning: String,

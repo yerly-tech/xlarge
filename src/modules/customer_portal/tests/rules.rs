@@ -122,7 +122,7 @@ fn samples_of(handle: &Handle, question: serde_json::Value) -> Answer<'_, serde_
         let rows: Vec<serde_json::Value> = handle
             .conn()
             .query(
-                "SELECT record::id(id) AS id, description FROM sample
+                "SELECT record::id(id) AS id, description, '2026-01-09' AS receivedAt FROM sample
                  WHERE partner = $partner ORDER BY id DESC",
             )
             .bind(("partner", partner))
@@ -220,6 +220,7 @@ async fn a_customer_reads_their_own_samples_and_nothing_else() -> Result<()> {
     let rows = listed["rows"].as_array().expect("rows");
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0]["id"], serde_json::json!(world.ours.1));
+    assert_eq!(rows[0]["receivedOn"], "2026-01-09");
 
     registry
         .call(

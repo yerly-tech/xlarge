@@ -74,6 +74,14 @@ the laboratory's modules (`lab_samples`, `lab_reports`, which the portal uses
 where the workspace has them) through the platform's lookups by name
 (`xlarge_platform::lookup`, spec 207 step 1.4), so this crate names neither; a
 workspace without them lists no sample.
+
+The `lab_samples.samples_of` listing supplies `receivedOn` as a calendar date
+(`YYYY-MM-DD`). The portal also reads the day of an older `receivedAt`.
+For a rejected sample, `lab_reports.report` answers
+`{"rows":[{"state":"rejected"}]}`. Only an expected report uses
+`no_report_yet`. Neither answer offers a download. Issued files and older
+listings of result lines still work as before.
+
 A project shared with the customer is read the same way, through project's
 door (`customer_portal.projects`, `customer_portal.project_tasks`): the tasks
 and how many are done. The rate and the hours stay off that page.

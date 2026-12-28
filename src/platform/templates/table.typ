@@ -53,6 +53,22 @@
   ))
 } else { none }
 
+// Keep the caption and code together. The last visible part owns them.
+#let payment = block(breakable: false)[
+  #v(0.8em)
+  #if inputs.at("qr_label", default: none) != none [
+    #text(weight: "bold", inputs.qr_label)
+    #v(0.3em)
+  ]
+  #if pay != none [#image(bytes(pay), format: "svg", width: 3.2cm)]
+]
+
+#let parts = inputs.parts.filter(part => {
+  if part.kind == "table" { true }
+  else if part.kind == "text" { part.text.trim() != "" }
+  else { part.lines.len() > 0 }
+})
+
 #let document = [
   // The workspace's own paper. A page prints without one rather than refusing
   // to print, so this asks whether there is a logo rather than assuming.
@@ -70,8 +86,10 @@
     #linebreak()
   ]
 
-  #for part in inputs.parts {
-    if part.kind == "lines" and part.lines.len() > 0 [
+  #for (i, part) in parts.enumerate() {
+    let last = pay != none and i == parts.len() - 1
+    let tail = last and part.kind == "table" and inputs.rows.len() > 0
+    let body = if part.kind == "lines" [
       #v(0.2em)
       #labelled(part.lines)
       #v(0.4em)
@@ -83,13 +101,21 @@
         inset: cell-inset,
         align: (x, y) => if columns.at(x).numeric { right } else { left },
         ..columns.map(c => text(weight: "bold", c.label)),
-        ..inputs.rows.flatten(),
+        // A non-repeating footer keeps the final row and the code in one
+        // table, with the same column widths as the preceding pages.
+        ..if tail {
+          (..inputs.rows.slice(0, -1).flatten(), table.footer(
+            repeat: false,
+            ..inputs.rows.last(),
+            table.cell(colspan: columns.len(), stroke: none, inset: 0pt, align: left, payment),
+          ))
+        } else { inputs.rows.flatten() },
       )
       #if inputs.rows.len() == 0 [
         #v(1em)
         #align(center)[#text(fill: luma(50%))[—]]
       ]
-    ] else if part.kind == "totals" and part.lines.len() > 0 [
+    ] else if part.kind == "totals" [
       // What it comes to, under its lines: before tax, the tax, the total.
       #v(0.8em)
       #align(right)[
@@ -101,14 +127,14 @@
           ..part.lines.map(line => (text(weight: "bold", line.label), line.value)).flatten(),
         )
       ]
-    ] else if part.kind == "text" and part.text.trim() != "" [
+    ] else if part.kind == "text" [
       #v(0.6em)
       #if part.label != none [
         #text(weight: "bold", part.label)
         #linebreak()
       ]
       #as-typed(part.text)
-    ] else if part.kind == "signatures" and part.lines.len() > 0 [
+    ] else if part.kind == "signatures" [
       // Room to sign over each name.
       #v(1.6em)
       #grid(
@@ -124,18 +150,12 @@
         )),
       )
     ]
+    if last and not tail {
+      block(breakable: false)[#body #payment]
+    } else { body }
   }
 
-  // A payment code, under the totals. The picture is the platform's; this
-  // only places it. None, and nothing is printed here.
-  #if pay != none [
-    #v(0.8em)
-    #if inputs.at("qr_label", default: none) != none [
-      #text(weight: "bold", inputs.qr_label)
-      #v(0.3em)
-    ]
-    #image(bytes(pay), format: "svg", width: 3.2cm)
-  ]
+  #if parts.len() == 0 and pay != none [#payment]
 
   // Uploaded PDF pages, after the document, each of their pages in order.
   // An empty list adds no page.

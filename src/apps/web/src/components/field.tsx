@@ -513,6 +513,8 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
             looks exactly like a picker that worked. */}
         {/* The label's `for` names the dropdown — what the form sends. The
             box beside it has a name of its own, and so does "more". */}
+        {/* Only a single picker binds value. Even assigning undefined to
+            a multiple select clears the marks its options just set. */}
         <div class="flex gap-2">
           <select
             id={fieldId}
@@ -522,9 +524,11 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
             aria-label={said()}
             multiple={p().input === "records" ? true : undefined}
             size={p().input === "records" ? 6 : undefined}
-            value={p().input === "record" ? String(props.ctx.draft()[name()] ?? fallback() ?? "") : undefined}
+            {...(p().input === "record"
+              ? { value: String(props.ctx.draft()[name()] ?? fallback() ?? "") }
+              : {})}
             aria-invalid={error() ? "true" : undefined}
-          aria-describedby={describedBy()}
+            aria-describedby={describedBy()}
             onChange={(event) => {
               if (p().input === "records") {
                 props.ctx.setDraft(
@@ -538,7 +542,7 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
               setChosen(offered().find((row) => String(row[String(p().value)]) === picked) ?? null);
             }}
           >
-            <option value="">—</option>
+            <Show when={p().input === "record"}><option value="">—</option></Show>
             <For each={offered()} keyed={(row) => String(row.id ?? row[String(p().value)])}>
               {(row) => {
                 // Read in the markup: a For callback is an owner, not a tracking
@@ -619,6 +623,9 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
           onChange={async (event) => {
             const box = event.currentTarget;
             const chosen = box.files?.[0];
+            // The draft holds the upload id and carried shows the name.
+            // Release the path so correcting the same file fires change.
+            box.value = "";
             props.ctx.setDraft(name(), undefined);
             setCarried(null);
             if (!chosen) return;
@@ -629,9 +636,6 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
               props.ctx.setDraft(name(), id);
               setCarried(chosen.name);
             } catch (refused) {
-              // The box itself shows the name of what was chosen, and it is not
-              // attached. Emptied, it also takes the same file again.
-              box.value = "";
               props.ctx.refuse({ [name()]: refused as AppError });
             } finally {
               setSending(false);

@@ -286,7 +286,19 @@ pub async fn samples(ctx: &Ctx, page: Page) -> Result<Listing<serde_json::Value>
         serde_json::json!({ "partner": partner, "page": page }),
     )
     .await?;
-    Ok(found.unwrap_or(none))
+    let mut listing = found.unwrap_or(none);
+    for row in &mut listing.rows {
+        // Earlier publishers sent a timestamp. Keep its calendar day in
+        // the publisher's zone, without converting through the browser.
+        if row["receivedOn"].is_null()
+            && let Some(day) = row["receivedAt"]
+                .as_str()
+                .and_then(|at| at.split('T').next())
+        {
+            row["receivedOn"] = serde_json::json!(day);
+        }
+    }
+    Ok(listing)
 }
 
 /// This customer's report for one sample. A sample that is not theirs is not
@@ -333,10 +345,16 @@ async fn report_answer(listing: Listing<serde_json::Value>) -> Result<serde_json
     // a withdrawn report or a word this build does not know is no report.
     match row["state"].as_str() {
         Some("issued") => {}
-        Some("no_report_yet") => {
+        Some(state @ ("no_report_yet" | "rejected")) => {
+            let rejected = state == "rejected";
+            let code = if rejected {
+                "customer_portal.rejected"
+            } else {
+                "customer_portal.no_report_yet"
+            };
             return Ok(json!({
-                "rows": [{"noReportYet": true}],
-                "printed": {"unavailable": "customer_portal.no_report_yet"}
+                "rows": [{"unavailable": true, "noReportYet": !rejected, "rejected": rejected}],
+                "printed": {"unavailable": code}
             }));
         }
         _ => return Err(AppError::internal("lookup.bad_answer")),
