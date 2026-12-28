@@ -417,7 +417,9 @@ export function createSurface(
       drawn = [];
       arrived = [];
       bound = {};
-      if (message.createSurface.surfaceId !== surfaceId()) setAnswer(null);
+      // An invitation belongs only to this visit, even on another person's
+      // page with the same surface id.
+      if (message.createSurface.surfaceId !== surfaceId() || (!same && answer()?.oneTimeCode)) setAnswer(null);
       setSurfaceId(message.createSurface.surfaceId);
       if (same) return;
       setComponents([]);

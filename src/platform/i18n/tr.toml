@@ -993,6 +993,7 @@
 "audit.kind.portal_link" = "Müşteri bağlantısı"
 "audit.kind.stock_location" = "Stok yeri"
 "audit.kind.stock_lot" = "Parti (stok)"
+"audit.action.identity.renew_invitation" = "Davet kodu yenilendi"
 "audit.action.identity.invite" = "Kişi davet edildi"
 "audit.action.identity.set_role" = "Rolü değiştirildi"
 "audit.action.identity.disable" = "Hesabı kapatıldı"
@@ -3103,6 +3104,8 @@
 "devices.already_paired" = "Bu oturum zaten eşleşti."
 
 "identity.action.set_role" = "Rolü değiştir"
+"identity.action.renew_invitation" = "Yeni kod göster"
+"identity.invitation_unavailable" = "Yalnızca e-posta ayarlanmamışsa ve davet henüz kabul edilmemişse yeni kod alabilirsiniz."
 "identity.invite_once" = "Adresi ve kodu şimdi paylaşın. Kod {minutes} dakika boyunca bir kez kullanılabilir."
 "identity.copy_invite" = "Adresi ve kodu kopyala"
 "identity.copied" = "Kopyalandı"

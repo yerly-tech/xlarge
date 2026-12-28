@@ -11,7 +11,7 @@ The **People** screen shows everyone who may sign in to the workspace, with thei
 ## How to do it
 1. Open **People** in the **System** group of the menu and press **Invite**.
 2. Type the person's **E-mail**, **Name** and **Role** and press **Invite**.
-3. If mail is set up, the invitation arrives by e-mail. Otherwise copy the address and code shown once and share them privately. The code lasts ten minutes.
+3. If mail is set up, the invitation arrives by e-mail. Otherwise copy the address and code shown once and share them privately. The code lasts ten minutes. If the code expires before the first sign-in, open the person and choose **Show a fresh code**. This replaces the previous code.
 4. Open a person to change their role or, as an owner, search for a permission to add.
 
 ## Good to know

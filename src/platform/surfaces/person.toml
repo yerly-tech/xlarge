@@ -59,6 +59,15 @@ rows = [
 ]
 
 [[components]]
+id = "renew_invitation"
+type = "Form"
+parent = "root"
+when = "/person/mayRenewInvitation"
+submit = "identity.renew_invitation"
+submit_label = "identity.action.renew_invitation"
+answer = "oneTimeCode"
+
+[[components]]
 id = "set_role"
 type = "Form"
 parent = "root"

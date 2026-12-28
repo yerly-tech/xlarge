@@ -2126,9 +2126,16 @@ async fn walk_every_field_of_every_form() {
     .await
     .expect("a guest order");
     let guest_order = guest.id;
+    // The person form can replace a code only before the first sign-in.
+    let pending = call(
+        "identity.invite",
+        serde_json::json!({ "email": "invited@example.com" }),
+    )
+    .await;
     let subject_of = |surface: &str| match surface {
         "rules.one" => rule_table.clone(),
-        "identity.person" | "identity.person-passkeys" => account.clone(),
+        "identity.person" => pending["id"].as_str().expect("an invitation").to_string(),
+        "identity.person-passkeys" => account.clone(),
         "fields.one" => own_field.clone(),
         "scripts.script" => own_script.clone(),
         "repair.order" => repair.clone(),

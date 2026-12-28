@@ -996,6 +996,7 @@
 "audit.kind.portal_link" = "Kundenlink"
 "audit.kind.stock_location" = "Lagerort"
 "audit.kind.stock_lot" = "Charge"
+"audit.action.identity.renew_invitation" = "Einladungscode ersetzt"
 "audit.action.identity.invite" = "Person eingeladen"
 "audit.action.identity.set_role" = "Rolle geändert"
 "audit.action.identity.disable" = "Konto geschlossen"
@@ -3107,6 +3108,8 @@
 "devices.already_paired" = "Diese Sitzung ist bereits gekoppelt."
 
 "identity.action.set_role" = "Rolle ändern"
+"identity.action.renew_invitation" = "Neuen Code anzeigen"
+"identity.invitation_unavailable" = "Ein neuer Code ist nur für eine offene Einladung ohne eingerichteten Mailversand verfügbar."
 "identity.invite_once" = "Geben Sie Adresse und Code jetzt weiter. Der Code gilt einmalig für {minutes} Minuten."
 "identity.copy_invite" = "Adresse und Code kopieren"
 "identity.copied" = "Kopiert"

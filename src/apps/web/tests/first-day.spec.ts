@@ -29,6 +29,11 @@ test("a new colleague gets one code, a role and a searchable permission list", a
   await openEntry(page, text("identity.nav.people"));
   await expect(handover).toHaveCount(0);
   await page.getByRole("button", { name: email, exact: true }).click();
+  await page.getByRole("button", { name: text("identity.action.renew_invitation") }).click();
+  await expect(handover).toHaveText(/#sign-in-with-code \d{6}$/);
+  const fresh = (await handover.innerText()).split(" ")[1]!;
+  expect(fresh !== code).toBe(true);
+  expect(await page.evaluate(() => JSON.stringify([localStorage, sessionStorage]))).not.toContain(fresh);
   await page.getByRole("button", { name: text("identity.action.set_role") }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel(text("identity.field.role")).selectOption("operator");

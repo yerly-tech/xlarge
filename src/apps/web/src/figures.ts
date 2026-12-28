@@ -75,7 +75,7 @@ export function readFigure(text: string, locale: string): string | { decimal: st
   if (extra !== undefined || (fraction !== undefined && !/^\d+$/.test(fraction))) return typed;
   const pieces = group ? whole.split(group) : [whole];
   if (pieces.length > 1) {
-    if (!/^-?\d{1,3}$/.test(pieces[0]!) || !pieces.slice(1).every(piece => /^\d{3}$/.test(piece))) return typed;
+    if (!/^-?[1-9]\d{0,2}$/.test(pieces[0]!) || !pieces.slice(1).every(piece => /^\d{3}$/.test(piece))) return typed;
     if (group === "." && pieces.length === 2 && fraction === undefined) {
       return { decimal: typed.replace(".", decimal), grouped: pieces.join("") };
     }

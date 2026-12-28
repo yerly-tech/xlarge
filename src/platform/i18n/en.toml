@@ -996,6 +996,7 @@
 "audit.kind.portal_link" = "Customer link"
 "audit.kind.stock_location" = "Stock place"
 "audit.kind.stock_lot" = "Batch"
+"audit.action.identity.renew_invitation" = "Invitation code replaced"
 "audit.action.identity.invite" = "Person invited"
 "audit.action.identity.set_role" = "Role changed"
 "audit.action.identity.disable" = "Account closed"
@@ -3107,6 +3108,8 @@
 "devices.already_paired" = "This session is already paired."
 
 "identity.action.set_role" = "Change role"
+"identity.action.renew_invitation" = "Show a fresh code"
+"identity.invitation_unavailable" = "A new code is only available for a pending invitation when mail is not set up."
 "identity.invite_once" = "Share the address and code now. The code works once for {minutes} minutes."
 "identity.copy_invite" = "Copy address and code"
 "identity.copied" = "Copied"

@@ -6723,6 +6723,14 @@
       "confirm": true
     },
     {
+      "name": "identity.renew_invitation",
+      "module": "identity",
+      "summary": "Replace an unaccepted invitation code when mail is unavailable",
+      "permission": "identity.write",
+      "kind": "write",
+      "confirm": false
+    },
+    {
       "name": "identity.require_second_step",
       "module": "identity",
       "summary": "Require a code from an app of everybody here when they sign in, or stop requiring it",

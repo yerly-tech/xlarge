@@ -1,2 +1,2 @@
 - Refusals use the reader’s language and bring the affected field into view. Number boxes accept local grouping and ask about ambiguous decimals.
-- People shows how to share an invitation without mail, change roles and search for permissions. Exports can continue after a password or app code. Saving a correction keeps the next open editor. Portal visitors see their role, and signing checks the available rights before asking for a password.
+- People shows how to share and replace a pending invitation code without mail, change roles and search for permissions. Exports can continue after a password or app code. Saving a correction keeps the next open editor. Portal visitors see their role, and signing checks the available rights before asking for a password.

@@ -501,6 +501,17 @@ async fn the_workspace_s_mail_goes_through_its_own_server() -> Result<()> {
         .await?;
     assert!(invited.get("oneTimeCode").is_none());
     assert!(invited.get("secretLink").is_none());
+    let target = serde_json::json!({"id": invited["id"]});
+    let person = ready
+        .call(&ready.owner, "identity.person", target.clone())
+        .await?;
+    assert_ne!(person["mayRenewInvitation"], true);
+    assert!(
+        ready
+            .call(&ready.owner, "identity.renew_invitation", target)
+            .await
+            .is_err()
+    );
 
     // Its mail server gone, the workspace's mail has none, and a test says so.
     ready
@@ -871,5 +882,108 @@ async fn cleartext_off_this_machine_is_refused_with_no_account() -> Result<()> {
         .call(&ready.owner, "mail.server", serde_json::json!({}))
         .await?;
     assert!(shown["server"].is_null(), "{shown}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_manager_can_replace_an_invitation_without_storing_the_answer() -> Result<()> {
+    let ready = ready().await?;
+    let email = "invited@acme.com";
+    let invited = ready
+        .call(
+            &ready.manager,
+            "identity.invite",
+            serde_json::json!({"email":email}),
+        )
+        .await?;
+    let target = serde_json::json!({"id": invited["id"]});
+    let person = ready
+        .call(&ready.manager, "identity.person", target.clone())
+        .await?;
+    assert_eq!(person["mayRenewInvitation"], true);
+    // The original ten minutes have elapsed.
+    ready
+        .handle
+        .conn()
+        .query("UPDATE login_code SET expires_at = time::now() - 1m")
+        .await
+        .and_then(|reply| reply.check())
+        .map_err(AppError::from)?;
+    let renew = || {
+        xlarge_platform::once::call(
+            &ready.registry,
+            &ready.manager,
+            "identity.renew_invitation",
+            target.clone(),
+            Some("renew-invitation-once"),
+        )
+    };
+    let answer = renew().await?;
+    let code = answer["oneTimeCode"].as_str().expect("a fresh code");
+    assert_eq!(code.len(), 6);
+    assert_eq!(answer["minutes"], identity::CODE_MINUTES);
+    assert_eq!(answer["secretLink"], "/#sign-in-with-code");
+    let repeat = renew().await?;
+    assert_eq!(repeat["repeated"], true);
+    assert!(repeat.get("oneTimeCode").is_none());
+    let audit = xlarge_platform::audit::all(&ready.handle).await?;
+    let event = audit
+        .iter()
+        .find(|e| e.action == "identity.renew_invitation")
+        .expect("audited");
+    assert_eq!(event.after.as_ref().unwrap()["oneTimeCode"], "[redacted]");
+    let old = invited["oneTimeCode"].as_str().unwrap();
+    assert!(
+        identity::sign_in_with_code(&ready.handle, email, old)
+            .await
+            .is_err()
+    );
+    identity::sign_in_with_code(&ready.handle, email, code).await?;
+    assert!(
+        ready
+            .call(&ready.manager, "identity.renew_invitation", target)
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_fresh_invitation_never_opens_an_active_account_or_a_managers_owner() -> Result<()> {
+    let ready = ready().await?;
+    let invited = ready
+        .call(
+            &ready.owner,
+            "identity.invite",
+            serde_json::json!({"email":"other@acme.com","role":"owner"}),
+        )
+        .await?;
+    let target = serde_json::json!({"id":invited["id"]});
+    let denied = ready
+        .call(&ready.manager, "identity.renew_invitation", target.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(&denied), "action.not_allowed");
+    let first = invited["oneTimeCode"].as_str().unwrap();
+    // A different sign-in accepts the invitation. The inviter's unused
+    // code must not open the account afterwards.
+    let own = identity::request_code(&ready.handle, "other@acme.com")
+        .await?
+        .unwrap();
+    identity::sign_in_with_code(&ready.handle, "other@acme.com", &own.code).await?;
+    assert!(
+        identity::sign_in_with_code(&ready.handle, "other@acme.com", first)
+            .await
+            .is_err()
+    );
+    let person = ready
+        .call(&ready.owner, "identity.person", target.clone())
+        .await?;
+    assert_ne!(person["mayRenewInvitation"], true);
+    let denied = ready
+        .call(&ready.owner, "identity.renew_invitation", target)
+        .await
+        .unwrap_err();
+    assert_eq!(code_of(&denied), "identity.invitation_unavailable");
     Ok(())
 }

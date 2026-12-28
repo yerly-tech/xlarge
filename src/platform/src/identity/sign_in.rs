@@ -190,6 +190,41 @@ async fn with_password(
     Ok(user)
 }
 
+/// One replaceable code per invitation, separate from codes sent to the
+/// account's own address. Recheck the account and the role we authorised.
+pub(crate) async fn invitation_code(handle: &Handle, user: &User) -> Result<String> {
+    if user.locked_now() {
+        return Err(AppError::forbidden("identity.invitation_unavailable"));
+    }
+    loop {
+        let code = six_digits();
+        let replaced: Option<bool> = handle
+            .guarded(
+                r#"LET $who = type::record('app_user', $user);
+                   LET $pending = (SELECT VALUE id FROM $who WHERE state = 'invited' AND role = $role);
+                   IF array::len($pending) = 0 OR array::len(SELECT VALUE id FROM session WHERE user = $who LIMIT 1) > 0 {
+                       THROW '{"code":"identity.invitation_unavailable"}';
+                   };
+                   LET $slot = type::record('login_code', $id);
+                   LET $fresh = array::len(SELECT VALUE id FROM $slot WHERE code_hash = $hash) = 0;
+                   IF $fresh {
+                       UPSERT $slot SET user = $who, code_hash = $hash,
+                           attempts = 0, used_at = NONE, expires_at = <datetime>$expires;
+                   };
+                   RETURN $fresh;"#,
+            )
+            .bind("user", &user.id)
+            .bind("role", &user.role)
+            .bind("id", format!("invite-{}", user.id))
+            .bind("hash", digest(&code))
+            .bind("expires", Utc::now() + Duration::minutes(CODE_MINUTES))
+            .run().await?.answer()?;
+        if replaced == Some(true) {
+            return Ok(code);
+        }
+    }
+}
+
 /// Ask for a six-digit code. The code is returned to the caller, which hands it
 /// to whatever delivers e-mail; it is stored only as a digest.
 ///
@@ -430,9 +465,12 @@ async fn with_code(handle: &Handle, email: &str, code: &str, locked: &mut bool) 
             "UPDATE login_code SET attempts += 1
                  WHERE user = type::record('app_user', $user)
                    AND used_at IS NONE AND expires_at > time::now();
+             LET $who = type::record('app_user', $user);
+             LET $pending = (SELECT VALUE id FROM $who WHERE state = 'invited');
              LET $found = (SELECT record::id(id) AS id, created_at FROM login_code
                  WHERE user = type::record('app_user', $user)
                    AND used_at IS NONE AND expires_at > time::now() AND code_hash = $hash
+                   AND (id != type::record('login_code', $invitation) OR array::len($pending) > 0)
                    AND attempts <= $limit
                  ORDER BY created_at DESC LIMIT 1);
              IF array::len($found) = 0 {
@@ -440,11 +478,13 @@ async fn with_code(handle: &Handle, email: &str, code: &str, locked: &mut bool) 
                      AND attempts >= $limit;
              } ELSE {
                  UPDATE type::record('login_code', $found[0].id) SET used_at = time::now();
+                 UPDATE $who SET state = 'active' WHERE state = 'invited';
              };
              RETURN $found[0].id;",
         )
         .bind("user", &user.id)
         .bind("hash", digest(code))
+        .bind("invitation", format!("invite-{}", user.id))
         .bind("limit", MAX_CODE_ATTEMPTS)
         .run()
         .await?;
@@ -453,15 +493,5 @@ async fn with_code(handle: &Handle, email: &str, code: &str, locked: &mut bool) 
         *locked = false;
         return Err(bad_credentials());
     }
-    // Signing in with a code proves the address, so an invitation is accepted
-    // by using it rather than by a second confirmation step.
-    handle
-        .conn()
-        .query("UPDATE type::record('app_user', $id) SET state = 'active' WHERE state = 'invited'")
-        .bind(("id", user.id.clone()))
-        .await
-        .and_then(|response| response.check())
-        .map_err(AppError::from)?;
-
     Ok(user)
 }

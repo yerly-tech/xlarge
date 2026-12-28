@@ -257,6 +257,21 @@ pub async fn may_mail_an_invitation(ctx: &Ctx) -> Result<bool> {
     Ok(true)
 }
 
+async fn invitation_answer(ctx: &Ctx, user: &identity::User) -> Result<serde_json::Value> {
+    let mut answer = out(user)?;
+    // The registry redacts these fields. A repeated write answers only the id.
+    answer["oneTimeCode"] = identity::invitation_code(ctx.handle(), user).await?.into();
+    answer["minutes"] = identity::CODE_MINUTES.into();
+    answer["secretLink"] = "/#sign-in-with-code".into();
+    Ok(answer)
+}
+
+async fn can_renew(ctx: &Ctx, user: &identity::User) -> Result<bool> {
+    Ok(ctx.principal().is_person()
+        && user.state()? == identity::UserState::Invited
+        && crate::mail_server::through(ctx.handle()).await?.is_none())
+}
+
 pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
     vec![
         ActionDef {
@@ -289,6 +304,26 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                         }
                     }
                     Ok(value)
+                })
+            },
+        },
+        ActionDef {
+            name: "identity.renew_invitation",
+            permission: "identity.write",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Replace an unaccepted invitation code when mail is unavailable",
+            personal: PERSON,
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let args: ById = read(input)?;
+                    let user = identity::get_by_id(ctx.handle(), &args.id).await?;
+                    guard_authority(&ctx, &user, None)?;
+                    if !can_renew(&ctx, &user).await? {
+                        return Err(AppError::forbidden("identity.invitation_unavailable"));
+                    }
+                    invitation_answer(&ctx, &user).await
                 })
             },
         },
@@ -333,18 +368,8 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                     // and how to get in. No code in it — a code lasts minutes,
                     // and an invitation is read tomorrow.
                     let through = crate::mail_server::through(ctx.handle()).await?;
-                    if created
-                        && ctx.principal().is_person()
-                        && through.is_none()
-                        && let Some(code) =
-                            identity::request_code(ctx.handle(), &user.email).await?
-                    {
-                        let mut answer = out(&user)?;
-                        // The registry strips oneTimeCode from the audit entry.
-                        answer["oneTimeCode"] = code.code.into();
-                        answer["minutes"] = identity::CODE_MINUTES.into();
-                        answer["secretLink"] = "/#sign-in-with-code".into();
-                        return Ok(answer);
+                    if created && ctx.principal().is_person() && through.is_none() {
+                        return invitation_answer(&ctx, &user).await;
                     }
                     if let Some(through) = through
                         && may_mail_an_invitation(&ctx).await?
@@ -500,7 +525,11 @@ pub(super) fn person_and_second_step() -> Vec<ActionDef> {
                     let args: ById = read(input)?;
                     let person = identity::get_by_id(ctx.handle(), &args.id).await?;
                     let second = second_step::has_app(ctx.handle(), &person.id).await?;
-                    out(&person_for_the_screen(&ctx, &person, second)?)
+                    let mut shown = person_for_the_screen(&ctx, &person, second)?;
+                    // The role choices already require identity.write and authority over this person.
+                    shown["mayRenewInvitation"] =
+                        (shown["roles"].is_array() && can_renew(&ctx, &person).await?).into();
+                    Ok(shown)
                 })
             },
         },
