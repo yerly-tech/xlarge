@@ -219,14 +219,13 @@ name it (spec 020).
   their corrections count at their own amounts, even when an older build
   stored a different share. The posting run corrects a changed entry once
   in an open month. The source rows stay as recorded.
-  In another currency a payment, price credit or return stores its share
-  of the receivable (`base_settled`). This is the part
-  of what the invoice put there, worked out in integers from all the invoice
-  has settled so far (B·C1/F half up, less what the others took), so the
-  document that settles the last cent takes the last kuruş and 120 ends at
-  exactly nought. If a down payment covered the entire payable, there is
-  no share to divide. A return can still leave a credit after withholding.
-  The books convert the running credit at the invoice rate, rounded once.
+  In another currency a payment, price credit or return stores what it
+  takes off the receivable (`base_settled`). Up to the amount owed F, the
+  documents together take their share of the posted amount B (B·C1/F half
+  up for a total settlement C1). At F they take exactly B and 120 is zero.
+  Beyond F they take B plus the customer's running credit converted once
+  at the invoice rate. This also covers a sale prepaid in full. Each new
+  document takes the difference from what the others already took.
   For example, USD 10.01 at 41.5 leaves TRY 415.42 in credit on 120.
   A debit note stores its gross. Both kinds of price
   note store VAT and withholding, each converted separately. A

@@ -582,3 +582,48 @@ async fn a_replacement_receipt_rounds_like_the_first() -> Result<()> {
     assert_eq!((on.bank, on.gain), (d("423.75"), d("8.33")));
     Ok(())
 }
+
+async fn check_receivable(world: &World, id: &str, rate: &str) -> Result<Books> {
+    twice(world).await?;
+    let now = invoices::get(&world.handle, id).await?;
+    let on = books(world).await?;
+    let by_hand = (now.open - now.credit) * d(rate);
+    assert!(
+        (on.receivable - by_hand).abs() <= d("0.01"),
+        "120 {}, by hand {by_hand}",
+        on.receivable
+    );
+    assert_profit(world, on.revenue - on.returns).await?;
+    Ok(on)
+}
+
+#[tokio::test]
+async fn review_a_cent_left_by_the_advance() -> Result<()> {
+    let world = &closing_world("USD").await?;
+    // 100 x 10 at 20 percent, half withheld, and 10 x 5 at nought leave 1150 to pay.
+    let lines = [(100, d("10"), 20), (10, d("5"), 0)];
+    let down = Some((d("1149.99"), 20));
+    let sale = old_rounding::sale_with_prices(world, "USD", &lines, down, true, "41.5").await?;
+    assert_eq!(sale.open, d("0.01"));
+    return_units(world, &sale.row.id, 1, "10").await?;
+    let on = check_receivable(world, &sale.row.id, "41.5").await?;
+    assert_eq!(on.receivable, d("-3769.45")); // USD 90.83 in credit
+    // 610 takes the settlement plus withholding less VAT.
+    assert_eq!(on.returns, d("3769.87") + d("380.56") - d("346.11"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_b_debit_of_a_cent_before_the_return() -> Result<()> {
+    let world = &closing_world("USD").await?;
+    let id = &covered(world, "41.5385", "1150").await?;
+    debit_at(world, id, 2, "0.01").await?;
+    return_units(world, id, 1, "10").await?;
+    debit_at(world, id, 2, "120").await?;
+    let open = invoices::get(&world.handle, id).await?.open;
+    pay(world, id, &open.to_string()).await?; // the same rate
+    let on = check_receivable(world, id, "41.5385").await?;
+    assert_eq!(on.receivable, Decimal::ZERO);
+    assert_eq!((on.gain, on.loss), (Decimal::ZERO, Decimal::ZERO));
+    Ok(())
+}

@@ -919,12 +919,15 @@ impl Book {
         {
             return Some("120");
         }
-        // At a settlement, what is open has the same value per unit
-        // as the bill, to half a base cent. A later debit has its own rate.
+        // The unpaid part shares the bill's rounding. A credit is worth
+        // its own conversion. A later debit has its own entry.
         if self.now.owed > 0 && !matches!(self.live.last().map(|d| d.act), Some(Debit(..))) {
             let bill = i128::from(self.now.owed);
             let value = i128::from(self.now.base);
             let near = |open: i64, customer: i64| {
+                if open < 0 {
+                    return customer == base(open);
+                }
                 let error = 2 * (bill * i128::from(customer) - value * i128::from(open));
                 -bill <= error && error < bill
             };
@@ -1069,6 +1072,79 @@ fn search(start: u64, count: u64) -> Result<()> {
 fn mixed_histories() -> Result<()> {
     search(0, 10_000)?;
     search(18_300_178, 1)
+}
+
+#[test]
+fn returns_past_the_cents_left_by_an_advance() -> Result<()> {
+    let mut draw = Draw(413_003);
+    // Notes use whole yen, cents in dollars and multiples of ten fils in dinars.
+    for (currency, places, rate_start) in [
+        ("USD", 2_u32, 410_000),
+        ("JPY", 0, 2_500),
+        ("KWD", 3, 1_350_000),
+    ] {
+        let unit = 10_i64.pow(places.saturating_sub(2));
+        let scale = 10_i64.pow(places + 1);
+        for case in 0..1000 {
+            let rate = Decimal::new(rate_start + 2 * draw.below(100) + 1, 4);
+            let price = (1 + draw.below(5)) * 10 * scale;
+            let lines = [(1000, price, 20, 5), (100, 5 * scale, 0, 0)];
+            let mut sale = Sale::of(&lines, Price::Excluded, RoundAt::Line, places)?.unwrap();
+            let left = (1 + draw.below(50)) * unit;
+            sale.advance(payable(&sale.whole, places)? - left, 20)?;
+            let mut book = Book::new(&sale, Some(rate), 1)?;
+            assert_eq!(book.now.owed, left);
+            let debit = Debit(1, (1 + draw.below(5)) * unit);
+            let qty = 10 + draw.below(40);
+            let back = if draw.below(2) == 0 {
+                Slip(0, qty)
+            } else {
+                Invoice(0, qty)
+            };
+            let acts = if draw.below(2) == 0 {
+                [back, debit]
+            } else {
+                [debit, back]
+            };
+            for (id, act) in acts.into_iter().enumerate() {
+                let why = book.step(&sale, id, act)?;
+                let ledger = Ledger::read(&book, &sale);
+                let open = ledger.balance(Part::read(&sale.whole, places));
+                let expected = amount(open, places) * rate;
+                let actual = amount(ledger.customer, 2);
+                assert!(
+                    (actual - expected).abs() <= Decimal::new(1, 2),
+                    "{currency} case {case} {acts:?} at {id}, rate {rate}, 120 {actual}, expected {expected}"
+                );
+                assert_eq!(why, None, "{currency} case {case} {acts:?} at {id}");
+            }
+            assert!(book.now.settled > book.now.owed);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn crossing_the_cash_step_and_refunding_back_to_it() -> Result<()> {
+    // Both prices round to five cents. At 41.5 the plug alone is 42 kurus.
+    for price in [4, 6] {
+        let sale = Sale::of(&[(10, price * 10, 0, 0)], Price::Excluded, RoundAt::Line, 2)?.unwrap();
+        let mut now = Book::new(&sale, Some(Decimal::new(415, 1)), 5)?.now;
+        assert_eq!(now.owed, 5);
+        assert_eq!(now.takes(5)?, now.base);
+        let goods = now.takes(price)?;
+        assert_eq!(now.base - goods, (5 - price) * 42);
+        let total = now.takes(105)?;
+        assert_eq!(total, now.base + 4150);
+        now.settled = price;
+        now.taken = goods;
+        assert_eq!(now.takes(105 - price)?, total - goods);
+        now.settled = 105;
+        now.taken = total;
+        assert_eq!(now.gives_back(100)?, 4150);
+        assert_eq!(now.gives_back(105 - price)?, total - goods);
+    }
+    Ok(())
 }
 
 #[test]

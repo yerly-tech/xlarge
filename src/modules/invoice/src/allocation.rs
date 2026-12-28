@@ -7,12 +7,11 @@
 //! withheld VAT, the cash-rounding plug and its debit notes. B is the lira
 //! those put on 120, each converted on its own. C is what its live payments,
 //! credit notes and customer returns settle, less what was refunded of the
-//! payments, in its currency. A document that
-//! moves C from C0 to C1 takes A = R½(B·C1/F) − S0 off 120, where S0 is what
-//! the other live settling documents of the invoice took. When C1 = F, A is
-//! B − S0, so 120 ends at exactly nought. A refund moves C down, and its A is
-//! below nought: what 120 gets back. If F is zero, convert the running
-//! credit at the issue rate. Cash rounding keeps its own conversion.
+//! payments, in its currency. Up to a positive F the target is R½(B·C/F).
+//! At F it is exactly B. Beyond F, add the running credit converted once at
+//! the issue rate, including when F is zero or negative. Each document takes
+//! the new target less what the other live documents took off 120. A refund
+//! moves C back. Cash rounding keeps its own conversion.
 //! In local currency every document settles its own amount.
 //!
 //! The recording action reads this and writes its row in the transaction that
@@ -216,9 +215,9 @@ impl Standing {
         let plug = self.credits.rounding;
         let target = if !plug.is_zero() && settled == minus(self.owed, minor(plug, self.places)?)? {
             minus(self.base, self.convert(plug)?)?
-        } else if self.owed <= 0 {
-            // Rounding can leave less than the withholding. Value the
-            // customer's credit once, even when there is no price to divide by.
+        } else if self.owed <= 0 || settled > self.owed {
+            // Past the bill, convert the running credit once. Scaling up
+            // the rounded bill would multiply its rounding error too.
             let balance = amount(minus(self.owed, settled)?, self.places);
             minus(self.base, self.convert(balance)?)?
         } else {

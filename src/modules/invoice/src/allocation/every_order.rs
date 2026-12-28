@@ -1300,7 +1300,7 @@ fn void_dollar_payment(seed: i64, rate: Decimal) -> Result<i64> {
         Decimal::new(18333, 4),
         0,
     );
-    sale.whole.vat = sale.whole.vat.round_dp(2);
+    sale.whole.vat = Rounding::HalfEven.apply(sale.whole.vat, 2);
     let mut way = sale.start(Some(rate))?;
     let now = &mut way.now;
     assert_eq!(now.owed, 0);
