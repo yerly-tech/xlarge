@@ -58,7 +58,7 @@ pub(super) async fn open(
             code = "db.unreachable",
             "cannot reach the database"
         );
-        AppError::internal("db.unreachable")
+        AppError::busy("db.unreachable")
     })?;
     if let Some(signing_in) = signing_in {
         sign_in(&conn, namespace, endpoint, &signing_in).await?;

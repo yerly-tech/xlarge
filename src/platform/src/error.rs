@@ -259,6 +259,11 @@ pub(crate) fn from_database_error_at(err: &surrealdb::Error, statement: Option<u
 /// Map a database failure without logging it, for a caller that logs the line
 /// itself with the action it knows.
 pub(crate) fn map_database_error(err: &surrealdb::Error) -> AppError {
+    // A lost reply is not evidence of rollback, even if the transport
+    // describes its error as retryable. Only a confirmed conflict can retry.
+    if err.is_connection() {
+        return AppError::busy("db.outcome_unknown");
+    }
     from_database_text(&err.to_string())
 }
 

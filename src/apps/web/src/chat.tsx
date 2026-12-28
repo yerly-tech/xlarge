@@ -183,8 +183,18 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
   }
   onCleanup(stop);
   async function follow(talk: string, lang?: string): Promise<void> {
+    const again = () => {
+      setTimeout(() => {
+        if (followed === talk && !following) void follow(talk);
+      }, FOLLOW_AGAIN_AFTER_MS);
+    };
     const ticket = await send("notify.ticket", {}, lang);
-    if (followed !== talk || following || !ticket.ok || typeof ticket.body.ticket !== "string") return;
+    if (followed !== talk || following) return;
+    if (!ticket.ok) {
+      if (ticket.body.code === "shell.failed" || String(ticket.body.code).startsWith("db.")) again();
+      return;
+    }
+    if (typeof ticket.body.ticket !== "string") return;
     const opened = new EventSource(
       toServer(`/api/v1/follow?record=${encodeURIComponent(`chat:${talk}`)}&read=talk.one`) +
         `&ticket=${encodeURIComponent(ticket.body.ticket)}`,
@@ -195,9 +205,7 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
       if (following !== opened) return;
       opened.close();
       following = null;
-      setTimeout(() => {
-        if (followed === talk && !following) void follow(talk);
-      }, FOLLOW_AGAIN_AFTER_MS);
+      again();
     });
   }
   createEffect(

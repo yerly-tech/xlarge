@@ -415,6 +415,7 @@
 "db.two_passwords" = "Bei uns ist etwas falsch eingerichtet."
 "db.password_file_unreadable" = "Bei uns ist etwas falsch eingerichtet."
 "db.unknown_level" = "Bei uns ist etwas falsch eingerichtet."
+"db.outcome_unknown" = "Die Verbindung wurde beim Speichern unterbrochen. Prüfen Sie vor einem erneuten Versuch, ob Ihre Änderung gespeichert wurde."
 "db.unreachable" = "Die Datenbank ist gerade nicht erreichbar."
 "db.body_opens_a_transaction" = "Etwas, das wir an die Datenbank gesendet haben, versuchte, seine eigene Transaktion zu verwalten."
 "db.body_changes_database" = "Bei uns ist etwas schiefgelaufen: Etwas, das wir an die Datenbank gesendet haben, versuchte zu ändern, in welchem Arbeitsbereich sie sich befindet."

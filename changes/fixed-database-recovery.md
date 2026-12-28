@@ -1,0 +1,1 @@
+- When the database goes away, the server tells you within seconds. If the connection broke while saving, check the record before trying again.

@@ -86,10 +86,13 @@ pub fn workspace_idle_after() -> Duration {
     Duration::from_secs(secs)
 }
 
+type Opening = HashMap<(String, As), std::sync::Weak<Mutex<()>>>;
+
 /// Which workspaces this process has opened, and which still have a follow,
 /// a bell or a turn. The pool is the connection; this is the clock and the
 /// count, so an in-memory database is never dropped from here.
 struct Live {
+    opening: std::sync::Mutex<Opening>,
     last_used: std::sync::Mutex<HashMap<String, Instant>>,
     listeners: std::sync::Mutex<HashMap<String, usize>>,
     /// How much of a workspace's list-row allowance is being read now (spec
@@ -101,6 +104,7 @@ struct Live {
 
 fn fresh_live() -> Arc<Live> {
     Arc::new(Live {
+        opening: std::sync::Mutex::new(HashMap::new()),
         last_used: std::sync::Mutex::new(HashMap::new()),
         listeners: std::sync::Mutex::new(HashMap::new()),
         list_rows: std::sync::Mutex::new(HashMap::new()),

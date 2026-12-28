@@ -143,6 +143,11 @@ impl Db {
         // in memory each connection is its own datastore, and two of them for
         // one workspace would be two workspaces.
         let role = self.as_whoever(who);
+        if self.is_websocket() {
+            return tokio::time::timeout(Duration::from_secs(3), self.websocket(name, role))
+                .await
+                .map_err(|_| AppError::busy("db.unreachable"))?;
+        }
         let key = (name.to_string(), role);
         let mut pool = self.pool.lock().await;
         if let Some((conn, turn)) = pool.get(&key) {
@@ -165,6 +170,16 @@ impl Db {
         if self.credentials.is_some() && self.is_in_memory() && role != As::Server {
             return self.session_on_the_datastore(&mut pool, name, role).await;
         }
+        let conn = self.new_connection(name, role).await?;
+        let conn = Arc::new(conn);
+        // The turn is the database's, not the user's: two handles on the same
+        // database take their turns in order whoever they signed in as.
+        let turn = shared_turn(&pool, name);
+        pool.insert(key, (conn.clone(), turn.clone()));
+        Ok(self.assembled(name, conn, turn))
+    }
+
+    async fn new_connection(&self, name: &str, role: As) -> Result<Surreal<Any>> {
         let conn = match open(&self.endpoint, &self.namespace, self.signing_in(name, role)).await {
             Ok(conn) => conn,
             // No user of its own yet, or one made with a password the server
@@ -195,9 +210,69 @@ impl Db {
             self.ensure_database(&conn, name).await?;
         }
         use_database(&conn, &self.namespace, name).await?;
+        Ok(conn)
+    }
+
+    /// The WebSocket router waits inside reconnect, and a failed replay
+    /// permanently poisons that session (surrealdb 4.1.5, remote/ws/native.rs
+    /// 207-237 and remote/ws/mod.rs 931-940). Only queue a harmless read
+    /// until we know it can answer. Never replay the caller's operation.
+    async fn websocket(&self, name: &str, role: As) -> Result<Handle> {
+        let key = (name.to_owned(), role);
+        let cached = self.pool.lock().await.get(&key).cloned();
+        if let Some((conn, turn)) = &cached {
+            let probe = async { conn.query("RETURN true").await?.check() };
+            match tokio::time::timeout(Duration::from_secs(1), probe).await {
+                Ok(Ok(_)) => return Ok(self.assembled(name, conn.clone(), turn.clone())),
+                Ok(Err(err)) => tracing::warn!(
+                    database = name,
+                    ?role,
+                    kind = err.kind_str(),
+                    "replacing a failed database session"
+                ),
+                Err(_) => {
+                    // Don't let a late timeout evict somebody else's replacement.
+                    let mut pool = self.pool.lock().await;
+                    if pool
+                        .get(&key)
+                        .is_some_and(|(current, _)| Arc::ptr_eq(current, conn))
+                    {
+                        pool.remove(&key);
+                    }
+                    return Err(AppError::busy("db.unreachable"));
+                }
+            }
+        }
+
+        // Serialize sign-in and possible user repair for this role alone.
+        // Neither a frozen peer nor an expensive sign-in owns the pool.
+        let opening = {
+            let mut openings = live_lock(&self.live.opening);
+            openings.retain(|_, gate| gate.strong_count() != 0);
+            let slot = openings.entry(key.clone()).or_default();
+            slot.upgrade().unwrap_or_else(|| {
+                let gate = Arc::new(Mutex::new(()));
+                *slot = Arc::downgrade(&gate);
+                gate
+            })
+        };
+        let _guard = opening.lock().await;
+        if let Some((current, turn)) = self.pool.lock().await.get(&key)
+            && cached
+                .as_ref()
+                .is_none_or(|(old, _)| !Arc::ptr_eq(current, old))
+        {
+            return Ok(self.assembled(name, current.clone(), turn.clone()));
+        }
+        let conn = self.new_connection(name, role).await.map_err(|err| {
+            if err.code == "db.refused_sign_in" {
+                AppError::busy("db.refused_sign_in")
+            } else {
+                err
+            }
+        })?;
         let conn = Arc::new(conn);
-        // The turn is the database's, not the user's: two handles on the same
-        // database take their turns in order whoever they signed in as.
+        let mut pool = self.pool.lock().await;
         let turn = shared_turn(&pool, name);
         pool.insert(key, (conn.clone(), turn.clone()));
         Ok(self.assembled(name, conn, turn))

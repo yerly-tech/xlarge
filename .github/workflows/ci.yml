@@ -93,7 +93,7 @@ jobs:
           while IFS= read -r path; do
             case "$path" in
               *.[mM][dD]|*.markdown|docs/*) continue ;;
-              src/*|fixtures/*|Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|.config/nextest.toml|.github/workflows/ci.yml|.github/actions/*)
+              src/*|fixtures/*|scripts/rehearse/database-recovery.py|Cargo.toml|Cargo.lock|rust-toolchain.toml|.cargo/*|.config/nextest.toml|.github/workflows/ci.yml|.github/actions/*)
                 suite=true
                 break ;;
             esac
@@ -767,6 +767,9 @@ jobs:
                 npx playwright test --project="$project" --no-deps --reporter=line,html || red=1
             done
             exit "$red"
+      - name: database recovery after long outages
+        if: github.event_name == 'schedule' && matrix.part == 'after'
+        run: python3 scripts/rehearse/database-recovery.py --nightly
       - name: upload the Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -818,3 +821,5 @@ jobs:
           # The client built for release and served by the server, the way the
           # image serves it. Nothing of the development server is in it.
           command: npx vite build && XLARGE_E2E_WEB="$PWD/dist" npx playwright test --grep @path --reporter=line
+      - name: database recovery after restart, lost writes, relay cut and refused sign-in
+        run: python3 scripts/rehearse/database-recovery.py

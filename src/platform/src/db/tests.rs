@@ -753,3 +753,22 @@ async fn tries_a_slow_contended_write_needs() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn losing_the_reply_is_never_a_conflict() {
+    let mut attempts = 0;
+    let err = again_on_conflict(|| {
+        attempts += 1;
+        async {
+            Err::<(), _>(AppError::from(surrealdb::Error::connection(
+                "connection reset, can be retried".into(),
+                surrealdb::types::ConnectionError::ConnectionFailed,
+            )))
+        }
+    })
+    .await
+    .expect_err("no reply");
+    assert_eq!(attempts, 1);
+    assert_eq!(err.code, "db.outcome_unknown");
+    assert_eq!(err.status, 503);
+}

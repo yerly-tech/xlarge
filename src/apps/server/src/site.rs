@@ -45,6 +45,24 @@ pub(crate) async fn only_the_site(
     request: Request,
     next: Next,
 ) -> Response {
+    // A custom host lookup runs even before the door's health and
+    // request deadlines. A loopback health probe has no site to resolve.
+    if request.uri().path() == "/health"
+        && matches!(
+            host_name(request.headers()).as_deref(),
+            Some("localhost" | "127.0.0.1" | "[::1]")
+        )
+    {
+        return next.run(request).await;
+    }
+    let db = gate.api.db.clone();
+    match db.while_connected(route_host(gate, request, next)).await {
+        Ok(response) => response,
+        Err(err) => crate::http::ApiError::from(err).into_response(),
+    }
+}
+
+async fn route_host(gate: State<Gate>, request: Request, next: Next) -> Response {
     let (mut parts, body) = request.into_parts();
     let (tenant, answers_as_site) = match tenant_of(&gate.api, &parts.headers).await {
         Some(tenant) => {

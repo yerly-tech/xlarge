@@ -185,7 +185,11 @@ pub async fn dispatch(
         async move {
             let _active = active;
             let _turn = turn;
-            let write = keyed(&registry, &ctx, &name, input, id);
+            let write = async {
+                ctx.db()
+                    .while_connected(keyed(&registry, &ctx, &name, input, id))
+                    .await?
+            };
             match shown {
                 Some(shown) => crate::review::pressed(&name, &shown, write).await,
                 None => write.await,
@@ -374,6 +378,8 @@ async fn keyed(
             }
             Ok(did)
         }
+        // Keep the claim when the write may have committed.
+        Err(err) if err.code == "db.outcome_unknown" => Err(err),
         Err(refused) => {
             let given_back = ctx
                 .handle()

@@ -415,6 +415,7 @@
 "db.two_passwords" = "Something is set up wrongly at our end."
 "db.password_file_unreadable" = "Something is set up wrongly at our end."
 "db.unknown_level" = "Something is set up wrongly at our end."
+"db.outcome_unknown" = "The connection broke while saving. Check whether your change was saved before trying again."
 "db.unreachable" = "The database cannot be reached just now."
 "db.body_opens_a_transaction" = "Something we sent to the database tried to manage its own transaction."
 "db.body_changes_database" = "Something went wrong on our side: something we sent to the database tried to change which workspace it was in."
