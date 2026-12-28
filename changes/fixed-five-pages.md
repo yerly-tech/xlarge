@@ -3,3 +3,4 @@
 - Public verification pages translate dates, signature details and replacement status. They show the company name when the document supplies it, and say that the record exists, not that its signature was checked.
 - The customer portal explains that a rejected sample will have no report and shows the day the laboratory received it, in the workspace's time zone.
 - A payment QR code stays with the final invoice row, totals or text when the page fills up. A part taller than a page goes on over the next ones, and the code follows it.
+- A form waits for every file its boxes are still sending, on every step of a form in steps, and says so beside its button. When one of two files does not arrive, its own box says so and the other is still waited for.

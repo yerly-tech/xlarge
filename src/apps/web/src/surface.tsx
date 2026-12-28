@@ -35,6 +35,7 @@ import { language, loadScreenWords, t } from "./i18n";
 import { headers, setToken, token } from "./session";
 import { describe, workspace } from "./workspace";
 import { toServer } from "./door";
+import { fileShelf } from "./files";
 import { isRead, request } from "./request";
 import { PosOffline } from "./pos-offline";
 import {
@@ -195,10 +196,22 @@ export function createSurface(
    *  its answer once (`answer = "<field>"`): a portal link, which is never
    *  shown again. Forgotten when another screen is opened. */
   const [answer, setAnswer] = createSignal<Record<string, unknown> | null>(null);
-  // Something this screen is waiting for: a file on its way up. Cleared with
-  // the screen, because a half-finished upload belongs to the screen that
-  // asked for it and to no other.
+  // Something this screen is waiting for: the signature from this computer.
   const [busy, setBusy] = createSignal(false);
+  // And its files on their way up. Cleared with the screen, because a
+  // half-finished upload belongs to the screen that asked for it and to no
+  // other.
+  const shelf = fileShelf({
+    upload,
+    setDraft: keepDraft,
+    mark: (field, refusal) => {
+      setErrors((current) => {
+        const { [field]: _, ...others } = current;
+        return refusal ? { ...others, [field]: refusal } : others;
+      });
+      if (refusal) goToRefused(field);
+    },
+  });
 
   // The id of the surface being drawn, kept outside the signal as well.
   // A2UI sends three messages for one screen, and the ones after the first ask
@@ -250,6 +263,24 @@ export function createSurface(
     setOpenedDialog(null);
     setDraftNames({});
     setDraftState({});
+    shelf.clear();
+  }
+
+  // Onto what the draft holds by then: two boxes written in one moment both stay.
+  function keepDraft(field: string, value: unknown): void {
+    setDraftState((current) => ({ ...current, [field]: value }));
+  }
+
+  /** A refusal that lands on a box takes the person there and says why: to
+   *  the box of `field`, or to the first one refused. The box is marked by the
+   *  drawing, so this asks for it after the mark is there (the accessibility
+   *  audit). */
+  function goToRefused(field?: string): void {
+    queueMicrotask(() => {
+      const marked = Array.from(document.querySelectorAll<HTMLElement>('[aria-invalid="true"]'));
+      const seen = marked.filter((element) => element.offsetParent !== null);
+      (seen.find((element) => element.getAttribute("name") === field) ?? seen[0] ?? marked[0])?.focus();
+    });
   }
 
   function holdOpen(open: {
@@ -394,6 +425,7 @@ export function createSurface(
       setErrors({});
       setFaults({});
       setBusy(false);
+      shelf.clear();
       placeHeld(message.createSurface.surfaceId);
       return;
     }
@@ -1314,8 +1346,8 @@ export function createSurface(
     send: (action, context, after, from, refused, review) => dispatch(action, context, after, from, false, refused, review),
     section,
     about: () => about,
-    upload,
-    busy,
+    files: shelf,
+    busy: () => busy() || shelf.waiting(),
     setBusy,
     more: (key) => void more(key),
     search: (action, typed, asked) => void search(action, typed, asked),
@@ -1330,7 +1362,7 @@ export function createSurface(
     again: () => void again(),
     find: (id) => components().find((component) => component.id === id),
     draft,
-    setDraft: (field, value) => setDraftState({ ...draft(), [field]: value }),
+    setDraft: keepDraft,
     openedDialog,
     closeOpenedDialog: dropHeld,
     highlight,
@@ -1338,13 +1370,7 @@ export function createSurface(
     errors,
     refuse: (refused) => {
       setErrors(refused);
-      // A refusal that lands on a box takes the person there and says why.
-      // The box is marked by the drawing, so this asks for it after the mark
-      // is there (the accessibility audit).
-      queueMicrotask(() => {
-        const marked = Array.from(document.querySelectorAll<HTMLElement>('[aria-invalid="true"]'));
-        (marked.find((element) => element.offsetParent !== null) ?? marked[0])?.focus();
-      });
+      goToRefused();
     },
     answer,
     t,

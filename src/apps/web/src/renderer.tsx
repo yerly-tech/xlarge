@@ -27,6 +27,7 @@ import { isRead, request } from "./request";
 import { language, loadWholeWords, t } from "./i18n";
 import { clearsFields, confirmation, reviewBatch, type Resume, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
 import { MonthCalendar } from "./calendar";
+import type { FileShelf } from "./files";
 import { flightGuard } from "./flight";
 import { Badge } from "./components/badge";
 import { EmptyState } from "./components/empty";
@@ -106,9 +107,10 @@ export type RenderContext = {
   find: (id: string) => Component | undefined;
   /** The record the last action answered with, while this screen is open. */
   answer: () => Record<string, unknown> | null;
-  /** Put a file where the product keeps files, and answer with the
-   *  attachment's id — which is what a `file` field stores and sends. */
-  upload: (file: File, retention: string) => Promise<string>;
+  /** The files this screen's boxes hold. One is put where the product keeps
+   *  files the moment it is chosen, and the draft then holds the attachment's
+   *  id, which is what a `file` field sends. */
+  files: Pick<FileShelf, "held" | "waiting" | "take">;
   /** Whether something this screen is waiting for is still on its way — a
    *  file going up. A form is not submitted while it is: what a box shows and
    *  what it would send are the same thing only once it has arrived. */

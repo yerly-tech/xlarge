@@ -1,0 +1,79 @@
+// The files a screen's boxes hold: which are on their way, and which arrived.
+//
+// Kept by the screen and not by the box. A box goes away while its file is
+// still going up, when a wizard moves to another step or a dialog is closed,
+// and the form it belongs to waits for that file all the same. Whether
+// anything is on its way is read from the files themselves: one yes-or-no for
+// the whole screen was turned off by whichever file arrived first, and the
+// form was sent without the others.
+
+import { createSignal } from "solid-js";
+import type { AppError } from "./protocol";
+
+/** A file somebody chose, and the attachment it became: `null` on its way. */
+export type HeldFile = { file: File; id: string | null };
+
+export type FileShelf = {
+  /** What each box holds, by its field. */
+  held: () => Record<string, HeldFile>;
+  /** Whether a file is still on its way, whichever box it is in. */
+  waiting: () => boolean;
+  /** Take what was chosen in a box, or nothing, and send it up. Settles when
+   *  it has arrived or been refused, and never throws. */
+  take: (field: string, chosen: File | undefined, retention: string) => Promise<void>;
+  /** Another screen: what it was waiting for is no longer waited for. */
+  clear: () => void;
+};
+
+export function fileShelf(on: {
+  upload: (file: File, retention: string) => Promise<string>;
+  setDraft: (field: string, value: unknown) => void;
+  /** This box's refusal, or that it has none. Every other box keeps its own. */
+  mark: (field: string, refusal: AppError | null) => void;
+}): FileShelf {
+  // Beside the signal: a signal written a moment ago still answers with what
+  // it held before, and a file that arrives has to know whether its box has
+  // been given another one since.
+  let latest: Record<string, HeldFile> = {};
+  const [held, setHeld] = createSignal<Record<string, HeldFile>>({});
+  const keep = (field: string, file: HeldFile | null): void => {
+    const next = { ...latest };
+    if (file) next[field] = file;
+    else delete next[field];
+    latest = next;
+    setHeld(next);
+  };
+  return {
+    held,
+    waiting: () => Object.values(held()).some((file) => file.id === null),
+    take: async (field, chosen, retention) => {
+      on.setDraft(field, undefined);
+      if (!chosen) {
+        keep(field, null);
+        return;
+      }
+      const sent: HeldFile = { file: chosen, id: null };
+      keep(field, sent);
+      let id: string | null = null;
+      let refusal: AppError = { code: "shell.failed" };
+      try {
+        id = await on.upload(chosen, retention);
+      } catch (error) {
+        // A connection that broke has no code of its own.
+        if (typeof (error as AppError | null)?.code === "string") refusal = error as AppError;
+      }
+      if (latest[field] !== sent) return;
+      if (id === null) {
+        keep(field, null);
+        on.mark(field, refusal);
+        return;
+      }
+      on.setDraft(field, id);
+      keep(field, { file: chosen, id });
+    },
+    clear: () => {
+      latest = {};
+      setHeld({});
+    },
+  };
+}

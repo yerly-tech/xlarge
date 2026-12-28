@@ -631,6 +631,7 @@
 "imports.state.unknown" = "Not known"
 "imports.state.dropped" = "Dropped"
 "file.on_its_way" = "On its way…"
+"file.wait_for_it" = "A file is still on its way. The form can be sent once it has arrived."
 "surface.needs_a_subject" = "This screen is about something, and nothing was named."
 "branding.title" = "The workspace's own paper"
 "branding.nav.branding" = "Letterhead"

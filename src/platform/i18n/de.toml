@@ -631,6 +631,7 @@
 "imports.state.unknown" = "Unbekannt"
 "imports.state.dropped" = "Verworfen"
 "file.on_its_way" = "Unterwegs…"
+"file.wait_for_it" = "Eine Datei ist noch unterwegs. Das Formular kann gesendet werden, sobald sie da ist."
 "surface.needs_a_subject" = "Diese Seite handelt von etwas, und es wurde nichts genannt."
 "branding.title" = "Das eigene Papier des Arbeitsbereichs"
 "branding.nav.branding" = "Briefkopf"
