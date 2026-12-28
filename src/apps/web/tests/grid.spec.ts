@@ -58,14 +58,16 @@ test("a full page of rows renders and stays responsive", async ({ page }) => {
   // full page of rows arriving and drawing.
   const started = Date.now();
   await openEntry(page, text("partners.nav.partners"));
-  await expect(page.getByRole("row").first()).toBeVisible();
-  const firstPaint = Date.now() - started;
 
   // The page the screen declared, and a header. More than fifty used to be
   // enough to pass, and fifty is what a list returns when nobody asks for a
   // size, so a screen that lost its page size would have been measured at a
   // quarter of the load this test exists to measure.
-  await expect(page.getByRole("row")).toHaveCount(PAGE_SIZE + 1);
+  const rows = page.getByRole("row");
+  await expect(rows).toHaveCount(PAGE_SIZE + 1);
+  // The header alone can be visible while the list is still loading.
+  await expect(rows.nth(1)).toBeVisible();
+  const firstPaint = Date.now() - started;
 
   // Scroll to the end and back, then check the page still answers a click.
   const scrollStarted = Date.now();

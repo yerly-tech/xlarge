@@ -3,6 +3,7 @@
 //! the days an appointment type is offered on, when it names none).
 
 use chrono::Datelike;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Guarded, Handle};
 use xlarge_platform::error::{AppError, Result};
 
@@ -92,25 +93,23 @@ pub fn forget_work_hours_in<'a>(transaction: Guarded<'a>, id: &str) -> Guarded<'
 /// (spec 178, C41): payroll asks this and puts the hours on the month's
 /// extra. Nought for a person with no lines.
 pub async fn overtime_hours(
-    handle: &Handle,
+    ctx: &Ctx,
     person: &str,
     from: &str,
     to: &str,
-    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<(rust_decimal::Decimal, rust_decimal::Decimal)> {
-    crate::overtime::hours_of(handle, person, from, to, now).await
+    crate::overtime::hours_of(ctx, person, from, to).await
 }
 
 /// The overtime of several accounts in one read (spec 178, C41): payroll's
 /// month asks this once and its queries do not grow with the roster.
 pub async fn overtime_of_people(
-    handle: &Handle,
+    ctx: &Ctx,
     people: &[String],
     from: &str,
     to: &str,
-    now: chrono::DateTime<chrono::Utc>,
 ) -> Result<std::collections::BTreeMap<String, (rust_decimal::Decimal, rust_decimal::Decimal)>> {
-    let found = crate::overtime::of_people(handle, people, from, to, now).await?;
+    let found = crate::overtime::of_people(ctx, people, from, to).await?;
     Ok(found
         .into_iter()
         .map(|(person, overtime)| (person, (overtime.hours, overtime.multiplier)))

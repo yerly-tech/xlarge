@@ -1,5 +1,19 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+// The action resolves the reporting period on the workspace
+// clock. The runner and the browser may both be on a different day.
+export async function workspaceToday(page: Page, token: string): Promise<string> {
+  const response = await page.request.post("/api/v1/action", {
+    headers: { authorization: `Bearer ${token}` },
+    data: { surfaceId: "", action: "accounting.profitability", context: { period: "today" } },
+  });
+  expect(response.ok(), await response.text()).toBeTruthy();
+  const { period } = await response.json();
+  expect(period.from).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+  expect(period.to).toBe(period.from);
+  return period.from;
+}
+
 // Signing in, the way a person does it.
 //
 // Every test starts here because the product starts here: there is no screen in

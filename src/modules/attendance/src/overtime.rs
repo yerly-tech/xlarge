@@ -8,6 +8,7 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::clock::LocalDay;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -79,12 +80,10 @@ pub struct ToLeave {
     pub year: Option<i64>,
 }
 
-#[derive(Debug, Deserialize, SurrealValue)]
 struct Punch {
     kind: String,
     at: DateTime<Utc>,
     day: String,
-    corrected: bool,
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -96,58 +95,47 @@ struct PunchRow {
     corrected: bool,
 }
 
-/// Midnight at the start of the next calendar day, in UTC. The clock lines
-/// in the tests and the payroll range use the same clock the `day` text uses.
-fn end_of_day(day: &str) -> Option<DateTime<Utc>> {
-    let date = NaiveDate::parse_from_str(day, "%Y-%m-%d").ok()?;
-    let next = date.succ_opt()?;
-    next.and_hms_opt(0, 0, 0).map(|time| time.and_utc())
+fn end_of_day(date: NaiveDate, timezone: &str) -> DateTime<Utc> {
+    LocalDay {
+        date,
+        timezone: timezone.to_string(),
+    }
+    .ends_at()
 }
 
-/// Minutes of each shift, keyed by the day the shift started. A night shift
-/// is one span: the out on the next day closes the in. An open line stops at
-/// the end of the day it started, and not past `until` (the asked range, or
-/// now when that is sooner).
-fn day_minutes(punches: &[Punch], until: DateTime<Utc>) -> Vec<(String, i64)> {
-    let mut minutes: std::collections::BTreeMap<String, i64> = std::collections::BTreeMap::new();
-    let mut since: Option<DateTime<Utc>> = None;
-    let mut origin: Option<String> = None;
-    for line in punches.iter().filter(|line| !line.corrected) {
-        match line.kind.as_str() {
-            "in" => {
-                if since.is_none() {
-                    since = Some(line.at);
-                    origin = Some(line.day.clone());
-                }
-            }
-            "back" => {
-                if since.is_none() {
-                    since = Some(line.at);
-                    if origin.is_none() {
-                        origin = Some(line.day.clone());
-                    }
-                }
-            }
-            "break" | "out" => {
-                if let Some(start) = since.take() {
-                    let day = origin.clone().unwrap_or_else(|| line.day.clone());
-                    let end = line.at.min(until);
-                    if end > start {
-                        *minutes.entry(day).or_default() += (end - start).num_minutes().max(0);
-                    }
-                }
-                if line.kind == "out" {
-                    origin = None;
-                }
-            }
-            _ => {}
+/// Credit a shift to the day it began. A manager can correct an out to
+/// a break or the reverse, so either start can also be a return from lunch.
+fn day_minutes(punches: &[Punch], now: DateTime<Utc>, timezone: &str) -> Vec<(String, i64)> {
+    let mut minutes = std::collections::BTreeMap::<String, i64>::new();
+    let mut lines = punches.iter().peekable();
+    while let Some(first) = lines.next() {
+        if !matches!(first.kind.as_str(), "in" | "back") {
+            continue;
         }
-    }
-    if let (Some(start), Some(day)) = (since, origin) {
-        let cap = end_of_day(&day).unwrap_or(until).min(until);
-        if cap > start {
-            *minutes.entry(day).or_default() += (cap - start).num_minutes().max(0);
+        let mut work = crate::clock::Worked::default();
+        work.record(&first.kind, first.at);
+        let cap = NaiveDate::parse_from_str(&first.day, "%Y-%m-%d")
+            .map(|date| end_of_day(date, timezone).min(now))
+            .unwrap_or(now);
+        let mut credit = None;
+        // A later day's in replaces a forgotten running shift. While on
+        // break, the same punch resumes the shift even after midnight.
+        while let Some(line) =
+            lines.next_if(|line| !(line.kind == "in" && line.day != first.day && work.running()))
+        {
+            // Keep the total at local midnight until an out confirms
+            // that the hours after midnight belong to this shift too.
+            if line.at >= cap && credit.is_none() {
+                credit = Some(work.minutes_at(cap));
+            }
+            work.record(&line.kind, line.at);
+            if line.kind == "out" {
+                credit = Some(work.minutes_at(line.at));
+                break;
+            }
         }
+        *minutes.entry(first.day.clone()).or_default() +=
+            credit.unwrap_or_else(|| work.minutes_at(cap));
     }
     minutes.into_iter().collect()
 }
@@ -218,14 +206,8 @@ fn empty(rule: &Rule) -> Overtime {
 }
 
 /// One person's overtime between two days, both counted.
-pub async fn of_person(
-    handle: &Handle,
-    person: &str,
-    from: &str,
-    to: &str,
-    now: DateTime<Utc>,
-) -> Result<Overtime> {
-    let mut all = of_people(handle, &[person.to_string()], from, to, now).await?;
+pub async fn of_person(ctx: &Ctx, person: &str, from: &str, to: &str) -> Result<Overtime> {
+    let mut all = of_people(ctx, &[person.to_string()], from, to).await?;
     Ok(all
         .remove(person)
         .unwrap_or_else(|| empty(&Rule::default())))
@@ -235,12 +217,13 @@ pub async fn of_person(
 /// rule is read once, and the clock's lines once: a payroll month asks this
 /// and its queries do not grow with the roster.
 pub async fn of_people(
-    handle: &Handle,
+    ctx: &Ctx,
     people: &[String],
     from: &str,
     to: &str,
-    now: DateTime<Utc>,
 ) -> Result<std::collections::BTreeMap<String, Overtime>> {
+    let handle = ctx.handle();
+    let timezone = ctx.timezone();
     let from = a_day(from, "from")?;
     let to = a_day(to, "to")?;
     if to < from || (to - from).num_days() > 366 {
@@ -250,6 +233,10 @@ pub async fn of_people(
     if people.is_empty() {
         return Ok(std::collections::BTreeMap::new());
     }
+    // Read one local day on either side. A return after midnight may
+    // belong to yesterday, and a final shift can close tomorrow.
+    let since = from.pred_opt().unwrap_or(from);
+    let through = to.succ_opt().unwrap_or(to);
     let mut found = handle
         .conn()
         .query(
@@ -259,12 +246,12 @@ pub async fn of_people(
                       count(SELECT VALUE id FROM clock_line WHERE corrects = $line) > 0 } AS corrected
              FROM clock_line
              WHERE person IN $persons
-               AND day >= $from AND day <= $to
+               AND day >= $from AND day <= $through
              ORDER BY at, id",
         )
         .bind(("people", people.to_vec()))
-        .bind(("from", from.format("%Y-%m-%d").to_string()))
-        .bind(("to", to.format("%Y-%m-%d").to_string()))
+        .bind(("from", since.format("%Y-%m-%d").to_string()))
+        .bind(("through", through.format("%Y-%m-%d").to_string()))
         .await
         .map_err(AppError::from)?
         .check()
@@ -272,12 +259,15 @@ pub async fn of_people(
     let punches: Vec<PunchRow> = found.take(1).map_err(AppError::from)?;
     let mut by_person: std::collections::BTreeMap<String, Vec<Punch>> =
         std::collections::BTreeMap::new();
+    let now = ctx.now();
     for row in punches {
+        if row.corrected || row.at > now {
+            continue;
+        }
         by_person.entry(row.person).or_default().push(Punch {
             kind: row.kind,
             at: row.at,
             day: row.day,
-            corrected: row.corrected,
         });
     }
     let mut out = std::collections::BTreeMap::new();
@@ -286,11 +276,9 @@ pub async fn of_people(
             out.insert(person.clone(), empty(&rule));
             continue;
         };
-        let range_end = end_of_day(&to.format("%Y-%m-%d").to_string()).unwrap_or(now);
-        let until = now.min(range_end);
         let mut weeks: std::collections::BTreeMap<String, Vec<i64>> =
             std::collections::BTreeMap::new();
-        for (day, minutes) in day_minutes(&punches, until) {
+        for (day, minutes) in day_minutes(&punches, now, timezone) {
             let Ok(date) = NaiveDate::parse_from_str(&day, "%Y-%m-%d") else {
                 continue;
             };
@@ -336,19 +324,13 @@ pub async fn overtime(ctx: &Ctx, asked: Asked) -> Result<Overtime> {
         }
         None => ctx.actor().to_string(),
     };
-    of_person(ctx.handle(), &person, &asked.from, &asked.to, ctx.now()).await
+    of_person(ctx, &person, &asked.from, &asked.to).await
 }
 
 /// Overtime hours the month has, for payroll. None when attendance is not
 /// granted is the caller's to decide; a person with no lines has nought.
-pub async fn hours_of(
-    handle: &Handle,
-    person: &str,
-    from: &str,
-    to: &str,
-    now: DateTime<Utc>,
-) -> Result<(Decimal, Decimal)> {
-    let found = of_person(handle, person, from, to, now).await?;
+pub async fn hours_of(ctx: &Ctx, person: &str, from: &str, to: &str) -> Result<(Decimal, Decimal)> {
+    let found = of_person(ctx, person, from, to).await?;
     Ok((found.hours, found.multiplier))
 }
 
@@ -366,7 +348,7 @@ pub async fn turn_into_leave(ctx: &Ctx, asked: ToLeave) -> Result<serde_json::Va
         }
         None => ctx.actor().to_string(),
     };
-    let found = of_person(ctx.handle(), &person, &asked.from, &asked.to, ctx.now()).await?;
+    let found = of_person(ctx, &person, &asked.from, &asked.to).await?;
     if found.total_minutes <= 0 {
         return Err(AppError::new("attendance.no_overtime").on_field("from"));
     }
@@ -470,6 +452,53 @@ fn out<T: Serialize>(value: &T) -> Result<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closed_corrections_match_the_clock() {
+        use crate::model::Line;
+
+        let start = "2026-10-30T08:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        let kinds = ["in", "back", "break", "out"];
+        // A manager can enter any sequence. End each one with an out so
+        // the special midnight rule for forgotten shifts does not apply.
+        for mut sequence in 0..kinds.len().pow(5) {
+            let mut lines = Vec::new();
+            for hour in 0..=5 {
+                let kind = if hour == 5 {
+                    "out"
+                } else {
+                    kinds[sequence % kinds.len()]
+                };
+                sequence /= kinds.len();
+                lines.push(Line {
+                    id: hour.to_string(),
+                    person: "employee".into(),
+                    email: "employee@example.com".into(),
+                    kind: kind.into(),
+                    at: start + Duration::hours(hour),
+                    day: "2026-10-30".into(),
+                    by: None,
+                    corrects: None,
+                    reason: None,
+                    corrected: false,
+                });
+            }
+            let punches: Vec<_> = lines
+                .iter()
+                .map(|line| Punch {
+                    kind: line.kind.clone(),
+                    day: line.day.clone(),
+                    at: line.at,
+                })
+                .collect();
+            let now = start + Duration::hours(6);
+            let total: i64 = day_minutes(&punches, now, "Europe/Istanbul")
+                .into_iter()
+                .map(|(_, minutes)| minutes)
+                .sum();
+            assert_eq!(total, crate::clock::worked(&lines, now), "{lines:?}");
+        }
+    }
 
     #[test]
     fn a_long_day_is_overtime_and_a_long_week_is_not_counted_twice() {
