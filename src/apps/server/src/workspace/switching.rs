@@ -120,6 +120,9 @@ pub async fn turn_on_asked(ctx: &Ctx, key: &str) -> Result<()> {
 
 pub(super) async fn switch_on(ctx: &Ctx, key: &str) -> Result<serde_json::Value> {
     when_a_plan_decides(ctx).await?;
+    if entitlement::is_held_back(key) {
+        return Err(AppError::forbidden(NOT_OFFERED));
+    }
     let keys = owner_modules(ctx.db(), &[key.to_owned()]).await?;
     let switched = switched_on(ctx, &keys).await?;
     Ok(serde_json::json!({ "id": key, "switched": switched }))

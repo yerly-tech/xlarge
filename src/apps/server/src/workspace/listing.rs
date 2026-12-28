@@ -2,6 +2,10 @@
 
 use super::*;
 
+/// What the screen says of a module this server holds back, and the refusal to
+/// switch it on.
+pub(super) const NOT_OFFERED: &str = "workspace.not_offered";
+
 /// A module's own name (`<key>.module_name`), which every module carries in
 /// every language: the first entry it puts in the menu named sales "Quotes"
 /// and quality "Nonconformities", which is not what is switched on.
@@ -68,13 +72,16 @@ pub(super) fn row(
     let community = manifest.edition == Edition::Community;
     let paid = free.paid(manifest);
     let waiting = asked.contains(key);
+    let held = entitlement::is_held_back(key);
     let needed_by: Vec<String> = dependents(manifests, key)
         .into_iter()
         .filter(|other| ctx.workspace_has(other))
         .collect();
     let also: Vec<String> = given(manifests, std::slice::from_ref(&manifest.key))
         .into_iter()
-        .filter(|other| other != key && !ctx.workspace_has(other))
+        .filter(|other| {
+            other != key && !ctx.workspace_has(other) && !entitlement::is_held_back(other)
+        })
         .collect();
     let state = match (on, paid, community) {
         (true, true, _) => "on_paid",
@@ -89,19 +96,24 @@ pub(super) fn row(
         "module": key,
         "name": name_of(manifest),
         "stage": manifest.stage.map(|stage| stage.as_str()),
-        "about": format!("{key}.module_about"),
+        // Why it cannot be switched on, where the server does not offer it.
+        "about": if held {
+            NOT_OFFERED.to_string()
+        } else {
+            format!("{key}.module_about")
+        },
         "group": group_of(manifest),
         "state": state,
         "needs": names(manifests, &manifest.depends_on),
         "worksWith": names(manifests, &manifest.uses),
         "neededBy": names(manifests, &needed_by),
         "alsoOn": names(manifests, &also),
-        "mayOn": free.gives(manifest) && !on,
+        "mayOn": free.gives(manifest) && !on && !held,
         // An enterprise module, and on the hosted service a paid one, is the
         // operator's to give and take; the owner's screen only shows it, and
         // asks for a paid one.
         "mayOff": free.gives(manifest) && on && needed_by.is_empty(),
-        "mayAsk": paid && !on && !waiting && team_here(),
+        "mayAsk": paid && !on && !waiting && !held && team_here(),
     })
 }
 
@@ -220,7 +232,7 @@ pub(super) async fn listed(ctx: &Ctx) -> Result<serde_json::Value> {
     let everything = manifests
         .iter()
         .filter(|m| free.gives(m) && !entitlement::is_platform(&m.key))
-        .all(|m| ctx.workspace_has(&m.key));
+        .all(|m| ctx.workspace_has(&m.key) || entitlement::is_held_back(&m.key));
     let on = rows
         .iter()
         .filter(|r| r["state"] == "on" || r["state"] == "on_paid")

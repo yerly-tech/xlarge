@@ -41,6 +41,7 @@
 "workspace.preset_state.coming" = "Gelecek"
 "workspace.kind.laboratory" = "Laboratuvar"
 "workspace.no_such_module" = "Bu sürümde {module} diye bir modül yok."
+"workspace.not_offered" = "Bu sunucu bu modülü şu anda sunmuyor."
 "workspace.no_such_preset" = "{preset} diye bir iş türü ya da paket yok."
 "workspace.not_in_this_edition" = "{module} bu sürümün parçası değil: sağlayıcınız verir."
 "audit.action.workspace.switch_on" = "Bir modülü açtı"

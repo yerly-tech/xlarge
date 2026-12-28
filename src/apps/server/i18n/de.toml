@@ -45,6 +45,7 @@
 "workspace.preset_state.coming" = "Kommt"
 "workspace.kind.laboratory" = "Labor"
 "workspace.no_such_module" = "Diese Version hat kein Modul {module}."
+"workspace.not_offered" = "Dieser Server bietet dieses Modul zurzeit nicht an."
 "workspace.no_such_preset" = "Es gibt keine Betriebsart und kein Paket {preset}."
 "workspace.not_in_this_edition" = "{module} gehört nicht zu dieser Ausgabe: Ihr Anbieter stellt es bereit."
 "audit.action.workspace.switch_on" = "Hat ein Modul eingeschaltet"

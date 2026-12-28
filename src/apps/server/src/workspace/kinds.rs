@@ -494,8 +494,8 @@ fn restore_grants(
         .collect();
     // A hold is read with the grant (`entitlement::live`), so a grant the source
     // had is written under it, with its terms. A list that leaves the module
-    // out, as older takeouts did, says nothing of its terms: a module that
-    // needs it does not bring it back without an end.
+    // out, as older takeouts did, says nothing of its terms: nothing is written,
+    // and the module arrives on the day the server offers it.
     let had = |key: &String| {
         origin
             .switched_on
@@ -507,6 +507,9 @@ fn restore_grants(
             && !expired.contains(&m.key)
             && (free.gives(m) || sources.contains_key(&m.key))
     });
+    report
+        .not_granted
+        .retain(|key| !entitlement::is_held_back(key) || had(key));
     // A term that ended before export is already in switchedOff. Report
     // and preserve it just like one that ended on the way here.
     report.not_granted.extend(expired.iter().cloned());
@@ -522,7 +525,7 @@ fn restore_grants(
     report.expired = expired.into_iter().collect();
     report.required = wanted
         .iter()
-        .filter(|key| origin.switched_off.contains(key))
+        .filter(|key| origin.switched_off.contains(key) || !had(key))
         .cloned()
         .collect();
     (wanted, report)
@@ -531,6 +534,8 @@ fn restore_grants(
 /// Walk from each requested module down to the first unavailable dependency.
 /// Propagate refusals back up using the same dependents as owner, console and
 /// operator revocations. Only surviving roots can bring dependencies with them.
+/// A module this server holds back is not a missing dependency: it can be
+/// refused itself, and refuses none of those that need it.
 pub(super) fn grants(
     manifests: &[ModuleManifest],
     roots: &[String],
@@ -553,12 +558,16 @@ pub(super) fn grants(
     // Record one direct cause on a shortest path to a refusal. Even in a
     // cycle, following the reported causes always ends at the unavailable module.
     let mut blocked_by = BTreeMap::new();
-    let mut queue = std::collections::VecDeque::from_iter(blocked.iter().cloned());
+    let missing = |key: &String| !entitlement::is_held_back(key);
+    let mut queue: std::collections::VecDeque<_> =
+        blocked.iter().filter(|key| missing(key)).cloned().collect();
     while let Some(key) = queue.pop_front() {
         for parent in dependents(manifests, &key) {
             if visited.contains(&parent) && blocked.insert(parent.clone()) {
                 blocked_by.insert(parent.clone(), key.clone());
-                queue.push_back(parent);
+                if missing(&parent) {
+                    queue.push_back(parent);
+                }
             }
         }
     }
@@ -577,8 +586,9 @@ pub(super) fn grants(
 /// first to carry: given at boot, with its tables and starting rows (spec
 /// 081). Only a module the workspace has no row for at all — one its owner
 /// switched off has a row, and stays off. A workspace of no kind is given
-/// nothing new, as before: a build that ships a module does not hand it to
-/// every customer who already had a login.
+/// only what a module it has needs, such as one the server held back until
+/// now: a build that ships a module does not hand it to every customer who
+/// already had a login.
 pub async fn arrivals(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<String>> {
     // A renamed module's grant moves to its key now before the grants are
     // read: otherwise it reads as a module this build is the first to carry.
@@ -592,9 +602,6 @@ pub async fn arrivals(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<Stri
         return Ok(Vec::new());
     }
     let chosen = remembered(handle).await?;
-    if chosen.is_empty() {
-        return Ok(Vec::new());
-    }
     let manifests = modules::manifests()?;
     let free = Free::on(db).await?;
     let wants: Vec<String> = chosen.iter().flat_map(|p| p.modules.clone()).collect();
@@ -620,8 +627,10 @@ pub(super) async fn switch_arrivals(
         .into_iter()
         .map(|row| (row.module.clone(), row.is_live()))
         .collect();
+    let live = rows.iter().filter(|(_, live)| **live).map(|(key, _)| key);
+    let wants: Vec<String> = wants.iter().chain(live).cloned().collect();
     let new: Vec<String> = free
-        .keep(manifests, given(manifests, wants))
+        .keep(manifests, given(manifests, &wants))
         .into_iter()
         .filter(|key| !rows.contains_key(key))
         .collect();

@@ -622,9 +622,52 @@ async fn arrivals_refuse_an_expired_dependency() -> Result<()> {
     refused_arrival("expired").await
 }
 
+/// A held-back module is not a missing dependency, whatever row it has, and
+/// one with no row comes by itself on the day it is offered.
 #[tokio::test]
-async fn arrivals_refuse_a_held_back_dependency() -> Result<()> {
-    refused_arrival("held").await
+async fn an_arrival_does_not_wait_for_a_dependency_held_back() -> Result<()> {
+    for row in ["none", "live", "off"] {
+        let db = a_bare_workspace().await?;
+        // A private name keeps the server-wide hold out of concurrent tests.
+        let key = format!("units_held_{row}");
+        let manifests = with_units_named(&key)?;
+        if row != "none" {
+            entitlement::grant(&db, "acme", &key, None, None).await?;
+        }
+        if row == "off" {
+            entitlement::revoke(&db, "acme", &key).await?;
+        }
+        let before = terms(&db, "acme").await?;
+        entitlement::hold_back(&key, true);
+        let wants = ["products".to_string()];
+        let arrived = switch_arrivals(&db, "acme", &manifests, &Free(None), &wants).await;
+        let again = switch_arrivals(&db, "acme", &manifests, &Free(None), &wants).await;
+        entitlement::hold_back(&key, false);
+        assert_eq!(arrived?, ["products"], "{row}");
+        assert!(again?.is_empty(), "{row}");
+        let mut after = terms(&db, "acme").await?;
+        after.retain(|r| r[0] != "products");
+        assert_eq!(after, before, "{row}");
+
+        // No kind names it: what needs it is enough.
+        let offered = switch_arrivals(&db, "acme", &manifests, &Free(None), &[]).await?;
+        let expected: &[&str] = if row == "none" { &[&key] } else { &[] };
+        assert_eq!(offered, expected, "{row}");
+    }
+    Ok(())
+}
+
+/// The build's modules, with `uom` under another name and needed by products.
+fn with_units_named(key: &str) -> Result<Vec<ModuleManifest>> {
+    let mut manifests = modules::manifests()?;
+    for m in &mut manifests {
+        match m.key.as_str() {
+            "uom" => m.key = key.into(),
+            "products" => m.depends_on = vec![key.into()],
+            _ => (),
+        }
+    }
+    Ok(manifests)
 }
 
 async fn refused_arrival(reason: &str) -> Result<()> {
@@ -640,31 +683,17 @@ async fn refused_arrival(reason: &str) -> Result<()> {
         },
     )
     .await?;
-    // A private name keeps the server-wide hold out of concurrent tests.
     let key = format!("units_{reason}");
-    let mut manifests = modules::manifests()?;
-    for m in &mut manifests {
-        match m.key.as_str() {
-            "uom" => m.key = key.clone(),
-            "products" => m.depends_on = vec![key.clone()],
-            _ => (),
-        }
-    }
+    let manifests = with_units_named(&key)?;
     let until = (reason == "expired").then_some(chrono::DateTime::UNIX_EPOCH);
     entitlement::grant(&db, "acme", &key, None, until).await?;
     if reason == "off" {
         entitlement::revoke(&db, "acme", &key).await?;
     }
-    if reason == "held" {
-        entitlement::hold_back(&key, true);
-    }
     let log = xlarge_platform::test_support::log::read(tracing::Level::WARN);
     let wants = ["products".into(), "partners".into()];
-    let result = switch_arrivals(&db, "acme", &manifests, &Free(None), &wants).await;
-    if reason == "held" {
-        entitlement::hold_back(&key, false);
-    }
-    assert_eq!(result?, ["partners"]);
+    let arrived = switch_arrivals(&db, "acme", &manifests, &Free(None), &wants).await?;
+    assert_eq!(arrived, ["partners"]);
     let rows = entitlement::list(&db, "acme").await?;
     assert!(rows.iter().any(|r| r.module == "products" && !r.enabled));
     assert!(
@@ -880,7 +909,10 @@ async fn a_till_that_ended_or_was_switched_off_under_a_hold_stays_off_in_the_cop
         if !ended {
             entitlement::revoke(&db, "acme", "pos").await?;
         }
+        // Loyalty needs the till, and worked here without it.
+        entitlement::grant(&db, "acme", "loyalty", None, None).await?;
         copied(&db, &takeout_of(&db).await?).await?;
+        assert!(entitlement::live(&db, "copy").await?.contains("loyalty"));
         entitlement::hold_back("pos", false);
         start(&db, "copy").await?;
         entitlement::hold_back("pos", true);
@@ -894,10 +926,11 @@ async fn a_till_that_ended_or_was_switched_off_under_a_hold_stays_off_in_the_cop
 }
 
 /// A takeout that left the held-back till out says nothing of its terms, so
-/// loyalty, which needs it, cannot bring it back without an end.
+/// none are made up. Loyalty, which needs it, works as it did at the source,
+/// and the till comes by itself on the day it is offered.
 #[tokio::test]
-async fn an_older_takeout_without_the_till_makes_up_no_grant_for_it() -> Result<()> {
-    if !holding_the_till("an_older_takeout_without_the_till_makes_up_no_grant_for_it") {
+async fn an_older_takeout_without_the_till_keeps_loyalty_and_makes_up_no_grant() -> Result<()> {
+    if !holding_the_till("an_older_takeout_without_the_till_keeps_loyalty_and_makes_up_no_grant") {
         return Ok(());
     }
     let db = Db::in_memory().await?;
@@ -914,14 +947,62 @@ async fn an_older_takeout_without_the_till_makes_up_no_grant_for_it() -> Result<
         .expect("the grants")
         .remove("pos");
     let told = copied(&db, &format!("{header}\n{rest}")).await?;
-    assert_eq!(told, ["loyalty", "pos"]);
+    assert!(told.is_empty(), "{told:?}");
+    start(&db, "copy").await?;
     let rows = entitlement::list(&db, "copy").await?;
+    assert!(!rows.iter().any(|r| r.module == "pos"), "{rows:?}");
+    assert!(entitlement::live(&db, "copy").await?.contains("loyalty"));
+
+    entitlement::hold_back("pos", false);
+    start(&db, "copy").await?;
+    let live = entitlement::live(&db, "copy").await?;
+    assert!(live.contains("pos") && live.contains("loyalty"), "{live:?}");
+    Ok(())
+}
+
+/// The screen offers no switch for what the server holds back and says why;
+/// the action refuses it with the same words.
+#[tokio::test]
+async fn the_modules_screen_does_not_offer_a_till_held_back() -> Result<()> {
+    if !holding_the_till("the_modules_screen_does_not_offer_a_till_held_back") {
+        return Ok(());
+    }
+    let db = a_bare_workspace().await?;
+    let store = xlarge_platform::files::Store::in_memory();
+    let registry = modules::registry()?;
+    let ctx = Ctx::system(&db, &store, "acme").await?;
+    let one = async |id: &str| -> Result<serde_json::Value> {
+        let answer = registry
+            .call(&ctx, "workspace.module", serde_json::json!({ "id": id }))
+            .await?;
+        Ok(answer["module"].clone())
+    };
+    let till = one("pos").await?;
+    assert_eq!(till["mayOn"], false, "{till}");
+    let why = till["about"].as_str().expect("a sentence");
+    let brings = one("loyalty").await?["alsoOn"].to_string();
     assert!(
-        !rows
-            .iter()
-            .any(|r| r.enabled && ["loyalty", "pos"].contains(&r.module.as_str())),
-        "{rows:?}"
+        !brings.contains("pos.") && brings.contains("sales."),
+        "{brings}"
     );
-    assert!(entitlement::live(&db, "copy").await?.contains("partners"));
+
+    let switch = serde_json::json!({ "id": "pos" });
+    let refused = registry
+        .call(&ctx, "workspace.switch_on", switch)
+        .await
+        .expect_err("the server does not offer it");
+    assert_eq!(refused.code, why);
+    assert!(entitlement::list(&db, "acme").await?.is_empty());
+    for language in xlarge_platform::i18n::LANGUAGES {
+        assert!(
+            modules::dictionary(language)?.get(why).is_some(),
+            "{language}"
+        );
+    }
+
+    entitlement::hold_back("pos", false);
+    let till = one("pos").await?;
+    assert_eq!(till["mayOn"], true, "{till}");
+    assert_eq!(till["about"], "pos.module_about");
     Ok(())
 }

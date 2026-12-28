@@ -488,7 +488,8 @@ pub struct GrantReport {
     /// Includes expired grants, modules blocked by a missing dependency, and
     /// those the server holds back, whose grants are kept for later.
     pub not_granted: Vec<String>,
-    /// Modules switched off at the source that had to be enabled here.
+    /// Modules enabled here only because another one needs them: switched off
+    /// at the source, or not in its list.
     pub required: Vec<String>,
     pub expired: Vec<String>,
     /// Each blocked module and a direct dependency that prevented its grant.

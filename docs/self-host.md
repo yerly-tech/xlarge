@@ -245,8 +245,8 @@ Import keeps the workspace name unless you pass `--name`. For older takeouts
 without a name, it uses the previous name on a deleted key or the new key.
 It restores grant notes, expiry dates and read-only access for modules this
 server can grant. A module stays off unless an active module needs it. Import
-names only modules that were off in the source workspace as switched back
-on. It keeps expired grants as expired. For each module it cannot enable
+names each module it switched on only because another one needs it, whether
+it was off in the source workspace or not in its list. It keeps expired grants as expired. For each module it cannot enable
 because a dependency is unavailable, it names that dependency too.
 
 A module the server does not offer (the counter sale while `XLARGE_POS` is
@@ -255,12 +255,14 @@ it, keeps its grant and does not offer it. The workspace has it on the first
 start with the module offered, until the same expiry date.
 
 At startup, if a new module in the workspace's kind or bundle needs a
-module that is off, expired or held back by the server, the server records
-the new module as disabled and logs the refusal. A restart leaves it off.
-A new module that is itself held back is not recorded: the workspace gets it
-on the first start that offers it, if what it needs is on.
+module that is off or expired, the server records the new module as disabled
+and logs the refusal. A restart leaves it off. A module the server does not
+offer stands in nobody's way: one that needs it works without it, and the
+workspace gets it on the first start that offers it, if what it needs is on.
 
 A takeout made by an older build is brought up to this one as it is restored.
+It cannot say that a module was held back on the server it came from, so look
+at the Modules screen after restoring one.
 
 Both `admin audit` and `restore-check` print the entry count and the chain's
 head (the newest entry's number and hash), or `no head` for an empty chain.
