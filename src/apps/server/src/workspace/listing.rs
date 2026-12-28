@@ -79,9 +79,7 @@ pub(super) fn row(
         .collect();
     let also: Vec<String> = given(manifests, std::slice::from_ref(&manifest.key))
         .into_iter()
-        .filter(|other| {
-            other != key && !ctx.workspace_has(other) && !entitlement::is_held_back(other)
-        })
+        .filter(|other| other != key && !ctx.workspace_has(other))
         .collect();
     let state = match (on, paid, community) {
         (true, true, _) => "on_paid",

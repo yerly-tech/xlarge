@@ -40,12 +40,18 @@ async fn places_of(ctx: &Ctx, kind: &str, document: &str) -> Result<u32> {
     }
 }
 
+/// The company a document is in, which everything here asks first. A counter
+/// sale is the till's: where the workspace has no till, or this server holds
+/// it back, the sale is refused before any of the till's tables is read.
 pub(crate) async fn document_company(
     ctx: &Ctx,
     kind: &str,
     document: &str,
 ) -> Result<Option<String>> {
     match kind {
+        "sale" if !ctx.workspace_has("pos") => {
+            Err(AppError::forbidden("entitlement.not_enabled").with("module", "pos"))
+        }
         "quote" | "order" => {
             xlarge_module_sales::published::document_company(ctx.handle(), kind, document).await
         }

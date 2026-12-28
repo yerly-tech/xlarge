@@ -256,9 +256,15 @@ start with the module offered, until the same expiry date.
 
 At startup, if a new module in the workspace's kind or bundle needs a
 module that is off or expired, the server records the new module as disabled
-and logs the refusal. A restart leaves it off. A module the server does not
-offer stands in nobody's way: one that needs it works without it, and the
-workspace gets it on the first start that offers it, if what it needs is on.
+and logs the refusal. A restart leaves it off. A start gives a workspace of
+no kind nothing.
+
+A module the server does not offer stands in nobody's way: one that needs it
+works without it. Nothing is switched on in its place or written for it, not
+even what only it needs, and a row it already has keeps its terms. On the day
+the server offers it, a workspace whose kind or bundle needs it, and which has
+no row for it, gets it at that start, if what it needs is on. In every other
+workspace the owner switches it on from the Modules screen.
 
 A takeout made by an older build is brought up to this one as it is restored.
 It cannot say that a module was held back on the server it came from, so look

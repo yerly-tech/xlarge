@@ -172,7 +172,10 @@ async fn fall(db: &Db, record: &Tenant, plan: &plan::WorkspacePlan) -> Result<()
         .map(|row| row.module.clone())
         .collect();
     entitlement::mark_read_only(&platform, &record.key, &readonly).await?;
-    let writable: Vec<String> = writable.into_iter().collect();
+    let writable: Vec<String> = writable
+        .into_iter()
+        .filter(|key| !entitlement::is_held_back(key))
+        .collect();
     entitlement::clear_read_only_in(&platform, &record.key, &writable).await?;
     let ends = plan
         .trial_ends

@@ -56,25 +56,37 @@ pub(super) fn blank(value: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
-/// Turn on what the plan grants, in the build's own order, and turn off
-/// what it does not. A module already on keeps its row.
+/// Turn on what a plan covers, in the build's own order, and open it to
+/// writing. A module already on keeps its row; one this server holds back
+/// keeps the row it has, or none.
+pub(super) async fn turn_on_covered(
+    platform: &xlarge_platform::db::Handle,
+    handle: &Handle,
+    tenant: &str,
+    target: &BTreeSet<String>,
+    note: &str,
+) -> Result<()> {
+    let covered: Vec<String> = modules::manifests()?
+        .into_iter()
+        .map(|manifest| manifest.key)
+        .filter(|key| target.contains(key) && !entitlement::is_held_back(key))
+        .collect();
+    let switched = entitlement::switch_on_in(platform, tenant, &covered, note).await?;
+    entitlement::clear_read_only_in(platform, tenant, &covered).await?;
+    for key in &switched {
+        modules::switched_on(handle, key).await?;
+    }
+    Ok(())
+}
+
+/// Turn on what the plan grants, and turn off what it does not.
 pub(super) async fn settle(
     platform: &xlarge_platform::db::Handle,
     handle: &Handle,
     tenant: &str,
     target: &BTreeSet<String>,
 ) -> Result<()> {
-    let manifests = modules::manifests()?;
-    let ordered: Vec<String> = manifests
-        .iter()
-        .filter(|manifest| target.contains(&manifest.key))
-        .map(|manifest| manifest.key.clone())
-        .collect();
-    let switched = entitlement::switch_on_in(platform, tenant, &ordered, "plan").await?;
-    entitlement::clear_read_only_in(platform, tenant, &ordered).await?;
-    for key in &switched {
-        modules::switched_on(handle, key).await?;
-    }
+    turn_on_covered(platform, handle, tenant, target, "plan").await?;
     for row in entitlement::list_in(platform, tenant).await? {
         if row.is_live() && !target.contains(&row.module) {
             entitlement::revoke_in(platform, tenant, &row.module).await?;

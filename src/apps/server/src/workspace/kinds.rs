@@ -264,9 +264,12 @@ pub(super) fn a_vertical_s(manifest: &ModuleManifest) -> bool {
 /// What a workspace is given for these wants: every community module of the
 /// build they name, and everything those depend on, in the build's order —
 /// the order a workspace takes them in. A module still to come is not here
-/// yet; it is given when a build brings it (`arrivals`).
+/// yet; it is given when a build brings it (`arrivals`). Nor is one this
+/// server holds back, or what only that one needs.
 pub fn given(manifests: &[ModuleManifest], wants: &[String]) -> Vec<String> {
-    dependencies(manifests, wants, |m| m.edition == Edition::Community)
+    dependencies(manifests, wants, |m| {
+        m.edition == Edition::Community && !entitlement::is_held_back(&m.key)
+    })
 }
 
 fn dependencies(
@@ -413,7 +416,8 @@ pub(crate) async fn grant_modules(
         Some(origin) => restore_grants(&manifests, &free, &sources, &wants, origin),
         None => (
             dependencies(&manifests, &wants, |m| {
-                free.gives(m) || sources.contains_key(&m.key)
+                !entitlement::is_held_back(&m.key)
+                    && (free.gives(m) || sources.contains_key(&m.key))
             }),
             GrantReport::default(),
         ),
@@ -494,13 +498,13 @@ fn restore_grants(
         .collect();
     // A hold is read with the grant (`entitlement::live`), so a grant the source
     // had is written under it, with its terms. A list that leaves the module
-    // out, as older takeouts did, says nothing of its terms: nothing is written,
-    // and the module arrives on the day the server offers it.
+    // out, and a takeout older than the lists, say nothing of its terms:
+    // nothing is written.
     let had = |key: &String| {
         origin
             .switched_on
             .as_ref()
-            .is_none_or(|on| on.contains(key))
+            .is_some_and(|on| on.contains(key))
     };
     let (wanted, mut report) = grants(manifests, &roots, |m| {
         (!entitlement::is_held_back(&m.key) || had(&m.key))
@@ -525,7 +529,9 @@ fn restore_grants(
     report.expired = expired.into_iter().collect();
     report.required = wanted
         .iter()
-        .filter(|key| origin.switched_off.contains(key) || !had(key))
+        .filter(|key| {
+            origin.switched_off.contains(key) || (origin.switched_on.is_some() && !had(key))
+        })
         .cloned()
         .collect();
     (wanted, report)
@@ -586,9 +592,9 @@ pub(super) fn grants(
 /// first to carry: given at boot, with its tables and starting rows (spec
 /// 081). Only a module the workspace has no row for at all — one its owner
 /// switched off has a row, and stays off. A workspace of no kind is given
-/// only what a module it has needs, such as one the server held back until
-/// now: a build that ships a module does not hand it to every customer who
-/// already had a login.
+/// nothing new: a build that ships a module does not hand it to every customer
+/// who already had a login. One this server holds back leaves no row, so it
+/// comes at the first start that offers it, where a kind or bundle wants it.
 pub async fn arrivals(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<String>> {
     // A renamed module's grant moves to its key now before the grants are
     // read: otherwise it reads as a module this build is the first to carry.
@@ -627,10 +633,8 @@ pub(super) async fn switch_arrivals(
         .into_iter()
         .map(|row| (row.module.clone(), row.is_live()))
         .collect();
-    let live = rows.iter().filter(|(_, live)| **live).map(|(key, _)| key);
-    let wants: Vec<String> = wants.iter().chain(live).cloned().collect();
     let new: Vec<String> = free
-        .keep(manifests, given(manifests, &wants))
+        .keep(manifests, given(manifests, wants))
         .into_iter()
         .filter(|key| !rows.contains_key(key))
         .collect();
@@ -644,9 +648,7 @@ pub(super) async fn switch_arrivals(
             && (new.contains(&m.key) || rows.get(&m.key) == Some(&true))
     });
     for module in &report.not_granted {
-        // A hold is the server's and ends one day, so it leaves no row: every
-        // start looks again, and the one that offers the module brings it.
-        if new.contains(module) && !entitlement::is_held_back(module) {
+        if new.contains(module) {
             entitlement::restore_disabled(db, tenant, module, None).await?;
             tracing::warn!(tenant, module, blocked_by = ?report.blocked_by.get(module), "new module could not be granted");
         }

@@ -60,9 +60,11 @@ included, and inactive grants in `switchedOff`. Restore grants the live modules 
 the destination. It records disabled rows only for explicitly inactive
 modules that the restored selection does not need. A preset module absent
 from both lists can arrive at startup. A module the server holds back is not
-a missing dependency: those that need it are granted, and it arrives on the
-day the server offers it. Older takeouts without `switchedOn`
-use the preset defaults.
+a missing dependency: those that need it are granted, and only a restore
+writes its row, the source's own with its terms. On the day the server offers
+it, a workspace whose kind or bundle needs it, and which has no row for it,
+gets it at that start; elsewhere the owner switches it on from the Modules
+screen. Older takeouts without `switchedOn` use the preset defaults.
 
 Restoring over a deleted workspace clears its previous grants and plan
 before applying the takeout. The destination checks its own manifests and

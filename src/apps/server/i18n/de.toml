@@ -43,6 +43,7 @@
 "workspace.preset_state.on" = "Schon ein"
 "workspace.preset_state.added" = "Wird eingeschaltet"
 "workspace.preset_state.coming" = "Kommt"
+"workspace.preset_state.not_offered" = "Auf diesem Server nicht angeboten"
 "workspace.kind.laboratory" = "Labor"
 "workspace.no_such_module" = "Diese Version hat kein Modul {module}."
 "workspace.not_offered" = "Dieser Server bietet dieses Modul zurzeit nicht an."

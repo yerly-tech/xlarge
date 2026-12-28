@@ -265,6 +265,9 @@ pub(super) async fn ask_for(ctx: &Ctx, key: &str) -> Result<serde_json::Value> {
         .iter()
         .find(|m| m.key == key && !entitlement::is_platform(&m.key))
         .ok_or_else(|| AppError::not_found("workspace.no_such_module").with("module", key))?;
+    if entitlement::is_held_back(key) {
+        return Err(AppError::forbidden(NOT_OFFERED));
+    }
     if !Free::of(ctx).await?.paid(manifest) {
         return Err(AppError::new("workspace.not_paid").with("module", key));
     }
@@ -336,7 +339,7 @@ pub(super) async fn give(ctx: &Ctx, asked: Giving) -> Result<serde_json::Value> 
         the_team_s(&manifests, &free, key)?;
     }
     // What they need: the free ones come with them, a paid one only when it
-    // was named, and one on already stays as it is.
+    // was named, and one on already or held back by this server stays as it is.
     let mut needed: Vec<String> = Vec::new();
     let mut looked = BTreeSet::new();
     let mut ahead: Vec<(String, String)> = wanted
@@ -351,7 +354,7 @@ pub(super) async fn give(ctx: &Ctx, asked: Giving) -> Result<serde_json::Value> 
             continue;
         };
         if !wanted.contains(&key) {
-            if ctx.workspace_has(&key) {
+            if ctx.workspace_has(&key) || entitlement::is_held_back(&key) {
                 continue;
             }
             if !free.gives(manifest) {
