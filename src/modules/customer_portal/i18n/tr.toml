@@ -142,3 +142,4 @@
 "customer_portal.example.address_id" = "adres"
 
 "erasure.field.portal_code.email" = "E-posta"
+"erasure.kind.portal_code" = "Müşteri portalı doğrulama kodu"

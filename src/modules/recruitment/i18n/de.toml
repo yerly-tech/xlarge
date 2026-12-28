@@ -236,3 +236,6 @@
 "audit.kind.applicant_survey" = "Umfragelink des Bewerbers"
 "recruitment.action.answer_survey" = "Antworten senden"
 "recruitment.survey_thank_you" = "Danke; Ihre Antworten wurden gesendet."
+"erasure.kind.applicant" = "Bewerber"
+"erasure.kind.applicant_survey" = "Bewerberfragebogen"
+"erasure.kind.applicant_reply" = "Antwort auf den Bewerberfragebogen"

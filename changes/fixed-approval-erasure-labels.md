@@ -1,0 +1,1 @@
+- Approval rules now name each action in the chosen language, including adding and archiving a partner bank account. The erasure log and retention list also name the records and the dates their retention periods start from.

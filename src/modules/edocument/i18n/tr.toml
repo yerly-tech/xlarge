@@ -163,3 +163,5 @@
 "edocument.file_state.kept" = "Tam; yazıldığı gibi saklanıyor"
 "edocument.file_state.incomplete" = "Tam değil, bu yüzden saklanmıyor; Gelir İdaresi bu haliyle reddederdi. Aşağıdakileri düzeltin: müşteriyi iş ortağının kartında, kendi şirketinizi Fatura kimliği ekranında, şoförü, taşıyıcıyı ve plakayı E-irsaliye ekranında. Sonra dosyayı yeniden yazın."
 "edocument.despatch_plate_stays" = "“{about}” plakasında Gelir İdaresi'nin kabul etmediği bir karakter var. Plaka numarayla birlikte saklandı ve değiştirilemez; bu dosya tamamlanamaz."
+"erasure.kind.edocument_despatch" = "e-İrsaliye"
+"erasure.from.written_at" = "Düzenlendiği gün"

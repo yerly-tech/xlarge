@@ -185,3 +185,6 @@
 "campaigns.reason.refused" = "İYS izni reddetmiş"
 "campaigns.reason.stale_evidence" = "İYS kanıtının süresi geçmiş"
 "campaigns.reason.opted_out" = "SMS'den ayrılmış"
+"erasure.kind.campaign_recipient" = "Kampanya alıcısı"
+"erasure.kind.sms_campaign_recipient" = "SMS kampanyası alıcısı"
+"erasure.kind.iys_evidence" = "İYS izin kaydı"

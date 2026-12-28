@@ -167,3 +167,4 @@
 "audit.action.inspection.review_retention" = "Aufbewahrung eines Inspektionsberichts geprüft"
 
 "audit.action.inspection.sweep_retention" = "Abgelaufene Inspektionsberichte entfernt"
+"erasure.kind.inspection_report" = "Prüfbericht"

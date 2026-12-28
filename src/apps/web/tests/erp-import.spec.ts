@@ -47,8 +47,13 @@ test("the owner dry-runs an export from another ERP and then loads it", async ({
   await page.getByLabel(text("erp_import.field.day"), { exact: true }).fill("2026-01-31");
   await page.getByRole("button", { name: text("erp_import.action.preview"), exact: true }).click();
 
-  await expect(page.getByRole("cell", { name: "partner_acme", exact: true })).toBeVisible();
-  await expect(page.getByRole("cell", { name: text("erp_import.outcome.create"), exact: true }).first()).toBeVisible();
+  // Opening differences also identify the partner by its external id.
+  // Only one row in the partners file should create this record.
+  const partner = page.getByRole("row")
+    .filter({ has: page.getByRole("cell", { name: text("erp_import.role.partners"), exact: true }) })
+    .filter({ has: page.getByRole("cell", { name: "partner_acme", exact: true }) });
+  await expect(partner.getByRole("cell", { name: "partner_acme", exact: true })).toBeVisible();
+  await expect(partner.getByRole("cell", { name: text("erp_import.outcome.create"), exact: true })).toBeVisible();
   await expect(page.getByRole("cell", { name: text("erp_import.credit_note"), exact: true })).toBeVisible();
   await expect(page.getByRole("cell", { name: text("accounting.bad_code"), exact: true })).toBeVisible();
   await expect(page.getByRole("cell", { name: "2026-01-31", exact: true })).toBeVisible();
@@ -61,7 +66,7 @@ test("the owner dry-runs an export from another ERP and then loads it", async ({
     .getByRole("alertdialog")
     .getByRole("button", { name: text("action.yes_go_ahead"), exact: true })
     .click();
-  await expect(page.getByRole("cell", { name: text("erp_import.outcome.created"), exact: true }).first()).toBeVisible();
+  await expect(partner.getByRole("cell", { name: text("erp_import.outcome.created"), exact: true })).toBeVisible();
 
   // The partners file box is also named Cariler, so the menu entry has
   // to be the one inside the menu.
@@ -84,14 +89,14 @@ test("the owner dry-runs an export from another ERP and then loads it", async ({
   await attach("erp_import.field.opening", "opening.csv");
   await page.getByLabel(text("erp_import.field.day"), { exact: true }).fill("2026-01-31");
   await page.getByRole("button", { name: text("erp_import.action.preview"), exact: true }).click();
-  await expect(page.getByRole("cell", { name: text("erp_import.outcome.leave"), exact: true }).first()).toBeVisible();
+  await expect(partner.getByRole("cell", { name: text("erp_import.outcome.leave"), exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: text("erp_import.action.commit"), exact: true }).click();
   await page
     .getByRole("alertdialog")
     .getByRole("button", { name: text("action.yes_go_ahead"), exact: true })
     .click();
-  await expect(page.getByRole("cell", { name: text("erp_import.outcome.left"), exact: true }).first()).toBeVisible();
+  await expect(partner.getByRole("cell", { name: text("erp_import.outcome.left"), exact: true })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(
     true,
   );

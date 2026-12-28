@@ -2533,7 +2533,7 @@
 "audit.action.rules.change_row" = "Regelzeile geändert"
 "audit.action.rules.remove_row" = "Regelzeile entfernt"
 "approvals.field.first_step_from" = "Oder zuerst entscheidet, wen die Regeltabelle nennt"
-"approvals.subject.any_write" = "Immer wenn jemand {action} ausführt"
+"approvals.subject.any_write" = "Bei jedem Vorgang „{action}“"
 "approvals.write_waiting" = "Das wartet auf das Ja einer zweiten Person und wird dann ausgeführt."
 "approvals.write_refused" = "Freigegeben, aber jetzt nicht ausführbar: {code}"
 "approvals.write_waits_again" = "Freigegeben. Es wartet jetzt auf die nächste Freigabe und ist noch nicht ausgeführt."

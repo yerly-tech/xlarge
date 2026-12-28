@@ -100,3 +100,5 @@
 "personnel.accrual_source.daily" = "Daily job"
 "personnel.accrual_source.manual" = "Manual run"
 "personnel.accrual_source.catch_up" = "Catch-up"
+"erasure.kind.personnel_card" = "Personnel record"
+"erasure.kind.personnel_school" = "Education record"

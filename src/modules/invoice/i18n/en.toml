@@ -481,3 +481,5 @@
 "invoice.file_state.kept" = "Complete, and the same at every download"
 "invoice.file_state.incomplete" = "Not complete, and not kept: this invoice is from before the tax authority's rules were asked of every one, and the authority would refuse its file. What your own company lacks reaches the file once you fill it in. An issued invoice takes no other change: put right what is listed below and, if this one has not been sent, cancel it and write it again."
 "invoice.file_breaks" = "The file breaks the tax authority's rule {rule}, about “{about}”."
+"erasure.kind.invoice_sent" = "Sent invoice"
+"erasure.kind.invoice_product_sent" = "Sent invoice item"

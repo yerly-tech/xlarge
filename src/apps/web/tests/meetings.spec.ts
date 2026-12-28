@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { DEVELOPER_EMAIL, labels, press, revealEntry, signIn, unfold, unique } from "./session";
+import { DEVELOPER_EMAIL, labels, press, revealEntry, signIn, unique } from "./session";
 
 // Meetings (spec 124), walked at a phone's width and a laptop's and
 // photographed: a meeting planned, somebody invited, an action item decided
@@ -90,11 +90,16 @@ for (const [width, height, name] of [
     const row = page.getByRole("row").filter({ hasText: item });
     await expect(row.getByText(text("meetings.standing.overdue"), { exact: true })).toBeVisible();
     await row.getByRole("cell", { name: item, exact: true }).click();
-    await press(page.getByRole("button", { name: text("meetings.action.close_action"), exact: true }));
-    await expect(await unfold(page.getByRole("button", { name: text("meetings.action.reopen_action"), exact: true }))).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: item })).toBeVisible();
+    // Close and reopen alternate as the first action. Closing also removes
+    // Delete, so the phone's More button goes away with the old header.
+    const close = page.getByRole("button", { name: text("meetings.action.close_action"), exact: true });
+    const reopen = page.getByRole("button", { name: text("meetings.action.reopen_action"), exact: true });
+    await close.click();
+    await expect(reopen).toBeVisible();
     await expect(page.getByText(text("meetings.standing.closed"), { exact: true }).first()).toBeVisible();
-    await press(page.getByRole("button", { name: text("meetings.action.reopen_action"), exact: true }));
-    await expect(await unfold(page.getByRole("button", { name: text("meetings.action.close_action"), exact: true }))).toBeVisible();
+    await reopen.click();
+    await expect(close).toBeVisible();
     await fits();
     await page.screenshot({ path: test.info().outputPath(`action-${name}.png`), fullPage: true });
   });

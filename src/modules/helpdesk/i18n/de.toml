@@ -118,3 +118,5 @@
 "audit.kind.kb_article" = "Artikel"
 "audit.kind.ticket" = "Supportanfrage"
 "helpdesk.similar.title" = "Ähnliche Artikel"
+"erasure.kind.ticket" = "Supportanfrage"
+"erasure.kind.ticket_message" = "Supportnachricht"

@@ -93,27 +93,41 @@ test("a browser set to English opens the door in English", async ({ browser }) =
   await context.close();
 });
 
-test("no screen of the menu scrolls sideways at a phone width", async ({ page }) => {
-  test.setTimeout(240_000);
-  await page.setViewportSize({ width: 390, height: 844 });
-  const owner = await signIn(page);
-  const described = await act(page, owner, "shell.describe", {});
-  const screens = [...screensIn(described.menu ?? described)];
-  expect(screens.length).toBeGreaterThan(20);
-  const wide: string[] = [];
-  for (const screen of screens) {
-    // Opened the way going back opens a screen: through the history.
-    const shown = page.waitForResponse(
-      (response) => response.url().endsWith("/api/v1/action") && response.request().postData()?.includes(screen) === true,
-    );
-    await page.evaluate((asked) => {
-      window.history.pushState({ xlarge: 1, screen: asked, about: {} }, "");
-      window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
-    }, screen);
-    await shown;
-    await page.waitForTimeout(150);
-    const over = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
-    if (over > 1) wide.push(`${screen} (+${over}px)`);
-  }
-  expect(wide, `screens that run past 390 px: ${wide.join(", ")}`).toEqual([]);
-});
+// Hundreds of screens share the same clock in a single test. Divide the
+// full list in a stable order so every screen is still measured once.
+const parts = 4;
+for (let part = 0; part < parts; part += 1) {
+  test(`no screen of the menu scrolls sideways at a phone width (${part + 1}/${parts})`, async ({ page }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    const owner = await signIn(page);
+    const described = await act(page, owner, "shell.describe", {});
+    const screens = [...screensIn(described.menu ?? described)].sort();
+    expect(screens.length).toBeGreaterThan(20);
+    const wide: string[] = [];
+    for (let at = part; at < screens.length; at += parts) {
+      const screen = screens[at]!;
+      await test.step(screen, async () => {
+        // The client reports the open after applying the screen. The
+        // response alone can arrive while the previous page is still up.
+        const shown = page.waitForRequest((request) => {
+          if (!request.url().endsWith("/api/v1/action")) return false;
+          const action = request.postDataJSON()?.action;
+          return action?.name === "shell.opened" && action.context.screen === screen;
+        });
+        await page.evaluate((asked) => {
+          window.history.pushState({ xlarge: 1, screen: asked, about: {} }, "");
+          window.dispatchEvent(new PopStateEvent("popstate", { state: window.history.state }));
+        }, screen);
+        await shown;
+        const over = await page.evaluate(async () => {
+          await document.fonts.ready;
+          await new Promise(requestAnimationFrame);
+          return document.documentElement.scrollWidth - window.innerWidth;
+        });
+        if (over > 1) wide.push(`${screen} (+${over}px)`);
+      });
+    }
+    expect(wide, `screens that run past 390 px: ${wide.join(", ")}`).toEqual([]);
+  });
+}

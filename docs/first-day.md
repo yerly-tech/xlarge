@@ -34,9 +34,11 @@ the next invoice prints it as the seller's details.
 ## 3. Add a customer
 
 Open **Commercial > Partners** and click **Add partner**. On **New partner**,
-fill in **Name** (it is required) and choose **Type: Customer**. **Code**,
-**Tax number**, **E-mail**, **Telephone**, **Address** and **City** are
-optional. Click **Save**.
+enter **Name** and choose **Customer**. For the e-Archive invoice
+in step 7 enter a valid company **Tax number**. For an individual
+without one, enter **First name** and **Family name**. You can save a
+partner without these details, but issuing the invoice will fail.
+Click **Save**.
 
 **What you should see:** the **Partners** list opens again, with the new
 customer in it. Open the row to check the details you typed.
@@ -44,7 +46,7 @@ customer in it. Open the row to check the details you typed.
 ## 4. Add a product
 
 Open **Commercial > Products** and click **Add product**. On **New product**,
-fill in **SKU**, **Name** and **Unit**, choose **Kind: Stocked**, and add a
+fill in **SKU**, **Name** and **Unit** (try KG), choose **Kind: Stocked**, and add a
 **Barcode** or a **Customs code** if you have one. Click **Save**.
 
 **What you should see:** the **Products** list opens again with the new
@@ -85,8 +87,8 @@ type the **Central Bank buying rate**. Click **Issue the invoice** again.
 
 ## 8. Collect the money
 
-On the issued invoice, click **Record a payment**. Set **Paid on**, type the
-**Amount** that came in, set **How** to **Bank transfer** (or **Cash**,
+On the issued invoice, click **Record a payment**. Set **Paid on**, enter the full
+**Open** amount, set **How** to **Bank transfer** (or **Cash**,
 **Card**, **Cheque** or **Other**), add a **Reference**, and click **Record a
 payment**.
 
@@ -95,12 +97,10 @@ payment**.
 
 ## 9. See what is owed
 
-Open **Commercial > Receivables**. The list shows **Number**, **Customer**,
-**Due**, **Days overdue**, **Total**, **Withheld**, **Open**, **Currency** and
-**Payment**. **Show** is **Still open** unless you change it.
+Open **Commercial > Receivables**. **Show** is **Still open** unless you change it.
 
-**What you should see:** your invoice is there with its **Open** amount and
-its **Payment** state. An invoice you have fully paid is gone from this list.
+**What you should see:** the fully paid invoice has left this list. A
+partial payment leaves the remaining amount here.
 
 ## 10. Invite a colleague
 
@@ -108,9 +108,10 @@ Open **System > People** and click **Invite**. On **Invite someone**, type
 **E-mail** and **Name**, choose a **Role** such as **Staff**, and click
 **Invite**. No password is set here.
 
-**What you should see:** the **People** list opens again with the new person
-as **Invited**. They receive an e-mail with a one-time code; on the sign-in
-screen they click **I have a code** and sign in with it.
+**People** shows **Invited**. With mail configured, the invitation tells
+them to choose **I have a code** and **Send me a code**. Without mail,
+ask the operator for a code from `xlarge-server admin user code --tenant
+acme --email "$address"` in the server container.
 
 ## Good to know
 

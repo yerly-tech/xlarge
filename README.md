@@ -64,30 +64,39 @@ and the decisions are in `docs/adr/`.
 
 ## Try it
 
-Running it needs Docker and 4 GB of memory (8 GB and a 4 GB swap file to build
-the image; `docs/self-host.md` says why). From a clone of this repository:
+Running it needs Docker with Compose v2, OpenSSL and 4 GB of memory (12 GB, or
+8 GB and a 4 GB swap file, to build the image; `docs/self-host.md` says why).
+From a clone of this repository:
 
 ```sh
+(
+set -eu
+umask 077
 [ -e deploy/.env ] || {
+  root=$(openssl rand -hex 32)
   sed '/^XLARGE_DB_PASSWORD=/d' deploy/.env.example > deploy/.env
-  chmod 600 deploy/.env && openssl rand -hex 32 | sed 's/^/XLARGE_DB_PASSWORD=/' >> deploy/.env
+  echo "XLARGE_DB_PASSWORD=$root" >> deploy/.env
 }
 mkdir -p deploy/secrets
 chmod 700 deploy/secrets
-openssl rand -hex 32 > deploy/secrets/db_password
+[ -s deploy/secrets/db_password ] || openssl rand -hex 32 > deploy/secrets/db_password
 printf "USE NS yerly;\nDEFINE USER OVERWRITE xlarge ON NAMESPACE PASSWORD '%s' ROLES OWNER;\n" \
   "$(cat deploy/secrets/db_password)" > deploy/secrets/namespace.surql
 [ -e deploy/secrets/smtp_url ] || : > deploy/secrets/smtp_url
 chmod 644 deploy/secrets/*
 docker compose -f deploy/docker-compose.yml up -d --build
+printf 'E-mail: '
+read -r owner
 docker compose -f deploy/docker-compose.yml exec server \
-  xlarge-server admin tenant create --tenant acme --name "Acme" --owner you@example.com
+  xlarge-server admin tenant create --tenant acme --name Acme --owner "${owner:?}"
+)
 ```
 
-The last command makes a workspace with every community module and prints a
-sign-in code. Open http://localhost:3001, choose "I have a code", and sign in
-with the address and the code. [`docs/self-host.md`](docs/self-host.md) says
-what each line does.
+The last command asks for your e-mail address, makes a workspace with every
+community module and prints a sign-in code. On the same machine, open
+http://127.0.0.1:3001, choose "I have a code", and sign in with the address and
+the code. [`docs/first-day.md`](docs/first-day.md) goes on from there, and
+[`docs/self-host.md`](docs/self-host.md) says what each line does.
 
 ## Run it on your own server, free
 

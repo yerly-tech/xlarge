@@ -481,3 +481,5 @@
 "invoice.file_state.kept" = "Vollständig und bei jedem Herunterladen gleich"
 "invoice.file_state.incomplete" = "Nicht vollständig und nicht aufbewahrt: Diese Rechnung ist aus der Zeit, bevor jede nach den Regeln der Steuerbehörde geprüft wurde, und die Behörde würde ihre Datei ablehnen. Was Ihrer eigenen Firma fehlt, kommt in die Datei, sobald Sie es eintragen. Sonst ändert sich eine ausgestellte Rechnung nicht: Ergänzen Sie, was unten steht, und stornieren Sie die Rechnung, falls sie noch nicht gesendet wurde, und schreiben Sie sie neu."
 "invoice.file_breaks" = "Die Datei verstößt gegen die Regel {rule} der Steuerbehörde; es geht um „{about}“."
+"erasure.kind.invoice_sent" = "Versandte Rechnung"
+"erasure.kind.invoice_product_sent" = "Versandte Rechnungsposition"
