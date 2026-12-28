@@ -13,7 +13,7 @@ pub(super) async fn event_ticket(
         return missing_page(&headers);
     };
     let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return missing_page(&headers);
+        return unread_page(&headers);
     };
     let Ok(pass) = xlarge_module_website::tickets::pass(&handle, &code).await else {
         return missing_page(&headers);
@@ -39,7 +39,7 @@ pub(super) async fn events_index(
         return missing_page(&headers);
     };
     let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return missing_page(&headers);
+        return unread_page(&headers);
     };
     let Ok(rows) = xlarge_module_company_events::published::upcoming(&handle).await else {
         return missing_page(&headers);
@@ -59,7 +59,7 @@ pub(super) async fn exhibitors_page(
         return missing_page(&headers);
     };
     let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return missing_page(&headers);
+        return unread_page(&headers);
     };
     let Ok(page) = xlarge_module_company_events::published::index(&handle, &id).await else {
         return missing_page(&headers);
@@ -82,7 +82,7 @@ pub(super) async fn exhibitor_page(
         return missing_page(&headers);
     };
     let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return missing_page(&headers);
+        return unread_page(&headers);
     };
     let Ok(page) = xlarge_module_company_events::published::card(&handle, &id, &sponsor).await
     else {
@@ -126,7 +126,7 @@ async fn booths_at(
         return missing_page(&headers);
     };
     let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return missing_page(&headers);
+        return unread_page(&headers);
     };
     let mut notice: Option<String> = None;
     let mut pay_url = None;
@@ -235,7 +235,7 @@ async fn event_at(
         return missing_page(&headers);
     };
     let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return missing_page(&headers);
+        return unread_page(&headers);
     };
     // Read before a form is acted on: what cannot be shown is not sold.
     let Some(tender) = tender_of(api, &tenant.0).await else {

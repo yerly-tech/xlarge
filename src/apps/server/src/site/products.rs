@@ -42,7 +42,7 @@ pub(super) async fn shop_terms(
         return missing_page(&headers);
     };
     let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return missing_page(&headers);
+        return unread_page(&headers);
     };
     let text = xlarge_module_website::cart::published_terms(&handle)
         .await
@@ -68,7 +68,7 @@ pub(super) async fn shop_category(
         return missing_page(&headers);
     };
     let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return missing_page(&headers);
+        return unread_page(&headers);
     };
     let Ok(Some(page)) = xlarge_module_website::shop::browse_category(&handle, &slug).await else {
         return missing_page(&headers);
@@ -154,7 +154,7 @@ async fn shop_feed(
         return missing_page(headers);
     };
     let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return missing_page(headers);
+        return unread_page(headers);
     };
     let Some(origin) = feed_origin(headers) else {
         return missing_page(headers);

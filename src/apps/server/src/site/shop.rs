@@ -87,7 +87,7 @@ async fn shop_cart_at(
         return missing_page(&headers);
     };
     let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return missing_page(&headers);
+        return unread_page(&headers);
     };
     let Some(tender) = tender_of(api, &tenant.0).await else {
         return unread_page(&headers);
@@ -378,7 +378,7 @@ async fn shop_compare_at(
         return missing_page(&headers);
     };
     let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return missing_page(&headers);
+        return unread_page(&headers);
     };
     let cookie = headers
         .get(axum::http::header::COOKIE)
