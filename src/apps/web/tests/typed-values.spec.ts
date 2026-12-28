@@ -582,6 +582,103 @@ test("the offline till keeps a refusal at its box, and queues no sale without wh
   expect(sales[0]!.cash).toBe("100");
 });
 
+/** Every request of this name from now on, by one value of what it carries. */
+function sentAs(page: Page, name: string, field: string): unknown[] {
+  const seen: unknown[] = [];
+  page.on("request", (request) => {
+    const action = request.method() === "POST" && request.url().endsWith("/api/v1/action") ? request.postDataJSON()?.action : undefined;
+    if ((action?.name ?? action) === name) seen.push(action.context?.[field]);
+  });
+  return seen;
+}
+
+for (const [when, name] of [["the save", "crm.update"], ["the reading after it", "screen:crm.lead"]] as const) {
+  test("a second Enter during " + when + " saves nothing typed after it", async ({ page }) => {
+    const { edit, box, worth } = await lead(page, { worth: "100" });
+    const sent = sentAs(page, "crm.update", "worth");
+    await edit("worth");
+    const saving = await hold(page, name);
+    await box("worth").fill("25");
+    await box("worth").press("Enter");
+    await saving.reached;
+    await box("worth").press("Enter");
+    // Left and come back to, which asks for the same.
+    await box("worth").press("Tab");
+    await box("worth").focus();
+    await box("worth").press("End");
+    await page.keyboard.type("0");
+    saving.release();
+    await expect.poll(worth).toMatch(/^25$/);
+    await page.waitForTimeout(1000);
+    await expect(box("worth")).toHaveValue("250");
+    expect(sent).toEqual(["25"]);
+    await box("worth").press("Enter");
+    await expect(box("worth")).toHaveCount(0);
+    expect(await worth()).toMatch(/^250$/);
+  });
+}
+
+test("Enter during a save saves what stood there then", async ({ page }) => {
+  const { edit, box, worth } = await lead(page, { worth: "100" });
+  const sent = sentAs(page, "crm.update", "worth");
+  await edit("worth");
+  const saving = await hold(page, "crm.update");
+  await box("worth").fill("25");
+  await box("worth").press("Enter");
+  await saving.reached;
+  await box("worth").fill("300");
+  await box("worth").press("Enter");
+  await box("worth").press("End");
+  await page.keyboard.type("0");
+  saving.release();
+  await expect.poll(worth).toMatch(/^300$/);
+  await page.waitForTimeout(1000);
+  await expect(box("worth")).toHaveValue("3000");
+  expect(sent).toEqual(["25", "300"]);
+});
+
+test("a box opened again while its last save is on its way is a box of its own", async ({ page }) => {
+  const { edit, box, worth } = await lead(page, { worth: "100" });
+  await edit("worth");
+  const saving = await hold(page, "crm.update");
+  await box("worth").fill("25");
+  await box("worth").press("Enter");
+  await saving.reached;
+  await box("worth").press("Escape");
+  await edit("worth");
+  await box("worth").fill("70");
+  saving.release();
+  await expect.poll(worth).toMatch(/^25$/);
+  await page.waitForTimeout(1000);
+  await expect(box("worth")).toHaveValue("70");
+  // The change in between was one's own, and is no conflict.
+  await box("worth").press("Enter");
+  await expect(box("worth")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(await worth()).toMatch(/^70$/);
+});
+
+test("a save that never arrived is sent again by the same Enter", async ({ page }) => {
+  const { edit, box, worth } = await lead(page, { worth: "100" });
+  let lost = 0;
+  await page.route("**/api/v1/action", async (route) => {
+    const action = route.request().postDataJSON()?.action;
+    if ((action?.name ?? action) !== "crm.update" || lost > 0) return route.fallback();
+    lost += 1;
+    return route.abort();
+  });
+  await edit("worth");
+  await box("worth").fill("25");
+  await box("worth").press("Enter");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(box("worth")).toHaveValue("25");
+  expect(await worth()).toMatch(/^100/);
+  await box("worth").press("Enter");
+  await expect(box("worth")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(await worth()).toMatch(/^25$/);
+});
+
 test("a late answer leaves the form opened since as it is", async ({ page }) => {
   const { text, form, box, worths } = await newLead(page, "25");
   const open = page.getByRole("button", { name: text("crm.action.create"), exact: true }).first();
@@ -626,6 +723,27 @@ test("a form left while it is sent is empty once it is saved, and whole when it 
   await open.click();
   await expect(box("title")).toHaveValue("");
   await expect(box("worth")).toHaveValue("");
+});
+
+test("a dialog's late answer leaves the box opened since", async ({ page }) => {
+  const { text, edit, box, worth } = await lead(page, { worth: "100" });
+  await page.getByRole("button", { name: text("crm.action.tag"), exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox").first().fill("tag " + unique());
+  const sending = await hold(page, "crm.tag");
+  await dialog.getByRole("textbox").first().press("Enter");
+  await sending.reached;
+  await page.keyboard.press("Escape");
+  await edit("worth");
+  await box("worth").fill("300");
+  const answered = page.waitForResponse((response) => (response.request().postData() ?? "").includes('"crm.tag"'));
+  sending.release();
+  await answered;
+  await page.waitForTimeout(1500);
+  await expect(box("worth")).toHaveValue("300");
+  await box("worth").press("Enter");
+  await expect(box("worth")).toHaveCount(0);
+  expect(await worth()).toMatch(/^300$/);
 });
 
 test("what is written while a note is on its way is the next note", async ({ page }) => {
