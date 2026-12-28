@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { labels, openEntry, signIn, unique } from "./session";
+import { labels, openEntry, signIn, unique, workspaceToday } from "./session";
 
 // The accessibility audit's findings, walked with the keyboard and read by the
 // roles and names a screen reader uses.
@@ -161,8 +161,7 @@ test("the palette names the result the arrow keys select", async ({ page }) => {
 test("a calendar appointment says which day it is on", async ({ page }) => {
   const token = await signIn(page);
   const text = await labels(page);
-  const now = new Date();
-  const month = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const month = (await workspaceToday(page, token)).slice(0, 7);
   const title = `Numune teslimi ${unique()}`;
   const days = [`${month}-05`, `${month}-06`];
   for (const day of days) {

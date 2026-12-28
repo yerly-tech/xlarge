@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, press, revealEntry, signIn, unique } from "./session";
+import { labels, press, revealEntry, signIn, unique, workspaceToday } from "./session";
 
 // Maintenance and a repair's label (spec 178), walked at a phone's width and
 // a laptop's: a request moves onto a stage the workspace named, the calendar
@@ -27,12 +27,6 @@ async function menu(page: Page, label: string): Promise<void> {
   const entry = page.getByRole("button", { name: label, exact: true });
   if (!(await entry.isVisible())) await revealEntry(page, entry, label);
   await entry.click();
-}
-
-/** The first of this month, so a due day stays on the month the calendar opens. */
-function firstOfThisMonth(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
 }
 
 for (const [width, height, name] of [
@@ -132,7 +126,8 @@ for (const [width, height, name] of [
     });
     await page.getByLabel(text("equipment.field.title"), { exact: true }).fill(planTitle);
     await page.getByLabel(text("equipment.field.interval_days"), { exact: true }).fill("30");
-    await page.getByLabel(text("equipment.field.next_due_on"), { exact: true }).fill(firstOfThisMonth());
+    const month = (await workspaceToday(page, token)).slice(0, 7);
+    await page.getByLabel(text("equipment.field.next_due_on"), { exact: true }).fill(`${month}-01`);
     await page.getByRole("button", { name: text("action.save"), exact: true }).click();
     await expect(page.getByRole("row").filter({ hasText: planTitle })).toBeVisible();
     // The plans heading is already visible. Wait for the write before

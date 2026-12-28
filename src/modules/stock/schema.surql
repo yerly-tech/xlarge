@@ -1,3 +1,5 @@
+-- stock, schema version 54: bind the product and move before looking up ledger rows.
+--
 -- stock, schema version 53: remember the scale of each new landed posting.
 --
 -- stock, schema version 52: counting a line and closing the sheet both
@@ -234,6 +236,9 @@ DEFINE FIELD OVERWRITE by ON stock_move TYPE record<app_user>;
 -- enters the moving average.
 DEFINE FIELD OVERWRITE owner ON stock_move TYPE option<record<partner>> DEFAULT NONE;
 
+-- The event planner in 4.1.5 uses a single-field index with a plain
+-- parameter here. The balance index alone scans all moves in the event.
+DEFINE INDEX OVERWRITE stock_move_product ON stock_move FIELDS product;
 DEFINE INDEX OVERWRITE stock_move_balance ON stock_move FIELDS product, variant, lot, location, owner;
 DEFINE INDEX OVERWRITE stock_move_when ON stock_move FIELDS at;
 
@@ -324,8 +329,9 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
             THROW '{"code":"stock.transit_moves_only_by_a_transfer","field":"'
                 + (IF $after.qty < 0dec THEN 'from' ELSE 'to' END) + '"}'
         };
+        LET $reference = $after.reference;
         IF $after.reason = 'transit'
-            AND (SELECT VALUE state FROM stock_transfer WHERE code = $after.reference)[0]
+            AND (SELECT VALUE state FROM stock_transfer WHERE code = $reference)[0]
                 NOT IN ['sent', 'received'] {
             THROW '{"code":"stock.transit_needs_a_transfer"}'
         };
@@ -374,8 +380,9 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
         -- The sum includes the row just written: the event runs after the write,
         -- inside its transaction. The owner's lines are a separate balance, so
         -- issuing our own stock cannot take what they left here.
+        LET $product = $after.product;
         LET $balance = (SELECT math::sum(qty) AS q FROM stock_move
-                        WHERE product = $after.product
+                        WHERE product = $product
                               AND variant = $after.variant
                               AND lot = $after.lot
                               AND location = $after.location
@@ -408,7 +415,7 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
         -- and the second is judged after the first (spec 093).
         IF $after.product.stock_serial_tracked = true AND $after.location.kind = 'internal' {
             LET $units = (SELECT math::sum(qty) AS q FROM stock_move
-                          WHERE product = $after.product AND lot = $after.lot
+                          WHERE product = $product AND lot = $after.lot
                                 AND location.kind = 'internal'
                           GROUP ALL)[0].q ?? 0dec;
             IF $units > 1dec {
@@ -490,6 +497,7 @@ DEFINE FIELD OVERWRITE key ON stock_on_hand TYPE string
 -- Not UNIQUE: a unique index stops the boot of a workspace that already carries
 -- a second row for one place and lot, and the events below hold the rule without
 -- that: a row under an id its keys do not name is refused on its way in.
+DEFINE INDEX OVERWRITE stock_on_hand_product ON stock_on_hand FIELDS product;
 DEFINE INDEX OVERWRITE stock_on_hand_key ON stock_on_hand FIELDS key;
 
 -- The quantity is the guard's: the figure it writes is the ledger's own sum for
@@ -516,13 +524,13 @@ DEFINE EVENT OVERWRITE stock_on_hand_is_the_guards_to_write ON TABLE stock_on_ha
                    END)))
          OR ($event != "DELETE"
              AND $after.qty != $before.qty
-             AND $after.qty != ((SELECT VALUE math::sum(qty) FROM stock_move
-                                 WHERE product = $after.product
-                                       AND variant = $after.variant
-                                       AND lot = $after.lot
-                                       AND location = $after.location
-                                       AND owner = $after.owner
-                                 GROUP ALL)[0] ?? 0dec))
+             AND $after.qty != {
+                 LET $product = $after.product;
+                 (SELECT VALUE math::sum(qty) FROM stock_move
+                  WHERE product = $product AND variant = $after.variant
+                    AND lot = $after.lot AND location = $after.location
+                    AND owner = $after.owner GROUP ALL)[0] ?? 0dec
+             })
     THEN { THROW '{"code":"stock.on_hand_is_derived"}' };
 
 -- The row is the one its keys name. The guard writes it at
@@ -662,7 +670,10 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
         UPSERT type::record('stock_cost', $stored_cost_key)
         SET company = $company, product = $m.product, variant = $m.variant,
             qty = $nq, value = $nv, unvalued = $left_unpriced;
-        DELETE stock_move_cost WHERE move = $m.id;
+        LET $move_id = $m.id;
+        FOR $row IN (SELECT VALUE id FROM stock_move_cost WHERE move = $move_id) {
+            DELETE type::record('stock_move_cost', record::id($row));
+        };
         CREATE stock_move_cost SET move = $m.id, product = $m.product, variant = $m.variant,
             location = $m.location,
             company = $company,
@@ -987,13 +998,14 @@ DEFINE EVENT OVERWRITE stock_reservation_within_the_shelves ON TABLE stock_reser
         -- The order's company. A row written before the field reads as
         -- company:the, the same way a shelf with no warehouse does.
         LET $company = $after.sales_order.company ?? type::record('company', 'the');
+        LET $product = $after.product;
         LET $held = (SELECT math::sum(qty) AS q FROM stock_reservation
-                     WHERE product = $after.product AND variant = $after.variant
+                     WHERE product = $product AND variant = $after.variant
                            AND (sales_order.company ?? type::record('company', 'the')) = $company
                      GROUP ALL)[0].q ?? 0dec;
         -- Consignment is on the shelf and is not ours to promise (spec 178).
         LET $there = (SELECT math::sum(qty) AS q FROM stock_on_hand
-                      WHERE product = $after.product AND variant = $after.variant AND location.kind = 'internal'
+                      WHERE product = $product AND variant = $after.variant AND location.kind = 'internal'
                             AND owner = NONE
                             AND (location.warehouse.company ?? type::record('company', 'the')) = $company
                       GROUP ALL)[0].q ?? 0dec;
@@ -1706,7 +1718,10 @@ FOR $m IN (SELECT * FROM stock_move
         UPSERT type::record('stock_cost', $stored_cost_key)
         SET company = $company, product = $m.product, variant = $m.variant,
             qty = $nq, value = $nv, unvalued = $left_unpriced;
-        DELETE stock_move_cost WHERE move = $m.id;
+        LET $move_id = $m.id;
+        FOR $row IN (SELECT VALUE id FROM stock_move_cost WHERE move = $move_id) {
+            DELETE type::record('stock_move_cost', record::id($row));
+        };
         CREATE stock_move_cost SET move = $m.id, product = $m.product, variant = $m.variant,
             location = $m.location,
             company = $company,

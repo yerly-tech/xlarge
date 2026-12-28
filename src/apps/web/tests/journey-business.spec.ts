@@ -382,8 +382,10 @@ async function startDoor(): Promise<void> {
       String(DOOR_PORT),
       "--domain",
       "localhost",
+      // Serve the front door, but do not provision demo workspaces while
+      // the walk is provisioning two real trials.
       "--sandboxes",
-      "4",
+      "0",
       "--legal",
       "https://legal.example",
       "--plans",
@@ -724,9 +726,14 @@ async function bringBack(
   opened: Record<string, unknown>[],
 ): Promise<void> {
   const before = opened.length;
+  const signingUp = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/v1/sign-up",
+  );
   await form.getByLabel(text("sign_up.field.code"), { exact: true }).fill(code);
   await form.getByRole("button", { name: text("sign_up.action.open") }).click();
-  await expect.poll(() => opened.length).toBeGreaterThan(before);
+  const answer = await signingUp;
+  expect(answer.ok(), `sign-up returned HTTP ${answer.status()}`).toBeTruthy();
+  expect(opened.length).toBeGreaterThan(before);
   const brought = opened.at(-1);
   if (!brought) throw new Error("the code was not brought back");
   expect(Object.keys(brought).sort()).toEqual(["code", "email"]);

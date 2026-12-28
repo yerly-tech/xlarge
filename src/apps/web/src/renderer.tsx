@@ -563,15 +563,17 @@ function Steps(props: Props): JSX.Element {
                           )}
                         </Show>
                       </div>
-                      <Show when={asking() === step || decision(step)}>
-                        <StepReview
-                          step={step}
-                          card={batch()?.card(step) ?? confirmation(step, props.ctx.send)}
-                          onClose={(done) => {
-                            if (done) setTaken((previous) => [...previous, step]);
-                            setAsking((current) => current === step ? null : current);
-                          }}
-                        />
+                      <Show keyed when={(asking() === step || decision(step)) && batch()?.card(step)}>
+                        {(card) => (
+                          <StepReview
+                            step={step}
+                            card={card}
+                            onClose={(done) => {
+                              if (done) setTaken((previous) => [...previous, step]);
+                              setAsking((current) => current === step ? null : current);
+                            }}
+                          />
+                        )}
                       </Show>
                     </div>
                   </li>
@@ -588,26 +590,27 @@ function Steps(props: Props): JSX.Element {
 /** Only read the declared name as the signed-in person. A masked value
  *  never reaches this lookup, and an unavailable name leaves the code. */
 function ReviewName(props: { lookup: string; code: string }): JSX.Element {
-  const [name, setName] = createSignal(props.code);
+  const [name, setName] = createSignal("");
   createEffect(
-    () => ({ action: props.lookup, code: props.code }),
-    ({ action, code }) => {
+    () => ({ action: props.lookup, code: props.code, lang: language() }),
+    ({ action, code, lang }) => {
+      setName("");
       if (!isRead(action)) return;
       const controller = new AbortController();
       void request(toServer("/api/v1/action"), {
         method: "POST",
-        headers: headers(),
+        headers: headers(lang),
         signal: controller.signal,
         body: JSON.stringify({ surfaceId: "", action, context: { code } }),
       }).then(async (response) => {
         if (!response.ok) return;
         const record = await response.json();
-        if (typeof record?.name === "string" && record.name) setName(record.name);
+        if (!controller.signal.aborted && typeof record?.name === "string" && record.name) setName(record.name);
       }).catch(() => {});
       return () => controller.abort();
     },
   );
-  return <span>{name()}</span>;
+  return <span>{name() || props.code}</span>;
 }
 
 /** Both places where a person takes a waiting step use the same card. */

@@ -141,6 +141,26 @@ pub(super) fn based(
     ))
 }
 
+/// A cash step can make the gross exactly equal to the withholding.
+/// Keep the tax and rounding conversions. Revenue takes the last cent.
+pub(crate) fn at_issue(
+    net: Decimal,
+    vat: Decimal,
+    withheld: Decimal,
+    plug: Decimal,
+    rate: Option<Decimal>,
+    places: u32,
+) -> Result<(i64, i64, i64)> {
+    if !plug.is_zero() && net + vat + plug == withheld {
+        let owed = crate::allocation::converted(-plug, rate, places)?;
+        let gross =
+            crate::allocation::plus(owed, crate::allocation::converted(withheld, rate, places)?)?;
+        let vat = crate::allocation::converted(vat, rate, places)?;
+        return Ok((crate::allocation::minus(gross, vat)?, vat, owed));
+    }
+    based(net, vat, withheld, rate, places)
+}
+
 /// Keeps on the lines of an issued invoice that has none the figures its screen
 /// shows, when what it stored at issue proves them ([`Base::proves`]): the
 /// screen follows today's tax policy, which may have changed since. Answers

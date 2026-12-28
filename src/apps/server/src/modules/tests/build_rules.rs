@@ -651,3 +651,40 @@ fn assistant_reviews_use_the_submitting_forms_words_and_formats() {
         }
     }
 }
+
+/// Free text that happens to match another company must never choose
+/// the people who can approve a write. Check the built registry, including
+/// actions that have no form or accept arbitrary extra fields.
+#[test]
+fn gated_company_sources_only_receive_declared_fields() {
+    let built = registry().expect("the registry");
+    let input = serde_json::json!({"company":"south", "iban":"account"});
+    let mut declared = Vec::new();
+    for action in built.iter() {
+        let Some(source) = built.write_company(action.name) else {
+            continue;
+        };
+        declared.push(action.name);
+        assert_eq!(source.action, action.name);
+        let fields = source.inputs(&input);
+        assert_eq!(
+            fields.get("company").is_some(),
+            action.name == "mail.set_reply_to",
+            "{}",
+            action.name
+        );
+        assert_eq!(fields.get("iban").is_some(), action.name == "payment.save");
+    }
+    for name in [
+        "mail.set_reply_to",
+        "payment.save",
+        "bank.pay_intercompany",
+        "stock.new_transfer",
+        "pos.open_sale",
+        "equipment.book",
+        "manufacturing.make",
+        "loyalty.issue_card",
+    ] {
+        assert!(declared.contains(&name), "{name}");
+    }
+}

@@ -29,8 +29,8 @@
 //!   that stay may come back as one, and 0.02 on 0.04 is 0.012 from the rate.
 //! - What the last document's range leaves on the line, or has taken past it,
 //!   `closing` posts on its own. That is so of a line the total rounded too far
-//!   from its rate, and of one a build before schema 43 reversed in part. Until
-//!   the line ends its documents can have taken more tax than it has.
+//!   from its rate, and of one a build before schema 43 reversed in part.
+//!   On new sales an excess is corrected as soon as it arises.
 use xlarge_platform::formula;
 
 use super::*;
@@ -115,10 +115,9 @@ impl Credits {
             // Even a single cent can belong to goods still with the customer.
             // Ask for the invoice's remaining tax only on its last line.
             let ends = self.total.net + net >= invoice.net
-                && self
-                    .documents
-                    .iter()
-                    .all(|(id, did)| id == &line.row.id || did.ended());
+                && self.documents.iter().all(|(id, did)| {
+                    id == &line.row.id || did.remaining(self.lines.get(id), self.older).ended
+                });
             let left = if ends {
                 invoice.less(&self.total)
             } else {

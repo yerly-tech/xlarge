@@ -69,8 +69,9 @@ DEFINE FIELD OVERWRITE stock_serial_tracked ON product TYPE bool DEFAULT false;
 DEFINE EVENT OVERWRITE stock_product_unit_is_frozen_once_it_has_moved ON TABLE product
     WHEN $event = "UPDATE" AND $after.unit != $before.unit
     THEN {
+        LET $product = $after.id;
         LET $moved = (SELECT count() AS n FROM stock_move
-                      WHERE product = $after.id GROUP ALL)[0].n ?? 0;
+                      WHERE product = $product GROUP ALL)[0].n ?? 0;
         IF $moved > 0 {
             THROW '{"code":"stock.unit_is_frozen_once_it_has_moved","field":"unit"}'
         };
@@ -95,8 +96,9 @@ DEFINE EVENT OVERWRITE stock_product_unit_is_frozen_once_it_has_moved ON TABLE p
 DEFINE EVENT OVERWRITE stock_batches_are_decided_before_the_first_move ON TABLE product
     WHEN $event = "UPDATE" AND $after.stock_lot_tracked != ($before.stock_lot_tracked ?? false)
     THEN {
+        LET $product = $after.id;
         LET $moved = (SELECT count() AS n FROM stock_move
-                      WHERE product = $after.id GROUP ALL)[0].n ?? 0;
+                      WHERE product = $product GROUP ALL)[0].n ?? 0;
         IF $moved > 0 {
             THROW '{"code":"stock.batches_are_decided_before_the_first_move","field":"batches"}'
         };
@@ -111,8 +113,9 @@ DEFINE EVENT OVERWRITE stock_serials_only_over_units_on_serials ON TABLE product
         IF $after.stock_lot_tracked != true {
             THROW '{"code":"stock.serials_need_batches","field":"serials"}'
         };
+        LET $product = $after.id;
         LET $loose = (SELECT VALUE qty FROM stock_on_hand
-                      WHERE product = $after.id AND location.kind = 'internal'
+                      WHERE product = $product AND location.kind = 'internal'
                         AND qty != 0dec AND (lot = NONE OR qty > 1dec OR qty < 0dec));
         IF array::len($loose) > 0 {
             THROW '{"code":"stock.serials_need_units_on_serials","field":"serials"}'

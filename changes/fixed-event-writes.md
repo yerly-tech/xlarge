@@ -1,0 +1,1 @@
+- Large workspaces spend less time recording stock moves, checking journal budgets, receiving purchases and saving products, partners and procedures. Folder and key result deletion, erasure, combo and payment term replacement, WhatsApp receipt lookups and stock expiry alerts also avoid repeated scans.

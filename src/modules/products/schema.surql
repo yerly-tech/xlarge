@@ -1,3 +1,5 @@
+-- products, schema version 12: check variants and scan codes by their indexed keys.
+--
 -- products, schema version 11 (comments only): a variant's surcharge is
 -- hundredths of the major unit in every currency. Versions 1 to 10 stay.
 --
@@ -384,6 +386,7 @@ DEFINE FIELD OVERWRITE attribute ON product_attribute_link TYPE record<product_a
     ASSERT record::exists($value) AND $value.archived = false;
 DEFINE FIELD OVERWRITE sequence ON product_attribute_link TYPE int DEFAULT 0
     ASSERT $value >= 0;
+DEFINE INDEX OVERWRITE product_attribute_link_product ON product_attribute_link FIELDS product;
 DEFINE INDEX OVERWRITE product_attribute_link_once ON product_attribute_link
     FIELDS product, attribute UNIQUE;
 
@@ -418,6 +421,7 @@ DEFINE FIELD OVERWRITE values ON product_variant
 -- empty key makes it the only one of its kind on a product.
 DEFINE FIELD OVERWRITE combination_key ON product_variant TYPE string
     VALUE array::join(array::sort(array::map(values, |$v| record::id($v))), '|');
+DEFINE INDEX OVERWRITE product_variant_product ON product_variant FIELDS product;
 DEFINE INDEX OVERWRITE product_variant_combination ON product_variant
     FIELDS product, combination_key UNIQUE;
 -- The surcharge is hundredths of the major unit in every currency, including KWD.
@@ -443,13 +447,16 @@ DEFINE EVENT OVERWRITE product_variant_is_kept ON TABLE product_variant
 -- round the back meets the same rule.
 DEFINE EVENT OVERWRITE product_variant_values_fit ON TABLE product_variant
     WHEN $event != "DELETE" AND array::len($after.values) > 0
-         AND array::len((SELECT VALUE id FROM product_attribute_value
-                          WHERE id IN $after.values
-                            AND archived = false
-                            AND attribute IN (SELECT VALUE attribute
-                                              FROM product_attribute_link
-                                              WHERE product = $after.product)))
-             != array::len($after.values)
+         AND {
+             LET $product = $after.product;
+             LET $attributes = (SELECT VALUE attribute FROM product_attribute_link
+                                WHERE product = $product);
+             -- Repeating a value must still fall short of the supplied count.
+             LET $values = array::distinct($after.values);
+             array::len(array::filter($values, |$v|
+                 $v.archived = false AND $v.attribute IN $attributes))
+                 != array::len($after.values)
+         }
     THEN { THROW '{"code":"products.variant_value","field":"values"}' };
 
 -- The per-product limit (spec 187): a grid nobody meant stops at 200 rows, and
@@ -459,9 +466,12 @@ DEFINE FIELD OVERWRITE variant_limit ON product TYPE int DEFAULT 200
     ASSERT $value >= 1 AND $value <= 2000;
 DEFINE EVENT OVERWRITE product_variant_limit_is_kept ON TABLE product_variant
     WHEN $event = "CREATE"
-         AND array::len((SELECT VALUE id FROM product_variant
-                         WHERE product = $after.product AND archived = false))
-             > ($after.product.variant_limit ?? 200)
+         AND {
+             LET $product = $after.product;
+             array::len((SELECT VALUE id FROM product_variant
+                         WHERE product = $product AND archived = false))
+                 > ($after.product.variant_limit ?? 200)
+         }
     THEN { THROW '{"code":"products.variant_limit","field":"values"}' };
 
 -- One scan is one row. The unique indexes on a product's SKU, a product's
@@ -476,27 +486,21 @@ DEFINE EVENT OVERWRITE product_scan_code_is_one ON TABLE product
         LET $id = $after.id;
         LET $sku = $after.sku_key;
         LET $barcode = $after.barcode_key;
-        LET $on_sku = (
-            SELECT VALUE id FROM product_variant
-            WHERE (code_key = $sku AND NOT (product = $id AND combination_key = ''))
-               OR (barcode_key = $sku AND NOT (
-                    combination_key = '' AND (product != $id OR barcode_key = $barcode)
-                  ))
-            LIMIT 1
-        );
-        IF array::len($on_sku) > 0 {
+        -- Keep each lookup on one unique index. OR inside the SELECT
+        -- scans every row for each product or variant written on 4.1.5.
+        IF count(SELECT id FROM product_variant
+                 WHERE code_key = $sku AND NOT (product = $id AND combination_key = '')) > 0
+           OR count(SELECT id FROM product_variant
+                    WHERE barcode_key = $sku AND NOT (
+                        combination_key = '' AND (product != $id OR barcode_key = $barcode))) > 0 {
             THROW '{"code":"products.scan_code_taken","field":"sku"}'
         };
         IF $barcode != NONE {
-            LET $on_barcode = (
-                SELECT VALUE id FROM product_variant
-                WHERE (code_key = $barcode AND NOT (
-                        combination_key = '' AND (product != $id OR code_key = $sku)
-                      ))
-                   OR (barcode_key = $barcode AND NOT (product = $id AND combination_key = ''))
-                LIMIT 1
-            );
-            IF array::len($on_barcode) > 0 {
+            IF count(SELECT id FROM product_variant
+                     WHERE code_key = $barcode AND NOT (
+                         combination_key = '' AND (product != $id OR code_key = $sku))) > 0
+               OR count(SELECT id FROM product_variant
+                        WHERE barcode_key = $barcode AND NOT (product = $id AND combination_key = '')) > 0 {
                 THROW '{"code":"products.scan_code_taken","field":"barcode"}'
             };
         };
@@ -511,41 +515,31 @@ DEFINE EVENT OVERWRITE product_variant_scan_code_is_one ON TABLE product_variant
         LET $default = $after.combination_key = '';
         LET $parent_sku = $product.sku_key;
         LET $parent_barcode = $product.barcode_key;
-        LET $code_hit = (
-            SELECT VALUE id FROM product
-            WHERE (id != $product AND sku_key = $code)
-               OR (barcode_key = $code AND barcode_key != NONE
-                   AND NOT ($default AND id != $product)
-                   AND NOT (id = $product AND $code = $parent_sku))
-            LIMIT 1
-        );
-        IF array::len($code_hit) > 0 {
+        IF count(SELECT id FROM product WHERE sku_key = $code AND id != $product) > 0
+           OR count(SELECT id FROM product
+                    WHERE barcode_key = $code AND barcode_key != NONE
+                      AND NOT ($default AND id != $product)
+                      AND NOT (id = $product AND $code = $parent_sku)) > 0 {
             THROW '{"code":"products.scan_code_taken","field":"code"}'
         };
         IF $barcode != NONE {
-            LET $barcode_hit = (
-                SELECT VALUE id FROM product
-                WHERE (sku_key = $barcode
+            IF count(SELECT id FROM product
+                     WHERE sku_key = $barcode
                        AND NOT ($default AND id != $product)
-                       AND NOT (id = $product AND $barcode = $parent_barcode))
-                   OR (barcode_key = $barcode AND NOT (id = $product AND $default))
-                LIMIT 1
-            );
-            IF array::len($barcode_hit) > 0 {
+                       AND NOT (id = $product AND $barcode = $parent_barcode)) > 0
+               OR count(SELECT id FROM product
+                        WHERE barcode_key = $barcode AND NOT (id = $product AND $default)) > 0 {
                 THROW '{"code":"products.scan_code_taken","field":"barcode"}'
             };
         };
         -- A variant code and another variant's barcode are two answers too,
         -- unless both are defaults repeating the allowed product cross.
-        LET $other = (
-            SELECT VALUE id FROM product_variant
-            WHERE id != $id
-              AND ((barcode_key != NONE AND barcode_key = $code)
-                   OR ($barcode != NONE AND code_key = $barcode))
-              AND NOT ($default AND combination_key = '')
-            LIMIT 1
-        );
-        IF array::len($other) > 0 {
+        IF count(SELECT id FROM product_variant
+                 WHERE barcode_key = $code AND barcode_key != NONE AND id != $id
+                   AND NOT ($default AND combination_key = '')) > 0
+           OR ($barcode != NONE AND count(SELECT id FROM product_variant
+                 WHERE code_key = $barcode AND id != $id
+                   AND NOT ($default AND combination_key = '')) > 0) {
             THROW '{"code":"products.scan_code_taken","field":"barcode"}'
         };
     };

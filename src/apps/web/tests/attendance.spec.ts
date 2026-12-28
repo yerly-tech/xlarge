@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { DEVELOPER_EMAIL, labels, press, revealEntry, signIn, unique } from "./session";
+import { DEVELOPER_EMAIL, labels, press, revealEntry, signIn, unique, workspaceToday } from "./session";
 
 // Attendance (spec 112), walked at a phone's width and a laptop's and
 // photographed: a day on the clock, a leave request asked and approved, and
@@ -23,7 +23,7 @@ for (const [width, height, name, year] of [
   test(`a day on the clock, leave asked and approved, a shift planned (${name})`, async ({ page }) => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width, height });
-    await signIn(page);
+    const token = await signIn(page);
     const text = await labels(page);
     const stamp = unique();
     const fits = async () =>
@@ -88,10 +88,7 @@ for (const [width, height, name, year] of [
     await putting
       .getByRole("combobox", { name: text("attendance.field.person"), exact: true })
       .selectOption({ label: DEVELOPER_EMAIL });
-    // The person's own day, not UTC's: after midnight in the workspace's zone
-    // the two are different, and the roster is drawn for the workspace's day.
-    const now = new Date();
-    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+    const today = await workspaceToday(page, token);
     await putting.getByLabel(text("attendance.field.day"), { exact: true }).fill(today);
     await putting
       .getByRole("combobox", { name: text("attendance.field.shift"), exact: true })

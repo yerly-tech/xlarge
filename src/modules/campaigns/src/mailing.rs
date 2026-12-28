@@ -7,6 +7,7 @@
 //! not.
 
 use xlarge_platform::company::{self, READ_AND, READ_IN};
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
@@ -290,7 +291,9 @@ pub async fn add_list_members(handle: &Handle, input: ListAdding) -> Result<Mail
 
 // ───────────────────────────── segments ─────────────────────────────
 
-pub async fn segments(handle: &Handle, query: Option<String>) -> Result<Vec<Segment>> {
+pub async fn segments(ctx: &Ctx, query: Option<String>) -> Result<Vec<Segment>> {
+    let handle = ctx.handle();
+    let today = ctx.today().to_string();
     let (open, companies) = company::bound(handle);
     let mut found = handle
         .company_read()
@@ -314,7 +317,6 @@ pub async fn segments(handle: &Handle, query: Option<String>) -> Result<Vec<Segm
             continue;
         }
         let segment = segment_of(&row)?;
-        let today = handle_today(handle).await?;
         let members = chosen_from_in(handle, &segment.company, None, Some(&segment.id), &today)
             .await?
             .len() as i64;
@@ -604,18 +606,6 @@ pub(crate) async fn chosen_from_in(
         .collect();
     out.sort_by(|left, right| left.0.cmp(&right.0));
     Ok(out)
-}
-
-/// A day in the workspace's zone. A segment's count reads the same clock the
-/// sending does.
-async fn handle_today(handle: &Handle) -> Result<String> {
-    let mut found = handle
-        .conn()
-        .query("RETURN time::format(time::now(), '%Y-%m-%d')")
-        .await
-        .map_err(AppError::from)?;
-    let day: Option<String> = found.take(0).map_err(AppError::from)?;
-    Ok(day.unwrap_or_default())
 }
 
 // ───────────────────────────── bounces ─────────────────────────────

@@ -1126,21 +1126,21 @@ export function Helper(props: {
               </button>
               <Show when={(threads() ?? []).length > 0}>
                 <ul class="flex flex-col gap-1">
-                  <For each={threads() ?? []}>
+                  <For each={threads() ?? []} keyed={(thread) => thread.id}>
                     {(conversation) => (
                       <li>
                         <button
                           type="button"
                           class="flex w-full cursor-pointer flex-col gap-0.5 rounded-lg px-3 py-2.5 text-start hover:bg-xl-field"
-                          onClick={() => void openThread(conversation.id)}
+                          onClick={() => void openThread(conversation().id)}
                         >
-                          <span class="line-clamp-2 text-sm text-xl-navy">{conversation.last ?? ""}</span>
+                          <span class="line-clamp-2 text-sm text-xl-navy">{conversation().last ?? ""}</span>
                           <span
                             class={`text-xs font-semibold ${
-                              conversation.state === "answered" ? "text-xl-success" : "text-xl-muted"
+                              conversation().state === "answered" ? "text-xl-success" : "text-xl-muted"
                             }`}
                           >
-                            {stateWord(conversation.state)}
+                            {stateWord(conversation().state)}
                           </span>
                         </button>
                       </li>

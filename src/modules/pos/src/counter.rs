@@ -92,7 +92,7 @@ pub(crate) async fn currency(ctx: &Ctx) -> Result<(String, u32)> {
 
 /// The company a till belongs to. A missing row is the same answer as a till
 /// this person cannot see.
-async fn till_company(handle: &Handle, id: &str) -> Result<String> {
+pub(crate) async fn till_company(handle: &Handle, id: &str) -> Result<String> {
     let (open, companies) = company::bound(handle);
     let reading = handle.company_read();
     let mut response = reading

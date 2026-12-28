@@ -76,4 +76,11 @@ test("staff confirm an order a guest sent from the QR menu", async ({ page }) =>
   await page.getByRole("button", { name: text("action.yes_go_ahead"), exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: new RegExp(till) })).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: `Paper ${sku}` })).toBeVisible();
+
+  // The sale supplies a default, but the clerk can clear it to enter another till.
+  await page.context().setOffline(true);
+  const offlineTill = page.locator(".offline-queue").getByLabel(text("pos.field.till"), { exact: true });
+  await expect(offlineTill).toHaveValue(made.id);
+  await offlineTill.fill("");
+  await expect(offlineTill).toHaveValue("");
 });
