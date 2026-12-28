@@ -308,7 +308,11 @@ pub async fn send_using(
         if let Err(err) =
             xlarge_module_communication::published::send(ctx, &phone, &was.body, "marketing").await
         {
-            release(ctx, &one.id, &was.company).await?;
+            // The message may have gone, and only the note of it was lost:
+            // the number is not written to a second time.
+            if !err.outcome_is_unknown() {
+                release(ctx, &one.id, &was.company).await?;
+            }
             return Err(err);
         }
     }

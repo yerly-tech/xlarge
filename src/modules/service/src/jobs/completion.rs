@@ -289,6 +289,11 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Job> {
         )
         .await
         {
+            // Nobody knows whether this part left. The peek above stays, and
+            // the next try reads the shelf and goes on from what it finds.
+            if err.outcome_is_unknown() {
+                return Err(err);
+            }
             handle
                 .guarded(
                     "LET $moved = (UPDATE type::record('service_job', $id) SET

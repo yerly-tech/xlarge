@@ -436,6 +436,11 @@ pub(crate) async fn charge_once(handle: &Handle, kind: &str, reference: &str) ->
     if let Err(err) =
         xlarge_module_partners::published::charge(handle, kind, Some(&reference)).await
     {
+        // It may have been charged, and nobody knows: the mark stays, so the
+        // same thing is not charged for twice.
+        if err.outcome_is_unknown() {
+            return Err(err);
+        }
         let _ = handle
             .guarded(
                 "DELETE crm_credit_once WHERE kind = $kind AND reference = $reference
@@ -486,6 +491,7 @@ mod tests {
     #[tokio::test]
     async fn the_request_carries_the_four_filters_and_the_key() -> Result<()> {
         let seen = Arc::new(Mutex::new(Vec::new()));
+        // turkish-on-purpose: a company's name as a provider sends it
         let port = at(
             200,
             r#"{"leads":[{"externalId":"x1","company":"Acme Yazılım","contact":"Ada","role":"owner","email":"ada@acme.example","country":"TR","sector":"software","size":"11-50"}]}"#,

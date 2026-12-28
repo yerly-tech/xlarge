@@ -1270,6 +1270,13 @@ fields of those names; no client takes them for this. A client that sent a key
 and finds no such header does not know what became of the write: it sends the
 same key again to ask.
 
+**An error may leave the outcome open.** `db.outcome_unknown` and
+`db.unreachable` from a write say that the connection broke, not that nothing
+was written (`AppError::outcome_is_unknown`). Code that takes something back
+when a write fails (a claim, a place in a day's allowance, goods off a shelf)
+asks this first and takes nothing back then: it looks for what it wrote, or
+leaves the claim. Taking it back does the same thing twice.
+
 ## The rules a module must satisfy
 
 1. **Rules live in the schema.** If the database can refuse it, the database

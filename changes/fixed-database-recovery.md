@@ -2,4 +2,5 @@
 - If the connection broke while something was being saved, the message says that nobody knows whether it was saved. Pressing the same button again does not save it twice.
 - A sale rung up while the till was offline is written once, also when the connection breaks while it is being sent.
 - An approved change that lost its connection is no longer called refused. Both people are told to look whether it is there before asking for it again.
+- After a lost connection goods are not moved a second time, a campaign's text message is not sent again, and a credit is not taken twice.
 - An open conversation in the chat catches up by itself after a break.
