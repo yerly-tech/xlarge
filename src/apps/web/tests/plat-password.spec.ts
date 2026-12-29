@@ -7,7 +7,7 @@ import { DEVELOPER_EMAIL, labels, signIn, unique } from "./session";
 test("forgotten password gives the same answer for any address", async ({ page }) => {
   await page.goto("/");
   const text = await labels(page);
-  const sentence = text("auth.reset_sent");
+  const sentence = text("auth.reset_no_mail");
 
   await page.getByRole("button", { name: text("auth.action.forgot_password"), exact: true }).click();
   await expect(page.getByRole("heading", { name: text("auth.title.reset_password") })).toBeVisible();

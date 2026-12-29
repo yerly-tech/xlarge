@@ -17,19 +17,20 @@ pub(crate) use auditing::{
 };
 #[cfg(test)]
 pub(crate) use backups::restore;
-pub(crate) use backups::{a_newest_takeout, check_restore, newest_takeout, restore_onto};
+pub use backups::restore_onto;
+pub(crate) use backups::{a_newest_takeout, check_restore, newest_takeout};
 pub(crate) use commands::{
     DemoCommand, EntitlementCommand, JobsCommand, WordsCommand, words_command,
 };
-pub use provisioning::provision_trial;
 pub(crate) use provisioning::{
     bring_up_to_date, dependencies_are_granted, load_country_package_after_grant,
-    mark_existing_and_load, nothing_granted_needs, provision_as, provision_with_plan,
+    mark_existing_and_load, nothing_granted_needs, provision_as,
 };
 #[cfg(test)]
 pub(crate) use provisioning::{
     defined_by_this_build, grant_community, provision, remove_what_this_build_does_not_define,
 };
+pub use provisioning::{provision_trial, provision_with_plan};
 pub(crate) use schema::{SchemaAction, schema_command};
 #[cfg(test)]
 pub(crate) use tenants::parse_state;

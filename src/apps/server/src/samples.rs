@@ -182,7 +182,14 @@ async fn sow_set(
     language: &str,
 ) -> Result<(usize, BTreeMap<String, Value>)> {
     let set = parsed(set_of(kind))?;
-    let history = parsed_history()?;
+    let mut history = parsed_history()?;
+    // The sample orders look up delivery and cost in stock tables that a
+    // consulting workspace does not have. Its invoices stand on their own.
+    if kind == "consulting" && !owner.workspace_has("stock") {
+        history
+            .step
+            .retain(|step| !step.action.starts_with("sales."));
+    }
     let today = owner.today().date;
     let mut saved: BTreeMap<String, Value> = BTreeMap::new();
     let mut written = 0;

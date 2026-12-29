@@ -41,7 +41,12 @@ impl Entitlement {
     /// Whether this row allows the module right now. A row that is switched off
     /// or has run out is a row, and it still means no.
     pub fn is_live(&self) -> bool {
-        self.enabled && self.until.is_none_or(|until| until > Utc::now())
+        self.is_live_at(Utc::now())
+    }
+
+    /// Evaluate this grant at a specific instant without changing its term.
+    pub fn is_live_at(&self, at: DateTime<Utc>) -> bool {
+        self.enabled && self.until.is_none_or(|until| until > at)
     }
 }
 
@@ -312,14 +317,29 @@ pub async fn grant_in(
     Ok(row)
 }
 
-/// A restored preset needs a row even for a module that was never granted here.
-pub async fn restore_disabled(db: &Db, tenant: &str, module: &str) -> Result<()> {
-    db.platform().await?
+/// Restore a grant with the terms saved in the takeout.
+pub async fn restore(
+    db: &Db,
+    tenant: &str,
+    module: &str,
+    enabled: bool,
+    saved: crate::tenant::GrantDetails,
+) -> Result<()> {
+    db.platform()
+        .await?
         .conn()
-        .query("UPSERT type::record('entitlement', $id) SET tenant = $tenant, module = $module, enabled = false")
+        .query(
+            "UPSERT type::record('entitlement', $id) SET
+                 tenant = $tenant, module = $module, enabled = $enabled,
+                 read_only = $read_only, note = $note, until = $until",
+        )
         .bind(("id", key(tenant, module)))
         .bind(("tenant", tenant.to_string()))
         .bind(("module", module.to_string()))
+        .bind(("enabled", enabled))
+        .bind(("read_only", saved.read_only))
+        .bind(("note", saved.note))
+        .bind(("until", saved.until))
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
