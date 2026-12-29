@@ -77,6 +77,8 @@ mod file_walks;
 mod fulfil_port;
 #[cfg(test)]
 mod gate_walks;
+#[cfg(test)]
+mod gated_company_walks;
 mod group;
 #[cfg(test)]
 mod group_walks;
@@ -194,6 +196,8 @@ mod verify;
 mod walk_helpers;
 mod whatsapp_door;
 mod workspace;
+#[cfg(test)]
+mod workspace_tables;
 #[cfg(test)]
 mod workspace_walks;
 mod workspaces;

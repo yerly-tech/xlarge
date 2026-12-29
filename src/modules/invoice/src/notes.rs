@@ -20,6 +20,7 @@ use xlarge_platform::money::Rounding;
 use xlarge_platform::{ids, series};
 
 use crate::allocation::{Credits, Ending, KEEP_CLOSINGS, Returned, words};
+use crate::collections::THROUGH_INVOICE;
 
 /// One amount on the note, naming a line of the original invoice by its position.
 #[derive(Debug, Clone, Deserialize)]
@@ -395,25 +396,35 @@ pub(crate) async fn stands_against(handle: &Handle, invoice: &str) -> Result<boo
     Ok(!found.is_empty())
 }
 
-/// Every price note, oldest number first. The posting run reads these.
+/// Every price note of the companies this request sees, oldest number first.
+/// The posting run reads these.
 pub(crate) async fn all_ids(handle: &Handle) -> Result<Vec<String>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query("SELECT VALUE record::id(id) FROM invoice_note ORDER BY number")
+        .query(format!(
+            "SELECT VALUE record::id(id) FROM invoice_note WHERE {THROUGH_INVOICE} ORDER BY number"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     response.take(0).map_err(AppError::from)
 }
 
-/// Price notes issued on the days from `from` through `to`, both counted.
+/// Price notes issued on the days from `from` through `to`, both counted, of
+/// the companies this request sees.
 pub(crate) async fn issued_between(handle: &Handle, from: &str, to: &str) -> Result<Vec<String>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT VALUE record::id(id) FROM invoice_note
-             WHERE issued_on >= $from AND issued_on <= $to
-             ORDER BY number",
-        )
+             WHERE issued_on >= $from AND issued_on <= $to AND {THROUGH_INVOICE}
+             ORDER BY number"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("from", from.to_string()))
         .bind(("to", to.to_string()))
         .await

@@ -16,6 +16,7 @@ use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::egress;
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::registry::record_company;
 use xlarge_platform::review;
 use xlarge_platform::wire;
 
@@ -275,6 +276,32 @@ async fn lead_of_deal(handle: &Handle, deal: &str, for_send: bool) -> Result<Opt
         return closed(for_send);
     };
     thread_or_closed(handle, &lead, for_send).await
+}
+
+/// The company of the thread, the lead or the deal a reply names, read in
+/// the order [`locate`] reads them: whose managers a gated one asks.
+pub async fn company_named(handle: &Handle, input: serde_json::Value) -> Result<Option<String>> {
+    let asked: Asked = wire::read(input)?;
+    let thread = named(&asked.record).filter(|record| record.starts_with("crm_whatsapp_thread:"));
+    let (kind, id, field) = if let Some(thread) = thread {
+        ("crm_whatsapp_thread", thread, "record")
+    } else if let Some(lead) = named(&asked.lead) {
+        ("crm_lead", lead, "lead")
+    } else if let Some(deal) = named(&asked.deal) {
+        ("crm_deal", deal, "deal")
+    } else if let Some(id) = named(&asked.id) {
+        // The screen's own record: a lead, or else a deal.
+        let lead = company::reads_record(handle, "crm_lead", id).await?;
+        let kind = if lead.flatten().is_some() {
+            "crm_lead"
+        } else {
+            "crm_deal"
+        };
+        (kind, id, "id")
+    } else {
+        return Ok(None);
+    };
+    record_company(handle, kind, id, field).await
 }
 
 /// The thread this card is about. A send to a customer who never wrote is

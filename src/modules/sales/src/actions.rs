@@ -358,3 +358,47 @@ pub fn definitions() -> Vec<ActionDef> {
     defs.extend(crate::matrix::definitions());
     defs
 }
+
+/// A team is put on a quote, an order, a lead or a deal.
+const WRITE_COMPANIES: &[xlarge_platform::registry::WriteCompany] =
+    &[xlarge_platform::registry::WriteCompany {
+        action: "sales.assign_team",
+        fields: &["kind", "id"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let kind: String = xlarge_platform::wire::read(input["kind"].clone())?;
+                let id: String = xlarge_platform::wire::read(input["id"].clone())?;
+                let table = crate::teams::table_of(&kind)?;
+                xlarge_platform::registry::record_company(ctx.handle(), table, &id, "id").await
+            })
+        },
+    }];
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: WRITE_COMPANIES,
+        records: &[
+            ("sales.add_combo", "id", "quote"),
+            ("sales.add_extra_page", "id", "quote"),
+            ("sales.add_order_combo", "id", "sales_order"),
+            ("sales.apply_template", "id", "quote"),
+            ("sales.include_line", "id", "quote_line"),
+            ("sales.order_extra_pages", "id", "quote"),
+        ],
+        current: &[
+            "sales.add_team",
+            "sales.add_template_line",
+            "sales.create_order",
+            "sales.create_quote",
+            "sales.create_subscription",
+            "sales.create_template",
+            "sales.renew_subscriptions",
+            "sales.save_partner_level",
+            "sales.save_price_list",
+            "sales.set_customer_level",
+            "sales.set_price",
+            "sales.set_price_rule",
+            "sales.set_target",
+        ],
+    };

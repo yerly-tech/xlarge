@@ -980,3 +980,23 @@ const fn at_till(action: &'static str) -> WriteCompany {
         },
     }
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: WRITE_COMPANIES,
+        records: &[
+            ("pos.add_quick_key", "till", "pos_till"),
+            ("pos.discount", "id", "pos_sale"),
+            ("pos.flush_offline", "till", "pos_till"),
+            ("pos.remove_quick_key", "id", "pos_quick_key"),
+            ("pos.sign_in", "till", "pos_till"),
+            ("pos.sms_receipt", "id", "pos_sale"),
+        ],
+        current: &[
+            "pos.add_floor",
+            "pos.add_till",
+            "pos.discount_approved",
+            "pos.enroll_cashier",
+        ],
+    };

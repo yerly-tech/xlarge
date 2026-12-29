@@ -129,7 +129,8 @@ const KEPT_FIELDS: &str = "document, profile, day, reference,
 ///
 /// Profitability reads this, so it keeps to the request's companies. A row
 /// with no company is `company:the`, the same rule as the journal. The night
-/// run reads [`to_post`], which stays open so every company's goods still post.
+/// run is the machine's and sees every company, so [`to_post`] still gives it
+/// every company's goods.
 pub(crate) async fn kept_between(ctx: &Ctx, from: &str, to: &str) -> Result<Vec<Kept>> {
     let handle = ctx.handle();
     let (open, companies) = company::bound(handle);
@@ -185,31 +186,38 @@ pub(crate) fn posted_amount(kept: &Kept, places: u32) -> Decimal {
 }
 
 /// Payments refused because their month was closed (spec 142). The check
-/// lists one while that month stays closed. The run never posts them.
+/// lists one while that month stays closed. The run never posts them. Those of
+/// the companies this request sees.
 pub(crate) async fn refused(ctx: &Ctx) -> Result<Vec<Kept>> {
+    let (open, companies) = company::bound(ctx.handle());
     let mut response = ctx
         .handle()
         .conn()
         .query(format!(
             "SELECT {KEPT_FIELDS} FROM posting_intake
-             WHERE profile = $profile ORDER BY day, document"
+             WHERE profile = $profile AND {READ_IN} ORDER BY day, document"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("profile", books::kind::SUPPLIER_PAYMENT_REFUSED.to_string()))
         .await
         .map_err(AppError::from)?;
     response.take(0).map_err(AppError::from)
 }
 
-/// Every entry kept, as the posting run reads a document: standing, in the
-/// workspace's currency rounded to its places, its whole amount the gross a
-/// profile's lines name.
+/// Every entry kept for the companies this request sees, as the posting run
+/// reads a document: standing, in the workspace's currency rounded to its
+/// places, its whole amount the gross a profile's lines name.
 pub(crate) async fn to_post(ctx: &Ctx) -> Result<Vec<ToPost>> {
+    let (open, companies) = company::bound(ctx.handle());
     let mut response = ctx
         .handle()
         .conn()
         .query(format!(
-            "SELECT {KEPT_FIELDS} FROM posting_intake ORDER BY day, document"
+            "SELECT {KEPT_FIELDS} FROM posting_intake WHERE {READ_IN} ORDER BY day, document"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let kept: Vec<Kept> = response.take(0).map_err(AppError::from)?;

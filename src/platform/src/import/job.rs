@@ -640,6 +640,34 @@ pub async fn job(handle: &Handle, id: &str) -> Result<Job> {
         .ok_or_else(|| AppError::not_found("imports.not_found").on_field("id"))
 }
 
+/// The company a job is of: the one its file is kept in, which is the one it
+/// was started in. A file that is gone leaves the only company the job may
+/// write to, where it has one. None in a workspace with one company.
+pub(crate) async fn job_company(handle: &Handle, id: &str) -> Result<Option<String>> {
+    if !crate::registry::tells_companies_apart(handle).await? {
+        return Ok(None);
+    }
+    if let Some(file) = stored(handle, id).await?.file
+        && let Some(company) = company::reads_record(handle, "attachment", &file)
+            .await?
+            .flatten()
+    {
+        return Ok(Some(company));
+    }
+    let companies: Vec<Vec<String>> = handle
+        .conn()
+        .query("SELECT VALUE companies ?? [] FROM type::record('import_job', $id)")
+        .bind(("id", id.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    Ok(match companies.concat().as_slice() {
+        [only] => Some(only.clone()),
+        _ => None,
+    })
+}
+
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
 pub(super) struct Stored {
     pub(super) action: String,

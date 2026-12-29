@@ -32,8 +32,11 @@
 
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
+
+use crate::actions::THROUGH_INSTRUMENT;
 
 /// What the gate answers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,15 +190,19 @@ async fn instrument(
     let Some(found) = xlarge_module_equipment::published::by_id(handle, equipment_id).await? else {
         return Ok(None);
     };
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(id) AS id, state,
                     IF current = NONE THEN NONE ELSE record::id(current) END AS record,
                     current.revision AS revision, current.outcome AS outcome,
                     current.calibrated_on AS calibrated_on, current.due_on AS due_on
-             FROM calibration WHERE equipment = type::record('equipment', $id)",
-        )
+             FROM calibration
+             WHERE equipment = type::record('equipment', $id) AND {THROUGH_INSTRUMENT}"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("id", equipment_id.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -247,15 +254,19 @@ pub async fn lock_status(handle: &Handle, equipment_id: &str, on_day: &str) -> R
 /// the crisis centre): an active programme on an instrument not put away
 /// whose current record is not a pass valid that day.
 pub async fn out_of_calibration(handle: &Handle, on_day: &str) -> Result<i64> {
+    let (open, companies) = company::bound(handle);
     let mut found = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT count() AS n FROM calibration
                  WHERE state = 'active' AND equipment.archived = false
                    AND NOT (current.outcome = 'pass' AND current.calibrated_on <= $today
                             AND current.due_on >= $today)
-                 GROUP ALL",
-        )
+                   AND {THROUGH_INSTRUMENT}
+                 GROUP ALL"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("today", on_day.to_string()))
         .await
         .map_err(AppError::from)?;

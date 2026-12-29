@@ -8,8 +8,8 @@ use crate::model::{
 };
 
 use super::{
-    day, due, enrol, figures, get, list, lock_status, overview, reading, readings, record, reissue,
-    retire, update, usable,
+    THROUGH_INSTRUMENT, day, due, enrol, figures, get, list, lock_status, overview, reading,
+    readings, record, reissue, retire, update, usable,
 };
 
 // ─────────────────────────────── the doors ───────────────────────────
@@ -51,10 +51,11 @@ async fn due_on_the_month(
     ctx: &xlarge_platform::context::Ctx,
     range: xlarge_platform::calendar::Range,
 ) -> Result<serde_json::Value> {
+    let (open, companies) = xlarge_platform::company::bound(ctx.handle());
     let mut found = ctx
         .handle()
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(equipment) AS id, current.due_on AS day,
                     string::concat(equipment.code, ' ', equipment.name) AS title,
                     'screen:equipment.item' AS screen,
@@ -62,8 +63,11 @@ async fn due_on_the_month(
                  FROM calibration
                  WHERE state = 'active' AND current != NONE AND equipment != NONE
                    AND current.due_on >= $from AND current.due_on <= $to
-                 ORDER BY day",
-        )
+                   AND {THROUGH_INSTRUMENT}
+                 ORDER BY day"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("from", range.from))
         .bind(("to", range.to))
         .bind(("today", ctx.today().to_string()))

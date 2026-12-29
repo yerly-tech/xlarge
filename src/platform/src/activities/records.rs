@@ -54,39 +54,18 @@ pub async fn of(ctx: &Ctx, input: &Value) -> Result<Vec<Activity>> {
         .collect())
 }
 
-/// Whether this record is a company document the caller may not read.
-/// A record that is not there is not hidden: an activity may name one that
-/// does not exist yet. A table this database has no company column for is
-/// not hidden either.
+/// Whether this record is a company document the caller may not read: its
+/// own company's, or that of the record it is reached through. A record that
+/// is not there is not hidden: an activity may name one that does not exist
+/// yet. A table every company shares is not hidden either.
 async fn parent_hidden(ctx: &Ctx, table: &str, id: &str) -> Result<bool> {
-    if ctx.sees_every_company() || !crate::company::TAGGED.contains(&table) {
+    if ctx.sees_every_company() {
         return Ok(false);
     }
-    let mut response = match ctx
-        .handle()
-        .conn()
-        .query(
-            "SELECT VALUE record::id(company ?? type::record('company', 'the'))
-             FROM ONLY type::record($table, $id)",
-        )
-        .bind(("table", table.to_string()))
-        .bind(("id", id.to_string()))
-        .await
-    {
-        Ok(response) => response,
-        // No such table in this workspace: there is no company to refuse.
-        Err(err) if missing_table(&err.to_string()) => return Ok(false),
-        Err(err) => return Err(AppError::from(err)),
-    };
-    let company: Option<String> = match response.take(0) {
-        Ok(company) => company,
-        Err(err) if missing_table(&err.to_string()) => return Ok(false),
-        Err(err) => return Err(AppError::from(err)),
-    };
-    let Some(company) = company.filter(|company| !company.is_empty()) else {
-        return Ok(false);
-    };
-    Ok(!ctx.companies().contains(&company))
+    let company = crate::company::reads_record(ctx.handle(), table, id).await?;
+    Ok(company
+        .flatten()
+        .is_some_and(|company| !ctx.companies().contains(&company)))
 }
 
 pub(crate) fn missing_table(text: &str) -> bool {

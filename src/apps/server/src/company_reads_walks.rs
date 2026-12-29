@@ -20,6 +20,7 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::similar;
 
 use crate::walk_helpers::{Fixture, ready};
+use crate::workspace_tables::WORKSPACE;
 
 const PASSWORD: &str = "a long enough password";
 
@@ -108,6 +109,9 @@ impl Schema {
         }
         if SHARED.iter().any(|(shared, _)| *shared == table) {
             return None;
+        }
+        if let Some((link, parent)) = company::reached_through(table) {
+            return Some((link.into(), parent.into()));
         }
         let links: Vec<(&String, &String)> = self
             .fields
@@ -399,6 +403,68 @@ async fn the_assistants_name_index_holds_the_readers_companies_only() {
         );
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Every table of the build says whose its rows are, in one place and once: it
+/// carries the company, it hangs from a record that does, or the whole
+/// workspace shares it for a reason somebody wrote down. The schema is the one
+/// a workspace really has, so a new table is asked the day it is added.
+#[tokio::test]
+async fn every_table_is_a_company_s_or_the_workspace_s_on_purpose() {
+    let (_fixture, schema) = two_companies().await;
+    let mut wrong = Vec::new();
+    let mut shared = BTreeSet::new();
+    for (why, tables) in WORKSPACE {
+        assert!(!why.is_empty(), "a shared table needs a reason: {tables}");
+        for table in tables.split_whitespace() {
+            if !schema.tables.contains_key(table) {
+                wrong.push(format!("{table}: shared, and no such table"));
+            }
+            if !shared.insert(table) {
+                wrong.push(format!("{table}: shared twice"));
+            }
+        }
+    }
+    for table in schema.tables.keys() {
+        let tagged = TAGGED.contains(&table.as_str());
+        let through = company::reached_through(table);
+        let said = [tagged, through.is_some(), shared.contains(table.as_str())];
+        match said.iter().filter(|said| **said).count() {
+            1 => {}
+            0 => {
+                let links: BTreeSet<&String> = schema.fields[table].values().flatten().collect();
+                wrong.push(format!(
+                    "{table}: nobody says whose it is; it links to {links:?}"
+                ));
+            }
+            _ => wrong.push(format!("{table}: said to be more than one of these")),
+        }
+        let leads = |field: &str, to: &str| {
+            schema.fields[table]
+                .get(field)
+                .is_some_and(|tables| tables.iter().any(|table| table == to))
+        };
+        if tagged {
+            let (field, to) = schema.owner(table, 1).expect("a tagged table");
+            if !leads(&field, &to) {
+                wrong.push(format!("{table}: tagged, and {field} is not a {to}"));
+            }
+        }
+        if let Some((link, parent)) = through {
+            if !leads(link, parent) {
+                wrong.push(format!("{table}: {link} does not lead to {parent}"));
+            }
+            if parent != "company" && !company::places(parent) {
+                wrong.push(format!("{table}: {parent} has no company to give"));
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "say whose the rows are, in `TAGGED` or `REACHED_THROUGH` \
+         (src/platform/src/company.rs) or in `WORKSPACE` (workspace_tables.rs):\n{}",
+        wrong.join("\n")
+    );
 }
 
 /// Kinds of record a write is about that every company shares on purpose,

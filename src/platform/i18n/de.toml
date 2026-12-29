@@ -115,6 +115,7 @@
 "approvals.not_asked" = "Beim Anfordern der Freigabe ist bei uns etwas schiefgelaufen."
 "approvals.not_senior_enough" = "Dieser Schritt verlangt jemanden in einer höheren Position als Ihrer."
 "approvals.write_company_changed" = "Der Vorgang gehört jetzt zu einer anderen Firma. Bitte erneut zur Genehmigung vorlegen."
+"approvals.no_such_record" = "Diesen Datensatz gibt es nicht, daher wurde niemand um Freigabe gebeten."
 "approvals.of_another_company" = "Diese Anfrage gehört zu einer anderen Firma. Wechseln Sie zu dieser Firma, um zu entscheiden."
 "approvals.read" = "Ansehen, was auf eine Entscheidung wartet"
 "approvals.approve" = "Wartendes freigeben oder ablehnen"

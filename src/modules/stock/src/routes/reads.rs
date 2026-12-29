@@ -7,6 +7,8 @@ use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
+use crate::WAREHOUSE_AND;
+
 /// A transfer a route opened, or the backorder of one.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
@@ -93,13 +95,18 @@ pub async fn lines_of(handle: &Handle, picking: &str) -> Result<Vec<PickingLine>
     response.take(0).map_err(AppError::from)
 }
 
-/// The requests a demand opened.
+/// The requests a demand opened. A request belongs to its warehouse's company
+/// (spec 189), here and in the two reads below.
 pub async fn procurements_of(handle: &Handle, origin: &str) -> Result<Vec<Procurement>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {PROCUREMENT_FIELDS} FROM stock_procurement WHERE origin = $origin ORDER BY kind"
+            "SELECT {PROCUREMENT_FIELDS} FROM stock_procurement
+             WHERE origin = $origin{WAREHOUSE_AND} ORDER BY kind"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("origin", origin.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -109,19 +116,16 @@ pub async fn procurements_of(handle: &Handle, origin: &str) -> Result<Vec<Procur
 /// Every procurement, newest first, or only those in one state.
 pub async fn procurements(handle: &Handle, state: Option<&str>) -> Result<Vec<Procurement>> {
     let state = state.map(str::trim).filter(|state| !state.is_empty());
-    let response = if state.is_some() {
-        handle.conn().query(format!(
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .conn()
+        .query(format!(
             "SELECT {PROCUREMENT_FIELDS} FROM stock_procurement
-                 WHERE state = $state ORDER BY state, id DESC"
+             WHERE (($state ?? NONE) = NONE OR state = $state){WAREHOUSE_AND} ORDER BY state, id DESC"
         ))
-    } else {
-        handle.conn().query(format!(
-            "SELECT {PROCUREMENT_FIELDS} FROM stock_procurement
-             ORDER BY state, id DESC"
-        ))
-    };
-    let mut response = response
         .bind(("state", state.map(str::to_string)))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let mut rows: Vec<Procurement> = response.take(0).map_err(AppError::from)?;
@@ -151,11 +155,15 @@ pub async fn procurement_of(handle: &Handle, id: &str) -> Result<Procurement> {
     if id.is_empty() {
         return Err(AppError::not_found("stock.no_such_procurement"));
     }
+    let (open, companies) = company::bound(handle);
     let mut found = handle
         .conn()
         .query(format!(
-            "SELECT {PROCUREMENT_FIELDS} FROM type::record('stock_procurement', $id)"
+            "SELECT {PROCUREMENT_FIELDS} FROM type::record('stock_procurement', $id)
+             WHERE true{WAREHOUSE_AND}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("id", id.to_string()))
         .await
         .map_err(AppError::from)?;

@@ -2,6 +2,7 @@
 //! it. A person who belongs only to one company does not see another's.
 
 use rust_decimal::Decimal;
+use serde_json::json;
 
 use xlarge_module_pos::counter;
 use xlarge_module_pos::model::{
@@ -16,6 +17,7 @@ use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::files::Store;
 use xlarge_platform::identity;
 use xlarge_platform::page::Page;
+use xlarge_platform::registry::Registry;
 
 use crate::rules::{self, ready};
 
@@ -687,6 +689,11 @@ async fn another_companys_kitchen_tables_and_quick_keys_stay_behind_its_till() -
     assert!(refused.is_err(), "refused another company's guest order");
     let pending = published::guest_order_row(&world.handle, &guest.id).await?;
     assert_eq!(pending.state, "pending");
+    let opened = published::guest_order_row(clerk.handle(), &guest.id).await;
+    assert_eq!(
+        opened.expect_err("another company's guest order").code,
+        "pos.no_such_guest_order"
+    );
 
     let removed =
         counter::remove_quick_key(clerk.handle(), QuickKeyGone { id: key.id.clone() }).await;
@@ -699,6 +706,14 @@ async fn another_companys_kitchen_tables_and_quick_keys_stay_behind_its_till() -
     )
     .await?;
     assert_eq!(keys.len(), 1);
+    let theirs = counter::quick_keys(
+        clerk.handle(),
+        QuickKeyFilter {
+            till: south_till.id.clone(),
+        },
+    )
+    .await?;
+    assert!(theirs.is_empty(), "another company's quick keys were shown");
 
     let planted = restaurant::add_table(
         clerk.handle(),
@@ -722,4 +737,354 @@ fn money(values: &[String]) -> Decimal {
     Decimal::from_str_exact(values[0].trim().trim_end_matches("dec"))
         .unwrap_or_else(|_| panic!("not money: {}", values[0]))
         .normalize()
+}
+
+/// What is wrong with a refusal, if anything. `asked` names another company's
+/// record where it says THEIRS; the answer has to be `refusal`, and word for
+/// word what the same question about a record that is not there is answered.
+async fn wrongly_refused(
+    registry: &Registry,
+    who: &Ctx,
+    (action, asked, theirs, refusal): (&str, serde_json::Value, &str, &str),
+) -> Option<String> {
+    let mut told = Vec::new();
+    for about in [theirs, "not-there"] {
+        let asked = asked.to_string().replace("THEIRS", about);
+        let asked = serde_json::from_str(&asked).expect("an input");
+        told.push(match registry.call(who, action, asked).await {
+            Ok(answer) => format!("answered {answer}"),
+            Err(err) => format!(
+                "{} {} {:?} {:?}",
+                err.code, err.status, err.field, err.params
+            )
+            .replace(about, "it"),
+        });
+    }
+    let refused = told[0].starts_with(&format!("{refusal} "));
+    (!refused || told[0] != told[1]).then(|| format!("{action} of {theirs}: {told:?}"))
+}
+
+/// What one company has at its till: a table and its menu code, a quick key, a
+/// guest's order, an open order and its kitchen ticket, and the kiosk's code.
+struct Counter {
+    till: String,
+    table: String,
+    menu: String,
+    key: String,
+    guest: String,
+    sale: String,
+    ticket: String,
+    kiosk: String,
+}
+
+fn text(value: &serde_json::Value) -> String {
+    value.as_str().expect("a text").to_string()
+}
+
+async fn at_the_counter(
+    registry: &Registry,
+    world: &rules::World,
+    who: &Ctx,
+    (till, floor, product): (&str, &str, &str),
+) -> Result<Counter> {
+    let table = registry
+        .call(
+            who,
+            "pos.add_table",
+            json!({ "floor": floor, "till": till, "name": format!("Table of {till}") }),
+        )
+        .await?;
+    let key = registry
+        .call(
+            who,
+            "pos.add_quick_key",
+            json!({ "till": till, "product": product }),
+        )
+        .await?;
+    let guest = published::guest_order(
+        &world.handle,
+        table["qrToken"].as_str().expect("a menu code"),
+        serde_json::from_value(json!({ "lines": [{ "sku": "PAPER", "qty": "1" }] }))
+            .expect("an order"),
+    )
+    .await?;
+    let opened = registry
+        .call(who, "pos.open_table", json!({ "id": table["id"] }))
+        .await?;
+    let sale = registry
+        .call(
+            who,
+            "pos.add_line",
+            json!({ "id": opened["id"], "version": opened["version"], "product": "PAPER", "qty": "1" }),
+        )
+        .await?;
+    let tickets = registry
+        .call(
+            who,
+            "pos.send_to_kitchen",
+            json!({ "id": sale["id"], "version": sale["version"] }),
+        )
+        .await?;
+    let kiosk = registry
+        .call(who, "pos.open_kiosk", json!({ "id": till }))
+        .await?;
+    Ok(Counter {
+        till: till.to_string(),
+        table: text(&table["id"]),
+        menu: text(&table["qrToken"]),
+        key: text(&key["id"]),
+        guest: guest.id,
+        sale: text(&sale["id"]),
+        ticket: text(&tickets[0]["id"]),
+        kiosk: text(&kiosk["code"]),
+    })
+}
+
+/// Everything a refused write could have touched.
+async fn at_the_tills(handle: &xlarge_platform::db::Handle) -> Result<Option<String>> {
+    handle
+        .conn()
+        .query(
+            "RETURN <string> [(SELECT * FROM pos_quick_key ORDER BY id),
+                 (SELECT * FROM pos_table ORDER BY id),
+                 (SELECT * FROM pos_guest_order ORDER BY id),
+                 (SELECT * FROM pos_kitchen_ticket ORDER BY id),
+                 (SELECT * FROM pos_kiosk_code ORDER BY id),
+                 (SELECT * FROM pos_sale ORDER BY id)]",
+        )
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)
+}
+
+/// Every door on quick keys, tables, their menu codes and guests' orders,
+/// asked by a person of one company about the other's till, both ways.
+#[tokio::test]
+async fn a_till_and_what_hangs_from_it_are_not_there_for_the_other_company() -> Result<()> {
+    let world = ready().await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_pos::actions::definitions())?;
+    let mut people = Vec::new();
+    world
+        .handle
+        .conn()
+        .query("CREATE type::record('company', 'south') SET name = 'South'")
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    for companies in [&["the"][..], &["south"][..], &["the", "south"][..]] {
+        let email = format!("{}@example.com", companies.join("-"));
+        let person = identity::create_user(
+            &world.handle,
+            identity::NewUser {
+                email: email.clone(),
+                name: "Somebody".into(),
+                role: identity::Role::Owner,
+                password: Some("a long enough password".into()),
+            },
+        )
+        .await?;
+        for company in companies {
+            identity::add_company_member(&world.handle, company, &person.id).await?;
+        }
+        let grant = identity::sign_in(&world.handle, &email, "a long enough password").await?;
+        people.push(open_as(&world.db, &grant.token).await?);
+    }
+    let [first, south, both] = &people[..] else {
+        panic!("three people");
+    };
+    let south_till = registry
+        .call(
+            south,
+            "pos.add_till",
+            json!({ "name": "South counter", "shelf": "STOCK" }),
+        )
+        .await?;
+    let south_till = text(&south_till["id"]);
+    registry
+        .call(
+            south,
+            "pos.open_session",
+            json!({ "till": south_till, "openingCash": "0" }),
+        )
+        .await?;
+    let floor = registry
+        .call(both, "pos.add_floor", json!({ "name": "Ground floor" }))
+        .await?;
+    let floor = text(&floor["id"]);
+    let products: Vec<String> = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM product WHERE sku = 'PAPER'")
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    let product = products[0].as_str();
+    let of_first = at_the_counter(&registry, &world, first, (&world.till, &floor, product)).await?;
+    let of_south = at_the_counter(&registry, &world, south, (&south_till, &floor, product)).await?;
+
+    let before = at_the_tills(&world.handle).await?;
+    let mut wrong = Vec::new();
+    for (who, other) in [(first, &of_south), (south, &of_first)] {
+        let (till, table, guest) = (&other.till, &other.table, &other.guest);
+        let version = published::guest_order_row(&world.handle, guest)
+            .await?
+            .version;
+        for row in [
+            (
+                "pos.add_quick_key",
+                json!({ "till": "THEIRS", "product": product }),
+                till,
+                "pos.no_such_till",
+            ),
+            (
+                "pos.remove_quick_key",
+                json!({ "id": "THEIRS" }),
+                &other.key,
+                "pos.no_such_quick_key",
+            ),
+            (
+                "pos.table",
+                json!({ "id": "THEIRS" }),
+                table,
+                "pos.no_such_table",
+            ),
+            (
+                "pos.open_table",
+                json!({ "id": "THEIRS" }),
+                table,
+                "pos.no_such_table",
+            ),
+            (
+                "pos.add_table",
+                json!({ "floor": floor, "till": "THEIRS", "name": "Planted" }),
+                till,
+                "pos.no_such_till",
+            ),
+            (
+                "pos.guest_order",
+                json!({ "id": "THEIRS" }),
+                guest,
+                "pos.no_such_guest_order",
+            ),
+            (
+                "pos.accept_guest_order",
+                json!({ "id": "THEIRS", "version": version }),
+                guest,
+                "pos.no_such_guest_order",
+            ),
+            (
+                "pos.refuse_guest_order",
+                json!({ "id": "THEIRS", "version": version }),
+                guest,
+                "pos.stale",
+            ),
+            (
+                "pos.advance_ticket",
+                json!({ "id": "THEIRS", "version": 1, "state": "ready" }),
+                &other.ticket,
+                "pos.stale",
+            ),
+            (
+                "pos.send_to_kitchen",
+                json!({ "id": "THEIRS", "version": 3 }),
+                &other.sale,
+                "pos.no_such_sale",
+            ),
+            (
+                "pos.sale",
+                json!({ "id": "THEIRS" }),
+                &other.sale,
+                "pos.no_such_sale",
+            ),
+            (
+                "pos.open_kiosk",
+                json!({ "id": "THEIRS" }),
+                till,
+                "pos.no_such_till",
+            ),
+            (
+                "pos.customer_display",
+                json!({ "id": "THEIRS" }),
+                till,
+                "pos.no_such_till",
+            ),
+        ] {
+            let (action, asked, theirs, refusal) = row;
+            wrong.extend(wrongly_refused(&registry, who, (action, asked, theirs, refusal)).await);
+        }
+        let keys = registry
+            .call(who, "pos.quick_keys", json!({ "till": till }))
+            .await?;
+        assert_eq!(keys, json!([]), "as a till that is not there");
+        for (action, asked) in [
+            ("pos.tables", json!({})),
+            ("pos.tables", json!({ "floor": floor })),
+            ("pos.guest_orders", json!({})),
+            ("pos.guest_orders", json!({ "state": "pending" })),
+            ("pos.kitchen_tickets", json!({})),
+            ("pos.kitchen_tickets", json!({ "table": table })),
+        ] {
+            let told = registry.call(who, action, asked).await?.to_string();
+            for word in [
+                till,
+                table,
+                guest,
+                &other.menu,
+                &other.kiosk,
+                &other.sale,
+                &other.ticket,
+            ] {
+                if told.contains(word.as_str()) {
+                    wrong.push(format!("{action} shows {word}: {told}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(
+        at_the_tills(&world.handle).await?,
+        before,
+        "a refused write wrote"
+    );
+
+    // Each on their own, somebody of both, and the server's own handle.
+    for (who, own) in [
+        (first, &of_first),
+        (south, &of_south),
+        (both, &of_first),
+        (both, &of_south),
+    ] {
+        let table = registry
+            .call(who, "pos.table", json!({ "id": own.table }))
+            .await?;
+        assert_eq!(table["qrToken"], json!(own.menu));
+        let keys = registry
+            .call(who, "pos.quick_keys", json!({ "till": own.till }))
+            .await?;
+        assert_eq!(keys[0]["id"], json!(own.key));
+        registry
+            .call(who, "pos.guest_order", json!({ "id": own.guest }))
+            .await?;
+        assert!(
+            published::guest_order_row(&world.handle, &own.guest)
+                .await
+                .is_ok()
+        );
+    }
+    for own in [&of_first, &of_south] {
+        registry
+            .call(
+                both,
+                "pos.accept_guest_order",
+                json!({ "id": own.guest, "version": 1 }),
+            )
+            .await?;
+        registry
+            .call(both, "pos.remove_quick_key", json!({ "id": own.key }))
+            .await?;
+    }
+    Ok(())
 }

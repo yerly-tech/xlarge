@@ -482,6 +482,33 @@ async fn stored(
     found.take(0).map_err(AppError::from)
 }
 
+/// The company of what a letter is about: the record its subject names, else
+/// the invoice, else the file it posts. The subject and the invoice's number are
+/// a person's own words too, so one that no record goes by says nothing here.
+pub async fn letter_company(
+    handle: &xlarge_platform::db::Handle,
+    input: serde_json::Value,
+) -> Result<Option<String>> {
+    use xlarge_platform::registry::record_company;
+    let text = |field: &str| input[field].as_str().filter(|said| !said.trim().is_empty());
+    let subject = text("subject").and_then(|about| about.split_once(':'));
+    let named = [
+        subject.map(|(kind, id)| (kind.trim(), id, "subject")),
+        text("invoice").map(|id| ("invoice", id, "invoice")),
+    ];
+    for (kind, id, field) in named.into_iter().flatten() {
+        match record_company(handle, kind, id, field).await {
+            Ok(None) => {}
+            Err(err) if err.code == "approvals.no_such_record" => {}
+            found => return found,
+        }
+    }
+    match text("file") {
+        Some(file) => record_company(handle, "attachment", file, "file").await,
+        None => Ok(None),
+    }
+}
+
 /// Post one letter: read the PDF this workspace already keeps, send it once,
 /// and keep the provider's reference and its state.
 pub async fn post_letter(ctx: &xlarge_platform::context::Ctx, input: Posting) -> Result<Dispatch> {

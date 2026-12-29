@@ -705,3 +705,16 @@ const fn statement_company(action: &'static str) -> WriteCompany {
         },
     }
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: WRITE_COMPANIES,
+        records: &[],
+        current: &[
+            "bank.add_account",
+            "bank.add_reconcile_rule",
+            "bank.cheques_due",
+            "bank.match_all",
+        ],
+    };

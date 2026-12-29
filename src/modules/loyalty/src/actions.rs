@@ -140,3 +140,11 @@ const fn for_document(action: &'static str) -> WriteCompany {
         },
     }
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: WRITE_COMPANIES,
+        records: &[],
+        current: &["loyalty.add_program"],
+    };
