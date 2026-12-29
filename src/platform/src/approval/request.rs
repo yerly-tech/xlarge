@@ -187,7 +187,7 @@ pub(crate) async fn asked_for_write(
     ctx: &Ctx,
     action: &str,
     input: &serde_json::Value,
-    source: Option<&crate::registry::WriteCompany>,
+    source: Option<&crate::registry::WriteSource>,
 ) -> Result<Option<serde_json::Value>> {
     let subject = any_write(action);
     if !applies(ctx.handle(), &subject, None, Decimal::ZERO).await? {
@@ -198,7 +198,7 @@ pub(crate) async fn asked_for_write(
     // redirect the request away from the account or shelf it will use.
     let about = input["id"]
         .as_str()
-        .filter(|_| source.is_none_or(|s| s.fields.contains(&"id")));
+        .filter(|_| source.is_none_or(|source| source.is_about_its_id()));
     let asking = Asking {
         subject: &subject,
         transition: None,
@@ -224,7 +224,7 @@ pub(crate) async fn asked_for_write(
 pub(crate) async fn write_destination(
     ctx: &Ctx,
     input: &serde_json::Value,
-    source: Option<&crate::registry::WriteCompany>,
+    source: Option<&crate::registry::WriteSource>,
 ) -> Result<Option<String>> {
     if let Some(source) = source {
         source.company(ctx, input).await

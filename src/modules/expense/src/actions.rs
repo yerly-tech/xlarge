@@ -536,3 +536,19 @@ pub fn definitions() -> Vec<ActionDef> {
         },
     ]
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[xlarge_platform::registry::WriteCompany {
+            action: "expense.settle_advance",
+            fields: &["advance"],
+            resolve: |ctx, input| Box::pin(advances::company_named(ctx.handle(), input)),
+        }],
+        records: &[],
+        current: &[
+            "expense.add_card",
+            "expense.add_category",
+            "expense.grant_advance",
+        ],
+    };

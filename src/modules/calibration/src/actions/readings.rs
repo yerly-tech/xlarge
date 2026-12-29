@@ -1,4 +1,5 @@
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
@@ -7,7 +8,7 @@ use xlarge_platform::wire::tidy;
 
 use crate::model::{NewReading, Reading, Reissue};
 
-use super::{READING_FIELDS, day, due_after, instrument};
+use super::{READING_FIELDS, THROUGH_INSTRUMENT, THROUGH_PROGRAMME, day, due_after, instrument};
 
 // ────────────────────────────── readings ─────────────────────────────
 
@@ -24,13 +25,16 @@ pub async fn record(
     input: NewReading,
 ) -> Result<serde_json::Value> {
     let found = instrument(handle, &input.equipment).await?;
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(id) AS id, state, interval_days FROM calibration
-             WHERE equipment = type::record('equipment', $id)",
-        )
+             WHERE equipment = type::record('equipment', $id) AND {THROUGH_INSTRUMENT}"
+        ))
         .bind(("id", found.id.clone()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let programmes: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
@@ -107,13 +111,18 @@ struct Recorded {
     current: bool,
 }
 
+/// One reading. Another company's is not found, as one that is not there.
 pub async fn reading(handle: &Handle, id: &str) -> Result<Reading> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {READING_FIELDS} FROM type::record('calibration_record', $id)"
+            "SELECT {READING_FIELDS} FROM type::record('calibration_record', $id)
+             WHERE {THROUGH_PROGRAMME}"
         ))
         .bind(("id", id.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let row: Option<Reading> = response.take(0).map_err(AppError::from)?;
@@ -184,7 +193,12 @@ pub async fn reissue(handle: &Handle, by: &str, today: &str, input: Reissue) -> 
 
 /// A programme's readings, revisions included, newest first.
 pub async fn readings(handle: &Handle, page: Page, calibration: &str) -> Result<Listing<Reading>> {
-    xlarge_platform::page::read(
+    let mut binds = vec![(
+        "calibration",
+        serde_json::Value::String(calibration.to_string()),
+    )];
+    company::extend_binds(handle, &mut binds);
+    xlarge_platform::page::read_editor(
         handle,
         Source {
             table: "calibration_record",
@@ -192,13 +206,13 @@ pub async fn readings(handle: &Handle, page: Page, calibration: &str) -> Result<
             order_by: "created_at",
             sort_key: SortKey::Time,
             newest_first: true,
-            filter: &["calibration = type::record('calibration', $calibration)"],
+            filter: &[
+                "calibration = type::record('calibration', $calibration)",
+                THROUGH_PROGRAMME,
+            ],
         },
         &page,
-        vec![(
-            "calibration",
-            serde_json::Value::String(calibration.to_string()),
-        )],
+        binds,
         |row: &Reading| Cursor::at(row.created_at.to_rfc3339(), row.id.clone()),
     )
     .await

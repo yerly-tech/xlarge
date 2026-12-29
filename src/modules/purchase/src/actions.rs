@@ -60,3 +60,28 @@ pub fn definitions() -> Vec<ActionDef> {
     defs.extend(matrix::definitions());
     defs
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[
+            ("purchase.add_quote", "id", "rfq"),
+            ("purchase.award", "id", "rfq_quote"),
+            ("purchase.close_rfq", "id", "rfq"),
+            ("purchase.hold_bill", "id", "purchase_order"),
+            ("purchase.note_waybill", "id", "purchase_order"),
+            ("purchase.open_rfq", "id", "rfq"),
+            ("purchase.order_from_rfq", "id", "rfq"),
+            ("purchase.return_to_supplier", "receipt", "purchase_receipt"),
+        ],
+        current: &[
+            "purchase.add_blanket",
+            "purchase.add_rfq",
+            "purchase.approve",
+            "purchase.create_order",
+            "purchase.evaluate",
+            "purchase.order_from_request",
+            "purchase.set_supplier_price",
+        ],
+    };

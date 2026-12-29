@@ -290,3 +290,36 @@ pub fn definitions() -> Vec<ActionDef> {
         },
     ]
 }
+
+/// A job on an instrument follows it; a job on none is the current company's.
+const WRITE_COMPANIES: &[xlarge_platform::registry::WriteCompany] =
+    &[xlarge_platform::registry::WriteCompany {
+        action: "work_orders.create",
+        fields: &["instrument"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let named = xlarge_platform::wire::read(input["instrument"].clone())?;
+                match crate::jobs::an_instrument(ctx, named).await? {
+                    Some(id) => {
+                        let handle = ctx.handle();
+                        xlarge_platform::registry::record_company(
+                            handle,
+                            "equipment",
+                            &id,
+                            "instrument",
+                        )
+                        .await
+                    }
+                    None => Ok(None),
+                }
+            })
+        },
+    }];
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: WRITE_COMPANIES,
+        records: &[],
+        current: &[],
+    };

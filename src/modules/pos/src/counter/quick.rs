@@ -11,14 +11,19 @@ use crate::model::{NewQuickKey, QuickKey, QuickKeyFilter, QuickKeyGone};
 const QUICK_FIELDS: &str = "record::id(id) AS id, record::id(till) AS till, \
      record::id(product) AS product, product.sku AS sku, product.name AS name, position";
 
-/// A till's favourite products, in their order.
+/// A till's favourite products, in their order. Another company's till has
+/// none to show.
 pub async fn quick_keys(handle: &Handle, filter: QuickKeyFilter) -> Result<Vec<QuickKey>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
             "SELECT {QUICK_FIELDS} FROM pos_quick_key
-             WHERE till = type::record('pos_till', $till) ORDER BY position, id"
+             WHERE till = type::record('pos_till', $till) AND {THROUGH_TILL}
+             ORDER BY position, id"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("till", filter.till))
         .await
         .map_err(AppError::from)?;

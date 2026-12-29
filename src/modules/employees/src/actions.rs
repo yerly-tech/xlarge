@@ -108,3 +108,30 @@ pub(crate) use doors::{answer, author};
 pub use hour_cost::{hour_cost, set_hour_cost};
 pub use positions::{add_position, position, positions, set_position_archived, update_position};
 pub use seed::{seed, seed_positions};
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &[
+            "employees.add_contract",
+            "employees.add_leaving_reason",
+            "employees.add_position",
+            "employees.add_resume",
+            "employees.add_skill",
+            "employees.add_skill_type",
+            "employees.add_tag",
+            "employees.add_workplace",
+            "employees.create",
+            "employees.link_user",
+            "employees.set_hour_cost",
+            "employees.set_position_skill",
+            "employees.set_settings",
+            "employees.set_skill",
+            "employees.take_off_position_skill",
+            "employees.take_off_resume",
+            "employees.take_off_skill",
+            "employees.update_skill",
+        ],
+    };

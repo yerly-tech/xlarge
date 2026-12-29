@@ -57,3 +57,100 @@ pub fn definitions() -> Vec<ActionDef> {
     actions.extend(crate::plans::definitions());
     actions
 }
+
+use xlarge_platform::registry::{WriteCompany, record_company};
+
+const WRITE_COMPANIES: &[WriteCompany] = &[
+    // After another stage, or at the end of a pipeline; the first pipeline of
+    // the current company when neither is named.
+    WriteCompany {
+        action: "crm.add_stage",
+        fields: &["after", "pipeline"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                match named(
+                    &input,
+                    &[("after", "crm_stage"), ("pipeline", "crm_pipeline")],
+                ) {
+                    Some((field, kind, id)) => record_company(ctx.handle(), kind, id, field).await,
+                    None => Ok(None),
+                }
+            })
+        },
+    },
+    WriteCompany {
+        action: "crm.add_plan_step",
+        fields: &["plan", "id"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let plans = [("plan", "crm_activity_plan"), ("id", "crm_activity_plan")];
+                match named(&input, &plans) {
+                    Some((field, kind, id)) => record_company(ctx.handle(), kind, id, field).await,
+                    None => Ok(None),
+                }
+            })
+        },
+    },
+    WriteCompany {
+        action: "crm.send_whatsapp",
+        fields: &["record", "lead", "deal", "id"],
+        resolve: |ctx, input| Box::pin(crate::thread::company_named(ctx.handle(), input)),
+    },
+];
+
+/// The first of these fields that is filled in, in the order the write reads
+/// them, with the kind of record it names.
+fn named<'a>(
+    input: &'a serde_json::Value,
+    fields: &[(&'static str, &'static str)],
+) -> Option<(&'static str, &'static str, &'a str)> {
+    fields.iter().find_map(|&(field, kind)| {
+        input[field]
+            .as_str()
+            .filter(|id| !id.trim().is_empty())
+            .map(|id| (field, kind, id))
+    })
+}
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: WRITE_COMPANIES,
+        records: &[
+            ("crm.add_activity", "id", "crm_lead"),
+            ("crm.apply_activity_plan", "lead", "crm_lead"),
+            ("crm.archive_reason", "id", "crm_reason"),
+            ("crm.archive_reveal_rule", "id", "crm_reveal_rule"),
+            ("crm.archive_stage", "id", "crm_stage"),
+            ("crm.create", "stage", "crm_stage"),
+            ("crm.done_activity", "id", "crm_activity"),
+            ("crm.merge", "id", "crm_lead"),
+            ("crm.open_deal", "pipeline", "crm_pipeline"),
+            ("crm.quote", "id", "crm_lead"),
+            ("crm.remove_stage", "id", "crm_stage"),
+            ("crm.rename_stage", "id", "crm_stage"),
+            ("crm.restore_stage", "id", "crm_stage"),
+            ("crm.robot_quote", "deal", "crm_deal"),
+            ("crm.robot_remind", "deal", "crm_deal"),
+            ("crm.robot_todo", "deal", "crm_deal"),
+            ("crm.schedule_meeting", "deal|id", "crm_deal"),
+            ("crm.set_assign_rule", "team", "crm_team"),
+            ("crm.tag", "id", "crm_lead"),
+        ],
+        current: &[
+            "crm.activities_due",
+            "crm.add_activity_plan",
+            "crm.add_pipeline",
+            "crm.add_reason",
+            "crm.add_recurring_plan",
+            "crm.add_reveal_rule",
+            "crm.mine",
+            "crm.receive_whatsapp",
+            "crm.reveal_visitor",
+            "crm.set_form",
+            "crm.set_reveal",
+            "crm.set_team",
+            "crm.set_whatsapp",
+            "crm.stage_robot",
+        ],
+    };

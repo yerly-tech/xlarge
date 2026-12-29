@@ -274,3 +274,15 @@ pub fn definitions() -> Vec<ActionDef> {
         },
     ]
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[("subcontracting.create", "bill", "mfg_bill")],
+        current: &[
+            "subcontracting.issue_link",
+            "subcontracting.register",
+            "subcontracting.withdraw_link",
+        ],
+    };

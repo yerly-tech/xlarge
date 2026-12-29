@@ -124,6 +124,21 @@ use xlarge_platform::wire::read;
 pub const WRITE_COMPANIES: &[WriteCompany] = &[
     by_equipment("equipment.create_request"),
     by_equipment("equipment.create_plan"),
+    // A part follows the asset it is part of; an asset of its own is new.
+    WriteCompany {
+        action: "equipment.create",
+        fields: &["parent"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                match tidy(read(input["parent"].clone())?) {
+                    Some(code) => register::equipment_company(ctx.handle(), &code, "parent")
+                        .await
+                        .map(Some),
+                    None => Ok(None),
+                }
+            })
+        },
+    },
     WriteCompany {
         action: "equipment.report_fault",
         fields: &["equipment"],
@@ -179,3 +194,19 @@ const fn by_equipment(action: &'static str) -> WriteCompany {
         },
     }
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: WRITE_COMPANIES,
+        records: &[
+            ("equipment.archive_stage", "id", "maintenance_stage"),
+            ("equipment.restore_stage", "id", "maintenance_stage"),
+            ("equipment.update_stage", "id", "maintenance_stage"),
+        ],
+        current: &[
+            "equipment.add_stage",
+            "equipment.create_team",
+            "equipment.raise_due_requests",
+        ],
+    };

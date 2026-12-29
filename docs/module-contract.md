@@ -530,6 +530,7 @@ tenant.
 |---|---|---|
 | The request context | `ctx` | The tenant and the person, together. It cannot be built without both, so there is no call with an unknown caller. |
 | The database | `ctx.handle()` | Already pointed at this tenant's own database. There is no other one to name. |
+| Whose a row is | `company.rs` | Every table of a build is one of three (spec 189): it carries the company (`TAGGED`), it hangs from a record that does (`REACHED_THROUGH`: the table, its link, where that leads), or the whole workspace shares it for a reason written beside its name (`workspace_tables.rs` in the server crate). `every_table_is_a_company_s_or_the_workspace_s_on_purpose` reads the schema a workspace really has and fails for a table that is none of them. A query on a table that hangs from another names the parent's company itself (`equipment.company`, with the binds of `company::bound`) and stays on the editor connection: a company session does not see the other company's parent, reads its company as empty and takes the row for the first company's. |
 | Files | `ctx.files()` | Put bytes, get bytes, delete. A folder or a bucket; a module never learns which. `files::attach` records what a file is and what it belongs to. A file belongs to the company of the company-tagged record it is about, or else to the company its uploader works in, and a person narrowed to other companies neither lists, reads nor removes it (spec 189, `docs/invariants.md`). A caller that decides a file's company and the permission its readers need, as a scheduled report's run does, names both to `files::attach_walled`, which writes them with the row. What an upload is recorded as, who reads a file and whether the list of files is open are the product's to answer, not a module's (ADR 0031, spec 012): the door asks it before `files.attach`, `files.get` and `files.list` run, whoever called them. |
 | Permission | automatic | Checked in `Registry::call` from the permission on the action. A handler never checks a role. |
 | Entitlement | automatic | A module nobody granted cannot be called at all — every path, including an approved request's effect and the module's own alert rules. No row means denied. |
@@ -1068,12 +1069,30 @@ Both reads and each link in an outcome chain respect the calling module,
 the person's access and the inbox's company rule. A write gated as itself
 is visible only in the current company. A guest or stranger sees no requests.
 
-A gated write follows its record's company. A create normally uses the
-current company. When the write instead follows a related record, declare
-a `registry::WriteCompany` beside the action and register it with
-`declare_write_companies` when building the registry. Name only the fields
-needed for the lookup. Reuse the write's read of the account, shelf or
-other source. Return `None` only when the write uses the current company.
+Say in your `actions.rs`, beside `SUBJECTS`, whose managers each gated write
+asks: `COMPANIES`, a `registry::WriteCompanies`. Only a write that changes
+the record its `id` names, takes it by no other name, and has a line in
+`SUBJECTS`, needs none.
+
+- `records`: the write hangs on another record. Give the action, the field
+  that holds the parent's id and the parent's kind:
+  `("project.log_hours", "task|id", "project_task")`, with both names where
+  the field has an alias. The company is found by the platform's one rule, so
+  a parent with no company of its own needs one line in `REACHED_THROUGH` in
+  `company.rs`. A field left empty is the current company.
+- `lookups`: the module has to read the parent itself, because a code or a
+  second field names it. Write a `registry::WriteCompany`, name only the
+  fields the lookup needs, and reuse the write's own read of the account,
+  shelf or other source. A record named by its number is found here. Return
+  `None` only for the current company, and where
+  `registry::tells_companies_apart` says that the workspace has one.
+- `current`: the write makes something new that hangs on nothing, or changes
+  what every company shares. The asker's current company is asked.
+
+`every_gated_write_says_which_company_is_asked` names a write that says
+nothing, and one that also reads its record from a field `COMPANIES` does not
+say. It cannot see that a field takes a number as well as an id: give such a
+write a row in `a_request_waits_in_its_records_company_by_every_name`.
 An unknown or inaccessible source must fail before the request is queued.
 A field named `company` has no special meaning. On leads and visits it
 holds the name a person typed. The mail action `mail.set_reply_to`

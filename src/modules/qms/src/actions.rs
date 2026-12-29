@@ -36,3 +36,23 @@ fn onto<T: Serialize>(value: &T, screen: &str, id: &str) -> Result<serde_json::V
     answer["next"] = serde_json::json!({ "screen": screen, "about": { "id": id } });
     Ok(answer)
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &[
+            "qms.add_objective",
+            "qms.add_question",
+            "qms.add_risk",
+            "qms.add_survey",
+            "qms.answer_survey",
+            "qms.draft_review",
+            "qms.make_annual_report",
+            "qms.plan_audit",
+            "qms.record_result",
+            "qms.set_bands",
+            "qms.set_escalation",
+        ],
+    };

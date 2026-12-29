@@ -145,6 +145,16 @@ fn kind_of(kind: &str) -> Result<&'static str> {
     }
 }
 
+/// The table of the documents of this kind.
+pub(crate) fn table_of(kind: &str) -> Result<&'static str> {
+    Ok(match kind_of(kind)? {
+        "order" => "sales_order",
+        "lead" => "crm_lead",
+        "deal" => "crm_deal",
+        kind => kind,
+    })
+}
+
 async fn person(handle: &Handle, email: &str, field: &str) -> Result<String> {
     let email = email.trim();
     if email.is_empty() {
