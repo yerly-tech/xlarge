@@ -394,7 +394,7 @@ async fn a_sale_of_no_session_is_taken_back() {
         .conn()
         .query(
             "DEFINE FIELD OVERWRITE till_session ON pos_sale TYPE option<record<pos_session>>;
-             UPDATE type::record('pos_sale', $id) SET till_session = NONE;",
+             UPDATE type::record('pos_sale', $id) SET till_session = NONE, version += 1;",
         )
         .bind(("id", sale["id"].as_str().expect("an id").to_string()))
         .await
@@ -405,7 +405,7 @@ async fn a_sale_of_no_session_is_taken_back() {
         &s,
         &o,
         "pos.reverse",
-        json!({"id":sale["id"],"version":sold["version"],"reason":"Returned"}),
+        json!({"id":sale["id"],"version":sold["version"].as_i64().expect("a version") + 1,"reason":"Returned"}),
     )
     .await;
     assert_eq!(back["state"], "reversed");
