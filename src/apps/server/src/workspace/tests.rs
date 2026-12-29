@@ -627,3 +627,29 @@ fn grants_keep_exactly_the_complete_branches_of_random_dependency_graphs() {
         }
     }
 }
+
+/// A demo's day switches on what it shows, and a list or a code asks no plan:
+/// a wrong setting of the plans stops only what starts a workspace.
+#[test]
+fn only_a_workspace_made_or_put_back_asks_the_plans() {
+    use clap::Parser;
+    let asks = |words: &str| {
+        let words = std::iter::once("xlarge-server").chain(words.split(' '));
+        match crate::Cli::try_parse_from(words)
+            .expect("a command")
+            .command
+        {
+            crate::Command::Admin(admin) => admin.starts_a_workspace(),
+            _ => panic!("not an admin command"),
+        }
+    };
+    assert!(asks("admin tenant import --tenant a --file a.tar"));
+    for command in [
+        "admin demo-workspace --tenant a --owner o@example.com",
+        "admin user code --tenant a --email o@example.com",
+        "admin tenant list",
+        "admin actions",
+    ] {
+        assert!(!asks(command), "{command}");
+    }
+}

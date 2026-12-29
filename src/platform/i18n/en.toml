@@ -169,7 +169,7 @@
 "auth.field.reset_token" = "Reset code"
 "auth.action.set_new_password" = "Set the new password"
 "server.kind_missing_module" = "The {kind} kind names the {module} module, which this build does not ship."
-"auth.reset_no_mail" = "This server cannot send email. The workspace owner or a manager can set a new password for you. The server operator can print a sign-in code."
+"auth.reset_no_mail" = "This server cannot send email. Ask the person who runs the server for a sign-in code."
 "auth.reset_sent" = "If that address has an account, a message is on its way. It works once, for thirty minutes."
 "auth.reset_done" = "The password is set. Sign in with it."
 "auth.reset_unusable" = "That reset code does not work. Ask for another."

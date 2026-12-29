@@ -419,10 +419,19 @@ pub(crate) async fn grant_modules(
     };
     let (wanted, report) = match origin {
         Some(origin) => restore_grants(&manifests, may, &wants, origin),
-        None => (
-            dependencies(&manifests, &wants, may),
-            GrantReport::default(),
-        ),
+        None => {
+            let wanted = dependencies(&manifests, &wants, may);
+            let not_granted = manifests
+                .iter()
+                .filter(|m| m.edition == Edition::Enterprise && !wanted.contains(&m.key))
+                .map(|m| m.key.clone())
+                .collect();
+            let report = GrantReport {
+                not_granted,
+                ..GrantReport::default()
+            };
+            (wanted, report)
+        }
     };
     // Keep a row for each refusal too. A later boot must not mistake a
     // blocked dependent for a newly arrived preset module.

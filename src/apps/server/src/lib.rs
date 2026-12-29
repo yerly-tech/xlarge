@@ -757,6 +757,15 @@ enum Admin {
     Words(WordsCommand),
 }
 
+impl Admin {
+    fn starts_a_workspace(&self) -> bool {
+        matches!(
+            self,
+            Self::Tenant(TenantCommand::Create { .. } | TenantCommand::Import { .. })
+        )
+    }
+}
+
 /// Run this server with `extra` modules added to the community build.
 ///
 /// The community binary passes none. An enterprise binary passes its own
@@ -899,11 +908,16 @@ async fn run() -> Result<()> {
     {
         kinds::validate(&modules::manifests()?)?;
     }
-    if matches!(cli.command, Command::Admin(_)) {
-        xlarge_platform::plan::enable(workspace::plans_or_free(
-            std::env::var("XLARGE_PLANS").ok().as_deref(),
-            std::env::var("XLARGE_FREE_MODULES").ok().as_deref(),
-        )?);
+    if let Command::Admin(admin) = &cli.command {
+        // A workspace made or put back here starts as one made at the door
+        // does. No other command asks the plans, the demo's included: it
+        // switches on what it shows.
+        if admin.starts_a_workspace() {
+            xlarge_platform::plan::enable(workspace::plans_or_free(
+                std::env::var("XLARGE_PLANS").ok().as_deref(),
+                std::env::var("XLARGE_FREE_MODULES").ok().as_deref(),
+            )?);
+        }
         // Includes registry migrations, tenant imports, grants and demo setup.
         return xlarge_platform::schema::one_shot(dispatch(cli)).await;
     }

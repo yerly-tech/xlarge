@@ -358,6 +358,7 @@ pub(crate) async fn tenant_command(db: &Db, store: &Store, command: TenantComman
             for module in report.required {
                 eprintln!("Module {module:?} was switched on because another module needs it.");
             }
+            let manifests = modules::manifests()?;
             for module in report.not_granted {
                 if report.expired.contains(&module) {
                     eprintln!("The grant for module {module:?} has expired.");
@@ -365,8 +366,20 @@ pub(crate) async fn tenant_command(db: &Db, store: &Store, command: TenantComman
                     eprintln!(
                         "This server could not grant module {module:?} because it needs {dependency:?}."
                     );
+                } else if manifests.iter().any(|m| {
+                    m.key == module && m.edition == xlarge_platform::manifest::Edition::Enterprise
+                }) {
+                    eprintln!(
+                        "{module} is an enterprise module and is not granted again by itself: \
+                         xlarge-server admin entitlement grant --tenant {} --module {module}",
+                        record.key
+                    );
+                } else if manifests.iter().any(|m| m.key == module) {
+                    eprintln!(
+                        "{module} was not granted because it is outside this server's free list"
+                    );
                 } else {
-                    eprintln!("This server could not grant module {module:?}.");
+                    eprintln!("This build does not carry module {module:?}.");
                 }
             }
             Ok(())

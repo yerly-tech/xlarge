@@ -92,9 +92,9 @@ internal passkey id, display name, creation time and last-use time.
 
 If mail is missing or its secret cannot be opened, Forgot password gives
 the same help for every address. It leaves existing links valid and creates
-no reset token or reset request audit entry. The workspace owner or a manager can
-set a new password. The operator can print a sign-in code with
-`xlarge-server admin user code`.
+no reset token or reset request audit entry. The person is sent to whoever
+runs the server, who prints a sign-in code with
+`xlarge-server admin user code --tenant <key> --email <address>`.
 
 Losing an authenticator does not create an administrator bypass. The existing
 `auth.request_password_reset` and `auth.reset_password` mail flow remains the
