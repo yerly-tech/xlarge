@@ -50,21 +50,15 @@ pub async fn issue_down_payment(
     payment_id: &str,
     gross_minor: i64,
 ) -> Result<String> {
-    issue_down_payment_checked(
-        ctx,
-        order_id,
-        payment_id,
-        gross_minor,
-        std::convert::identity,
-    )
-    .await
+    let order = xlarge_module_sales::published::order_prepay(ctx.handle(), order_id).await?;
+    issue_down_payment_checked(ctx, &order, payment_id, gross_minor, std::convert::identity).await
 }
 
 /// The engine supplies the same payment check for drafting and for issuing.
 /// A replay can find a draft if the first run stopped before numbering it.
 pub async fn issue_down_payment_checked<'a>(
     ctx: &'a Ctx,
-    order_id: &str,
+    order: &xlarge_module_sales::published::OrderPrepay,
     payment_id: &str,
     gross_minor: i64,
     check: impl Fn(Guarded<'a>) -> Guarded<'a>,
@@ -75,13 +69,9 @@ pub async fn issue_down_payment_checked<'a>(
     }
     let id = match linked(ctx.handle(), payment_id).await? {
         Some(id) => id,
-        None => {
-            let order =
-                xlarge_module_sales::published::order_prepay(ctx.handle(), order_id).await?;
-            claim(ctx, &order, payment_id, gross_minor, &check).await?
-        }
+        None => claim(ctx, order, payment_id, gross_minor, &check).await?,
     };
-    ensure_issued(ctx, &id, order_id, gross_minor, check).await
+    ensure_issued(ctx, &id, &order.id, gross_minor, check).await
 }
 
 /// The payment transaction supplies the ids it just stopped in

@@ -585,6 +585,7 @@ pub struct InvoiceToPay {
     /// The places the invoice counts at, never more than `places`: a part
     /// paid or given back that is finer cannot be recorded on it.
     pub counted: i64,
+    pub paid: Decimal,
     pub open: Decimal,
     pub issued: bool,
     pub cancelled: bool,
@@ -601,10 +602,27 @@ pub async fn invoice_to_pay(handle: &Handle, id: &str) -> Result<InvoiceToPay> {
         currency: invoice.row.currency,
         places: i64::from(places),
         counted: invoice.row.places,
+        paid: invoice.paid,
         open: invoice.open,
         issued: invoice.issued,
         cancelled: invoice.row.state == "cancelled",
     })
+}
+
+/// A payment fee at the posting day's rate, rounded once in the ledger currency.
+pub async fn fee_in_base(ctx: &Ctx, currency: &str, day: &str, fee: Decimal) -> Result<Decimal> {
+    let base = xlarge_platform::tenant::get_by_handle(ctx)
+        .await?
+        .base_currency;
+    if currency.eq_ignore_ascii_case(&base) {
+        return Ok(fee);
+    }
+    let rate = xlarge_module_currency::published::rate_on(ctx.handle(), currency, day)
+        .await?
+        .ok_or_else(|| AppError::new("invoice.no_rate_for_the_day"))?;
+    let places = crate::invoices::places_of(ctx.handle(), &base).await?;
+    let minor = crate::allocation::converted(fee, Some(rate.rate), places)?;
+    Ok(crate::allocation::amount(minor, places))
 }
 
 /// The invoice that received a payment, including one taken for an order.

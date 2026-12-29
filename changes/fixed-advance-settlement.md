@@ -1,1 +1,1 @@
-- New order down payments and their refunds now appear on the down-payment invoice.
+- New order down payments and linked refunds appear on the down-payment invoice. A missing receipt is retried before a partial refund. Payment fees are posted in the workspace's currency at the day's rate, and a down payment's fee that could not be posted is tried again.

@@ -439,7 +439,19 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
     // Take the version before checking the link. A delivery attaching a
     // payment afterwards invalidates a transaction-only refund.
     let mut attempt = load(ctx.handle(), id).await?;
-    let row = settled(ctx.handle(), &attempt.id).await?;
+    let mut row = settled(ctx.handle(), &attempt.id).await?;
+    if row.advance_due == Some(true) && (1..=attempt.amount_kurus).contains(&asked_kurus) {
+        // Use the link even if another delivery won the receipt. Only a
+        // complete refund can leave an advance without a receipt.
+        attempt = finish_for(ctx, &attempt.id, Finish::Refund).await?;
+        if attempt.state != "done" || attempt.refunded_kurus != 0 {
+            return Err(AppError::conflict("payment.stale").on_field("version"));
+        }
+        row = settled(ctx.handle(), &attempt.id).await?;
+        if row.invoice_payment.is_none() && asked_kurus != attempt.amount_kurus {
+            return Err(unrecorded());
+        }
+    }
     let invoice = match (row.document_kind.as_str(), row.invoice_payment.as_deref()) {
         ("invoice", _) => Some(
             xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), &row.document_id)
@@ -520,6 +532,9 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
         };
         payment.map(|id| (id, invoice.places))
     } else {
+        if row.document_kind == "order" {
+            refused = attempt.unrecorded.as_deref();
+        }
         None
     };
     // A busy guarded write has exhausted conflict retries without a commit.
@@ -649,24 +664,26 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
     // A refund must leave even the fee and reconciliation status alone
     // when recording the receipt fails. Delivery can still flag a failure.
     let recovering = matches!(mode, Finish::Refund);
-    if recovering
-        && row.invoice_payment.as_deref().is_none_or(str::is_empty)
-        && record_the_invoice(ctx, &row, &row.document_id, false)
-            .await
-            .is_err()
-        && settled(ctx.handle(), id)
-            .await?
-            .invoice_payment
-            .as_deref()
-            .is_none_or(str::is_empty)
-    {
-        return Err(unrecorded());
+    if recovering && row.invoice_payment.as_deref().is_none_or(str::is_empty) {
+        let recorded = match row.document_kind.as_str() {
+            "order" if row.advance_due == Some(true) => match settle_the_order(ctx, &row).await {
+                Ok(invoice) => record_the_invoice(ctx, &row, &invoice, false).await,
+                Err(err) => Err(err),
+            },
+            "invoice" => record_the_invoice(ctx, &row, &row.document_id, false).await,
+            _ => return Err(unrecorded()),
+        };
+        // The refund checks the link again before giving anything back.
+        if recorded.is_err() && settled(ctx.handle(), id).await?.invoice_payment.is_none() {
+            return load(ctx.handle(), id).await;
+        }
     }
     let profile = row.fee_profile.as_deref().unwrap_or_default().trim();
     let posted = !row.fee_posted
         && row.fee_kurus > 0
         && !profile.is_empty()
         && ctx.workspace_has("accounting")
+        && !ctx.is_read_only("accounting")
         && post_the_fee(ctx, &row, profile).await;
     stopped(&row.id, Stop::AfterFee)?;
     let paid_already = row
@@ -736,7 +753,13 @@ async fn settle_or_mark(ctx: &Ctx, row: &Settled, posted: bool) -> Result<bool> 
     }
     match record_the_invoice(ctx, &current, &invoice, posted).await {
         Ok(()) => return Ok(true),
-        Err(err) if err.code == "invoice.pays_more_than_open" => {
+        Err(err)
+            if err.code == "invoice.pays_more_than_open"
+                && xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), &invoice)
+                    .await?
+                    .paid
+                    > rust_decimal::Decimal::ZERO =>
+        {
             // A person has already covered some or all of the advance.
             ctx.handle()
                 .guarded(format!(
@@ -759,21 +782,27 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<String> {
     for module in ["invoice", "sales"] {
         ctx.refuse_read_only(module, "payment.settle_order")?;
     }
+    let order =
+        xlarge_module_sales::published::order_prepay(ctx.handle(), &row.document_id).await?;
+    if !row.currency.eq_ignore_ascii_case(&order.currency) {
+        return Err(AppError::new("payment.order_currency").on_field("currency"));
+    }
     let invoice = xlarge_module_invoice::published::issue_down_payment_checked(
         ctx,
-        &row.document_id,
+        &order,
         &row.id,
         row.amount_kurus,
         |write| require_payment(write, &row.id, false),
     )
     .await?;
     xlarge_module_sales::published::settle_prepayment_checked(ctx, &row.document_id, |write| {
-        // Claim the money and clear the refusal with the confirmation.
+        // For a new advance only the receipt clears the refusal.
         // A concurrent refund or manual decision writes this same row.
         write
             .and(format!(
                 "LET $recorded = (UPDATE type::record('payment_transaction', $prepayment)
-                 SET unrecorded = NONE, version += 1 WHERE {CAN_FINISH} RETURN VALUE id);
+                 SET unrecorded = IF advance_due = true THEN unrecorded ELSE NONE END,
+                     version += 1 WHERE {CAN_FINISH} RETURN VALUE id);
              IF array::len($recorded) = 0 {{
                  THROW '{{\"code\":\"payment.cannot_move\",\"field\":\"state\"}}'
              }}"
@@ -919,9 +948,9 @@ async fn post_the_fee(ctx: &Ctx, row: &Settled, profile: &str) -> bool {
                 .map(|invoice| invoice.places)
         }
         "order" if row.advance_due.is_some() || row.invoice_payment.is_some() => {
-            xlarge_module_sales::published::order_prepay(ctx.handle(), &row.document_id)
+            xlarge_module_sales::published::places_of(ctx.handle(), &row.currency)
                 .await
-                .map(|order| i64::from(order.places))
+                .map(i64::from)
         }
         "quote" => xlarge_module_sales::published::quote_to_pay(ctx.handle(), &row.document_id)
             .await
@@ -931,13 +960,18 @@ async fn post_the_fee(ctx: &Ctx, row: &Settled, profile: &str) -> bool {
     let Ok(places) = places else {
         return false;
     };
-    let Ok(fee) = decimal_of(row.fee_kurus, places) else {
+    let Ok(mut fee) = decimal_of(row.fee_kurus, places) else {
         return false;
     };
-    let day = match (row.document_kind.as_str(), &row.done_on) {
-        ("order", Some(day)) => day.clone(),
-        _ => ctx.today().to_string(),
-    };
+    let day = ctx.today().to_string();
+    if row.document_kind != "quote" {
+        let Ok(base) =
+            xlarge_module_invoice::published::fee_in_base(ctx, &row.currency, &day, fee).await
+        else {
+            return false;
+        };
+        fee = base;
+    }
     // One key per settlement: a second delivery finds the first one's entry.
     matches!(
         xlarge_module_accounting::published::post_fee_once(

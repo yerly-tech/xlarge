@@ -42,6 +42,9 @@ const MOST_AT_ONCE: usize = 20;
 /// The most payments left half way one pass finishes. They are drawn at
 /// random, so one that never fits does not keep another waiting.
 const MOST_LEFT: usize = 100;
+/// How long a down payment's fee that could not be posted is tried again: past
+/// a closed month, and not back to a time before the accounting was opened.
+const FEE_DAYS: u64 = 45;
 /// The most lines the seller's list shows.
 const MOST_LISTED: usize = 50;
 
@@ -902,8 +905,8 @@ pub struct AskedAbout {
     pub lapsed: usize,
     /// Still not known, or asked only whether more was given back.
     pub waiting: usize,
-    /// Payments that were done and on no invoice, or whose credits were not
-    /// given or whose order was not confirmed, and now are.
+    /// Payments for which this pass recorded a receipt, granted credits,
+    /// confirmed an order or posted an outstanding fee.
     pub finished: usize,
     /// The same, that still do not fit: the row now says why.
     pub marked: usize,
@@ -1067,6 +1070,8 @@ async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> 
     struct Left {
         id: String,
         unrecorded: Option<String>,
+        // A fee alone is finished only if posting it moved the row.
+        fee_version: Option<i64>,
     }
     // Nothing is given while the partners' wallet is read-only: it waits here.
     let credits = if ctx.is_read_only("partners") {
@@ -1080,14 +1085,21 @@ async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> 
         .handle()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, unrecorded FROM payment_transaction
+            "SELECT record::id(id) AS id, unrecorded,
+                    IF invoice_payment != NONE OR advance_due = false THEN version END AS fee_version
+             FROM payment_transaction
              WHERE {CAN_FINISH}
                    AND ((document_kind = 'invoice' AND (invoice_payment ?? '') = '')
+                        OR ($fees AND fee_posted = false AND fee_kurus > 0 AND fee_profile != NONE
+                            AND document_kind = 'order' AND (done_on ?? '') >= $fees_since
+                            AND (invoice_payment != NONE OR advance_due = false))
                         OR (document_kind = 'credit' AND document_id IN $credits)
                         OR (document_kind = 'order' AND $orders AND (invoice_payment ?? '') = ''
                             AND (advance_due = true OR (advance_due = NONE AND document_id IN $unconfirmed))))
              ORDER BY RAND() LIMIT {MOST_LEFT}"
         ))
+        .bind(("fees", ctx.workspace_has("accounting") && !ctx.is_read_only("accounting")))
+        .bind(("fees_since", (ctx.today().date - chrono::Days::new(FEE_DAYS)).to_string()))
         .bind(("orders", orders))
         .bind(("unconfirmed", unconfirmed))
         .bind(("credits", credits))
@@ -1096,7 +1108,9 @@ async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> 
     let left: Vec<Left> = response.take(0).map_err(AppError::from)?;
     for one in left {
         match finish(ctx, &one.id).await {
-            Ok(now) if now.unrecorded.is_none() => came_to.finished += 1,
+            Ok(now) if now.unrecorded.is_none() && Some(now.version) != one.fee_version => {
+                came_to.finished += 1
+            }
             Ok(now) if now.unrecorded != one.unrecorded => came_to.marked += 1,
             Ok(_) => {}
             // It stays in the list, and the next pass takes it up again.
@@ -1207,6 +1221,7 @@ impl LookRow {
                 "invoice.no_rate_for_the_day" => "payment.unrecorded.no_rate",
                 "invoice.pays_more_than_open" => "payment.unrecorded.more_than_open",
                 "invoice.not_issued" => "payment.unrecorded.not_issued",
+                "payment.order_currency" => "payment.order_currency",
                 GIVEN_BACK => GIVEN_BACK,
                 NOT_YET => NOT_YET,
                 CREDITS_NOT_GIVEN => CREDITS_NOT_GIVEN,

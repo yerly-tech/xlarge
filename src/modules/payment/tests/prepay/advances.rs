@@ -377,3 +377,5 @@ async fn the_paytr_link_job_and_notice_share_one_card_receipt_and_fee() -> Resul
     assert_eq!(fees, [d("0.30")]);
     Ok(())
 }
+
+mod recovery;
