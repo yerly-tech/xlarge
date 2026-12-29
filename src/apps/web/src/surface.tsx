@@ -31,13 +31,15 @@ import {
   type ServerMessage,
   type WireComponent,
 } from "./protocol";
-import { language, loadScreenWords, t } from "./i18n";
+import { language, loadScreenWords, refusalText, t } from "./i18n";
 import { draftKey, typedInto } from "./checks";
-import { GRID, draftsOf } from "./drafts";
-import { typingIn } from "./typing";
+import type { Draft } from "./components/detail";
+import { asBefore, GRID, draftsOf } from "./drafts";
+import { elsewhere, typingIn } from "./typing";
 import { headers, setToken, token } from "./session";
 import { describe, workspace } from "./workspace";
 import { toServer } from "./door";
+import { fileShelf } from "./files";
 import { isRead, request, throughEmpty } from "./request";
 import { PosOffline } from "./pos-offline";
 import {
@@ -231,10 +233,42 @@ export function createSurface(
    *  its answer once (`answer = "<field>"`): a portal link, which is never
    *  shown again. Forgotten when another screen is opened. */
   const [answer, setAnswer] = createSignal<Record<string, unknown> | null>(null);
-  // Something this screen is waiting for: a file on its way up. Cleared with
-  // the screen, because a half-finished upload belongs to the screen that
-  // asked for it and to no other.
+  // Something this screen is waiting for: the signature from this computer.
   const [busy, setBusy] = createSignal(false);
+  // And the files of its draft, on their way up. Cleared with the draft,
+  // because a half-finished upload belongs to the screen that asked for it and
+  // to no other.
+  const shelf = fileShelf(upload, {
+    draft,
+    setDraft: (field, value) => setDraftState((current) => typedInto(current, field, value)),
+    mark: (field, refusal) => {
+      setErrors((current) => {
+        const { [field]: _, ...others } = current;
+        return refusal ? { ...others, [field]: { ...refusal, late: true } } : others;
+      });
+      if (refusal) goToRefused(field);
+    },
+  });
+
+  /** The values being corrected in place (`components/detail.tsx`). */
+  const corrections = new Map<string, Draft>();
+  /** Another screen, or this one opened anew: what waits for its file or its
+   *  answer goes on, and nothing else was asked to be saved. */
+  function leaveCorrections(): void {
+    for (const [at, each] of corrections) {
+      if (each.sent || each.files.waiting()) continue;
+      each.over = true;
+      corrections.delete(at);
+    }
+  }
+  /** What was left to be saved and could not be, said until the person goes on. */
+  let lost: string[] = [];
+  async function notSaved(label: string, refusal: AppError): Promise<void> {
+    // The words of its module, which may not be this screen's.
+    await loadScreenWords(`module:${refusal.code.split(".")[0]}`).catch(() => {});
+    lost.push(`${t(label)}: ${refusalText(refusal.code, refusal.params)}`);
+    setNotice({ code: "detail.not_saved", params: { what: lost.join(" ") } });
+  }
 
   // The id of the surface being drawn, kept outside the signal as well.
   // A2UI sends three messages for one screen, and the ones after the first ask
@@ -286,6 +320,30 @@ export function createSurface(
     setOpenedDialog(null);
     setDraftNames({});
     setDraftState({});
+    shelf.clear();
+  }
+
+  // Onto what the draft holds by then: two boxes written in one moment both stay.
+  function keepDraft(field: string, value: unknown): void {
+    drafts.began();
+    setDraftState((current) => typedInto(current, field, value));
+  }
+
+  /** A refusal that lands on a box takes the person there and says why: to
+   *  the first one refused, or, for a file refused on its way, to the box of
+   *  `field` when they have not gone elsewhere. The box is marked by the
+   *  drawing, so this asks for it after the mark is there (the accessibility
+   *  audit). */
+  function goToRefused(field?: string): void {
+    queueMicrotask(() => {
+      // Not from under somebody typing.
+      if (typingIn()) return;
+      const marked = Array.from(document.querySelectorAll<HTMLElement>('[aria-invalid="true"]'));
+      const seen = marked.filter((element) => element.offsetParent !== null);
+      if (field === undefined) return void (seen[0] ?? marked[0])?.focus();
+      const box = seen.find((element) => element.getAttribute("name") === field);
+      if (box && !elsewhere(box)) box.focus();
+    });
   }
 
   function holdOpen(open: {
@@ -431,6 +489,8 @@ export function createSurface(
       setErrors({});
       setFaults({});
       setBusy(false);
+      shelf.clear();
+      leaveCorrections();
       placeHeld(message.createSurface.surfaceId);
       return;
     }
@@ -441,11 +501,11 @@ export function createSurface(
       for (const next of update.components) byId.set(next.id, next);
       arrived = [...byId.values()];
       drawn = fromWire(arrived);
-      // The root is keyed by object identity. A reread with the same
-      // controls must update the record without unmounting live editors.
-      if (!applyingRefresh || JSON.stringify(components()) !== JSON.stringify(drawn)) {
-        setComponents(drawn);
-      }
+      // Each component is drawn by object identity. A reread must update the
+      // record without unmounting live editors: what is the same stays.
+      if (applyingRefresh) drawn = asBefore(components(), drawn, (component) => component.id);
+      const shown = components();
+      if (drawn.length !== shown.length || drawn.some((component, at) => component !== shown[at])) setComponents(drawn);
       return;
     }
     if ("updateDataModel" in message) {
@@ -579,6 +639,7 @@ export function createSurface(
     };
     if (!asRefresh) {
       setErrors({});
+      lost = [];
       setNotice(null);
       setTold(null);
     }
@@ -1206,12 +1267,35 @@ export function createSurface(
    * the screen: it belongs beside the value that was refused, and the box
    * stays open with what the person typed. The version the save made goes
    * back too, so what is typed next is typed over that one.
+   *
+   * One at a time for one record: two sent together are sent at one version,
+   * and the second was refused as somebody else's change.
    */
   async function correct(
     action: string,
-    context: Record<string, unknown>,
+    id: unknown,
+    made: () => Record<string, unknown>,
   ): Promise<{ error?: AppError; version?: unknown }> {
-    setNotice(null);
+    const before = correcting.get(id);
+    let answered!: () => void;
+    const turn = new Promise<void>((resolve) => (answered = resolve));
+    correcting.set(id, turn);
+    try {
+      if (before) await before;
+      return await corrected(action, made(), answered);
+    } finally {
+      answered();
+      if (correcting.get(id) === turn) correcting.delete(id);
+    }
+  }
+  const correcting = new Map<unknown, Promise<void>>();
+
+  async function corrected(
+    action: string,
+    context: Record<string, unknown>,
+    answered: () => void,
+  ): Promise<{ error?: AppError; version?: unknown }> {
+    if (lost.length === 0) setNotice(null);
     setTold(null);
     const generation = opened;
     const retry = retryHeaders(action, "correct", context);
@@ -1245,6 +1329,7 @@ export function createSurface(
       if (unmade && !waits) return { error: { code: whyNotMade(outcome) } };
       const made = { version: waits ? undefined : (body as { version?: unknown } | null)?.version };
       drafts.wrote(context.id, context.version, made.version);
+      answered();
       events.acted?.(action);
       if (generation !== opened) return made;
       await refresh();
@@ -1451,8 +1536,14 @@ export function createSurface(
     send: (action, context, after, from, refused, review) => dispatch(action, context, after, from, false, refused, review),
     section,
     about: () => about,
-    upload,
-    busy,
+    files: {
+      ...shelf,
+      take: (...chosen) => {
+        drafts.began();
+        return shelf.take(...chosen);
+      },
+    },
+    busy: () => busy() || shelf.waiting(),
     setBusy,
     more: (key) => void more(key),
     search: (action, typed, asked) => void search(action, typed, asked),
@@ -1463,6 +1554,8 @@ export function createSurface(
     searchText: (key) => searched()[key],
     setSearchText: (key, text) => setSearched((current) => ({ ...current, [key]: text })),
     correct,
+    corrections,
+    notSaved: (label, refusal) => void notSaved(label, refusal),
     ask,
     tell: (error) => setNotice(error),
     again: () => void again(),
@@ -1472,10 +1565,7 @@ export function createSurface(
     since: drafts.since,
     find: (id) => components().find((component) => component.id === id),
     draft,
-    setDraft: (field, value) => {
-      drafts.began();
-      setDraftState(typedInto(draft(), field, value));
-    },
+    setDraft: keepDraft,
     openedDialog,
     closeOpenedDialog: dropHeld,
     highlight,
@@ -1483,14 +1573,7 @@ export function createSurface(
     errors,
     refuse: (refused) => {
       setErrors(refused);
-      // A refusal that lands on a box takes the person there and says why.
-      // The box is marked by the drawing, so this asks for it after the mark
-      // is there (the accessibility audit).
-      queueMicrotask(() => {
-        if (typingIn()) return;
-        const marked = Array.from(document.querySelectorAll<HTMLElement>('[aria-invalid="true"]'));
-        (marked.find((element) => element.offsetParent !== null) ?? marked[0])?.focus();
-      });
+      goToRefused();
     },
     answer,
     t,

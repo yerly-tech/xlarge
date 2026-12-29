@@ -72,7 +72,7 @@ type = "Field"
 parent = "add"
 field = "worth"
 label = "crm.field.worth"
-input = "decimal"
+input = "money"
 example = "25000"
 
 [[components]]

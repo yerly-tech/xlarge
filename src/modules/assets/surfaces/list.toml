@@ -75,7 +75,7 @@ type = "Field"
 parent = "create"
 field = "cost"
 label = "assets.field.cost"
-input = "decimal"
+input = "money"
 example = "12000"
 checks = ["required"]
 
@@ -85,7 +85,7 @@ type = "Field"
 parent = "create"
 field = "salvage"
 label = "assets.field.salvage"
-input = "decimal"
+input = "money"
 example = "0"
 
 [[components]]

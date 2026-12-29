@@ -27,6 +27,8 @@ import { isRead, request } from "./request";
 import { refusalText, language, loadWholeWords, t } from "./i18n";
 import { clearsFields, confirmation, reviewBatch, type Resume, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
 import { MonthCalendar } from "./calendar";
+import type { Draft } from "./components/detail";
+import type { FileShelf } from "./files";
 import { flightGuard } from "./flight";
 import { Badge } from "./components/badge";
 import { EmptyState } from "./components/empty";
@@ -87,8 +89,18 @@ export type RenderContext = {
   /** Save one corrected value through the action a detail names (spec 009),
    *  and read the screen again when it went through; answers the refusal,
    *  which belongs beside the value rather than on the screen, or the version
-   *  the record has now, where the action says it. */
-  correct: (action: string, context: Record<string, unknown>) => Promise<{ error?: AppError; version?: unknown }>;
+   *  the record has now, where the action says it. What is sent is asked for
+   *  when the last correction of the same record has been answered. */
+  correct: (
+    action: string,
+    id: unknown,
+    context: () => Record<string, unknown>,
+  ) => Promise<{ error?: AppError; version?: unknown }>;
+  /** The values being corrected in place, by their row: a box is drawn again
+   *  with the screen, and what is in it is not lost with it. */
+  corrections: Map<string, Draft>;
+  /** Say that this row could not be saved, when its box is no longer there. */
+  notSaved: (label: string, refusal: AppError) => void;
   /** Ask the server for something that goes into a box rather than onto the
    *  screen — a first version of a text (spec 095): the answer, or why it was
    *  refused. Nothing is saved and the screen is not read again. */
@@ -117,9 +129,10 @@ export type RenderContext = {
   find: (id: string) => Component | undefined;
   /** The record the last action answered with, while this screen is open. */
   answer: () => Record<string, unknown> | null;
-  /** Put a file where the product keeps files, and answer with the
-   *  attachment's id — which is what a `file` field stores and sends. */
-  upload: (file: File, retention: string) => Promise<string>;
+  /** The files the boxes of `draft` hold. One is put where the product keeps
+   *  files the moment it is chosen, and the draft then holds the attachment's
+   *  id, which is what a `file` field sends. */
+  files: Pick<FileShelf, "held" | "waiting" | "take" | "apart">;
   /** Whether something this screen is waiting for is still on its way — a
    *  file going up. A form is not submitted while it is: what a box shows and
    *  what it would send are the same thing only once it has arrived. */

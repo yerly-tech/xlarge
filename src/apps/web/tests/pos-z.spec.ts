@@ -43,13 +43,21 @@ test("a cashier closes the session and reads the Z report", async ({ page }) => 
   await page.getByRole("button", { name: text("pos.action.open_session"), exact: true }).click();
   const opening = page.getByRole("dialog");
   await opening.getByRole("combobox", { name: text("pos.field.till") }).selectOption({ label: till });
-  await opening.getByLabel(text("pos.field.opening_cash"), { exact: true }).fill("100");
+  const initial = opening.getByLabel(text("pos.field.opening_cash"), { exact: true });
+  await initial.fill("1,500");
+  await opening.getByRole("button", { name: text("pos.action.open_session"), exact: true }).click();
+  await expect(initial).toHaveAccessibleDescription(/1,50.*1500/);
+  await initial.fill("100");
   await opening.getByRole("button", { name: text("pos.action.open_session"), exact: true }).click();
   await expect(page.getByRole("heading").getByText(text("pos.state.open"))).toBeVisible();
 
   await page.getByRole("button", { name: text("pos.action.close_session"), exact: true }).click();
   const closing = page.getByRole("dialog");
-  await closing.getByLabel(text("pos.field.counted_cash"), { exact: true }).fill("100");
+  const counted = closing.getByLabel(text("pos.field.counted_cash"), { exact: true });
+  await counted.fill("1,500");
+  await closing.getByRole("button", { name: text("pos.action.close_session"), exact: true }).click();
+  await expect(counted).toHaveAccessibleDescription(/1,50.*1500/);
+  await counted.fill("100");
   await closing.getByRole("button", { name: text("pos.action.close_session"), exact: true }).click();
   await page.getByRole("button", { name: text("action.yes_go_ahead"), exact: true }).click();
 

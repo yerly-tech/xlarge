@@ -37,7 +37,7 @@ import { For, Show, type JSX } from "@solidjs/web";
 import { figureIn, typedInto } from "./checks";
 import { refusalText, t } from "./i18n";
 import { toServer } from "./door";
-import { PROTOCOL_VERSION, type Component } from "./protocol";
+import { PROTOCOL_VERSION, type AppError, type Component } from "./protocol";
 import { request } from "./request";
 import { headers } from "./session";
 import type { Outcome } from "./write-key";
@@ -109,7 +109,7 @@ export function PosOffline(props: {
   const [sale, setSale] = createSignal(nextSale());
   const [line, setLine] = createSignal(nextLine());
   // A refusal is its box's own, and stays until that box changes.
-  const [unsure, setUnsure] = createSignal<{ qty?: Record<string, string>; cash?: Record<string, string> }>({});
+  const [unsure, setUnsure] = createSignal<{ qty?: AppError; cash?: AppError }>({});
   // The sale was asked for with something typed and not added to it.
   const [notAdded, setNotAdded] = createSignal(false);
   const refusedId = `xl-till-${++nextTillId}`;
@@ -126,7 +126,7 @@ export function PosOffline(props: {
    *  person is asked here, since the sale is sent when they are long gone. */
   const figureOf = (box: "qty" | "cash"): string => {
     const held = box === "cash" ? sale().cash : line();
-    const figure = figureIn(held, box) ?? String(held[box] ?? "").trim();
+    const figure = figureIn(held, box, box === "cash" ? "money" : "decimal") ?? String(held[box] ?? "").trim();
     if (typeof figure === "string") return figure;
     setUnsure({ ...unsure(), [box]: figure });
     return "";
@@ -192,7 +192,12 @@ export function PosOffline(props: {
     const named = spec();
     if (!named || !lineIsUp()) return;
     try {
-      const sent = await replay(bag(), (body, key) => send(named.action, body, key));
+      // Leave replay to the current sender. Waiting for a suspended tab
+      // here would also block this tab's next storeLine.
+      const flush = () => replay(bag(), (body, key) => send(named.action, body, key));
+      const sent = await (navigator.locks
+        ? navigator.locks.request("pos-offline", { ifAvailable: true }, lock => lock ? flush() : 0)
+        : flush());
       if (sent) queueChanged();
       else await refresh();
     } catch {
@@ -255,7 +260,7 @@ export function PosOffline(props: {
     const id = till().trim();
     const cash = figureOf("cash");
     const { key, lines } = sale();
-    const typed = figureIn(line(), "qty");
+    const typed = figureIn(line(), "qty", "decimal");
     const left = String(line().product).trim() !== "" || (typed !== undefined && typed !== "");
     setNotAdded(left);
     if (left || !id || lines.length === 0 || !cash || key === lastTaken) return null;
@@ -349,7 +354,7 @@ export function PosOffline(props: {
               <Show when={unsure().qty}>
                 {(figure) => (
                   <p id={`${refusedId}-qty`} role="alert" class="xl-field-error">
-                    {refusalText("field.ambiguous_number", figure())}
+                    {refusalText(figure().code, figure().params)}
                   </p>
                 )}
               </Show>
@@ -382,7 +387,7 @@ export function PosOffline(props: {
             <Show when={unsure().cash}>
               {(figure) => (
                 <p id={`${refusedId}-cash`} role="alert" class="xl-field-error">
-                  {refusalText("field.ambiguous_number", figure())}
+                  {refusalText(figure().code, figure().params)}
                 </p>
               )}
             </Show>

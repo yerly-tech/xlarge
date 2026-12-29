@@ -245,7 +245,8 @@ async fn waiting_for_issue_and_a_legacy_report() {
     let path = waiting["when"]["@path"].as_str().unwrap();
     assert_eq!(model.pointer(path), Some(&json!(true)));
     for id in ["table", "download"] {
-        assert_eq!(component(id)["unless"], waiting["when"]);
+        let hidden = component(id)["unless"]["@path"].as_str().unwrap();
+        assert_eq!(model.pointer(hidden), Some(&json!(true)));
     }
     let (status, error) = server.get(&format!("{DOWNLOAD}ours"), Some(&token)).await;
     assert!(status >= 400, "{error}");
@@ -324,4 +325,31 @@ async fn an_expired_portal_session_cannot_download() {
         server.get(&format!("{DOWNLOAD}ours"), Some(&token)).await.0,
         401
     );
+}
+
+#[tokio::test]
+async fn a_rejected_sample_has_no_report_to_wait_for_or_download() {
+    let (server, _, token, _) = portal().await;
+    answer(&server, json!({"state":"rejected"})).await;
+    let screen = page(&server, &token).await;
+    let components = screen[1]["updateComponents"]["components"]
+        .as_array()
+        .unwrap();
+    let model = &screen[2]["updateDataModel"]["value"];
+    for id in ["waiting", "rejected", "table", "download"] {
+        let component = components.iter().find(|c| c["id"] == id).unwrap();
+        let visible = if let Some(path) = component["when"]["@path"].as_str() {
+            model.pointer(path) == Some(&json!(true))
+        } else {
+            let path = component["unless"]["@path"].as_str().unwrap();
+            model.pointer(path) != Some(&json!(true))
+        };
+        assert_eq!(visible, id == "rejected", "{id}");
+        if id == "rejected" {
+            assert_eq!(component["code"], "customer_portal.rejected");
+        }
+    }
+    let (status, error) = server.get(&format!("{DOWNLOAD}ours"), Some(&token)).await;
+    assert!(status >= 400);
+    assert_eq!(error["code"], "customer_portal.rejected");
 }

@@ -60,7 +60,7 @@ type = "Field"
 parent = "create"
 field = "cost"
 label = "campaigns.field.cost"
-input = "decimal"
+input = "money"
 example = "250"
 
 [[components]]

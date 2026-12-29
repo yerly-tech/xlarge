@@ -45,7 +45,7 @@ type = "Field"
 parent = "grant"
 field = "amount"
 label = "expense.field.amount"
-input = "decimal"
+input = "money"
 example = "expense.example.amount"
 checks = ["required"]
 

@@ -117,6 +117,9 @@ export type AppError = {
   code: string;
   params?: Record<string, string>;
   field?: string;
+  /** Put on by the client: it came after the person was free to go elsewhere,
+   *  so it marks its box and does not take the cursor from where they are. */
+  late?: true;
 };
 
 type Answered = { ok: boolean; status: number; json(): Promise<unknown> };

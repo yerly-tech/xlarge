@@ -121,7 +121,7 @@ type = "Field"
 parent = "line"
 field = "amount"
 label = "accounting.field.amount"
-input = "decimal"
+input = "money"
 example = "accounting.example.amount"
 checks = ["required"]
 

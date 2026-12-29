@@ -82,7 +82,7 @@ rows = [
   { field = "phone", label = "crm.field.phone", format = "tel", edit = { input = "text", example = "crm.example.phone" } },
   { field = "source", label = "crm.field.source", enum_prefix = "crm.source.", edit = { input = "choice", options = ["manual", "website", "referral", "event", "phone", "other", "whatsapp"], option_prefix = "crm.source." } },
   { field = "salesperson", label = "crm.field.salesperson", edit = { input = "record", from = "crm.people", show = "email", value = "email" } },
-  { field = "worth", label = "crm.field.worth", format = "decimal", edit = { input = "decimal", example = "25000" } },
+  { field = "worth", label = "crm.field.worth", format = "decimal", edit = { input = "money", example = "25000" } },
   { field = "likelihood", label = "crm.field.likelihood", edit = { input = "number", example = "40" } },
   { field = "priority", label = "crm.field.priority", enum_prefix = "crm.priority.", edit = { input = "choice", options = ["low", "medium", "high", "very_high"], option_prefix = "crm.priority." } },
   { field = "referred_by", label = "crm.field.referred_by", edit = { input = "text", field = "referredBy" } },

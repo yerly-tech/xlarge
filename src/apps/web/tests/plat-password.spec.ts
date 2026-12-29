@@ -39,9 +39,9 @@ test("the help says which password an added permission leaves alone", async ({ p
   const token = await signIn(page);
   for (const [language, sentence] of [
     // turkish-on-purpose: the article is read in each of its languages.
-    ["en", "unless an owner set it"],
+    ["en", "unless an owner set the password"],
     ["tr", "parolayı bir sahip belirlediyse geçerli kalır"],
-    ["de", "außer ein Inhaber hat es gesetzt"],
+    ["de", "außer ein Inhaber hat das Passwort gesetzt"],
   ] as const) {
     const response = await page.request.post("/api/v1/action", {
       headers: { authorization: `Bearer ${token}` },

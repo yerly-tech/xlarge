@@ -280,7 +280,7 @@ type = "Field"
 parent = "add_line"
 field = "gross"
 label = "expense.field.gross"
-input = "decimal"
+input = "money"
 example = "240"
 checks = ["required"]
 

@@ -75,7 +75,7 @@ type = "Field"
 parent = "add"
 field = "amount"
 label = "accounting.field.amount"
-input = "decimal"
+input = "money"
 example = "100"
 checks = ["required"]
 
@@ -142,7 +142,7 @@ type = "Field"
 parent = "hold"
 field = "amount"
 label = "accounting.field.amount"
-input = "decimal"
+input = "money"
 example = "100"
 checks = ["required"]
 

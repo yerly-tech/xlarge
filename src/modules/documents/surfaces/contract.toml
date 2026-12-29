@@ -90,7 +90,7 @@ rows = [
   { field = "kind", label = "documents.field.kind", enum_prefix = "documents.contract_kind.", edit = { input = "choice", options = ["customer", "supplier", "other"], option_prefix = "documents.contract_kind." } },
   { field = "starts_on", label = "documents.field.starts_on", format = "date", edit = { input = "date", field = "startsOn", example = "2026-01-01" } },
   { field = "ends_on", label = "documents.field.ends_on", format = "date", edit = { input = "date", field = "endsOn", example = "2027-12-31" } },
-  { field = "value", label = "documents.field.value", format = "decimal", edit = { input = "decimal", example = "120000" } },
+  { field = "value", label = "documents.field.value", format = "decimal", edit = { input = "money", example = "120000" } },
   { field = "currency", label = "documents.field.currency", edit = { input = "record", from = "currency.list", show = "code", value = "code" } },
   { field = "renewal", label = "documents.field.renewal", enum_prefix = "documents.renewal.", edit = { input = "choice", options = ["none", "automatic", "notice"], option_prefix = "documents.renewal." } },
   { field = "document_number", label = "documents.field.wording", edit = { input = "record", field = "document", from = "documents.documents", show = "number", value = "id" } },

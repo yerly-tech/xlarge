@@ -86,7 +86,7 @@ type = "Field"
 parent = "log"
 field = "amount"
 label = "vehicles.field.amount"
-input = "decimal"
+input = "money"
 example = "1950"
 
 [[components]]
@@ -283,7 +283,7 @@ type = "Field"
 parent = "add_contract"
 field = "amount"
 label = "vehicles.field.contract_amount"
-input = "decimal"
+input = "money"
 example = "24000"
 
 [[components]]

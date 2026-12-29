@@ -85,7 +85,7 @@ type = "Field"
 parent = "new"
 field = "value"
 label = "documents.field.value"
-input = "decimal"
+input = "money"
 example = "120000"
 
 [[components]]

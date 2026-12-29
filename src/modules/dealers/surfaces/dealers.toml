@@ -63,7 +63,7 @@ type = "Field"
 parent = "mark"
 field = "creditLimit"
 label = "dealers.field.credit_limit"
-input = "decimal"
+input = "money"
 example = "50000"
 
 [[components]]

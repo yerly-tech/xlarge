@@ -23,9 +23,16 @@ code = "customer_portal.no_report_yet"
 when = "/lines/0/noReportYet"
 
 [[components]]
+id = "rejected"
+type = "Text"
+parent = "root"
+code = "customer_portal.rejected"
+when = "/lines/0/rejected"
+
+[[components]]
 id = "download"
 type = "Button"
-unless = "/lines/0/noReportYet"
+unless = "/lines/0/unavailable"
 parent = "root"
 label = "customer_portal.action.download"
 action = "export:customer_portal.report?shape=pdf"
@@ -34,7 +41,7 @@ variant = "primary"
 [[components]]
 id = "table"
 type = "Table"
-unless = "/lines/0/noReportYet"
+unless = "/lines/0/unavailable"
 parent = "root"
 rows = "/lines"
 

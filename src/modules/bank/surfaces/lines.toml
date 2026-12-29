@@ -95,7 +95,7 @@ type = "Field"
 parent = "add"
 field = "amount"
 label = "bank.field.amount"
-input = "decimal"
+input = "money"
 example = "1200"
 checks = ["required"]
 
@@ -133,7 +133,7 @@ type = "Field"
 parent = "add"
 field = "balance"
 label = "bank.field.balance"
-input = "decimal"
+input = "money"
 example = "15400"
 
 [[components]]

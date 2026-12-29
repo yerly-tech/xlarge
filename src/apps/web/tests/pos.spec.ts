@@ -66,8 +66,23 @@ for (const [width, height, name] of [
     // The till reads its scale through the local device bridge (spec 192, H).
     await expect(await unfold(page.getByRole("button", { name: text("pos.action.scale"), exact: true }))).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await press(page.getByRole("button", { name: text("pos.action.tip"), exact: true }));
+    const tipping = page.getByRole("dialog");
+    const tip = tipping.getByLabel(text("pos.field.tip"), { exact: true });
+    await tip.fill("1,500");
+    await tipping.getByRole("button", { name: text("pos.action.tip"), exact: true }).click();
+    await expect(tip).toHaveAccessibleDescription(/1,50.*1500/);
+    await tipping.getByRole("button", { name: text("action.cancel"), exact: true }).click();
     await press(page.getByRole("button", { name: text("pos.action.complete"), exact: true }));
     const paying = page.getByRole("dialog");
+    const payments = ["cash", "card", "transfer"].map(field =>
+      paying.getByLabel(text("pos.field." + field), { exact: true }));
+    for (const box of payments) await box.fill("1,500");
+    await paying.getByRole("button", { name: text("pos.action.complete"), exact: true }).click();
+    for (const box of payments) {
+      await expect(box).toHaveAccessibleDescription(/1,50.*1500/);
+      await box.clear();
+    }
     await paying.getByLabel(text("pos.field.cash"), { exact: true }).fill("250");
     await paying.getByRole("button", { name: text("pos.action.complete"), exact: true }).click();
     await page.getByRole("button", { name: text("action.yes_go_ahead"), exact: true }).click();

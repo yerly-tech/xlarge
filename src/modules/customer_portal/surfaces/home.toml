@@ -33,6 +33,6 @@ label = "customer_portal.field.description"
 grow = true
 
 [[components.columns]]
-field = "receivedAt"
+field = "receivedOn"
 label = "customer_portal.field.received_at"
-format = "datetime"
+format = "date"

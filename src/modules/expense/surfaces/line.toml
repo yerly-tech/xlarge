@@ -55,7 +55,7 @@ when = "/line/draft"
 rows = [
   { field = "day", label = "expense.field.day", format = "date", edit = { input = "date", checks = ["required"], example = "2026-10-03" } },
   { field = "category_name", label = "expense.field.category", enum_prefix = "", edit = { input = "record", field = "category", from = "expense.category_choices", show = "name", value = "id", option_prefix = "", checks = ["required"] } },
-  { field = "gross", label = "expense.field.gross", format = "money", currency_field = "currency", edit = { input = "decimal", checks = ["required"], example = "240" } },
+  { field = "gross", label = "expense.field.gross", format = "money", currency_field = "currency", edit = { input = "money", checks = ["required"], example = "240" } },
   { field = "vat_code", label = "expense.field.vat_code", edit = { input = "record", field = "vatCode", from = "tax.for_purchase", show = "code", value = "code" } },
   { field = "vat", label = "expense.field.vat", format = "money", currency_field = "currency" },
   { field = "net", label = "expense.field.net", format = "money", currency_field = "currency" },

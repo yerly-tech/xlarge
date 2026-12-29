@@ -38,6 +38,91 @@ fn product_files(ending: &str) -> Vec<PathBuf> {
     out
 }
 
+/// A decimal box accepts the local decimal mark before three digits. An
+/// amount must ask whether those digits were meant as thousands instead.
+#[test]
+fn money_boxes_on_every_surface_ask_about_thousands() {
+    const AMOUNTS: &[&str] = &[
+        "amount",
+        "fromamount",
+        "net",
+        "vat",
+        "gross",
+        "total",
+        "tip",
+        "cash",
+        "openingcash",
+        "countedcash",
+        "card",
+        "transfer",
+        "balance",
+        "creditlimit",
+        "worth",
+        "cost",
+        "salvage",
+        "fee",
+        "value",
+        "mealdaily",
+        "traveldaily",
+        "extra",
+        "budget",
+        "advance",
+    ];
+
+    fn inspect(surface: &str, node: &toml::Value, parent: &str, wrong: &mut Vec<String>) {
+        if let Some(items) = node.as_array() {
+            for item in items {
+                inspect(surface, item, "", wrong);
+            }
+        }
+        let Some(table) = node.as_table() else { return };
+        // Detail edits may name a different field or inherit the row's.
+        let field = table
+            .get("field")
+            .and_then(toml::Value::as_str)
+            .unwrap_or(parent);
+        for (key, child) in table {
+            let inherited = if key == "edit" { field } else { "" };
+            inspect(surface, child, inherited, wrong);
+        }
+        if table.get("input").and_then(toml::Value::as_str) != Some("decimal") {
+            return;
+        }
+        let name = field.replace('_', "").to_ascii_lowercase();
+        let exception = match (surface, field) {
+            ("sales.price_rules", "amount") => Some("unit price or percentage"),
+            ("subcontracting.list", "fee") => Some("fee per unit"),
+            ("accounting.kpis" | "okr.key_result", "value") => Some("user-defined measure"),
+            ("equipment.item", "value") => Some("meter reading"),
+            ("quality.point" | "manufacturing.batch", "value") => Some("test reading"),
+            _ => None,
+        };
+        if AMOUNTS.contains(&name.as_str()) && exception.is_none() {
+            let id = table
+                .get("id")
+                .and_then(toml::Value::as_str)
+                .unwrap_or("edit");
+            wrong.push(format!("{surface} ({id}): {field}"));
+        }
+    }
+
+    let mut wrong = Vec::new();
+    for path in product_files(".toml") {
+        if path.parent().is_some_and(|dir| dir.ends_with("surfaces")) {
+            let text = std::fs::read_to_string(&path).expect("a surface");
+            let doc: toml::Value = toml::from_str(&text).expect("surface TOML");
+            inspect(
+                doc["surface"].as_str().expect("surface name"),
+                &doc,
+                "",
+                &mut wrong,
+            );
+        }
+    }
+    wrong.sort();
+    assert!(wrong.is_empty(), "use input = \"money\" for {wrong:#?}");
+}
+
 /// The text from `start` to the `;` that ends the Rust statement, stepping over
 /// string literals, which may hold a `;` of their own.
 fn statement_from(text: &str, start: usize) -> &str {

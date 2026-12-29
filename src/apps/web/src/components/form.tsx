@@ -1,7 +1,7 @@
 // A form, its matrix and variants, the signature from this computer, and a form in steps.
 // Moved out of renderer.tsx (spec 213, 1D).
 
-import { createEffect, createMemo, createSignal, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, createUniqueId, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { atPath, type AppError, type Component } from "../protocol";
 import { draftKey, figureIn, refusals, typedInto, withDefaults } from "../checks";
@@ -170,7 +170,7 @@ function cellsOf(grid: MatrixGrid, qty: Record<string, unknown>): MatrixCell[] {
       const key = `${row.id}|${column.id}`;
       const amount = String(qty[key] ?? "").trim();
       if (amount === "" || amount === "0") continue;
-      cells.push({ values: [row.id, column.id], qty: amount, figure: figureIn(qty, key) });
+      cells.push({ values: [row.id, column.id], qty: amount, figure: figureIn(qty, key, "decimal") });
     }
   }
   return cells;
@@ -322,6 +322,11 @@ function MatrixEntry(props: {
     </Show>
     </>
   );
+}
+
+/** Why the form does not go yet, in words beside the button that is off. */
+function waitsFor(ctx: RenderContext): string {
+  return ctx.files.waiting() ? ctx.t("file.wait_for_it") : "";
 }
 
 function stringField(body: unknown, key: string): string {
@@ -565,6 +570,10 @@ function Form(props: {
       novalidate
       onSubmit={(event) => {
         event.preventDefault();
+        // The button is off while a file is on its way, and a button is not
+        // the only way a form is told to go: a question asked before the file
+        // was chosen is still answered with a press of its own.
+        if (props.ctx.busy()) return;
         if (!asking()) from = document.activeElement;
         const fields = allFields();
         if (!passes(fields, props.ctx)) return;
@@ -633,7 +642,7 @@ function Form(props: {
           const cells = [];
           for (const { values, qty, figure } of matrixCells()) {
             if (figure !== undefined && typeof figure !== "string") {
-              props.ctx.refuse({ [GRID]: { code: "field.ambiguous_number", field: `cells.${cells.length}.qty`, params: figure } });
+              props.ctx.refuse({ [GRID]: { ...figure, field: `cells.${cells.length}.qty` } });
               return;
             }
             cells.push({ values, qty: figure ?? qty });
@@ -699,6 +708,7 @@ function Form(props: {
         disabled={() =>
           sending() || props.ctx.busy() || consentHeld(allFields(), props.ctx)
         }
+        waits={() => waitsFor(props.ctx)}
         onCancel={props.onCancel}
         cancelLabel={() => props.ctx.t("action.cancel")}
         showNotice={noticeShown}
@@ -763,6 +773,7 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
   const [at, setAt] = createSignal(0);
   const errors = untrack(() => props.ctx.errors);
   const last = () => at() >= steps().length - 1;
+  const waitsId = createUniqueId();
   // A second finish while the first write is in flight is ignored.
   const [sending, setSending] = createSignal(false);
   const once = flightGuard();
@@ -858,8 +869,15 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
               class="xl-button xl-button-primary"
               onClick={() => {
                 // A step is left only when what it asked for passes its checks.
+                // A file on its way is there to its reader, and the finish
+                // waits for it; refused, it brings them back to this step.
                 const step = steps()[at()];
-                if (step && !passes(fieldsUnder(step.id, props.ctx), props.ctx)) return;
+                const asked = step
+                  ? fieldsUnder(step.id, props.ctx).filter(
+                      (field) => props.ctx.files.held()[String(field.properties?.field)]?.id !== null,
+                    )
+                  : [];
+                if (!passes(asked, props.ctx)) return;
                 setAt(at() + 1);
               }}
             >
@@ -870,12 +888,14 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
           <button
             type="button"
             class="xl-button xl-button-primary"
-            disabled={sending()}
+            disabled={sending() || props.ctx.busy()}
+            aria-describedby={waitsFor(props.ctx) ? waitsId : undefined}
             onClick={() => {
+              if (props.ctx.busy()) return;
               // Every step's fields, and back to the first step that refuses:
               // a refusal on a step that is not showing is one nobody reads.
               const refused = steps().findIndex(
-                (step) => Object.keys(refusals(fieldsUnder(step.id, props.ctx), props.ctx.draft())).length > 0,
+                (step) => Object.keys(refusals(fieldsUnder(step.id, props.ctx), props.ctx.draft(), props.ctx.model())).length > 0,
               );
               if (refused >= 0) {
                 setAt(refused);
@@ -888,7 +908,7 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
                 untilAnswered(setSending, () =>
                   props.ctx.send(
                     String(p().submit),
-                    withDefaults(fieldsUnder(props.component.id, props.ctx), props.ctx.draft()),
+                    withDefaults(fieldsUnder(props.component.id, props.ctx), props.ctx.draft(), props.ctx.model()),
                     p().after as string | undefined,
                     props.component.id,
                   ),
@@ -900,6 +920,11 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
           </button>
         </Show>
       </div>
+      <Show when={last() && waitsFor(props.ctx)}>
+        <p id={waitsId} class="text-sm text-xl-muted">
+          {waitsFor(props.ctx)}
+        </p>
+      </Show>
     </div>
   );
 }

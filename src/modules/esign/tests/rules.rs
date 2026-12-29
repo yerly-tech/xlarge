@@ -38,6 +38,7 @@ impl ReportSource for FakeReports {
             match subject {
                 REPORT => serde_json::to_vec(&serde_json::json!({
                     "subject": subject,
+                    "companyName": "Water Works",
                     "rows": [{ "parameter": "pH", "value": "7.1" }],
                 }))
                 .map_err(|_| AppError::internal("fake.unwritten")),
@@ -565,5 +566,46 @@ async fn one_with_the_right_signs_and_one_without_is_refused() -> Result<()> {
         .map_err(AppError::from)
         .expect_err("a right names one");
     assert_eq!(broken.code, "esign.one_holder");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_public_name_comes_from_the_signed_document() -> Result<()> {
+    let desk = ready().await?;
+    let signer = signed_in(&desk.db, "analyst@example.com").await?;
+    signing::generate(&signer).await?;
+    let signed = signing::sign(&signer, as_reviewed(&desk.report, Some(PASSWORD), None)).await?;
+    let answer = serde_json::to_value(signing::verify(&signer, &signed.id).await?).unwrap();
+    assert_eq!(answer["companyName"], "Water Works");
+    assert!(answer.get("rows").is_none());
+    Ok(())
+}
+
+/// The issuer's name is text in the document's own object, and no longer than
+/// the signer's name beside it. Anything else is no name, and the signature
+/// is written without one.
+#[tokio::test]
+async fn a_company_name_is_text_of_a_name_s_length() -> Result<()> {
+    let desk = ready().await?;
+    let signer = signed_in(&desk.db, "analyst@example.com").await?;
+    signing::generate(&signer).await?;
+    let long = format!(r#"{{"companyName":"{}"}}"#, "é".repeat(1_000_000));
+    let cut = "é".repeat(200);
+    for (document, name) in [
+        (r#"["Customer Ltd"]"#, None),
+        (r#"{"companyName":" Customer Ltd "}"#, Some("Customer Ltd")),
+        (r#"[{"companyName":"Customer Ltd"}]"#, None),
+        (r#"{"companyName":["Customer Ltd"]}"#, None),
+        (r#"{"companyName":{"name":"Customer Ltd"}}"#, None),
+        (r#"{"companyName":7}"#, None),
+        (r#"{"companyName":"  "}"#, None),
+        (long.as_str(), Some(cut.as_str())),
+    ] {
+        let input = as_reviewed(&desk.report, Some(PASSWORD), None);
+        let signed = signing::sign_bytes(&signer, input, document.as_bytes()).await?;
+        let answer = signing::verify(&signer, &signed.id).await?;
+        let start: String = document.chars().take(60).collect();
+        assert_eq!(answer.company_name.as_deref(), name, "{start}");
+    }
     Ok(())
 }

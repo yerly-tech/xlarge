@@ -75,3 +75,15 @@ export function draftsOf() {
     },
   };
 }
+
+/** The list as it is now, with the very object that was there before wherever
+ *  nothing about it changed. The page draws one thing for each object, so a
+ *  screen read again draws only what is different: a dialog beside it stays
+ *  open, and a box keeps the cursor. */
+export function asBefore<T>(before: readonly T[], now: readonly T[], id: (one: T) => string): T[] {
+  const had = new Map(before.map((one) => [id(one), one]));
+  return now.map((one) => {
+    const was = had.get(id(one));
+    return was !== undefined && JSON.stringify(was) === JSON.stringify(one) ? was : one;
+  });
+}

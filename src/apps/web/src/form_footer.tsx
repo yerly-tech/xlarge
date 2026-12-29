@@ -1,4 +1,4 @@
-import { onCleanup } from "solid-js";
+import { createUniqueId, onCleanup } from "solid-js";
 import { Show, type JSX } from "@solidjs/web";
 
 /** The padding at the bottom of whatever scrolls this row: a stuck footer
@@ -23,6 +23,8 @@ function reachOf(row: HTMLElement): number {
 export function FormFooter(props: {
   label: () => string;
   disabled: () => boolean;
+  /** Why the button is off, when a person cannot see it for themselves. */
+  waits?: () => string;
   onCancel?: () => void;
   cancelLabel: () => string;
   showNotice: () => boolean;
@@ -38,6 +40,8 @@ export function FormFooter(props: {
   };
   window.addEventListener("resize", reach);
   onCleanup(() => window.removeEventListener("resize", reach));
+  const waits = () => props.waits?.() ?? "";
+  const waitsId = createUniqueId();
   return (
     <div
       ref={(element) => {
@@ -46,7 +50,12 @@ export function FormFooter(props: {
       }}
       class="xl-form-footer flex flex-wrap items-center gap-2"
     >
-      <button type="submit" disabled={props.disabled()} class="xl-button xl-button-primary shrink-0">
+      <button
+        type="submit"
+        disabled={props.disabled()}
+        aria-describedby={waits() ? waitsId : undefined}
+        class="xl-button xl-button-primary shrink-0"
+      >
         {props.label()}
       </button>
       <Show when={props.onCancel}>
@@ -56,6 +65,9 @@ export function FormFooter(props: {
           </button>
         )}
       </Show>
+      <p id={waitsId} class="basis-full text-sm text-xl-muted" hidden={!waits()}>
+        {waits()}
+      </p>
       {/* Its own line, under the buttons. Beside them, a wrapped link on a
           phone sits on the button and the press never lands. */}
       <a
