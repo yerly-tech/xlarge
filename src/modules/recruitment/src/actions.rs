@@ -612,7 +612,11 @@ pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
             ("recruitment.rate", "interview", "interview"),
             ("recruitment.restore_stage", "id", "recruitment_stage"),
             ("recruitment.send_survey", "opening", "job_opening"),
-            ("recruitment.set_applicant_skill", "applicant|id", "applicant"),
+            (
+                "recruitment.set_applicant_skill",
+                "applicant|id",
+                "applicant",
+            ),
             ("recruitment.set_survey", "opening", "job_opening"),
             ("recruitment.update_stage", "id", "recruitment_stage"),
         ],
