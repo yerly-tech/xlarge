@@ -25,7 +25,7 @@
 //   first, held        | storing, under its key | -                  | -
 //   behind another     | waits its turn         | -                  | -
 //
-// How many are in the line is said all the while, in every tab. A page that is
+// Each tab counts shared sales and its own unbacked sales. A page that is
 // reloaded finds the line where it was; where the browser keeps no second copy
 // of it, that is said, and the page asks before it is left.
 //
@@ -41,7 +41,7 @@ import { PROTOCOL_VERSION, type Component } from "./protocol";
 import { request } from "./request";
 import { headers } from "./session";
 import type { Outcome } from "./write-key";
-import { elsewhere, firstPending, isHeld, joinLine, notStored, onQueueChange, onlyHere, queueChanged, storeLine, type Taken } from "./pos-line";
+import { isHeld, joinLine, notStored, onQueueChange, onlyHere, queueChanged, storeLine, type Taken } from "./pos-line";
 import {
   OFFLINE_QUEUE,
   badgeText,
@@ -132,7 +132,6 @@ export function PosOffline(props: {
     return "";
   };
   const [behind, setBehind] = createSignal(lineNow());
-  const [other, setOther] = createSignal(0);
   // Two presses may come before a drawing, and find the same sale there.
   let lastTaken = "";
   let store: QueueStore | null = null;
@@ -143,19 +142,19 @@ export function PosOffline(props: {
   }
 
   let reading = 0;
+  let unread = false;
   async function refresh(): Promise<void> {
     const turn = ++reading;
-    const remote = await elsewhere();
-    if (turn !== reading) return;
-    setOther(remote.count);
     try {
       const rows = await bag().list();
       if (turn !== reading) return;
-      setCount(rows.length);
+      unread = false;
+      const pending = new Set(notStored().map(sale => sale.key));
+      setCount(rows.filter(row => !pending.has(row.key)).length);
       setHeld(standing(rows));
     } catch {
       if (turn !== reading) return;
-      // No IndexedDB: the till still draws, and nothing is waiting here.
+      unread = true;
       setCount(0);
       setHeld(standing([]));
     }
@@ -181,26 +180,27 @@ export function PosOffline(props: {
   // One flush after another: a sale stored while a batch is on its way goes in
   // the next one, and not in a second batch beside the first.
   let flushing: Promise<void> = Promise.resolve();
-  function flush(): Promise<void> {
+  let queued = false;
+  function settle(): Promise<void> {
+    if (queued) return flushing;
+    queued = true;
     flushing = flushing.then(flushOnce);
     return flushing;
   }
 
   async function flushOnce(): Promise<void> {
+    queued = false;
+    if (!spec()) return;
+    await storeLine(bag());
     const named = spec();
     if (!named || !lineIsUp()) return;
     try {
-      await replay(bag(), (body, key) => send(named.action, body, key), await firstPending());
+      const sent = await replay(bag(), (body, key) => send(named.action, body, key));
+      if (sent) queueChanged();
+      else await refresh();
     } catch {
       // A store or a door that fails leaves the sales where they are.
     }
-    queueChanged();
-  }
-
-  /** Store the line, then send what is stored. */
-  async function settle(): Promise<void> {
-    await storeLine(bag());
-    await flush();
   }
 
   createEffect(
@@ -212,31 +212,31 @@ export function PosOffline(props: {
   );
 
   onCleanup(
-    onQueueChange((stored) => {
+    onQueueChange((remote) => {
       setBehind(lineNow());
       void refresh();
-      if (stored) void flush();
+      if (remote && lineIsUp()) void settle();
     }),
   );
-  // The shell can mount before the till names its action. Opening a till
-  // is a chance to send even if the connection never changed.
-  createEffect(
-    () => spec()?.action,
-    (action) => {
-      if (action) {
-        void refresh();
-        void settle();
-      }
-    },
-  );
+  // The shell can mount before the till names its action.
+  createEffect(() => spec()?.action, (action) => {
+    if (action) void refresh().then(settle);
+  });
   const up = () => {
     setOnline(true);
     void settle();
   };
   const down = () => setOnline(false);
+  const shown = () => !document.hidden && lineIsUp() && settle();
+  const retry = window.setInterval(() => {
+    if (lineIsUp() && (unread || count() || behind().sales.length)) void settle();
+  }, 30_000);
+  document.addEventListener("visibilitychange", shown);
   window.addEventListener("online", up);
   window.addEventListener("offline", down);
   onCleanup(() => {
+    clearInterval(retry);
+    document.removeEventListener("visibilitychange", shown);
     window.removeEventListener("online", up);
     window.removeEventListener("offline", down);
   });
@@ -272,7 +272,6 @@ export function PosOffline(props: {
     if (next || isHeld()) void settle();
   }
 
-  const unstored = () => behind().sales.length + other();
   const waiting = () => {
     const named = spec();
     if (!named?.waiting) return null;
@@ -283,7 +282,7 @@ export function PosOffline(props: {
     <Show when={spec()}>
       {(named) => (
         <div class="offline-queue">
-          <Show when={waiting() !== null || unstored() > 0}>
+          <Show when={waiting() !== null || behind().sales.length > 0}>
             <p
               role="status"
               data-pos-waiting={String(count())}
@@ -296,8 +295,8 @@ export function PosOffline(props: {
               <Show when={held().refused > 0}>
                 {" "}{t("shell.write_till_refused", { n: String(held().refused) })}
               </Show>
-              <Show when={unstored() > 0}>
-                {" "}{t("shell.write_till_not_stored", { n: String(unstored()) })}
+              <Show when={behind().sales.length > 0}>
+                {" "}{t("shell.write_till_not_stored", { n: String(behind().sales.length) })}
               </Show>
               <Show when={behind().onlyHere > 0}>
                 {" "}{t("shell.write_till_only_here")}

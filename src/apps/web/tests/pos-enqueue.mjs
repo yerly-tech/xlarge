@@ -56,37 +56,16 @@ if (typeof till.append !== "function") throw new Error("the till queue has no si
 
 console.log("two sales queued at once both stay");
 
-// A new tab stores the middle sale while the original tab is still opening
-// the database. The following sale may be stored but cannot go past it.
+// Another tab stores and books the sale while this tab opens the database.
 globalThis.indexedDB = sharedDatabase();
-const tab = browserStore();
 const other = browserStore();
-const sent = [];
-const book = async (body) => {
-  sent.push(...body.sales.map(row => row.cash));
-  return true;
-};
 let held = true;
-const middle = { place: 20, pending: () => held };
-let resume;
-const wait = new Promise(resolve => { resume = resolve; });
-let reached;
-const paused = new Promise(resolve => { reached = resolve; });
-indexedDB.opening = () => {
+indexedDB.opening = async () => {
   indexedDB.opening = undefined;
-  reached();
-  return wait;
+  await enqueue(other, named);
+  held = false;
+  await replay(other, async () => true);
 };
-const late = tab.append({ ...named, cash: "2" }, middle);
-await paused;
-await other.append({ ...sale, cash: "1" }, { place: 10, pending: () => true });
-await other.append({ ...sale, cash: "3" }, { place: 30, pending: () => true });
-await replay(other, book, middle.place);
-assert.deepEqual(sent, ["1"]);
-await other.append({ ...named, cash: "2" }, middle);
-held = false;
-await replay(other, book);
-assert.deepEqual(sent, ["1", "2", "3"]);
-resume();
-await late;
-assert.deepEqual(await tab.list(), []);
+await till.append(named, () => held);
+assert.equal(held, false);
+assert.deepEqual(await till.list(), []);

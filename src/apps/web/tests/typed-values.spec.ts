@@ -1232,7 +1232,8 @@ test("where the browser keeps no second copy the person is told, and asked befor
   expect(questions).toBe(0);
 });
 
-test("a second tab says the true number waiting", async ({ page }) => {
+test("a second tab says the true number waiting without BroadcastChannel", async ({ page, context }) => {
+  await context.addInitScript(() => Reflect.deleteProperty(window, "BroadcastChannel"));
   const one = await downTill(page);
   await page.context().setOffline(false);
   const other = await page.context().newPage();
@@ -1303,49 +1304,39 @@ async function openSession(page: Page) {
   const a = await downTill(page);
   const sku = "P" + unique();
   const p = await a.call("products.create", { sku, name: sku, unit: "PCS" });
-  await a.call("sales.set_price", {
-    id: "product:" + p.id, price: "100", vat: "KDV20",
-  });
-  await a.call("stock.receive", {
-    sku, from: "SUPPLIER", to: "STOCK", qty: "5",
-  });
+  await a.call("sales.set_price", { id: "product:" + p.id, price: "100", vat: "KDV20" });
+  await a.call("stock.receive", { sku, from: "SUPPLIER", to: "STOCK", qty: "5" });
   const { id } = await a.call("pos.add_till", { name: sku, shelf: "STOCK" });
   await a.call("pos.open_session", { till: id, openingCash: "0" });
   await a.box("till").fill(id);
-  const booked = async () =>
-    (await a.call("pos.sales", { till: id })).rows.length;
-  return { ...a, sku, booked };
+  const booked = async () => (await a.call("pos.sales", { till: id })).rows.length;
+  return { ...a, id, sku, booked };
 }
 
 test("late append cannot put a booked sale back", async ({ page, context }) => {
   const a = await openSession(page);
   await context.setOffline(false);
   const b = await downTill(await context.newPage());
-  await page.evaluate(() => {
-    const open = indexedDB.open.bind(indexedDB);
+  const resume = await page.evaluateHandle(() => {
     const pending: IDBOpenDBRequest[] = [];
-    indexedDB.open = (name, version) => {
-      if (name !== "pos-offline") return open(name, version);
+    indexedDB.open = () => {
       const request = { error: new DOMException("old database unavailable") } as IDBOpenDBRequest;
       pending.push(request);
       return request;
     };
-    const resume = () => {
-      indexedDB.open = open;
+    return () => {
+      Reflect.deleteProperty(indexedDB, "open");
       for (const request of pending) request.onerror?.(new Event("error"));
       return pending.length;
     };
-    Object.assign(window, { resume });
   });
   await ringSale(a, a.sku);
-  await expect(b.waiting).toContainText(
-    a.text("shell.write_till_not_stored").replace("{n}", "1"),
-  );
+  await expect(b.waiting).toContainText(a.text("shell.write_till_not_stored").replace("{n}", "1"));
   await context.setOffline(false);
   await expect.poll(a.booked).toBe(1);
   await expect(b.waiting).toHaveCount(0);
   await context.setOffline(true);
-  expect(await page.evaluate(() => (window as unknown as { resume(): number }).resume())).toBeGreaterThan(0);
+  expect(await resume.evaluate(release => release())).toBeGreaterThan(0);
   // A later append completed, so the first had its turn too.
   await ringSale(a, "INK");
   await expect.poll(async () => (await a.kept()).map(row => row.lines)).toEqual(["INK"]);
@@ -1359,40 +1350,74 @@ test("connected till with failed storage", async ({ page, context }) => {
   await expect(a.till.getByRole("alert")).toContainText("PAPER");
   await expect(a.till).toContainText(a.text("pos.offline.away"));
   await context.setOffline(false);
-  expect(await page.evaluate(async () =>
-    navigator.onLine && (await fetch("/api/v1/i18n/tr")).ok,
-  )).toBe(true);
+  expect(await page.evaluate(async () => navigator.onLine && (await fetch("/api/v1/i18n/tr")).ok)).toBe(true);
   await expect(a.till).not.toContainText(a.text("pos.offline.away"));
   await expect(a.till.getByRole("alert")).toContainText("PAPER");
   await expect(a.queue).toBeEnabled();
 });
 
-test("full localStorage preserves order across tabs", async ({ page, context }) => {
-  const a = await downTill(page);
+test("full localStorage leaves the other tab free to book its sale", async ({ page, context }) => {
+  const a = await openSession(page);
   await context.setOffline(false);
   const b = await downTill(await context.newPage());
-  await b.box("till").fill(await a.box("till").inputValue());
+  await b.box("till").fill(a.id);
   await page.evaluate(() => {
     for (let n = 1 << 22; n >= 32; n >>= 1) {
       try { localStorage.setItem("fill" + n, "x".repeat(n)); } catch {}
     }
   });
   const room = await fullStore(page);
-  await ringSale(a, "PAPER");
-  await expect(a.till.getByRole("alert")).toContainText("PAPER");
+  await ringSale(a, a.sku);
   await expect(a.waiting).toContainText(a.text("shell.write_till_only_here"));
-  await ringSale(b, "INK");
+  await ringSale(b, a.sku);
   await expect(b.waiting).toHaveAttribute("data-pos-waiting", "1");
-  await expect.soft(b.waiting).toContainText(
-    a.text("shell.write_till_not_stored").replace("{n}", "1"),
-  );
-  expect((await b.kept()).map(row => row.lines)).toEqual(["INK"]);
+  await expect.soft(b.waiting).not.toContainText(a.text("shell.write_till_not_stored").replace("{n}", "1"));
+  await context.setOffline(false);
+  await expect.poll(a.booked).toBe(1);
+  await expect(b.waiting).toHaveCount(0);
+  await expect(a.till.getByRole("alert")).toContainText(a.sku);
   await room();
-  await a.queue.click();
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(a.booked).toBe(2);
+  await expect(a.waiting).toHaveCount(0);
+  expect(await a.booked()).toBe(2);
+});
+
+test("an online tab finishes a handover interrupted by close within half a minute", async ({ page, context }) => {
+  await page.clock.install();
+  const b = await openSession(page);
+  await context.setOffline(false);
+  const other = await context.newPage();
+  await other.goto("/");
+  // B sees the backup but cannot open the store until A has gone.
+  await page.evaluate(() => { indexedDB.open = () => { throw new Error("unavailable"); }; });
+  await other.evaluate(async ({ line, queue, till, product }) => {
+    const { joinLine, storeLine } = await import(/* @vite-ignore */ line);
+    const { browserStore, newKey } = await import(/* @vite-ignore */ queue);
+    Storage.prototype.removeItem = () => { throw new Error("closing"); };
+    joinLine({ key: newKey(), till, lines: [{ product, qty: "1" }], cash: "120" });
+    await storeLine(browserStore());
+  }, { line: "/src/pos-line.ts", queue: "/src/pos-queue.ts", till: b.id, product: b.sku });
+  await other.close();
+  await expect(b.waiting).toContainText(b.text("shell.write_till_not_stored").replace("{n}", "1"));
+  await page.evaluate(() => Reflect.deleteProperty(indexedDB, "open"));
+  expect(await b.kept()).toHaveLength(1);
+  expect(await b.booked()).toBe(0);
+  await page.clock.fastForward(30_000);
+  await expect.poll(b.booked).toBe(1);
+  await expect(b.waiting).toHaveCount(0);
+  expect(await b.kept()).toEqual([]);
+  expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith("offline-sale:")))).toBe(false);
+});
+
+test("a clock set back leaves sales in store order", async ({ page }) => {
+  const a = await downTill(page);
+  await ringSale(a, "PAPER");
+  await expect(a.waiting).toHaveAttribute("data-pos-waiting", "1");
+  await page.evaluate(() => { Object.defineProperty(performance, "timeOrigin", { value: performance.timeOrigin - 60_000 }); });
+  await ringSale(a, "INK");
   await expect(a.waiting).toHaveAttribute("data-pos-waiting", "2");
-  await expect(b.waiting).toHaveAttribute("data-pos-waiting", "2");
-  await expect(b.waiting).not.toContainText(a.text("shell.write_till_not_stored").replace("{n}", "1"));
-  expect((await a.kept()).map(s => s.lines)).toEqual(["PAPER", "INK"]);
+  expect((await a.kept()).map(row => row.lines)).toEqual(["PAPER", "INK"]);
 });
 
 for (const held of [true, false]) {
@@ -1405,9 +1430,7 @@ for (const held of [true, false]) {
     } else {
       await expect(a.waiting).toHaveAttribute("data-pos-waiting", "1");
       await page.route("**/api/v1/action", async r => {
-        if (!r.request().postData()?.includes("pos.flush_offline")) {
-          return r.fallback();
-        }
+        if (!r.request().postData()?.includes("pos.flush_offline")) return r.fallback();
         await r.fetch();
         await r.abort();
       });

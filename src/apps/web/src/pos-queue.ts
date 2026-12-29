@@ -100,9 +100,6 @@ export type Sent = Pick<StoredSale, "seq" | "key">;
 /** What a till remembers of a batch it sent. */
 export type Mark = { batch: string; stands: NonNullable<StoredSale["stands"]> };
 
-/** A handover from the line is valid only while its source still holds it. */
-type Handover = { place: number; pending: () => boolean };
-
 /** The queue. Two tabs of one browser share it, and an answer may come late,
  *  so a sale that was sent is changed only while its place still holds it, and
  *  looked at in the same step. */
@@ -111,7 +108,7 @@ export interface QueueStore {
   list(): Promise<StoredSale[]>;
   /** Keep a sale at the next number, in one step. A number is used once, and
    *  so is a key: the same sale handed over again is the one already kept. */
-  append(sale: NewSale, from?: Handover): Promise<StoredSale | undefined>;
+  append(sale: NewSale, pending?: () => boolean): Promise<StoredSale | undefined>;
   /** Mark the sales of a batch, all of them or none. */
   mark(sent: readonly Sent[], mark: Mark): Promise<void>;
   /** Drop the sales of a batch, all of them or none. */
@@ -142,14 +139,13 @@ export function memoryStore(): QueueStore {
     async list() {
       return rows.slice();
     },
-    async append(sale, from) {
-      if (from && !from.pending()) return;
+    async append(sale, pending) {
+      if (pending && !pending()) return;
       const kept = rows.find((row) => row.key === sale.key);
       if (kept) return kept;
       last += 1;
-      const stored = placed(sale, last, rows, from);
+      const stored = withSeq(sale, last);
       rows.push(stored);
-      rows.sort((a, b) => a.seq - b.seq);
       return stored;
     },
     async mark(sent, mark) {
@@ -257,16 +253,6 @@ function withSeq(sale: NewSale, seq: number): StoredSale {
   return stored;
 }
 
-/** The printed code counts appends. The store key orders sales by the
- *  instant they left the counter, even when an earlier sale arrives late.
- *  Old backups with small, relative places follow the existing counter. */
-function placed(sale: NewSale, number: number, rows: StoredSale[], from?: Handover): StoredSale {
-  const row = withSeq(sale, number);
-  if (from) row.seq = Math.max(number, from.place);
-  while (rows.some((other) => other.seq === row.seq)) row.seq += 1;
-  return row;
-}
-
 /** The till's queue, in the browser. */
 export function browserStore(): QueueStore {
   return {
@@ -274,17 +260,15 @@ export function browserStore(): QueueStore {
       const request = sales.getAll();
       request.onsuccess = () => say(request.result);
     }),
-    append: (sale, from) => takingOver<StoredSale | undefined>((sales, next, say) => {
-      if (from && !from.pending()) return say(undefined);
-      const number = next();
+    append: (sale, pending) => takingOver<StoredSale | undefined>((sales, next, say) => {
+      // Another tab may have booked the sale while we opened the database.
+      if (pending && !pending()) return say(undefined);
+      const stored = withSeq(sale, next());
       const request = sales.getAll();
       request.onsuccess = () => {
-        const rows = request.result as StoredSale[];
-        const kept = rows.find((row) => row.key === sale.key);
-        if (kept) return say(kept);
-        const row = placed(sale, number, rows, from);
-        sales.add(row);
-        say(row);
+        const kept = (request.result as StoredSale[]).find((row) => row.key === stored.key);
+        if (!kept) sales.add(stored);
+        say(kept ?? stored);
       };
     }),
     mark: (sent, mark) => toSent(sent, (sales, row) => sales.put({ ...row, ...mark })),
@@ -401,11 +385,9 @@ function withoutPlace(row: StoredSale): QueuedSale {
 export async function replay(
   store: QueueStore,
   send: (body: FlushBody, key: string) => Promise<boolean | Outcome>,
-  before = Infinity,
 ): Promise<number> {
   let sent = 0;
-  const ready = (await store.list()).filter((row) => row.seq < before);
-  for (const batch of batches(ready)) {
+  for (const batch of batches(await store.list())) {
     const said = await send({ till: batch.till, sales: batch.sales }, batch.key);
     const outcome = typeof said === "boolean" ? { became: becameOf(said), repeat: false } : said;
     if (outcome.became === "waiting" || outcome.became === "refused") {
