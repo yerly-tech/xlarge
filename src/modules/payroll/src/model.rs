@@ -221,6 +221,11 @@ pub struct LineRow {
     /// they came to (spec 178, C41).
     pub overtime_hours: Decimal,
     pub overtime_pay: Decimal,
+    /// How the hours above fall across a month's end: the next month's working
+    /// reads it, an answer says only `has_split_week`.
+    #[serde(default, skip_serializing)]
+    pub overtime_week: Option<OvertimeWeek>,
+    pub has_split_week: bool,
     pub gross: Decimal,
     pub meal_cash: Decimal,
     pub travel_cash: Decimal,
@@ -249,6 +254,16 @@ pub struct LineRow {
     pub tax_short: Decimal,
     pub has_tax_short: bool,
     pub tax_short_months: Vec<ShortMonth>,
+}
+
+/// Weekly overtime paid across month boundaries. The next payslip
+/// subtracts only the minutes paid for this month's final week.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct OvertimeWeek {
+    pub paid_minutes: i64,
+    pub carried_minutes: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_from: Option<Vec<String>>,
 }
 
 /// A closed month whose income tax was too low, and by how much.
@@ -290,6 +305,7 @@ pub struct Run {
     pub tax_short: Decimal,
     pub has_tax_short: bool,
     pub short: Vec<ShortLine>,
+    pub weeks_to_check: Option<String>,
     pub may_work_out: bool,
     pub may_review: bool,
     pub may_reopen: bool,

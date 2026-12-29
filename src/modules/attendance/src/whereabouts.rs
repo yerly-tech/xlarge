@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use chrono::{Datelike, NaiveDate};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use surrealdb::types::SurrealValue;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -195,16 +195,9 @@ pub async fn set_rule(ctx: &Ctx, input: NewLocationRule) -> Result<Vec<LocationR
 struct ClockRow {
     person: String,
     kind: String,
+    at: DateTime<Utc>,
     day: String,
     corrected: bool,
-}
-
-fn standing_of(kind: &str) -> &'static str {
-    match kind {
-        "in" | "back" => "in",
-        "break" => "on_break",
-        _ => "out",
-    }
 }
 
 /// Who is where today, who is in now, and who is absent without notice
@@ -230,7 +223,7 @@ pub async fn presence(ctx: &Ctx) -> Result<serde_json::Value> {
     let mut found = handle
         .conn()
         .query(
-            "SELECT record::id(person) AS person, kind, day,
+            "SELECT record::id(person) AS person, kind, at, day,
                     { LET $line = $this.id;
                       count(SELECT VALUE id FROM clock_line WHERE corrects = $line) > 0 } AS corrected
              FROM clock_line WHERE day = $day OR day = $yesterday ORDER BY at",
@@ -279,14 +272,15 @@ pub async fn presence(ctx: &Ctx) -> Result<serde_json::Value> {
         let yesterday_open = theirs
             .iter()
             .rfind(|line| line.day == yesterday && !line.corrected);
-        let now = match today_lines.iter().rfind(|line| !line.corrected) {
-            Some(line) => standing_of(&line.kind),
-            None => match yesterday_open {
-                Some(line) if line.kind != "out" => standing_of(&line.kind),
-                _ => "out",
-            },
-        };
-        let carried = yesterday_open.is_some_and(|line| line.kind != "out");
+        // The clock's own answer: a break that ended its shift leaves the
+        // person out, and open to being absent today.
+        let stands = |line: &ClockRow| crate::clock::standing_after(&line.kind, line.at, ctx.now());
+        let carried_from = yesterday_open.map_or("out", |line| stands(line));
+        let now = today_lines
+            .iter()
+            .rfind(|line| !line.corrected)
+            .map_or(carried_from, |line| stands(line));
+        let carried = carried_from != "out";
         let left = on_leave.contains(&user.id);
         // Only somebody the workspace planned for is expected: no plan at
         // all is not an absence, it is a person the screen says nothing about.

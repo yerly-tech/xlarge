@@ -1270,6 +1270,35 @@ async fn a_run_reads_each_fact_once_however_many_people() -> Result<()> {
         for index in 0..people {
             let name = format!("N{index:02}");
             let id = an_employee(owner.handle(), &name).await?;
+            // Include the clock read for the week crossing into February.
+            let user = identity::create_user(
+                owner.handle(),
+                NewUser {
+                    email: format!("{name}@acme.test"),
+                    name,
+                    role: Role::Staff,
+                    password: None,
+                },
+            )
+            .await?;
+            xlarge_module_employees::actions::link_user(
+                owner.handle(),
+                Linking {
+                    id: id.clone(),
+                    version: xlarge_module_employees::actions::get(owner.handle(), &id)
+                        .await?
+                        .version,
+                    user: Some(Some(user.id.clone())),
+                },
+            )
+            .await?;
+            crate::overtime::shift(
+                owner.handle(),
+                &user.id,
+                ("2026-01-31", "2026-01-31T08:00:00Z"),
+                ("2026-01-31", "2026-01-31T16:00:00Z"),
+            )
+            .await?;
             let gross = if index % 2 == 0 { "30000" } else { "50000" };
             meal_card(&owner, &id, gross).await?;
         }

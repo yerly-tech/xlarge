@@ -8,8 +8,8 @@ worked out to the cent; payslips; and the books told on close.
 |---|---|
 | Edition | community |
 | Group | organisation |
-| Depends on | employees; uses attendance for the working days meal and travel are paid for |
-| Schema version | 8 |
+| Depends on | employees; uses attendance for the working days meal and travel are paid for, and for overtime |
+| Schema version | 9 |
 
 ## No rate in the code
 
@@ -69,6 +69,56 @@ figure to a row; loading it again writes the new rows alone.
   first day. Meal, travel and disability stay on the card. A pay card is
   still never changed.
 
+## Overtime
+
+The hours are attendance's (its README has the rules for a day, a week and a
+forgotten break); the pay is those hours at the person's hourly cost and the
+rule's multiplier, inside `extra`.
+
+- A day's overtime is paid in the month the shift began. A week is judged
+  whole, Monday to Sunday, and its overtime is paid once, in the month the
+  week ends. Six days of 08:00-16:00 from Monday 28 September are three hours
+  in October's payslip and none in September's.
+- If the last contract ends in the part of the week before month end,
+  that month pays the week. A follow-on contract already on file means
+  the person is staying. Someone joining during the week contributes
+  only the hours they worked.
+- Each calculation stores the weekly minutes paid for the week crossing
+  month end in `overtime_week.paid_minutes`, including zero. The next
+  payroll for that employee subtracts all payments for that Sunday across
+  companies, with a floor of zero, even if the later month closed first.
+  If a closed line has only a combined carry for two weeks, each possible
+  week is credited up to that total to avoid paying twice.
+  This covers corrections and a new contract entered after closing.
+  A closed line never changes.
+- The balance follows the employee across companies, New Year and gaps
+  in payroll. Other weeks ending in skipped months stay skipped.
+  The payslip mentions a divided week only if it includes weekly overtime
+  from one, whether brought forward or paid early.
+- When two companies run the same month for one person, each pays the
+  same clock hours, but they share the weekly overtime of a divided week.
+
+**Upgrading from version 8.** Older months counted just their own days of
+each week. For a closed line without the weekly figure, attendance replays
+the original month using the presses and corrections written by the run's
+last calculation (`worked_at`). A correction replaces its target from the
+time it was written, even if the corrected shift moved to another week.
+The replay must reproduce the closed month's total overtime.
+
+Missing or tied timestamps, incomplete records or a total that no longer matches
+can prevent an exact breakdown. In that case payroll reserves up to the
+old line's entire overtime against the divided week. This can leave an
+amount unpaid. Check the names and week starting dates shown on the run
+against the earlier payslips before closing. Older runs did not preserve
+the overtime limits, time zone or account link. Changes that produce the
+same monthly total can be undetectable. Old server IDs date writes only
+to the millisecond, and a write concurrent with calculation can fall
+between the clock read and the stored calculation time.
+
+Open runs with old lines must be worked out again before closing
+(`payroll.weeks_changed`). Weeks between two already closed months stay
+as paid. See `tests/weeks.rs`.
+
 ## The rules the database keeps
 
 - Two rows of one rate never overlap (both writers meet on `payroll_key`);
@@ -82,24 +132,22 @@ figure to a row; loading it again writes the new rows alone.
   a run is made, moved and closed only by the module's actions, so it does not
   close without telling the books. Server code on the editor connection is not
   held by this; there it stays the actions' rule.
-- A run is neither reviewed nor closed while an earlier month of the same
-  company and year is still open (`payroll.earlier_open`, naming it): the
-  earlier month would otherwise be left out of the year cumulative tax base.
-- An earlier month is not run once a later month of its company and year is
-  closed (`payroll.later_closed`, naming it).
-- A run does not close on lines worked out against a year base that has
-  changed since: an earlier month closed after it was worked out
-  (`payroll.prior_changed`). It goes back to a draft and is worked out again.
-- Each of these is checked in the transaction that moves the run, and every
-  create, review and close of a company's year writes `payroll_year` first,
-  so two of them at once cannot both pass on what the other has not yet done.
+- Earlier open months block review and closing (`payroll.earlier_open`).
+  Within a company, a later closed month blocks an earlier run
+  (`payroll.later_closed`). With attendance these checks span years.
+  Otherwise they apply within the tax year. Create, review and close write
+  the company's lock row in `payroll_year` before checking the order in
+  the same transaction.
+- A change in the annual tax base or the set of earlier closed months
+  requires a fresh calculation (`payroll.prior_changed`). Each line also
+  keeps the IDs of that employee's closed payslips across companies.
+  Closings write the same lock row per employee and compare those IDs
+  again before posting.
 
 - A closed month stays as it was closed. Where its exemption was counted from
   before the person started, its income tax was too low: working a later month
   out says so on the line and the run (`tax_short`, each month and its amount,
   this year's and last year's), and puts nothing right by itself.
-- A run keeps the closed months it was worked out on (`closed_before`) and does
-  not close once another has joined them (`payroll.prior_changed`).
 
 ## The books
 
