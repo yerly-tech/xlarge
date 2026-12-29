@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { labels, revealEntry, signIn } from "./session";
+import { labels, pickLanguage, revealEntry, signIn } from "./session";
 import { touch } from "./safir";
 
 // YerlyBot, the bubble in the corner of every screen (spec 036). On the
@@ -78,3 +78,17 @@ for (const [width, height, name] of [
     expect(await page.context().cookies()).toEqual([]);
   });
 }
+
+test("German help finds the setup instructions beyond titles containing ein", async ({ page }) => {
+  await signIn(page);
+  const text = await labels(page);
+  await pickLanguage(page, "de", text("shell.settings"));
+  const german = await page.request.get("/api/v1/i18n/de").then((response) => response.json());
+  await page.getByRole("button", { name: german["helper.open"], exact: true }).click();
+  const bubble = page.getByRole("dialog", { name: german["helper.title"] });
+  await bubble.getByRole("searchbox", { name: german["helper.search"] }).fill("Einrichtung");
+  const title = "WhatsApp am Lead und am Deal";
+  await bubble.getByRole("button", { name: title }).click();
+  await expect(bubble.getByRole("heading", { name: title })).toBeVisible();
+  await expect(bubble.getByRole("heading", { name: "Einrichten", exact: true })).toBeVisible();
+});

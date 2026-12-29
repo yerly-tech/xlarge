@@ -425,3 +425,99 @@ async fn turkish_as_people_type_it_finds_the_article() {
     }
     assert!(missed.is_empty(), "{missed:#?}");
 }
+
+// turkish-on-purpose: compare the eight results shown for everyday searches in all three languages
+#[tokio::test]
+async fn a_single_word_finds_its_article_in_the_first_eight() {
+    let library = xlarge_platform::help::Library::open(&super::help())
+        .await
+        .unwrap();
+    let cases = [
+        ("auth.account", "parolamı", "password", "Passwort"),
+        (
+            "notify.bell",
+            "bildirimler",
+            "notifications",
+            "Benachrichtigungen",
+        ),
+        ("calendar.about", "takvim", "calendar", "Kalender"),
+        ("shell.camera", "kamera", "camera", "Kamera"),
+        ("identity.people", "roller", "roles", "Rollen"),
+        ("imports.load", "tablodan", "spreadsheet", "Tabelle"),
+        ("mail.server", "sunucunuz", "server", "Mailserver"),
+        ("scripts.about", "betikler", "scripts", "Skripte"),
+        ("series.about", "serileri", "series", "Nummernkreise"),
+        ("accounting.entry", "yevmiye", "journal", "Buchungssatz"),
+        ("accounting.statements", "bilanço", "balance", "Bilanz"),
+        (
+            "accounting.profitability",
+            "karlilik",
+            "profitability",
+            "Rentabilität",
+        ),
+        ("appointment.about", "randevu", "appointments", "Termine"),
+        ("assets.about", "demirbaş", "depreciation", "Abschreibung"),
+        ("attendance.about", "vardiya", "roster", "Dienstplan"),
+        ("bank.cheques", "çekler", "cheques", "Schecks"),
+        ("bank.matching", "banka", "matching", "Kontoauszüge"),
+        (
+            "calibration.record",
+            "kalibrasyonlar",
+            "calibration",
+            "Kalibrierung",
+        ),
+        ("campaigns.about", "kampanya", "campaigns", "Kampagnen"),
+        (
+            "communication.about",
+            "duyurular",
+            "announcements",
+            "Mitteilungen",
+        ),
+        (
+            "company_events.about",
+            "etkinlikler",
+            "events",
+            "Veranstaltungen",
+        ),
+        ("crm.form", "iletişim", "inquiry", "Anfrageformular"),
+        ("crm.whatsapp", "whatsapp", "WhatsApp", "Einrichtung"),
+        ("currency.central_bank", "TCMB", "rates", "Zentralbank"),
+        ("dealers.about", "bayiler", "dealers", "Händler"),
+        (
+            "departments.manage",
+            "departmanlar",
+            "departments",
+            "Abteilung",
+        ),
+        (
+            "trainings.about",
+            "sertifikalar",
+            "certificates",
+            "Zertifikate",
+        ),
+        ("vehicles.about", "sürücüler", "drivers", "Fahrer"),
+        ("visitors.about", "ziyaretçiler", "visitors", "Besucher"),
+        ("workplace.about", "yemekhane", "cafeteria", "Kantine"),
+    ];
+    let mut missed = Vec::new();
+    for lang in ["tr", "en", "de"] {
+        let mut hits = 0;
+        for (wanted, tr, en, de) in cases {
+            let query = match lang {
+                "tr" => tr,
+                "de" => de,
+                _ => en,
+            };
+            let results = library.search(query, lang).await.unwrap();
+            let rank = results.iter().position(|a| a.id == wanted).map(|i| i + 1);
+            println!("{lang} {query}: {wanted} at {rank:?} of {}", results.len());
+            if rank.is_some_and(|r| r <= 8) {
+                hits += 1;
+            } else {
+                missed.push((lang, query, wanted, rank));
+            }
+        }
+        println!("{lang}: {hits}/{} in the first eight", cases.len());
+    }
+    assert!(missed.is_empty(), "{missed:?}");
+}
