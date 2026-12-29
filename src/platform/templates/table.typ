@@ -273,7 +273,8 @@
 ]
 
 #let parts = inputs.parts.filter(part => {
-  if part.kind == "table" { true }
+  // A payment slip can consist of just the title and the code.
+  if part.kind == "table" { columns.len() > 0 }
   else if part.kind == "text" { part.text.trim() != "" }
   else { part.lines.len() > 0 }
 })
@@ -391,7 +392,7 @@
   #let lines = plan()
   // The titles stand on every page of a long table. Titles that would take
   // more than a third of each page stand once, as a row that may break.
-  #let titles = if roll { 0pt } else { titles-height(lines) }
+  #let titles = if roll or columns.len() == 0 { 0pt } else { titles-height(lines) }
   #let again = not roll and titles <= body-height() / 3
   #for (i, part) in parts.enumerate() {
     // `paid`: the last line and the code are one, at the table's end.

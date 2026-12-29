@@ -3146,6 +3146,8 @@
 "identity.permission.verify" = "Prüfen"
 "field.ambiguous_number" = "Meinen Sie {decimal} oder {grouped}? Geben Sie eine der beiden Zahlen wie hier gezeigt ein."
 "field.invalid_number" = "Geben Sie eine Zahl ohne Tausendertrennzeichen ein, zum Beispiel 1234,50."
+"field.ambiguous_integer" = "Meinen Sie {grouped}? Geben Sie eine ganze Zahl ohne Tausendertrennzeichen ein."
+"field.invalid_integer" = "Geben Sie eine ganze Zahl ohne Tausendertrennzeichen ein, zum Beispiel 1234."
 "identity.portal" = "Portal"
 "identity.role.customer" = "Kunde"
 "identity.role.subcontractor" = "Subunternehmer"

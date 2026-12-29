@@ -160,7 +160,7 @@ rows = [
   { field = "waiting", label = "campaigns.field.waiting", format = "number" },
   { field = "queued", label = "campaigns.field.queued", format = "number" },
   { field = "skipped", label = "campaigns.field.skipped", format = "number" },
-  { field = "cost", label = "campaigns.field.cost", format = "decimal", edit = { input = "decimal", example = "250" } },
+  { field = "cost", label = "campaigns.field.cost", format = "decimal", edit = { input = "money", example = "250" } },
   { field = "value", label = "campaigns.field.value", format = "decimal" },
   { field = "brought", label = "campaigns.field.brought_count", format = "number" },
   { field = "roi", label = "campaigns.field.roi", format = "decimal" },

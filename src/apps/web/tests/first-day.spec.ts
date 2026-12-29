@@ -58,7 +58,7 @@ test("a person with no signing rights is refused before any password", async ({ 
   await expect(page.getByLabel(text("esign.field.password"))).toHaveCount(0);
 });
 
-test("a calibration interval with two readings asks the person to choose", async ({ page }) => {
+test("a calibration interval suggests only whole days", async ({ page }) => {
   const token = await signIn(page);
   const text = await labels(page);
   const code = `CAL-${unique()}`;
@@ -76,9 +76,7 @@ test("a calibration interval with two readings asks the person to choose", async
   await days.fill("1.200");
   await save.click();
   await expect(days).toBeFocused();
-  await expect(days).toHaveAccessibleDescription(
-    text("field.ambiguous_number").replace("{decimal}", "1,20").replace("{grouped}", "1200"),
-  );
+  await expect(days).toHaveAccessibleDescription(text("field.ambiguous_integer").replace("{grouped}", "1200"));
   await days.fill("1200");
   await save.click();
   await expect(page.getByRole("button", { name: text("calibration.action.record"), exact: true })).toBeVisible();

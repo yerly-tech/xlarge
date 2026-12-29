@@ -67,6 +67,8 @@ export type Draft = {
   by: string | null;
   /** The record as the page last showed it. */
   record: Values;
+  /** The opening choice stays together even when the page or a save moves on. */
+  readonly choice?: { value: unknown; label: string };
   value: unknown;
   shown: unknown;
   version: unknown;
@@ -272,6 +274,10 @@ function Correctable(props: {
     const component = box();
     const record = props.record;
     const value = storedIn(record, component);
+    const displayed = record[props.row.field];
+    const label = displayed && typeof displayed === "object"
+      ? (displayed as Values)[String(component.properties?.show)]
+      : displayed;
     const [held, setHeld] = createSignal<Values>({ [draftKey(component)]: value });
     const [refused, setRefused] = createSignal<AppError | null>(null);
     const [saving, setSaving] = createSignal(false);
@@ -281,6 +287,7 @@ function Correctable(props: {
       update: props.update,
       by: token(),
       record,
+      choice: component.properties?.input === "record" ? { value, label: String(label ?? "") } : undefined,
       value,
       shown: value,
       version: record.version,
@@ -366,8 +373,8 @@ function Correctable(props: {
     // The saved record may have left the list of new choices. Keep its
     // label only while this box still holds that record.
     draftNames: () =>
-      mine.box.properties?.input === "record" && same(mine.held()[fieldOf(mine)], mine.value)
-        ? { [fieldOf(mine)]: String(mine.record[props.row.field] ?? "") }
+      mine.choice && same(mine.held()[fieldOf(mine)], mine.choice.value)
+        ? { [fieldOf(mine)]: mine.choice.label }
         : {},
     errors: () => {
       const said = mine.refused();

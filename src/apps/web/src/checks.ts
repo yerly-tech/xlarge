@@ -95,6 +95,11 @@ export function figureIn(draft: Record<string, unknown>, key: string, input: Fig
   const text = draft[key];
   if (!languages || typeof text !== "string") return undefined;
   const figure = readTyped(text, languages, language(), input);
+  if (input === "number" && typeof figure !== "string") {
+    return figure
+      ? { code: "field.ambiguous_integer", params: { grouped: figure.grouped } }
+      : { code: "field.invalid_integer" };
+  }
   if (figure === null) return { code: "field.invalid_number" };
   return typeof figure === "string" ? figure : { code: "field.ambiguous_number", params: figure };
 }

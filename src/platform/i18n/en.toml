@@ -3146,6 +3146,8 @@
 "identity.permission.verify" = "Verify"
 "field.ambiguous_number" = "Did you mean {decimal} or {grouped}? Type one of these two numbers as shown."
 "field.invalid_number" = "Enter a number without thousands separators, for example 1234.50."
+"field.ambiguous_integer" = "Did you mean {grouped}? Enter a whole number without thousands separators."
+"field.invalid_integer" = "Enter a whole number without thousands separators, for example 1234."
 "identity.portal" = "Portal"
 "identity.role.customer" = "Customer"
 "identity.role.subcontractor" = "Subcontractor"

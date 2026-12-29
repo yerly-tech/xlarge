@@ -688,6 +688,14 @@ fn a_payment_code_is_drawn_under_the_totals() {
     assert_eq!(&bytes[..5], b"%PDF-");
 }
 
+#[test]
+fn a_payment_code_can_stand_alone_without_table_columns() {
+    let page = Table::new("Invoice", vec![], vec![]).with_qr("pay", Some("Pay by QR code".into()));
+    let laid = laid_out(&page).expect("a page without a table");
+    assert_eq!(images_on(&laid), 1);
+    assert!(words_on(&laid).contains("Pay by QR code"));
+}
+
 /// A counter receipt is the same page at two widths (spec 088): A4, and an
 /// 80 mm roll. Both carry the sale's number and its totals.
 #[test]

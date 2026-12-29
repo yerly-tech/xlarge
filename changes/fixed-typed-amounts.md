@@ -1,1 +1,3 @@
-- Web forms and tills accept quantities such as 2,750 kg in Turkish and German and 2.750 kg in English. When a single mark could separate thousands, money fields ask about either mark and other fields ask about the grouping mark. Tabs sharing a till queue take turns sending sales where the browser supports Web Locks.
+- Web forms and tills accept quantities such as 2,750 kg in Turkish and German and 2.750 kg in English. When a single mark could separate thousands, money fields ask about either mark and other fields ask about the grouping mark. A whole-number box suggests only whole numbers. A till can store the next sale while another tab holds the send lock.
+- A record picker keeps the original name with its selection when someone else changes the record while a correction is open.
+- A payment QR code and its caption can print on a page with no table columns.

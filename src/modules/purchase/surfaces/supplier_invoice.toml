@@ -114,7 +114,7 @@ type = "Field"
 parent = "debit_note"
 field = "net"
 label = "purchase.field.invoice_net"
-input = "decimal"
+input = "money"
 example = "10"
 checks = ["required"]
 
@@ -124,7 +124,7 @@ type = "Field"
 parent = "debit_note"
 field = "vat"
 label = "purchase.field.invoice_vat"
-input = "decimal"
+input = "money"
 example = "2"
 checks = ["required"]
 

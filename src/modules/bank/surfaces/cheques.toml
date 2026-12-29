@@ -89,7 +89,7 @@ type = "Field"
 parent = "add"
 field = "amount"
 label = "bank.field.amount"
-input = "decimal"
+input = "money"
 example = "5000"
 checks = ["required"]
 

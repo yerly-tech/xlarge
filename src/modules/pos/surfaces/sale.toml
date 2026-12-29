@@ -238,7 +238,7 @@ type = "Field"
 parent = "complete"
 field = "card"
 label = "pos.field.card"
-input = "decimal"
+input = "money"
 example = "pos.example.card"
 
 [[components]]
@@ -247,7 +247,7 @@ type = "Field"
 parent = "complete"
 field = "transfer"
 label = "pos.field.transfer"
-input = "decimal"
+input = "money"
 example = "0"
 
 [[components]]
@@ -269,7 +269,7 @@ type = "Field"
 parent = "tip"
 field = "tip"
 label = "pos.field.tip"
-input = "decimal"
+input = "money"
 example = "0.00"
 checks = ["required"]
 

@@ -378,7 +378,7 @@ type = "Field"
 parent = "enter_invoice"
 field = "net"
 label = "purchase.field.invoice_net"
-input = "decimal"
+input = "money"
 example = "1050"
 
 [[components]]
@@ -387,7 +387,7 @@ type = "Field"
 parent = "enter_invoice"
 field = "vat"
 label = "purchase.field.invoice_vat"
-input = "decimal"
+input = "money"
 example = "210"
 
 # The same paper, dated ahead. It is entered on that day when the supplier
@@ -430,7 +430,7 @@ type = "Field"
 parent = "hold_bill"
 field = "net"
 label = "purchase.field.invoice_net"
-input = "decimal"
+input = "money"
 example = "1050"
 
 [[components]]
@@ -439,7 +439,7 @@ type = "Field"
 parent = "hold_bill"
 field = "vat"
 label = "purchase.field.invoice_vat"
-input = "decimal"
+input = "money"
 example = "210"
 
 [[components]]

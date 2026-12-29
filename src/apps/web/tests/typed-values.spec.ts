@@ -207,9 +207,13 @@ test("a German number is not sent as an English one after the language changes",
   await expect(page.locator("form").getByRole("alert")).toContainText("1.2340");
   await expect(page.locator("form").getByRole("alert")).toContainText("1234");
   expect(await rows()).toHaveLength(0);
-  // Emptied and typed again, it is the language of now.
+  // Even in English alone this amount could mean thousands.
   await worth.fill("");
   await worth.fill("1.234");
+  await save.click();
+  await expect(worth).toHaveAccessibleDescription(/1\.2340.*1234/);
+  expect(await rows()).toHaveLength(0);
+  await worth.fill("1.2340");
   await save.click();
   await expect.poll(async () => (await rows()).map((row) => Number(row.worth))).toEqual([1.234]);
 });
@@ -1068,6 +1072,41 @@ test("a double press, and Enter held down, queue one sale", async ({ page }) => 
   const flushed = page.waitForRequest((request) => (request.postData() ?? "").includes("pos.flush_offline"));
   await page.context().setOffline(false);
   expect((await flushed).postDataJSON().action.context.sales).toHaveLength(2);
+});
+
+test("a sleeping sender cannot delay storing the next sale", async ({ page, context }) => {
+  const { box, add, queue, waiting, kept } = await downTill(page);
+  await add("INK");
+  await box("cash").fill("30");
+  await queue.click();
+  await expect(waiting).toHaveAttribute("data-pos-waiting", "1");
+  const batches: number[] = [];
+  await page.route("**/api/v1/action", route => {
+    const { action } = route.request().postDataJSON();
+    if (action?.name !== "pos.flush_offline") return route.fallback();
+    batches.push(action.context.sales.length);
+    return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { sales: [] } });
+  });
+  // Hold the same origin's replay lock across a brief return of the line.
+  await page.evaluate(() => new Promise<void>((ready) => {
+    void navigator.locks.request("pos-offline", () => new Promise<void>((release) => {
+      window.addEventListener("wake-sender", () => release(), { once: true });
+      ready();
+    }));
+  }));
+  await context.setOffline(false);
+  await expect(queue).toBeHidden();
+  await context.setOffline(true);
+  await add("PAPER");
+  await box("cash").fill("120");
+  await queue.click();
+  await expect(waiting).toHaveAttribute("data-pos-waiting", "2");
+  expect((await kept()).map(sale => sale.lines)).toEqual(["INK", "PAPER"]);
+  expect(batches).toEqual([]);
+  await page.evaluate(() => window.dispatchEvent(new Event("wake-sender")));
+  await context.setOffline(false);
+  await expect(waiting).toHaveCount(0);
+  expect(batches).toEqual([2]);
 });
 
 test("two tabs keep one sale of one key, and each its own", async ({ page }) => {

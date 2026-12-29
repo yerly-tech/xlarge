@@ -379,12 +379,13 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
       String(current) !== "" &&
       label &&
       !rows.some((row) => String(row[stored]) === String(current))
-        ? [{ [stored]: String(current), [String(p().show)]: label }, ...rows]
+        ? [{ [String(p().show)]: label, [stored]: String(current) }, ...rows]
         : rows;
     const kept = chosen();
     if (!kept || current == null || String(kept[stored]) !== String(current)) return withNamed;
     return [kept, ...withNamed.filter((row) => String(row[stored]) !== String(current))];
   });
+  const selectedRecord = () => String(props.ctx.draft()[name()] ?? fallback() ?? "");
   const selectedRecords = () => {
     const held = props.ctx.draft()[name()] ?? fallback();
     return Array.isArray(held) ? held.map(String) : [];
@@ -642,7 +643,7 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
             multiple={p().input === "records" ? true : undefined}
             size={p().input === "records" ? 6 : undefined}
             {...(p().input === "record"
-              ? { value: String(props.ctx.draft()[name()] ?? fallback() ?? "") }
+              ? { value: selectedRecord() }
               : {})}
             aria-invalid={error() ? "true" : undefined}
             aria-describedby={describedBy()}
@@ -672,7 +673,9 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
                   <option
                     value={missing() ? "" : String(stored())}
                     disabled={missing()}
-                    selected={p().input === "records" ? selectedRecords().includes(String(stored())) : undefined}
+                    selected={p().input === "records"
+                      ? selectedRecords().includes(String(stored()))
+                      : selectedRecord() === String(stored())}
                   >
                     {missing()
                       ? props.ctx.t("field.row_is_missing_what_the_picker_names")

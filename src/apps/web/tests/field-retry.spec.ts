@@ -14,7 +14,13 @@ const wizard = (steps: Box[][]) => [
   ...steps.flat().map((box) => ({ id: box.field, component: "Field", ...box })),
 ];
 
-async function form(page: Page, fields: Box[], language = "tr", drawn?: Record<string, unknown>[]) {
+async function form(
+  page: Page,
+  fields: Box[],
+  language = "tr",
+  drawn?: Record<string, unknown>[],
+  card: Record<string, unknown> = {},
+) {
   await signIn(page);
   let text = await labels(page);
   if (language !== "tr") {
@@ -35,7 +41,7 @@ async function form(page: Page, fields: Box[], language = "tr", drawn?: Record<s
       const value = {
         chosen: ["b", "c"],
         "lab.list": ["a", "b", "c"].map((id) => ({ id })),
-        card: { id: "card1", version: 1, plan: "the plan it has", amount: "12.345" },
+        card: { id: "card1", version: 1, plan: "the plan it has", amount: "12.345", ...card },
       };
       return route.fulfill({ json: [
         { version: "1.0", createSurface: { surfaceId, catalogId: "tech.yerly.xlarge/v1" } },
@@ -88,13 +94,17 @@ test("a wizard keeps supplied figures and checks a pasted amount on its step", a
   });
   const save = page.getByRole("button", { name: "Save", exact: true });
   await save.click();
-  await expect(count).toHaveAccessibleDescription(/1,50.*1500/);
+  await expect(count).toHaveAccessibleDescription(/1500/);
+  await expect(count).not.toHaveAccessibleDescription(/1,50/);
   await expect(cash).toHaveAccessibleDescription(/12,3450.*12345/);
   expect(sent).toEqual([]);
-  await count.fill("1,500");
+  await count.fill("1..2");
+  await save.click();
+  await expect(count).toHaveAccessibleDescription(/1234(?![.,]\d)/);
+  await count.fill("1500");
   await cash.fill("12,3450");
   await save.click();
-  await expect.poll(() => sent).toEqual([{ price: "12.345", units: "1.500", count: "1.500", cash: "12.345" }]);
+  await expect.poll(() => sent).toEqual([{ price: "12.345", units: "1.500", count: "1500", cash: "12.345" }]);
 });
 
 const SHEET = { input: "file", field: "sheet", label: "Sheet", retention: "business" };
@@ -620,6 +630,37 @@ function complaints(page: Page): string[] {
 const NAME = { field: "name", label: "Name" };
 const TEXT = { input: "text", field: "memo", label: "Memo" };
 const elsewhere = (page: Page) => page.getByLabel("Name", { exact: true });
+
+test("an open picker keeps the missing manager's name through a change and redraw", async ({ page }) => {
+  const end = await slowUploads(page);
+  const screen = desk(NAME, SHEET, [SHEET, PLAN]);
+  const rows = screen.find(part => part.id === "card")!.rows!;
+  rows.push({
+    field: "manager_name", label: "Manager",
+    edit: { field: "manager", input: "record", from: "lab.list", value: "id", show: "name" },
+  });
+  await form(page, [], "tr", screen, { manager: "emp:old", manager_name: "Old Manager" });
+  const { card, saved } = await keeps(page, () => screen);
+  await correctRow(page, "a.csv");
+  await correctRow(page, "b.csv", 1);
+  await row(page, 2).getByRole("button").click();
+  const picker = row(page, 2).getByRole("combobox");
+  await expect(picker).toHaveValue("emp:old");
+  await expect(picker.locator("option:checked")).toHaveText("Old Manager");
+  // The first save reads the colleague's change. The next redraws the picker.
+  Object.assign(card, { manager: "emp:new", manager_name: "New Manager" });
+  await end("a.csv", "arrives");
+  await expect(row(page).getByRole("button")).toHaveText("id of a.csv");
+  rows.push({ field: "memo", label: "Memo", edit: { input: "text" } });
+  await end("b.csv", "arrives");
+  await expect(row(page, 3)).toBeVisible();
+  await expect(picker.locator('option[value="emp:old"]')).toHaveText("Old Manager");
+  await expect(picker).toHaveValue("emp:old");
+  await expect(picker.locator("option:checked")).toHaveText("Old Manager");
+  await picker.press("Escape");
+  await expect(row(page, 2).getByRole("button")).toHaveText("New Manager");
+  expect(saved).toHaveLength(2);
+});
 
 for (const reread of ["the same", "drawn with other rows", "drawn with another button"]) {
   test(`two rows left with a file on its way are both saved, the screen ${reread}`, async ({ page }) => {

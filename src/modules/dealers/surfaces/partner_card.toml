@@ -33,5 +33,5 @@ when = "/dealer/dealer"
 rows = [
   { field = "tier", label = "dealers.field.tier", enum_prefix = "dealers.tier.", edit = { input = "choice", options = ["standard", "silver", "gold", "platinum"], option_prefix = "dealers.tier." } },
   { field = "territory", label = "dealers.field.territory", edit = { input = "text", example = "dealers.example.territory" } },
-  { field = "credit_limit", label = "dealers.field.credit_limit", format = "decimal", edit = { input = "decimal", field = "creditLimit", example = "50000" } },
+  { field = "credit_limit", label = "dealers.field.credit_limit", format = "decimal", edit = { input = "money", field = "creditLimit", example = "50000" } },
 ]

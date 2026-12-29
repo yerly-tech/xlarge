@@ -55,7 +55,7 @@ type = "Field"
 parent = "set_target"
 field = "amount"
 label = "sales.field.target"
-input = "decimal"
+input = "money"
 example = "100000"
 checks = ["required"]
 

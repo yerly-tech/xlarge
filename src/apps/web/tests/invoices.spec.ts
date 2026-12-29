@@ -91,6 +91,17 @@ test("an invoice is written by hand, issued with its number, and found on the li
   ).toBeVisible();
   await posting.getByRole("button", { name: text("action.cancel"), exact: true }).click();
 
+  // A local comma could mean thousands. Ask before booking a payment.
+  const pay = text("invoice.action.record_payment");
+  await page.getByRole("button", { name: pay, exact: true }).click();
+  const payment = page.getByRole("dialog");
+  await payment.getByLabel(text("invoice.field.paid_on"), { exact: true }).fill(new Date().toISOString().slice(0, 10));
+  const amount = payment.getByLabel(text("invoice.field.amount"), { exact: true });
+  await amount.fill("1,500");
+  await payment.getByRole("button", { name: pay, exact: true }).click();
+  await expect(amount).toHaveAccessibleDescription(/1,50.*1500/);
+  await payment.getByRole("button", { name: text("action.cancel"), exact: true }).click();
+
   await openEntry(page, text("invoice.nav.invoices"));
   await page.getByRole("combobox", { name: text("invoice.field.state") }).selectOption({
     label: text("invoice.state.issued"),

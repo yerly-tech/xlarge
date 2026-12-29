@@ -192,10 +192,12 @@ export function PosOffline(props: {
     const named = spec();
     if (!named || !lineIsUp()) return;
     try {
-      // Tabs share the queue. Read it only after the previous tab has
-      // finished replaying, so an in-flight batch does not trigger retries.
+      // Leave replay to the current sender. Waiting for a suspended tab
+      // here would also block this tab's next storeLine.
       const flush = () => replay(bag(), (body, key) => send(named.action, body, key));
-      const sent = await (navigator.locks ? navigator.locks.request("pos-offline", flush) : flush());
+      const sent = await (navigator.locks
+        ? navigator.locks.request("pos-offline", { ifAvailable: true }, lock => lock ? flush() : 0)
+        : flush());
       if (sent) queueChanged();
       else await refresh();
     } catch {

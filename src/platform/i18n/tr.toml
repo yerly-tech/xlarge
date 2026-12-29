@@ -3142,6 +3142,8 @@
 "identity.permission.verify" = "Doğrulama"
 "field.ambiguous_number" = "Bu sayı iki şekilde okunabilir. {decimal} veya {grouped} yazın."
 "field.invalid_number" = "Sayıyı binlik ayırıcı olmadan yazın. Örneğin 1234,50."
+"field.ambiguous_integer" = "{grouped} yazmak mı istediniz? Tam sayıyı binlik ayırıcı olmadan yazın."
+"field.invalid_integer" = "Tam sayıyı binlik ayırıcı olmadan yazın. Örneğin 1234."
 "identity.portal" = "Portal"
 "identity.role.customer" = "Müşteri"
 "identity.role.subcontractor" = "Alt yüklenici"

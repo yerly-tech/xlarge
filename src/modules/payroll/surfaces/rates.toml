@@ -116,7 +116,7 @@ type = "Field"
 parent = "add"
 field = "value"
 label = "payroll.field.value"
-input = "decimal"
+input = "money"
 example = "payroll.example.value"
 checks = ["required"]
 

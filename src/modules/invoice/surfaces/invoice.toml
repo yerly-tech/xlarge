@@ -602,7 +602,7 @@ type = "Field"
 parent = "record_payment"
 field = "amount"
 label = "invoice.field.amount"
-input = "decimal"
+input = "money"
 example = "100"
 checks = ["required"]
 
