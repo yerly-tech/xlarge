@@ -16325,7 +16325,7 @@
     {
       "name": "website.release_event_seats",
       "module": "website",
-      "summary": "Free event seats whose payment was not finished in time",
+      "summary": "Finish what was paid on the site, and free event seats whose payment was not finished in time",
       "permission": "website.write",
       "kind": "write",
       "confirm": false
