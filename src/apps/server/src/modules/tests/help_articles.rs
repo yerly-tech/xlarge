@@ -285,9 +285,7 @@ async fn the_meaning_pairs_share_no_word_with_their_article() {
 }
 
 // turkish-on-purpose: the questions are asked in the three languages
-/// A small word that begins the asked one does not answer it, over every
-/// article this build ships: "ein" is in every German article, and "for" and
-/// "can" are in most English ones, so these were answered by most of them.
+/// A query that starts with a common word still narrows the list.
 #[tokio::test]
 async fn a_small_word_does_not_bring_every_article() {
     let library = xlarge_platform::help::Library::open(&super::help())
@@ -296,13 +294,71 @@ async fn a_small_word_does_not_bring_every_article() {
     for (lang, query) in [
         ("de", "Einrichtung"),
         ("de", "Einladung"),
+        ("de", "Wasser"),
         ("en", "canteen"),
+        ("en", "these"),
         ("en", "forecast"),
         ("tr", "kurulum"),
     ] {
         let every = library.all(lang).len();
         let found = library.search(query, lang).await.expect("a search").len();
         assert!(found * 4 < every, "{query:?} found {found} of {every}");
+    }
+}
+
+// turkish-on-purpose: questions and short forms in each language of the build
+#[tokio::test]
+async fn short_words_and_questions_find_their_articles() {
+    let library = xlarge_platform::help::Library::open(&super::help())
+        .await
+        .expect("the library");
+    for (lang, query, wanted, limit) in [
+        ("en", "taxes", "tax.rates", 1),
+        ("en", "apis", "payment.about", 1),
+        ("en", "pdfs", "invoice.issue", 8),
+        ("en", "gases", "equipment.energy", 1),
+        ("en", "erps", "erp_import.about", 1),
+        ("en", "buying", "manufacturing.planning", 1),
+        ("en", "paying", "payroll.about", 1),
+        ("en", "running", "payroll.about", 1),
+        ("en", "order", "sales.order", 1),
+        ("en", "how do I set up taxes", "tax.rates", 1),
+        ("en", "how do I add a customer", "partners.add", 3),
+        ("en", "how do I move stock", "stock.transfer", 3),
+        ("de", "APIs", "payment.about", 1),
+        ("de", "PDFs", "invoice.issue", 8),
+        ("de", "Gase", "equipment.energy", 1),
+        ("de", "ERPs", "erp_import.about", 1),
+        ("de", "Einrichtung", "mail.server", 8),
+        ("tr", "kdvli", "accounting.books", 1),
+        ("tr", "stok sayımı nasıl yapılır", "stock.count", 1),
+        ("tr", "nasıl müşteri eklerim", "partners.add", 3),
+    ] {
+        let found = library.search(query, lang).await.expect("a search");
+        assert!(
+            found.iter().take(limit).any(|article| article.id == wanted),
+            "{lang} {query:?} did not find {wanted} in the first {limit}"
+        );
+    }
+}
+
+// turkish-on-purpose: German nouns and articles with similar words
+#[tokio::test]
+async fn german_nouns_do_not_match_unrelated_words_with_the_same_start() {
+    let library = xlarge_platform::help::Library::open(&super::help())
+        .await
+        .expect("the library");
+    for (query, unrelated) in [
+        ("Verbindung", "accounting.statements"),
+        ("Fertigung", "employees.card"),
+        ("Lieferung", "purchase.return"),
+        ("Lieferung", "purchase.order"),
+    ] {
+        let found = library.search(query, "de").await.expect("a search");
+        assert!(
+            !found.iter().any(|article| article.id == unrelated),
+            "{query:?} found {unrelated}"
+        );
     }
 }
 

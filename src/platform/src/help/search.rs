@@ -100,9 +100,9 @@ fn asking_words(lang: &str) -> &'static [&'static str] {
         ],
     }
 }
-// turkish-on-purpose: the search is made for Turkish, and these are the words it is measured on
-/// A query word, in plain letters, in the three forms an article's word is
-/// held against.
+
+// turkish-on-purpose: Turkish inflection example
+/// The forms of a query word, folded to plain letters.
 pub(super) struct Root {
     /// As it was typed.
     asked: String,
@@ -110,26 +110,29 @@ pub(super) struct Root {
     stem: String,
     /// The letters an article's word starts with.
     pub(super) start: String,
+    /// A German noun can also match the exact infinitive.
+    verb: Option<String>,
 }
 
+// turkish-on-purpose: Turkish inflections and German noun endings
 /// A query word brought down to the letters an article's word starts with.
 ///
 /// Folded to plain letters first, so "faturayı" and "faturayi" are one word.
 /// Turkish suffixes come off while the stem stays a word. From five letters
 /// on, the last letter goes too: "kaydı" and "kaydetmek" meet at "kayd".
-/// A German noun made of a verb gives up its "-ung" instead, so
-/// "Einrichtung" and "einrichten" meet at "einricht".
 pub(super) fn root_of(lang: &str, word: &str) -> Root {
     let asked = folded(&lowered(lang, word));
-    if lang == "de"
-        && let Some(verb) = german_verb(&asked)
-    {
-        return Root {
-            stem: asked.clone(),
-            start: verb.to_string(),
-            asked,
-        };
-    }
+    // Match the infinitive as a whole word. The bare base would also
+    // match unrelated words such as "fertige" for "Fertigung".
+    let verb = if lang == "de" {
+        asked
+            .strip_suffix("ung")
+            .or_else(|| asked.strip_suffix("ungen"))
+            .filter(|base| base.chars().count() >= 6)
+            .map(|base| format!("{base}en"))
+    } else {
+        None
+    };
     let stem = if lang == "tr" {
         strip_turkish(&asked)
     } else {
@@ -141,15 +144,12 @@ pub(super) fn root_of(lang: &str, word: &str) -> Root {
     } else {
         stem.clone()
     };
-    Root { asked, stem, start }
-}
-
-/// The verb in a German noun ending in "-ung". Six letters have to stay:
-/// "Währung" cut to "wahr" would be answered by "während".
-fn german_verb(word: &str) -> Option<&str> {
-    word.strip_suffix("ungen")
-        .or_else(|| word.strip_suffix("ung"))
-        .filter(|verb| verb.chars().count() >= 6)
+    Root {
+        asked,
+        stem,
+        start,
+        verb,
+    }
 }
 
 // turkish-on-purpose: the search is made for Turkish, and these are the words it is measured on
@@ -180,66 +180,55 @@ fn strip_turkish(word: &str) -> String {
     stem
 }
 
-// turkish-on-purpose: the search is made for Turkish, and these are the words it is measured on
-/// How well an article's word answers a query's, the best last.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Fit {
-    /// It is the beginning of the asked word, and enough of it: "numune"
-    /// for "numunelerimizde".
-    Part = 1,
-    /// It starts the way the asked word does: "faturalar" for "fatura".
-    Begun = 2,
-    /// It is the asked word, or that word without its suffixes.
-    Whole = 3,
+    Partial,
+    Whole,
 }
 
-/// How an article's word answers a query's, if it does.
+// turkish-on-purpose: the ending on a Turkish abbreviation
+/// Check the ending against the full query. Dropping the last letter
+/// first would hide the "es" in "taxes" and the "li" in "kdvli".
 pub(super) fn fit_of(lang: &str, word: &str, root: &Root) -> Option<Fit> {
-    if word == root.asked || word == root.stem {
-        Some(Fit::Whole)
-    } else if word.starts_with(&root.start) {
-        Some(Fit::Begun)
-    } else if root.start.starts_with(word) && is_enough_of(lang, word, root) {
-        Some(Fit::Part)
-    } else {
-        None
+    let Some(rest) = root.asked.strip_prefix(word) else {
+        return (word.starts_with(&root.start) || root.verb.as_deref() == Some(word))
+            .then_some(Fit::Partial);
+    };
+    if rest.is_empty() || word == root.stem || has_ending(lang, word, rest) {
+        return Some(Fit::Whole);
     }
-}
-
-// turkish-on-purpose: the search is made for Turkish, and these are the words it is measured on
-/// Whether a word that begins the asked one is enough of it to mean the same.
-///
-/// Measured over every article in the three languages: a word of three
-/// letters begins anything ("ein" and "Einrichtung", "the" and "theme", "kur"
-/// and "kurulum"), one of four or five is the same word from two thirds of the
-/// root on ("sign" and "signing", not "über" and "übergibt"), and from six
-/// letters half is enough, which keeps the parts of a German compound
-/// ("Kunden" and "Kundenauftrag") and a long row of Turkish suffixes.
-fn is_enough_of(lang: &str, word: &str, root: &Root) -> bool {
-    if lang == "tr"
-        && root
-            .stem
-            .strip_prefix(word)
-            .is_some_and(is_a_turkish_ending)
-    {
-        return true;
-    }
+    // Allow longer parts of compounds and chains of suffixes.
     let (held, whole) = (word.chars().count(), root.start.chars().count());
-    match held {
+    let enough = match held {
         0..=3 => false,
         4 | 5 => held * 3 >= whole * 2,
-        _ => held * 2 >= whole,
-    }
+        _ => held >= whole / 2,
+    };
+    enough.then_some(Fit::Partial)
 }
 
-// turkish-on-purpose: the search is made for Turkish, and these are the words it is measured on
-/// Whether the rest of a word is an ending `strip_turkish` leaves on: the
-/// dative and the locative ("fişe", "rafta"), and a plural with more behind
-/// it ("numunelerimizde").
-fn is_a_turkish_ending(rest: &str) -> bool {
-    ["a", "e", "da", "de", "ta", "te"].contains(&rest)
-        || rest.starts_with("ler")
-        || rest.starts_with("lar")
+// turkish-on-purpose: folded Turkish and German endings
+fn has_ending(lang: &str, word: &str, rest: &str) -> bool {
+    match lang {
+        "tr" => {
+            matches!(rest, "a" | "e" | "da" | "de" | "ta" | "te" | "li" | "lu")
+                || rest.starts_with("ler")
+                || rest.starts_with("lar")
+        }
+        "de" => matches!(rest, "e" | "en" | "s"),
+        _ => match rest {
+            "s" | "ed" | "ing" => true,
+            // "taxes" and "gases" are plurals, but "notes" is not a form of "not".
+            "es" => ["s", "x", "z", "ch", "sh"]
+                .iter()
+                .any(|end| word.ends_with(end)),
+            // A final consonant can double before a vowel, as in "running".
+            _ => word
+                .chars()
+                .next_back()
+                .is_some_and(|last| matches!(rest.strip_prefix(last), Some("ed" | "ing"))),
+        },
+    }
 }
 
 /// The words of an article's title or body, folded the way a query is.

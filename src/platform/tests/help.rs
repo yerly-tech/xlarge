@@ -108,6 +108,75 @@ async fn found(library: &Library, query: &str, lang: &str) -> Result<Vec<String>
         .collect())
 }
 
+async fn check_word_pairs(lang: &str, pairs: &[(&str, &str, bool)]) -> Result<()> {
+    for &(query, word, matches) in pairs {
+        let library = titled(lang, &[("notes.entry", word, "Xyz")]).await?;
+        assert_eq!(
+            !library.search(query, lang).await?.is_empty(),
+            matches,
+            "{lang}: {query:?} against {word:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn english_plurals_and_verbs_match_short_words() -> Result<()> {
+    check_word_pairs(
+        "en",
+        &[
+            ("taxes", "tax", true),
+            ("apis", "api", true),
+            ("pdfs", "pdf", true),
+            ("gases", "gas", true),
+            ("erps", "erp", true),
+            ("buying", "buy", true),
+            ("paying", "pay", true),
+            ("running", "run", true),
+            ("canteen", "can", false),
+            ("these", "the", false),
+        ],
+    )
+    .await
+}
+
+// turkish-on-purpose: German plurals, verbs and unrelated words with the same start
+#[tokio::test]
+async fn german_plurals_and_nouns_match_their_words() -> Result<()> {
+    check_word_pairs(
+        "de",
+        &[
+            ("APIs", "API", true),
+            ("PDFs", "PDF", true),
+            ("ERPs", "ERP", true),
+            ("Gase", "Gas", true),
+            ("Gasen", "Gas", true),
+            ("Einrichtung", "einrichten", true),
+            ("Einrichtung", "ein", false),
+            ("eine", "ein", false),
+            ("Wasser", "was", false),
+            ("Verbindung", "Verbindlichkeiten", false),
+            ("Fertigung", "fertige", false),
+            ("Lieferung", "Lieferanten", false),
+        ],
+    )
+    .await
+}
+
+// turkish-on-purpose: Turkish endings on short words
+#[tokio::test]
+async fn turkish_endings_match_short_words() -> Result<()> {
+    check_word_pairs(
+        "tr",
+        &[
+            ("kdvli", "KDV", true),
+            ("kdvyi", "KDV", true),
+            ("kurulum", "kur", false),
+        ],
+    )
+    .await
+}
+
 // turkish-on-purpose: Turkish articles and queries are what this test measures
 /// **A small word that merely begins the asked one brings nothing.** "ein" is
 /// in every German article, "the" in every English one, and "kur" is a rate
@@ -155,6 +224,7 @@ async fn a_small_word_that_begins_the_asked_one_finds_nothing() -> Result<()> {
     assert!(found(&english, "notes", "en").await?.is_empty());
     assert!(found(&english, "forecast", "en").await?.is_empty());
 
+    // turkish-on-purpose: Turkish words with a shared prefix
     let turkish = titled(
         "tr",
         &[
@@ -168,13 +238,13 @@ async fn a_small_word_that_begins_the_asked_one_finds_nothing() -> Result<()> {
 }
 
 // turkish-on-purpose: Turkish articles and queries are what this test measures
-/// **Equal articles stand by how whole the word is**, not by their names: the
-/// word itself before one it begins, in the title and then in the text.
+/// For a single word, a whole match breaks a tie between titles or bodies.
 #[tokio::test]
 async fn a_whole_word_stands_before_the_beginning_of_one() -> Result<()> {
     for (lang, query, begun, whole) in [
         ("de", "Zahlung", "Zahlungsarten", "Zahlung"),
         ("en", "order", "Orderly work", "An order"),
+        ("en", "orders", "Ordering supplies", "An order"),
         ("tr", "faturayı", "Faturalama", "Fatura"),
     ] {
         let library = titled(
@@ -247,6 +317,7 @@ async fn an_article_is_read_in_the_language_asked_for_or_in_english() -> Result<
     Ok(())
 }
 
+// turkish-on-purpose: Turkish sample title and body
 #[tokio::test]
 async fn an_article_written_twice_in_one_language_is_refused() {
     let one = article("a.b", "tr", "Bir", "Metin.");
@@ -305,6 +376,7 @@ async fn a_help_question_answers_inside_a_deadline_at_scale() -> Result<()> {
 
     // Only the name read is timed: the library and its search are ready first.
     let library = library().await?;
+    // turkish-on-purpose: the question and answer use the Turkish article
     let found = library.search("fatura", "tr").await?;
     let model = Scripted::answering(vec![Box::new(|_: &Asked| {
         Reply::saying("Fatura kesilir [invoice.issue].")
@@ -376,6 +448,7 @@ async fn yerlybot_answers_from_the_articles_and_names_them() -> Result<()> {
     assert_eq!(answered.used[0]["id"], "invoice.issue");
 
     let not_covered = Scripted::new(vec![Reply::saying("NOT_COVERED")]);
+    // turkish-on-purpose: ask the same Turkish question
     let answered = help::answer(&not_covered, None, "kalibrasyon", "tr", &found).await?;
     assert!(!answered.covered && answered.text.is_none());
 

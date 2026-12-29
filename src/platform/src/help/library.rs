@@ -16,6 +16,7 @@ const FUSION_K: Nearness = 60.0;
 const MEANING_WEIGHT: Nearness = 1.5;
 const MEANING_DEPTH: usize = 5;
 
+// turkish-on-purpose: an unrelated Turkish question used to measure the threshold
 /// Below this cosine for the nearest article, a query is taken to be about
 /// nothing the articles say, and meaning adds nothing. Measured: the nearest
 /// article to every one of the thirty questions was at 0.826 or more; to
@@ -209,14 +210,9 @@ impl Library {
             .collect())
     }
 
-    // turkish-on-purpose: the search is made for Turkish, and these are the words it is measured on
-    /// The articles a query's words are in, best first: the full-text half. Each word is looked for
-    /// by its stem and by its plain letters; an article ranks by how many of
-    /// the words it holds, then by how many of them are in its title, then by
-    /// how well. The title comes before the score because an article that
-    /// mentions "iade" on every line is not the one called "Müşteri
-    /// iadesini kaydetmek". Articles still equal stand by how whole the words
-    /// are, in the title and then in the text, and by how often they are said.
+    /// Count each matching word once and each title match twice. Break
+    /// ties by title matches and total root length. For a single search
+    /// term prefer the whole word where it matched, then sort by article id.
     fn search_words(&self, query: &str, lang: &str) -> Vec<&Article> {
         let lang = if crate::i18n::LANGUAGES.contains(&lang) {
             lang
@@ -237,26 +233,21 @@ impl Library {
             let body = tokens(lang, &article.text);
             let mut rank = Rank::default();
             for root in &roots {
-                let fits = |words: &[String]| -> Vec<Fit> {
+                let best = |words: &[String]| {
                     words
                         .iter()
                         .filter_map(|word| fit_of(lang, word, root))
-                        .collect()
+                        .max()
                 };
-                let (in_title, in_body) = (fits(&title), fits(&body));
-                if in_title.is_empty() && in_body.is_empty() {
+                let title_fit = best(&title);
+                let Some(fit) = title_fit.or_else(|| best(&body)) else {
                     continue;
-                }
-                let titled = usize::from(!in_title.is_empty());
-                let best = |fits: &[Fit]| fits.iter().max().map_or(0, |fit| *fit as usize);
-                // A word in the title counts twice: once for being in the
-                // article, and again for saying what the article is for.
+                };
+                let titled = usize::from(title_fit.is_some());
                 rank.words += 1 + titled;
                 rank.titled += titled;
                 rank.score += root.start.chars().count();
-                rank.title_fit += best(&in_title);
-                rank.body_fit += best(&in_body);
-                rank.said += in_title.len() + in_body.len();
+                rank.whole = roots.len() == 1 && fit == Fit::Whole;
             }
             if rank.words > 0 {
                 ranked.push((rank, article));
@@ -273,7 +264,5 @@ struct Rank {
     words: usize,
     titled: usize,
     score: usize,
-    title_fit: usize,
-    body_fit: usize,
-    said: usize,
+    whole: bool,
 }
