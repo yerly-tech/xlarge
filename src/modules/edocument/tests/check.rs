@@ -113,6 +113,7 @@ fn paper(profile: &str, kind: &str, registered: bool, withhold: bool) -> (Invoic
         }],
         draft: false,
         editable: false,
+        correctable: false,
         issued: true,
         paid: Decimal::ZERO,
         returned: Decimal::ZERO,
