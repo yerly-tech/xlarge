@@ -29,7 +29,9 @@ pub use carts::{
     add, add_variant, for_customer, for_visitor, merge, open, set_address, set_code, set_contact,
     set_method, visitor_from,
 };
-pub use checkout::{noted, order_lines, pay, set_extras, set_provider, settle};
+pub use checkout::{
+    finish_paid, has_code, noted, order_lines, pay, set_extras, set_provider, settle,
+};
 pub use pricing::{html, preview};
 pub use settings::{published_terms, remind, save_settings, save_terms, shop_setup};
 pub(crate) use variants::fill_default_variants;
@@ -255,18 +257,18 @@ fn stamp(at: DateTime<Utc>) -> String {
     at.to_rfc3339()
 }
 
-/// The claim and the host's spend, then the order. `spend` is the host's
-/// static statement, spliced in the middle (spec 178, ADR 0050).
-const ORDER_HEAD: &str = "\
-IF $code_text != '' {
-    LET $once = IF $single THEN $code_text ELSE $id END;
-    CREATE shop_coupon_lock SET
-        once_key = $once, code = $code_text, order_id = $id,
-        amount_kurus = $amount_int;
+/// The claim of a code. The host's static statement that spends it follows
+/// (spec 178, ADR 0050), then the order. An order with no code carries
+/// neither: it names no table of loyalty's, so it is written while loyalty is
+/// read-only.
+const CODE_CLAIM: &str = "\
+LET $once = IF $single THEN $code_text ELSE $id END;
+CREATE shop_coupon_lock SET
+    once_key = $once, code = $code_text, order_id = $id,
+    amount_kurus = $amount_int;
 ";
 
-const ORDER_TAIL: &str = "\
-};
+const ORDER: &str = "
 CREATE type::record('shop_order', $id) SET
     cart = $cart, payment = $payment, provider = $provider,
     goods_kurus = $goods, delivery_kurus = $delivery,
@@ -320,7 +322,12 @@ async fn write_order(ctx: &Ctx, order: OrderWrite<'_>) -> Result<()> {
         accepted,
     } = order;
     let quote = bill.quote.clone();
-    let spend = coupon::spend_extra();
+    let write = if quote.is_some() {
+        let spend = coupon::spend_extra();
+        ctx.handle().guarded(format!("{CODE_CLAIM}{spend}{ORDER}"))
+    } else {
+        ctx.handle().guarded(ORDER)
+    };
     let quoted = quote.unwrap_or(Quoted {
         code: String::new(),
         amount_kurus: 0,
@@ -343,8 +350,7 @@ async fn write_order(ctx: &Ctx, order: OrderWrite<'_>) -> Result<()> {
             })
         })
         .collect();
-    ctx.handle()
-        .guarded(format!("{ORDER_HEAD}{spend}{ORDER_TAIL}"))
+    xlarge_module_payment::published::require_payment(write, payment, true)
         .bind("id", id.to_string())
         .bind("cart", cart.id.clone())
         .bind("payment", payment.to_string())

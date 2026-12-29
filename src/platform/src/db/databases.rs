@@ -126,9 +126,11 @@ impl Db {
             self.signing_in(database, As::Server),
         )
         .await?;
-        self.ensure_database(&conn, database).await?;
-        use_database(&conn, &self.namespace, database).await?;
-        self.define_users_on(&conn, database).await
+        // Each step has the limit the pooled opening gives it.
+        let at = &self.endpoint;
+        line::in_time(at, self.ensure_database(&conn, database)).await?;
+        line::in_time(at, use_database(&conn, &self.namespace, database)).await?;
+        line::in_time(at, self.define_users_on(&conn, database)).await
     }
 
     /// The request user and the alert reader, on a connection that already
@@ -197,7 +199,7 @@ impl Db {
         let conn = open(&http, &self.namespace, self.signing_in(name, As::Server)).await?;
         use_database(&conn, &self.namespace, name).await?;
         Ok(Handle {
-            conn: Arc::new(conn),
+            conn: Arc::new(conn).into(),
             namespace: self.namespace.clone(),
             database: name.to_string(),
             turn: Arc::new(Mutex::new(())),

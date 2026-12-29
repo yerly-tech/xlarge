@@ -389,8 +389,8 @@ extends_sha256 = "8c7fe0d5c18453b6ebae02ccc28cf9b9f413fb4bff3cb1bbc7b66e03db084f
 
 [[module]]
 key = "website"
-schema_version = 22
-schema_sha256 = "09ff30e8223f37c30974ef4a4cc8442fbababa46928d19267f2bf36c83110062"
+schema_version = 23
+schema_sha256 = "409b17eedb196c6b4985d9b141d8f36c450883ba03397933b421870f07e6297f"
 extends_sha256 = "d2f2bb40a1f3c765ee8b6d33e937037012ac7329433aac90ea833698aa950883"
 
 [[module]]

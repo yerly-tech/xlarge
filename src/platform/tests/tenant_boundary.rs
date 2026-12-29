@@ -124,6 +124,18 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          company and the month are bound",
     ),
     (
+        "platform/src/db/conn.rs",
+        "text",
+        "the handle's own `query`, passing on what its caller wrote: every caller \
+         is held to this rule where it calls",
+    ),
+    (
+        "platform/src/db/conn.rs",
+        "refusal",
+        "one THROW built here from an action's name and a module's key, both the \
+         build's own",
+    ),
+    (
         "modules/accounting/src/ledger/journal.rs",
         "entry.sql",
         "the journal entry's own `format!` in `prepare`, which splices only the \
@@ -691,6 +703,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          are one transaction (spec 079)",
     ),
     (
+        "modules/pos/src/counter/completion.rs",
+        "moves",
+        "`published::sale_moves`'s statement, which is stock's own: the literal \
+         statements of one move run per row of the bound `$moves`; every value is \
+         bound, so a sale and its goods are one write",
+    ),
+    (
         "modules/purchase/src/orders/receiving.rs",
         "moves",
         "`published::receipt_move`'s statement, which is stock's          `actions::moves_statement()`: the literal statements of one move run          per row of the bound `$moves`; every value is bound",
@@ -1096,6 +1115,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "`subcontractors` joins `&'static str` pieces: a fold-key search and a \
          cursor comparison. The search text, the cursor and the limit are \
          bound, so a request cannot add a word to the statement",
+    ),
+    (
+        "modules/website/src/cart.rs",
+        "ORDER",
+        "this file's own constant: the shop order of a cart with no code, whole; \
+         every value is bound",
     ),
     (
         "modules/website/src/cart.rs",

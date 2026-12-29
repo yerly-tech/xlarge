@@ -36,6 +36,13 @@ test("an answer that does not say is asked about once, with the same write", asy
   assert.equal((await learnt(answer(), async () => { throw new TypeError("gone"); })).became, "unknown");
 });
 
+test("an approved write that nobody saw end is said by the door, and is not asked about again", async () => {
+  const lost = new Response("{}", { headers: { [OUTCOME]: "unknown; repeat", [APPROVAL]: "r1" } });
+  let asked = 0;
+  assert.deepEqual(await learnt(lost, async () => { asked += 1; return answer("done"); }), { became: "unknown", repeat: true, request: "r1" });
+  assert.equal(asked, 0);
+});
+
 const sale = (till = "a") => ({ till, lines: [{ product: "PAPER", qty: "1" }], cash: "1.00" });
 
 test("a till's batch that waits for an approval stays, says so, and is asked about under one key", async () => {
@@ -267,4 +274,33 @@ test("no client file reads what became of a write from an answer", () => {
   }
   assert.deepEqual(found, []);
   assert.deepEqual([...stale].filter(([, left]) => left.size > 0).map(([file, left]) => [file, ...left]), [], "no longer read");
+});
+
+test("a batch nobody knows of goes again under a new key, with the same sales and their keys", async () => {
+  const error = (code, status) => async () => new Response(JSON.stringify({ code }), { status });
+  const lost = async () => new Response("{}", { headers: { [OUTCOME]: "unknown", [APPROVAL]: "r1" } });
+  for (const [spent, post] of [
+    [true, error("db.outcome_unknown", 503)],
+    [true, error("once.in_flight", 409)],
+    [true, lost],
+    [false, error("db.unreachable", 503)],
+    [false, error("pos.offline_in_flight", 409)],
+    [false, async () => new Response("<html>", { status: 502 })],
+    [false, async () => { throw new TypeError("gone"); }],
+  ]) {
+    const store = memoryStore();
+    await enqueue(store, sale());
+    await enqueue(store, sale());
+    const sent = [];
+    const send = (answering) => (body, key) => {
+      sent.push([key, body.sales.map((each) => each.key)]);
+      return sendBatch(key, {}, answering);
+    };
+    assert.equal(await replay(store, send(post)), 0);
+    assert.equal((await store.list()).length, 2, "both stay");
+    assert.equal(await replay(store, send(async () => answer("done"))), 2);
+    assert.equal(sent[1][0] !== sent[0][0], spent, "a new key only for a spent one");
+    assert.deepEqual(sent[1][1], sent[0][1]);
+    assert.deepEqual(await store.list(), []);
+  }
 });

@@ -1159,6 +1159,42 @@ async fn a_session_opens_with_cash_and_closes_to_a_z_report_that_cannot_change()
     Ok(())
 }
 
+/// The close screen was opened before a sale somebody else rang: it closes
+/// with that sale in its figures. A second press is told it is closed.
+#[tokio::test]
+async fn a_session_closes_from_a_screen_older_than_its_last_sale() -> Result<()> {
+    let world = ready().await?;
+    let screen = counter::current_session(&world.owner, &world.till)
+        .await?
+        .expect("an open session");
+    let closing = |version| Closing {
+        id: screen.row.id.clone(),
+        version,
+        counted_cash: d("120"),
+        pin: None,
+    };
+    let sale = a_sale_of(&world, "1").await?;
+    counter::complete(
+        &world.clerk,
+        Paying {
+            id: sale.row.id.clone(),
+            version: sale.row.version,
+            cash: Some(d("120")),
+            card: None,
+            transfer: None,
+        },
+    )
+    .await?;
+    let unread = counter::close_session(&world.owner, closing(screen.row.version + 9)).await;
+    assert_eq!(unread.expect_err("no such version").code, "pos.stale");
+    let z = counter::close_session(&world.owner, closing(screen.row.version)).await?;
+    assert_eq!((z.z.receipts, z.z.gross), (1, d("120.00")));
+    assert_eq!(z.z.difference, d("0.00"));
+    let again = counter::close_session(&world.owner, closing(screen.row.version)).await;
+    assert_eq!(again.expect_err("closed").code, "pos.session_closed");
+    Ok(())
+}
+
 /// The cashier counts more than the sales said: the over is posted as the
 /// till's own entry, and the difference keeps its sign.
 #[tokio::test]

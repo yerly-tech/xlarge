@@ -1633,6 +1633,60 @@ async fn once_returns_a_refused_key_and_replays_a_success_without_an_id() -> Res
     Ok(())
 }
 
+/// **Only a write says that nobody knows** (issue 403). A statement whose
+/// reply was lost reads the same to the driver whatever it was: a read says
+/// that the database cannot be reached, a write that it may have been saved.
+/// The write keeps its key, so the same press again never writes twice.
+#[tokio::test]
+async fn once_a_lost_reply_is_unknown_to_a_write_alone_and_keeps_its_key() -> Result<()> {
+    use xlarge_platform::once;
+    let (_db, ctx) = signed_in_as(Role::Owner).await?;
+    let lost: fn(Ctx, serde_json::Value) -> xlarge_platform::registry::ActionResult = |_, _| {
+        Box::pin(async {
+            Err(xlarge_platform::error::AppError::from(
+                surrealdb::Error::connection(
+                    "Connection reset".into(),
+                    surrealdb::types::ConnectionError::ConnectionFailed,
+                ),
+            ))
+        })
+    };
+    let mut registry = registry();
+    registry.add(
+        [
+            ("notes.look", ActionKind::Read),
+            ("notes.lose", ActionKind::Write),
+        ]
+        .map(|(name, kind)| ActionDef {
+            name,
+            permission: "notes.write",
+            kind,
+            confirm: false,
+            script_safe: false,
+            summary: "Lose the reply",
+            personal: &[],
+            handler: lost,
+        }),
+    )?;
+    let send = async |name: &str, key: Option<&str>| {
+        let failed = once::call(&registry, &ctx, name, serde_json::json!({}), key)
+            .await
+            .expect_err("no reply");
+        (failed.status, failed.code.to_string())
+    };
+    let unreachable = (503, "db.unreachable".to_string());
+    let unknown = (503, "db.outcome_unknown".to_string());
+    assert_eq!(send("notes.look", None).await, unreachable);
+    assert_eq!(send("notes.look", Some("k-1")).await, unreachable);
+    assert_eq!(send("notes.lose", None).await, unknown);
+    assert_eq!(send("notes.lose", Some("k-2")).await, unknown);
+    assert_eq!(
+        send("notes.lose", Some("k-2")).await,
+        (409, "once.in_flight".to_string())
+    );
+    Ok(())
+}
+
 /// **A retry key is one person's, whoever else sends it** (spec 032): the
 /// server names a retry by the person and the key together. So a client may
 /// keep the key of a write whose answer was lost past the session it was sent

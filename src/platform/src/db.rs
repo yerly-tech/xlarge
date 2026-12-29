@@ -16,17 +16,18 @@ use tokio::sync::Mutex;
 
 use crate::error::{AppError, Result};
 
+mod conn;
 mod connect;
 mod databases;
 mod guarded;
 mod handle;
+mod line;
 mod pool;
 mod sign_in;
 #[cfg(test)]
 mod tests;
 
-#[cfg(feature = "test-support")]
-pub use guarded::conflict_once;
+pub use conn::Conn;
 pub(crate) use guarded::first_real_error;
 use guarded::use_database;
 pub use guarded::{Committed, Guarded, READ_DEADLINE, TEST_BUDGET, read_timeout_clause, spent};
@@ -34,7 +35,11 @@ pub(crate) use guarded::{
     SCHEMA_RETRY_FOR, again_on_conflict, again_on_conflict_for, define_again_on_conflict,
     pause_before, worth_another_try,
 };
+#[cfg(feature = "test-support")]
+pub use guarded::{conflict_once, lost_after, reply_lost, stopped_after};
 use guarded::{refuse_early_return, refuse_own_transaction};
+pub(crate) use line::writing;
+pub use line::{goes_on, of_this_request};
 use sign_in::{SigningIn, http_twin, open};
 
 /// A tenant's identity. Also the suffix of its database name.
@@ -86,10 +91,15 @@ pub fn workspace_idle_after() -> Duration {
     Duration::from_secs(secs)
 }
 
+/// Who is opening a connection now, and when the last try of those waiting
+/// for it failed and how: one frozen server is waited for once, not once each.
+type Opening = HashMap<(String, As), std::sync::Weak<Mutex<Option<(Instant, AppError)>>>>;
+
 /// Which workspaces this process has opened, and which still have a follow,
 /// a bell or a turn. The pool is the connection; this is the clock and the
 /// count, so an in-memory database is never dropped from here.
 struct Live {
+    opening: std::sync::Mutex<Opening>,
     last_used: std::sync::Mutex<HashMap<String, Instant>>,
     listeners: std::sync::Mutex<HashMap<String, usize>>,
     /// How much of a workspace's list-row allowance is being read now (spec
@@ -101,6 +111,7 @@ struct Live {
 
 fn fresh_live() -> Arc<Live> {
     Arc::new(Live {
+        opening: std::sync::Mutex::new(HashMap::new()),
         last_used: std::sync::Mutex::new(HashMap::new()),
         listeners: std::sync::Mutex::new(HashMap::new()),
         list_rows: std::sync::Mutex::new(HashMap::new()),
@@ -378,8 +389,9 @@ fn door_secret(credentials: Option<&Credentials>, namespace: &str) -> Arc<[u8; 3
     Arc::new(secret)
 }
 
-/// One open database: its connection, and the turn its handles share.
-type Pooled = (Arc<Surreal<Any>>, Arc<Mutex<()>>);
+/// One open database: its connection, the turn its handles share, and when the
+/// connection last answered.
+type Pooled = (Arc<Surreal<Any>>, Arc<Mutex<()>>, Arc<line::Heard>);
 /// Who the server is when it talks to the database.
 ///
 /// A database started the way `deploy/` starts it refuses anybody who has not
@@ -511,7 +523,7 @@ impl WeakHandle {
     /// The handle again, while its connection is still open somewhere else.
     pub(crate) fn upgrade(&self) -> Option<Handle> {
         Some(Handle {
-            conn: self.conn.upgrade()?,
+            conn: self.conn.upgrade()?.into(),
             namespace: self.namespace.clone(),
             database: self.database.clone(),
             turn: self.turn.clone(),
@@ -538,7 +550,7 @@ pub struct Handle {
     /// partners at once had eight saves refused with "Specify a namespace to
     /// use". A handle was cloned for every request, so every request paid for
     /// a session and ran that race.
-    conn: Arc<Surreal<Any>>,
+    conn: Conn,
     namespace: String,
     database: String,
     /// Shared by every handle on the same database in this process.
@@ -658,7 +670,11 @@ impl Guarded<'_> {
                 }
             };
             match checked {
-                Ok(committed) => return Ok(committed),
+                Ok(committed) => {
+                    #[cfg(feature = "test-support")]
+                    guarded::interrupt(&self.body).await?;
+                    return Ok(committed);
+                }
                 // The pause is between two transactions, each sent whole as
                 // `BEGIN … COMMIT`: while this writer waits it holds nothing,
                 // and the one that beat it has already committed.
@@ -670,7 +686,8 @@ impl Guarded<'_> {
                     tracing::debug!(attempt, "two writers collided; running the body again");
                     tokio::time::sleep(pause_before(attempt)).await;
                 }
-                Err(err) => return Err(spent(err)),
+                // A transaction whose answer never came may have committed.
+                Err(err) => return Err(spent(err).of_a_write()),
             }
         }
     }

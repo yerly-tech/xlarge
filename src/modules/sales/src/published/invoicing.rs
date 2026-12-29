@@ -181,6 +181,35 @@ pub async fn order_prepay(handle: &Handle, id: &str) -> Result<OrderPrepay> {
     crate::prepay::head(handle, id).await
 }
 
+/// Of these orders, the ones that are drafts still waiting for their prepayment.
+pub async fn prepayments_due(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM array::map($ids, |$id| type::record('sales_order', $id))
+             WHERE state = 'draft' AND prepayment_state = 'due'",
+        )
+        .bind(("ids", ids))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
+}
+
+/// Confirmation permanently records receipt of the prepayment, even if
+/// the order was later cancelled. An unconfirmed draft cannot clear a mark.
+pub async fn prepayments_received(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM array::map($ids, |$id| type::record('sales_order', $id))
+             WHERE state != 'draft' AND prepayment_state = 'paid'",
+        )
+        .bind(("ids", ids))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
+}
+
 /// The prepayment was paid. Confirms the order.
 pub async fn settle_prepayment(ctx: &Ctx, id: &str) -> Result<crate::orders::Order> {
     crate::orders::settle_prepayment(ctx, id).await

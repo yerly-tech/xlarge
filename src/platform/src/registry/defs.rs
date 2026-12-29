@@ -52,6 +52,8 @@ pub enum Became {
     Approved,
     /// The approval was refused, or the write was when it ran.
     Refused,
+    /// Approved, and nobody knows whether it was written.
+    Unknown,
 }
 
 impl Became {
@@ -61,6 +63,7 @@ impl Became {
             Self::Waiting => "waiting",
             Self::Approved => "approved",
             Self::Refused => "refused",
+            Self::Unknown => "unknown",
         }
     }
 }

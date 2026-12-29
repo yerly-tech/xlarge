@@ -86,7 +86,10 @@ pub(super) async fn one(ctx: &Ctx, key: &str) -> Result<serde_json::Value> {
     {
         let free = Free::of(ctx).await?;
         let asked = waiting_for_the_team(ctx).await?;
-        return Ok(serde_json::json!({ "module": row(ctx, &manifests, manifest, &free, &asked) }));
+        let granted = granted(ctx).await?;
+        return Ok(
+            serde_json::json!({ "module": row(ctx, &manifests, manifest, &free, &asked, &granted) }),
+        );
     }
     if xlarge_vertical_presets::coming()?
         .iter()

@@ -181,6 +181,10 @@ pub async fn dispatch(
     // Spawned tasks do not inherit task locals. A single-workspace server
     // and callers outside the door have no turn to carry.
     let turn = TURN.try_with(Arc::clone).ok();
+    // The request stops waiting when its database is lost
+    // (`Db::while_connected`). The write does not stop with it: it ends when
+    // the driver answers it, and its key says what became of it.
+    crate::db::writing();
     tokio::spawn(
         async move {
             let _active = active;
@@ -216,6 +220,7 @@ fn status(receipt: Receipt) -> serde_json::Value {
     match receipt {
         Receipt::Waiting => serde_json::json!({"waiting":true}),
         Receipt::Refused => serde_json::json!({"refused":true}),
+        Receipt::Unknown => serde_json::json!({"unknown":true}),
         Receipt::Done(id) => serde_json::json!({"approved":true,"id":id}),
     }
 }
@@ -225,6 +230,7 @@ fn became(receipt: &Receipt, asked: bool) -> Became {
     match receipt {
         Receipt::Waiting => Became::Waiting,
         Receipt::Refused => Became::Refused,
+        Receipt::Unknown => Became::Unknown,
         Receipt::Done(_) if asked => Became::Approved,
         Receipt::Done(_) => Became::Done,
     }
@@ -374,6 +380,8 @@ async fn keyed(
             }
             Ok(did)
         }
+        // Keep the claim when the write may have committed.
+        Err(err) if err.code == "db.outcome_unknown" => Err(err),
         Err(refused) => {
             let given_back = ctx
                 .handle()

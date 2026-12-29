@@ -16,7 +16,7 @@ mod write;
 pub use actions::definitions;
 pub use model::{NewOrder, Order, OrderChange, OrderLineView, OrderRow, OrderSummary};
 pub use read::{get, list, of_quote};
-pub use state::{cancel, confirm, settle_prepayment};
+pub use state::{cancel, confirm, settle_prepayment, settle_prepayment_checked};
 pub use write::{add_line, create, from_quote, line, remove_line, update, update_line};
 
 pub(crate) use read::lines_of;

@@ -24,9 +24,7 @@ async fn the_editor_is_a_form_for_someone_who_may_write() {
     )
     .await
     .expect("the workspace");
-    xlarge_platform::entitlement::grant(&db, "acme", "website", None, None)
-        .await
-        .expect("the website granted");
+    grant_with_needs(&db, "website").await;
     let tenant = xlarge_platform::db::TenantId::parse("acme").expect("acme");
     let handle = db.tenant(&tenant).await.expect("the workspace");
     xlarge_platform::identity::migrate(&handle)

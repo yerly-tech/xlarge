@@ -1,3 +1,4 @@
+-- Version 23 also accepts PayTR on a shop order. Existing orders stay as written.
 -- website, schema version 22 (spec 179): a cart keeps the quote it sent to
 -- payment (goods, delivery, discount, total, and each line's kuruş). Place
 -- writes that amount, so a listing price that moves later does not leave a
@@ -605,7 +606,7 @@ DEFINE FIELD OVERWRITE cart ON shop_order TYPE string
 DEFINE FIELD OVERWRITE payment ON shop_order TYPE string
     ASSERT string::len($value) > 0;
 DEFINE FIELD OVERWRITE provider ON shop_order TYPE string
-    ASSERT $value IN ['demo', 'transfer', 'iyzico'];
+    ASSERT $value IN ['demo', 'transfer', 'iyzico', 'paytr'];
 DEFINE FIELD OVERWRITE goods_kurus ON shop_order TYPE int ASSERT $value >= 0;
 DEFINE FIELD OVERWRITE delivery_kurus ON shop_order TYPE int ASSERT $value >= 0;
 -- Whole kuruş taken off the goods by a loyalty code. Nought when there is none.

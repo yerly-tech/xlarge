@@ -163,7 +163,7 @@ pub async fn clicked(handle: &Handle, token: &str, link: &str) -> Result<Option<
     let Some(url) = urls.into_iter().next() else {
         return Ok(None);
     };
-    handle
+    let counted = handle
         .guarded(format!(
             "UPDATE campaign_recipient
                  SET opened_at = IF opened_at IS NONE THEN time::now() ELSE opened_at END,
@@ -176,8 +176,12 @@ pub async fn clicked(handle: &Handle, token: &str, link: &str) -> Result<Option<
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .run()
-        .await?;
-    Ok(Some(url))
+        .await;
+    match counted {
+        // Not counted while campaigns are read-only; the link still leads on.
+        Err(err) if !err.is_read_only() => Err(err),
+        _ => Ok(Some(url)),
+    }
 }
 
 /// A bounce: a hard one marks the address, a soft one is counted. Answers

@@ -802,6 +802,58 @@ async fn two_sms_sends_at_once_deliver_the_number_once() -> Result<()> {
     )
     .await?;
     assert_eq!(delivered.sent, 1);
+
+    // The message goes, and the reply to the note of it is lost. Nobody knows
+    // that it went, so the number is not written to again.
+    let lost = xlarge_module_campaigns::sms::create(
+        &owner,
+        xlarge_module_campaigns::sms::NewSmsCampaign {
+            title: "Spring".into(),
+            body: "Our new prices are here.".into(),
+            purpose: "Product news for consenting customers".into(),
+            retention_until: "2027-01-01T00:00".into(),
+        },
+    )
+    .await?;
+    let lost = xlarge_module_campaigns::sms::add_recipients(
+        &owner,
+        xlarge_module_campaigns::sms::SmsNumbers {
+            id: lost.row.id.clone(),
+            version: lost.row.version,
+            phones: vec!["0555 111 22 33".into()],
+            iys_consent: true,
+            name: None,
+        },
+    )
+    .await?;
+    SMS_FAKE.script([Ok("S-4".to_string()), Ok("S-5".to_string())]);
+    let before = SMS_FAKE.calls();
+    let unsure = xlarge_platform::db::reply_lost(
+        |body| body.contains("CREATE sms_message"),
+        xlarge_module_campaigns::sms::send(
+            &owner,
+            xlarge_module_campaigns::sms::SmsAt {
+                id: lost.row.id.clone(),
+                version: lost.row.version,
+            },
+        ),
+    )
+    .await;
+    refused_with(unsure, "db.outcome_unknown");
+    let held = xlarge_module_campaigns::sms::campaign(&handle, &lost.row.id).await?;
+    let _ = xlarge_module_campaigns::sms::send(
+        &owner,
+        xlarge_module_campaigns::sms::SmsAt {
+            id: lost.row.id.clone(),
+            version: held.row.version,
+        },
+    )
+    .await;
+    assert_eq!(
+        SMS_FAKE.calls(),
+        before + 1,
+        "the number was written to twice"
+    );
     Ok(())
 }
 

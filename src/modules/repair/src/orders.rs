@@ -660,6 +660,9 @@ pub async fn repair(ctx: &Ctx, at: At) -> Result<Order> {
     if order.state != "under_repair" {
         return Err(AppError::new("repair.not_now").on_field("state"));
     }
+    if order.used.iter().any(|line| line.kind == "part") {
+        ctx.refuse_read_only("stock", "repair.repair")?;
+    }
     handle
         .guarded(
             "LET $moved = (UPDATE type::record('repair_order', $id) SET state = 'repairing',

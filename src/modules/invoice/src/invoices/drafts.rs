@@ -83,26 +83,21 @@ pub(crate) enum Drafted<'a> {
     DownPayment(&'a str, &'a str, &'a str),
 }
 
-pub(crate) async fn draft_down_payment(
-    ctx: &Ctx,
-    partner: &str,
-    currency: &str,
-    salesperson: &str,
-    order: &str,
-    company: &str,
-) -> Result<String> {
-    let customer = customer_named(ctx.handle(), partner).await?;
+/// Keep the draft unwritten until it can be claimed by its payment.
+pub(crate) async fn draft_down_payment<'a>(
+    ctx: &'a Ctx,
+    order: &xlarge_module_sales::published::OrderPrepay,
+) -> Result<(String, u32, Guarded<'a>)> {
+    let customer = customer_named(ctx.handle(), &order.partner).await?;
     let base = base_of(ctx).await?;
-    write(
-        ctx,
-        &customer,
-        currency,
-        &base,
-        0,
-        None,
-        Drafted::DownPayment(order, salesperson, company),
-    )
-    .await
+    let from = Drafted::DownPayment(&order.id, &order.salesperson, &order.company);
+    let (id, values) = draft_values(ctx, &customer, &order.currency, &base, 0, None, from).await?;
+    let places = file_places(order.places, &base);
+    let draft = ctx
+        .handle()
+        .guarded(DRAFT_WRITTEN)
+        .bind("invoice_draft", values);
+    Ok((id, places, draft))
 }
 
 /// The down-payment invoice as it would be drafted, in memory only: what the

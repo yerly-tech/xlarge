@@ -302,14 +302,19 @@ pub(super) async fn draft_stay(ctx: &Ctx, deal: &DealRow, by: &str, key: &str) -
     .await
 }
 
+fn writes_quotes(ctx: &Ctx) -> bool {
+    ctx.workspace_has("sales") && !ctx.is_read_only("sales")
+}
+
 /// The one deal a won lead opens, in the pipeline picked (Sales when none),
-/// and a quote draft when the workspace has sales. A second call keeps that
-/// deal and does not open a second draft.
+/// and a quote draft when the workspace has sales to write it in. A second
+/// call keeps that deal and does not open a second draft: it opens the first,
+/// where sales was missing or read-only the time before.
 pub async fn from_lead(ctx: &Ctx, lead_id: &str, pipeline: Option<&str>) -> Result<String> {
     let handle = ctx.handle();
     if let Some(existing) = deal_for_lead(handle, lead_id).await? {
         let deal = deal_row(handle, &existing).await?;
-        if deal.quote.is_none() && ctx.workspace_has("sales") {
+        if deal.quote.is_none() && writes_quotes(ctx) {
             let by = salesperson_id(handle, &existing)
                 .await?
                 .unwrap_or_else(|| ctx.principal().user.clone());
@@ -349,7 +354,7 @@ pub async fn from_lead(ctx: &Ctx, lead_id: &str, pipeline: Option<&str>) -> Resu
         lead.note.clone(),
     )
     .await?;
-    if ctx.workspace_has("sales") {
+    if writes_quotes(ctx) {
         let deal = deal_row(handle, &id).await?;
         let by = salesperson.unwrap_or_else(|| ctx.principal().user.clone());
         let quote = draft_stay(ctx, &deal, &by, &lead_quote_key(lead_id)).await?;

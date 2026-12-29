@@ -379,6 +379,10 @@ pub fn router(mut api: Api) -> Router {
         .route_layer(axum::middleware::from_fn_with_state(
             api.clone(),
             crate::workspaces::one_turn_each,
+        ))
+        .route_layer(axum::middleware::from_fn_with_state(
+            api.clone(),
+            crate::lost::answered_when_lost,
         ));
     Router::new()
         .route("/health", get(health))

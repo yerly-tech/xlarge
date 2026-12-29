@@ -185,7 +185,8 @@ async fn every_table_a_rule_may_name_stops_at_its_authors_companies() {
         .await
         .expect("a member");
     let opened = opened();
-    for (manifest, _) in &opened {
+    // Every module, not the opened ones alone: one is live only with all it needs.
+    for manifest in crate::modules::manifests().expect("the build") {
         if manifest.key != "platform" {
             entitlement::grant(&db, "acme", &manifest.key, None, None)
                 .await
