@@ -151,7 +151,7 @@ pub fn definitions() -> Vec<ActionDef> {
         },
         ActionDef {
             name: "employees.with_account",
-            permission: "employees.admin",
+            permission: "employees.read",
             kind: ActionKind::Read,
             confirm: false,
             script_safe: false,

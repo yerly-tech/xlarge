@@ -21,7 +21,7 @@ parent = "root"
 label = "personnel.metric.birthdays"
 value = "/birthdays/count"
 # Not "number": the first screen reads those as work that waits.
-format = "count"
+format = "text"
 icon = "calendar"
 accent = "info"
 

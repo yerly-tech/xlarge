@@ -282,3 +282,29 @@ async fn an_open_job_on_today_precludes_nothing_waiting() {
     assert!(model(&hidden).get("job_figures").is_none());
     assert_eq!(model(&hidden)["metrics"]["nothingWaiting"], true);
 }
+
+#[tokio::test]
+async fn nobody_is_offered_to_close_their_own_account() {
+    let server = ready().await;
+    let owner = server.owner().await;
+    let people = call(&server, &owner, "identity.list", json!({})).await;
+    let me = people["rows"][0]["id"].clone();
+    let own = call(&server, &owner, "screen:identity.person", json!({"id": me})).await;
+    assert_eq!(model(&own)["person"]["id"], me);
+    assert!(model(&own)["person"].get("mayDisable").is_none(), "{own}");
+}
+
+#[tokio::test]
+async fn a_workspace_without_the_staff_module_still_picks_people() {
+    let server =
+        crate::walk_helpers::ready_with_modules(None, Some(&["work_orders".to_string()])).await;
+    let owner = server.owner().await;
+    server.joins(Role::Operator).await;
+    for action in ["approvals.candidates", "work_orders.people"] {
+        let people = call(&server, &owner, action, json!({})).await;
+        assert!(
+            people.to_string().contains("operator@example.com"),
+            "{action}: {people}"
+        );
+    }
+}

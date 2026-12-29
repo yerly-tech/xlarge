@@ -5342,7 +5342,7 @@
       "name": "employees.with_account",
       "module": "employees",
       "summary": "Staff available for work that requires signing in",
-      "permission": "employees.admin",
+      "permission": "employees.read",
       "kind": "read",
       "confirm": false
     },
