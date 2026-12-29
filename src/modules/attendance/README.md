@@ -8,7 +8,7 @@ people who sign in.
 | Edition | community |
 | Group | organisation |
 | Depends on | nothing |
-| Schema version | 8 |
+| Schema version | 9 |
 
 ## The rules the database keeps
 
@@ -67,8 +67,12 @@ rewritten.
   on the Saturday has none. Months that follow each other therefore pay every
   week once: Monday 28 September to Saturday 3 October is October's.
 
-Payroll asks for a month through `published::overtime_of_people`. Its README
-says how the first payroll after this rule pays no week twice.
+Payroll requests the roster together through `published::overtime_of_people`.
+It can include the final week for someone leaving or the unpaid balance of
+a previous week. For old payrolls the clock uses the write time of each
+press and correction. Older records carry this time in the server-generated
+ULID. For an ordinary press its recorded instant also dates the press.
+A correction's shift time alone cannot date the edit.
 
 ## Statutory annual-leave entitlement
 

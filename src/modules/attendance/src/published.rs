@@ -89,7 +89,7 @@ pub fn forget_work_hours_in<'a>(transaction: Guarded<'a>, id: &str) -> Guarded<'
     crate::entries::forget_hours_in(transaction, id)
 }
 
-pub use crate::overtime::{Period as OvertimePeriod, week_ends_on};
+pub use crate::overtime::{Overtime, Period as OvertimePeriod, PreviousWeek, week_ends_on};
 
 /// A person's overtime hours between two days, and the rule's multiplier
 /// (spec 178, C41): each day's own, and that of every week that ended in
@@ -109,12 +109,8 @@ pub async fn overtime_hours(
 pub async fn overtime_of_people(
     ctx: &Ctx,
     periods: &[OvertimePeriod],
-) -> Result<std::collections::BTreeMap<String, (rust_decimal::Decimal, rust_decimal::Decimal)>> {
-    let found = crate::overtime::of_periods(ctx, periods).await?;
-    Ok(found
-        .into_iter()
-        .map(|(person, overtime)| (person, (overtime.hours, overtime.multiplier)))
-        .collect())
+) -> Result<std::collections::BTreeMap<String, Overtime>> {
+    crate::overtime::of_periods(ctx, periods).await
 }
 
 /// Minutes the work centre's calendar plans on `day` (`YYYY-MM-DD`).

@@ -23,4 +23,4 @@ asks = ["yıllık izin istemek", "giriş çıkış yapmak", "bugün kim izinde",
 - Hastalık izninin notu sağlığınızla ilgilidir ve hesabınızla birlikte silinir.
 - Çalışma satırları bir gün, bir tür ve saattir; vardiya planından, onaylı izinden ve bir projeye yazılan saatlerden gelir. Çakışan bir gün işaretlenir. Bunlar ücret değildir ve bordro onları okumaz.
 - On bir saatten uzun bir mola, başladığı anda vardiyayı bitirmiştir. Ertesi gün **Giriş yap** ya da **Moladan dön**'e basın: ikisi de yeni bir vardiya başlatır.
-- Bir haftanın fazla mesaisi pazartesiden pazara sayılır ve haftanın bittiği aya aittir.
+- Pazartesiden pazara kadar olan haftanın fazla mesaisi pazar günü sayılır. Son sözleşme bittiğinde bordro o haftayı erken ödeyebilir.

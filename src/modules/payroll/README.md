@@ -79,31 +79,40 @@ rule's multiplier, inside `extra`.
   whole, Monday to Sunday, and its overtime is paid once, in the month the
   week ends. Six days of 08:00-16:00 from Monday 28 September are three hours
   in October's payslip and none in September's.
-- The line says so: `overtime_weeks_until` is the last day a week could end on
-  for its overtime to be in it. The month after starts from the day after.
-- **Somebody who leaves.** When a person's last employment contract ends in
-  the week the month's end divides, no later month pays them, so that month
-  pays the week, and `overtime_weeks_until` is its Sunday. Without an end day
-  on a contract payroll does not know it: the person who runs it types the
-  hours' pay beside the wage.
-- Who joins inside such a week has the days they worked judged with the rest
-  of that week, in the month it ends.
+- If the last contract ends in the part of the week before month end,
+  that month pays the week. A follow-on contract already on file means
+  the person is staying. Someone joining during the week contributes
+  only the hours they worked.
+- Each calculation stores the weekly minutes paid for the week crossing
+  month end in `overtime_week.paid_minutes`, including zero. The next
+  payroll for that employee subtracts those minutes from the whole week's
+  weekly overtime, with a floor of zero. This covers corrections and a
+  new contract entered after closing. A closed line never changes.
+- The balance follows the employee's last closed line even across New Year
+  or a gap in payroll. Other weeks ending in skipped months stay skipped.
+  The payslip mentions a divided week only if it includes weekly overtime
+  from one, whether brought forward or paid early.
 
-**The first payroll after version 9.** Before it, each month judged only its
-own days of a divided week. A closed payroll keeps its figures, so the month
-after has to know what was paid. It reads that from the closed line: one with
-no `overtime_weeks_until` was worked out the old way. For the week its month's
-end divides, what the days in that month came to by themselves is worked out
-again and taken off the whole week, never more than the overtime the line paid.
-So the week is not paid twice, and what the old way left out of it is paid now.
-In most weeks the old part is nothing, and the whole week's overtime is paid.
+**Upgrading from version 8.** Older months counted just their own days of
+each week. For a closed line without the weekly figure, attendance replays
+the original month using the presses and corrections written by the run's
+last calculation (`worked_at`). A correction replaces its target from the
+time it was written, even if the corrected shift moved to another week.
+The replay must reproduce the closed month's total overtime.
 
-This holds because no line of the old kind can close any more: a month worked
-out before the update and still open is refused at closing
-(`payroll.weeks_changed`), goes back to a draft and is worked out again. The
-stored field is the only sure way to tell: the hours alone can be the same
-under both rules. A week left out between two months that were both closed
-before the update stays as it was closed. `tests/weeks.rs` walks each of these.
+Missing or tied timestamps, incomplete records or a total that no longer matches
+can prevent an exact breakdown. In that case payroll reserves up to the
+old line's entire overtime against the divided week. This can leave an
+amount unpaid. Check the names and week starting dates shown on the run
+against the earlier payslips before closing. Older runs did not preserve
+the overtime limits, time zone or account link. Changes that produce the
+same monthly total can be undetectable. Old server IDs date writes only
+to the millisecond, and a write concurrent with calculation can fall
+between the clock read and the stored calculation time.
+
+Open runs with old lines must be worked out again before closing
+(`payroll.weeks_changed`). Weeks between two already closed months stay
+as paid. See `tests/weeks.rs`.
 
 ## The rules the database keeps
 
@@ -118,24 +127,18 @@ before the update stays as it was closed. `tests/weeks.rs` walks each of these.
   a run is made, moved and closed only by the module's actions, so it does not
   close without telling the books. Server code on the editor connection is not
   held by this; there it stays the actions' rule.
-- A run is neither reviewed nor closed while an earlier month of the same
-  company and year is still open (`payroll.earlier_open`, naming it): the
-  earlier month would otherwise be left out of the year cumulative tax base.
-- An earlier month is not run once a later month of its company and year is
-  closed (`payroll.later_closed`, naming it).
-- A run does not close on lines worked out against a year base that has
-  changed since: an earlier month closed after it was worked out
-  (`payroll.prior_changed`). It goes back to a draft and is worked out again.
-- Each of these is checked in the transaction that moves the run, and every
-  create, review and close of a company's year writes `payroll_year` first,
-  so two of them at once cannot both pass on what the other has not yet done.
+- Earlier open months block review and closing (`payroll.earlier_open`).
+  A later closed month blocks an earlier run (`payroll.later_closed`).
+  With attendance these checks span years. Otherwise they apply within
+  the tax year. Create, review and close write the company's lock row
+  in `payroll_year` before checking the order in the same transaction.
+- A change in the annual tax base or the set of earlier closed months
+  requires a fresh calculation (`payroll.prior_changed`).
 
 - A closed month stays as it was closed. Where its exemption was counted from
   before the person started, its income tax was too low: working a later month
   out says so on the line and the run (`tax_short`, each month and its amount,
   this year's and last year's), and puts nothing right by itself.
-- A run keeps the closed months it was worked out on (`closed_before`) and does
-  not close once another has joined them (`payroll.prior_changed`).
 
 ## The books
 

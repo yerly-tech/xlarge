@@ -23,4 +23,4 @@ asks = ["ask for annual leave", "clock in and out", "who is on leave today", "pl
 - A sick leave's note is about your health and is erased with your account.
 - Work rows are a day, a type and hours, drawn from the roster, approved leave and hours logged on a project. A day that overlaps is marked. They are not pay, and payroll does not read them.
 - A break longer than eleven hours ended the shift when it began. The next day press **Clock in** or **Back from the break**: either one starts a new shift.
-- A week's overtime is counted from Monday to Sunday and belongs to the month the week ends in.
+- Attendance counts each full Monday–Sunday week on its Sunday. Payroll can pay the final week early when a contract ends.

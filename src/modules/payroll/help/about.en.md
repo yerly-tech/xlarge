@@ -24,4 +24,5 @@ A **run** is a month's payroll: a line for every person with a **pay card**, wor
 - A company runs a month once. **Cancel the run** before it closes gives that company's month back.
 - Everybody sees their own payslips in **My payslips**, once the month is closed.
 - Pay cards and payslips are kept 10 years, even if the person asks to be erased.
-- A week's overtime is paid once, in the month the week ends; the payslip says until which day its weeks ran. For somebody who leaves, give their contract its last day: the week is then paid in their last month.
+- Weekly overtime normally goes on the payslip for the month containing Sunday. Enter the last day of a departing employee’s final contract before working out payroll to include that week in their final month. The next payslip includes any balance, even after a skipped month.
+- If the run lists names and Mondays, check those weeks against the old payslips before closing. Include any unpaid amount in the extra pay.

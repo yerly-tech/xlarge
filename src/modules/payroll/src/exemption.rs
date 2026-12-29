@@ -33,14 +33,12 @@ pub struct ClosedLine {
     pub tax_base: Decimal,
     pub income_tax_worked: Decimal,
     pub min_wage_tax_exemption: Decimal,
-    /// Its overtime, and the day the weeks it paid ran to: which weeks the
-    /// month after pays (`runs.rs`).
     pub overtime_hours: Decimal,
-    pub overtime_weeks_until: Option<String>,
+    pub paid_minutes: Option<i64>,
+    pub worked_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-/// Each person's closed lines from the January of the year before until
-/// `first`, the earliest first, in one read. A person with none is absent.
+/// The most recent closed line can predate both tax years.
 pub async fn closed_lines(
     handle: &Handle,
     employees: &[String],
@@ -56,14 +54,13 @@ pub async fn closed_lines(
             "SELECT record::id(employee) AS employee,
                     record::id(run.company ?? type::record('company', 'the')) AS company,
                     run.month AS month, tax_base, income_tax_worked, min_wage_tax_exemption,
-                    overtime_hours, overtime_weeks_until
+                    overtime_hours, overtime_week.paid_minutes AS paid_minutes, run.worked_at AS worked_at
                  FROM payroll_line
                  WHERE record::id(employee) IN $employees AND run.state = 'closed'
-                   AND paid_on >= $from AND paid_on < $first
+                   AND paid_on < $first
                  ORDER BY month",
         )
         .bind(("employees", employees.to_vec()))
-        .bind(("from", format!("{:04}-01-01", first.year() - 1)))
         .bind(("first", rates::day_text(first)))
         .await
         .map_err(AppError::from)?;
@@ -74,10 +71,8 @@ pub async fn closed_lines(
     Ok(out)
 }
 
-/// The company's closed months from the January of the year before until
-/// `month`, the earliest first.
+/// Earlier closed months in this company, the earliest first.
 pub async fn closed_months(handle: &Handle, company: &str, month: &str) -> Result<Vec<String>> {
-    let (year, _) = year_and_month(month)?;
     let (open, companies) = company::bound(handle);
     let mut found = handle
         .company_read()
@@ -85,13 +80,12 @@ pub async fn closed_months(handle: &Handle, company: &str, month: &str) -> Resul
         .query(format!(
             "SELECT VALUE month FROM payroll_run
                  WHERE record::id(company ?? type::record('company', 'the')) = $company
-                   AND month >= $from AND month < $month AND state = 'closed'{READ_AND}
+                   AND month < $month AND state = 'closed'{READ_AND}
                  ORDER BY month ASC"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .bind(("company", company.to_string()))
-        .bind(("from", format!("{:04}-01", year - 1)))
         .bind(("month", month.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -219,7 +213,11 @@ pub fn before(
     let paid: BTreeSet<&str> = lines.iter().map(|line| line.month.as_str()).collect();
     let mut short = Vec::new();
     // The working is this company's, so are the months it is told about.
-    for line in lines.iter().filter(|line| line.company == company) {
+    let last_year = format!("{:04}-01", year - 1);
+    for line in lines
+        .iter()
+        .filter(|line| line.company == company && line.month >= last_year)
+    {
         let counted = months_before(&line.month, started, &paid, company_closed)?;
         let (_, last) = month_days(&line.month)?;
         let rates = rates::rates_on(bases.rows, last)?;

@@ -84,14 +84,12 @@ field = "amount"
 label = "payroll.field.short_amount"
 format = "money"
 
-# Which weeks' overtime this line has. A line worked out before it was kept
-# says nothing: each month judged its own part of a divided week then.
 [[components]]
 id = "overtime_weeks"
 type = "Text"
 parent = "root"
 code = "payroll.text.overtime_weeks"
-when = "/payslip/overtimeWeeksUntil"
+when = "/payslip/hasSplitWeek"
 
 [[components]]
 id = "details"
@@ -105,7 +103,6 @@ rows = [
   { field = "extra", label = "payroll.field.extra", format = "money" },
   { field = "overtimeHours", label = "payroll.field.overtime_hours", format = "number" },
   { field = "overtimePay", label = "payroll.field.overtime_pay", format = "money" },
-  { field = "overtimeWeeksUntil", label = "payroll.field.overtime_weeks_until", format = "date" },
   { field = "mealCash", label = "payroll.field.meal_cash", format = "money" },
   { field = "travelCash", label = "payroll.field.travel_cash", format = "money" },
   { field = "totalPay", label = "payroll.field.total_pay", format = "money" },

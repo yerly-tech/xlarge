@@ -24,4 +24,5 @@ Bir **dönem**, bir ayın bordrosudur: **ücret kartı** olan herkes için bir s
 - Bir şirket bir ayı bir kez çalıştırır. Kapanmadan **Dönemi iptal et** o şirketin ayını geri verir.
 - Herkes, ay kapanınca kendi bordro pusulalarını **Bordrolarım**'da görür.
 - Ücret kartları ve bordro pusulaları, kişi silinmeyi istese de 10 yıl saklanır.
-- Bir haftanın fazla mesaisi bir kez, haftanın bittiği ayda ödenir; pusula, haftaların hangi güne kadar sayıldığını yazar. İşten ayrılan birinin sözleşmesine son gününü yazın: o hafta son ayında ödenir.
+- Haftalık fazla mesai normalde pazar gününün denk geldiği ayda ödenir. İşten ayrılan kişinin son haftasını o ay ödemek için bordroyu hesaplamadan önce son sözleşmesinin bitiş tarihini girin. Arada bir ay atlansa da kalan tutar sonraki bordroya eklenir.
+- Bordroda adlar ve pazartesi tarihleri görünüyorsa kapatmadan önce o haftaları eski pusulalarla karşılaştırın. Eksik tutarı ek ödemeye ekleyin.

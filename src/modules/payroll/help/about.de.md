@@ -24,4 +24,5 @@ Ein **Abrechnungsmonat** ist die Lohnabrechnung eines Monats: eine Zeile für je
 - Ein Unternehmen rechnet einen Monat einmal ab. **Monat stornieren** vor dem Abschluss gibt den Monat dieses Unternehmens zurück.
 - Jede Person sieht ihre eigenen Lohnzettel unter **Meine Lohnzettel**, sobald der Monat abgeschlossen ist.
 - Lohnkarten und Lohnzettel werden 10 Jahre behalten, auch wenn die Person ihre Löschung verlangt.
-- Die Überstunden einer Woche werden einmal bezahlt, in dem Monat, in dem die Woche endet; der Lohnzettel nennt den Tag, bis zu dem die Wochen zählen. Geht jemand, tragen Sie im Vertrag den letzten Tag ein: Dann wird die Woche im letzten Monat bezahlt.
+- Wöchentliche Überstunden werden in der Regel im Monat des Sonntags bezahlt. Tragen Sie bei einem Austritt vor der Berechnung das Ende des letzten Vertrags ein, damit die letzte Woche im Austrittsmonat bezahlt wird. Ein Restbetrag folgt mit der nächsten Abrechnung, auch nach einem ausgelassenen Monat.
+- Zeigt die Abrechnung Namen und Montagsdaten, prüfen Sie diese Wochen vor dem Abschluss anhand der alten Lohnzettel. Ergänzen Sie offene Beträge als zusätzliche Zahlung.

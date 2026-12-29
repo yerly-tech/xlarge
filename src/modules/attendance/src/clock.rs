@@ -265,7 +265,8 @@ pub async fn stamp_at(ctx: &Ctx, kind: &str, location: Option<String>) -> Result
                  THROW '{\"code\":\"attendance.not_now\"}'
              };
              CREATE type::record('clock_line', $id) SET person = type::record('app_user', $me),
-                 kind = $kind, at = <datetime>$now, day = $day, location = $location ?? NONE,
+                 written_at = time::now(), kind = $kind,
+                 at = <datetime>$now, day = $day, location = $location ?? NONE,
                  by = type::record('app_user', $me);",
         )
         .bind("me", me)
@@ -331,7 +332,8 @@ pub async fn stamp_for(
                  THROW '{\"code\":\"attendance.not_now\"}'
              };
              CREATE type::record('clock_line', $id) SET person = type::record('app_user', $person),
-                 kind = $kind, at = <datetime>$now, day = $day, location = $location ?? NONE,
+                 written_at = time::now(), kind = $kind,
+                 at = <datetime>$now, day = $day, location = $location ?? NONE,
                  by = type::record('app_user', $me);",
         )
         .bind("person", person)
@@ -376,7 +378,8 @@ pub async fn correct(ctx: &Ctx, input: Correcting) -> Result<Vec<Line>> {
                  THROW '{\"code\":\"attendance.corrected_already\",\"field\":\"corrects\"}'
              };
              CREATE type::record('clock_line', $id) SET person = type::record('app_user', $person),
-                 kind = $kind, at = <datetime>$at, day = $day, by = type::record('app_user', $me),
+                 written_at = time::now(), kind = $kind,
+                 at = <datetime>$at, day = $day, by = type::record('app_user', $me),
                  corrects = IF $corrects THEN type::record('clock_line', $corrects) ELSE NONE END,
                  reason = $reason;",
         )
