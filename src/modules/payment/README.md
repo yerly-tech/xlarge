@@ -8,7 +8,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 | Group | commercial |
 | Depends on | bank, invoice, sales, partners |
 | Uses | accounting |
-| Schema version | 14 |
+| Schema version | 15 |
 
 ## The rules the database keeps
 
@@ -29,7 +29,8 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - Nobody is charged for what cannot be written down: a payment is not opened or collected while the module of what it pays (invoice, sales, the partners' credits) is read-only. Money that was taken meanwhile is kept: a provider's notice is taken also while payment itself is read-only, the transaction goes done with `entitlement.read_only` in `unrecorded`, and PayTR's job records it once when the module is open again. Credits wait the same way, without a mark. The list of modules each kind of document needs is `ask_before_the_money` in `src/engine.rs`, asked before a transaction exists. An order whose prepayment arrived while sales or invoice was read-only is confirmed by the same job, whether or not the notice comes again.
 - A PayTR payment of an invoice goes done only with the invoice's payment or the reason there is none, in that same write (`payment_transaction_paytr_is_placed`).
 - An order's prepayment asks for what its down-payment invoice will need before anybody is charged: when it is opened, when it is collected or the card page is asked for, and when a transfer is confirmed. A refusal names what is missing, and no money is taken. When that invoice is still refused after the money was taken, the transaction stays done with the reason in `unrecorded` and the order stays a draft. Confirming the order again says what is missing, and finishes both once it is there.
-- The transaction that delivers a purchase checks that the money is still taken and nobody has dealt with it. Repeating a notice or running a job cannot undo a person's decision or spend returned money. The next pass clears any outstanding mark left after an order was confirmed.
+- The transaction that delivers a purchase checks that the money is still taken and nobody has dealt with it. Repeating a notice or running a job cannot undo a person's decision or spend returned money. Only new order settlements set `advance_due`. The job retries the receipt after confirmation and keeps the reason in `unrecorded` until it succeeds or the full amount is no longer open.
+- The receipt and its `invoice_payment` link commit together. A down-payment refund follows that link in the same write as the transaction update. Without a link, only the order transaction records the refund.
 - Before opening a PayTR cart page, check the shop again and check loyalty if the order spends a code. A till link needs the till and stock.
 - A transaction keeps the day it went done (`done_on`), and the invoice payment it records is paid on that day, at that day's rate, even when a later delivery records it. A transaction from before schema version 12 has no such day and is recorded on the day it is delivered.
 - The version moves by one on every update.

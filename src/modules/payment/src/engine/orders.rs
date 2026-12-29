@@ -67,11 +67,18 @@ async fn take_order_inner(
         "done" => finish(ctx, &attempt.id).await?,
         _ => return Ok(attempt),
     };
-    if attempt.unrecorded.is_none() {
+    if attempt.unrecorded.is_none()
+        || !xlarge_module_sales::published::prepayments_received(
+            ctx.handle(),
+            vec![order.to_owned()],
+        )
+        .await?
+        .is_empty()
+    {
         return Ok(attempt);
     }
-    // The money is there and its invoice is not. Whoever asks is told why, in
-    // the refusal's own words and names, which the mark alone does not keep.
+    // A draft still needs its invoice. Ask again for the full refusal,
+    // including the names that the stored code alone cannot give.
     settle_the_order(ctx, &settled(ctx.handle(), &attempt.id).await?).await?;
     finish(ctx, &attempt.id).await
 }

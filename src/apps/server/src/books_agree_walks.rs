@@ -46,7 +46,7 @@ struct Year {
     day: Value,
     reversed: Vec<Vec<String>>,
     cancelled: Vec<String>,
-    advance: Option<D>,
+    advance: Option<(D, D)>,
     orders: Vec<Value>,
 }
 
@@ -490,10 +490,7 @@ impl Year {
                         - given["refundedKurus"].as_i64().unwrap();
                     assert_eq!(d(&now["paid"]), D::new(net, 2));
                     if net == 0 {
-                        self.reversed.push(vec![
-                            format!("payment:{}", s(&now["payments"][0]["id"])),
-                            "refund:".to_owned(),
-                        ]);
+                        self.fully_refunded(&now["payments"][0]).await;
                     }
                 }
             }
@@ -732,15 +729,29 @@ impl Year {
         .await;
     }
 
-    async fn advance(&mut self, partner: &Value) {
+    async fn fully_refunded(&mut self, payment: &Value) {
+        let key = format!("payment:{}", s(&payment["id"]));
+        let documents = xlarge_module_invoice::published::to_post(self.owner.handle(), "UTC")
+            .await
+            .unwrap();
+        let refund = documents
+            .into_iter()
+            .find(|item| {
+                item.document.starts_with("refund:") && item.debit_of.as_ref() == Some(&key)
+            })
+            .expect("refund of this payment");
+        self.reversed.push(vec![key, refund.document]);
+    }
+
+    async fn advance(&mut self, partner: &Value, case: AdvanceCase) {
         self.policy(false).await;
         let q = self
-            .act(
+            .required(
                 "sales.create_quote",
                 json!({"partner": partner, "prepaymentPercent": 30}),
             )
             .await;
-        self.act(
+        self.required(
             "sales.add_line",
             json!({
                 "id": q["id"],
@@ -751,28 +762,80 @@ impl Year {
             }),
         )
         .await;
-        if q.is_null() {
-            return;
-        }
         let q = self.required("sales.quote", json!({"id": q["id"]})).await;
-        let sent = self.act("sales.send", at(&q)).await;
-        let accepted = self.act("sales.accept", at(&sent)).await;
+        let sent = self.required("sales.send", at(&q)).await;
+        let accepted = self.required("sales.accept", at(&sent)).await;
         let order = &accepted["orders"][0]["id"];
-        if order.is_null() {
-            return;
-        }
-        let taken = self.act("payment.confirm", json!({"id": order})).await;
-        if taken["state"] == "done" {
-            self.advance = Some(D::new(taken["amountKurus"].as_i64().expect("transfer"), 2));
-        }
-        let draft = self
-            .act("invoice.from_order", json!({"salesOrder": order}))
+        assert!(!order.is_null());
+        let confirm = || self.required("payment.confirm", json!({"id": order}));
+        if matches!(case, AdvanceCase::Manual) {
+            // A person sees the issued invoice while confirmation is interrupted.
+            assert!(
+                xlarge_platform::db::stopped_after(
+                    |sql| sql.contains("$required_payment")
+                        && !sql.contains("CREATE type::record('invoice_down_payment'"),
+                    confirm(),
+                )
+                .await
+                .is_none()
+            );
+            let down = self.advance_invoice(order).await;
+            self.required(
+                "invoice.record_payment",
+                json!({
+                    "id": down["id"], "paidOn": self.day, "method": "transfer", "amount": "36"
+                }),
+            )
             .await;
-        let issued = self.act("invoice.issue", at(&draft)).await;
-        if !issued.is_null() {
-            self.orders
-                .push(self.required("sales.order", json!({"id": order})).await);
         }
+        let taken = confirm().await;
+        assert_eq!(taken["state"], "done");
+        assert_eq!(confirm().await, taken);
+        assert!(taken["unrecorded"].is_null());
+        let gross = taken["amountKurus"].as_i64().unwrap();
+        assert_eq!(gross, 3600);
+        let down = self.advance_invoice(order).await;
+        assert_eq!(d(&down["paid"]), D::new(gross, 2));
+        assert_eq!(rows(&down["payments"]).len(), 1);
+        assert_eq!(down["payments"][0]["method"], "transfer");
+        assert_eq!(down["payable"], false);
+        let draft = self
+            .required("invoice.from_order", json!({"salesOrder": order}))
+            .await;
+        let issued = self.required("invoice.issue", at(&draft)).await;
+        assert_eq!(d(&issued["gross"]), D::from(84));
+        self.orders
+            .push(self.required("sales.order", json!({"id": order})).await);
+        let back = match case {
+            AdvanceCase::PartialRefund => 127,
+            AdvanceCase::FullRefund => gross,
+            AdvanceCase::Paid | AdvanceCase::Manual => 0,
+        };
+        if back > 0 {
+            let given = self
+                .required(
+                    "payment.refund",
+                    json!({"id":taken["id"],"amountKurus":back}),
+                )
+                .await;
+            assert_eq!(given["refundedKurus"], back);
+            if back == gross {
+                self.fully_refunded(&down["payments"][0]).await;
+            }
+        }
+        self.advance = Some((D::new(gross, 2), D::new(gross - back, 2)));
+    }
+
+    async fn advance_invoice(&self, order: &Value) -> Value {
+        for summary in self.list("invoice.invoices", json!({})).await {
+            let bill = self
+                .required("invoice.invoice", json!({"id":summary["id"]}))
+                .await;
+            if bill["salesOrder"] == *order && bill["kind"] == "down_payment" {
+                return bill;
+            }
+        }
+        panic!("no advance invoice for {order}");
     }
 
     async fn post(&self) {
@@ -991,8 +1054,6 @@ impl Year {
                 }
                 let gross = d(&inv["gross"]);
                 let base = money(gross * rate);
-                // Cash here comes from live invoice payments. A provider's order
-                // advance is checked against its down-payment invoice separately.
                 let mut settled = D::ZERO;
                 for p in rows(&inv["payments"]).iter().filter(|p| p["live"] == true) {
                     let held = d(&p["held"]);
@@ -1036,7 +1097,7 @@ impl Year {
                     .iter()
                     .find(|i| i["kind"] == "down_payment")
                     .expect("advance invoice");
-                assert_eq!(Some(d(&down["gross"])), self.advance);
+                assert_eq!(Some((d(&down["gross"]), d(&down["paid"]))), self.advance);
             }
             for key in ["net", "vat", "gross"] {
                 assert_eq!(
@@ -1161,8 +1222,16 @@ enum Step {
     Post,
 }
 
-async fn sequence(seed: u64) {
-    eprintln!("seed {seed}");
+#[derive(Debug, Clone, Copy)]
+enum AdvanceCase {
+    Paid,
+    PartialRefund,
+    FullRefund,
+    Manual,
+}
+
+async fn sequence(seed: u64, advance: AdvanceCase) {
+    eprintln!("seed {seed}, advance {advance:?}");
     let mut runner = TestRunner::new_with_rng(
         Config::default(),
         TestRng::from_seed(RngAlgorithm::ChaCha, &seed.to_le_bytes().repeat(4)),
@@ -1221,7 +1290,7 @@ async fn sequence(seed: u64) {
                 }
             }
             Till => y.till().await,
-            Advance => y.advance(&local).await,
+            Advance => y.advance(&local, advance).await,
             Cancel => y.cancel(&local).await,
             Refund => {
                 let inv = y.invoice(&local, "TRY", qty, price, true).await;
@@ -1258,10 +1327,31 @@ async fn sequence(seed: u64) {
 
 #[tokio::test]
 async fn books_agree() {
-    // 8 sells all the kits and voids the supplier payment. 21 keeps the
-    // kits, changes the supplier's price and credits the sale after collection.
-    for seed in [8, 21] {
-        sequence(seed).await;
+    // 8 sells all the kits and voids the supplier payment.
+    for seed in (0..24).step_by(4) {
+        sequence(seed, AdvanceCase::Paid).await;
+    }
+}
+
+#[tokio::test]
+async fn books_agree_after_a_partial_advance_refund() {
+    // 21 keeps the kits, changes the supplier's price and credits the sale after collection.
+    for seed in (1..24).step_by(4) {
+        sequence(seed, AdvanceCase::PartialRefund).await;
+    }
+}
+
+#[tokio::test]
+async fn books_agree_after_a_full_advance_refund() {
+    for seed in (2..24).step_by(4) {
+        sequence(seed, AdvanceCase::FullRefund).await;
+    }
+}
+
+#[tokio::test]
+async fn books_agree_after_a_manual_advance_payment() {
+    for seed in (3..24).step_by(4) {
+        sequence(seed, AdvanceCase::Manual).await;
     }
 }
 

@@ -89,6 +89,8 @@ lead or a deal.
   payment attempt. The outside payment call follows the commit. A failed call
   leaves the accepted quote and order visible with a pending retry; retry or a
   concurrent second acceptance reuses the same order, intent, key and event.
+  Once the down-payment invoice is issued, the order stays confirmed even if
+  recording the payment needs another attempt.
 - What a product and a test panel sell for is sales' own table,
   `list_price`, hung in their screens as a card (`sales.product_price`,
   `sales.panel_price`): a module reads only what it owns (contract rule 10).

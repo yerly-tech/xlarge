@@ -607,6 +607,12 @@ pub async fn invoice_to_pay(handle: &Handle, id: &str) -> Result<InvoiceToPay> {
     })
 }
 
+/// The invoice that received a payment, including one taken for an order.
+pub async fn invoice_of_payment(handle: &Handle, payment: &str) -> Result<InvoiceToPay> {
+    let paid = crate::collections::payment(handle, payment).await?;
+    invoice_to_pay(handle, &paid.invoice).await
+}
+
 /// Record money the customer paid, once, for the amount they paid (spec 185).
 /// The id returned is the payment's, so the caller can refuse a second one.
 pub async fn record_payment(ctx: &Ctx, input: NewPayment) -> Result<String> {

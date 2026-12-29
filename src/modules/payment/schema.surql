@@ -1,3 +1,7 @@
+-- payment, schema version 15: advance_due marks an order payment from
+-- settlement until its invoice has been paid or a person has recorded it.
+-- Earlier settlements have no mark.
+--
 -- payment, schema version 14: each time a payer opens PayTR's page is a row of
 -- its own (`payment_try`), its id the order number PayTR is given, because
 -- PayTR takes an order number once. A payment has one open at a time. A
@@ -35,7 +39,7 @@
 -- raising schema_version in module.toml changes a database that already has
 -- the old one. Only a SEQUENCE is IF NOT EXISTS: redefining one restarts it.
 --
--- Money is whole kuruş (`amount_kurus`, `fee_kurus`, `refunded_kurus`). The
+-- Money is whole minor units (`amount_kurus`, `fee_kurus`, `refunded_kurus`). The
 -- fee is its own figure. A refund cannot exceed what was taken, and the state
 -- has to agree with how much has been given back. A provider's secret is not
 -- on `payment_provider`: it is sealed on `payment_secret`, which no session
@@ -113,6 +117,8 @@ DEFINE FIELD OVERWRITE provider_ref ON payment_transaction TYPE option<string>
     ASSERT $value = NONE OR string::len($value) > 0;
 DEFINE FIELD OVERWRITE provider_payment_id ON payment_transaction TYPE option<string>
     ASSERT $value = NONE OR string::len($value) > 0;
+DEFINE FIELD OVERWRITE advance_due ON payment_transaction TYPE option<bool>
+    ASSERT $value = NONE OR $this.document_kind = 'order';
 DEFINE FIELD OVERWRITE invoice_payment ON payment_transaction TYPE option<string>
     ASSERT $value = NONE OR string::len($value) > 0;
 DEFINE FIELD OVERWRITE reference ON payment_transaction TYPE option<string>
@@ -287,7 +293,7 @@ DEFINE FIELD OVERWRITE created_by ON stored_card TYPE record<app_user>;
 DEFINE FIELD OVERWRITE version ON stored_card TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE stored_card_token ON stored_card FIELDS card_token UNIQUE;
 
--- One charge on a stored card, in whole kuruş.
+-- One charge on a stored card, in whole minor units.
 DEFINE TABLE OVERWRITE card_charge SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE card ON card_charge TYPE record<stored_card>;
 DEFINE FIELD OVERWRITE provider ON card_charge TYPE string;

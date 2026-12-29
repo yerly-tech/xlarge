@@ -1,0 +1,1 @@
+- New order down payments and their refunds now appear on the down-payment invoice.

@@ -1,4 +1,4 @@
-//! The rules the schema keeps (spec 185): whole kuruş, a refund that matches
+//! The rules the schema keeps (spec 185): whole minor units, a refund that matches
 //! the state, and a move that is one of the ways a payment may go.
 
 use xlarge_platform::db::{Db, Handle, TenantId};
@@ -185,11 +185,12 @@ async fn one_link_and_one_document() -> Result<()> {
 }
 
 #[test]
-fn the_readme_matches_schema_14_and_the_providers_this_module_depends_on() {
+fn the_readme_matches_the_schema_and_the_providers_this_module_depends_on() {
+    let version = xlarge_module_payment::manifest().unwrap().schema_version;
     let readme = include_str!("../README.md");
     assert!(
-        readme.contains("| Schema version | 14 |"),
-        "module.toml is schema 14"
+        readme.contains(&format!("| Schema version | {version} |")),
+        "module.toml is schema {version}"
     );
     assert!(
         readme.contains("| Depends on | bank, invoice, sales, partners |"),
@@ -209,7 +210,7 @@ fn the_readme_matches_schema_14_and_the_providers_this_module_depends_on() {
     }
     let schema = include_str!("../schema.surql");
     assert!(
-        schema.starts_with("-- payment, schema version 14:"),
+        schema.starts_with(&format!("-- payment, schema version {version}:")),
         "the schema header still names an older version"
     );
 }
