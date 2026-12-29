@@ -365,6 +365,12 @@ const EXCEPTIONS: &[Exception] = &[
                  draft_values, which takes it from write_company",
     },
     Exception {
+        file: "invoice/src/down.rs",
+        item: "claim",
+        reason: "the draft an older build left was read through get, which is company-filtered, \
+                 and onto reads it again behind the wall in the same transaction",
+    },
+    Exception {
         file: "invoice/src/collections/payments.rs",
         item: "PAYMENT_RECORDED",
         reason: "the bank module runs this statement inside its own transaction. \
