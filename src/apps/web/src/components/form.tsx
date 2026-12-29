@@ -170,7 +170,7 @@ function cellsOf(grid: MatrixGrid, qty: Record<string, unknown>): MatrixCell[] {
       const key = `${row.id}|${column.id}`;
       const amount = String(qty[key] ?? "").trim();
       if (amount === "" || amount === "0") continue;
-      cells.push({ values: [row.id, column.id], qty: amount, figure: figureIn(qty, key) });
+      cells.push({ values: [row.id, column.id], qty: amount, figure: figureIn(qty, key, "decimal") });
     }
   }
   return cells;

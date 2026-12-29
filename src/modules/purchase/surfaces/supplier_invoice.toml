@@ -61,7 +61,7 @@ type = "Field"
 parent = "record_payment"
 field = "amount"
 label = "purchase.field.amount"
-input = "decimal"
+input = "money"
 example = "100"
 checks = ["required"]
 

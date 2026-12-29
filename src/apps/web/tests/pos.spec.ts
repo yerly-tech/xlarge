@@ -68,7 +68,11 @@ for (const [width, height, name] of [
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await press(page.getByRole("button", { name: text("pos.action.complete"), exact: true }));
     const paying = page.getByRole("dialog");
-    await paying.getByLabel(text("pos.field.cash"), { exact: true }).fill("250");
+    const cash = paying.getByLabel(text("pos.field.cash"), { exact: true });
+    await cash.fill("1,500");
+    await paying.getByRole("button", { name: text("pos.action.complete"), exact: true }).click();
+    await expect(cash).toHaveAccessibleDescription(/1,50.*1500/);
+    await cash.fill("250");
     await paying.getByRole("button", { name: text("pos.action.complete"), exact: true }).click();
     await page.getByRole("button", { name: text("action.yes_go_ahead"), exact: true }).click();
     await expect(page.getByText(/^SAT-\d{4}-\d{4}$/)).toBeVisible();

@@ -54,6 +54,6 @@ type = "Field"
 parent = "close"
 field = "counted_cash"
 label = "pos.field.counted_cash"
-input = "decimal"
+input = "money"
 example = "0"
 checks = ["required"]

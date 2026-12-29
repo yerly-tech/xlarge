@@ -11,7 +11,7 @@
 // and `src/catalog/tests/the_client_speaks_the_catalogs_words.rs` keeps the two
 // the same; the `Record` makes TypeScript refuse a check with no rule.
 
-import { readTyped } from "./figures";
+import { readTyped, type FigureInput } from "./figures";
 import { language } from "./i18n";
 import { atPath, CHECKS, type AppError, type Component } from "./protocol";
 
@@ -47,6 +47,7 @@ const RULES: Record<Check, (value: unknown) => string | undefined> = {
     blank(value) || /^[^\s@]+@[^\s@]+$/.test(String(value).trim()) ? undefined : "field.not_an_email",
 };
 
+// turkish-on-purpose: the word the dropdown was showing is what was lost.
 /**
  * Where a box keeps what the person set.
  *
@@ -89,11 +90,11 @@ export function typedInto(draft: Record<string, unknown>, key: string, value: un
 
 /** The number typed in a box, or nothing when nobody typed there: a stored
  *  value and a default are numbers already, and are never asked about. */
-export function figureIn(draft: Record<string, unknown>, key: string): string | AppError | undefined {
+export function figureIn(draft: Record<string, unknown>, key: string, input: FigureInput): string | AppError | undefined {
   const languages = (draft as Draft)[TYPED_IN]?.[key];
   const text = draft[key];
   if (!languages || typeof text !== "string") return undefined;
-  const figure = readTyped(text, languages, language());
+  const figure = readTyped(text, languages, language(), input);
   if (figure === null) return { code: "field.invalid_number" };
   return typeof figure === "string" ? figure : { code: "field.ambiguous_number", params: figure };
 }
@@ -103,7 +104,7 @@ export function figureIn(draft: Record<string, unknown>, key: string): string | 
  * alone, the `default` that box is showing.
  *
  * A control draws `draft[draftKey] ?? default` and only writes to the draft
- * when somebody changes it, so an untouched dropdown showing "Other" sent
+ * when somebody changes it, so an untouched dropdown showing "Diğer" sent
  * nothing at all — and `refusals` below reads the same default, so the
  * client's own `required` counted it as typed. The server then refused
  * `action.bad_input` on a box that was visibly filled in, which is the client
@@ -135,7 +136,7 @@ export function withDefaults(
 /** Only these three kinds of field read the text as a number. */
 export function fieldFigure(field: Component, draft: Record<string, unknown>): string | AppError | undefined {
   const input = field.properties?.input;
-  if (input === "decimal" || input === "money" || input === "number") return figureIn(draft, draftKey(field));
+  if (input === "decimal" || input === "money" || input === "number") return figureIn(draft, draftKey(field), input);
   return undefined;
 }
 

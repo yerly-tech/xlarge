@@ -209,7 +209,7 @@ test("a German number is not sent as an English one after the language changes",
   expect(await rows()).toHaveLength(0);
   // Emptied and typed again, it is the language of now.
   await worth.fill("");
-  await worth.fill("1.2340");
+  await worth.fill("1.234");
   await save.click();
   await expect.poll(async () => (await rows()).map((row) => Number(row.worth))).toEqual([1.234]);
 });
@@ -269,6 +269,7 @@ test("a grid cell typed in German keeps its value in English", async ({ page }) 
   if (await search.isVisible()) await search.fill(name);
   await picked.selectOption({ label: name });
   await box.getByRole("textbox", { name: "M Red" }).fill("1.234,5");
+  await box.getByRole("textbox", { name: "M Blue" }).fill("2,750");
   await switchWithoutReading(page, german["shell.settings"]!, "en");
   const sent = page.waitForRequest((request) => {
     const action = request.method() === "POST" && request.url().endsWith("/api/v1/action") ? request.postDataJSON()?.action : undefined;
@@ -277,6 +278,7 @@ test("a grid cell typed in German keeps its value in English", async ({ page }) 
   await box.getByRole("button", { name: english["sales.action.matrix"]!, exact: true }).click();
   const body = JSON.stringify((await sent).postDataJSON());
   expect(body).toContain('"1234.5"');
+  expect(body).toContain('"2.750"');
   await expect(box).toBeHidden();
 });
 
@@ -564,7 +566,7 @@ test("the offline till keeps a refusal at its box, and queues no sale without wh
   await expect(till.locator("[data-pos-waiting]")).toHaveCount(0);
   await expect(box("cash")).toHaveValue("100");
   // Its own box changes, and it goes.
-  await box("qty").fill("1500");
+  await box("qty").fill("2,750");
   await expect(till.getByRole("alert")).toHaveCount(0);
   // A quantity alone is something typed too.
   await box("product").fill("");
@@ -586,7 +588,7 @@ test("the offline till keeps a refusal at its box, and queues no sale without wh
   await context.setOffline(false);
   const sales = (await flushed).postDataJSON().action.context.sales as { lines: unknown[]; cash: string }[];
   expect(sales).toHaveLength(1);
-  expect(sales[0]!.lines).toEqual([{ product: "PAPER", qty: "1" }, { product: "INK", qty: "1500" }]);
+  expect(sales[0]!.lines).toEqual([{ product: "PAPER", qty: "1" }, { product: "INK", qty: "2.750" }]);
   expect(sales[0]!.cash).toBe("100");
 });
 
@@ -1550,24 +1552,30 @@ test("the line releases completed sale keys", async ({ page }) => {
   expect(await page.evaluate(() => (window as unknown as { retained(): number }).retained())).toBe(0);
 });
 
-// A three-place currency lets the payment itself prove that 0,125 was
-// stored exactly. Read the document afresh after every attempt.
+// A three-place currency lets the payment prove both suggestions work.
+// Read the document afresh after every attempt, including refusals.
 for (const language of ["tr", "de", "en"]) {
   const point = language === "en" ? "." : ",";
-  const examples = [
-    ["1.500", ["1" + point + "50", "1500"]],
-    ["1,500", ["1" + point + "50", "1500"]],
-    ["1.234,5", language === "en" ? null : "1234.5"],
-    ["12.500,00", language === "en" ? null : "12500.00"],
-    ["0,125", "0.125"],
-    ["1500", "1500"],
-    ["1.50", "1.50"],
-    ["12.345", ["12" + point + "3450", "12345"]],
-    ["12" + point + "3450", "12.345"],
-    ["12345", "12345"],
-  ] as const;
-
   for (const field of ["amount", "unitPrice", "qty", "correction"] as const) {
+    const payment = field === "amount";
+    const dot = !payment && language === "en";
+    const comma = !payment && language !== "en";
+    const examples: [string, string | [string, string] | null][] = [
+      ["2.750", dot ? "2.750" : ["2" + point + "75", "2750"]],
+      ["2,750", comma ? "2.750" : ["2" + point + "75", "2750"]],
+      ["1.500", dot ? "1.500" : ["1" + point + "50", "1500"]],
+      ["1,500", comma ? "1.500" : ["1" + point + "50", "1500"]],
+      ["1.234", dot ? "1.234" : ["1" + point + "2340", "1234"]],
+      ["1,234", comma ? "1.234" : ["1" + point + "2340", "1234"]],
+      ["1.234,5", language === "en" ? null : "1234.5"],
+      ["12.500,00", language === "en" ? null : "12500.00"],
+      ["0,125", "0.125"],
+      ["1500", "1500"],
+      ["1" + point + "50", "1.50"],
+      ["12.345", dot ? "12.345" : ["12" + point + "3450", "12345"]],
+      ["12345", "12345"],
+      ["12" + point + "3450", "12.345"],
+    ];
     test(`typed amounts in ${language} on ${field}`, async ({ page }) => {
       const call = caller(page, await signIn(page));
       const words = await (await page.request.get("/api/v1/i18n/" + language)).json();
@@ -1575,7 +1583,6 @@ for (const language of ["tr", "de", "en"]) {
       if (language !== "tr") await pickLanguage(page, language, (await labels(page))("shell.settings"));
       const [kwd] = (await call("currency.list", { show: "all", query: "KWD" })).rows;
       if (!kwd.inUse) await call("currency.switch_on", { id: kwd.id, version: kwd.version });
-      const payment = field === "amount";
       const name = "Partner " + unique();
       const partner = await call("partners.create", { name, kind: payment ? "supplier" : "customer" });
       const correcting = field === "correction";

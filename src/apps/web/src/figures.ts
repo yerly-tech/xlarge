@@ -75,19 +75,29 @@ function marks(locale: string): { group?: string; decimal: string } {
   };
 }
 
-/** Either keypad mark can be decimal. With several marks, grouping must
- *  follow the language of entry. Keep the digits as text throughout. */
-export function readFigure(text: string, locale: string, reader = locale): string | TwoFigures | null {
+export type FigureInput = "money" | "decimal" | "number";
+
+/** Either keypad mark can be decimal. Before exactly three digits, money
+ *  asks about either mark if it could separate thousands. Other boxes accept
+ *  the decimal mark when all languages typed in agree on it. Several marks
+ *  must follow one language of entry. Keep the digits as text throughout. */
+export function readTyped(
+  text: string,
+  languages: readonly string[],
+  reader: string,
+  input: FigureInput,
+): string | TwoFigures | null {
+  if (!languages.length) return null;
   const typed = text.trim().replace(/^\+(?=\d)/, "");
   if (typed === "" || /^-?\d+$/.test(typed)) return typed;
-  const single = /^(-?)(\d*)[.,](\d+)$/.exec(typed);
+  const single = /^(-?)(\d*)([.,])(\d+)$/.exec(typed);
   if (single) {
-    const [, sign = "", whole = "", fraction = ""] = single;
+    const [, sign = "", whole = "", mark, fraction = ""] = single;
     // A sign and leading zeros do not settle the question. Zero itself
     // and four significant whole digits cannot start a thousands group.
     const first = whole.replace(/^0+/, "");
     if (first && first.length <= 3) {
-      if (fraction.length === 3) {
+      if (fraction.length === 3 && (input === "money" || languages.some(locale => marks(locale).decimal !== mark))) {
         // Both suggestions must work when typed back, even for three
         // significant decimal places in a currency that allows just three.
         const places = fraction.endsWith("0") ? fraction.slice(0, 2) : fraction + "0";
@@ -97,20 +107,13 @@ export function readFigure(text: string, locale: string, reader = locale): strin
     }
     return sign + (whole || "0") + "." + fraction;
   }
-  const { group, decimal } = marks(locale);
-  const [whole = "", fraction, extra] = typed.split(decimal);
-  if (!group || extra !== undefined || (fraction !== undefined && !/^\d+$/.test(fraction))) return null;
-  const pieces = whole.split(group);
-  if (pieces.length < 2 || !/^-?0*[1-9]\d{0,2}$/.test(pieces[0]!) || !pieces.slice(1).every(piece => /^\d{3}$/.test(piece))) return null;
-  return pieces.join("") + (fraction === undefined ? "" : "." + fraction);
-}
-
-/** A box edited across a change of language can have grouping in either
- *  language. A single mark has the same readings in both. */
-export function readTyped(text: string, languages: readonly string[], reader: string): string | TwoFigures | null {
   for (const locale of languages) {
-    const figure = readFigure(text, locale, reader);
-    if (figure !== null) return figure;
+    const { group, decimal } = marks(locale);
+    const [whole = "", fraction, extra] = typed.split(decimal);
+    if (!group || extra !== undefined || (fraction !== undefined && !/^\d+$/.test(fraction))) continue;
+    const pieces = whole.split(group);
+    if (pieces.length < 2 || !/^-?0*[1-9]\d{0,2}$/.test(pieces[0]!) || !pieces.slice(1).every(piece => /^\d{3}$/.test(piece))) continue;
+    return pieces.join("") + (fraction === undefined ? "" : "." + fraction);
   }
   return null;
 }

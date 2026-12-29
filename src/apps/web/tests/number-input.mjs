@@ -1,41 +1,59 @@
 import assert from "node:assert/strict";
-import { readFigure, readTyped } from "../src/figures.ts";
+import { readTyped } from "../src/figures.ts";
 
 for (const locale of ["tr", "de", "en"]) {
   const point = locale === "en" ? "." : ",";
   const group = locale === "en" ? "," : ".";
-  for (const mark of [".", ","]) {
-    for (const prefix of ["", "+", "0", "+0", "00"]) {
-      assert.deepEqual(readFigure(prefix + "1" + mark + "500", locale), { decimal: "1" + point + "50", grouped: "1500" });
+  const read = (text, input = "decimal") => readTyped(text, [locale], locale, input);
+  for (const input of ["money", "decimal", "number"]) {
+    for (const mark of [".", ","]) {
+      const asks = input === "money" || mark === group;
+      for (const prefix of ["", "+", "0", "+0", "00"]) {
+        const typed = prefix + "1" + mark + "500";
+        assert.deepEqual(read(typed, input), asks
+          ? { decimal: "1" + point + "50", grouped: "1500" }
+          : prefix.replace("+", "") + "1.500");
+      }
+      const choice = read(" -012" + mark + "345 ", input);
+      assert.deepEqual(choice, asks ? { decimal: "-12" + point + "3450", grouped: "-12345" } : "-012.345");
+      if (asks) {
+        assert.equal(read(choice.decimal, input), "-12.345");
+        assert.equal(read(choice.grouped, input), "-12345");
+      }
+      assert.deepEqual(read("123" + mark + "456", input), asks
+        ? { decimal: "123" + point + "4560", grouped: "123456" }
+        : "123.456");
+      assert.equal(read("+0" + mark + "500", input), "0.500");
+      assert.equal(read("0" + mark + "125", input), "0.125");
+      assert.equal(read("1234" + mark + "567", input), "1234.567");
+      assert.equal(read("1" + mark + "50", input), "1.50");
     }
-    const choice = readFigure(" -012" + mark + "345 ", locale);
-    assert.deepEqual(choice, { decimal: "-12" + point + "3450", grouped: "-12345" });
-    assert.equal(readFigure(choice.decimal, locale), "-12.345");
-    assert.equal(readFigure(choice.grouped, locale), "-12345");
-    assert.equal(readFigure("+0" + mark + "500", locale), "0.500");
-    assert.equal(readFigure("0" + mark + "125", locale), "0.125");
-    assert.equal(readFigure("1234" + mark + "567", locale), "1234.567");
-    assert.equal(readFigure("1" + mark + "50", locale), "1.50");
   }
   const local = text => text.replace(/[.,]/g, m => m === "." ? group : point);
-  assert.equal(readFigure(local("1.234.567"), locale), "1234567");
-  assert.equal(readFigure(local("+1.234,5"), locale), "1234.5");
-  assert.equal(readFigure(local("12.500,00"), locale), "12500.00");
-  assert.equal(readFigure(local("-9.007.199.254.740.993,0100"), locale), "-9007199254740993.0100");
+  assert.equal(read(local("1.234.567")), "1234567");
+  assert.equal(read(local("+1.234,5")), "1234.5");
+  assert.equal(read(local("12.500,00")), "12500.00");
+  assert.equal(read(local("-9.007.199.254.740.993,0100")), "-9007199254740993.0100");
   for (const bad of ["1..500", "12.34,56", "0.123,4", "1,23,456", "1e3", local("1,234.5"), "+"]) {
-    assert.equal(readFigure(bad, locale), null, bad);
+    assert.equal(read(bad), null, bad);
   }
-  assert.equal(readFigure("1500", locale), "1500");
-  assert.equal(readFigure("+5", locale), "5");
-  assert.equal(readFigure("007", locale), "007");
-  assert.equal(readFigure("  ", locale), "");
+  assert.equal(read("1500"), "1500");
+  assert.equal(read("+5"), "5");
+  assert.equal(read("007"), "007");
+  assert.equal(read("  "), "");
 }
 
-// Grouping follows the language of entry. The question follows the reader.
-assert.equal(readTyped("1.234,5", ["de"], "en"), "1234.5");
-assert.equal(readTyped("1,234.5", ["en"], "de"), "1234.5");
-assert.deepEqual(readTyped("1,234", ["de", "en"], "en"), { decimal: "1.2340", grouped: "1234" });
-assert.deepEqual(readTyped("1,234", ["en", "tr"], "tr"), { decimal: "1,2340", grouped: "1234" });
-assert.equal(readTyped("1,5", ["de", "en"], "en"), "1.5");
-assert.equal(readTyped("1234", ["de", "en"], "en"), "1234");
-assert.equal(readTyped("twelve", ["de", "en"], "en"), null);
+// Grouping follows the languages of entry. The question follows the reader.
+assert.equal(readTyped("1.234,5", ["de"], "en", "decimal"), "1234.5");
+assert.equal(readTyped("1,234.5", ["en"], "de", "decimal"), "1234.5");
+assert.equal(readTyped("2,750", ["de", "tr"], "en", "decimal"), "2.750");
+assert.equal(readTyped("2.750", ["en"], "de", "number"), "2.750");
+for (const languages of [["de", "en"], ["en", "tr"]]) {
+  for (const text of ["1,234", "1.234"]) {
+    assert.deepEqual(readTyped(text, languages, "en", "decimal"), { decimal: "1.2340", grouped: "1234" });
+    assert.deepEqual(readTyped(text, languages, "tr", "number"), { decimal: "1,2340", grouped: "1234" });
+  }
+}
+assert.equal(readTyped("1,5", ["de", "en"], "en", "decimal"), "1.5");
+assert.equal(readTyped("1234", ["de", "en"], "en", "decimal"), "1234");
+assert.equal(readTyped("twelve", ["de", "en"], "en", "decimal"), null);

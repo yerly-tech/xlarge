@@ -62,7 +62,7 @@ type = "Field"
 parent = "open_session"
 field = "opening_cash"
 label = "pos.field.opening_cash"
-input = "decimal"
+input = "money"
 example = "0"
 checks = ["required"]
 

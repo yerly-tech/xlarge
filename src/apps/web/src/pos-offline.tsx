@@ -126,7 +126,7 @@ export function PosOffline(props: {
    *  person is asked here, since the sale is sent when they are long gone. */
   const figureOf = (box: "qty" | "cash"): string => {
     const held = box === "cash" ? sale().cash : line();
-    const figure = figureIn(held, box) ?? String(held[box] ?? "").trim();
+    const figure = figureIn(held, box, box === "cash" ? "money" : "decimal") ?? String(held[box] ?? "").trim();
     if (typeof figure === "string") return figure;
     setUnsure({ ...unsure(), [box]: figure });
     return "";
@@ -258,7 +258,7 @@ export function PosOffline(props: {
     const id = till().trim();
     const cash = figureOf("cash");
     const { key, lines } = sale();
-    const typed = figureIn(line(), "qty");
+    const typed = figureIn(line(), "qty", "decimal");
     const left = String(line().product).trim() !== "" || (typed !== undefined && typed !== "");
     setNotAdded(left);
     if (left || !id || lines.length === 0 || !cash || key === lastTaken) return null;

@@ -229,7 +229,7 @@ type = "Field"
 parent = "complete"
 field = "cash"
 label = "pos.field.cash"
-input = "decimal"
+input = "money"
 example = "pos.example.cash"
 
 [[components]]

@@ -80,10 +80,10 @@ test("a wizard keeps supplied figures and checks a pasted amount on its step", a
   await expect(page.getByLabel("Price", { exact: true })).toHaveValue("12.345");
   await page.getByRole("button", { name: text("action.next"), exact: true }).click();
   const cash = page.getByLabel("Cash", { exact: true });
-  await cash.fill("12.345");
+  await cash.fill("12,345");
   const count = page.getByLabel("Count", { exact: true });
   await count.evaluate((input: HTMLInputElement) => {
-    input.value = "1,500";
+    input.value = "1.500";
     input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: input.value }));
   });
   const save = page.getByRole("button", { name: "Save", exact: true });
@@ -91,10 +91,10 @@ test("a wizard keeps supplied figures and checks a pasted amount on its step", a
   await expect(count).toHaveAccessibleDescription(/1,50.*1500/);
   await expect(cash).toHaveAccessibleDescription(/12,3450.*12345/);
   expect(sent).toEqual([]);
-  await count.fill("1500");
+  await count.fill("1,500");
   await cash.fill("12,3450");
   await save.click();
-  await expect.poll(() => sent).toEqual([{ price: "12.345", units: "1.500", count: "1500", cash: "12.345" }]);
+  await expect.poll(() => sent).toEqual([{ price: "12.345", units: "1.500", count: "1.500", cash: "12.345" }]);
 });
 
 const SHEET = { input: "file", field: "sheet", label: "Sheet", retention: "business" };
