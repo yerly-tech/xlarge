@@ -180,12 +180,44 @@ async fn an_approved_row_whose_reply_was_lost_is_not_told_as_not_approved() -> R
 #[tokio::test]
 async fn a_proposal_kept_as_the_database_went_is_not_told_as_unreachable() -> Result<()> {
     let world = World::new("acme").await?;
-    let agent = world.as_("manager").await?.as_an_agent();
+    let manager = world.as_("manager").await?;
+    let agent = manager.as_an_agent();
     let input = json!({ "code": "asked", "name": "One", "agentReason": "they asked" });
-    let asking = world.registry.call(&agent, "things.confirmed", input);
+    let asking = world
+        .registry
+        .call(&agent, "things.confirmed", input.clone());
     let kept = |body: &str| body.contains("CREATE type::record('proposal'");
     let told = db::lost_after(kept, asking).await;
     assert_eq!(told.expect_err("no answer").code, "db.outcome_unknown");
+    let ask = || {
+        world
+            .registry
+            .call(&agent, "things.confirmed", input.clone())
+    };
+    let again = ask().await?;
+    assert_eq!(ask().await?, again);
+    let mut rows = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM proposal WHERE entry != NONE")
+        .await
+        .map_err(AppError::from)?;
+    let ids: Vec<String> = rows.take(0).map_err(AppError::from)?;
+    assert_eq!(json!(ids), json!([again["proposal"]]));
+    let waiting = world
+        .registry
+        .call(&manager, "agents.proposals", json!({}))
+        .await?;
+    assert_eq!(waiting["proposals"].as_array().unwrap().len(), 1);
+    world
+        .registry
+        .call(
+            &manager,
+            "agents.proposal_reject",
+            json!({"proposal":again["proposal"]}),
+        )
+        .await?;
+    assert_ne!(ask().await?["proposal"], again["proposal"]);
     Ok(())
 }
 
@@ -211,5 +243,35 @@ async fn an_approved_proposal_whose_reply_was_lost_is_not_told_as_refused() -> R
     let again = approve().await.expect_err("decided");
     assert_eq!(again.code, "agents.proposal_decided");
     assert_eq!(world.things().await?, ["asked"], "made, and made once");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_approver_repeating_a_key_gets_the_first_outcome() -> Result<()> {
+    let (world, manager, second) = gated().await?;
+    for (code, name) in [
+        ("lost", "Reply lost"),
+        ("refused", "Break here"),
+        ("saved", "One"),
+    ] {
+        press(&world, &manager, code, name).await?;
+        let waiting = step(&world, &second).await?;
+        let decide = || {
+            once::dispatch(
+                &world.registry,
+                &second,
+                "approvals.decide",
+                json!({"step":waiting,"decision":"approved"}),
+                Some(code),
+            )
+        };
+        let first = decide().await?;
+        let again = decide().await?;
+        assert!(again.repeat);
+        assert_eq!(again.answer["ran"], first.answer["ran"], "{}", again.answer);
+        assert_eq!(again.answer["said"], first.answer["said"]);
+        assert_eq!(again.answer["request"], first.answer["request"]);
+    }
+    assert_eq!(world.things().await?, ["lost", "saved"]);
     Ok(())
 }

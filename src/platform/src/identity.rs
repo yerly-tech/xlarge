@@ -194,7 +194,9 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 113 keeps the company on a waiting assistant step, the approval request
 /// on a retry key, and on an approval request the record id of the approved
 /// write and what the card its asker pressed had shown. All are optional.
-pub const SCHEMA_VERSION: u32 = 113;
+/// 114 keeps an approver's answer on the retry key and identifies matching
+/// agent calls while their proposal waits.
+pub const SCHEMA_VERSION: u32 = 114;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

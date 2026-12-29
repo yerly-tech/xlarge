@@ -694,6 +694,15 @@ async fn an_sms_campaign_sends_only_consented_numbers_and_honours_opt_out() -> R
 /// is `WHERE state = 'waiting'`, before the provider is called.
 #[tokio::test]
 async fn two_sms_sends_at_once_deliver_the_number_once() -> Result<()> {
+    send_one_number(false).await
+}
+
+#[tokio::test]
+async fn an_sms_whose_charge_lost_its_reply_is_not_shown_as_sent() -> Result<()> {
+    send_one_number(true).await
+}
+
+async fn send_one_number(lose_charge: bool) -> Result<()> {
     let _turn = SMS_TURN.lock().await;
     second_step::serve(second_step::Served {
         key: || Some(&*SMS_KEY),
@@ -739,11 +748,31 @@ async fn two_sms_sends_at_once_deliver_the_number_once() -> Result<()> {
     .await?;
     current_iys(&owner, &["+905551112233", "+905551112266"]).await?;
     let before = SMS_FAKE.calls();
-    SMS_FAKE.script([Ok("S-1".to_string())]);
     let asked = xlarge_module_campaigns::sms::SmsAt {
         id: made.row.id.clone(),
         version: made.row.version,
     };
+    if lose_charge {
+        let result = xlarge_platform::db::reply_lost(
+            |body| body.contains("CREATE credit_entry"),
+            xlarge_module_campaigns::sms::send(&owner, asked.clone()),
+        )
+        .await;
+        refused_with(result, "db.outcome_unknown");
+        let _ = xlarge_module_campaigns::sms::send(&owner, asked).await;
+        let held = xlarge_module_campaigns::sms::campaign(&handle, &made.row.id).await?;
+        assert_eq!(SMS_FAKE.calls(), before);
+        assert_eq!(held.sent, 0);
+        // The campaign is over, and its one number says what is not known.
+        assert_eq!(held.row.state, "sent");
+        assert_eq!(held.recipients[0].state, "unconfirmed");
+        assert_eq!(
+            xlarge_module_partners::credits::wallet(&handle).await?.left,
+            99
+        );
+        return Ok(());
+    }
+    SMS_FAKE.script([Ok("S-1".to_string())]);
     let (left, right) = tokio::join!(
         xlarge_module_campaigns::sms::send(&owner, asked.clone()),
         xlarge_module_campaigns::sms::send(&owner, asked),

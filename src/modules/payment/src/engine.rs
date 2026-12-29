@@ -582,7 +582,20 @@ async fn write_the_refund(
     if let Some(written) = written {
         guarded = guarded.bind(written.bind, written.values);
     }
-    guarded.run().await.map(|_| ())
+    discard_advances(guarded.and("LET $payments = $taken"))
+        .run()
+        .await
+        .map(|_| ())
+}
+
+/// Only an order can own an advance. A workspace taking cart payments
+/// may not even have the invoice tables.
+fn discard_advances(write: Guarded<'_>) -> Guarded<'_> {
+    xlarge_module_invoice::published::discard_unissued_advances(
+        write.and(
+            "LET $stopped_payments = array::filter($payments, |$p| $p.document_kind = 'order')",
+        ),
+    )
 }
 
 fn unrecorded() -> AppError {

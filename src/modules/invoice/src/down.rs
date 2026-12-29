@@ -81,7 +81,22 @@ pub async fn issue_down_payment_checked<'a>(
             claim(ctx, &order, payment_id, gross_minor, &check).await?
         }
     };
-    ensure_issued(ctx, &id, check).await
+    ensure_issued(ctx, &id, order_id, gross_minor, check).await
+}
+
+/// The payment transaction supplies the ids it just stopped in
+/// `$stopped_payments`. Issued advances and their deductions stay intact.
+pub fn discard_unissued_advances(write: Guarded<'_>) -> Guarded<'_> {
+    let drop_draft = crate::invoices::DROP_DRAFT;
+    write.and(format!(
+        "FOR $stopped IN $stopped_payments {{
+             LET $advance = (SELECT VALUE invoice FROM type::record('invoice_down_payment', record::id($stopped)))[0];
+             IF $advance != NONE AND $advance.state = 'draft' AND $advance.kind = 'down_payment' {{
+                 LET $draft_id = record::id($advance);
+                 {drop_draft}
+             }};
+         }}"
+    ))
 }
 
 /// Deduct every issued down payment of this order onto the final invoice.
@@ -109,7 +124,7 @@ async fn linked(handle: &Handle, payment_id: &str) -> Result<Option<String>> {
         .conn()
         .query(
             "SELECT VALUE record::id(invoice)
-             FROM ONLY type::record('invoice_down_payment', $payment)",
+             FROM ONLY type::record('invoice_down_payment', $payment) WHERE record::exists(invoice)",
         )
         .bind(("payment", payment_id.to_string()))
         .await
@@ -169,13 +184,13 @@ async fn claim<'a>(
         {
             return Err(AppError::new("invoice.down_payment_is_one_line").on_field("lines"));
         }
-        let draft = crate::invoices::onto(ctx.handle(), &old.row).and(
+        let draft = crate::invoices::onto(ctx.handle(), &old.row).and(format!(
             "IF array::len(SELECT id FROM invoice_down_payment
-                WHERE invoice = type::record('invoice', $invoice)) > 0 {
-                THROW '{\"code\":\"invoice.stale\",\"field\":\"version\"}'
-             };
-             UPDATE type::record('invoice', $invoice) SET version += 1;",
-        );
+                WHERE invoice = type::record('invoice', $invoice)) > 0 {{
+                THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}'
+             }};
+             UPDATE type::record('invoice', $invoice) SET version += 1 WHERE {READ_IN};"
+        ));
         (
             id,
             u32::try_from(old.row.places).unwrap_or(2),
@@ -205,7 +220,9 @@ async fn claim<'a>(
     };
     let written = check(draft)
         .and(
-            "CREATE type::record('invoice_down_payment', $payment) SET
+            "-- A draft deleted by an older build may have left its claim.
+             DELETE type::record('invoice_down_payment', $payment) WHERE !record::exists(invoice);
+             CREATE type::record('invoice_down_payment', $payment) SET
                  invoice = type::record('invoice', $invoice),
                  order = type::record('sales_order', $order),
                  gross_minor = $minor, rate = type::decimal($rate);",
@@ -236,12 +253,16 @@ async fn claim<'a>(
 async fn ensure_issued<'a>(
     ctx: &'a Ctx,
     invoice_id: &str,
+    order_id: &str,
+    gross_minor: i64,
     check: impl FnOnce(Guarded<'a>) -> Guarded<'a>,
 ) -> Result<String> {
     let invoice = crate::invoices::get(ctx.handle(), invoice_id).await?;
     if invoice.row.state != "draft" {
         return Ok(invoice.row.id);
     }
+    let order = xlarge_module_sales::published::order_prepay(ctx.handle(), order_id).await?;
+    let gross = xlarge_module_sales::published::money_of(gross_minor, order.places);
     let issued = crate::invoices::issue_checked(
         ctx,
         Issuing {
@@ -250,6 +271,20 @@ async fn ensure_issued<'a>(
             rate: None,
         },
         None,
+        |draft| {
+            // Issuing holds this version and this exact set of lines to the
+            // number. A person may still correct or discard a changed draft.
+            if draft.row.sales_order.as_deref() != Some(&order.id)
+                || draft.row.partner != order.partner
+                || draft.row.currency != order.currency
+                || draft.gross != gross
+                || draft.lines.len() != 1
+                || draft.lines[0].row.signed_gross != Some(gross)
+            {
+                return Err(AppError::new("invoice.down_payment_mismatch"));
+            }
+            Ok(())
+        },
         check,
     )
     .await;

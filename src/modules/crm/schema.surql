@@ -1,3 +1,5 @@
+-- crm, schema version 15. Keep a credit reservation pending until the wallet pays.
+--
 -- crm, schema version 14 (spec 091, spec 174, spec 175, spec 178, spec 196, spec 199): leads in the
 -- workspace's own pipeline, their activities, the reasons a lead is lost, the
 -- website's form, and deals on one or more pipelines. The default pipeline is
@@ -600,6 +602,8 @@ DEFINE FIELD OVERWRITE kind ON crm_credit_once TYPE string
     ASSERT $value IN ['mining', 'reveal'];
 DEFINE FIELD OVERWRITE reference ON crm_credit_once TYPE string
     ASSERT string::len($value) > 0 AND string::len($value) <= 200;
+-- Marks from before this field may already have been charged.
+DEFINE FIELD OVERWRITE pending ON crm_credit_once TYPE bool DEFAULT false;
 DEFINE INDEX OVERWRITE crm_credit_once_ref ON crm_credit_once FIELDS company_ref, kind, reference UNIQUE;
 
 -- spec 199: every CRM row belongs to one legal company. `company_ref` is

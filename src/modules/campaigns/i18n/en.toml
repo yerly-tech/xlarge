@@ -64,6 +64,7 @@
 "campaigns.partner_kind.customer" = "Customers"
 "campaigns.partner_kind.supplier" = "Suppliers"
 "campaigns.brought.lead" = "A lead"
+"campaigns.recipient.unconfirmed" = "Unconfirmed"
 "campaigns.recipient.waiting" = "Waiting"
 "campaigns.recipient.queued" = "Sent to the mail"
 "campaigns.recipient.skipped" = "Skipped"

@@ -301,11 +301,11 @@ async fn keyed(
     let mut taken = ctx
         .handle()
         .guarded(
-            "LET $was = type::record('retry_key', $id).{ action, done, written, approval, at };
+            "LET $was = type::record('retry_key', $id).{ action, done, written, approval, decision, at };
              LET $found = IF $was.at != NONE AND $was.at >= time::now() - 1d THEN $was ELSE NONE END;
              IF $found = NONE {
                  UPSERT type::record('retry_key', $id)
-                     SET action = $action, at = time::now(), done = false, written = NONE, approval = NONE
+                     SET action = $action, at = time::now(), done = false, written = NONE, approval = NONE, decision = NONE
              };
              RETURN $found",
         )
@@ -334,9 +334,22 @@ async fn keyed(
         if found["done"].as_bool() != Some(true) {
             return Err(AppError::conflict("once.in_flight"));
         }
+        // A second press by the approver repeats the decision's own
+        // answer, only while they can still see its request.
+        let mut answer = serde_json::json!({ "id": found["written"] });
+        if let Some(request) = found["decision"]["request"].as_str()
+            && crate::approval::standings(ctx.handle(), &[request.to_owned()])
+                .await?
+                .pop()
+                .flatten()
+                .is_some()
+        {
+            answer = found["decision"].clone();
+        }
+        answer["repeated"] = true.into();
         return Ok(Dispatched {
             repeat: true,
-            ..Dispatched::done(serde_json::json!({ "id": found["written"], "repeated": true }))
+            ..Dispatched::done(answer)
         });
     }
 
@@ -364,12 +377,17 @@ async fn keyed(
                     // left "running" and its repeat answered `once.in_flight`
                     // for a day (found by spec 036's console reply test).
                     "UPDATE type::record('retry_key', $id)
-                     SET done = $done, written = $written ?? NONE, approval = $approval ?? NONE",
+                     SET done = $done, written = $written ?? NONE, approval = $approval ?? NONE,
+                         decision = $decision ?? NONE",
                 )
                 .bind("id", &id)
                 .bind("done", did.approval.is_none())
                 .bind("approval", did.approval.as_deref())
                 .bind("written", written)
+                .bind(
+                    "decision",
+                    (name == "approvals.decide").then_some(&did.answer),
+                )
                 .run()
                 .await;
             if let Err(err) = kept {

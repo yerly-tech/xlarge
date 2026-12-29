@@ -45,7 +45,7 @@ pub async fn issue(ctx: &Ctx, input: Issuing) -> Result<Invoice> {
 /// the workspace's today, which is what a person issuing by hand means.
 /// The number's year is that day's year, including when the job runs late.
 pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Invoice> {
-    issue_checked(ctx, input, on, std::convert::identity).await
+    issue_checked(ctx, input, on, |_| Ok(()), std::convert::identity).await
 }
 
 /// A prepayment adds its own condition to the transaction taking the number.
@@ -53,6 +53,7 @@ pub(crate) async fn issue_checked<'a>(
     ctx: &'a Ctx,
     input: Issuing,
     on: Option<&str>,
+    validate: impl FnOnce(&Invoice) -> Result<()>,
     check: impl FnOnce(Guarded<'a>) -> Guarded<'a>,
 ) -> Result<Invoice> {
     let handle = ctx.handle();
@@ -73,6 +74,7 @@ pub(crate) async fn issue_checked<'a>(
     let lines_seen = lines_as_they_are(handle, &input.id).await?;
     let mut found = get(handle, &input.id).await?;
     stale(&found.row, input.version)?;
+    validate(&found)?;
     let today = match on {
         Some(day) => {
             chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")

@@ -374,7 +374,7 @@ async fn any_claimed(handle: &Handle, kind: &str) -> Result<bool> {
         .conn()
         .query(format!(
             "RETURN array::len(SELECT VALUE id FROM crm_credit_once
-             WHERE kind = $kind AND {READ_IN_REF} LIMIT 1);"
+             WHERE kind = $kind AND pending != true AND {READ_IN_REF} LIMIT 1);"
         ))
         .bind(("kind", kind.to_string()))
         .bind(("xl_open", open))
@@ -396,7 +396,7 @@ async fn claimed(handle: &Handle, kind: &str, reference: &str) -> Result<bool> {
         .conn()
         .query(format!(
             "RETURN array::len(SELECT VALUE id FROM crm_credit_once
-             WHERE kind = $kind AND reference = $reference AND {READ_IN_REF} LIMIT 1);"
+             WHERE kind = $kind AND pending != true AND reference = $reference AND {READ_IN_REF} LIMIT 1);"
         ))
         .bind(("kind", kind.to_string()))
         .bind(("reference", reference))
@@ -408,10 +408,8 @@ async fn claimed(handle: &Handle, kind: &str, reference: &str) -> Result<bool> {
     Ok(count.unwrap_or(0) > 0)
 }
 
-/// Spend one credit for `kind` and `reference`, or nothing when that pair
-/// was already spent. The claim is written first. A spend that fails gives
-/// the claim back, so an empty wallet can be filled and tried again. A spend
-/// that lands keeps the claim even when the lead is not stored.
+/// Only a completed claim proves payment. A lost reply to the reservation
+/// leaves it pending. Clearing that flag and spending are one transaction.
 pub(crate) async fn charge_once(handle: &Handle, kind: &str, reference: &str) -> Result<bool> {
     let company = company::write_company(handle, None)?;
     let reference = credit_reference(reference);
@@ -420,42 +418,38 @@ pub(crate) async fn charge_once(handle: &Handle, kind: &str, reference: &str) ->
             .await
             .map(|()| true);
     }
-    let claimed = handle
+    let reserved = handle
         .guarded(
             "CREATE crm_credit_once SET company_ref = type::record('company', $company),
-                 kind = $kind, reference = $reference;",
+                 kind = $kind, reference = $reference, pending = true;",
         )
-        .bind("company", company.clone())
+        .bind("company", &company)
         .bind("kind", kind)
-        .bind("reference", reference.clone())
+        .bind("reference", &reference)
         .run()
         .await;
-    match claimed {
-        Err(err) if err.code == "db.duplicate" => return Ok(false),
-        Err(err) => return Err(err),
-        Ok(_) => {}
-    }
-    if let Err(err) =
-        xlarge_module_partners::published::charge(handle, kind, Some(&reference)).await
+    if let Err(err) = reserved
+        && err.code != "db.duplicate"
     {
-        // It may have been charged, and nobody knows: the mark stays, so the
-        // same thing is not charged for twice.
-        if err.outcome_is_unknown() {
-            return Err(err);
-        }
-        let _ = handle
-            .guarded(
-                "DELETE crm_credit_once WHERE kind = $kind AND reference = $reference
-                     AND company_ref = type::record('company', $company);",
-            )
-            .bind("company", company)
-            .bind("kind", kind)
-            .bind("reference", reference)
-            .run()
-            .await;
         return Err(err);
     }
-    Ok(true)
+    let take = handle
+        .guarded(
+            "LET $taken = (UPDATE crm_credit_once SET pending = false
+             WHERE company_ref = type::record('company', $company)
+               AND kind = $service AND reference = $candidate AND pending = true
+             RETURN VALUE id);
+         IF array::len($taken) = 0 { RETURN false };",
+        )
+        .bind("company", company)
+        .bind("service", kind)
+        .bind("candidate", &reference);
+    xlarge_module_partners::published::charge_in(take, kind, &reference)?
+        .and("RETURN true")
+        .run_block()
+        .await?
+        .answer::<Option<bool>>()?
+        .ok_or_else(|| AppError::internal("db.unexpected"))
 }
 
 #[cfg(test)]

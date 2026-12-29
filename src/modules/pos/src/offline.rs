@@ -70,6 +70,16 @@ pub fn queued_receipt(sale: &QueuedSale, currency: &str) -> serde_json::Value {
     })
 }
 
+/// A queue key can name a sale even when it has no local code yet.
+/// Only that queue may resume it or give the key back after a refusal.
+pub(crate) async fn owns(ctx: &Ctx, id: &str) -> Result<bool> {
+    let found: Vec<String> = ctx.handle().conn()
+        .query("SELECT VALUE key FROM pos_offline_key WHERE sale = type::record('pos_sale', $id) LIMIT 1")
+        .bind(("id", id.to_string())).await.map_err(AppError::from)?
+        .take(0).map_err(AppError::from)?;
+    Ok(!found.is_empty())
+}
+
 /// Send the till's queued sales. A key already kept answers the sale it
 /// wrote, and writes nothing.
 pub async fn flush(ctx: &Ctx, queue: OfflineQueue) -> Result<Flushed> {

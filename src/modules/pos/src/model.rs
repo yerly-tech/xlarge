@@ -199,6 +199,8 @@ pub struct Sale {
     pub due: Decimal,
     pub currency: String,
     pub draft: bool,
+    /// A numbered counter sale that needs only handover.
+    pub resumable: bool,
     pub reversible: bool,
     /// A completed sale that names a customer, where invoicing is on: an
     /// e-Archive draft can be written from it (spec 088).

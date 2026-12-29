@@ -10,7 +10,9 @@ use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
-pub use crate::down::{check_down_payment, issue_down_payment, issue_down_payment_checked};
+pub use crate::down::{
+    check_down_payment, discard_unissued_advances, issue_down_payment, issue_down_payment_checked,
+};
 pub use crate::exemption::ExemptionList;
 pub use crate::intercompany::{
     AS_ISSUED, Billed, Bills, Mirror, MirrorLine, Standing, standing as intercompany_standing,

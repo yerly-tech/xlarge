@@ -296,15 +296,18 @@ pub async fn open(ctx: &Ctx, id: &str) -> Result<Sale> {
 pub async fn settle(ctx: &Ctx, ask: PayAsk) -> Result<Sale> {
     payable(ctx)?;
     let sale = counter::sale(ctx, &ask.id).await?;
+    // A shortage was answered to the screen from before numbering.
+    // Both that screen and a fresh one resume the same paid sale.
+    if sale.paid_by.is_some()
+        && (ask.version == sale.row.version || ask.version.checked_add(1) == Some(sale.row.version))
+    {
+        return counter::finish_sale(ctx, &sale).await;
+    }
     if sale.row.version != ask.version {
         return Err(AppError::new("pos.stale").on_field("version"));
     }
     if sale.row.state == "completed" {
         return Ok(sale);
-    }
-    if sale.row.state == "completing" && sale.pay_open {
-        ctx.refuse_read_only("stock", "pos.complete")?;
-        return counter::finish(ctx, &ask.id).await;
     }
     if sale.row.state != "draft" {
         return Err(AppError::new("pos.not_a_draft"));

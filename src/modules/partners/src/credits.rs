@@ -279,6 +279,23 @@ pub async fn spend(
     credits: i64,
     reference: Option<&str>,
 ) -> Result<()> {
+    spend_in(handle.guarded(""), kind, credits, reference)?
+        .run()
+        .await?;
+    Ok(())
+}
+
+/// Spend a call's credits in the transaction that records the call as paid.
+pub fn charge_in<'a>(write: Guarded<'a>, kind: &str, reference: &str) -> Result<Guarded<'a>> {
+    spend_in(write, kind, cost_of(kind)?, Some(reference))
+}
+
+fn spend_in<'a>(
+    write: Guarded<'a>,
+    kind: &str,
+    credits: i64,
+    reference: Option<&str>,
+) -> Result<Guarded<'a>> {
     // Credits are bought with money: spending them is spending it.
     xlarge_platform::gate::reached(xlarge_platform::gate::Gate::Money)?;
     let kind = KINDS
@@ -288,8 +305,7 @@ pub async fn spend(
     if credits <= 0 {
         return Err(AppError::new("partners.credits_amount").on_field("credits"));
     }
-    handle
-        .guarded(
+    Ok(write.and(
             "IF array::len(SELECT VALUE id FROM credit_wallet LIMIT 1) = 0 {
                  CREATE type::record('credit_wallet', 'the') SET left = 0, version = 1;
              };
@@ -305,10 +321,7 @@ pub async fn spend(
         )
         .bind("credits", credits)
         .bind("kind", kind)
-        .bind("reference", reference.unwrap_or_default())
-        .run()
-        .await?;
-    Ok(())
+        .bind("reference", reference.unwrap_or_default()))
 }
 
 /// A purchase waiting on the payment engine. The transaction is filled after

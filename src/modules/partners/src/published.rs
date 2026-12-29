@@ -716,8 +716,8 @@ pub async fn partner_named(handle: &Handle, name: &str, email: Option<&str>) -> 
 /// The credit wallet is this module's, and the services that spend from it
 /// reach it here (spec 192, the `iap` row).
 pub use crate::credits::{
-    MINING, PACKAGES, Purchase, Shown, Wallet, attach_payment, charge, purchase, shown, spend,
-    wallet,
+    MINING, PACKAGES, Purchase, Shown, Wallet, attach_payment, charge, charge_in, purchase, shown,
+    spend, wallet,
 };
 
 /// Credit minting belongs to the payment engine, not the general module API.

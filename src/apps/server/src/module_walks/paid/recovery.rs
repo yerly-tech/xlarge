@@ -211,6 +211,11 @@ async fn a_person_can_stop_a_prepayment_while_it_is_being_drafted() {
     );
     h.unwrap();
     r.unwrap();
+    assert_eq!(counted(&s, "SELECT id FROM invoice_down_payment").await, 0);
+    assert_eq!(
+        counted(&s, "SELECT id FROM invoice WHERE state='draft'").await,
+        0
+    );
     assert_eq!(
         counted(&s, "SELECT id FROM invoice WHERE state='issued'").await,
         0

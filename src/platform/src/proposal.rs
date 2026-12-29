@@ -109,12 +109,26 @@ pub async fn propose(ctx: &Ctx, def: &ActionDef, gate: &str, input: Value) -> Re
     let (reason, input) = reason_out(input);
     let principal = ctx.principal();
     let now = ctx.now();
-    let expires = now + chrono::Duration::days(DAYS);
-    let id = crate::ids::new_id();
-    ctx.handle()
-        .guarded(
-            "CREATE type::record('proposal', $id) SET
-                action = $action,
+    let mut expires = now + chrono::Duration::days(DAYS);
+    let lending = principal.lendings.first().map(|lent| &lent.id);
+    let key = crate::identity::digest_of(&crate::audit::canonical(Some(&json!([
+        principal.user,
+        lending,
+        principal.connector,
+        ctx.current_company(),
+        def.name,
+        def.permission,
+        gate,
+        input,
+        reason
+    ]))));
+    let mut id = crate::ids::new_id();
+    loop {
+        let created = ctx
+            .handle()
+            .guarded(
+                "CREATE type::record('proposal', $id) SET
+                pending_key = $pending_key, action = $action,
                 permission = $permission,
                 gate = $gate,
                 input = $input,
@@ -126,25 +140,53 @@ pub async fn propose(ctx: &Ctx, def: &ActionDef, gate: &str, input: Value) -> Re
                 company = $company ?? NONE,
                 created_at = type::datetime($now),
                 expires_at = type::datetime($expires)",
-        )
-        .bind("id", &id)
-        .bind("action", def.name)
-        .bind("permission", def.permission)
-        .bind("gate", gate)
-        .bind("input", &input)
-        .bind("reason", &reason)
-        .bind("person", &principal.user)
-        .bind(
-            "lending",
-            principal.lendings.first().map(|lent| lent.id.clone()),
-        )
-        .bind("connector", principal.connector.clone())
-        .bind("workspace", ctx.tenant().as_str())
-        .bind("company", ctx.current_company())
-        .bind("now", now)
-        .bind("expires", expires)
-        .run()
-        .await?;
+            )
+            .bind("id", &id)
+            .bind("pending_key", &key)
+            .bind("action", def.name)
+            .bind("permission", def.permission)
+            .bind("gate", gate)
+            .bind("input", &input)
+            .bind("reason", &reason)
+            .bind("person", &principal.user)
+            .bind("lending", lending)
+            .bind("connector", principal.connector.clone())
+            .bind("workspace", ctx.tenant().as_str())
+            .bind("company", ctx.current_company())
+            .bind("now", now)
+            .bind("expires", expires)
+            .run()
+            .await;
+        match created {
+            Ok(_) => break,
+            Err(err) if err.code == "db.duplicate" => {
+                let prior: Option<Proposal> = ctx
+                    .handle()
+                    .conn()
+                    .query(format!(
+                        "SELECT {FIELDS} FROM proposal WHERE pending_key = $key LIMIT 1"
+                    ))
+                    .bind(("key", key.clone()))
+                    .await
+                    .map_err(AppError::from)?
+                    .take(0)
+                    .map_err(AppError::from)?;
+                let prior = prior.ok_or(err)?;
+                if prior.expires_at <= now {
+                    expire(ctx, &prior, now).await?;
+                    continue;
+                }
+                if prior.entry.is_some() {
+                    return Ok(json!({"status":"waiting_for_approval","proposal":prior.id}));
+                }
+                // The database kept the card but the process never chained it.
+                id = prior.id;
+                expires = prior.expires_at;
+                break;
+            }
+            Err(err) => return Err(err),
+        }
+    }
     // The proposal's own entry: the gated action's name, as the agent for its
     // person, under the lending and connector it came by. What it would be
     // called with is shown as the chain shows any input: no secret, no
@@ -214,7 +256,7 @@ async fn expire(ctx: &Ctx, found: &Proposal, now: DateTime<Utc>) -> Result<bool>
         .handle()
         .guarded(
             "RETURN (UPDATE type::record('proposal', $id)
-                SET state = 'expired', resolved_at = type::datetime($now)
+                SET state = 'expired', pending_key = NONE, resolved_at = type::datetime($now)
                 WHERE state = 'waiting' AND expires_at <= type::datetime($now)
                 RETURN VALUE record::id(id))",
         )
@@ -319,7 +361,7 @@ async fn decide(ctx: &Ctx, input: Value, decision: &'static str, name: &str) -> 
         .handle()
         .guarded(
             "RETURN (UPDATE type::record('proposal', $id)
-                SET state = $decision,
+                SET state = $decision, pending_key = NONE,
                     decided_by = type::record('app_user', $person),
                     resolved_at = type::datetime($now)
                 WHERE state = 'waiting'

@@ -679,26 +679,25 @@ pub(super) const GIVEN_BACK: &str = "payment.paytr_given_back";
 /// the same again is no news, and any other lists the order again, also after
 /// a person dealt with it.
 async fn returned(ctx: &Ctx, order: &str, what: Option<&String>) -> Result<()> {
-    ctx.handle()
+    let write = ctx
+        .handle()
         .guarded(
             "LET $news = (UPDATE type::record('payment_try', $order) SET
                  returned_at = returned_at ?? <datetime>$now, returned_what = $what ?? NONE,
                  dealt_at = NONE, dealt_by = NONE
              WHERE returned_at = NONE OR returned_what != ($what ?? NONE)
              RETURN VALUE payment);
-             UPDATE payment_transaction SET
+             LET $payments = (UPDATE payment_transaction SET
                  unrecorded = $given_back, dealt_at = NONE, dealt_by = NONE,
                  version = version + 1
              WHERE id IN $news AND state = 'done' AND provider_ref = $order
-                   AND (invoice_payment ?? '') = '';",
+                   AND (invoice_payment ?? '') = '' RETURN VALUE id);",
         )
         .bind("order", order)
         .bind("now", ctx.now().to_rfc3339())
         .bind("what", what)
-        .bind("given_back", GIVEN_BACK)
-        .run()
-        .await
-        .map(|_| ())
+        .bind("given_back", GIVEN_BACK);
+    super::discard_advances(write).run().await.map(|_| ())
 }
 
 /// Whether PayTR gave back money of one of this payment's orders and nobody
@@ -1388,7 +1387,8 @@ pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
     if ctx.principal().is_system() {
         return Err(AppError::new("payment.needs_a_person"));
     }
-    ctx.handle()
+    let write = ctx
+        .handle()
         .guarded(
             "LET $orders = (UPDATE type::record('payment_try', $order) SET
                  dealt_at = <datetime>$now, dealt_by = type::record('app_user', $by)
@@ -1411,10 +1411,8 @@ pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
         )
         .bind("order", order.trim().to_string())
         .bind("now", ctx.now().to_rfc3339())
-        .bind("by", ctx.principal().user.clone())
-        .run()
-        .await
-        .map(|_| ())
+        .bind("by", ctx.principal().user.clone());
+    super::discard_advances(write).run().await.map(|_| ())
 }
 
 /// What a quote's or an invoice's own screen is told of its PayTR payment:

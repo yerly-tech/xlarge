@@ -436,6 +436,17 @@ rows = [
 ]
 
 [[components]]
+id = "resume"
+type = "Button"
+parent = "root"
+label = "pos.action.complete"
+action = "pos.complete"
+icon = "check"
+when = "/sale/resumable"
+version = "/sale/version"
+after = "screen:pos.sale"
+
+[[components]]
 id = "settle_pay"
 type = "Button"
 parent = "root"

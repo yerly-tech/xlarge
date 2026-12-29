@@ -311,6 +311,15 @@ pub async fn remove_line(ctx: &Ctx, line: &str) -> Result<Invoice> {
     get(handle, &invoice).await
 }
 
+/// Release only the claims of the draft the caller checked in this transaction.
+pub(crate) const DROP_DRAFT: &str = "LET $invoice = type::record('invoice', $draft_id);
+     DELETE invoice_line WHERE invoice = $invoice;
+     DELETE invoice_payment_line WHERE invoice = $invoice;
+     DELETE invoice_down_deduction WHERE invoice = $invoice;
+     DELETE invoice_down_payment WHERE invoice = $invoice;
+     DELETE invoice_of_order WHERE invoice = $invoice;
+     DELETE $invoice;";
+
 /// A draft thrown away with its lines (396). An issued invoice is kept (382).
 pub async fn delete_draft(ctx: &Ctx, at: At) -> Result<()> {
     let handle = ctx.handle();
@@ -321,17 +330,15 @@ pub async fn delete_draft(ctx: &Ctx, at: At) -> Result<()> {
     }
     sale_only(&found)?;
     handle
-        .guarded(
-            "LET $invoice = type::record('invoice', $id);
-             DELETE invoice_line WHERE invoice = $invoice;
-             DELETE invoice_payment_line WHERE invoice = $invoice;
-             -- The advances it took off are free for the next invoice.
-             DELETE invoice_down_deduction WHERE invoice = $invoice;
-             IF ($order ?? NONE) != NONE { DELETE type::record('invoice_of_order', $order); };
-             DELETE $invoice;",
-        )
-        .bind("id", found.id.clone())
-        .bind("order", found.sales_order.clone())
+        .guarded(format!(
+            "LET $draft = type::record('invoice', $draft_id);
+             IF $draft.state != 'draft' OR $draft.version != $version {{
+                 THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}'
+             }};
+             {DROP_DRAFT}"
+        ))
+        .bind("draft_id", &found.id)
+        .bind("version", at.version)
         .run()
         .await?;
     // A bill an earlier version wrote ahead of the issue is cancelled once the
