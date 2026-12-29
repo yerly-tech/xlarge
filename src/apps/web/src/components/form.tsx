@@ -642,7 +642,7 @@ function Form(props: {
           const cells = [];
           for (const { values, qty, figure } of matrixCells()) {
             if (figure !== undefined && typeof figure !== "string") {
-              props.ctx.refuse({ [GRID]: { code: "field.ambiguous_number", field: `cells.${cells.length}.qty`, params: figure } });
+              props.ctx.refuse({ [GRID]: { ...figure, field: `cells.${cells.length}.qty` } });
               return;
             }
             cells.push({ values, qty: figure ?? qty });
@@ -895,7 +895,7 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
               // Every step's fields, and back to the first step that refuses:
               // a refusal on a step that is not showing is one nobody reads.
               const refused = steps().findIndex(
-                (step) => Object.keys(refusals(fieldsUnder(step.id, props.ctx), props.ctx.draft())).length > 0,
+                (step) => Object.keys(refusals(fieldsUnder(step.id, props.ctx), props.ctx.draft(), props.ctx.model())).length > 0,
               );
               if (refused >= 0) {
                 setAt(refused);
@@ -908,7 +908,7 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
                 untilAnswered(setSending, () =>
                   props.ctx.send(
                     String(p().submit),
-                    withDefaults(fieldsUnder(props.component.id, props.ctx), props.ctx.draft()),
+                    withDefaults(fieldsUnder(props.component.id, props.ctx), props.ctx.draft(), props.ctx.model()),
                     p().after as string | undefined,
                     props.component.id,
                   ),

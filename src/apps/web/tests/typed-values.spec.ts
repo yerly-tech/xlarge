@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, openEntry, signIn, unique } from "./session";
+import { labels, openEntry, pickLanguage, signIn, unique } from "./session";
 
 // What a person types is theirs until they leave the box: nothing that arrives
 // meanwhile — a refusal, a colleague's change, another language — moves the
@@ -142,7 +142,7 @@ for (const typed of ["1.234", "+1.234", "01.234"]) {
     await edit("worth");
     await box("worth").fill(typed);
     await box("worth").press("Enter");
-    await expect(page.getByRole("alert")).toContainText("1,234");
+    await expect(page.getByRole("alert")).toContainText("1,2340");
     await expect(page.getByRole("alert")).toContainText("1234");
     expect(Number(await worth())).toBe(7);
   });
@@ -204,12 +204,12 @@ test("a German number is not sent as an English one after the language changes",
   });
   await page.keyboard.type("4");
   await save.click();
-  await expect(page.locator("form").getByRole("alert")).toContainText("1.234");
+  await expect(page.locator("form").getByRole("alert")).toContainText("1.2340");
   await expect(page.locator("form").getByRole("alert")).toContainText("1234");
   expect(await rows()).toHaveLength(0);
   // Emptied and typed again, it is the language of now.
   await worth.fill("");
-  await worth.fill("1.234");
+  await worth.fill("1.2340");
   await save.click();
   await expect.poll(async () => (await rows()).map((row) => Number(row.worth))).toEqual([1.234]);
 });
@@ -220,12 +220,12 @@ test("a German number typed before the language changed keeps its value", async 
   await page.getByRole("button", { name: german["crm.action.create"]!, exact: true }).first().click();
   const title = "Sprache " + unique();
   await page.getByLabel(german["crm.field.title"]!, { exact: true }).fill(title);
-  await page.getByLabel(german["crm.field.worth"]!, { exact: true }).fill("1,234");
+  await page.getByLabel(german["crm.field.worth"]!, { exact: true }).fill("1.234,5");
   await switchWithoutReading(page, german["shell.settings"]!, "en");
   await page.locator("form").getByRole("button", { name: english["crm.action.create"]!, exact: true }).click();
   await expect
     .poll(async () => ((await call("crm.leads", { query: title })).rows as { worth: string }[]).map((row) => Number(row.worth)))
-    .toEqual([1.234]);
+    .toEqual([1234.5]);
 });
 
 test("a form typed over an older record says so instead of saving over it", async ({ page }) => {
@@ -268,7 +268,7 @@ test("a grid cell typed in German keeps its value in English", async ({ page }) 
   const search = box.getByRole("searchbox", { name: german["picker.search"]! }).first();
   if (await search.isVisible()) await search.fill(name);
   await picked.selectOption({ label: name });
-  await box.getByRole("textbox", { name: "M Red" }).fill("1,234");
+  await box.getByRole("textbox", { name: "M Red" }).fill("1.234,5");
   await switchWithoutReading(page, german["shell.settings"]!, "en");
   const sent = page.waitForRequest((request) => {
     const action = request.method() === "POST" && request.url().endsWith("/api/v1/action") ? request.postDataJSON()?.action : undefined;
@@ -276,7 +276,7 @@ test("a grid cell typed in German keeps its value in English", async ({ page }) 
   });
   await box.getByRole("button", { name: english["sales.action.matrix"]!, exact: true }).click();
   const body = JSON.stringify((await sent).postDataJSON());
-  expect(body).toContain('"1.234"');
+  expect(body).toContain('"1234.5"');
   await expect(box).toBeHidden();
 });
 
@@ -503,14 +503,14 @@ test("a German draft outlives a change of language, and is read as German", asyn
   await page.getByRole("button", { name: german["crm.action.create"]!, exact: true }).first().click();
   const title = "Sprache " + unique();
   await page.getByLabel(german["crm.field.title"]!, { exact: true }).fill(title);
-  await page.getByLabel(german["crm.field.worth"]!, { exact: true }).fill("1,234");
+  await page.getByLabel(german["crm.field.worth"]!, { exact: true }).fill("1.234,5");
   await switchLanguage(page, german["shell.settings"]!, "en");
   await expect(page.getByLabel(english["crm.field.title"]!, { exact: true })).toHaveValue(title);
-  await expect(page.getByLabel(english["crm.field.worth"]!, { exact: true })).toHaveValue("1,234");
+  await expect(page.getByLabel(english["crm.field.worth"]!, { exact: true })).toHaveValue("1.234,5");
   await page.locator("form").getByRole("button", { name: english["crm.action.create"]!, exact: true }).click();
   await expect
     .poll(async () => ((await call("crm.leads", { query: title })).rows as { worth: string }[]).map((row) => Number(row.worth)))
-    .toEqual([1.234]);
+    .toEqual([1234.5]);
 });
 
 test("a value being corrected outlives a change of language", async ({ page }) => {
@@ -527,7 +527,7 @@ test("a value being corrected outlives a change of language", async ({ page }) =
   await expect(page.getByRole("alert")).toContainText("Did you mean");
   expect(Number(await worth())).toBe(100);
   await now.fill("");
-  await now.fill("1.234");
+  await now.fill("1.2340");
   await now.press("Enter");
   await expect(now).toHaveCount(0);
   expect(Number(await worth())).toBe(1.234);
@@ -550,7 +550,7 @@ test("the offline till keeps a refusal at its box, and queues no sale without wh
   await box("product").fill("INK");
   await box("qty").fill("1.500");
   await add.click();
-  const asked = till.getByRole("alert").filter({ hasText: "1,500" });
+  const asked = till.getByRole("alert").filter({ hasText: "1,50" });
   await expect(asked).toBeVisible();
   // Another box changes, and the refusal stays where it is.
   await box("cash").fill("100");
@@ -573,6 +573,13 @@ test("the offline till keeps a refusal at its box, and queues no sale without wh
   await box("product").fill("INK");
   await add.click();
   await expect(till.getByRole("listitem")).toHaveCount(2);
+  await box("cash").fill("1,234.5");
+  await queue.click();
+  await expect(box("cash")).toHaveAccessibleDescription(text("field.invalid_number"));
+  await box("cash").fill("1,500");
+  await queue.click();
+  await expect(box("cash")).toHaveAccessibleDescription(/1,50.*1500/);
+  await box("cash").fill("100");
   await queue.click();
   await expect(till.locator("[data-pos-waiting]")).toHaveAttribute("data-pos-waiting", "1");
   const flushed = page.waitForRequest((request) => (request.postData() ?? "").includes("pos.flush_offline"));
@@ -886,7 +893,7 @@ test("a grid says its refusal at the cell", async ({ page }) => {
   await expect(box.getByRole("alert")).toContainText("M Blue");
   await expect(cell("M Blue")).toBeFocused();
   await cell("M Blue").fill("");
-  await cell("L Blue").fill("-1.234");
+  await cell("L Blue").fill("-1.2340");
   await save.click();
   const said = box.getByRole("alert");
   await expect(said).toContainText(text("sales.qty_out_of_range"));
@@ -894,9 +901,9 @@ test("a grid says its refusal at the cell", async ({ page }) => {
   await expect(cell("L Blue")).toHaveAttribute("aria-invalid", "true");
   await expect(cell("L Blue")).toHaveAccessibleDescription(new RegExp(text("sales.qty_out_of_range").slice(0, 20)));
   await expect(cell("L Blue")).toBeFocused();
-  await expect(cell("L Blue")).toHaveValue("-1.234");
+  await expect(cell("L Blue")).toHaveValue("-1.2340");
   await expect(cell("M Red")).not.toHaveAttribute("aria-invalid", "true");
-  await cell("L Blue").fill("1.234");
+  await cell("L Blue").fill("1.2340");
   await expect(said).toHaveCount(0);
   await save.click();
   await expect(box).toBeHidden();
@@ -957,7 +964,7 @@ test("a grid asks about a number that could be two at its cell", async ({ page }
   const { box, cell, save } = await grid(page);
   await cell("M Blue").fill("1.234");
   await save.click();
-  await expect(box.getByRole("alert")).toContainText("1,234");
+  await expect(box.getByRole("alert")).toContainText("1,2340");
   await expect(cell("M Blue")).toHaveAttribute("aria-invalid", "true");
   await expect(cell("M Blue")).toBeFocused();
 });
@@ -1542,3 +1549,126 @@ test("the line releases completed sale keys", async ({ page }) => {
   await page.requestGC();
   expect(await page.evaluate(() => (window as unknown as { retained(): number }).retained())).toBe(0);
 });
+
+// A three-place currency lets the payment itself prove that 0,125 was
+// stored exactly. Read the document afresh after every attempt.
+for (const language of ["tr", "de", "en"]) {
+  const point = language === "en" ? "." : ",";
+  const examples = [
+    ["1.500", ["1" + point + "50", "1500"]],
+    ["1,500", ["1" + point + "50", "1500"]],
+    ["1.234,5", language === "en" ? null : "1234.5"],
+    ["12.500,00", language === "en" ? null : "12500.00"],
+    ["0,125", "0.125"],
+    ["1500", "1500"],
+    ["1.50", "1.50"],
+    ["12.345", ["12" + point + "3450", "12345"]],
+    ["12" + point + "3450", "12.345"],
+    ["12345", "12345"],
+  ] as const;
+
+  for (const field of ["amount", "unitPrice", "qty", "correction"] as const) {
+    test(`typed amounts in ${language} on ${field}`, async ({ page }) => {
+      const call = caller(page, await signIn(page));
+      const words = await (await page.request.get("/api/v1/i18n/" + language)).json();
+      const text = (key: string): string => words[key];
+      if (language !== "tr") await pickLanguage(page, language, (await labels(page))("shell.settings"));
+      const [kwd] = (await call("currency.list", { show: "all", query: "KWD" })).rows;
+      if (!kwd.inUse) await call("currency.switch_on", { id: kwd.id, version: kwd.version });
+      const payment = field === "amount";
+      const name = "Partner " + unique();
+      const partner = await call("partners.create", { name, kind: payment ? "supplier" : "customer" });
+      const correcting = field === "correction";
+      const key = correcting ? "qty" : field;
+      const action = payment ? "purchase.record_payment" : correcting ? "sales.update_line" : "sales.add_line";
+      const label = text(payment ? "purchase.field.amount" : field === "unitPrice" ? "sales.field.unit_price" : "sales.field.qty");
+      const title = text(payment ? "purchase.action.record_payment" : "sales.action.add_text");
+      const dialog = page.getByRole("dialog");
+      const edit = page.getByTitle(text("detail.correct").replace("{field}", label), { exact: true });
+      const box = (correcting ? page : dialog).getByLabel(label, { exact: true });
+      const about = { partner: partner.id, currency: "KWD" };
+      const today = new Date().toISOString().slice(0, 10);
+      const order = await call(payment ? "purchase.create_order" : "sales.create_quote", about);
+      let id = order.id;
+      const stored = async (): Promise<string[]> => {
+        const doc = await call(payment ? "purchase.supplier_invoice" : "sales.quote", { id });
+        return (payment ? doc.payments : doc.lines).map((row: Record<string, string>) => row[key]);
+      };
+      if (payment) {
+        const sku = "P" + unique();
+        const number = "B" + unique();
+        // The same one-person workspace as the supplier payment walk.
+        const { rows } = await call("approvals.policies", {});
+        for (const tier of rows) {
+          if (tier.subject === "purchase.order" && Number(tier.fromAmount) < 1_000_000) {
+            await call("approvals.update_policy", { id: tier.id, version: tier.version, fromAmount: "1000000" });
+          }
+        }
+        await call("currency.set_rate", { currency: "KWD", day: today, rate: "10" });
+        await call("products.create", { sku, name: sku, unit: "KG" });
+        await call("purchase.add_line", { id, product: sku, qty: "1", unitPrice: "30000", vatCode: "KDV20A" });
+        const { version, lines } = await call("purchase.order", { id });
+        await call("purchase.submit", { id, version });
+        await call("purchase.receive", { id: lines[0].id, qty: "1", place: "STOCK" });
+        id = (await call("purchase.enter_invoice", { id, number, day: today })).id;
+        await openEntry(page, text("purchase.nav.orders"), text);
+        await page.getByRole("cell", { name, exact: true }).click();
+        await page.getByRole("cell", { name: number, exact: true }).click();
+        await expect(page.getByRole("heading", { name: number, exact: true })).toBeVisible();
+      } else {
+        const description = "Visit " + unique();
+        if (correcting) await call("sales.add_line", { id, description, qty: "1.500", unitPrice: "10", vatCode: "KDV20" });
+        await openEntry(page, text("sales.nav.quotes"), text);
+        await page.getByRole("cell", { name: order.code, exact: true }).click();
+        if (correcting) await page.getByRole("cell", { name: description, exact: true }).click();
+      }
+      const sent = sentAs(page, action, key);
+      if (correcting) {
+        await edit.click();
+        await expect(box).toHaveValue("1.500");
+        await box.press("Enter");
+        await expect(edit).toBeVisible();
+        expect(await stored()).toEqual(["1.500"]);
+        expect(sent).toEqual([]);
+      }
+      for (const [typed, expected] of examples) {
+        const before = await stored();
+        const count = sent.length;
+        if (correcting) {
+          await edit.click();
+        } else {
+          await page.getByRole("button", { name: title, exact: true }).click();
+          if (payment) {
+            await dialog.getByLabel(text("purchase.field.paid_on"), { exact: true }).fill(today);
+            await dialog.getByLabel(text("purchase.field.reference"), { exact: true }).fill(unique());
+          } else {
+            await dialog.getByLabel(text("sales.field.description"), { exact: true }).fill("Visit " + unique());
+            await dialog.getByLabel(text("sales.field.unit_price"), { exact: true }).fill("1");
+            await dialog.getByRole("combobox", { name: text("sales.field.vat"), exact: true }).selectOption({ label: "KDV20" });
+          }
+        }
+        await box.fill("");
+        await box.pressSequentially(typed);
+        if (correcting) await box.press("Enter");
+        else await dialog.getByRole("button", { name: title, exact: true }).click();
+        if (typeof expected !== "string") {
+          const message = expected
+            ? text("field.ambiguous_number").replace("{decimal}", expected[0]).replace("{grouped}", expected[1])
+            : text("field.invalid_number");
+          await expect(box).toHaveAccessibleDescription(message);
+          expect(await stored(), typed).toEqual(before);
+          expect(sent, typed).toHaveLength(count);
+          await box.press("Escape");
+        } else {
+          await expect(box).toBeHidden();
+          expect(sent.slice(count), typed).toEqual([expected]);
+          const after = await stored();
+          // Payments omit trailing decimal zeros and can arrive in any order.
+          const digits = (value: string) => value.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+          const wanted = correcting ? [expected] : [...before, expected];
+          expect(after.map(digits).sort(), typed).toEqual(wanted.map(digits).sort());
+        }
+      }
+    });
+  }
+}

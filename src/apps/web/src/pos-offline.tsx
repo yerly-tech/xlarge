@@ -37,7 +37,7 @@ import { For, Show, type JSX } from "@solidjs/web";
 import { figureIn, typedInto } from "./checks";
 import { refusalText, t } from "./i18n";
 import { toServer } from "./door";
-import { PROTOCOL_VERSION, type Component } from "./protocol";
+import { PROTOCOL_VERSION, type AppError, type Component } from "./protocol";
 import { request } from "./request";
 import { headers } from "./session";
 import type { Outcome } from "./write-key";
@@ -109,7 +109,7 @@ export function PosOffline(props: {
   const [sale, setSale] = createSignal(nextSale());
   const [line, setLine] = createSignal(nextLine());
   // A refusal is its box's own, and stays until that box changes.
-  const [unsure, setUnsure] = createSignal<{ qty?: Record<string, string>; cash?: Record<string, string> }>({});
+  const [unsure, setUnsure] = createSignal<{ qty?: AppError; cash?: AppError }>({});
   // The sale was asked for with something typed and not added to it.
   const [notAdded, setNotAdded] = createSignal(false);
   const refusedId = `xl-till-${++nextTillId}`;
@@ -192,7 +192,10 @@ export function PosOffline(props: {
     const named = spec();
     if (!named || !lineIsUp()) return;
     try {
-      const sent = await replay(bag(), (body, key) => send(named.action, body, key));
+      // Tabs share the queue. Read it only after the previous tab has
+      // finished replaying, so an in-flight batch does not trigger retries.
+      const flush = () => replay(bag(), (body, key) => send(named.action, body, key));
+      const sent = await (navigator.locks ? navigator.locks.request("pos-offline", flush) : flush());
       if (sent) queueChanged();
       else await refresh();
     } catch {
@@ -349,7 +352,7 @@ export function PosOffline(props: {
               <Show when={unsure().qty}>
                 {(figure) => (
                   <p id={`${refusedId}-qty`} role="alert" class="xl-field-error">
-                    {refusalText("field.ambiguous_number", figure())}
+                    {refusalText(figure().code, figure().params)}
                   </p>
                 )}
               </Show>
@@ -382,7 +385,7 @@ export function PosOffline(props: {
             <Show when={unsure().cash}>
               {(figure) => (
                 <p id={`${refusedId}-cash`} role="alert" class="xl-field-error">
-                  {refusalText("field.ambiguous_number", figure())}
+                  {refusalText(figure().code, figure().params)}
                 </p>
               )}
             </Show>

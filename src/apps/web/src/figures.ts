@@ -75,39 +75,42 @@ function marks(locale: string): { group?: string; decimal: string } {
   };
 }
 
-/** The inverse of count(), retaining every digit, including trailing zeros.
- * A dot may also be the wire decimal mark. Never choose between two values.
- * A plus sign and zeros in front change neither the value nor the question:
- * "+1.234" and "01.234" are asked about as "1.234" is. */
-export function readFigure(text: string, locale: string): string | TwoFigures {
+/** Either keypad mark can be decimal. With several marks, grouping must
+ *  follow the language of entry. Keep the digits as text throughout. */
+export function readFigure(text: string, locale: string, reader = locale): string | TwoFigures | null {
   const typed = text.trim().replace(/^\+(?=\d)/, "");
+  if (typed === "" || /^-?\d+$/.test(typed)) return typed;
+  const single = /^(-?)(\d*)[.,](\d+)$/.exec(typed);
+  if (single) {
+    const [, sign = "", whole = "", fraction = ""] = single;
+    // A sign and leading zeros do not settle the question. Zero itself
+    // and four significant whole digits cannot start a thousands group.
+    const first = whole.replace(/^0+/, "");
+    if (first && first.length <= 3) {
+      if (fraction.length === 3) {
+        // Both suggestions must work when typed back, even for three
+        // significant decimal places in a currency that allows just three.
+        const places = fraction.endsWith("0") ? fraction.slice(0, 2) : fraction + "0";
+        return { decimal: sign + first + marks(reader).decimal + places, grouped: sign + first + fraction };
+      }
+      if (/^\d{3}0$/.test(fraction)) return sign + whole + "." + fraction.slice(0, 3);
+    }
+    return sign + (whole || "0") + "." + fraction;
+  }
   const { group, decimal } = marks(locale);
   const [whole = "", fraction, extra] = typed.split(decimal);
-  if (extra !== undefined || (fraction !== undefined && !/^\d+$/.test(fraction))) return typed;
-  const pieces = group ? whole.split(group) : [whole];
-  if (pieces.length > 1) {
-    if (!/^-?0*[1-9]\d{0,2}$/.test(pieces[0]!) || !pieces.slice(1).every(piece => /^\d{3}$/.test(piece))) return typed;
-    pieces[0] = pieces[0]!.replace(/^(-?)0+/, "$1");
-    if (group === "." && pieces.length === 2 && fraction === undefined) {
-      return { decimal: pieces.join(decimal), grouped: pieces.join("") };
-    }
-  } else if (!/^-?\d+$/.test(whole)) {
-    return typed;
-  }
+  if (!group || extra !== undefined || (fraction !== undefined && !/^\d+$/.test(fraction))) return null;
+  const pieces = whole.split(group);
+  if (pieces.length < 2 || !/^-?0*[1-9]\d{0,2}$/.test(pieces[0]!) || !pieces.slice(1).every(piece => /^\d{3}$/.test(piece))) return null;
   return pieces.join("") + (fraction === undefined ? "" : "." + fraction);
 }
 
-/** What a box holds, read in the language it was typed in. A box typed in
- *  across a change of language is read in each; where they disagree the person
- *  is asked, in the language they read now. */
-export function readTyped(text: string, languages: readonly string[], reader: string): string | TwoFigures {
-  const read = languages.map((locale) => readFigure(text, locale));
-  if (read.length === 1) return read[0]!;
-  const unsure = read.find((figure) => typeof figure !== "string");
-  if (unsure) return unsure;
-  const figures = [...new Set(read as string[])].filter((figure) => /^-?\d+(\.\d+)?$/.test(figure));
-  if (figures.length < 2) return figures[0] ?? text.trim();
-  const { decimal } = marks(reader);
-  const [small, large] = figures.sort((one, other) => Math.abs(Number(one)) - Math.abs(Number(other)));
-  return { decimal: small!.replace(".", decimal), grouped: large!.replace(".", decimal) };
+/** A box edited across a change of language can have grouping in either
+ *  language. A single mark has the same readings in both. */
+export function readTyped(text: string, languages: readonly string[], reader: string): string | TwoFigures | null {
+  for (const locale of languages) {
+    const figure = readFigure(text, locale, reader);
+    if (figure !== null) return figure;
+  }
+  return null;
 }

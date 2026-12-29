@@ -90,9 +90,7 @@ async function openAdminPasskeys(page: Page, text: Words, email: string): Promis
       response.request().method() === "POST" &&
       (response.request().postData() ?? "").includes("identity.person-passkeys"),
   );
-  // This account has no second step to reset, so Passkeys is the
-  // first action. The list's More toggle disappears as the record opens.
-  await page.getByRole("button", { name: text("auth.title.passkeys"), exact: true }).click();
+  await press(page.getByRole("button", { name: text("auth.title.passkeys"), exact: true }));
   const response = await opened;
   expect(response.ok(), `${response.status()} ${await response.text()}`).toBeTruthy();
 }

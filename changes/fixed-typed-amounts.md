@@ -1,0 +1,1 @@
+- Web forms and tills ask which amount you mean when a dot or comma could separate thousands or decimals. Tabs sharing a till queue take turns sending sales where the browser supports Web Locks.

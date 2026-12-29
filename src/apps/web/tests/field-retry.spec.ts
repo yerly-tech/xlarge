@@ -35,7 +35,7 @@ async function form(page: Page, fields: Box[], language = "tr", drawn?: Record<s
       const value = {
         chosen: ["b", "c"],
         "lab.list": ["a", "b", "c"].map((id) => ({ id })),
-        card: { id: "card1", version: 1, plan: "the plan it has" },
+        card: { id: "card1", version: 1, plan: "the plan it has", amount: "12.345" },
       };
       return route.fulfill({ json: [
         { version: "1.0", createSurface: { surfaceId, catalogId: "tech.yerly.xlarge/v1" } },
@@ -63,6 +63,38 @@ test("both kinds of records default show the rows the form sends", async ({ page
   await expect.soft(page.getByLabel("Read", { exact: true })).toHaveValues(["b", "c"]);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => sent[0]).toMatchObject({ given: ["a", "c"], read: ["b", "c"] });
+});
+
+test("a wizard keeps supplied figures and checks a pasted amount on its step", async ({ page }) => {
+  const sent = await form(page, [], "tr", wizard([
+    [
+      { field: "price", label: "Price", input: "money", default: "/card/amount", checks: ["required"] },
+      { field: "units", label: "Units", input: "decimal", default: "1.500" },
+    ],
+    [
+      { field: "count", label: "Count", input: "number" },
+      { field: "cash", label: "Cash", input: "money" },
+    ],
+  ]));
+  const text = await labels(page);
+  await expect(page.getByLabel("Price", { exact: true })).toHaveValue("12.345");
+  await page.getByRole("button", { name: text("action.next"), exact: true }).click();
+  const cash = page.getByLabel("Cash", { exact: true });
+  await cash.fill("12.345");
+  const count = page.getByLabel("Count", { exact: true });
+  await count.evaluate((input: HTMLInputElement) => {
+    input.value = "1,500";
+    input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: input.value }));
+  });
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await save.click();
+  await expect(count).toHaveAccessibleDescription(/1,50.*1500/);
+  await expect(cash).toHaveAccessibleDescription(/12,3450.*12345/);
+  expect(sent).toEqual([]);
+  await count.fill("1500");
+  await cash.fill("12,3450");
+  await save.click();
+  await expect.poll(() => sent).toEqual([{ price: "12.345", units: "1.500", count: "1500", cash: "12.345" }]);
 });
 
 const SHEET = { input: "file", field: "sheet", label: "Sheet", retention: "business" };

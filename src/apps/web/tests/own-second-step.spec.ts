@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, openEntry, press, signIn, signOut, unique } from "./session";
+import { labels, openEntry, press, signIn, signOut, unfold, unique } from "./session";
 
 // A person's own second step (spec 035). On a server that keeps apps, a
 // person of a company turns a code from an app on from My account: the QR
@@ -194,7 +194,7 @@ for (const [width, height, name] of [
     await page.getByPlaceholder(text("list.search")).fill(email);
     await page.getByRole("cell", { name: email, exact: true }).click();
     const reset = page.getByRole("button", { name: text("identity.action.second_step_reset"), exact: true });
-    await expect(reset).toBeVisible();
+    await expect(await unfold(reset)).toBeVisible();
     await page.screenshot({ path: test.info().outputPath(`person-${name}.png`) });
     await reset.click();
     await page

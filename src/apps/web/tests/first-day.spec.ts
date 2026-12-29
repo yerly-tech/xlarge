@@ -76,8 +76,9 @@ test("a calibration interval with two readings asks the person to choose", async
   await days.fill("1.200");
   await save.click();
   await expect(days).toBeFocused();
-  await expect(page.getByRole("alert")).toContainText("1,200");
-  await expect(page.getByRole("alert")).toContainText("1200");
+  await expect(days).toHaveAccessibleDescription(
+    text("field.ambiguous_number").replace("{decimal}", "1,20").replace("{grouped}", "1200"),
+  );
   await days.fill("1200");
   await save.click();
   await expect(page.getByRole("button", { name: text("calibration.action.record"), exact: true })).toBeVisible();

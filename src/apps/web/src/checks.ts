@@ -11,7 +11,7 @@
 // and `src/catalog/tests/the_client_speaks_the_catalogs_words.rs` keeps the two
 // the same; the `Record` makes TypeScript refuse a check with no rule.
 
-import { readTyped, type TwoFigures } from "./figures";
+import { readTyped } from "./figures";
 import { language } from "./i18n";
 import { atPath, CHECKS, type AppError, type Component } from "./protocol";
 
@@ -47,7 +47,6 @@ const RULES: Record<Check, (value: unknown) => string | undefined> = {
     blank(value) || /^[^\s@]+@[^\s@]+$/.test(String(value).trim()) ? undefined : "field.not_an_email",
 };
 
-// turkish-on-purpose: the word the dropdown was showing is what was lost.
 /**
  * Where a box keeps what the person set.
  *
@@ -72,9 +71,9 @@ type Draft = Record<string, unknown> & { [TYPED_IN]?: Record<string, readonly st
 
 /**
  * The draft with something typed into one of its boxes, and the language it
- * was typed in: "1,234" is one and a bit in German and more than a thousand in
- * English, whatever language the page is in by the time it is sent. A value
- * the server gave is put in the draft without this, and is what it says.
+ * was typed in. A German "1.234,5" stays that number even if the page
+ * is in English by the time it is sent. A value from the server enters
+ * the draft without a language and keeps its original meaning.
  */
 export function typedInto(draft: Record<string, unknown>, key: string, value: unknown): Record<string, unknown> {
   const before = (draft as Draft)[TYPED_IN] ?? {};
@@ -90,10 +89,13 @@ export function typedInto(draft: Record<string, unknown>, key: string, value: un
 
 /** The number typed in a box, or nothing when nobody typed there: a stored
  *  value and a default are numbers already, and are never asked about. */
-export function figureIn(draft: Record<string, unknown>, key: string): string | TwoFigures | undefined {
+export function figureIn(draft: Record<string, unknown>, key: string): string | AppError | undefined {
   const languages = (draft as Draft)[TYPED_IN]?.[key];
   const text = draft[key];
-  return languages && typeof text === "string" ? readTyped(text, languages, language()) : undefined;
+  if (!languages || typeof text !== "string") return undefined;
+  const figure = readTyped(text, languages, language());
+  if (figure === null) return { code: "field.invalid_number" };
+  return typeof figure === "string" ? figure : { code: "field.ambiguous_number", params: figure };
 }
 
 /**
@@ -101,7 +103,7 @@ export function figureIn(draft: Record<string, unknown>, key: string): string | 
  * alone, the `default` that box is showing.
  *
  * A control draws `draft[draftKey] ?? default` and only writes to the draft
- * when somebody changes it, so an untouched dropdown showing "Diğer" sent
+ * when somebody changes it, so an untouched dropdown showing "Other" sent
  * nothing at all — and `refusals` below reads the same default, so the
  * client's own `required` counted it as typed. The server then refused
  * `action.bad_input` on a box that was visibly filled in, which is the client
@@ -124,17 +126,17 @@ export function withDefaults(
     // The same reading as below, so what passes the checks is what is sent.
     const value = draft[draftKey(field)] ?? defaultOf(props, model);
     if (value !== undefined) sent[name] = value;
-    if (numeric(props.input) && typeof draft[draftKey(field)] === "string") {
-      const figure = figureIn(draft, draftKey(field));
-      if (!String(value).trim()) sent[name] = null;
-      else if (typeof figure === "string") sent[name] = figure;
-    }
+    const figure = fieldFigure(field, draft);
+    if (typeof figure === "string") sent[name] = figure === "" ? null : figure;
   }
   return sent;
 }
 
-function numeric(input: unknown): boolean {
-  return input === "decimal" || input === "money" || input === "number";
+/** Only these three kinds of field read the text as a number. */
+export function fieldFigure(field: Component, draft: Record<string, unknown>): string | AppError | undefined {
+  const input = field.properties?.input;
+  if (input === "decimal" || input === "money" || input === "number") return figureIn(draft, draftKey(field));
+  return undefined;
 }
 
 /** The fields among these components that refuse what is in the draft, by
@@ -149,12 +151,10 @@ export function refusals(
     const props = field.properties ?? {};
     const name = String(props.field);
     const value = draft[draftKey(field)] ?? defaultOf(props, model);
-    if (numeric(props.input)) {
-      const figure = figureIn(draft, draftKey(field));
-      if (figure !== undefined && typeof figure !== "string") {
-        refused[name] = { code: "field.ambiguous_number", field: name, params: figure };
-        continue;
-      }
+    const figure = fieldFigure(field, draft);
+    if (typeof figure === "object") {
+      refused[name] = { ...figure, field: name };
+      continue;
     }
     for (const check of (props.checks as Check[] | undefined) ?? []) {
       const code = RULES[check]?.(value);

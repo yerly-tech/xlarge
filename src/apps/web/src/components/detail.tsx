@@ -33,7 +33,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { type AppError, type Component } from "../protocol";
-import { draftKey, refusals, typedInto, withDefaults } from "../checks";
+import { draftKey, fieldFigure, refusals, typedInto, withDefaults } from "../checks";
 import { asBefore } from "../drafts";
 import type { FileShelf } from "../files";
 import { Icon } from "../icons";
@@ -393,8 +393,8 @@ function Correctable(props: {
     const done = () => {
       if (same(mine.held()[key], text[key])) close(mine);
     };
-    // Nothing typed, or typed back to what it was.
-    if (!mine.before && same(text[key], mine.value)) return done();
+    // Retyping the stored digits may still need a choice of decimal mark.
+    if (!mine.before && same(text[key], mine.value) && typeof fieldFigure(mine.box, text) !== "object") return done();
     // The box's own checks first, on the box, the way a form's are.
     const checked = Object.values(refusals(fields, text))[0];
     if (checked) {
