@@ -124,8 +124,10 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, _input| {
                 Box::pin(async move {
-                    let freed = crate::tickets::release_seats(&ctx).await?;
-                    let ordered = cart::finish_paid(&ctx).await?;
+                    // Run both before reporting the first refusal to the job.
+                    let freed = crate::tickets::release_seats(&ctx).await;
+                    let ordered = cart::finish_paid(&ctx).await;
+                    let (freed, ordered) = (freed?, ordered?);
                     let answer = serde_json::json!({ "freed": freed, "ordered": ordered });
                     if freed == 0 && ordered == 0 {
                         Ok(xlarge_platform::registry::unchanged(answer))

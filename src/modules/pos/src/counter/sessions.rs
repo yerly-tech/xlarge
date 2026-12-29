@@ -156,7 +156,8 @@ async fn completed_of(handle: &Handle, session: &str) -> Result<Vec<SaleRow>> {
                    AND (till_session = $here
                         OR ($till != NONE AND till = $till AND $last != NONE AND completed_at > $last
                             AND till_session.state = 'closed'
-                            AND till_session.closed_at < completed_at)){READ_AND}"
+                            AND till_session.closed_at < completed_at
+                            AND id IN (SELECT VALUE sale FROM pos_pay_link WHERE state = 'paid'))){READ_AND}"
         ))
         .bind(("session_id", session.to_string()))
         .bind(("xl_open", open))

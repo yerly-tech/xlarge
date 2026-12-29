@@ -232,7 +232,7 @@ pub async fn noted(
 ) -> Result<Option<String>> {
     let attempt = xlarge_module_payment::published::webhook(ctx, notice).await?;
     let opened = xlarge_module_payment::published::opened(ctx, &attempt.id).await?;
-    if opened.document_kind != "event" || opened.state != "done" {
+    if opened.document_kind != "event" || !opened.can_finish {
         return Ok(None);
     }
     let row =
@@ -255,7 +255,7 @@ pub async fn release_before(ctx: &Ctx, cutoff: chrono::DateTime<chrono::Utc>) ->
     for row in due {
         if let Some(payment) = row.payment.as_deref()
             && let Ok(opened) = xlarge_module_payment::published::opened(ctx, payment).await
-            && opened.state == "done"
+            && opened.can_finish
         {
             xlarge_module_company_events::published::confirm(ctx.handle(), &row.id).await?;
             continue;
@@ -304,7 +304,7 @@ async fn pay(ctx: &Ctx, price_kurus: i64, input: SignUp, ask: PayAsk) -> Result<
         page_url = Some(started.url);
     }
     let opened = xlarge_module_payment::published::opened(ctx, &attempt.id).await?;
-    let row = if opened.state == "done" {
+    let row = if opened.can_finish {
         xlarge_module_company_events::published::confirm(ctx.handle(), &row.id).await?
     } else {
         row

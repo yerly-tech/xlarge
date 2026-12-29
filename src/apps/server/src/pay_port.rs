@@ -4,12 +4,24 @@
 //! The egress is read when a checkout runs. Reading it while the registry is
 //! built would freeze it before a test's stand-in is in place.
 
+use std::future::Future;
+use std::pin::Pin;
 use xlarge_module_payment::port::Door;
+use xlarge_platform::db::Handle;
 use xlarge_platform::egress::Egress;
+use xlarge_platform::error::Result;
 
 struct ProcessDoor;
 
 impl Door for ProcessDoor {
+    fn cart_has_code<'a>(
+        &self,
+        handle: &'a Handle,
+        cart: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> {
+        Box::pin(xlarge_module_website::cart::has_code(handle, cart))
+    }
+
     fn egress(&self) -> Egress {
         xlarge_platform::egress::current()
     }

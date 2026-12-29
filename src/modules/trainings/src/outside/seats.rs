@@ -49,22 +49,24 @@ async fn write_seat(
     amount: i64,
     admitted: bool,
 ) -> Result<()> {
-    handle
-        .conn()
-        .query(
-            "UPDATE type::record('course_payment', $id) SET
-                 payment = IF $payment = '' THEN NONE ELSE $payment END,
-                 provider = IF $provider = '' THEN NONE ELSE $provider END,
-                 amount_kurus = $amount, admitted = $admitted, version = version + 1",
-        )
-        .bind(("id", id.to_string()))
-        .bind(("payment", payment.unwrap_or("").to_string()))
-        .bind(("provider", provider.unwrap_or("").to_string()))
-        .bind(("amount", amount))
-        .bind(("admitted", admitted))
-        .await
-        .map_err(AppError::from)
-        .and_then(|response| response.check().map_err(AppError::from))?;
+    let write = handle.guarded(
+        "UPDATE type::record('course_payment', $id) SET
+             payment = IF $payment = '' THEN NONE ELSE $payment END,
+             provider = IF $provider = '' THEN NONE ELSE $provider END,
+             amount_kurus = $amount, admitted = $admitted, version = version + 1",
+    );
+    let write = match payment {
+        Some(payment) if admitted => pay::require_payment(write, payment, true),
+        _ => write,
+    };
+    write
+        .bind("id", id)
+        .bind("payment", payment.unwrap_or(""))
+        .bind("provider", provider.unwrap_or(""))
+        .bind("amount", amount)
+        .bind("admitted", admitted)
+        .run()
+        .await?;
     Ok(())
 }
 
@@ -139,7 +141,7 @@ pub async fn pay(ctx: &Ctx, learner: &str, course: &str, ask: PayAsk) -> Result<
     // asked for again.
     if let Some(seat) = seat_row(ctx.handle(), learner, &offer.course).await?
         && let Some(payment) = seat.payment.as_deref().filter(|id| !id.is_empty())
-        && pay::opened(ctx, payment).await?.state == "done"
+        && pay::opened(ctx, payment).await?.can_finish
     {
         settle(ctx, learner, &offer.course).await?;
         return paid_of(ctx, &seat).await;
@@ -172,7 +174,7 @@ pub async fn pay(ctx: &Ctx, learner: &str, course: &str, ask: PayAsk) -> Result<
         let started = pay::checkout(ctx, &opened.id, payer, callback).await?;
         page = Some(started.url);
     }
-    let admitted = opened.state == "done" || opened.provider == "transfer";
+    let admitted = opened.can_order();
     if admitted {
         let current = seat_row(ctx.handle(), learner, &offer.course).await?;
         if let Some(current) = current
@@ -271,7 +273,7 @@ pub async fn settle(ctx: &Ctx, learner: &str, course: &str) -> Result<Seat> {
         pay::collect(ctx, &opened.id).await?;
     }
     let opened = pay::opened(ctx, &payment).await?;
-    if opened.state != "done" && opened.provider != "transfer" {
+    if !opened.can_order() {
         return Err(AppError::new("trainings.outside.not_in").on_field("course"));
     }
     write_seat(
@@ -297,7 +299,7 @@ pub async fn settle(ctx: &Ctx, learner: &str, course: &str) -> Result<Seat> {
 pub async fn noted(ctx: &Ctx, notice: NoticeIn) -> Result<Option<String>> {
     let attempt = pay::webhook(ctx, notice).await?;
     let opened = pay::opened(ctx, &attempt.id).await?;
-    if opened.document_kind != "course" || opened.state != "done" {
+    if opened.document_kind != "course" || !opened.can_finish {
         return Ok(None);
     }
     let (learner, course) = opened

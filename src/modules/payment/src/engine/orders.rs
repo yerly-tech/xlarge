@@ -7,7 +7,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 use super::rows::settled;
-use super::{Attempt, begin_with_key, collect, finish, settle_the_order};
+use super::{Attempt, CAN_FINISH, begin_with_key, collect, finish, settle_the_order};
 
 /// The first enabled provider, in the order demo, transfer, iyzico.
 async fn enabled_provider(ctx: &Ctx) -> Result<String> {
@@ -93,6 +93,15 @@ pub struct Opened {
     pub document_kind: String,
     pub document_id: String,
     pub provider_ref: Option<String>,
+    /// Whether this payment can still be used to deliver its document.
+    pub can_finish: bool,
+}
+
+impl Opened {
+    /// A shop or a course also accepts a pending bank transfer.
+    pub fn can_order(&self) -> bool {
+        self.can_finish || (self.state == "pending" && self.provider == "transfer")
+    }
 }
 
 /// The attempt, including its link and document.
@@ -100,11 +109,12 @@ pub async fn opened(ctx: &Ctx, id: &str) -> Result<Opened> {
     let mut response = ctx
         .handle()
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(id) AS id, state, amount_kurus, fee_kurus, refunded_kurus,
-                    currency, provider, version, link, document_kind, document_id, provider_ref
-             FROM ONLY type::record('payment_transaction', $id)",
-        )
+                    currency, provider, version, link, document_kind, document_id, provider_ref,
+                    ({CAN_FINISH}) AS can_finish
+             FROM ONLY type::record('payment_transaction', $id)"
+        ))
         .bind(("id", id.trim().to_string()))
         .await
         .map_err(AppError::from)?;
@@ -117,11 +127,11 @@ pub async fn opened(ctx: &Ctx, id: &str) -> Result<Opened> {
 pub async fn paid_of(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT VALUE record::id(id)
              FROM array::map($ids, |$id| type::record('payment_transaction', $id))
-             WHERE state = 'done'",
-        )
+             WHERE {CAN_FINISH}"
+        ))
         .bind(("ids", ids))
         .await
         .map_err(AppError::from)?;

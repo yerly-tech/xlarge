@@ -29,7 +29,9 @@ pub use carts::{
     add, add_variant, for_customer, for_visitor, merge, open, set_address, set_code, set_contact,
     set_method, visitor_from,
 };
-pub use checkout::{finish_paid, noted, order_lines, pay, set_extras, set_provider, settle};
+pub use checkout::{
+    finish_paid, has_code, noted, order_lines, pay, set_extras, set_provider, settle,
+};
 pub use pricing::{html, preview};
 pub use settings::{published_terms, remind, save_settings, save_terms, shop_setup};
 pub(crate) use variants::fill_default_variants;
@@ -348,7 +350,7 @@ async fn write_order(ctx: &Ctx, order: OrderWrite<'_>) -> Result<()> {
             })
         })
         .collect();
-    write
+    xlarge_module_payment::published::require_payment(write, payment, true)
         .bind("id", id.to_string())
         .bind("cart", cart.id.clone())
         .bind("payment", payment.to_string())

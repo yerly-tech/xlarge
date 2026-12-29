@@ -847,3 +847,5 @@ async fn an_order_with_a_prepayment(server: &Fixture, owner: &str) -> String {
     let orders = rows(server, "SELECT record::id(id) AS id FROM sales_order").await;
     orders[0]["id"].as_str().expect("an order").to_string()
 }
+
+mod recovery;

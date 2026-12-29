@@ -16,7 +16,7 @@ PIN signs in to the till, and the session and each receipt carry who it was.
 | Group | commercial |
 | Depends on | partners, products, tax, currency, sales, stock |
 | Uses where the workspace has it | invoice (the receipt's fiscal identity, and an e-Archive draft from a sale) |
-| Schema version | 14 |
+| Schema version | 15 |
 
 ## The rules the database keeps
 
@@ -28,9 +28,12 @@ PIN signs in to the till, and the session and each receipt carry who it was.
 - One open session per till. A session opened with cash closes with counted
   cash; a closed session and its Z report are never changed; a sale belongs to
   the session it was rung up in and never moves.
-- A sale whose pay link was paid is finished whatever became of its session:
-  the link can be paid after the close, and stock may be read-only for weeks.
-  Its receipt and its money are in the Z report of the session the till closes
+- Completion checks the session again with the stock moves and book entries.
+  A closed session refuses an ordinary sale, even on an offline retry. The
+  till can send the same key again in a new session.
+- A sale numbered with a paid link can finish after its session closes.
+  The till checks the payment again when handing over the goods, including
+  when it resumes after a stop. Its receipt and money are in the Z report of the session the till closes
   next, so in one report and once. A closed report is never changed for it.
 - A sale's lines are kept as they were sold once it leaves its draft; a
   completed sale moves only to reversed; a sale out of its draft is never

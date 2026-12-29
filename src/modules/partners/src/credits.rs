@@ -11,7 +11,7 @@
 
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
-use xlarge_platform::db::Handle;
+use xlarge_platform::db::{Guarded, Handle};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 
@@ -364,6 +364,15 @@ pub async fn attach_payment(handle: &Handle, id: &str, transaction: &str) -> Res
 /// only in the same statement that moves `pending` to `paid`, so a second
 /// finish — and one that retries after the first has committed — adds nothing.
 pub async fn settle_purchase(handle: &Handle, id: &str) -> Result<Purchase> {
+    settle_purchase_checked(handle, id, std::convert::identity).await
+}
+
+/// The payment engine supplies a condition for the same wallet transaction.
+pub async fn settle_purchase_checked<'a>(
+    handle: &'a Handle,
+    id: &str,
+    check: impl FnOnce(Guarded<'a>) -> Guarded<'a>,
+) -> Result<Purchase> {
     let id = id.trim();
     let row = purchase(handle, id).await?;
     if row.state != "pending" {
@@ -371,7 +380,7 @@ pub async fn settle_purchase(handle: &Handle, id: &str) -> Result<Purchase> {
     }
     let credits = row.credits;
     let reference = format!("purchase:{id}");
-    handle
+    let write = handle
         .guarded(
             "LET $changed = (UPDATE type::record('credit_purchase', $id)
                  SET state = 'paid', version = version + 1
@@ -390,9 +399,8 @@ pub async fn settle_purchase(handle: &Handle, id: &str) -> Result<Purchase> {
         )
         .bind("id", id.to_string())
         .bind("credits", credits)
-        .bind("reference", reference)
-        .run()
-        .await?;
+        .bind("reference", reference);
+    check(write).run().await?;
     purchase(handle, id).await
 }
 

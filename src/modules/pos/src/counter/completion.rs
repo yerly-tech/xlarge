@@ -106,8 +106,14 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
              IF array::len($moved) = 0 {{
                  THROW '{{\"code\":\"pos.stale\",\"field\":\"version\"}}'
              }};
+             IF $by_link {{
+                 LET $paid = (UPDATE pos_pay_link SET state = 'paid'
+                     WHERE sale = type::record('pos_sale', $id) RETURN VALUE id);
+                 IF array::len($paid) = 0 {{ THROW '{{\"code\":\"pos.pay_none\"}}' }};
+             }};
              RETURN $code;"
         ))
+        .bind("by_link", already_paid)
         .bind("id", &paying.id)
         .bind("version", paying.version)
         .bind("cash", cash.to_string())
@@ -221,14 +227,21 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
     });
     let moves = &goods.statement;
     let (open, companies) = company::bound(handle);
-    // A sale whose session has closed meanwhile is counted by the one open now.
-    // Moving that one's version makes a close that has already read its figures
-    // read them again.
+    // Write the session whose figures change, so a concurrent close must
+    // read them again. Only the link marked paid with the number can carry a
+    // sale across a close, including when we resume after losing a reply.
     let mut write = handle
         .guarded(format!(
-            "IF (SELECT VALUE state FROM type::record('pos_session', $rung_in))[0] != 'open' {{
-                 UPDATE pos_session SET version = version + 1
-                 WHERE till = type::record('pos_till', $till) AND state = 'open'
+            "LET $own = (UPDATE type::record('pos_session', $rung_in) SET version += 1
+                 WHERE state = 'open'{READ_AND} RETURN VALUE id);
+             IF array::len($own) = 0 {{
+                 IF array::len(SELECT id FROM pos_pay_link
+                     WHERE sale = type::record('pos_sale', $id) AND state = 'paid'
+                       AND payment = $paid_by) = 0 {{
+                     THROW '{{\"code\":\"pos.session_closed\"}}'
+                 }};
+                 UPDATE pos_session SET version += 1
+                 WHERE till = type::record('pos_till', $till) AND state = 'open'{READ_AND}
              }};
              LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'completed',
                  completed_at = time::now(), completed_on = $today, version = version + 1
@@ -243,6 +256,7 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
              {outbox};"
         ))
         .bind("id", id)
+        .bind("paid_by", now.paid_by.as_deref().unwrap_or_default())
         .bind("rung_in", now.row.session.clone().unwrap_or_default())
         .bind("till", &now.row.till)
         .bind("today", &today)
@@ -277,6 +291,9 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
         .bind("xl_companies", companies);
     for (key, value) in goods.binds {
         write = write.bind(key, value);
+    }
+    if let Some(payment) = &now.paid_by {
+        write = crate::pay::port()?.require_payment(write, payment);
     }
     write.run().await?;
     Ok(())

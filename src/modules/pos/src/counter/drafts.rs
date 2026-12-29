@@ -147,6 +147,7 @@ pub async fn sale(ctx: &Ctx, id: &str) -> Result<Sale> {
         pay_link: String::new(),
         pay_qr: String::new(),
         pay_open: false,
+        paid_by: None,
         row,
     };
     crate::pay::show(ctx, &mut sale).await?;

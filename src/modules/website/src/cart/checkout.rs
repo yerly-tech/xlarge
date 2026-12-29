@@ -19,6 +19,11 @@ use super::settings::{legal_hrefs, published_terms, stamp_terms};
 use super::variants::resolve_variant;
 use super::{CartRow, Order, OrderLine, OrderWrite, Paid, PayAsk, PricedLine, stamp, write_order};
 
+/// Whether writing this cart's order will spend a loyalty code.
+pub async fn has_code(handle: &Handle, cart: &str) -> Result<bool> {
+    Ok(load(handle, cart).await?.coupon.is_some())
+}
+
 /// The provider chosen on the payment step. The review step is what pays.
 pub async fn set_provider(
     handle: &Handle,
@@ -106,7 +111,7 @@ pub async fn pay(ctx: &Ctx, cart_id: &str, ask: PayAsk) -> Result<Paid> {
     }
     // Paid while the order could not be written: nothing is asked for again.
     if let Some(payment) = &cart.payment
-        && pay::opened(ctx, payment).await?.state == "done"
+        && pay::opened(ctx, payment).await?.can_finish
     {
         place(ctx, &cart.id).await?;
         return paid_existing(ctx, &load(ctx.handle(), &cart.id).await?).await;
@@ -178,7 +183,7 @@ pub async fn pay(ctx: &Ctx, cart_id: &str, ask: PayAsk) -> Result<Paid> {
         page = Some(started.url);
     }
     let opened = pay::opened(ctx, &opened.id).await?;
-    let order = if opened.state == "done" || opened.provider == "transfer" {
+    let order = if opened.can_order() {
         Some(place(ctx, &cart.id).await?.id)
     } else {
         None
@@ -256,7 +261,7 @@ pub async fn finish_paid(ctx: &Ctx) -> Result<i64> {
 pub async fn noted(ctx: &Ctx, notice: NoticeIn) -> Result<Option<String>> {
     let attempt = pay::webhook(ctx, notice).await?;
     let opened = pay::opened(ctx, &attempt.id).await?;
-    if opened.document_kind != "cart" || opened.state != "done" {
+    if opened.document_kind != "cart" || !opened.can_finish {
         return Ok(None);
     }
     let order = place(ctx, &opened.document_id).await?;
@@ -324,7 +329,7 @@ async fn place(ctx: &Ctx, cart_id: &str) -> Result<Order> {
         .clone()
         .ok_or_else(|| AppError::new("website.cart.not_paid"))?;
     let opened = pay::opened(ctx, &payment).await?;
-    if opened.state != "done" && opened.provider != "transfer" {
+    if !opened.can_order() {
         return Err(AppError::new("website.cart.not_paid"));
     }
     let method = cart

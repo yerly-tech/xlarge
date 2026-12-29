@@ -6,7 +6,7 @@
 
 pub use crate::engine::{
     Opened, Payer, ask_before_the_money, begin, checkout, collect, notice, opened, paid_of,
-    release_failed, take_order, take_order_keyed, webhook,
+    release_failed, require_payment, take_order, take_order_keyed, webhook,
 };
 pub use crate::model::NoticeIn;
 /// How many places an amount in a currency has: a payment's amount is whole

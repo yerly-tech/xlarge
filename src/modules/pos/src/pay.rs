@@ -15,6 +15,7 @@ use rust_decimal::RoundingStrategy;
 use rust_decimal::prelude::ToPrimitive;
 use surrealdb::types::SurrealValue;
 use xlarge_platform::context::Ctx;
+use xlarge_platform::db::Guarded;
 use xlarge_platform::error::{AppError, Result};
 
 use crate::counter;
@@ -49,6 +50,9 @@ pub struct PayAnswer {
 /// exists. `read` does not ask the provider. `pull` asks, and a paid attempt
 /// stays paid.
 pub trait OnlinePay: Send + Sync {
+    /// Recheck the payment when the goods leave the shelf.
+    fn require_payment<'a>(&self, write: Guarded<'a>, payment: &str) -> Guarded<'a>;
+
     fn open<'a>(
         &'a self,
         ctx: &'a Ctx,
@@ -83,7 +87,7 @@ pub fn is_wired() -> bool {
     PORT.get().is_some()
 }
 
-fn port() -> Result<&'static dyn OnlinePay> {
+pub(crate) fn port() -> Result<&'static dyn OnlinePay> {
     PORT.get()
         .copied()
         .ok_or_else(|| AppError::new("pos.pay_not_wired"))
@@ -188,7 +192,7 @@ async fn remember(
             "LET $moved = (UPDATE pos_pay_link SET
                  payment = $payment, link = $link, amount_kurus = $amount,
                  state = $state, expires_at = <datetime>$expires
-             WHERE sale = type::record('pos_sale', $sale));
+             WHERE sale = type::record('pos_sale', $sale) AND state != 'paid');
              IF array::len($moved) = 0 {
                  CREATE pos_pay_link SET
                      sale = type::record('pos_sale', $sale),
@@ -211,7 +215,7 @@ async fn mark(ctx: &Ctx, sale: &str, state: &str) -> Result<()> {
     ctx.handle()
         .guarded(
             "UPDATE pos_pay_link SET state = $state
-             WHERE sale = type::record('pos_sale', $sale);",
+             WHERE sale = type::record('pos_sale', $sale) AND state != 'paid';",
         )
         .bind("sale", sale.to_string())
         .bind("state", state.to_string())
@@ -245,7 +249,7 @@ async fn close(ctx: &Ctx, sale: &Sale, amount_kurus: i64) -> Result<Sale> {
     if kurus(sale.due, places)? != amount_kurus {
         return Err(AppError::new("pos.pay_amount"));
     }
-    let closed = counter::complete_paid(
+    counter::complete_paid(
         ctx,
         Paying {
             id: sale.row.id.clone(),
@@ -255,9 +259,7 @@ async fn close(ctx: &Ctx, sale: &Sale, amount_kurus: i64) -> Result<Sale> {
             transfer: None,
         },
     )
-    .await?;
-    mark(ctx, &sale.row.id, "paid").await?;
-    counter::sale(ctx, &closed.row.id).await
+    .await
 }
 
 /// Open a pay link for the draft's total, or close the sale when the payment
@@ -299,6 +301,10 @@ pub async fn settle(ctx: &Ctx, ask: PayAsk) -> Result<Sale> {
     }
     if sale.row.state == "completed" {
         return Ok(sale);
+    }
+    if sale.row.state == "completing" && sale.pay_open {
+        ctx.refuse_read_only("stock", "pos.complete")?;
+        return counter::finish(ctx, &ask.id).await;
     }
     if sale.row.state != "draft" {
         return Err(AppError::new("pos.not_a_draft"));
@@ -342,10 +348,15 @@ pub async fn show(ctx: &Ctx, sale: &mut Sale) -> Result<()> {
     sale.pay_link.clear();
     sale.pay_qr.clear();
     sale.pay_open = false;
+    sale.paid_by = None;
     let Some(row) = held(ctx, &sale.row.id).await? else {
         return Ok(());
     };
-    if row.state != "open" {
+    if sale.row.state == "completing" || row.state != "open" {
+        // A stop after numbering leaves the finish button, without asking
+        // the customer to scan an already paid code.
+        sale.pay_open = row.state == "paid" && sale.row.state == "completing";
+        sale.paid_by = sale.pay_open.then_some(row.payment);
         return Ok(());
     }
     sale.pay_link.clone_from(&row.link);
