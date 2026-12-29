@@ -311,13 +311,15 @@ pub async fn settled(platform: &Handle, tenant: &str) -> Result<()> {
 /// the row keeps saying what was granted, and the module is back the moment
 /// what it needs is.
 ///
-/// A module held back is taken out last, by itself: the workspace has it, and
-/// what needs it stays. Loyalty names the till among its needs and serves
-/// orders, quotes and the shop where the server has no till.
+/// A module held back is taken out by itself, whatever row the workspace has of
+/// it: nobody can grant it there, so it is no missing need, and neither is what
+/// only it needs. Loyalty names the till among its needs and serves orders,
+/// quotes and the shop where the server has no till.
 pub async fn live(db: &Db, tenant: &str) -> Result<BTreeSet<String>> {
     let rows = list(db, tenant).await?;
-    let mut live = build::with_all_they_need(granted(&rows))?;
-    live.retain(|module| !is_held_back(module));
+    let held = held_now();
+    let mut live = build::with_all_they_need(granted(&rows), &held)?;
+    live.retain(|module| !held.contains(module));
     Ok(live)
 }
 

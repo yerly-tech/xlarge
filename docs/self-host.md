@@ -268,7 +268,8 @@ for it. A kind, a bundle, a trial, a plan or a billing that covers it goes on
 without it.
 
 On the day the server offers it, a workspace whose kind, bundle or plan covers
-it, and which has no row for it, gets it at that start, if what it needs is on.
+it, or that uses a module which needs it, and which has no row for it, gets it
+at that start, if what it needs is on.
 A row that waited stands as it was. Where the plan covers it no longer, that
 start switches it off, or leaves it to read while the owner still chooses what
 to keep after a trial; its note and its end date stay. In every other workspace

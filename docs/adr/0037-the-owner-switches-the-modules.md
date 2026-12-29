@@ -81,8 +81,8 @@ rule is kept in one place, the functions of
   is nobody's missing dependency, and what only it needs waits with it: not
   given, and not taken by a plan that covers it.
 - **At the first start that offers it, what covers it brings it**, where the
-  workspace has no row for it: its kind and bundles, or its plan. A row that
-  waited stands as it was.
+  workspace has no row for it: its kind and bundles, its plan, or a module in
+  use that needs it. A row that waited stands as it was.
 - **A plan is settled for it at that start and at no other.** What the guard
   left alone is kept for the workspace beside the free list
   (`entitlement_free`, one row a workspace), and so is what is held back when

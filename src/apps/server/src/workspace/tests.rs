@@ -911,9 +911,9 @@ async fn a_till_that_ended_or_was_switched_off_under_a_hold_stays_off_in_the_cop
 }
 
 /// A takeout that left the held-back till out, or that lists no modules at
-/// all, says nothing of its terms, so none are made up. Loyalty, which needs
-/// it, works as it did at the source, and the till is the owner's to switch on
-/// once it is offered.
+/// all, says nothing of its terms, so none are made up while it is held back.
+/// Loyalty, which needs it, works as it did at the source, and the first start
+/// that offers the till brings it, or loyalty would be closed without it.
 #[tokio::test]
 async fn an_older_takeout_without_the_till_keeps_loyalty_and_makes_up_no_grant() -> Result<()> {
     if !holding_the_till("an_older_takeout_without_the_till_keeps_loyalty_and_makes_up_no_grant") {
@@ -938,11 +938,12 @@ async fn an_older_takeout_without_the_till_keeps_loyalty_and_makes_up_no_grant()
         for held in [true, false] {
             entitlement::hold_back("pos", held);
             start(&db, "copy").await?;
-            assert_eq!(the_till(&db, "copy").await?, None, "{lists} {held}");
-            assert!(entitlement::live(&db, "copy").await?.contains("loyalty"));
+            let till = the_till(&db, "copy").await?;
+            assert_eq!(till.is_none(), held, "{lists} {held}: {till:?}");
+            let live = entitlement::live(&db, "copy").await?;
+            assert!(live.contains("loyalty"), "{lists} {held}: {live:?}");
+            assert_eq!(live.contains("pos"), !held, "{lists} {held}: {live:?}");
         }
-        called(&db, "copy", "workspace.switch_on", "pos").await?;
-        assert!(entitlement::live(&db, "copy").await?.contains("pos"));
     }
     Ok(())
 }

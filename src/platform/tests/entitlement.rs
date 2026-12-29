@@ -641,12 +641,14 @@ async fn a_module_is_live_only_while_everything_it_needs_is() -> Result<()> {
     );
     assert_eq!(live().await?, whole);
 
-    // A need that is held back and has ended as well is gone like any other.
+    // Nobody can extend it while it is held back, so its end closes nothing
+    // until the server offers it again.
     entitlement::grant(&db, "acme", "probe_middle", None, Some(ago)).await?;
     entitlement::hold_back("probe_middle", true);
     let held = live().await;
     entitlement::hold_back("probe_middle", false);
-    assert_eq!(held?, ["probe_ground"], "its term ended too");
+    assert_eq!(held?, ["probe_ground", "probe_top"], "its term ended too");
+    assert_eq!(live().await?, ["probe_ground"], "and it is offered again");
     entitlement::grant(&db, "acme", "probe_middle", None, None).await?;
     assert_eq!(live().await?, whole);
 

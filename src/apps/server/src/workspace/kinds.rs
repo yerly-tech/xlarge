@@ -573,8 +573,8 @@ pub(super) fn grants(
 /// switched off has a row, and stays off. A workspace of no kind is given
 /// nothing new: a build that ships a module does not hand it to every customer
 /// who already had a login. One this server holds back leaves no row, so it
-/// comes at the first start that offers it, where a kind or bundle wants it,
-/// or where the plan covers it (`settle_offered`).
+/// comes at the first start that offers it, where a kind or bundle wants it or
+/// a module in use needs it, or where the plan covers it (`settle_offered`).
 pub async fn arrivals(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<String>> {
     // A renamed module's grant moves to its key now before the grants are
     // read: otherwise it reads as a module this build is the first to carry.
@@ -587,7 +587,7 @@ pub async fn arrivals(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<Stri
     let switched = match xlarge_platform::plan::of(&platform, tenant).await? {
         Some(_) if offered.is_empty() => Vec::new(),
         Some(plan) => settle_offered(db, handle, tenant, &plan, &offered).await?,
-        None => arrived(db, handle, tenant).await?,
+        None => arrived(db, handle, tenant, &offered).await?,
     };
     entitlement::settled(&platform, tenant).await?;
     if !switched.is_empty() {
@@ -596,11 +596,25 @@ pub async fn arrivals(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<Stri
     Ok(switched)
 }
 
-async fn arrived(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<String>> {
+async fn arrived(
+    db: &Db,
+    handle: &Handle,
+    tenant: &str,
+    offered: &BTreeSet<String>,
+) -> Result<Vec<String>> {
     let chosen = remembered(handle).await?;
     let manifests = modules::manifests()?;
     let free = Free::on(db).await?;
-    let wants: Vec<String> = chosen.iter().flat_map(|p| p.modules.clone()).collect();
+    let mut wants: Vec<String> = chosen.iter().flat_map(|p| p.modules.clone()).collect();
+    if !offered.is_empty() {
+        // Until now it was nobody's missing need. From here on a module in use
+        // would be closed without it.
+        let used: Vec<String> = entitlement::granted(&entitlement::list(db, tenant).await?)
+            .into_iter()
+            .collect();
+        let needed = dependencies(&manifests, &used, |_| true);
+        wants.extend(needed.into_iter().filter(|key| offered.contains(key)));
+    }
     let switched = switch_arrivals(db, tenant, &manifests, &free, &wants).await?;
     for key in &switched {
         modules::enable(handle, key).await?;
