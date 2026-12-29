@@ -314,7 +314,8 @@ async fn short_words_and_questions_find_their_articles() {
         .expect("the library");
     for (lang, query, wanted, limit) in [
         ("en", "taxes", "tax.rates", 1),
-        ("en", "apis", "payment.about", 1),
+        // Beside the article on people, which says whose an API key is.
+        ("en", "apis", "payment.about", 2),
         ("en", "pdfs", "invoice.issue", 8),
         ("en", "gases", "equipment.energy", 1),
         ("en", "erps", "erp_import.about", 1),
@@ -325,7 +326,7 @@ async fn short_words_and_questions_find_their_articles() {
         ("en", "how do I set up taxes", "tax.rates", 1),
         ("en", "how do I add a customer", "partners.add", 3),
         ("en", "how do I move stock", "stock.transfer", 3),
-        ("de", "APIs", "payment.about", 1),
+        ("de", "APIs", "payment.about", 2),
         ("de", "PDFs", "invoice.issue", 8),
         ("de", "Gase", "equipment.energy", 1),
         ("de", "ERPs", "erp_import.about", 1),
