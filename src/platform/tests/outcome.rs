@@ -13,7 +13,8 @@ use crate::imports::World;
 
 /// The decision's own transaction, once it says yes.
 fn the_decision(body: &str) -> bool {
-    body.contains("UPDATE $request SET state = 'approved'")
+    body.contains("UPDATE type::record('approval_request', record::id($request)) SET")
+        && body.contains("state = 'approved'")
 }
 
 async fn query(world: &World, sql: &str) -> Result<()> {
