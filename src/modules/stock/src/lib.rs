@@ -278,7 +278,19 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     if before.is_some_and(|before| (31..55).contains(&before)) {
         actions::give_old_outside_places_a_company(handle).await?;
     }
-    schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await
+    // The company of a rule from before is each company's that kept it: the
+    // default fill would send every one to `company:the`.
+    let applied = schema::apply_leaving(
+        handle,
+        &manifest.key,
+        manifest.schema_version,
+        SCHEMA,
+        &[("stock_reorder_rule", "company")],
+    )
+    .await?;
+    let give = reorder::give_old_rules_a_company(handle);
+    schema::backfill(handle, &manifest, 1, give).await?;
+    Ok(applied)
 }
 
 /// Apply what this module adds to other modules' tables.

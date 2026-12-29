@@ -18,4 +18,5 @@ asks = ["parçaları boyacıya göndermek", "boyanmış parçaların maliyeti ne
 - Göndermek, Fason işçilik hizmeti için bir satınalma siparişi açar. Ürünün birim maliyeti malzemeler artı bu bedeldir. KDV, tedarikçinin faturasındandır. Bu faturada tevkifat henüz işlenmez.
 - Fason bedeli defterde fasoncuya borç olarak geçer: ürünün değerine (153), satıcılara borca (320) karşı.
 - Bir emir bir kez teslim alınır; taslak iptal edilebilir, gönderilmiş olan teslim alınır.
+- Birden çok şirket varsa her birinin fasoncuda kendi yeri olur; ilk gönderişinde açılır. İlk emirden önce şirkete bir depo açın.
 - Parti ile tutulan bir malzeme, yeterli miktarı olan ve ilk bitecek partiden gönderilir.

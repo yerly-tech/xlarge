@@ -1,6 +1,10 @@
+-- stock, schema version 56 (spec 189): a minimum and maximum is one company's,
+-- measured against its shelves. A rule from before is kept by each company that
+-- has a warehouse, once, by `give_old_rules_a_company`. Versions 1 to 55 stay.
+--
 -- stock, schema version 55: a place outside the stock from before is given the
 -- company that uses it, once, by `give_old_outside_places_a_company` before this
--- file is applied. Versions 1 to 54 stay.
+-- file is applied.
 --
 -- stock, schema version 54: bind the product and move before looking up ledger rows.
 --
@@ -1383,11 +1387,16 @@ DEFINE INDEX OVERWRITE stock_package_line_package ON stock_package_line FIELDS p
 -- stock, schema version 22 (gap list C, task 11): min and max.
 --
 -- Below the minimum, replenishment proposes enough to reach the maximum.
--- One rule per product. Planning reads it and tops its own proposal up.
-DEFINE TABLE OVERWRITE stock_reorder_rule SCHEMAFULL PERMISSIONS FOR select FULL;
+-- One rule per product and company. Planning reads it and tops its own
+-- proposal up.
+DEFINE TABLE OVERWRITE stock_reorder_rule SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+DEFINE FIELD OVERWRITE company ON stock_reorder_rule TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
 DEFINE FIELD OVERWRITE product ON stock_reorder_rule TYPE record<product>
     ASSERT record::exists($value);
-DEFINE INDEX OVERWRITE stock_reorder_rule_product ON stock_reorder_rule FIELDS product UNIQUE;
+DEFINE INDEX OVERWRITE stock_reorder_rule_product ON stock_reorder_rule
+    FIELDS company, product UNIQUE;
 DEFINE FIELD OVERWRITE min_qty ON stock_reorder_rule TYPE decimal
     ASSERT $value >= 0dec;
 DEFINE FIELD OVERWRITE max_qty ON stock_reorder_rule TYPE decimal

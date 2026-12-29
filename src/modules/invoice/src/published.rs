@@ -316,13 +316,20 @@ pub async fn counter_draft(ctx: &Ctx, partner: &str, lines: Vec<DraftLine>) -> R
 /// Write a draft and its lines, as a person would by hand, and answer its id.
 /// A line refused throws the draft away, so nothing half-written is left.
 pub async fn draft(ctx: &Ctx, draft: DraftInvoice) -> Result<String> {
-    write_draft(ctx, xlarge_platform::ids::new_id(), draft, false).await
+    write_draft(ctx, xlarge_platform::ids::new_id(), draft, false, None).await
+}
+
+/// [`draft`] of one company: that of the record it is written from,
+/// whichever company the person works in.
+pub async fn draft_in_company(ctx: &Ctx, draft: DraftInvoice, company: &str) -> Result<String> {
+    let id = xlarge_platform::ids::new_id();
+    write_draft(ctx, id, draft, false, Some(company)).await
 }
 
 /// Resume a draft with a caller-chosen id. Existing lines are kept and only
 /// lines not yet written are added, so a caller can recover after a crash.
 pub async fn draft_with_id(ctx: &Ctx, id: &str, draft: DraftInvoice) -> Result<String> {
-    write_draft(ctx, id.to_string(), draft, true).await
+    write_draft(ctx, id.to_string(), draft, true, None).await
 }
 
 async fn write_draft(
@@ -330,6 +337,7 @@ async fn write_draft(
     id: String,
     draft: DraftInvoice,
     resumable: bool,
+    company: Option<&str>,
 ) -> Result<String> {
     let expected = draft.lines.len();
     let invoice = match crate::invoices::get(ctx.handle(), &id).await {
@@ -343,6 +351,7 @@ async fn write_draft(
                 note: draft.note,
             },
             id.clone(),
+            company,
         )
         .await
         {

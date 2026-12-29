@@ -37,43 +37,75 @@ const LOCATION_LIST_FIELDS: &str = "record::id(id) AS id, code, code_key, name, 
      IF warehouse = NONE THEN NONE ELSE warehouse.code END AS warehouse";
 // ─────────────────────────────── places ──────────────────────────────
 
-/// The internal place a partner holds (spec 117: a subcontractor's), made
-/// the first time it is asked for: its code.
-pub async fn held_place(handle: &Handle, partner: &str, name: &str) -> Result<String> {
-    let mut response = handle
-        .conn()
-        .query("SELECT VALUE code FROM stock_location WHERE holder = $partner ORDER BY id LIMIT 1")
-        .bind(("partner", partner.to_string()))
-        .await
-        .map_err(AppError::from)?;
-    let found: Vec<String> = response.take(0).map_err(AppError::from)?;
-    if let Some(code) = found.into_iter().next() {
+/// The internal place a partner holds for one company (spec 117: a
+/// subcontractor's), made the first time it is asked for: its code. What is
+/// sent there is the sender's still, so each company has its own, in its own
+/// warehouse. The first company's is `SUB-` and the partner's last six, another
+/// company's has its warehouse's code before that.
+pub async fn held_place(
+    handle: &Handle,
+    partner: &str,
+    name: &str,
+    company: &str,
+) -> Result<String> {
+    let partners = [partner.to_string()];
+    if let Some(code) = held_by(handle, &partners, company).await?.remove(partner) {
         return Ok(code);
     }
+    // The first company's is made on no warehouse, which reads as its own.
+    let warehouse = if company == xlarge_platform::identity::DEFAULT_COMPANY {
+        None
+    } else {
+        company_warehouse(handle, company).await?
+    };
     let code = format!("SUB-{}", &partner[partner.len().saturating_sub(6)..]).to_uppercase();
-    handle
+    let made = handle
         .guarded(
-            "IF array::len(SELECT VALUE id FROM stock_location WHERE holder = $partner) = 0 {
-                 CREATE stock_location SET code = $code, name = $name, kind = 'internal',
-                     holder = $partner;
+            "LET $of = type::record('company', $company);
+             IF array::len(SELECT VALUE id FROM stock_location WHERE holder = $partner
+                    AND (warehouse.company ?? type::record('company', 'the')) = $of) = 0 {
+                 LET $on = IF ($warehouse ?? NONE) = NONE THEN NONE
+                           ELSE type::record('stock_warehouse', $warehouse) END;
+                 CREATE stock_location SET name = $name, kind = 'internal', holder = $partner,
+                     code = IF $on = NONE THEN $code ELSE $on.code + '-' + $code END,
+                     warehouse = $on;
              };",
         )
+        .bind("company", company)
         .bind("partner", partner)
+        .bind("warehouse", warehouse)
         .bind("code", &code)
         .bind("name", name.chars().take(100).collect::<String>())
         .run()
-        .await?;
+        .await;
+    // Two that send at once make one: the other finds it here.
+    if let Some(code) = held_by(handle, &partners, company).await?.remove(partner) {
+        return Ok(code);
+    }
+    made?;
+    Err(AppError::internal("stock.no_subcontractor_place"))
+}
+
+/// The code of the place each of these partners holds for one company. One
+/// that holds none there is not in the answer.
+pub(crate) async fn held_by(
+    handle: &Handle,
+    partners: &[String],
+    company: &str,
+) -> Result<std::collections::BTreeMap<String, String>> {
     let mut response = handle
         .conn()
-        .query("SELECT VALUE code FROM stock_location WHERE holder = $partner ORDER BY id LIMIT 1")
-        .bind(("partner", partner.to_string()))
+        .query(
+            "SELECT VALUE [holder, code] FROM stock_location WHERE holder IN $partners
+                 AND (warehouse.company ?? type::record('company', 'the'))
+                     = type::record('company', $company)",
+        )
+        .bind(("partners", partners.to_vec()))
+        .bind(("company", company.to_string()))
         .await
         .map_err(AppError::from)?;
-    let found: Vec<String> = response.take(0).map_err(AppError::from)?;
-    found
-        .into_iter()
-        .next()
-        .ok_or_else(|| AppError::internal("stock.no_subcontractor_place"))
+    let found: Vec<(String, String)> = response.take(0).map_err(AppError::from)?;
+    Ok(found.into_iter().collect())
 }
 
 /// The usage a route reads, taken from the kind the ledger already uses.

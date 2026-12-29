@@ -382,14 +382,16 @@ async fn account_by_code(
 /// The company of the document a distribution names: `invoice:<id>` as the
 /// books name it, with what part of it is meant around the id
 /// (`supplier_invoice:<id>:cost`, `closing:return:<id>:0`), or the bare id. None
-/// when no such record is there.
+/// when no such record is there. The id answers before a word around it: some
+/// records are kept under a company's own name, and one may be called `return`.
 pub(crate) async fn document_company(handle: &Handle, document: &str) -> Result<Option<String>> {
     let named = document.split_once(':').map_or(document, |(_, rest)| rest);
-    for part in named
+    let (ids, words): (Vec<&str>, Vec<&str>) = named
         .split(':')
         .map(str::trim)
         .filter(|part| !part.is_empty())
-    {
+        .partition(|part| xlarge_platform::ids::is_id(part));
+    for part in if ids.is_empty() { words } else { ids } {
         if let Some(company) = company::of_bare_id(handle, part).await? {
             return Ok(Some(company));
         }

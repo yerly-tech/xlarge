@@ -13,7 +13,7 @@ the supplier's invoice. Withholding on that bill is not posted yet.
 | Edition | community |
 | Group | daily work |
 | Depends on | partners, products, stock, manufacturing, purchase |
-| Schema version | 5 |
+| Schema version | 6 |
 
 ## The rules the database keeps
 
@@ -22,6 +22,8 @@ the supplier's invoice. Withholding on that bill is not posted yet.
   cancelled, nothing else; received or cancelled, it is kept as it was and
   never deleted.
 - An order belongs to the company of the shelf its components leave (spec 189).
+  It keeps the place they were sent to; one sent before schema version 6 comes
+  back from the place the subcontractor was registered with.
   The subcontractor's own link shows every company's orders to them.
 - Every write names the version it read.
 - Schema version 3 is the subcontractor's portal: one link, its secret shown
@@ -31,7 +33,12 @@ the supplier's invoice. Withholding on that bill is not posted yet.
 
 - Only a supplier (or a partner that is both) is registered. Its place is
   an internal place of stock's (`SUB-` and the partner's last six), held by
-  the partner, made once.
+  the partner, made once. That one is the first company's. Another company
+  has its own in its own warehouse (`SOUTH-SUB-…`), made when it first sends,
+  because what is sent is the sender's until it comes back. The list and an
+  order show the place of the company worked in, and nothing where it has none.
+- Sending and receiving work in the order's company, whichever company the
+  person has open: its stock moves, its fee is ordered and its books are told.
 - Sending moves the order to `sending` at the version read before a
   component moves (`just rehearse subcontract`: eight at once over two
   servers leave one, sending and receiving, three rounds), then each
@@ -66,6 +73,7 @@ from the suppliers).
 
 ## Tested
 
+`tests/company.rs` (two companies send, receive and are owed for apart),
 `tests/rules.rs` (registered once, a customer refused, sent and received
 once at the components' cost and the fee, a component short sends nothing,
 two workspaces), `src/apps/server/src/subcontracting_walks.rs` (to the

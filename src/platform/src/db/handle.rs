@@ -56,6 +56,17 @@ impl Handle {
         };
     }
 
+    /// This request, working in `company`: for a step on a record that keeps
+    /// its own company, whichever of theirs the person has open. One they are
+    /// not in is refused, and what they may see stays as it was.
+    pub fn working_in(&self, company: &str) -> Result<Self> {
+        let mut scope = self.company_scope();
+        scope.current = Some(crate::company::write_company(self, Some(company))?);
+        let mut own = self.clone();
+        own.companies = Arc::new(std::sync::Mutex::new(scope));
+        Ok(own)
+    }
+
     /// The same connection, with a scope of its own, still open. A scheduled
     /// draw must not narrow the machine's handle: the two would share it.
     pub(crate) fn with_its_own_companies(&self) -> Self {

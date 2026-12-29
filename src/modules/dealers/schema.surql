@@ -1,3 +1,6 @@
+-- dealers, schema version 4 (spec 189): an order belongs to its sales order's
+-- company.
+--
 -- dealers, schema version 3 (spec 086, spec 178): a partner selling a business's
 -- products as its dealer, the catalog it is offered at its tier's price, the
 -- one link through which a dealer's Yerly business orders, what it has
@@ -127,7 +130,12 @@ DEFINE FIELD OVERWRITE link ON dealer_business TYPE record<dealer_link> READONLY
 -- until its sales order is invoiced or cancelled, then released; failed
 -- when no sales order could be made of it. The lines are what was ordered at
 -- the price the server set (369), never one the caller sent: `ordered`.
-DEFINE TABLE OVERWRITE dealer_order SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE dealer_order SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+-- The sales order's company, set as that order is made. One from before version
+-- 4 is given it by `orders.rs`.
+DEFINE FIELD OVERWRITE company ON dealer_order TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $value ?? $before.company ?? type::record('company', 'the');
 DEFINE FIELD OVERWRITE dealer ON dealer_order TYPE record<dealer> READONLY;
 DEFINE FIELD OVERWRITE link ON dealer_order TYPE record<dealer_link> READONLY;
 DEFINE FIELD OVERWRITE reference ON dealer_order TYPE option<string> READONLY

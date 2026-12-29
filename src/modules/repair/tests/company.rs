@@ -313,6 +313,62 @@ async fn what_a_repair_leaves_is_its_company_s() -> Result<()> {
     Ok(())
 }
 
+/// Somebody of both, with the first company open, takes south's repair to its
+/// invoice: the quote and the invoice are south's, and the first company's
+/// people see neither.
+#[tokio::test]
+async fn a_repair_s_quote_and_invoice_are_its_company_s() -> Result<()> {
+    let two = two().await?;
+    let theirs = two.open(&two.both, Some("SOUTH-STOCK")).await?;
+    let own = two.open(&two.both, None).await?;
+    for id in [&theirs, &own] {
+        for (action, more) in [
+            (
+                "repair.add_part",
+                json!({ "product": "SEAL", "qty": "1", "price": "15", "vat": "KDV20",
+                        "chargeable": true }),
+            ),
+            ("repair.quote", json!({})),
+            ("repair.accept_quote", json!({})),
+            ("repair.confirm", json!({})),
+            ("repair.start", json!({})),
+            ("repair.repair", json!({})),
+            ("repair.invoice", json!({})),
+        ] {
+            let mut input = more;
+            let at = two.at(id).await?;
+            input["id"] = at["id"].clone();
+            input["version"] = at["version"].clone();
+            two.asks(&two.both, action, input).await?;
+        }
+    }
+    let mut wrong = Vec::new();
+    for (table, read) in [
+        (
+            "quote",
+            "SELECT VALUE record::id(company) FROM quote ORDER BY id",
+        ),
+        (
+            "invoice",
+            "SELECT VALUE record::id(company) FROM invoice ORDER BY id",
+        ),
+    ] {
+        let kept = rows(&two.world.handle, read).await?;
+        if kept != ["south", "the"] {
+            wrong.push(format!("{table}: {kept:?}"));
+        }
+        for (who, count) in [(&two.first, 1), (&two.south, 1), (&two.both, 2)] {
+            let session = who.handle().company_read();
+            let seen = rows(&session, read).await?.len();
+            if seen != count {
+                wrong.push(format!("{table}: {} reads {seen}", who.principal().user));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
 /// A workspace of the version before: its orders have no company, and what
 /// hangs from one names it by text only.
 #[tokio::test]
@@ -353,5 +409,66 @@ async fn a_repair_from_before_is_given_its_shelf_s_company() -> Result<()> {
     )
     .await?;
     assert_eq!(linked, [id.as_str()]);
+    Ok(())
+}
+
+/// Somebody of both, with the first company open, takes in south's product,
+/// repairs it, takes a part out and gives it back: every move is south's.
+#[tokio::test]
+async fn the_goods_of_a_repair_move_in_its_company() -> Result<()> {
+    let two = two().await?;
+    let id = two.open(&two.both, Some("SOUTH-STOCK")).await?;
+    for (action, more) in [
+        ("repair.receive", json!({})),
+        (
+            "repair.add_part",
+            json!({ "product": "SEAL", "qty": "1", "price": "15", "vat": "KDV20",
+                    "chargeable": true }),
+        ),
+        ("repair.confirm", json!({})),
+        ("repair.start", json!({})),
+        ("repair.repair", json!({})),
+        (
+            "repair.remove_part",
+            json!({ "product": "SEAL", "qty": "1", "destination": "stock" }),
+        ),
+        (
+            "repair.remove_part",
+            json!({ "product": "SEAL", "qty": "1", "destination": "scrap" }),
+        ),
+        ("repair.return_product", json!({})),
+    ] {
+        let mut input = more;
+        let at = two.at(&id).await?;
+        input["id"] = at["id"].clone();
+        input["version"] = at["version"].clone();
+        two.asks(&two.both, action, input)
+            .await
+            .unwrap_or_else(|err| panic!("{action}: {err:?}"));
+    }
+    let order = two
+        .asks(&two.server, "repair.order", json!({ "id": id }))
+        .await?;
+    let code = order["code"].as_str().expect("a code");
+    let moved = rows(
+        &two.world.handle,
+        &format!(
+            "SELECT VALUE string::concat(record::id(company), ' ', location.code, ' ', <string> <int> qty)
+             FROM stock_move WHERE reference = '{code}' AND location.kind = 'internal' ORDER BY id"
+        ),
+    )
+    .await?;
+    let mut moved: Vec<&str> = moved.iter().filter_map(Value::as_str).collect();
+    moved.sort_unstable();
+    assert_eq!(
+        moved,
+        [
+            "south SOUTH-STOCK -1",
+            "south SOUTH-STOCK -1",
+            "south SOUTH-STOCK -1",
+            "south SOUTH-STOCK 1",
+            "south SOUTH-STOCK 1",
+        ]
+    );
     Ok(())
 }

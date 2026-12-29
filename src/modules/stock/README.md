@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 55 |
+| Schema version | 56 |
 
 ## What it holds
 
@@ -76,8 +76,9 @@ arrive here as a move.
   nest; a place inside itself or one of its own is refused in the schema.
 - **A place a partner holds** (spec 117): an internal place may name the
   partner holding it (`holder`); a subcontractor's place is one, made once
-  by subcontracting through stock's door, so what is at the subcontractor
-  is still the workspace's stock and its worth.
+  for each company that sends to them, in its own warehouse, by subcontracting
+  through stock's door, so what is at the subcontractor is still the sender's
+  stock and its worth.
 - **What stock keeps of a product** (`stock_item`, its id the product's, spec
   016): the reorder point, the CAS number (its check digit checked), the GHS
   hazard statements, the storage condition and the default shelf life, which
@@ -296,7 +297,9 @@ supplier place to the customer place, with no value, so 153 is not touched
 A **reorder rule** names a minimum and a maximum. Below the minimum, the
 replenishment report proposes enough to reach the maximum, and planning's
 own proposal is topped up to that same figure. With no rule, planning is
-unchanged.
+unchanged. A rule belongs to the company it is set in and is measured against
+that company's shelves. A rule from before schema version 56 is kept by each
+company that has a warehouse.
 
 A **kit** (`stock_kit`) lists the components a phantom bill names for a
 product. A sale reserves and ships those components. The order line counts

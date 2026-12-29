@@ -91,8 +91,8 @@ extends_sha256 = "f46b89339e5eca656ee4c2e8374d75c90285e62e370af80fed0869306f0d92
 
 [[module]]
 key = "dealers"
-schema_version = 3
-schema_sha256 = "86ee69e41192e720609b0f6709aafb2af5386eae2310e4f8769454228c733402"
+schema_version = 4
+schema_sha256 = "7dd5096d2ea56e879322fdf08fc70d531644d0baa93516ca4d7985c9c3eacc96"
 extends_sha256 = "7df352b955f1a209cc2f6fdfb788532fbc64996468b8afb25eaadfa8a15ea389"
 
 [[module]]
@@ -103,8 +103,8 @@ extends_sha256 = "393066622013cee13e2b3028627b738bc0ebe9e99525915a2b245bd454a9f4
 
 [[module]]
 key = "documents"
-schema_version = 4
-schema_sha256 = "2982bd9083c475c07b0b0ac2c118357f2a145294b53c1144ee81ecd336fdbc35"
+schema_version = 5
+schema_sha256 = "f5066a7a5a9a1a473d5d195236b2fe61435742b964ecc5a1aa166a6bf1f771f6"
 extends_sha256 = "da2334353a81b5daccb7532fb5506265f97ac4f2f9b9a2443e96532a14ce0323"
 
 [[module]]
@@ -341,14 +341,14 @@ extends_sha256 = "ab853a71be9e56053ac1631ff6772bdeec05f960c0417fee2d68787a09babb
 
 [[module]]
 key = "stock"
-schema_version = 55
-schema_sha256 = "d75535503aa5901b0840952a7b2ce6b49864a7f7d9e9332cacfd2361aff71e53"
+schema_version = 56
+schema_sha256 = "29f1ed88cad20f40ee309d9000998ba27385c0a216d590630979c447acdc0725"
 extends_sha256 = "3b793f05b2cd1996ffcbfccc057918de6ab1c489d76283e48e6e7d18e169fd5d"
 
 [[module]]
 key = "subcontracting"
-schema_version = 5
-schema_sha256 = "2edfc082979b94b598e20ab11913de9caa4e397362236e4aa1a1279ec3ad5798"
+schema_version = 6
+schema_sha256 = "09e06b5c5b17b340a01f0c0170932399b22b46acf333e92cc4664761d1cb5937"
 extends_sha256 = "b89193a374645599c427d35189f6321943a0b432cd8e370a293138dd37574c1b"
 
 [[module]]

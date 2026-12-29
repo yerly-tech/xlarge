@@ -165,7 +165,19 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
 /// Bring one tenant's database up to this module's schema version.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
-    schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await
+    // The company of a dispatch from before is that of what it is about: the
+    // default fill would send every one to `company:the`.
+    let applied = schema::apply_leaving(
+        handle,
+        &manifest.key,
+        manifest.schema_version,
+        SCHEMA,
+        &[("dispatch", "company")],
+    )
+    .await?;
+    let give = post::give_old_dispatches_a_company(handle);
+    schema::backfill(handle, &manifest, 1, give).await?;
+    Ok(applied)
 }
 
 /// Apply what this module adds to other modules' tables.

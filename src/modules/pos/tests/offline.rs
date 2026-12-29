@@ -183,6 +183,32 @@ async fn a_queued_sale_the_server_stopped_in_at_any_write_is_rung_up_once() -> R
     Box::pin(broken_at_each_write(true)).await
 }
 
+/// Another tab sends the same sale right after this one opened its draft: it
+/// takes the draft over, and this one is told that the sale is being sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_queued_sale_another_tab_took_over_is_said_to_be_in_flight() -> Result<()> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let world = ready().await?;
+    stock_up(&world, "100").await?;
+    let sale = [queued("both", "2")];
+    let (clerk, till, same) = (world.clerk.clone(), world.till.clone(), sale.clone());
+    let taken = AtomicBool::new(false);
+    let take_over = move |_: &str| {
+        if !taken.swap(true, Ordering::SeqCst) {
+            let (clerk, till, same) = (clerk.clone(), till.clone(), same.clone());
+            let other = tokio::spawn(async move { flush(&clerk, &till, &same).await });
+            let sent =
+                tokio::task::block_in_place(|| tokio::runtime::Handle::current().block_on(other));
+            sent.expect("the other tab").expect("it is rung up there");
+        }
+        false
+    };
+    let late = db::reply_lost(take_over, flush(&world.owner, &world.till, &sale)).await;
+    assert_eq!(late.expect_err("late").code, "pos.offline_in_flight");
+    assert_eq!(completed(&world).await?, 1);
+    Ok(())
+}
+
 /// The write that completes the sale is made and its reply is lost: the next
 /// sending is answered with that very sale.
 #[tokio::test]

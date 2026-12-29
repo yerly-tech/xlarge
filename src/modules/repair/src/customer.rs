@@ -116,8 +116,8 @@ fn offered(line: &Used) -> bool {
     line.chargeable && (line.kind != "part" || line.sku.is_some())
 }
 
-/// A quote for the chargeable lines, sent once. A second call returns the
-/// same quote and writes nothing more.
+/// A quote of the order's own company for the chargeable lines, sent once. A
+/// second call returns the same quote and writes nothing more.
 pub async fn quote(ctx: &Ctx, at: At) -> Result<CustomerQuote> {
     let handle = ctx.handle();
     let order = order_row(ctx, &at.id).await?;
@@ -140,6 +140,7 @@ pub async fn quote(ctx: &Ctx, at: At) -> Result<CustomerQuote> {
     if lines.is_empty() {
         return Err(AppError::new("repair.nothing_to_quote"));
     }
+    let company = company_of(handle, &order.id).await?;
     let sent = xlarge_module_sales::published::send_quote(
         ctx,
         &partner,
@@ -155,6 +156,7 @@ pub async fn quote(ctx: &Ctx, at: At) -> Result<CustomerQuote> {
                 vat_code: Some(line.vat.clone()),
             })
             .collect(),
+        &company,
     )
     .await?;
     handle
@@ -243,6 +245,7 @@ pub async fn remove_part(ctx: &Ctx, input: RemovePart) -> Result<Removed> {
         .next()
         .ok_or_else(|| AppError::not_found("repair.no_such_product").on_field("product"))?;
     let company = company_of(handle, &order.id).await?;
+    let handle = &handle.working_in(&company)?;
     let shelf = match tidy(input.shelf) {
         Some(code) => shelf_named(handle, &code, &company).await?,
         None => shelf_named(handle, &order.shelf, &company).await?,
@@ -341,6 +344,7 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Goods> {
         return Ok(goods_of(kept));
     }
     not_cancelled(&order.state)?;
+    let handle = &handle.working_in(&company_of(handle, &order.id).await?)?;
     xlarge_module_stock::published::unsell(
         handle,
         &ctx.principal().user,
@@ -399,6 +403,7 @@ pub async fn return_product(ctx: &Ctx, at: At) -> Result<Goods> {
         return Ok(goods_of(kept));
     }
     not_cancelled(&order.state)?;
+    let handle = &handle.working_in(&company_of(handle, &order.id).await?)?;
     xlarge_module_stock::published::sell(
         handle,
         &ctx.principal().user,

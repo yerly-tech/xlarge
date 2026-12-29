@@ -38,6 +38,10 @@ The laboratory's controlled documents and its contracts (spec 021).
   ending within thirty days — is worked out when asked, and the managers are
   told thirty days ahead, once per end date.
 
+- **Posted and printed** (`dispatch`): the provider's reference and state of a
+  letter or a printed sales order. It belongs to the company of the order, of
+  the record the letter is about, or else of the file it posts (spec 189).
+
 ## Screens
 
 Documents (`documents.documents`, by state, and a new one with its file),

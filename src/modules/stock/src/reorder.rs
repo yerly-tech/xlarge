@@ -3,15 +3,17 @@
 //! A rule names the least a product should have on hand and on order, and
 //! the most to bring it back to. Below the minimum, a proposal is topped up
 //! so it reaches the maximum. With no rule, the proposal is left as it was.
+//!
+//! A rule is one company's (spec 189): it is set in the company the person
+//! works in and measured against that company's shelves.
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
-use xlarge_platform::company;
+use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
-
-use crate::SHELF_AND;
+use xlarge_platform::identity::DEFAULT_COMPANY;
 use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::wire::read;
 
@@ -60,20 +62,37 @@ pub struct Row {
     pub suggested: Decimal,
 }
 
-/// The rule for this product, if one was set. `product` is its id.
+/// The id of a company's rule for a product: the product's for the first
+/// company, as it was when the workspace had one rule for each, and with the
+/// company behind it for another.
+fn rule_id(product: &str, company: &str) -> String {
+    if company == DEFAULT_COMPANY {
+        product.to_string()
+    } else {
+        format!("{product}:{company}")
+    }
+}
+
+/// The rule of the company worked in for this product, if one was set.
+/// `product` is its id.
 pub async fn rule_of(handle: &Handle, product: &str) -> Result<Option<(Decimal, Decimal)>> {
     #[derive(Deserialize, SurrealValue)]
     struct Kept {
         min_qty: Decimal,
         max_qty: Decimal,
     }
+    let company = company::write_company(handle, None)?;
+    let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
-        .query(
-            "SELECT min_qty, max_qty FROM stock_reorder_rule
-             WHERE product = type::record('product', $product) LIMIT 1",
-        )
-        .bind(("product", product.to_string()))
+        .query(format!(
+            "SELECT min_qty, max_qty FROM type::record('stock_reorder_rule', $id)
+             WHERE {READ_IN}"
+        ))
+        .bind(("id", rule_id(product, &company)))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let rows: Vec<Kept> = response.take(0).map_err(AppError::from)?;
@@ -109,14 +128,18 @@ pub async fn set_rule(handle: &Handle, input: NewRule) -> Result<Rule> {
     let product = xlarge_module_products::published::by_sku(handle, &input.sku)
         .await?
         .ok_or_else(|| AppError::not_found("stock.no_such_product").on_field("sku"))?;
+    let company = company::write_company(handle, None)?;
     handle
         .guarded(
             "UPSERT type::record('stock_reorder_rule', $id) SET
-                 product = type::record('product', $id),
+                 company = type::record('company', $company),
+                 product = type::record('product', $product),
                  min_qty = <decimal>$min, max_qty = <decimal>$max,
                  version = (version ?? 0) + 1;",
         )
-        .bind("id", &product.id)
+        .bind("id", rule_id(&product.id, &company))
+        .bind("company", &company)
+        .bind("product", &product.id)
         .bind("min", input.min_qty.to_string())
         .bind("max", input.max_qty.to_string())
         .run()
@@ -129,40 +152,50 @@ pub async fn set_rule(handle: &Handle, input: NewRule) -> Result<Rule> {
     })
 }
 
-async fn on_hand(handle: &Handle, product: &str) -> Result<Decimal> {
-    let (open, companies) = company::bound(handle);
+/// What one company's shelves hold of a product.
+async fn on_hand(handle: &Handle, product: &str, company: &str) -> Result<Decimal> {
     let mut response = handle
         .conn()
-        .query(format!(
+        .query(
             "RETURN <decimal> math::sum(
                  SELECT VALUE qty FROM stock_on_hand
                  WHERE product = type::record('product', $product)
-                   AND location.kind = 'internal' AND owner = NONE{SHELF_AND}
+                   AND location.kind = 'internal' AND owner = NONE
+                   AND (location.warehouse.company ?? type::record('company', 'the'))
+                       = type::record('company', $company)
              )",
-        ))
+        )
         .bind(("product", product.to_string()))
-        .bind(("xl_open", open))
-        .bind(("xl_companies", companies))
+        .bind(("company", company.to_string()))
         .await
         .map_err(AppError::from)?;
     let qty: Option<Decimal> = response.take(0).map_err(AppError::from)?;
     Ok(qty.unwrap_or_default())
 }
 
-/// Every rule whose shelves are below its minimum, and how much reaches the maximum.
+/// Every rule of the company worked in whose shelves are below its minimum,
+/// and how much reaches the maximum.
 pub async fn report(handle: &Handle) -> Result<Vec<Row>> {
+    let company = company::write_company(handle, None)?;
+    let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(product) AS product, product.sku AS sku, min_qty, max_qty
-             FROM stock_reorder_rule ORDER BY sku",
-        )
+             FROM stock_reorder_rule
+             WHERE (company ?? type::record('company', 'the'))
+                 = type::record('company', $company){READ_AND} ORDER BY sku"
+        ))
+        .bind(("company", company.clone()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let rules: Vec<Rule> = response.take(0).map_err(AppError::from)?;
     let mut rows = Vec::new();
     for rule in rules {
-        let held = on_hand(handle, &rule.product).await?;
+        let held = on_hand(handle, &rule.product, &company).await?;
         let suggested = top_up(
             Decimal::ZERO,
             held,
@@ -184,6 +217,30 @@ pub async fn report(handle: &Handle) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
+/// The rules from before they were a company's, given once. Until then one rule
+/// was measured against every company's shelves, so each company with a
+/// warehouse keeps the numbers as its own.
+pub(crate) async fn give_old_rules_a_company(handle: &Handle) -> Result<()> {
+    handle
+        .guarded(
+            "LET $others = array::distinct(SELECT VALUE company FROM stock_warehouse
+                 WHERE company != NONE AND company != type::record('company', 'the'));
+             FOR $rule IN (SELECT * FROM stock_reorder_rule WHERE company = NONE) {
+                 FOR $other IN $others {
+                     CREATE type::record('stock_reorder_rule', string::concat(
+                             record::id($rule.product), ':', record::id($other))) SET
+                         company = $other, product = $rule.product,
+                         min_qty = $rule.min_qty, max_qty = $rule.max_qty;
+                 };
+             };
+             UPDATE stock_reorder_rule SET company = type::record('company', 'the'),
+                 version = (version ?? 0) + 1 WHERE company = NONE;",
+        )
+        .run()
+        .await?;
+    Ok(())
+}
+
 pub fn definitions() -> Vec<ActionDef> {
     vec![
         ActionDef {
@@ -192,7 +249,7 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Write,
             confirm: false,
             script_safe: false,
-            summary: "Set the minimum and maximum a product is replenished between",
+            summary: "Set the minimum and maximum a product is replenished between, in the company worked in",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {

@@ -739,6 +739,7 @@ async fn the_books_name_the_orders_company() -> Result<()> {
         d("1"),
         d("50"),
         "job-south",
+        "south",
     )
     .await?;
     supplier_invoices::enter(

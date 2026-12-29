@@ -1,8 +1,8 @@
 //! Subcontractors and the orders sent to them (spec 117).
 //!
 //! A subcontractor is a supplier registered once, with an internal place of
-//! stock's it holds: what is sent there is still ours, on hand and worth what
-//! it was. An order is so many of a bill's product at a fee a unit. Sending
+//! stock's it holds for each company that sends to it: what is sent there is
+//! still the sender's, on hand and worth what it was. An order is so many of a bill's product at a fee a unit. Sending
 //! and receiving each move the order first, at the version read, so two at
 //! once leave one; then the components move, and a component short puts back
 //! what moved and the order where it was. Receiving takes the components out
@@ -19,6 +19,7 @@ use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::identity::DEFAULT_COMPANY;
 use xlarge_platform::ids;
 use xlarge_platform::page::{Cursor, Listing, Page};
 use xlarge_platform::series;
@@ -78,9 +79,9 @@ async fn fee_product(handle: &Handle) -> Result<Option<String>> {
     Ok(Some(found.id))
 }
 
-/// The purchase order for this order's fee. The line is the service, at the
-/// fee a unit, for the quantity sent.
-async fn raise_fee(ctx: &Ctx, was: &OrderRow) -> Result<String> {
+/// The purchase order for this order's fee, of the order's own company. The
+/// line is the service, at the fee a unit, for the quantity sent.
+async fn raise_fee(ctx: &Ctx, was: &OrderRow, company: &str) -> Result<String> {
     ensure_fee_product(ctx.handle()).await?;
     xlarge_module_purchase::published::raise_service(
         ctx,
@@ -89,6 +90,7 @@ async fn raise_fee(ctx: &Ctx, was: &OrderRow) -> Result<String> {
         was.qty,
         was.fee,
         &was.id,
+        company,
     )
     .await
 }
@@ -97,9 +99,15 @@ const SUB_FIELDS: &str = "record::id(id) AS id, record::id(partner) AS partner, 
      partner.name AS partner_name, specialty, place, note, archived, version, \
      string::concat(IF archived THEN '1' ELSE '0' END, ' ', partner.name) AS list_key";
 
+/// An order's place is the one its components were sent to: the one the
+/// subcontractor was registered with, for an order sent before it was kept.
+/// Until it is sent that is the first company's, and nothing for another
+/// company, whose place is made as it sends.
 pub(crate) const FIELDS: &str = "record::id(id) AS id, code, record::id(subcontractor) AS subcontractor, \
      record::id(subcontractor.partner) AS partner, subcontractor.partner.name AS partner_name, \
-     subcontractor.place AS place, bill, sku, qty, fee, shelf, note, state, parts, materials, \
+     place ?? (IF sent_on != NONE \
+         OR (company ?? type::record('company', 'the')) = type::record('company', 'the') \
+         THEN subcontractor.place ELSE NONE END) AS place, bill, sku, qty, fee, shelf, note, state, parts, materials, \
      worth, posted_fee, lot, sent_on, received_on, purchase_order, created_at, version";
 
 const STALE: &str = "{\"code\":\"subcontracting.stale\",\"field\":\"version\"}";
@@ -158,7 +166,8 @@ pub async fn subcontractors(handle: &Handle, page: Page) -> Result<Listing<Subco
         query = query.bind((name, value));
     }
     let mut found = query.await.map_err(AppError::from)?;
-    let rows: Vec<Subcontractor> = found.take(0).map_err(AppError::from)?;
+    let mut rows: Vec<Subcontractor> = found.take(0).map_err(AppError::from)?;
+    with_their_places(handle, &mut rows).await?;
     Ok(Listing::from_probe(rows, &page, |row| {
         Cursor::at(row.list_key.clone(), row.id.clone())
     }))
@@ -194,11 +203,34 @@ pub async fn subcontractor(handle: &Handle, id: &str) -> Result<Subcontractor> {
         .await
         .map_err(AppError::from)?;
     let one: Option<Subcontractor> = found.take(0).map_err(AppError::from)?;
-    one.ok_or_else(|| AppError::not_found("subcontracting.no_such_subcontractor").with("id", id))
+    let mut one = one.ok_or_else(|| {
+        AppError::not_found("subcontracting.no_such_subcontractor").with("id", id)
+    })?;
+    with_their_places(handle, std::slice::from_mut(&mut one)).await?;
+    Ok(one)
+}
+
+/// The place each holds for the company the reader works in. A row keeps the
+/// first company's; another company has none until it sends to them.
+async fn with_their_places(handle: &Handle, rows: &mut [Subcontractor]) -> Result<()> {
+    let Some(company) = handle
+        .company_scope()
+        .current
+        .filter(|company| company != DEFAULT_COMPANY)
+    else {
+        return Ok(());
+    };
+    let partners: Vec<String> = rows.iter().map(|row| row.partner.clone()).collect();
+    let mut places =
+        xlarge_module_stock::published::subcontractor_places(handle, &partners, &company).await?;
+    for row in rows {
+        row.place = places.remove(&row.partner);
+    }
+    Ok(())
 }
 
 /// A supplier registered as a subcontractor, once, with the place of stock's
-/// it holds.
+/// it holds for the first company. Another company's is made as it sends.
 pub async fn register(ctx: &Ctx, input: NewSubcontractor) -> Result<Subcontractor> {
     let handle = ctx.handle();
     let named = input.partner.trim().to_string();
@@ -219,9 +251,13 @@ pub async fn register(ctx: &Ctx, input: NewSubcontractor) -> Result<Subcontracto
         Some("supplier" | "both") => {}
         _ => return Err(AppError::new("subcontracting.not_a_supplier").on_field("partner")),
     }
-    let place =
-        xlarge_module_stock::published::subcontractor_place(handle, &partner.id, &partner.name)
-            .await?;
+    let place = xlarge_module_stock::published::subcontractor_place(
+        handle,
+        &partner.id,
+        &partner.name,
+        DEFAULT_COMPANY,
+    )
+    .await?;
     handle
         .guarded(
             "IF record::exists(type::record('subcontractor', $partner)) {
@@ -285,6 +321,32 @@ pub async fn row(handle: &Handle, id: &str) -> Result<OrderRow> {
         .map_err(AppError::from)?;
     let one: Option<OrderRow> = found.take(0).map_err(AppError::from)?;
     one.ok_or_else(|| AppError::not_found("subcontracting.no_such_order").with("id", id))
+}
+
+/// The company of an order [`row`] has read. What a step on it moves, orders
+/// and owes is that company's, whichever the person has open.
+async fn company_of(handle: &Handle, id: &str) -> Result<String> {
+    let kept = company::reads_record(handle, "subcontract_order", id)
+        .await?
+        .flatten();
+    company::write_company(handle, kept.as_deref())
+}
+
+/// The place an order's components stand at: where they were sent, or the one
+/// its company sends to, made the first time.
+async fn their_place(handle: &Handle, order: &OrderRow, company: &str) -> Result<String> {
+    match &order.place {
+        Some(place) => Ok(place.clone()),
+        None => {
+            xlarge_module_stock::published::subcontractor_place(
+                handle,
+                &order.partner,
+                &order.partner_name,
+                company,
+            )
+            .await
+        }
+    }
 }
 
 /// What a bill takes for so many: each component's quantity times the
@@ -569,6 +631,9 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
     // is ordered, one after another: asked before the first of them.
     ctx.refuse_read_only("stock", "subcontracting.send")?;
     ctx.refuse_read_only("purchase", "subcontracting.send")?;
+    let company = company_of(handle, &was.id).await?;
+    let handle = &handle.working_in(&company)?;
+    let place = their_place(handle, &was, &company).await?;
     let mut parts = components(handle, &was.bill, was.qty).await?;
     let day = today(ctx);
     let mut split: Option<String> = None;
@@ -607,7 +672,7 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
                 missing,
                 Some(format!(
                     "{} · {} · for {} at {}",
-                    was.code, sku, was.partner_name, was.place
+                    was.code, sku, was.partner_name, place
                 )),
             )
             .await?;
@@ -647,7 +712,7 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
                 qty: part.qty,
                 reference: was.code.clone(),
             },
-            &was.place,
+            &place,
             &day,
         )
         .await;
@@ -667,7 +732,7 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
                 xlarge_module_stock::published::Selling {
                     sku: part.sku.clone(),
                     lot: part.lot.clone(),
-                    shelf: was.place.clone(),
+                    shelf: place.clone(),
                     qty: part.qty,
                     reference: was.code.clone(),
                 },
@@ -691,7 +756,7 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
     // After the components have moved. A short send never writes a purchase
     // order. A fee that cannot be raised puts the components back and the
     // order to draft, the same way a short component does.
-    let purchase_order = match raise_fee(ctx, &was).await {
+    let purchase_order = match raise_fee(ctx, &was, &company).await {
         Ok(id) => id,
         Err(err) => {
             for part in &parts {
@@ -701,7 +766,7 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
                     xlarge_module_stock::published::Selling {
                         sku: part.sku.clone(),
                         lot: part.lot.clone(),
-                        shelf: was.place.clone(),
+                        shelf: place.clone(),
                         qty: part.qty,
                         reference: was.code.clone(),
                     },
@@ -730,6 +795,7 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
         .collect();
     let mut with = vec![
         ("day".to_string(), serde_json::json!(day)),
+        ("place".to_string(), serde_json::json!(place)),
         (
             "purchase_order".to_string(),
             serde_json::json!(purchase_order),
@@ -747,7 +813,8 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
         "sending",
         "sent",
         &format!(
-            "parts = [{}], sent_on = $day, purchase_order = $purchase_order ?? NONE",
+            "parts = [{}], place = $place, sent_on = $day,
+             purchase_order = $purchase_order ?? NONE",
             listed.join(", ")
         ),
         with,
@@ -770,6 +837,9 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
         return Err(AppError::new("subcontracting.not_now").on_field("state"));
     }
     ctx.refuse_read_only("stock", "subcontracting.receive")?;
+    let company = company_of(handle, &was.id).await?;
+    let handle = &handle.working_in(&company)?;
+    let place = their_place(handle, &was, &company).await?;
     let fee = fee_total(ctx, &was).await?;
     mark(
         handle,
@@ -792,7 +862,7 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
             xlarge_module_stock::published::Selling {
                 sku: part.sku.clone(),
                 lot: part.lot.clone(),
-                shelf: was.place.clone(),
+                shelf: place.clone(),
                 qty: part.qty,
                 reference: was.code.clone(),
             },
@@ -842,7 +912,7 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
                 xlarge_module_stock::published::Selling {
                     sku: part.sku.clone(),
                     lot: part.lot.clone(),
-                    shelf: was.place.clone(),
+                    shelf: place.clone(),
                     qty: part.qty,
                     reference: was.code.clone(),
                 },
@@ -864,10 +934,6 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
         return Err(err);
     }
     let entry = books::statement();
-    let company = company::reads_record(handle, "subcontract_order", &was.id)
-        .await?
-        .flatten();
-    let company = company::write_company(handle, company.as_deref())?;
     handle
         .guarded(format!(
             "LET $moved = (UPDATE type::record('subcontract_order', $id) SET state = 'received',

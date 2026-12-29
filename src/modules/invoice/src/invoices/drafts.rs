@@ -45,10 +45,17 @@ pub(crate) async fn counter_draft(
 
 /// A new draft by hand.
 pub async fn create(ctx: &Ctx, input: NewInvoice) -> Result<Invoice> {
-    create_with_id(ctx, input, ids::new_id()).await
+    create_with_id(ctx, input, ids::new_id(), None).await
 }
 
-pub(crate) async fn create_with_id(ctx: &Ctx, input: NewInvoice, id: String) -> Result<Invoice> {
+/// A new draft under this id, of the company named: that of the record it is
+/// written from. With none it is the company the person works in.
+pub(crate) async fn create_with_id(
+    ctx: &Ctx,
+    input: NewInvoice,
+    id: String,
+    company: Option<&str>,
+) -> Result<Invoice> {
     let handle = ctx.handle();
     let customer = customer_named(handle, &input.partner).await?;
     let base = base_of(ctx).await?;
@@ -64,17 +71,18 @@ pub(crate) async fn create_with_id(ctx: &Ctx, input: NewInvoice, id: String) -> 
         &base,
         days,
         tidy(input.note),
-        Drafted::ByHand(id),
+        Drafted::ByHand(id, company),
     )
     .await?;
     get(handle, &id).await
 }
 
-/// Where a draft comes from: written by hand, from a sales order (the order
+/// Where a draft comes from: written by hand or by another module (its id, and
+/// the company of the record it is written from), from a sales order (the order
 /// and its salesperson), or as a return to a supplier (the supplier's invoice
 /// number and day, spec 025).
 pub(crate) enum Drafted<'a> {
-    ByHand(String),
+    ByHand(String, Option<&'a str>),
     /// The order, its salesperson, and the company stored on the order.
     FromOrder(&'a str, &'a str, &'a str),
     Return(&'a str, &'a str),
@@ -244,11 +252,11 @@ pub(super) async fn draft_values(
     from: Drafted<'_>,
 ) -> Result<(String, serde_json::Value)> {
     let id = match &from {
-        Drafted::ByHand(id) => id.clone(),
+        Drafted::ByHand(id, _) => id.clone(),
         _ => ids::new_id(),
     };
     let (order, asked, returning, kind, occupies) = match from {
-        Drafted::ByHand(_) => (None, None, None, "sale", false),
+        Drafted::ByHand(_, company) => (None, company, None, "sale", false),
         Drafted::FromOrder(order, salesperson, company) => (
             Some((order, salesperson)),
             Some(company),
@@ -268,8 +276,9 @@ pub(super) async fn draft_values(
     let today = ctx.today().to_string();
     let places = file_places_of(ctx.handle(), currency, base).await?;
     // A hand-written invoice takes the company the session is working in.
-    // One drafted from an order, and a down-payment invoice, take the
-    // order's company (spec 189, spec 191).
+    // One drafted from an order, a down-payment invoice, and one another
+    // module writes from its own record take that record's company (spec 189,
+    // spec 191).
     let company = company::write_company(ctx.handle(), asked)?;
     let values = serde_json::json!({
         "id": id,

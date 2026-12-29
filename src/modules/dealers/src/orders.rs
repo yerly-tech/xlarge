@@ -10,8 +10,14 @@
 //! once both write the turn's row, so one goes again and counts the other
 //! (contract rule 10, the paragraph on two writers). The sales order itself is
 //! made through the registry, by the door, as the dealer.
+//!
+//! An order belongs to its sales order's company (spec 189), and until it has
+//! one to the company that would be made in. A person reads their companies'
+//! orders and what those hold. The dealer's own link finds every order made
+//! through it, and the credit limit is the dealer's across the workspace.
 
 use rust_decimal::Decimal;
+use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -61,15 +67,19 @@ async fn on_invoices(ctx: &Ctx, partner: &str, base: &str) -> Result<Decimal> {
         .sum())
 }
 
-/// What a dealer's orders hold now.
+/// What a dealer's orders of the reader's companies hold now.
 async fn held_now(handle: &Handle, dealer: &str) -> Result<Decimal> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
-        .query(
+        .query(format!(
             // The sum of nothing is the integer 0, which no decimal reads.
             "RETURN <decimal> math::sum(SELECT VALUE amount FROM dealer_order
-                 WHERE dealer = type::record('dealer', $dealer) AND state = 'held');",
-        )
+                 WHERE dealer = type::record('dealer', $dealer) AND state = 'held'{READ_AND});",
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("dealer", dealer.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -83,12 +93,16 @@ async fn held_now(handle: &Handle, dealer: &str) -> Result<Decimal> {
 /// outside the turn.
 pub async fn release(ctx: &Ctx, dealer: &str) -> Result<()> {
     let handle = ctx.handle();
+    let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
         .query(format!(
             "SELECT {HELD_FIELDS} FROM dealer_order
-             WHERE dealer = type::record('dealer', $dealer) AND state = 'held'"
+             WHERE dealer = type::record('dealer', $dealer) AND state = 'held'{READ_AND}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("dealer", dealer.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -200,6 +214,7 @@ pub async fn place(ctx: &Ctx, caller: &Caller, input: NewOrder) -> Result<Held> 
     release(ctx, &caller.dealer).await?;
     let outside = on_invoices(ctx, &caller.dealer, &base).await?;
     let id = ids::new_id();
+    let company = company::write_company(handle, None)?;
     let reference = input
         .reference
         .map(|text| text.trim().chars().take(100).collect::<String>())
@@ -223,6 +238,7 @@ pub async fn place(ctx: &Ctx, caller: &Caller, input: NewOrder) -> Result<Held> 
                      '\",\"left\":\"', <string>math::max([$card.credit_limit - $owed, 0dec]), '\"}}');
              };
              CREATE type::record('dealer_order', $id) SET
+                 company = type::record('company', $company),
                  dealer = $card, link = type::record('dealer_link', $link),
                  reference = $reference ?? NONE, note = $note ?? NONE,
                  amount = <decimal>$amount, currency = $currency,
@@ -231,6 +247,7 @@ pub async fn place(ctx: &Ctx, caller: &Caller, input: NewOrder) -> Result<Held> 
                      price: <decimal>$l.price, vat: $l.vat, rate: <decimal>$l.rate
                  });",
         )
+        .bind("company", company)
         .bind("dealer", &caller.dealer)
         .bind("link", &caller.link)
         .bind("outside", outside.to_string())
@@ -247,22 +264,29 @@ pub async fn place(ctx: &Ctx, caller: &Caller, input: NewOrder) -> Result<Held> 
         .ok_or_else(|| AppError::internal("dealers.not_held"))
 }
 
-/// The sales order an order became, once (an event refuses a second).
+/// The sales order an order became, once (an event refuses a second), and that
+/// order's company.
 pub async fn made(ctx: &Ctx, caller: &Caller, id: &str, sales_order: &str) -> Result<Held> {
     if ctx.principal().kind != "dealer" {
         return Err(AppError::forbidden("dealers.door_only"));
     }
     let handle = ctx.handle();
+    let company = company::reads_record(handle, "sales_order", sales_order)
+        .await?
+        .flatten();
     let mut response = handle
         .conn()
         .query(format!(
-            "UPDATE type::record('dealer_order', $id) SET sales_order = $sales
+            "UPDATE type::record('dealer_order', $id) SET sales_order = $sales,
+                 company = IF ($company ?? NONE) = NONE THEN company
+                           ELSE type::record('company', $company) END
              WHERE link = type::record('dealer_link', $link) AND sales_order = NONE
              RETURN {HELD_FIELDS}"
         ))
         .bind(("id", id.to_string()))
         .bind(("link", caller.link.clone()))
         .bind(("sales", sales_order.to_string()))
+        .bind(("company", company))
         .await
         .map_err(AppError::from)?;
     let rows: Vec<Held> = response.take(0).map_err(AppError::from)?;
@@ -332,10 +356,11 @@ pub async fn of_link(handle: &Handle, link: &str, page: Page) -> Result<Listing<
     .await
 }
 
-/// A dealer's orders through the door, newest first, as its screen lists
-/// them.
+/// A dealer's orders of the reader's companies, newest first, as its screen
+/// lists them.
 pub async fn of_dealer(handle: &Handle, dealer: &str, page: Page) -> Result<Listing<Held>> {
     let mut binds = page.query_binds();
+    company::extend_binds(handle, &mut binds);
     binds.push(("dealer", serde_json::json!(dealer)));
     xlarge_platform::page::read(
         handle,
@@ -345,11 +370,40 @@ pub async fn of_dealer(handle: &Handle, dealer: &str, page: Page) -> Result<List
             order_by: "id",
             sort_key: xlarge_platform::page::SortKey::Id,
             newest_first: true,
-            filter: &["dealer = type::record('dealer', $dealer)"],
+            filter: &["dealer = type::record('dealer', $dealer)", READ_IN],
         },
         &page,
         binds,
         |row: &Held| Cursor::by_id(row.id.clone()),
     )
     .await
+}
+
+/// The company of the orders from before they kept one, given once: their
+/// sales order's, or the first where none was made of them.
+pub(crate) async fn give_old_orders_a_company(handle: &Handle) -> Result<()> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE sales_order FROM dealer_order
+                 WHERE company = NONE AND sales_order != NONE",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let made: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let given: std::collections::BTreeMap<String, String> =
+        company::of_records(handle, "sales_order", made)
+            .await?
+            .into_iter()
+            .collect();
+    handle
+        .guarded(
+            "UPDATE dealer_order SET
+                 company = type::record('company', $given[sales_order ?? ''] ?? 'the')
+                 WHERE company = NONE;",
+        )
+        .bind("given", given)
+        .run()
+        .await?;
+    Ok(())
 }

@@ -231,19 +231,8 @@ async fn an_order_is_read_in_its_shelf_s_company() -> Result<()> {
 async fn the_subcontractor_finds_every_order_sent_to_them() -> Result<()> {
     let two = two().await?;
     let theirs = two.order(&two.south, &two.bill, None).await?;
-    // Sent: the painter's place stands in the first company's stock, so the
-    // order is moved here as sending would leave it.
-    done(
-        &two.shop.handle,
-        &format!(
-            "UPDATE type::record('subcontract_order', '{0}')
-                 SET state = 'sending', version = version + 1;
-             UPDATE type::record('subcontract_order', '{0}')
-                 SET state = 'sent', sent_on = '2026-10-14', version = version + 1;",
-            theirs["id"].as_str().expect("an id")
-        ),
-    )
-    .await?;
+    two.asks(&two.south, "subcontracting.send", theirs.clone())
+        .await?;
     two.order(&two.first, &two.shop.bill, None).await?;
     let link = json!({ "subcontractor": two.shop.painter });
     let link = two
@@ -281,6 +270,173 @@ async fn the_subcontractor_finds_every_order_sent_to_them() -> Result<()> {
     )
     .await?;
     assert_eq!(told, ["south"]);
+    Ok(())
+}
+
+/// Everything of a product that is anywhere inside, as `place qty`.
+async fn standing(two: &Two, sku: &str) -> Result<Vec<Value>> {
+    rows(
+        &two.shop.handle,
+        &format!(
+            "SELECT VALUE string::concat(string::split(location.code, 'SUB-')[0],
+                 IF location.holder != NONE THEN 'SUB ' ELSE ' ' END, <string> <int> qty)
+             FROM (SELECT * FROM stock_on_hand WHERE product.sku = '{sku}'
+                 AND location.kind = 'internal' AND qty != 0dec ORDER BY id)"
+        ),
+    )
+    .await
+    .map(|mut found| {
+        found.sort_by_key(ToString::to_string);
+        found
+    })
+}
+
+/// Each company sends to its own place for the subcontractor, and what it
+/// sends stays its stock and its worth until it comes back.
+#[tokio::test]
+async fn any_company_sends_to_its_own_place_and_receives() -> Result<()> {
+    let two = two().await?;
+    let first = two.order(&two.first, &two.shop.bill, None).await?;
+    let first = two.asks(&two.first, "subcontracting.send", first).await?;
+    let ours = first["place"].as_str().expect("a place").to_string();
+    assert!(ours.starts_with("SUB-"), "{ours}");
+
+    let draft = two.order(&two.south, &two.bill, None).await?;
+    let read = json!({ "id": draft["id"] });
+    let read = two.asks(&two.south, "subcontracting.get", read).await?;
+    assert_eq!(read["place"], Value::Null, "nothing is sent yet");
+    let sent = two.asks(&two.south, "subcontracting.send", draft).await?;
+    assert_eq!(sent["place"], json!(format!("SOUTH-{ours}")));
+    // Somebody of both sends south's, with the first company open.
+    let other = two.order(&two.both, &two.bill, Some("SOUTH-STOCK")).await?;
+    let other = two.asks(&two.both, "subcontracting.send", other).await?;
+    assert_eq!(other["place"], sent["place"], "one place a company");
+    assert_eq!(
+        standing(&two, "A").await?,
+        ["SOUTH-STOCK 6", "SOUTH-SUB 4", "STOCK 18", "SUB 2"]
+    );
+    for (who, place) in [(&two.first, &first["place"]), (&two.south, &sent["place"])] {
+        let listed = two
+            .asks(who, "subcontracting.subcontractors", json!({}))
+            .await?;
+        assert_eq!(&listed["rows"][0]["place"], place);
+        let seen = xlarge_module_stock::actions::shelves(who.handle(), Default::default()).await?;
+        let held: Vec<&str> = seen
+            .rows
+            .iter()
+            .map(|shelf| shelf.code.as_str())
+            .filter(|code| code.contains("SUB-"))
+            .collect();
+        assert_eq!(held, [place.as_str().expect("a place")]);
+    }
+
+    for (who, order) in [
+        (&two.south, &sent),
+        (&two.both, &other),
+        (&two.first, &first),
+    ] {
+        let at = json!({ "id": order["id"], "version": order["version"] });
+        let back = two.asks(who, "subcontracting.receive", at).await?;
+        assert_eq!(back["worth"], json!("25"), "two at 10 and a fee of 5");
+    }
+    assert_eq!(standing(&two, "A").await?, ["SOUTH-STOCK 6", "STOCK 18"]);
+    assert_eq!(standing(&two, "KIT").await?, ["SOUTH-STOCK 2", "STOCK 1"]);
+    let worth = rows(
+        &two.shop.handle,
+        "SELECT VALUE string::concat(record::id(company), ' ', product.sku, ' ', <string> <int> value)
+         FROM stock_cost ORDER BY company, product.sku",
+    )
+    .await?;
+    let mut worth: Vec<String> = worth
+        .iter()
+        .filter_map(|line| line.as_str().map(str::to_string))
+        .collect();
+    worth.sort();
+    assert_eq!(
+        worth,
+        ["south A 60", "south KIT 50", "the A 180", "the KIT 25"]
+    );
+    let told = rows(
+        &two.shop.handle,
+        "SELECT VALUE string::concat(payload.company, ' ', <string> <int> <decimal> payload.amount)
+         FROM _outbox WHERE name = 'books.entry_due'
+             AND string::starts_with(payload.document, 'subcontract_order:')",
+    )
+    .await?;
+    assert_eq!(told, ["south 5", "south 5", "the 5"]);
+    Ok(())
+}
+
+/// The fee is ordered by the order's company: sent by its own people, by
+/// somebody of both with the first company open, or by the server.
+#[tokio::test]
+async fn the_fee_is_ordered_by_the_order_s_company() -> Result<()> {
+    let two = two().await?;
+    let mut wrong = Vec::new();
+    for (who, bill, shelf, company) in [
+        (&two.south, &two.bill, "SOUTH-STOCK", "south"),
+        (&two.both, &two.bill, "SOUTH-STOCK", "south"),
+        (&two.server, &two.bill, "SOUTH-STOCK", "south"),
+        (&two.both, &two.shop.bill, "STOCK", "the"),
+    ] {
+        let order = two.order(&two.both, bill, Some(shelf)).await?;
+        let sent = two.asks(who, "subcontracting.send", order).await?;
+        let fee = sent["purchaseOrder"].as_str().expect("a purchase order");
+        let kept = rows(
+            &two.shop.handle,
+            &format!(
+                "SELECT VALUE record::id(company) FROM type::record('purchase_order', '{fee}')"
+            ),
+        )
+        .await?;
+        if kept != [company] {
+            wrong.push(format!("{} from {shelf}: {kept:?}", who.principal().user));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// Two orders of a company sent at once make one place for it.
+#[tokio::test]
+async fn two_first_sends_at_once_make_one_place() -> Result<()> {
+    let two = two().await?;
+    let one = two.order(&two.south, &two.bill, None).await?;
+    let another = two.order(&two.south, &two.bill, None).await?;
+    let (one, another) = tokio::join!(
+        two.asks(&two.south, "subcontracting.send", one),
+        two.asks(&two.south, "subcontracting.send", another),
+    );
+    assert_eq!(one?["place"], another?["place"]);
+    let made = rows(
+        &two.shop.handle,
+        "SELECT VALUE code FROM stock_location WHERE holder != NONE AND warehouse.code = 'SOUTH'",
+    )
+    .await?;
+    assert_eq!(made.len(), 1, "{made:?}");
+    Ok(())
+}
+
+/// An order sent in the version before kept no place: it comes back from the
+/// one the subcontractor was registered with.
+#[tokio::test]
+async fn an_order_sent_before_comes_back_from_where_it_stands() -> Result<()> {
+    let two = two().await?;
+    let handle = &two.shop.handle;
+    let order = two.order(&two.first, &two.shop.bill, None).await?;
+    let sent = two.asks(&two.first, "subcontracting.send", order).await?;
+    done(
+        handle,
+        "UPDATE subcontract_order SET place = NONE, version = version + 1;
+         REMOVE FIELD place ON subcontract_order;
+         UPDATE _schema_version:subcontracting SET version = 5, fingerprint = NONE;",
+    )
+    .await?;
+    xlarge_module_subcontracting::migrate(handle).await?;
+    let at = two.at(&sent["id"]).await?;
+    let back = two.asks(&two.first, "subcontracting.receive", at).await?;
+    assert_eq!(back["place"], sent["place"]);
+    assert_eq!(standing(&two, "A").await?, ["SOUTH-STOCK 10", "STOCK 18"]);
     Ok(())
 }
 
@@ -322,5 +478,75 @@ async fn an_order_from_before_is_given_its_shelf_s_company() -> Result<()> {
     .await
     .expect_err("a cancelled order is kept");
     assert_eq!(kept.code, "subcontracting.final");
+    Ok(())
+}
+
+/// South's order whose components are short, whose fee is refused, and whose
+/// goods are refused as they come back leaves south's goods where they were, and
+/// the first company's.
+#[tokio::test]
+async fn a_step_of_south_s_that_is_refused_puts_its_goods_back() -> Result<()> {
+    let two = two().await?;
+    let handle = &two.shop.handle;
+    let large = json!({ "subcontractor": two.shop.painter, "bill": two.bill, "qty": "6",
+                        "fee": "5", "shelf": "SOUTH-STOCK" });
+    let large = two.asks(&two.both, "subcontracting.create", large).await?;
+    let at = json!({ "id": large["id"], "version": large["version"] });
+    let short = two.asks(&two.both, "subcontracting.send", at).await;
+    assert_eq!(
+        short.expect_err("twelve of ten").code,
+        "subcontracting.resupply_raised"
+    );
+
+    let order = two.order(&two.both, &two.bill, Some("SOUTH-STOCK")).await?;
+    done(
+        handle,
+        "DEFINE EVENT no_fee ON TABLE purchase_order WHEN $event = 'CREATE'
+             THEN { THROW 'no fee' };",
+    )
+    .await?;
+    let refused = two
+        .asks(&two.both, "subcontracting.send", order.clone())
+        .await;
+    assert!(refused.is_err(), "the fee was refused");
+    assert_eq!(standing(&two, "A").await?, ["SOUTH-STOCK 10", "STOCK 20"]);
+    let fees = "SELECT VALUE record::id(company) FROM purchase_order";
+    assert!(rows(handle, fees).await?.is_empty());
+    done(handle, "REMOVE EVENT no_fee ON TABLE purchase_order").await?;
+
+    let at = two.at(&order["id"]).await?;
+    two.asks(&two.both, "subcontracting.send", at).await?;
+    done(
+        handle,
+        "DEFINE EVENT no_goods ON TABLE stock_move
+             WHEN $event = 'CREATE' AND $after.product.sku = 'KIT'
+             THEN { THROW 'no goods' };",
+    )
+    .await?;
+    let at = two.at(&order["id"]).await?;
+    let refused = two.asks(&two.both, "subcontracting.receive", at).await;
+    assert!(refused.is_err(), "the goods were refused");
+    assert_eq!(
+        standing(&two, "A").await?,
+        ["SOUTH-STOCK 8", "SOUTH-SUB 2", "STOCK 20"]
+    );
+    done(handle, "REMOVE EVENT no_goods ON TABLE stock_move").await?;
+
+    let at = two.at(&order["id"]).await?;
+    let back = two.asks(&two.both, "subcontracting.receive", at).await?;
+    assert_eq!(back["worth"], json!("25"), "two at 10 and a fee of 5");
+    assert_eq!(standing(&two, "A").await?, ["SOUTH-STOCK 8", "STOCK 20"]);
+    assert_eq!(standing(&two, "KIT").await?, ["SOUTH-STOCK 1"]);
+    assert_eq!(rows(handle, fees).await?, ["south"]);
+    let code = back["code"].as_str().expect("a code");
+    let moved = rows(
+        handle,
+        &format!(
+            "RETURN array::distinct((SELECT VALUE record::id(company) FROM stock_move
+                 WHERE reference = '{code}'))"
+        ),
+    )
+    .await?;
+    assert_eq!(moved, ["south"]);
     Ok(())
 }

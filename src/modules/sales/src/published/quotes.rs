@@ -264,15 +264,19 @@ fn sent_of(quote: crate::model::Quote) -> SentQuote {
     }
 }
 
-/// Draft a quote, put these lines on it, and send it. The lines are the
-/// caller's, at the prices the caller names.
+/// Draft a quote of `company`, put these lines on it, and send it. The lines
+/// are the caller's, at the prices the caller names, and so is the company:
+/// that of the record it is written from.
 pub async fn send_quote(
     ctx: &xlarge_platform::context::Ctx,
     partner: &str,
     note: Option<String>,
     lines: Vec<PricedLine>,
+    company: &str,
 ) -> Result<SentQuote> {
-    let id = draft_quote(ctx, partner, note).await?;
+    let by = &ctx.principal().user;
+    let key = xlarge_platform::ids::new_id();
+    let id = draft_quote_by_key(ctx, partner, note, by, &key, company).await?;
     for line in lines {
         let description = line
             .description

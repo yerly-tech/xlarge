@@ -61,6 +61,51 @@ const EXCEPTIONS: &[Exception] = &[
         reason: "the upgrade gives every signature that has no company its record's; no person asks",
     },
     Exception {
+        file: "dealers/src/orders.rs",
+        item: "give_old_orders_a_company",
+        reason: "the upgrade gives every order that has no company its sales order's; no person asks",
+    },
+    Exception {
+        file: "documents/src/post.rs",
+        item: "give_old_dispatches_a_company",
+        reason: "the upgrade gives every row that has no company that of what it is about; no person asks",
+    },
+    Exception {
+        file: "documents/src/post.rs",
+        item: "stored",
+        reason: "the response joins app_user for the sender; READ_AND and its binds keep the wall on the editor connection",
+    },
+    Exception {
+        file: "documents/src/post.rs",
+        item: "screen_for",
+        reason: "the response joins app_user for the sender; READ_IN and its binds keep the wall on the editor connection",
+    },
+    Exception {
+        file: "stock/src/reorder.rs",
+        item: "give_old_rules_a_company",
+        reason: "the upgrade gives every rule that has no company to the companies that kept it; no person asks",
+    },
+    Exception {
+        file: "dealers/src/orders.rs",
+        item: "made",
+        reason: "the dealer's own link has no person and no company; the link is the wall, and it finds every order made through it",
+    },
+    Exception {
+        file: "dealers/src/orders.rs",
+        item: "failed",
+        reason: "the dealer's own link has no person and no company; the link is the wall, and it finds every order made through it",
+    },
+    Exception {
+        file: "dealers/src/orders.rs",
+        item: "one",
+        reason: "the dealer's own link has no person and no company; the link is the wall, and it finds every order made through it",
+    },
+    Exception {
+        file: "dealers/src/orders.rs",
+        item: "of_link",
+        reason: "the dealer's own link has no person and no company; the link is the wall, and it finds every order made through it",
+    },
+    Exception {
         file: "subcontracting/src/portal.rs",
         item: "orders_for",
         reason: "the subcontractor's own link has no person and no company; the subcontractor it opened is the wall, and every company's order to them is theirs to read",
@@ -828,7 +873,7 @@ const FILTERED_FIRST: &[(&str, &[&str])] = &[
         "repair/src/orders.rs",
         &["update", "step", "add", "remove_line", "repair", "invoice"],
     ),
-    ("subcontracting/src/orders.rs", &["mark"]),
+    ("subcontracting/src/orders.rs", &["mark", "receive"]),
     (
         "service/src/jobs/completion.rs",
         &["completion_state", "completion_write", "complete"],

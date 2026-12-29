@@ -15,7 +15,7 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
 pub(super) struct World {
-    db: Db,
+    pub(super) db: Db,
     pub(super) handle: Handle,
     pub(super) owner: Ctx,
     machine: Ctx,
@@ -98,7 +98,7 @@ fn code(err: &AppError) -> &str {
     err.code.as_str()
 }
 
-async fn a_dealer(world: &World, limit: Option<&str>) -> Result<String> {
+pub(super) async fn a_dealer(world: &World, limit: Option<&str>) -> Result<String> {
     Ok(cards::mark(
         &world.owner,
         NewDealer {
@@ -364,7 +364,7 @@ async fn a_dealer_pays_the_catalog_price_less_its_tier_and_a_closed_product_is_n
 
 /// A dealer invited and claimed: its invitation, its caller and the machine
 /// acting for its link.
-async fn linked(
+pub(super) async fn linked(
     world: &World,
     dealer: &str,
 ) -> Result<(String, xlarge_module_dealers::model::Caller, Ctx)> {

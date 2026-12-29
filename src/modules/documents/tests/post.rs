@@ -34,7 +34,7 @@ impl post::Post for Fake {
     }
 }
 
-static WIRED: LazyLock<()> = LazyLock::new(|| post::wire_post(&FAKE));
+pub(crate) static WIRED: LazyLock<()> = LazyLock::new(|| post::wire_post(&FAKE));
 
 struct Printer;
 
@@ -61,7 +61,7 @@ impl post::Print for Printer {
     }
 }
 
-static PRINT_WIRED: LazyLock<()> = LazyLock::new(|| post::wire_print(&PRINTER));
+pub(crate) static PRINT_WIRED: LazyLock<()> = LazyLock::new(|| post::wire_print(&PRINTER));
 
 #[tokio::test]
 async fn a_letter_keeps_its_providers_reference_and_state() -> Result<()> {

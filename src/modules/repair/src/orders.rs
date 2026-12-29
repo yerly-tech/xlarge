@@ -721,6 +721,8 @@ pub async fn repair(ctx: &Ctx, at: At) -> Result<Order> {
     if order.used.iter().any(|line| line.kind == "part") {
         ctx.refuse_read_only("stock", "repair.repair")?;
     }
+    let company = company_of(handle, &at.id).await?;
+    let handle = &handle.working_in(&company)?;
     handle
         .guarded(
             "LET $moved = (UPDATE type::record('repair_order', $id) SET state = 'repairing',
@@ -780,7 +782,6 @@ pub async fn repair(ctx: &Ctx, at: At) -> Result<Order> {
         .map(|(_, cost, _)| *cost)
         .sum();
     let (charged_books, free_books) = (the_books("$charged_"), the_books("$free_"));
-    let company = company_of(handle, &at.id).await?;
     handle
         .guarded(format!(
             "UPDATE type::record('repair_order', $id) SET state = 'repaired',
@@ -819,8 +820,8 @@ fn the_books(named: &'static str) -> String {
     books::statement().replace("$books_", named)
 }
 
-/// A repaired order's chargeable lines as an invoice draft for its customer,
-/// once.
+/// A repaired order's chargeable lines as an invoice draft of the order's own
+/// company for its customer, once.
 pub async fn invoice(ctx: &Ctx, at: At) -> Result<Invoiced> {
     let handle = ctx.handle();
     if !ctx.workspace_has("invoice") {
@@ -858,13 +859,15 @@ pub async fn invoice(ctx: &Ctx, at: At) -> Result<Invoiced> {
         return Err(AppError::new("repair.nothing_to_invoice"));
     }
     let count = lines.len();
-    let drafted = xlarge_module_invoice::published::draft(
+    let company = company_of(handle, &order.id).await?;
+    let drafted = xlarge_module_invoice::published::draft_in_company(
         ctx,
         xlarge_module_invoice::published::DraftInvoice {
             partner,
             note: Some(format!("{}: {}", order.code, order.description)),
             lines,
         },
+        &company,
     )
     .await?;
     let marked = handle

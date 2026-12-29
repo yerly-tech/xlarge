@@ -187,7 +187,7 @@ pub(crate) async fn write_order(ctx: &Ctx, draft: OrderDraft<'_>) -> Result<Stri
 /// One service line, at the fee given, in the workspace's currency. The
 /// line's VAT rate is a placeholder of nought (`KDV0A`): the supplier's
 /// invoice carries the VAT. The fee typed in is kept. A blanket or a
-/// supplier price does not replace it. Answers the order's id.
+/// supplier price does not replace it. The order is `company`'s. Answers its id.
 pub(crate) async fn raise_service(
     ctx: &Ctx,
     partner: &str,
@@ -195,6 +195,7 @@ pub(crate) async fn raise_service(
     qty: Decimal,
     unit_price: Decimal,
     origin: &str,
+    company: &str,
 ) -> Result<String> {
     if qty <= Decimal::ZERO {
         return Err(AppError::new("purchase.quantity_must_be_positive").on_field("qty"));
@@ -225,7 +226,7 @@ pub(crate) async fn raise_service(
             dropship: false,
             service: true,
             origin: Some(origin.to_string()),
-            company: None,
+            company: Some(company),
         },
     )
     .await?;

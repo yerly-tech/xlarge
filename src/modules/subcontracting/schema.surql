@@ -1,3 +1,7 @@
+-- subcontracting, schema version 6 (spec 189): each company that sends to a
+-- subcontractor has its own place for them, and an order keeps the one its
+-- components were sent to. An order from before was the first company's place.
+--
 -- subcontracting, schema version 5 (spec 189): an order belongs to the company
 -- of the shelf its components leave, and what came back is reached through it.
 --
@@ -14,7 +18,8 @@ DEFINE FIELD OVERWRITE partner ON subcontractor TYPE record<partner> READONLY
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE specialty ON subcontractor TYPE option<string>
     ASSERT $value = NONE OR string::len($value) <= 200;
--- The internal place of stock's it holds, by code.
+-- The internal place of stock's it holds for the first company, by code. What
+-- another company sends to is stock's to say.
 DEFINE FIELD OVERWRITE place ON subcontractor TYPE string READONLY;
 DEFINE FIELD OVERWRITE note ON subcontractor TYPE option<string>
     ASSERT $value = NONE OR string::len($value) <= 2000;
@@ -48,6 +53,10 @@ DEFINE FIELD OVERWRITE qty ON subcontract_order TYPE decimal ASSERT $value > 0de
 DEFINE FIELD OVERWRITE fee ON subcontract_order TYPE decimal ASSERT $value >= 0dec;
 -- The internal place the components leave and the goods come back to.
 DEFINE FIELD OVERWRITE shelf ON subcontract_order TYPE string;
+-- The place the components were sent to, by code: the sender's own, written as
+-- they are sent. An order sent before version 6 has none, and
+-- reads the one the subcontractor was registered with.
+DEFINE FIELD OVERWRITE place ON subcontract_order TYPE option<string>;
 DEFINE FIELD OVERWRITE note ON subcontract_order TYPE option<string>
     ASSERT $value = NONE OR string::len($value) <= 2000;
 DEFINE FIELD OVERWRITE state ON subcontract_order TYPE string DEFAULT 'draft'

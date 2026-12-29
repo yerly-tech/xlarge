@@ -3891,3 +3891,173 @@ async fn a_place_is_asked_for_in_its_warehouse_s_company() -> Result<()> {
     }
     Ok(())
 }
+
+/// Two companies with their own shelves of one product: five on the first's,
+/// twenty on south's. Somebody of the first, of south, and of both.
+async fn two_with_shelves() -> Result<(Handle, Ctx, Ctx, Ctx)> {
+    let (db, handle, _owner) = workspace().await?;
+    handle
+        .conn()
+        .query("CREATE type::record('company', 'south') SET name = 'South'")
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let first = person_of(&db, &handle, &["the"]).await?;
+    let south = person_of(&db, &handle, &["south"]).await?;
+    let both = person_of(&db, &handle, &["the", "south"]).await?;
+    let depot = json!({ "code": "SOUTH", "name": "South depot" });
+    let depot: NewWarehouse = serde_json::from_value(depot).expect("a warehouse");
+    warehouses::add_warehouse(south.handle(), depot).await?;
+    for (who, to, qty) in [(&first, "STOCK", "5"), (&south, "SOUTH-STOCK", "20")] {
+        let goods = json!({ "sku": "ACID-1", "from": "SUPPLIER", "to": to, "qty": qty });
+        actions::move_stock(
+            who.handle(),
+            who.actor(),
+            "receipt",
+            serde_json::from_value(goods).expect("a move"),
+            "2026-12-01",
+        )
+        .await?;
+    }
+    Ok((handle, first, south, both))
+}
+
+/// What is asked for of the product: how many, or nothing.
+async fn asked_for(who: &Ctx) -> Result<Vec<Decimal>> {
+    Ok(reorder::report(who.handle())
+        .await?
+        .iter()
+        .map(|row| row.suggested)
+        .collect())
+}
+
+/// A minimum is the company's that set it, against its own shelves: another
+/// company neither has it nor writes over it.
+#[tokio::test]
+async fn a_minimum_is_kept_against_its_own_company_s_shelves() -> Result<()> {
+    let (_handle, first, south, both) = two_with_shelves().await?;
+    let rule = |min: &str, max: &str| NewRule {
+        sku: "ACID-1".into(),
+        min_qty: d(min),
+        max_qty: d(max),
+    };
+    reorder::set_rule(south.handle(), rule("30", "40")).await?;
+    assert!(asked_for(&first).await?.is_empty(), "south's number");
+    assert_eq!(asked_for(&south).await?, [d("20")]);
+    reorder::set_rule(first.handle(), rule("8", "10")).await?;
+    assert_eq!(asked_for(&first).await?, [d("5")]);
+    assert_eq!(asked_for(&south).await?, [d("20")], "written over");
+    // Somebody of both is answered for the company they have open.
+    for (open, asked) in [("the", "5"), ("south", "20")] {
+        let rows = reorder::report(&both.handle().working_in(open)?).await?;
+        let rows: Vec<Decimal> = rows.iter().map(|row| row.suggested).collect();
+        assert_eq!(rows, [d(asked)], "{open}");
+    }
+    let product = xlarge_module_products::published::by_sku(first.handle(), "ACID-1")
+        .await?
+        .expect("a product")
+        .id;
+    assert_eq!(
+        reorder::rule_of(first.handle(), &product).await?,
+        Some((d("8"), d("10")))
+    );
+    assert_eq!(
+        reorder::rule_of(south.handle(), &product).await?,
+        Some((d("30"), d("40")))
+    );
+    Ok(())
+}
+
+/// A workspace of schema version 55: one rule a product, measured against every
+/// company's shelves. Each company keeps the numbers as its own, once.
+#[tokio::test]
+async fn a_minimum_from_before_is_kept_by_each_company_with_a_warehouse() -> Result<()> {
+    let (handle, first, south, _both) = two_with_shelves().await?;
+    let run = async |sql: &str| -> Result<()> {
+        handle
+            .conn()
+            .query(sql.to_string())
+            .await
+            .and_then(|response| response.check())
+            .map(|_| ())
+            .map_err(AppError::from)
+    };
+    run("CREATE type::record('company', 'west') SET name = 'West';
+         REMOVE FIELD company ON stock_reorder_rule;
+         DEFINE INDEX OVERWRITE stock_reorder_rule_product ON stock_reorder_rule
+             FIELDS product UNIQUE;
+         LET $acid = (SELECT VALUE id FROM product WHERE sku = 'ACID-1')[0];
+         CREATE type::record('stock_reorder_rule', record::id($acid)) SET
+             product = $acid, min_qty = 25dec, max_qty = 30dec;
+         UPDATE _schema_version:stock SET version = 55, fingerprint = NONE, backfill = NONE;")
+    .await?;
+    xlarge_module_stock::migrate(&handle).await?;
+    assert_eq!(asked_for(&first).await?, [d("25")]);
+    assert_eq!(asked_for(&south).await?, [d("10")]);
+    let kept = async || -> Result<Vec<String>> {
+        let mut response = handle
+            .conn()
+            .query(
+                "SELECT VALUE string::concat(record::id(company), ' ', <string> version)
+                 FROM stock_reorder_rule ORDER BY id",
+            )
+            .await
+            .map_err(AppError::from)?;
+        response.take(0).map_err(AppError::from)
+    };
+    let given = kept().await?;
+    assert_eq!(given, ["the 2", "south 1"]);
+    // A second start gives nothing again: south's own is gone for good.
+    run("DELETE stock_reorder_rule WHERE company = type::record('company', 'south')").await?;
+    run("UPDATE _schema_version:stock SET fingerprint = NONE").await?;
+    xlarge_module_stock::migrate(&handle).await?;
+    assert_eq!(kept().await?, ["the 2"]);
+    Ok(())
+}
+
+/// An upgrade from schema version 55 that is stopped after the tables changed
+/// loses no rule and doubles none when it starts again.
+#[tokio::test]
+async fn a_minimum_survives_an_upgrade_that_was_stopped() -> Result<()> {
+    let (handle, _first, _south, _both) = two_with_shelves().await?;
+    let run = async |sql: &str| -> Result<()> {
+        handle
+            .conn()
+            .query(sql.to_string())
+            .await
+            .and_then(|response| response.check())
+            .map(|_| ())
+            .map_err(AppError::from)
+    };
+    let kept = async || -> Result<Vec<String>> {
+        let mut response = handle
+            .conn()
+            .query(
+                "SELECT VALUE string::concat(record::id(company ?? company:none), ' ',
+                     <string> <int> min_qty, ' ', <string> <int> max_qty)
+                 FROM stock_reorder_rule ORDER BY id",
+            )
+            .await
+            .map_err(AppError::from)?;
+        response.take(0).map_err(AppError::from)
+    };
+    run("REMOVE FIELD company ON stock_reorder_rule;
+         DEFINE INDEX OVERWRITE stock_reorder_rule_product ON stock_reorder_rule
+             FIELDS product UNIQUE;
+         LET $acid = (SELECT VALUE id FROM product WHERE sku = 'ACID-1')[0];
+         CREATE type::record('stock_reorder_rule', record::id($acid)) SET
+             product = $acid, min_qty = 25dec, max_qty = 30dec;
+         UPDATE _schema_version:stock SET version = 55, fingerprint = NONE, backfill = NONE;
+         DEFINE EVENT stopped ON TABLE stock_reorder_rule WHEN $event = 'UPDATE'
+             THEN { THROW 'stopped' };")
+    .await?;
+    let stopped = xlarge_module_stock::migrate(&handle).await;
+    assert!(stopped.is_err(), "it was stopped");
+    assert_eq!(kept().await?, ["none 25 30"]);
+    run("REMOVE EVENT stopped ON TABLE stock_reorder_rule").await?;
+    for _ in 0..2 {
+        xlarge_module_stock::migrate(&handle).await?;
+        assert_eq!(kept().await?, ["the 25 30", "south 25 30"]);
+    }
+    Ok(())
+}

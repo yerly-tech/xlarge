@@ -18,4 +18,5 @@ A **subcontractor** is a supplier who makes goods for the business out of the bu
 - Sending the order raises a purchase order for the service Fason işçilik (Subcontracting labour). The goods' unit cost is the components plus that fee. The VAT is the supplier's invoice. Withholding on that bill is not posted yet.
 - The fee is owed to the subcontractor in the books: onto the goods' worth (153) against what is owed to suppliers (320).
 - An order is received once; a draft may be cancelled, a sent one is received.
+- With several companies, each has its own place for a subcontractor, opened the first time it sends. Open a warehouse for the company before its first order.
 - A component kept by batch is sent from the batch that expires first and has enough.

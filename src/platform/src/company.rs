@@ -63,7 +63,10 @@ use crate::identity::DEFAULT_COMPANY;
 /// belongs to the company it was set in, whose orders it is weighed against.
 /// A signature belongs to the company of the record it is on. A repair and an
 /// order to a subcontractor belong to the company of the shelf their goods
-/// leave; what hangs from either is reached through it.
+/// leave; what hangs from either is reached through it. A dealer's order
+/// belongs to its sales order's company, and what was posted or printed to the
+/// company of what it is about. A minimum and maximum belongs to the company
+/// whose shelves it is measured against.
 /// The guard reads this same list.
 pub const TAGGED: &[&str] = &[
     "journal_entry",
@@ -115,12 +118,15 @@ pub const TAGGED: &[&str] = &[
     "stock_pick_batch",
     "stock_transfer",
     "stock_count",
+    "stock_reorder_rule",
     "pos_till",
     "pos_session",
     "pos_sale",
     "service_job",
     "repair_order",
     "subcontract_order",
+    "dealer_order",
+    "dispatch",
     "objective",
     "key_result",
     "menu_day",

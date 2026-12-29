@@ -152,6 +152,14 @@ async fn a_distribution_is_its_document_s_company_s() -> Result<()> {
     // The books name a part of a document after its id: the cost of a bill, a
     // category of a claim. It is the document's company's all the same.
     let id = document.trim_start_matches("invoice:");
+    // A record of the first company called by a word of that name answers
+    // nothing for it.
+    let own = two.draft(&two.first).await?;
+    let word = format!(
+        "INSERT INTO invoice (SELECT *, type::record('invoice', 'return') AS id
+             FROM type::record('invoice', '{own}'));"
+    );
+    done(&two.world.handle, &word).await?;
     for part in [format!("{document}:cost"), format!("closing:return:{id}:0")] {
         two.shares(&two.both, &part, &two.beta).await;
         let of = "SELECT VALUE record::id(company) FROM analytic_distribution WHERE document = ";

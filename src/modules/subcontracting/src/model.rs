@@ -12,7 +12,9 @@ pub struct Subcontractor {
     pub partner: String,
     pub partner_name: String,
     pub specialty: Option<String>,
-    pub place: String,
+    /// The place they hold for the company the reader works in, by code. None
+    /// where another company than the first has not sent to them yet.
+    pub place: Option<String>,
     pub note: Option<String>,
     pub archived: bool,
     pub version: i64,
@@ -64,7 +66,9 @@ pub struct OrderRow {
     pub subcontractor: String,
     pub partner: String,
     pub partner_name: String,
-    pub place: String,
+    /// The place of stock's the components stand at, by code. None where
+    /// another company than the first has not sent this order yet.
+    pub place: Option<String>,
     pub bill: String,
     pub sku: String,
     pub qty: Decimal,

@@ -17,6 +17,7 @@ use base64::Engine;
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::egress::{self, Egress};
 use xlarge_platform::error::{AppError, Result};
 
@@ -397,18 +398,21 @@ async fn record(
     subject: Option<&str>,
     sent: &Sent,
     service: Option<&str>,
+    company: &str,
 ) -> Result<Dispatch> {
+    let company = company::write_company(ctx.handle(), Some(company))?;
     let id = xlarge_platform::ids::new_id();
     let mut found = ctx
         .handle()
         .conn()
         .query(format!(
             "CREATE type::record('dispatch', $id) SET
-                 kind = $kind, subject = $subject, reference = $reference,
+                 company = type::record('company', $company), kind = $kind, subject = $subject, reference = $reference,
                  state = $state, service = $service, created_by = type::record('app_user', $by)
              RETURN {FIELDS}"
         ))
         .bind(("id", id))
+        .bind(("company", company))
         .bind(("kind", kind.to_string()))
         .bind(("subject", subject.map(str::to_string)))
         .bind(("reference", sent.reference.clone()))
@@ -461,22 +465,30 @@ fn copies(qty: &rust_decimal::Decimal) -> Result<i64> {
     Err(AppError::new("documents.print_quantity_whole").on_field("qty"))
 }
 
-/// The dispatch already stored for this subject and kind, newest first.
-/// A second click returns it and does not call the provider again.
+/// The dispatch this company already stored for this subject and kind, newest
+/// first. A second click returns it and does not call the provider again.
 async fn stored(
     ctx: &xlarge_platform::context::Ctx,
     kind: &str,
     subject: &str,
+    company: &str,
 ) -> Result<Option<Dispatch>> {
+    // On the editor connection: a company session hides who sent it.
+    let (open, companies) = company::bound(ctx.handle());
     let mut found = ctx
         .handle()
         .conn()
         .query(format!(
             "SELECT {FIELDS} FROM dispatch WHERE kind = $kind AND subject = $subject
+               AND (company ?? type::record('company', 'the'))
+                   = type::record('company', $company){READ_AND}
              ORDER BY created_at DESC LIMIT 1"
         ))
         .bind(("kind", kind.to_string()))
         .bind(("subject", subject.to_string()))
+        .bind(("company", company.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     found.take(0).map_err(AppError::from)
@@ -509,6 +521,20 @@ pub async fn letter_company(
     }
 }
 
+/// Whose a letter is: the company of what it is about, where its sender reads
+/// that, and otherwise the one they work in.
+async fn kept_for(ctx: &xlarge_platform::context::Ctx, input: &Posting) -> Result<String> {
+    let about = serde_json::json!({
+        "subject": input.subject, "invoice": input.invoice, "file": input.file,
+    });
+    let named = match letter_company(ctx.handle(), about).await {
+        // The file is asked for where it is read, and refused there.
+        Err(err) if err.code == "approvals.no_such_record" => None,
+        found => found?,
+    };
+    company::kept_in(ctx.handle(), named)
+}
+
 /// Post one letter: read the PDF this workspace already keeps, send it once,
 /// and keep the provider's reference and its state.
 pub async fn post_letter(ctx: &xlarge_platform::context::Ctx, input: Posting) -> Result<Dispatch> {
@@ -520,7 +546,8 @@ pub async fn post_letter(ctx: &xlarge_platform::context::Ctx, input: Posting) ->
         .clone()
         .or_else(|| input.invoice.as_ref().map(|id| format!("invoice:{id}")));
     let about = subject.clone().unwrap_or_else(|| input.file.clone());
-    if let Some(kept) = stored(ctx, "letter", &about).await? {
+    let company = kept_for(ctx, &input).await?;
+    if let Some(kept) = stored(ctx, "letter", &about, &company).await? {
         return Ok(kept);
     }
     let (attachment, pdf) =
@@ -547,6 +574,7 @@ pub async fn post_letter(ctx: &xlarge_platform::context::Ctx, input: Posting) ->
         subject.as_deref().or(Some(&input.file)),
         &sent,
         Some(&input.service),
+        &company,
     )
     .await
 }
@@ -595,7 +623,11 @@ pub async fn print_order(ctx: &xlarge_platform::context::Ctx, input: Printing) -
     if items.is_empty() {
         return Err(AppError::new("documents.print_order_has_nothing").on_field("order"));
     }
-    if let Some(kept) = stored(ctx, "print", &order.id).await? {
+    let company = company::reads_record(ctx.handle(), "sales_order", &order.id)
+        .await?
+        .flatten();
+    let company = company::kept_in(ctx.handle(), company)?;
+    if let Some(kept) = stored(ctx, "print", &order.id, &company).await? {
         return Ok(kept);
     }
     let sent = printer()
@@ -605,10 +637,73 @@ pub async fn print_order(ctx: &xlarge_platform::context::Ctx, input: Printing) -
             items,
         })
         .await?;
-    record(ctx, "print", Some(&order.id), &sent, None).await
+    record(ctx, "print", Some(&order.id), &sent, None, &company).await
 }
 
-/// The screen: each port's key state, and what was posted or printed already.
+/// The company of what was sent before it kept one, given once: that of the
+/// record it is about, else its sender's only company, else the first.
+pub(crate) async fn give_old_dispatches_a_company(
+    handle: &xlarge_platform::db::Handle,
+) -> Result<()> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Old {
+        id: String,
+        kind: String,
+        subject: Option<String>,
+        by: String,
+    }
+    let mut found = handle
+        .conn()
+        .query(
+            "SELECT record::id(id) AS id, kind, subject, record::id(created_by) AS by
+                 FROM dispatch WHERE company = NONE",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let old: Vec<Old> = found.take(0).map_err(AppError::from)?;
+    if old.is_empty() {
+        return Ok(());
+    }
+    let mut given = std::collections::BTreeMap::new();
+    if xlarge_platform::registry::tells_companies_apart(handle).await? {
+        for row in old {
+            let about = row.subject.as_deref().unwrap_or_default();
+            // A print keeps its order's id, a letter `invoice:<id>` or its file's.
+            let (kind, id) = match about.split_once(':') {
+                _ if row.kind == "print" => ("sales_order", about),
+                Some((kind, id)) => (kind.trim(), id.trim()),
+                None => ("attachment", about),
+            };
+            let company = match company::reads_record(handle, kind, id).await?.flatten() {
+                Some(company) => Some(company),
+                None => match xlarge_platform::identity::companies_of(handle, &row.by)
+                    .await?
+                    .as_slice()
+                {
+                    [only] => Some(only.clone()),
+                    _ => None,
+                },
+            };
+            if let Some(company) = company {
+                given.insert(row.id, company);
+            }
+        }
+    }
+    handle
+        .guarded(
+            "UPDATE dispatch SET
+                 company = type::record('company', $given[record::id(id)] ?? 'the'),
+                 version = version + 1
+                 WHERE company = NONE;",
+        )
+        .bind("given", given)
+        .run()
+        .await?;
+    Ok(())
+}
+
+/// The screen: each port's key state, and what the reader's companies posted or
+/// printed already.
 /// With a subject, only that record's dispatches: the invoice's own screen asks
 /// for `invoice:<id>`.
 pub async fn screen(handle: &xlarge_platform::db::Handle) -> Result<Screen> {
@@ -622,12 +717,16 @@ pub async fn screen_for(
 ) -> Result<Screen> {
     let post_key_set = POST.get().is_some() || token(POST_KEY).is_some();
     let print_key_set = PRINT.get().is_some() || token(GELATO_KEY).is_some();
+    // On the editor connection: a company session hides who sent it.
+    let (open, companies) = company::bound(handle);
     let mut found = handle
         .conn()
         .query(format!(
-            "SELECT {FIELDS} FROM dispatch WHERE subject = $subject OR $subject = NONE \
-             ORDER BY created_at DESC LIMIT 50"
+            "SELECT {FIELDS} FROM dispatch WHERE (subject = $subject OR $subject = NONE) \
+             AND {READ_IN} ORDER BY created_at DESC LIMIT 50"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("subject", subject.map(str::to_string)))
         .await
         .map_err(AppError::from)?;

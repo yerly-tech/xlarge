@@ -11,7 +11,7 @@ business reaches it through the dealer door (`src/apps/server/src/dealer_door.rs
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, products, tax, currency, sales; uses invoice |
-| Schema version | 3 |
+| Schema version | 4 |
 
 ## The rules the database keeps
 
@@ -39,5 +39,8 @@ business reaches it through the dealer door (`src/apps/server/src/dealer_door.rs
 - The credit limit: open invoices plus orders held, counted after the
   dealer's turn row is written in the same transaction (rehearsed in
   `scripts/rehearse/dealers.sh`).
+- An order belongs to its sales order's company (spec 189). Somebody of another
+  company neither lists it nor has it in what the dealer owes. The dealer's own
+  link finds every order made through it, and the credit limit counts them all.
 - A held order is released when its sales order is invoiced or cancelled,
   and fails when none came of it in ten minutes.

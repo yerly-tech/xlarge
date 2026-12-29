@@ -38,7 +38,7 @@ pub(crate) use moving::{move_binds, moves_statement, prepared, return_moves_stat
 #[cfg(test)]
 pub(crate) use places::sown_places;
 pub(crate) use places::{
-    add_location_in, first_outside, give_old_outside_places_a_company, location_by_code,
+    add_location_in, first_outside, give_old_outside_places_a_company, held_by, location_by_code,
     own_by_code, place_warehouse,
 };
 

@@ -218,7 +218,8 @@ async fn a_supplier_is_registered_once_with_a_place_it_holds() -> Result<()> {
         },
     )
     .await?;
-    assert!(painter.place.starts_with("SUB-"), "{}", painter.place);
+    let place = painter.place.expect("a place");
+    assert!(place.starts_with("SUB-"), "{place}");
     refused_with(
         orders::register(
             &shop.owner,
@@ -363,7 +364,7 @@ async fn an_order_is_sent_and_received_once_at_the_components_cost_and_the_fee()
     let order = an_order(&shop, "10").await?;
     assert!(order.row.code.starts_with("URT-F-"), "{}", order.row.code);
     assert_eq!(order.components[0].qty, d("20"));
-    let place = order.row.place.clone();
+    let place = order.row.place.clone().expect("a place");
     refused_with(
         orders::receive(&shop.owner, at(&order)).await,
         "subcontracting.not_now",
@@ -520,7 +521,8 @@ async fn a_component_short_sends_nothing_and_the_order_stays_a_draft() -> Result
     assert_eq!(still.row.state, "draft");
     assert!(still.row.purchase_order.is_none());
     assert_eq!(on(&shop.handle, "A", "STOCK").await?, d("20"));
-    assert_eq!(on(&shop.handle, "A", &order.row.place).await?, d("0"));
+    let place = order.row.place.expect("a place");
+    assert_eq!(on(&shop.handle, "A", &place).await?, d("0"));
     // What was short is a material request, at once, saying where it goes.
     let mut found = shop
         .handle
@@ -545,7 +547,7 @@ async fn a_component_short_sends_nothing_and_the_order_stays_a_draft() -> Result
         .take(0)
         .map_err(xlarge_platform::error::AppError::from)?;
     let note = note.into_iter().flatten().next().unwrap_or_default();
-    assert!(note.contains(&order.row.place), "{note}");
+    assert!(note.contains(&place), "{note}");
     let cancelled = orders::cancel(&shop.owner, at(&still)).await?;
     assert_eq!(cancelled.row.state, "cancelled");
     Ok(())

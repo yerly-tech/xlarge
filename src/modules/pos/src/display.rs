@@ -11,14 +11,16 @@ use crate::counter;
 use crate::model::CustomerDisplay;
 
 /// Point this till's customer display at a draft, or clear it. The follow
-/// bus watches the display row, so a second screen re-reads when this runs.
+/// bus watches the display row, so a second screen re-reads when this runs. A
+/// draft that is gone by now is not shown: whoever took it away shows its own.
 pub(crate) async fn show(handle: &Handle, till: &str, sale: Option<&str>) -> Result<()> {
     let till = till.rsplit(':').next().unwrap_or(till).to_string();
     handle
         .guarded(
-            "UPDATE type::record('pos_display', $till) SET
-                 sale = IF $sale THEN type::record('pos_sale', $sale) ELSE NONE END,
-                 version = version + 1;",
+            "LET $shown = IF $sale THEN type::record('pos_sale', $sale) ELSE NONE END;
+             UPDATE type::record('pos_display', $till) SET
+                 sale = $shown, version = version + 1
+                 WHERE $shown = NONE OR record::exists($shown);",
         )
         .bind("till", till)
         .bind("sale", sale.map(str::to_string))

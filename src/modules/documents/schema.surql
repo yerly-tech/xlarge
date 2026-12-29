@@ -1,3 +1,6 @@
+-- documents, schema version 5 (spec 189): what was posted or printed belongs to
+-- the company of what it is about.
+--
 -- documents, schema version 4: look up children, links and revisions by their parent.
 --
 -- documents, schema version 3: controlled documents with their files and
@@ -361,7 +364,12 @@ DEFINE EVENT OVERWRITE contract_amendment_is_kept ON TABLE contract_amendment
 -- a print-on-demand service. The row keeps the provider's reference and its
 -- state, beside the file or the order it was about. It is written by the
 -- module's own code; nothing a screen says writes it directly.
-DEFINE TABLE OVERWRITE dispatch SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE dispatch SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+-- The company of the order printed, or of the record or the file posted. One
+-- from before version 5 is given it by `post.rs`.
+DEFINE FIELD OVERWRITE company ON dispatch TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
 DEFINE FIELD OVERWRITE kind ON dispatch TYPE string
     ASSERT $value IN ['letter', 'print'];
 DEFINE FIELD OVERWRITE subject ON dispatch TYPE option<string>;

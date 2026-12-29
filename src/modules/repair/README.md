@@ -23,6 +23,8 @@ open, repaired once with the books told and invoiced once.
 - A product's warranty months are 0 to 120.
 - An order belongs to the company of the shelf its parts come from (spec 189);
   its quote, its removed parts and its product's trip are read through it.
+  What is written from it is that company's too, whichever company the person
+  has open: the goods it moves, the customer's quote and the invoice.
 - Every write names the version it read.
 
 ## The rules in Rust
@@ -41,7 +43,8 @@ open, repaired once with the books told and invoiced once.
   `repair.cost` (621), the others `repair.warranty` (770), both out of 153
   (417). A part short puts back the rest and the order under repair.
 - The invoice: a repaired order's charged lines as an invoice draft for its
-  customer through invoice's `draft`, then marked at the version read;
+  customer through invoice's
+  `draft_in_company`, then marked at the version read;
   marked meanwhile, the draft is thrown away. One per order.
 - The customer's quote (spec 178, C36) lists the chargeable lines and is
   sent once through sales; accepting it records the customer's yes once.
@@ -61,5 +64,5 @@ Cancel, Make the invoice); a batch's or serial's repairs on its screen.
 
 ## Tested
 
-`tests/rules.rs`, `tests/customer.rs`, `src/apps/server/src/repair_walks.rs` and
+`tests/rules.rs`, `tests/customer.rs`, `tests/company.rs`, `src/apps/server/src/repair_walks.rs` and
 `src/apps/web/tests/repair.spec.ts` (at a phone's width and a laptop's).

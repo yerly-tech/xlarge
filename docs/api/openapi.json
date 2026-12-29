@@ -14805,7 +14805,7 @@
     {
       "name": "stock.set_reorder_rule",
       "module": "stock",
-      "summary": "Set the minimum and maximum a product is replenished between",
+      "summary": "Set the minimum and maximum a product is replenished between, in the company worked in",
       "permission": "stock.write",
       "kind": "write",
       "confirm": false

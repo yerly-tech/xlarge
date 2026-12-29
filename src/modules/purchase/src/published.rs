@@ -181,7 +181,8 @@ pub async fn raise_dropship(
 ///
 /// One service line at the fee given, in the workspace's currency. The
 /// line's VAT rate is a placeholder of nought: the supplier's invoice
-/// carries the VAT. Answers the order's id.
+/// carries the VAT. It is `company`'s, as the work it pays for is. Answers
+/// the order's id.
 pub async fn raise_service(
     ctx: &Ctx,
     partner: &str,
@@ -189,8 +190,9 @@ pub async fn raise_service(
     qty: Decimal,
     unit_price: Decimal,
     origin: &str,
+    company: &str,
 ) -> Result<String> {
-    crate::orders::raise_service(ctx, partner, sku, qty, unit_price, origin).await
+    crate::orders::raise_service(ctx, partner, sku, qty, unit_price, origin, company).await
 }
 
 /// Store the supplier's e-despatch number on a dropship order (spec 178, C18).

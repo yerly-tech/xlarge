@@ -289,13 +289,35 @@ esign's tests holds these rules, and the upgrade from schema version 3.
 
 2026-12-29 (spec 189): a repair order and an order to a subcontractor belong
 to the company of the shelf their goods leave, and the books are told that
-company. A repair's quote, its removed parts and its product's trip, and what
+company. The goods either moves, a repair's quote and invoice and the purchase
+order for a subcontractor's fee are that company's too, whichever company the
+person has open. Goods at a subcontractor are the sender's: each company sends
+to its own place for them, in its own warehouse, made when it first sends, and
+the first company to the one they were registered with
+(`stock.company_has_no_warehouse` where a company has none to make it in). A
+repair's quote, its removed parts and its product's trip, and what
 a subcontractor says came back, are reached through the order. Another
 company's is answered as one that is not there (`repair.no_such_order`,
 `subcontracting.no_such_order`). A subcontractor's own link carries no person
 and shows every company's orders to them. `company.rs` in the tests of repair
-and subcontracting holds these rules, and the upgrades from schema versions 2
-and 4.
+and subcontracting holds these rules, and the upgrades from schema versions 2,
+4 and 5.
+
+2026-12-29 (spec 189): a dealer's order belongs to its sales order's company,
+and until it has one to the company that would be made in. A person reads their
+own companies' orders and what those hold; the dealer's own link finds every
+order made through it, and the credit limit is the dealer's across the
+workspace. A posted letter and a printed order belong to the company of the
+order, of the record the letter is about, or else of the file it posts, and a
+second press finds only that company's. `company.rs` in the tests of dealers and
+documents holds these rules, and the upgrades from schema versions 3 and 4.
+
+2026-12-29 (spec 189): a product's minimum and maximum belong to the company
+they are set in and are measured against that company's shelves. Those from
+before are kept by every company that has a warehouse.
+`a_minimum_is_kept_against_its_own_company_s_shelves` and
+`a_minimum_from_before_is_kept_by_each_company_with_a_warehouse` in stock's
+tests hold these rules.
 
 ## auth
 

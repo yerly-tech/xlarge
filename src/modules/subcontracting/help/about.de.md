@@ -18,4 +18,5 @@ Ein **Lohnfertiger** ist ein Lieferant, der für das Unternehmen Ware aus dessen
 - Das Senden schreibt eine Bestellung für die Dienstleistung Lohnfertigung. Die Stückkosten der Ware sind die Komponenten plus diese Gebühr. Die Umsatzsteuer steht auf der Rechnung des Lieferanten. Ein Steuerabzug auf dieser Rechnung wird noch nicht gebucht.
 - Die Gebühr wird in den Büchern dem Lohnfertiger geschuldet: auf den Wert der Ware (153) gegen die Verbindlichkeiten aus Lieferungen (320).
 - Ein Auftrag wird einmal empfangen; ein Entwurf kann storniert werden, ein gesendeter wird empfangen.
+- Bei mehreren Unternehmen hat jedes seinen eigenen Ort beim Lohnfertiger; er entsteht beim ersten Senden. Eröffnen Sie vor dem ersten Auftrag ein Lager für das Unternehmen.
 - Eine Komponente mit Chargen wird aus der Charge gesendet, die zuerst abläuft und genug hat.

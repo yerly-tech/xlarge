@@ -113,7 +113,7 @@ pub(crate) const WORKSPACE: &[(&str, &str)] = &[
          product_category product_combo_choice product_combo_group product_related \
          product_tag product_tag_link product_variant stock_carrier stock_carrier_band \
          stock_item stock_kit stock_lot stock_lot_event stock_package_type \
-         stock_reorder_rule stock_serial stock_storage_category uom uom_symbol_attempt \
+         stock_serial stock_storage_category uom uom_symbol_attempt \
          uom_symbol_pass",
     ),
     (
@@ -160,8 +160,8 @@ pub(crate) const WORKSPACE: &[(&str, &str)] = &[
          appointment appointment_settings appointment_slot appointment_taker_day \
          appointment_type calendar_event calendar_invite contract \
          contract_amendment dealer dealer_brand dealer_business dealer_code dealer_key \
-         dealer_lead dealer_link dealer_order dealer_price dealer_tier dealer_turn \
-         dispatch document document_folder document_folder_lock document_in_folder \
+         dealer_lead dealer_link dealer_price dealer_tier dealer_turn \
+         document document_folder document_folder_lock document_in_folder \
          document_reading document_revision erp_import_link event event_answer event_booth \
          event_booth_booking event_booth_hold event_booth_type event_mail event_mail_sent \
          event_pass event_question event_question_answer event_registration event_session \

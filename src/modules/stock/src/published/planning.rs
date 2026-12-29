@@ -119,10 +119,25 @@ pub async fn plan_levels(handle: &Handle, product: Option<&str>) -> Result<Vec<P
         .collect())
 }
 
-/// The internal place a subcontractor holds (spec 117), made the first time
-/// it is asked for: its code.
-pub async fn subcontractor_place(handle: &Handle, partner: &str, name: &str) -> Result<String> {
-    crate::actions::held_place(handle, partner, name).await
+/// The internal place a subcontractor holds for one company (spec 117), made
+/// the first time it is asked for: its code.
+pub async fn subcontractor_place(
+    handle: &Handle,
+    partner: &str,
+    name: &str,
+    company: &str,
+) -> Result<String> {
+    crate::actions::held_place(handle, partner, name, company).await
+}
+
+/// The place each of these subcontractors holds for one company, by partner.
+/// One that company has not sent to is not in the answer.
+pub async fn subcontractor_places(
+    handle: &Handle,
+    partners: &[String],
+    company: &str,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    crate::actions::held_by(handle, partners, company).await
 }
 
 /// Goods moved from one internal place to another (spec 117: components
