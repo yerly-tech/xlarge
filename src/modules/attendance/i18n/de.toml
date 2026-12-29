@@ -100,6 +100,7 @@
 "attendance.field.delegate" = "Stellvertreter"
 "attendance.example.delegate" = "Entscheidet meine Freigaben während meines Urlaubs"
 "attendance.text.delegation_ends_with_it" = "Diese Vertretung endet mit dem Urlaub."
+"attendance.text.lends_nothing" = "Mit diesem Urlaub geht keine Freigabebefugnis auf den Stellvertreter über. Wer im Urlaub ist, kann sie unter „Vertretungen“ übertragen."
 "attendance.field.days" = "Tage"
 "attendance.field.state" = "Stand"
 "attendance.field.person" = "Person"

@@ -100,6 +100,7 @@
 "attendance.field.delegate" = "Vekil"
 "attendance.example.delegate" = "İzin boyunca onaylarım"
 "attendance.text.delegation_ends_with_it" = "Bu devir izinle birlikte biter."
+"attendance.text.lends_nothing" = "Bu izinle vekile onay yetkisi geçmez. İzne çıkan kişi yetkisini Onay devirleri ekranından devredebilir."
 "attendance.field.days" = "Gün"
 "attendance.field.state" = "Durum"
 "attendance.field.person" = "Kişi"

@@ -58,6 +58,13 @@ pub struct Leave {
     /// The leave was approved with a delegate who is no longer here, so no
     /// delegation was written (spec 167). The approval says so plainly.
     pub delegate_gone: bool,
+    /// The person it names decides its person's approvals while it runs, once
+    /// it is approved.
+    pub lends: bool,
+    /// It names somebody and lends them nothing: they are gone, what was lent
+    /// has ended, or the leave was asked for before the platform kept in whose
+    /// session. Said to whoever approves, before and after.
+    pub lends_nothing: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -26,9 +26,9 @@ pub(crate) const WORKSPACE: &[(&str, &str)] = &[
     ),
     (
         "The server's own counters, keys, queues and locks. No screen lists them.",
-        "audit_open calendar_cursor call_count door_count door_key \
+        "audit_open calendar_cursor call_count delegation_asked door_count door_key \
          erasure_counter import_claim inbound_count job lending lending_slot lending_use \
-         mail_count meaning_vector number_series retry_key script_claim",
+         mail_count meaning_vector number_series owner_leaving retry_key script_claim",
     ),
     (
         "A row two writes meet on, so that one waits for the other. Its id says what they \

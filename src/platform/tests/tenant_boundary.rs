@@ -1312,10 +1312,17 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "platform/src/delegation.rs",
+        "concat",
+        "`concat!` takes literals alone, or the compiler refuses it: the rule \
+         that says who else may be in the session, and the delegation's row; \
+         every value is bound",
+    ),
+    (
+        "platform/src/delegation.rs",
         "body",
-        "`lend_for_leave` builds one batch from its own string literals and \
-         the module's leave update, a `&'static str` handed to it like an \
-         `EffectDef` body, so it is the build's words and never a caller's; \
+        "`ask_for_leave`, `lend_for_leave` and `end_for_leave` each build \
+         one batch from their own string literals and the module's leave update, \
+         a `&'static str` handed to them like an `EffectDef` body, so it is the build's words and never a caller's; \
          the lender, delegate, days, instants and every value the update reads \
          are bound (spec 167)",
     ),

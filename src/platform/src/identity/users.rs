@@ -309,6 +309,10 @@ macro_rules! end_what_others_hold {
                  WHERE user IN $whom AND revoked_at = NONE AND ",
             crate::identity::mark_ends!(crate::identity::key_mark!(), "$in_office"),
             ";
+             UPDATE approval_delegation, delegation_asked SET ended_at = time::now()
+                 WHERE ended_at = NONE AND lender IN $whom AND ",
+            crate::identity::mark_ends!("(given ?? '')", "$spared"),
+            ";
              LET $lost = array::distinct(array::concat($given, $passkeys, $sessions));"
         )
     };

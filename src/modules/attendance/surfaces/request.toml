@@ -70,7 +70,14 @@ id = "delegate_ends"
 type = "Text"
 parent = "root"
 code = "attendance.text.delegation_ends_with_it"
-when = "/request/delegate"
+when = "/request/lends"
+
+[[components]]
+id = "lends_nothing"
+type = "Text"
+parent = "root"
+code = "attendance.text.lends_nothing"
+when = "/request/lendsNothing"
 
 [[components]]
 id = "card"

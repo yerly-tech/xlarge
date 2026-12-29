@@ -193,6 +193,32 @@ async fn a_cafe_s_sandbox_switches_roles_and_ends_at_once() {
     let (status, _) = action(&owner, "shell.describe", serde_json::json!({})).await;
     assert_eq!(status, 200, "the owner's session goes on");
 
+    // A leave asked for in the sandbox lends the visitor's approvals.
+    xlarge_platform::entitlement::grant(&db, &key, "attendance", None, None)
+        .await
+        .expect("attendance is on");
+    // The café does not come with it, so its tables are made too.
+    let sandbox = xlarge_platform::db::TenantId::parse(&key).expect("a workspace");
+    let handle = db.tenant(&sandbox).await.expect("the sandbox");
+    xlarge_module_attendance::migrate(&handle)
+        .await
+        .expect("its tables");
+    let asking = serde_json::json!({ "kind": "sick", "from": "2099-06-15", "to": "2099-06-19",
+        "delegate": "manager.demo@example.com" });
+    let (status, asked) = action(&owner, "attendance.ask_leave", asking).await;
+    assert_eq!(
+        (status, &asked["lends"]),
+        (200, &serde_json::json!(true)),
+        "{asked}"
+    );
+    let at = serde_json::json!({ "id": asked["id"], "version": asked["version"] });
+    let (status, approved) = action(&owner, "attendance.approve", at).await;
+    assert_eq!(
+        (status, approved["state"].as_str()),
+        (200, Some("approved"))
+    );
+    assert_eq!(approved["lendsNothing"], false, "{approved}");
+
     // Switched to staff in the same sandbox: staff's menu, and the owner's
     // session ended.
     let (status, switched) = send(

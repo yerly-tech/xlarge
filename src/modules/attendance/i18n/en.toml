@@ -100,6 +100,7 @@
 "attendance.field.delegate" = "Delegate"
 "attendance.example.delegate" = "Decides my approvals while I am on leave"
 "attendance.text.delegation_ends_with_it" = "This delegation ends with the leave."
+"attendance.text.lends_nothing" = "The delegate gets no approval authority from this leave. The person on leave can lend it under Delegations."
 "attendance.field.days" = "Days"
 "attendance.field.state" = "State"
 "attendance.field.person" = "Person"

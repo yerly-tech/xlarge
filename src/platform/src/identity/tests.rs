@@ -267,5 +267,5 @@ fn an_owner_leaves_in_as_many_statements_however_many_people_there_are() {
     let count = |word: &str| text.split_whitespace().filter(|one| *one == word).count();
     assert_eq!(count("FOR"), 0, "a statement for each person: {text}");
     let writes = count("(UPDATE") + count("UPDATE") + count("(DELETE") + count("DELETE");
-    assert_eq!(writes, 14, "{text}");
+    assert_eq!(writes, 15, "{text}");
 }

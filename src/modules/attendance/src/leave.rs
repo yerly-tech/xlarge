@@ -9,10 +9,11 @@
 
 use chrono::{Datelike, NaiveDate, NaiveTime};
 use rust_decimal::Decimal;
+use serde_json::json;
 use surrealdb::types::SurrealValue;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
-use xlarge_platform::delegation::{self, LeaveLending};
+use xlarge_platform::delegation::{self, LeaveAsked, LeaveLending};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 use xlarge_platform::wire::tidy;
@@ -27,6 +28,24 @@ pub const KINDS: [&str; 4] = ["annual", "sick", "unpaid", "other"];
 /// The longest one request is: a year and a day.
 const MOST_DAYS: i64 = 366;
 
+/// A leave asked for: refused when it overlaps one of the person's that is
+/// asked or approved. `$delegate` and `$leave` are the platform's.
+const ASKED: &str = "UPSERT type::record('attendance_turn', $me) SET turns += 1;
+     IF count(SELECT VALUE id FROM leave_request
+         WHERE person = type::record('app_user', $me)
+           AND state IN ['asked', 'first_approved', 'approved']
+           AND from_day <= $to AND to_day >= $from_day) > 0 {
+         THROW '{\"code\":\"attendance.overlaps\",\"field\":\"from\"}'
+     };
+     CREATE type::record('leave_request', $leave) SET person = type::record('app_user', $me),
+         kind = $kind, leave_type = $type_key ?? NONE, unit = $unit,
+         from_time = $from_time ?? NONE, to_time = $to_time ?? NONE,
+         hours = IF ($hours ?? NONE) = NONE THEN NONE ELSE <decimal>$hours END,
+         steps = $steps, from_day = $from_day, to_day = $to, half_first = $half_first,
+         half_last = $half_last, days = <decimal>$days, note = $note ?? NONE,
+         delegate = IF ($delegate ?? NONE) = NONE THEN NONE
+                    ELSE type::record('app_user', $delegate) END;";
+
 /// The leave's own update when an approval writes its delegation (spec 167):
 /// one statement list handed to `delegation::lend_for_leave`, where
 /// `$delegation` is the row it wrote or NONE. It is the same guard the plain
@@ -36,6 +55,13 @@ const APPROVED_WITH_DELEGATION: &str =
     "LET $moved = (UPDATE type::record('leave_request', $leave) SET
      state = 'approved', reason = NONE, decided_by = type::record('app_user', $decider),
      decided_at = time::now(), version = version + 1, delegation = $delegation
+     WHERE version = $version AND state IN ['asked', 'first_approved'] RETURN VALUE id);
+     IF array::len($moved) = 0 { THROW '{\"code\":\"attendance.stale\",\"field\":\"version\"}' };";
+
+/// Refused, or approved where nobody is named to lend to, by the same guard.
+const DECIDED: &str = "LET $moved = (UPDATE type::record('leave_request', $leave) SET
+     state = $to, reason = $reason ?? NONE, decided_by = type::record('app_user', $decider),
+     decided_at = time::now(), version = version + 1
      WHERE version = $version AND state IN ['asked', 'first_approved'] RETURN VALUE id);
      IF array::len($moved) = 0 { THROW '{\"code\":\"attendance.stale\",\"field\":\"version\"}' };";
 
@@ -263,15 +289,30 @@ pub async fn leave(ctx: &Ctx, id: &str) -> Result<Leave> {
         return Err(AppError::not_found("attendance.no_such_request").with("id", id));
     }
     let today = today(ctx);
+    // Whether the person it names gets, or got, anything of it.
+    let approved = row.state == "approved";
+    let awaiting = matches!(row.state.as_str(), "asked" | "first_approved");
+    let named = row.delegate_id.as_deref().filter(|_| approved || awaiting);
+    let (gone, lends) = match named {
+        None => (false, false),
+        Some(delegate) => {
+            let found =
+                delegation::leave_lends(ctx.handle(), id, delegate, row.delegation.as_deref())
+                    .await?;
+            // A row the approval wrote stays theirs to use when they are back.
+            let gone = found.gone && row.delegation.is_none();
+            (gone, found.lends && !gone)
+        }
+    };
     Ok(Leave {
         asked: row.state == "asked",
-        awaiting: matches!(row.state.as_str(), "asked" | "first_approved"),
+        awaiting,
         withdrawable: row.person == ctx.actor()
             && matches!(row.state.as_str(), "asked" | "first_approved" | "approved")
             && row.from_day.as_str() > today.as_str(),
-        delegate_gone: row.state == "approved"
-            && row.delegate_id.is_some()
-            && row.delegation.is_none(),
+        delegate_gone: approved && gone,
+        lends,
+        lends_nothing: named.is_some() && !lends,
         row,
     })
 }
@@ -371,42 +412,31 @@ pub async fn ask(ctx: &Ctx, input: Asking) -> Result<Leave> {
             .on_field("to"));
     }
     let id = ids::new_id();
-    ctx.handle()
-        .guarded(
-            "UPSERT type::record('attendance_turn', $me) SET turns += 1;
-             IF count(SELECT VALUE id FROM leave_request
-                 WHERE person = type::record('app_user', $me)
-                   AND state IN ['asked', 'first_approved', 'approved']
-                   AND from_day <= $to AND to_day >= $from) > 0 {
-                 THROW '{\"code\":\"attendance.overlaps\",\"field\":\"from\"}'
-             };
-             CREATE type::record('leave_request', $id) SET person = type::record('app_user', $me),
-                 kind = $kind, leave_type = $type_key ?? NONE, unit = $unit,
-                 from_time = $from_time ?? NONE, to_time = $to_time ?? NONE,
-                 hours = IF ($hours ?? NONE) = NONE THEN NONE ELSE <decimal>$hours END,
-                 steps = $steps, from_day = $from, to_day = $to, half_first = $half_first,
-                 half_last = $half_last, days = <decimal>$days, note = $note ?? NONE,
-                 delegate = IF ($delegate ?? NONE) = NONE THEN NONE
-                            ELSE type::record('app_user', $delegate) END;",
-        )
-        .bind("id", &id)
-        .bind("me", ctx.actor())
-        .bind("kind", &kind)
-        .bind("type_key", kept_type.as_ref().map(|kept| kept.key.clone()))
-        .bind("unit", &unit)
-        .bind("from_time", from_time)
-        .bind("to_time", to_time)
-        .bind("hours", hours.map(|hours| hours.to_string()))
-        .bind("steps", steps)
-        .bind("from", from.format("%Y-%m-%d").to_string())
-        .bind("to", to.format("%Y-%m-%d").to_string())
-        .bind("half_first", half_first)
-        .bind("half_last", half_last)
-        .bind("days", days.to_string())
-        .bind("note", tidy(input.note))
-        .bind("delegate", delegate)
-        .run()
-        .await?;
+    delegation::ask_for_leave(
+        ctx,
+        LeaveAsked {
+            leave: &id,
+            delegate: delegate.as_deref(),
+            update: ASKED,
+            binds: vec![
+                ("me", json!(ctx.actor())),
+                ("kind", json!(kind)),
+                ("type_key", json!(kept_type.as_ref().map(|kept| &kept.key))),
+                ("unit", json!(unit)),
+                ("from_time", json!(from_time)),
+                ("to_time", json!(to_time)),
+                ("hours", json!(hours.map(|hours| hours.to_string()))),
+                ("steps", json!(steps)),
+                ("from_day", json!(from.format("%Y-%m-%d").to_string())),
+                ("to", json!(to.format("%Y-%m-%d").to_string())),
+                ("half_first", json!(half_first)),
+                ("half_last", json!(half_last)),
+                ("days", json!(days.to_string())),
+                ("note", json!(tidy(input.note))),
+            ],
+        },
+    )
+    .await?;
     leave(ctx, &id).await
 }
 
@@ -447,6 +477,7 @@ async fn decide(ctx: &Ctx, at: At, to: &str, reason: Option<String>) -> Result<L
             ctx,
             LeaveLending {
                 lender: &was.person,
+                leave: &at.id,
                 delegate: Some(delegate),
                 from: a_day(&was.from_day, "from")?,
                 to: a_day(&was.to_day, "to")?,
@@ -456,30 +487,29 @@ async fn decide(ctx: &Ctx, at: At, to: &str, reason: Option<String>) -> Result<L
                 ended_by: ctx.actor(),
                 update: APPROVED_WITH_DELEGATION,
                 binds: vec![
-                    ("leave", serde_json::json!(at.id)),
-                    ("version", serde_json::json!(at.version)),
-                    ("decider", serde_json::json!(ctx.actor())),
+                    ("version", json!(at.version)),
+                    ("decider", json!(ctx.actor())),
                 ],
             },
         )
         .await?;
     } else {
-        handle
-            .guarded(
-                "LET $moved = (UPDATE type::record('leave_request', $id) SET state = $to,
-                     reason = $reason ?? NONE, decided_by = type::record('app_user', $me),
-                     decided_at = time::now(), version = version + 1
-                     WHERE version = $version AND state IN ['asked', 'first_approved']
-                     RETURN VALUE id);
-                 IF array::len($moved) = 0 { THROW '{\"code\":\"attendance.stale\",\"field\":\"version\"}' };",
-            )
-            .bind("id", &at.id)
-            .bind("version", at.version)
-            .bind("to", to)
-            .bind("reason", reason)
-            .bind("me", ctx.actor())
-            .run()
-            .await?;
+        delegation::end_for_leave(
+            ctx,
+            delegation::LeaveEnding {
+                leave: &at.id,
+                delegation: None,
+                ended_by: ctx.actor(),
+                update: DECIDED,
+                binds: vec![
+                    ("version", json!(at.version)),
+                    ("to", json!(to)),
+                    ("reason", json!(reason)),
+                    ("decider", json!(ctx.actor())),
+                ],
+            },
+        )
+        .await?;
     }
     leave(ctx, &at.id).await
 }
@@ -519,13 +549,11 @@ pub async fn withdraw(ctx: &Ctx, at: At) -> Result<Leave> {
     delegation::end_for_leave(
         ctx,
         delegation::LeaveEnding {
+            leave: &at.id,
             delegation: was.row.delegation.as_deref(),
             ended_by: ctx.actor(),
             update: WITHDRAWN,
-            binds: vec![
-                ("leave", serde_json::json!(at.id)),
-                ("version", serde_json::json!(at.version)),
-            ],
+            binds: vec![("version", json!(at.version))],
         },
     )
     .await?;
@@ -579,10 +607,9 @@ pub async fn shorten(ctx: &Ctx, input: Shortening) -> Result<Leave> {
     ctx.remember(&was.row);
     let to_day = to.format("%Y-%m-%d").to_string();
     let binds = vec![
-        ("leave", serde_json::json!(input.id)),
-        ("version", serde_json::json!(input.version)),
-        ("to", serde_json::json!(to_day)),
-        ("days", serde_json::json!(days.to_string())),
+        ("version", json!(input.version)),
+        ("to", json!(to_day)),
+        ("days", json!(days.to_string())),
     ];
     match (
         was.row.delegation.as_deref(),
@@ -593,6 +620,7 @@ pub async fn shorten(ctx: &Ctx, input: Shortening) -> Result<Leave> {
                 ctx,
                 LeaveLending {
                     lender: &was.row.person,
+                    leave: &input.id,
                     delegate: Some(delegate),
                     from,
                     to,
@@ -610,6 +638,7 @@ pub async fn shorten(ctx: &Ctx, input: Shortening) -> Result<Leave> {
             delegation::end_for_leave(
                 ctx,
                 delegation::LeaveEnding {
+                    leave: &input.id,
                     delegation,
                     ended_by: ctx.actor(),
                     update: SHORTENED,

@@ -330,7 +330,7 @@ fn colons_tight(text: &str) -> String {
 ///
 /// The later entries are not named in the spec's list. A secret-shaped field
 /// on each one is why they are here.
-pub const PRIVATE: [&str; 71] = [
+pub const PRIVATE: [&str; 73] = [
     "app_user",
     "session",
     "login_code",
@@ -341,6 +341,10 @@ pub const PRIVATE: [&str; 71] = [
     // A forgotten-password token, stored only as a hash (spec 178).
     "password_reset",
     "door_key",
+    // When an owner last stopped being one: a row two of them collide on.
+    "owner_leaving",
+    // Who else could have asked for a leave that waits: no list shows it.
+    "delegation_asked",
     "api_key",
     "authenticator",
     "authenticator_setup",

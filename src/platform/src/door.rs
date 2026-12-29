@@ -51,9 +51,11 @@ pub fn window_of(now: DateTime<Utc>) -> DateTime<Utc> {
 /// sealed under this server's key and asked for again where a takeout is
 /// restored (spec 033), and the calls a lending spent an hour, which mean
 /// nothing an hour later. Their definitions travel; their rows do not.
-pub const KEPT_OUT: [&str; 37] = [
+pub const KEPT_OUT: [&str; 38] = [
     // A running import belongs to its source process, never a restored copy.
     "_backfill_import",
+    // The row two owners who leave at once collide on. A copy needs none.
+    "owner_leaving",
     "door_count",
     "call_count",
     // How many letters one sender handed this hour (spec 195). A digest of

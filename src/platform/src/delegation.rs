@@ -176,13 +176,21 @@ pub async fn lend(ctx: &Ctx, input: Lending) -> Result<Delegation> {
     };
     let id = crate::ids::new_id();
     handle
-        .guarded(
+        .guarded(concat!(
+            crate::identity::who_else_knows!(),
             "CREATE type::record('approval_delegation', $id) SET
                  lender = type::record('app_user', $lender),
                  delegate = type::record('app_user', $delegate),
                  starts_on = $starts_on, ends_on = $ends_on,
                  starts_at = <datetime> $starts_at, ends_at = <datetime> $ends_at,
-                 reason = $reason;",
+                 reason = $reason, given = $mark;"
+        ))
+        .bind(
+            "from",
+            ctx.principal()
+                .session
+                .as_deref()
+                .map_or_else(|| serde_json::json!({}), crate::identity::made_in),
         )
         .bind("id", id.clone())
         .bind("lender", ctx.principal().user.clone())
@@ -209,12 +217,16 @@ pub async fn lend(ctx: &Ctx, input: Lending) -> Result<Delegation> {
 ///
 /// Unlike [`lend`], a range whose end has gone by is written: a leave approved
 /// late is still the leave's range, it simply never runs. A person who is gone
-/// by approval writes no row, and the leave is approved all the same. The
+/// by approval writes no row, and the leave is approved all the same. So is a
+/// leave asked for before version 117: nothing says whose session it was asked
+/// in, so it lends nothing, and its person can lend by hand. The
 /// checks it shares with [`lend`] — another person, an end not before its
 /// start — are the ones the schema and the caller already keep.
 pub struct LeaveLending<'a> {
     /// The leave's person, whose authority is lent.
     pub lender: &'a str,
+    /// The leave, whose id what was kept at the ask is under.
+    pub leave: &'a str,
     /// The person named at the ask, or none when they are gone.
     pub delegate: Option<&'a str>,
     pub from: chrono::NaiveDate,
@@ -229,6 +241,95 @@ pub struct LeaveLending<'a> {
     pub update: &'static str,
     /// What `update` reads, bound with values.
     pub binds: Vec<(&'static str, serde_json::Value)>,
+}
+
+/// Sets `$kept`: what was kept when the leave was asked for ([`ask_for_leave`]),
+/// taken from its row, or, for a shorter range, what the row it replaces says.
+/// What ended does not run again. The row is deleted, not only read, so a
+/// change of role that ends it at this moment collides with this transaction.
+const KEPT_AT_THE_ASK: &str = "LET $kept = IF ($end ?? NONE) = NONE {
+         (DELETE type::record('delegation_asked', $leave) RETURN BEFORE)[0]
+     } ELSE {
+         (SELECT given, ended_at FROM type::record('approval_delegation', $end))[0]
+     };";
+
+/// A leave asked for, with the person it names to approve meanwhile. Naming
+/// one is lending to them, so the mark is taken now, in the session or with
+/// the key that asks, as [`lend`] takes it. It waits in `delegation_asked`
+/// under the leave's own id, where it lends nothing, and ends as what is lent
+/// does. `update` writes the leave, in the same transaction.
+pub struct LeaveAsked<'a> {
+    pub leave: &'a str,
+    /// The person named, or none: then nothing is kept.
+    pub delegate: Option<&'a str>,
+    pub update: &'static str,
+    pub binds: Vec<(&'static str, serde_json::Value)>,
+}
+
+pub async fn ask_for_leave(ctx: &Ctx, asked: LeaveAsked<'_>) -> Result<()> {
+    let here = ctx.principal().session.as_deref();
+    let from = here
+        .filter(|_| asked.delegate.is_some())
+        .map_or_else(|| serde_json::json!({}), crate::identity::made_in);
+    let body = format!(
+        "{}
+         IF ($delegate ?? NONE) != NONE {{
+             CREATE type::record('delegation_asked', $leave) SET
+                 lender = type::record('app_user', $lender), given = $mark;
+         }};
+         {}",
+        crate::identity::who_else_knows!(),
+        asked.update
+    );
+    let mut guarded = ctx
+        .handle()
+        .guarded(body)
+        .bind("from", from)
+        .bind("leave", asked.leave.to_string())
+        .bind("lender", ctx.principal().user.clone())
+        .bind("delegate", asked.delegate.map(str::to_string));
+    for (name, value) in asked.binds {
+        guarded = guarded.bind(name, value);
+    }
+    guarded.run().await?;
+    Ok(())
+}
+
+/// What the person a leave names has of it.
+#[derive(Debug, Clone, Copy, Deserialize, SurrealValue)]
+pub struct LeaveLends {
+    /// They can no longer sign in here.
+    pub gone: bool,
+    /// What was kept at the ask, or written by the approval, has not ended.
+    pub lends: bool,
+}
+
+pub async fn leave_lends(
+    handle: &Handle,
+    leave: &str,
+    delegate: &str,
+    delegation: Option<&str>,
+) -> Result<LeaveLends> {
+    let (table, id) = delegation.map_or(("delegation_asked", leave), |id| {
+        ("approval_delegation", id)
+    });
+    let mut response = handle
+        .conn()
+        .query(
+            "RETURN {
+                 gone: array::len((SELECT VALUE id FROM type::record('app_user', $delegate)
+                     WHERE state NOT IN ['disabled', 'deleted'])) = 0,
+                 lends: array::len((SELECT VALUE id FROM type::record($table, $id)
+                     WHERE ended_at = NONE)) > 0
+             }",
+        )
+        .bind(("delegate", delegate.to_string()))
+        .bind(("table", table))
+        .bind(("id", id.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let found: Option<LeaveLends> = response.take(0).map_err(AppError::from)?;
+    found.ok_or_else(|| AppError::internal("db.unexpected"))
 }
 
 pub async fn lend_for_leave(ctx: &Ctx, lending: LeaveLending<'_>) -> Result<Option<Delegation>> {
@@ -268,7 +369,8 @@ pub async fn lend_for_leave(ctx: &Ctx, lending: LeaveLending<'_>) -> Result<Opti
     let reason = format!("Leave, {starts_on} to {ends_on}");
     let id = crate::ids::new_id();
     let body = format!(
-        "IF ($end ?? NONE) != NONE {{
+        "{KEPT_AT_THE_ASK}
+         IF ($end ?? NONE) != NONE {{
              UPDATE type::record('approval_delegation', $end) SET
                  ended_at = time::now(), ended_by = type::record('app_user', $ended_by)
                  WHERE ended_at = NONE;
@@ -279,7 +381,7 @@ pub async fn lend_for_leave(ctx: &Ctx, lending: LeaveLending<'_>) -> Result<Opti
          LET $gone = IF $delegate = NONE THEN true
              ELSE array::len((SELECT VALUE id FROM app_user
                  WHERE id = $delegate AND state IN ['disabled', 'deleted'])) > 0 END;
-         LET $delegation = IF $gone THEN NONE
+         LET $delegation = IF $gone OR $kept = NONE THEN NONE
              ELSE type::record('approval_delegation', $new_id) END;
          IF $delegation != NONE {{
              CREATE $delegation SET
@@ -287,7 +389,8 @@ pub async fn lend_for_leave(ctx: &Ctx, lending: LeaveLending<'_>) -> Result<Opti
                  delegate = $delegate,
                  starts_on = $starts_on, ends_on = $ends_on,
                  starts_at = <datetime> $starts_at, ends_at = <datetime> $ends_at,
-                 reason = $delegation_reason;
+                 reason = $delegation_reason, given = $kept.given,
+                 ended_at = $kept.ended_at;
          }};
          {update}
          RETURN {{ delegation: IF $delegation = NONE THEN NONE
@@ -300,6 +403,7 @@ pub async fn lend_for_leave(ctx: &Ctx, lending: LeaveLending<'_>) -> Result<Opti
         .bind("new_id", id)
         .bind("delegate_id", lending.delegate.map(str::to_string))
         .bind("lender", lending.lender.to_string())
+        .bind("leave", lending.leave.to_string())
         .bind("end", lending.end.map(str::to_string))
         .bind("ended_by", lending.ended_by.to_string())
         .bind("starts_on", starts_on)
@@ -323,10 +427,12 @@ pub async fn lend_for_leave(ctx: &Ctx, lending: LeaveLending<'_>) -> Result<Opti
 }
 
 /// One transaction that ends a leave's delegation and moves the leave, for a
-/// withdrawal (spec 167). `update` is the module's own body, spliced the way
-/// [`lend_for_leave`] splices it. A row already ended is left alone, and the
-/// leave still moves.
+/// withdrawal, a refusal and an approval that lends nothing (spec 167), and
+/// leaves nothing of what was kept at the ask. `update` is the module's own
+/// body, spliced the way [`lend_for_leave`] splices it. A row already ended is
+/// left alone, and the leave still moves.
 pub struct LeaveEnding<'a> {
+    pub leave: &'a str,
     /// The delegation the leave points at, or none for an asked leave.
     pub delegation: Option<&'a str>,
     pub ended_by: &'a str,
@@ -336,7 +442,8 @@ pub struct LeaveEnding<'a> {
 
 pub async fn end_for_leave(ctx: &Ctx, ending: LeaveEnding<'_>) -> Result<()> {
     let body = format!(
-        "IF ($delegation ?? NONE) != NONE {{
+        "DELETE type::record('delegation_asked', $leave);
+         IF ($delegation ?? NONE) != NONE {{
              UPDATE type::record('approval_delegation', $delegation) SET
                  ended_at = time::now(), ended_by = type::record('app_user', $ended_by)
                  WHERE ended_at = NONE;
@@ -347,6 +454,7 @@ pub async fn end_for_leave(ctx: &Ctx, ending: LeaveEnding<'_>) -> Result<()> {
     let mut guarded = ctx
         .handle()
         .guarded(body)
+        .bind("leave", ending.leave.to_string())
         .bind("delegation", ending.delegation.map(str::to_string))
         .bind("ended_by", ending.ended_by.to_string());
     for (name, value) in ending.binds {

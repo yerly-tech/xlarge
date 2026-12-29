@@ -137,6 +137,12 @@ DEFINE FIELD OVERWRITE digest_sent_on ON app_user TYPE option<string>
 DEFINE FIELD OVERWRITE language ON app_user TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*$');
 
+-- When an owner last stopped being one. One row, `last`, which every owner's
+-- leaving writes: two who leave at the same moment write the same row, so the
+-- second runs again and counts the owners the first one left (version 116).
+DEFINE TABLE OVERWRITE owner_leaving SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE at ON owner_leaving TYPE datetime;
+
 -- A tenant without an owner is a tenant nobody can administer. The rule is
 -- here rather than in a handler because there are already three ways to change
 -- a role and there will be more.
@@ -146,6 +152,7 @@ DEFINE EVENT OVERWRITE last_owner_stays ON TABLE app_user
               OR ($before.state = "active" AND $after.state != "active" AND $after.role = "owner")))
         OR ($event = "DELETE" AND $before.role = "owner")
     THEN {
+        UPSERT type::record('owner_leaving', 'last') SET at = time::now();
         LET $owners = count(SELECT id FROM app_user WHERE role = "owner" AND state = "active");
         -- Alone, the last owner may delete their own account (spec 014, the
         -- company's rule on closing an account): there is nobody left to administer the workspace
@@ -1304,6 +1311,9 @@ DEFINE FIELD OVERWRITE reason ON approval_delegation TYPE string READONLY
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE FIELD OVERWRITE ended_at ON approval_delegation TYPE option<datetime>;
 DEFINE FIELD OVERWRITE ended_by ON approval_delegation TYPE option<record<app_user>>;
+-- Who else could have been in the session it was lent in (version 116), as
+-- `api_key.given` says it: it ends with that session's password.
+DEFINE FIELD OVERWRITE given ON approval_delegation TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE created_at ON approval_delegation TYPE datetime DEFAULT time::now() READONLY;
 DEFINE INDEX OVERWRITE approval_delegation_delegate ON approval_delegation FIELDS delegate;
 DEFINE EVENT OVERWRITE approval_delegation_is_lent_to_another ON TABLE approval_delegation
@@ -1322,6 +1332,16 @@ DEFINE EVENT OVERWRITE approval_delegation_ends_once ON TABLE approval_delegatio
 DEFINE EVENT OVERWRITE approval_delegations_are_kept ON TABLE approval_delegation
     WHEN $event = "DELETE"
     THEN { THROW '{"code":"approvals.kept"}' };
+
+-- Who else could have been in the session a leave was asked in, when the leave
+-- names somebody to approve meanwhile (version 117). Its id is the leave's. It
+-- lends nothing: the approval moves `given` and `ended_at` to the delegation it
+-- writes, and a refusal or a withdrawal removes the row.
+DEFINE TABLE OVERWRITE delegation_asked SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE lender ON delegation_asked TYPE record<app_user> READONLY
+    ASSERT record::exists($value);
+DEFINE FIELD OVERWRITE given ON delegation_asked TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE ended_at ON delegation_asked TYPE option<datetime>;
 
 -- ─────────────────────────── imports ───────────────────────────
 --

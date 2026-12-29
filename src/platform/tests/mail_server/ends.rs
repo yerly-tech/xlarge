@@ -849,3 +849,12 @@ fn what_was_left_running_stops_when_somebody_else_could_have_left_it() {
         Ok(())
     });
 }
+
+#[path = "ownership.rs"]
+mod ownership;
+
+#[path = "at_once.rs"]
+mod at_once;
+
+#[path = "lent.rs"]
+mod lent;

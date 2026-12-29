@@ -382,3 +382,46 @@ async fn only_its_lender_or_an_owner_ends_a_delegation_and_only_once() -> Result
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn promotion_keeps_only_the_approval_delegation_from_the_persons_own_session() -> Result<()> {
+    let (db, handle) = ready().await?;
+    let step = asked(&db, &handle, "asker@example.com").await?;
+    let manager = acting_as(&db, &handle, "manager@example.com").await?;
+    let email = "clerk@example.com";
+    let password = "a long enough password";
+    let mut registry = xlarge_platform::registry::Registry::new();
+    registry.add(xlarge_platform::actions::definitions())?;
+    registry
+        .call(
+            &manager,
+            "identity.set_password",
+            serde_json::json!({
+                "email": email, "password": password
+            }),
+        )
+        .await?;
+
+    // Both sessions are live when the person lends. Only one carries a mark.
+    let marked = identity::sign_in(&handle, email, password).await?;
+    let code = identity::request_code(&handle, email)
+        .await?
+        .expect("a mailed code");
+    let own = identity::sign_in_with_code(&handle, email, &code.code).await?;
+    let files = Store::in_memory();
+    let marked = Ctx::open(&db, &files, "acme", &marked.token).await?;
+    let own = Ctx::open(&db, &files, "acme", &own.token).await?;
+    let day = today(&own);
+    let ends = delegation::lend(&marked, lending("manager@example.com", &day, &day)).await?;
+    let stays = delegation::lend(&own, lending("partner@example.com", &day, &day)).await?;
+    assert!(ends.running && stays.running);
+    identity::set_role(&handle, email, Role::Owner).await?;
+    assert!(identity::sign_in(&handle, email, password).await.is_err());
+    let refused = approval::decide(&manager, &EFFECTS, &step, "approved")
+        .await
+        .expect_err("the earlier delegation ended at promotion");
+    assert_eq!(refused.code, "approvals.not_senior_enough");
+    assert!(delegation::get(&handle, &ends.id).await?.ended_at.is_some());
+    assert!(delegation::get(&handle, &stays.id).await?.running);
+    Ok(())
+}

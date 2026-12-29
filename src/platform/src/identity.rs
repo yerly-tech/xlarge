@@ -198,7 +198,14 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// when it was made. Both are optional.
 /// 115 keeps an approver's answer on the retry key and identifies matching
 /// agent calls while their proposal waits.
-pub const SCHEMA_VERSION: u32 = 115;
+/// 116 keeps one row that every owner who stops being one writes
+/// (`owner_leaving`), so two at the same moment cannot both leave, and on lent
+/// approval authority who else could have lent it (`approval_delegation.given`).
+/// That is optional: a row from before has none and counts as its lender's own.
+/// 117 keeps the same from the moment a leave is asked for
+/// (`delegation_asked`). A leave that was waiting has no such row, and its
+/// approval lends nothing.
+pub const SCHEMA_VERSION: u32 = 117;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

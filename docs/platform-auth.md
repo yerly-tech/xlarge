@@ -125,10 +125,7 @@ session it opened has its name with a `~`. Whoever has no account here (the
 support console) or no name (a code an earlier build kept) is somebody else all
 the same.
 
-What lets somebody into an account, or speaks for it. Approval authority a
-person lent (`src/platform/src/delegation.rs`) is not in this table and ends
-with nothing below: it runs to its last day or until it is ended, and reaches
-only as far as its lender's role of the moment.
+What lets somebody into an account, or speaks for it:
 
 | Kind | Who else may hold it | How that is known | What ends it |
 |---|---|---|---|
@@ -146,6 +143,7 @@ only as far as its lender's role of the moment.
 | A stream's ticket and its stream | Whoever holds the session or key that asked for it | `opened_by` names that session or key | A minute, or its use; the stream, with what asked for it |
 | A browser that is told (push) | Whoever could have opened a session of the account | No mark: a marked session that was good after it subscribed | Being turned off; the browser gone; the account's marks ending |
 | A scheduled report, an automation rule | The same | No mark: the same | Being paused or removed; the account closed; the account's marks ending pauses it |
+| Approval authority a person lent (`src/platform/src/delegation.rs`) | Whoever could have opened the session it was lent in; a leave lends in the session, or with the key, it is asked for with | `approval_delegation.given`; `delegation_asked.given` while the leave waits | Its last day; its lender or an owner; its mark ending, while the leave waits too. It reaches as far as its lender's role of the moment |
 | A single sign-on binding, a directory's link | Whoever holds that account there: the provider or the directory answers for it | An owner connected it, and it vouches for the address | The provider or the link changed; the account erased or closed |
 | An agent's token from the server's command | The operator who printed it | The chain | A change of role; its time; the account closed |
 
@@ -154,8 +152,19 @@ is made is the person's own only when the session was opened by what reached the
 person alone: a code or a link sent to their address, a single sign-on provider
 or a directory, or a passkey that has no mark. A workspace with no mail proves
 nothing of the kind, so there a higher role always ends in a fresh code from an
-owner. A password, passkey, app or key from before this rule has no mark and
-counts as the person's own.
+owner. A password, passkey, app, key or lent approval authority from before this
+rule has no mark and counts as the person's own.
+
+**A leave lends when it is asked for.** Naming a delegate on a leave writes the
+mark then, in a row of its own (`delegation_asked`) that lends nothing and is in
+no list. What ends a marked lending ends that row in the same statement. The
+approval takes the row away and copies its mark, and its end if it has one, to
+the delegation it writes; a shorter leave copies both from the one it replaces.
+A leave refused or withdrawn leaves no row. A leave that was already waiting
+when a workspace took this version has none, so nothing says whose session it
+was asked in: its approval lends nothing, and its person can lend by hand.
+Whoever approves is told when a leave lends nothing (`lendsNothing` in the
+answer, a sentence on the leave's screen).
 
 What a change ends, in the transaction that writes it (direct or approved, one
 text, `end_ways_in_of_the_old_role`):
@@ -163,9 +172,9 @@ text, `end_ways_in_of_the_old_role`):
 | A way in | A step down | Any other role | A permission or a delegation |
 |---|---|---|---|
 | An unused code or reset link | ends | ends | ends |
-| What carries a manager's mark: password, passkey, app, program | stays | ends | ends |
-| What carries an owner's mark: password, passkey, app, program | stays | ends | stays |
-| The person's own password, passkey, app or program | stays | stays | stays |
+| What carries a manager's mark: password, passkey, app, program, lent approval authority | stays | ends | ends |
+| What carries an owner's mark: password, passkey, app, program, lent approval authority | stays | ends | stays |
+| The person's own password, passkey, app, program or lent approval authority | stays | stays | stays |
 | An API key made by, or marked with, somebody who is no owner | stays | ends | ends |
 | An API key made by, or marked with, an owner or the server, or the person's own | stays | stays | stays |
 | A session opened by what is the person's own, or carries an owner's mark | ends | ends | stays |
@@ -205,6 +214,12 @@ The server's own command and a directory that maps somebody lower count as
 leaving by oneself. With a second person's yes, whoever asked and whoever agreed
 both act. A plain colleague's password they set stays, as a manager's does. The
 endings are one statement a table over the whole workspace, not one a person.
+
+**An owner stays.** The database refuses the last owner's leaving, whatever
+writes it (`last_owner_stays` in `src/platform/schema/tenant.surql`). Every
+owner who is lowered, closed or erased writes the one row of `owner_leaving`, so
+two who leave at the same moment collide: the second runs again, counts the
+owners the first one left, and is answered `identity.last_owner`.
 
 **Whose key.** A key is made for oneself, or by an owner for somebody who is no
 owner. Somebody an owner's authority is lent to makes one for whom they may let

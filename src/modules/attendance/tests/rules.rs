@@ -575,6 +575,10 @@ async fn a_late_or_gone_delegate_leaves_the_leave_usable() -> Result<()> {
     assert_eq!(approved.row.state, "approved");
     assert_eq!(approved.row.delegation, None);
     assert!(approved.delegate_gone, "the answer says why");
+    assert!(
+        approved.lends_nothing,
+        "and the screen that nothing is lent"
+    );
     assert_eq!(
         delegation::list(&manager, Page::default())
             .await?
@@ -2033,5 +2037,77 @@ async fn a_line_on_a_whole_millisecond_stays_in_its_range() -> Result<()> {
         !ids.contains(&"whole"),
         "the whole millisecond is before the bound: {ids:?}"
     );
+    Ok(())
+}
+
+/// Approval authority a leave lends ends as authority lent by hand does: with
+/// the password somebody else gave, when its person is given a higher role,
+/// whether the leave was approved before that or after it. One asked in a
+/// session of the person's own stays.
+#[tokio::test]
+async fn what_a_leave_lends_ends_with_a_password_somebody_else_gave() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = workspace(&db, "acme").await?;
+    let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
+    let _ben = signed_in(&db, &handle, "acme", "ben@example.com", Role::Operator).await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_platform::actions::definitions())?;
+    let with_ben = || Asking {
+        delegate: Some("ben@example.com".into()),
+        ..asking("annual", "2027-06-14", "2027-06-18")
+    };
+    let ended = async |leave: &xlarge_module_attendance::model::Leave| -> Result<bool> {
+        let id = leave.row.delegation.as_deref().expect("a delegation");
+        Ok(delegation::get(&handle, id).await?.ended_at.is_some())
+    };
+    let open = async |token: &str| Ctx::open(&db, &Store::in_memory(), "acme", token).await;
+
+    for (email, given, late) in [
+        ("ada@example.com", true, false),
+        ("cem@example.com", true, true),
+        ("eda@example.com", false, false),
+        ("fay@example.com", false, true),
+    ] {
+        let mut person = signed_in(&db, &handle, "acme", email, Role::Operator).await?;
+        if given {
+            let password = "a password from mia";
+            registry
+                .call(
+                    &manager,
+                    "identity.set_password",
+                    serde_json::json!({ "email": email, "password": password }),
+                )
+                .await?;
+            person = open(&identity::sign_in(&handle, email, password).await?.token).await?;
+        }
+        let asked = leave::ask(&person, with_ben()).await?;
+        let approved = if late {
+            identity::set_role(&handle, email, Role::Owner).await?;
+            leave::approve(&manager, at_leave(&asked)).await?
+        } else {
+            let approved = leave::approve(&manager, at_leave(&asked)).await?;
+            assert!(!ended(&approved).await?, "{email}: it is theirs until then");
+            identity::set_role(&handle, email, Role::Owner).await?;
+            approved
+        };
+        assert_eq!(ended(&approved).await?, given, "{email}");
+
+        // A shorter leave does not start again what has ended.
+        let code = identity::request_code(&handle, email)
+            .await?
+            .expect("a code");
+        let again = identity::sign_in_with_code(&handle, email, &code.code).await?;
+        let shorter = leave::shorten(
+            &open(&again.token).await?,
+            Shortening {
+                id: approved.row.id.clone(),
+                version: approved.row.version,
+                to: "2027-06-16".into(),
+            },
+        )
+        .await?;
+        assert_ne!(shorter.row.delegation, approved.row.delegation);
+        assert_eq!(ended(&shorter).await?, given, "{email}, shorter");
+    }
     Ok(())
 }
