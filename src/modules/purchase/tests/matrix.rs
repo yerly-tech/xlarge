@@ -168,6 +168,24 @@ async fn a_grid_of_two_attributes_becomes_lines_and_skips_an_empty_cell() -> Res
     let after = product_variants::live(&world.handle, &made.product, false).await?;
     assert_eq!(after.len(), 3);
 
+    let negative = matrix::apply_matrix(
+        &world.buyer,
+        ApplyMatrix {
+            id: order.row.id.clone(),
+            product: "ACID".into(),
+            vat_code: "KDV20A".into(),
+            cells: ["-0", ".5", "-1"]
+                .map(|qty| MatrixCell {
+                    values: vec![large.clone(), blue.clone()],
+                    qty: d(qty),
+                })
+                .into(),
+        },
+    )
+    .await
+    .expect_err("a negative cell");
+    assert_eq!(negative.field.as_deref(), Some("cells.2.qty"));
+
     let empty = matrix::apply_matrix(
         &world.buyer,
         ApplyMatrix {

@@ -1667,19 +1667,19 @@ function Conversation(props: Props): JSX.Element {
     if (sending() || text().trim() === "") return;
     setSending(true);
     const wrote = compose();
+    const about = record();
     const sent = await props.ctx.send("talk.write", {
       kind: p().kind,
-      id: record(),
+      id: about,
       screen: p().screen,
       label: String(value(p().called, props.ctx) ?? ""),
       text: text(),
       tell: tell(),
     });
     setSending(false);
-    if (sent) {
-      // What stands here and is not what was sent is the next message, whole:
-      // nobody can say which of its words were meant for the last one.
-      if (text() === (wrote.text ?? "")) {
+    if (sent && record() === about) {
+      // Every edit makes a new draft, even when the words are identical.
+      if (compose() === wrote) {
         props.ctx.setDraft(composeKey, {});
         setTelling(false);
       }

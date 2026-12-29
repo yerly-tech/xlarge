@@ -41,7 +41,7 @@ import { PROTOCOL_VERSION, type Component } from "./protocol";
 import { request } from "./request";
 import { headers } from "./session";
 import type { Outcome } from "./write-key";
-import { isHeld, joinLine, notStored, onQueueChange, onlyHere, queueChanged, storeLine, type Taken } from "./pos-line";
+import { elsewhere, firstPending, isHeld, joinLine, notStored, onQueueChange, onlyHere, queueChanged, storeLine, type Taken } from "./pos-line";
 import {
   OFFLINE_QUEUE,
   badgeText,
@@ -132,6 +132,7 @@ export function PosOffline(props: {
     return "";
   };
   const [behind, setBehind] = createSignal(lineNow());
+  const [other, setOther] = createSignal(0);
   // Two presses may come before a drawing, and find the same sale there.
   let lastTaken = "";
   let store: QueueStore | null = null;
@@ -141,12 +142,19 @@ export function PosOffline(props: {
     return store;
   }
 
+  let reading = 0;
   async function refresh(): Promise<void> {
+    const turn = ++reading;
+    const remote = await elsewhere();
+    if (turn !== reading) return;
+    setOther(remote.count);
     try {
       const rows = await bag().list();
+      if (turn !== reading) return;
       setCount(rows.length);
       setHeld(standing(rows));
     } catch {
+      if (turn !== reading) return;
       // No IndexedDB: the till still draws, and nothing is waiting here.
       setCount(0);
       setHeld(standing([]));
@@ -182,7 +190,7 @@ export function PosOffline(props: {
     const named = spec();
     if (!named || !lineIsUp()) return;
     try {
-      await replay(bag(), (body, key) => send(named.action, body, key));
+      await replay(bag(), (body, key) => send(named.action, body, key), await firstPending());
     } catch {
       // A store or a door that fails leaves the sales where they are.
     }
@@ -204,13 +212,23 @@ export function PosOffline(props: {
   );
 
   onCleanup(
-    onQueueChange(() => {
+    onQueueChange((stored) => {
       setBehind(lineNow());
       void refresh();
+      if (stored) void flush();
     }),
   );
-  // What an earlier page could not store is stored now.
-  void refresh().then(settle);
+  // The shell can mount before the till names its action. Opening a till
+  // is a chance to send even if the connection never changed.
+  createEffect(
+    () => spec()?.action,
+    (action) => {
+      if (action) {
+        void refresh();
+        void settle();
+      }
+    },
+  );
   const up = () => {
     setOnline(true);
     void settle();
@@ -254,6 +272,7 @@ export function PosOffline(props: {
     if (next || isHeld()) void settle();
   }
 
+  const unstored = () => behind().sales.length + other();
   const waiting = () => {
     const named = spec();
     if (!named?.waiting) return null;
@@ -264,7 +283,7 @@ export function PosOffline(props: {
     <Show when={spec()}>
       {(named) => (
         <div class="offline-queue">
-          <Show when={waiting() !== null || behind().sales.length > 0}>
+          <Show when={waiting() !== null || unstored() > 0}>
             <p
               role="status"
               data-pos-waiting={String(count())}
@@ -277,8 +296,8 @@ export function PosOffline(props: {
               <Show when={held().refused > 0}>
                 {" "}{t("shell.write_till_refused", { n: String(held().refused) })}
               </Show>
-              <Show when={behind().sales.length > 0}>
-                {" "}{t("shell.write_till_not_stored", { n: String(behind().sales.length) })}
+              <Show when={unstored() > 0}>
+                {" "}{t("shell.write_till_not_stored", { n: String(unstored()) })}
               </Show>
               <Show when={behind().onlyHere > 0}>
                 {" "}{t("shell.write_till_only_here")}
@@ -293,7 +312,9 @@ export function PosOffline(props: {
                 queueSale();
               }}
             >
-              <p class="text-sm text-xl-navy">{t(named().away)}</p>
+              <Show when={!online()}>
+                <p class="text-sm text-xl-navy">{t(named().away)}</p>
+              </Show>
               <label class="flex flex-col gap-1 text-sm">
                 {t(named().till)}
                 <input

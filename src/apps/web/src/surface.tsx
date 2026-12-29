@@ -408,15 +408,10 @@ export function createSurface(
       // typing while the answer is on its way has just written. A palette open
       // starts clean too, even on the same screen and about: the words it was
       // opened with are the ones it must show.
-      if (
-        openedFromPalette ||
-        message.createSurface.surfaceId !== wasDrawn ||
-        aboutNow !== drawnAbout
-      ) {
-        setSearched({});
-      }
+      const sameRecord = message.createSurface.surfaceId === wasDrawn && aboutNow === drawnAbout;
+      if (openedFromPalette || !sameRecord) setSearched({});
       drawnAbout = aboutNow;
-      const same = applyingRefresh && message.createSurface.surfaceId === surfaceId();
+      const same = applyingRefresh && sameRecord;
       drawing = message.createSurface.surfaceId;
       drawn = [];
       arrived = [];
@@ -428,7 +423,11 @@ export function createSurface(
       if (same) return;
       setComponents([]);
       setModel({});
-      setDraftState({});
+      // A form can lead back to this very record. Its conversation was
+      // never part of the form, so keep the draft, including its identity.
+      setDraftState(sameRecord
+        ? Object.fromEntries(Object.entries(draft()).filter(([key]) => key.endsWith(".compose")))
+        : {});
       setErrors({});
       setFaults({});
       setBusy(false);

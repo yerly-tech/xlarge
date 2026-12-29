@@ -1,5 +1,7 @@
 /** Two sales queued at once both stay, and the till's store takes the next seq in one step. */
-const { browserStore, enqueue, memoryStore } = await import("../src/pos-queue.ts");
+import assert from "node:assert/strict";
+import { sharedDatabase } from "./shared-database.mjs";
+const { browserStore, enqueue, memoryStore, replay } = await import("../src/pos-queue.ts");
 
 const sale = { till: "till-1", lines: [{ product: "PAPER", qty: "1" }], cash: "1.00" };
 
@@ -53,3 +55,38 @@ const till = browserStore();
 if (typeof till.append !== "function") throw new Error("the till queue has no single writer");
 
 console.log("two sales queued at once both stay");
+
+// A new tab stores the middle sale while the original tab is still opening
+// the database. The following sale may be stored but cannot go past it.
+globalThis.indexedDB = sharedDatabase();
+const tab = browserStore();
+const other = browserStore();
+const sent = [];
+const book = async (body) => {
+  sent.push(...body.sales.map(row => row.cash));
+  return true;
+};
+let held = true;
+const middle = { place: 20, pending: () => held };
+let resume;
+const wait = new Promise(resolve => { resume = resolve; });
+let reached;
+const paused = new Promise(resolve => { reached = resolve; });
+indexedDB.opening = () => {
+  indexedDB.opening = undefined;
+  reached();
+  return wait;
+};
+const late = tab.append({ ...named, cash: "2" }, middle);
+await paused;
+await other.append({ ...sale, cash: "1" }, { place: 10, pending: () => true });
+await other.append({ ...sale, cash: "3" }, { place: 30, pending: () => true });
+await replay(other, book, middle.place);
+assert.deepEqual(sent, ["1"]);
+await other.append({ ...named, cash: "2" }, middle);
+held = false;
+await replay(other, book);
+assert.deepEqual(sent, ["1", "2", "3"]);
+resume();
+await late;
+assert.deepEqual(await tab.list(), []);

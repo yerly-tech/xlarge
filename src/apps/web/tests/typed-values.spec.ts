@@ -778,6 +778,70 @@ for (const [sent, next] of [
   });
 }
 
+test("identical note belongs to the next partner", async ({ page }) => {
+  const call = caller(page, await signIn(page));
+  const text = await labels(page);
+  const open = async () => {
+    const name = "Partner " + unique();
+    await call("partners.create", { name });
+    await openEntry(page, text("partners.nav.partners"));
+    await page.getByRole("main").getByText(name, { exact: true }).click();
+  };
+  const note = page.getByRole("textbox", {
+    name: text("talk.write_here"), exact: true,
+  });
+  await open();
+  await note.fill("Call tomorrow");
+  const sending = await hold(page, "talk.write");
+  await page.getByRole("button", {
+    name: text("talk.send"), exact: true,
+  }).click();
+  await sending.reached;
+  await open();
+  await expect(note).toHaveValue("");
+  await note.fill("Call tomorrow");
+  const done = page.waitForResponse(
+    r => r.request().postData()?.includes("talk.write") === true,
+  );
+  sending.release();
+  expect((await done).ok()).toBe(true);
+  // Let the writer apply the answer before looking at the second draft.
+  await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+  await expect(note).toHaveValue("Call tomorrow");
+  await page.getByRole("button", { name: text("talk.send"), exact: true }).click();
+  await expect(note).toHaveValue("");
+});
+
+test("publishing a file keeps a draft note", async ({ page }) => {
+  const call = caller(page, await signIn(page));
+  const text = await labels(page);
+  const title = "Paper " + unique();
+  await call("documents.register", { title });
+  await openEntry(page, text("documents.nav.documents"));
+  await page.getByRole("main").getByText(title, { exact: true }).first().click();
+  const note = page.getByRole("textbox", {
+    name: text("talk.write_here"), exact: true,
+  });
+  await note.fill("Send this to Pat");
+  const publish = page.getByRole("button", {
+    name: text("documents.action.publish"), exact: true,
+  });
+  await publish.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel(text("documents.field.file"))
+    .setInputFiles("tests/fixtures/procedure.pdf");
+  await expect(dialog.getByText("procedure.pdf")).toBeVisible();
+  await dialog.locator(publish).click();
+  await page.getByRole("alertdialog").getByRole("button", {
+    name: text("action.yes_go_ahead"), exact: true,
+  }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("procedure.pdf").first()).toBeVisible();
+  await expect(note).toHaveValue("Send this to Pat");
+  await page.getByRole("button", { name: text("talk.send"), exact: true }).click();
+  await expect(note).toHaveValue("");
+});
+
 /** An order's grid, open on a product of two attributes. */
 async function grid(page: Page, language?: "en") {
   const token = await signIn(page);
@@ -838,6 +902,24 @@ test("a grid says its refusal at the cell", async ({ page }) => {
   await expect(box).toBeHidden();
   await expect(page.getByRole("cell", { name: new RegExp(name) })).toHaveCount(2);
 });
+
+for (const first of ["-0", ".5"]) {
+  test("skip valid " + first + " when naming a negative", async ({ page }) => {
+    const { cell, box, text, save } = await grid(page);
+    await cell("M Red").fill(first);
+    await cell("L Blue").fill("-1");
+    await save.click();
+    await expect(box.getByRole("alert")).toContainText(
+      text("sales.qty_out_of_range"),
+    );
+    await expect(cell("L Blue")).toBeFocused();
+    await expect(box.getByRole("alert")).toContainText("L Blue");
+    await expect(cell("M Red")).not.toHaveAttribute("aria-invalid", "true");
+    await cell("L Blue").fill("1");
+    await save.click();
+    await expect(box).toBeHidden();
+  });
+}
 
 test("a grid says a quantity that is too large at its cell", async ({ page }) => {
   const { text, box, cell, save } = await grid(page);
@@ -1209,4 +1291,180 @@ test("a quantity of 1 typed by hand is something typed", async ({ page }) => {
   await box("qty").fill("");
   await queue.click();
   await expect(waiting).toHaveAttribute("data-pos-waiting", "1");
+});
+
+async function ringSale(at: Awaited<ReturnType<typeof downTill>>, sku: string) {
+  await at.add(sku);
+  await at.box("cash").fill("120");
+  await at.queue.click();
+}
+
+async function openSession(page: Page) {
+  const a = await downTill(page);
+  const sku = "P" + unique();
+  const p = await a.call("products.create", { sku, name: sku, unit: "PCS" });
+  await a.call("sales.set_price", {
+    id: "product:" + p.id, price: "100", vat: "KDV20",
+  });
+  await a.call("stock.receive", {
+    sku, from: "SUPPLIER", to: "STOCK", qty: "5",
+  });
+  const { id } = await a.call("pos.add_till", { name: sku, shelf: "STOCK" });
+  await a.call("pos.open_session", { till: id, openingCash: "0" });
+  await a.box("till").fill(id);
+  const booked = async () =>
+    (await a.call("pos.sales", { till: id })).rows.length;
+  return { ...a, sku, booked };
+}
+
+test("late append cannot put a booked sale back", async ({ page, context }) => {
+  const a = await openSession(page);
+  await context.setOffline(false);
+  const b = await downTill(await context.newPage());
+  await page.evaluate(() => {
+    const open = indexedDB.open.bind(indexedDB);
+    const pending: IDBOpenDBRequest[] = [];
+    indexedDB.open = (name, version) => {
+      if (name !== "pos-offline") return open(name, version);
+      const request = { error: new DOMException("old database unavailable") } as IDBOpenDBRequest;
+      pending.push(request);
+      return request;
+    };
+    const resume = () => {
+      indexedDB.open = open;
+      for (const request of pending) request.onerror?.(new Event("error"));
+      return pending.length;
+    };
+    Object.assign(window, { resume });
+  });
+  await ringSale(a, a.sku);
+  await expect(b.waiting).toContainText(
+    a.text("shell.write_till_not_stored").replace("{n}", "1"),
+  );
+  await context.setOffline(false);
+  await expect.poll(a.booked).toBe(1);
+  await expect(b.waiting).toHaveCount(0);
+  await context.setOffline(true);
+  expect(await page.evaluate(() => (window as unknown as { resume(): number }).resume())).toBeGreaterThan(0);
+  // A later append completed, so the first had its turn too.
+  await ringSale(a, "INK");
+  await expect.poll(async () => (await a.kept()).map(row => row.lines)).toEqual(["INK"]);
+  expect(await a.booked()).toBe(1);
+});
+
+test("connected till with failed storage", async ({ page, context }) => {
+  const a = await downTill(page);
+  await fullStore(page);
+  await ringSale(a, "PAPER");
+  await expect(a.till.getByRole("alert")).toContainText("PAPER");
+  await expect(a.till).toContainText(a.text("pos.offline.away"));
+  await context.setOffline(false);
+  expect(await page.evaluate(async () =>
+    navigator.onLine && (await fetch("/api/v1/i18n/tr")).ok,
+  )).toBe(true);
+  await expect(a.till).not.toContainText(a.text("pos.offline.away"));
+  await expect(a.till.getByRole("alert")).toContainText("PAPER");
+  await expect(a.queue).toBeEnabled();
+});
+
+test("full localStorage preserves order across tabs", async ({ page, context }) => {
+  const a = await downTill(page);
+  await context.setOffline(false);
+  const b = await downTill(await context.newPage());
+  await b.box("till").fill(await a.box("till").inputValue());
+  await page.evaluate(() => {
+    for (let n = 1 << 22; n >= 32; n >>= 1) {
+      try { localStorage.setItem("fill" + n, "x".repeat(n)); } catch {}
+    }
+  });
+  const room = await fullStore(page);
+  await ringSale(a, "PAPER");
+  await expect(a.till.getByRole("alert")).toContainText("PAPER");
+  await expect(a.waiting).toContainText(a.text("shell.write_till_only_here"));
+  await ringSale(b, "INK");
+  await expect(b.waiting).toHaveAttribute("data-pos-waiting", "1");
+  await expect.soft(b.waiting).toContainText(
+    a.text("shell.write_till_not_stored").replace("{n}", "1"),
+  );
+  expect((await b.kept()).map(row => row.lines)).toEqual(["INK"]);
+  await room();
+  await a.queue.click();
+  await expect(a.waiting).toHaveAttribute("data-pos-waiting", "2");
+  await expect(b.waiting).toHaveAttribute("data-pos-waiting", "2");
+  await expect(b.waiting).not.toContainText(a.text("shell.write_till_not_stored").replace("{n}", "1"));
+  expect((await a.kept()).map(s => s.lines)).toEqual(["PAPER", "INK"]);
+});
+
+for (const held of [true, false]) {
+  test("open till online after reload, held=" + held, async ({ page, context }) => {
+    const a = await openSession(page);
+    if (held) await fullStore(page);
+    await ringSale(a, a.sku);
+    if (held) {
+      await expect(a.till.getByRole("alert")).toContainText(a.sku);
+    } else {
+      await expect(a.waiting).toHaveAttribute("data-pos-waiting", "1");
+      await page.route("**/api/v1/action", async r => {
+        if (!r.request().postData()?.includes("pos.flush_offline")) {
+          return r.fallback();
+        }
+        await r.fetch();
+        await r.abort();
+      });
+    }
+    await context.setOffline(false);
+    if (!held) await expect.poll(a.booked).toBe(1);
+    await page.unrouteAll({ behavior: "wait" });
+    expect(await a.booked()).toBe(held ? 0 : 1);
+    expect(await a.kept()).toHaveLength(held ? 0 : 1);
+    await page.reload();
+    await openEntry(page, a.text("pos.nav.sales"));
+    await expect(a.till).toBeAttached();
+    await expect.poll(a.booked).toBe(1);
+    await expect.poll(a.kept).toEqual([]);
+    await expect(a.waiting).toHaveCount(0);
+    expect(await a.booked()).toBe(1);
+  });
+}
+
+test("the line releases completed sale keys", async ({ page }) => {
+  await page.goto("/");
+  const counts = await page.evaluate(async ([linePath, queuePath]) => {
+    const line = await import(/* @vite-ignore */ linePath!);
+    const { memoryStore, newKey } = await import(/* @vite-ignore */ queuePath!);
+    const store = memoryStore();
+    const keys = Array.from({ length: 96 }, () => newKey());
+    // Observe the collections without keeping temporary copies alive.
+    type Owner = Set<string> | Map<string, unknown>;
+    const owners: WeakRef<Owner>[] = [];
+    const add = Set.prototype.add;
+    const set = Map.prototype.set;
+    Set.prototype.add = function (key) {
+      if (keys.includes(key)) owners.push(new WeakRef(this));
+      return add.call(this, key);
+    };
+    Map.prototype.set = function (key, value) {
+      if (keys.includes(key)) owners.push(new WeakRef(this));
+      return set.call(this, key, value);
+    };
+    const retained = () => {
+      const live = [...new Set(owners.map(owner => owner.deref()))];
+      return keys.filter(key => live.some(collection => collection?.has(key))).length;
+    };
+    try {
+      for (const key of keys) line.joinLine({ key, till: "one", lines: [{ product: "PAPER", qty: "1" }] });
+      const held = retained();
+      await line.storeLine(store);
+      const rows = await store.list();
+      await store.remove(rows);
+      Object.assign(window, { retained });
+      return { held, stored: rows.length, waiting: line.notStored().length };
+    } finally {
+      Set.prototype.add = add;
+      Map.prototype.set = set;
+    }
+  }, ["/src/pos-line.ts", "/src/pos-queue.ts"]);
+  expect(counts).toEqual({ held: 96, stored: 96, waiting: 0 });
+  await page.requestGC();
+  expect(await page.evaluate(() => (window as unknown as { retained(): number }).retained())).toBe(0);
 });

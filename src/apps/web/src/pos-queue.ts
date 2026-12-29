@@ -100,6 +100,9 @@ export type Sent = Pick<StoredSale, "seq" | "key">;
 /** What a till remembers of a batch it sent. */
 export type Mark = { batch: string; stands: NonNullable<StoredSale["stands"]> };
 
+/** A handover from the line is valid only while its source still holds it. */
+type Handover = { place: number; pending: () => boolean };
+
 /** The queue. Two tabs of one browser share it, and an answer may come late,
  *  so a sale that was sent is changed only while its place still holds it, and
  *  looked at in the same step. */
@@ -108,7 +111,7 @@ export interface QueueStore {
   list(): Promise<StoredSale[]>;
   /** Keep a sale at the next number, in one step. A number is used once, and
    *  so is a key: the same sale handed over again is the one already kept. */
-  append(sale: NewSale): Promise<StoredSale>;
+  append(sale: NewSale, from?: Handover): Promise<StoredSale | undefined>;
   /** Mark the sales of a batch, all of them or none. */
   mark(sent: readonly Sent[], mark: Mark): Promise<void>;
   /** Drop the sales of a batch, all of them or none. */
@@ -139,12 +142,14 @@ export function memoryStore(): QueueStore {
     async list() {
       return rows.slice();
     },
-    async append(sale) {
+    async append(sale, from) {
+      if (from && !from.pending()) return;
       const kept = rows.find((row) => row.key === sale.key);
       if (kept) return kept;
       last += 1;
-      const stored = withSeq(sale, last);
+      const stored = placed(sale, last, rows, from);
       rows.push(stored);
+      rows.sort((a, b) => a.seq - b.seq);
       return stored;
     },
     async mark(sent, mark) {
@@ -252,6 +257,16 @@ function withSeq(sale: NewSale, seq: number): StoredSale {
   return stored;
 }
 
+/** The printed code counts appends. The store key orders sales by the
+ *  instant they left the counter, even when an earlier sale arrives late.
+ *  Old backups with small, relative places follow the existing counter. */
+function placed(sale: NewSale, number: number, rows: StoredSale[], from?: Handover): StoredSale {
+  const row = withSeq(sale, number);
+  if (from) row.seq = Math.max(number, from.place);
+  while (rows.some((other) => other.seq === row.seq)) row.seq += 1;
+  return row;
+}
+
 /** The till's queue, in the browser. */
 export function browserStore(): QueueStore {
   return {
@@ -259,13 +274,17 @@ export function browserStore(): QueueStore {
       const request = sales.getAll();
       request.onsuccess = () => say(request.result);
     }),
-    append: (sale) => takingOver<StoredSale>((sales, next, say) => {
-      const stored = withSeq(sale, next());
+    append: (sale, from) => takingOver<StoredSale | undefined>((sales, next, say) => {
+      if (from && !from.pending()) return say(undefined);
+      const number = next();
       const request = sales.getAll();
       request.onsuccess = () => {
-        const kept = (request.result as StoredSale[]).find((row) => row.key === stored.key);
-        if (!kept) sales.add(stored);
-        say(kept ?? stored);
+        const rows = request.result as StoredSale[];
+        const kept = rows.find((row) => row.key === sale.key);
+        if (kept) return say(kept);
+        const row = placed(sale, number, rows, from);
+        sales.add(row);
+        say(row);
       };
     }),
     mark: (sent, mark) => toSent(sent, (sales, row) => sales.put({ ...row, ...mark })),
@@ -298,8 +317,10 @@ export function badgeText(count: number, phrase: (n: string) => string): string 
 
 /** Keep a sale. The store gives it its number in one step, so two at once, or
  *  two tabs, cannot take the same one. */
-export function enqueue(store: QueueStore, sale: NewSale): Promise<StoredSale> {
-  return store.append(sale);
+export async function enqueue(store: QueueStore, sale: NewSale): Promise<StoredSale> {
+  const stored = await store.append(sale);
+  if (!stored) throw new Error("unconditional append was dropped");
+  return stored;
 }
 
 interface Batch {
@@ -380,9 +401,11 @@ function withoutPlace(row: StoredSale): QueuedSale {
 export async function replay(
   store: QueueStore,
   send: (body: FlushBody, key: string) => Promise<boolean | Outcome>,
+  before = Infinity,
 ): Promise<number> {
   let sent = 0;
-  for (const batch of batches(await store.list())) {
+  const ready = (await store.list()).filter((row) => row.seq < before);
+  for (const batch of batches(ready)) {
     const said = await send({ till: batch.till, sales: batch.sales }, batch.key);
     const outcome = typeof said === "boolean" ? { became: becameOf(said), repeat: false } : said;
     if (outcome.became === "waiting" || outcome.became === "refused") {

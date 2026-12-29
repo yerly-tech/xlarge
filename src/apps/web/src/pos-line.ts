@@ -11,7 +11,7 @@
 // once and so does the door, so a sale handed over by two tabs is one sale.
 // Where the browser refuses the second place, the page asks before it is left.
 
-import { enqueue, type NewSale, type QueueStore } from "./pos-queue.ts";
+import type { NewSale, QueueStore } from "./pos-queue.ts";
 
 /** A sale off the counter. Its key was made when it was begun. */
 export type Taken = NewSale & { key: string };
@@ -21,10 +21,9 @@ type Placed = { place: number; sale: Taken };
 const ENTRY = "offline-sale:";
 const CHANNEL = "pos-offline";
 
-/** The sales this page took off its own counter. */
-const own = new Map<string, Placed>();
-/** The keys of the line that are in the store by now, whichever tab did it. */
-const stored = new Set<string>();
+/** A backed sale belongs to its entry. Only sales without one belong to
+ *  this page alone. A lock makes their count visible until handover or exit. */
+const own = new Map<string, Placed & { release: () => Promise<void> }>();
 let storing = false;
 /** The sale the device did not take when it was last tried. */
 let refused = "";
@@ -51,7 +50,7 @@ function writtenDown(): Map<string, Placed> {
       if (!name?.startsWith(ENTRY)) continue;
       try {
         const { place, sale } = JSON.parse(storage.getItem(name) ?? "null") as Placed;
-        if (typeof place === "number" && isTaken(sale) && name === ENTRY + sale.key) found.set(sale.key, { place, sale });
+        if (Number.isSafeInteger(place) && isTaken(sale) && name === ENTRY + sale.key) found.set(sale.key, { place, sale });
       } catch {
         // Not an entry this client wrote.
       }
@@ -63,9 +62,8 @@ function writtenDown(): Map<string, Placed> {
 }
 
 function inOrder(): Placed[] {
-  return [...new Map([...writtenDown(), ...own]).values()]
-    .filter(({ sale }) => !stored.has(sale.key))
-    .sort((one, other) => one.place - other.place);
+  return [...writtenDown().values(), ...own.values()]
+    .sort((one, other) => one.place - other.place || one.sale.key.localeCompare(other.sale.key));
 }
 
 /** The sales not stored yet, first in line first. */
@@ -75,36 +73,49 @@ export const notStored = (): Taken[] => inOrder().map(({ sale }) => sale);
 export const isHeld = (): boolean => !storing && refused !== "" && notStored()[0]?.key === refused;
 
 /** How many of them would be gone if this page were left now. */
-export function onlyHere(): number {
-  const kept = writtenDown();
-  return [...own.keys()].filter((key) => !kept.has(key)).length;
+export const onlyHere = (): number => own.size;
+
+/** Another tab cannot store a page-only sale. It can still count it and
+ *  wait to send later sales. The browser releases locks even on tab loss. */
+export async function elsewhere(): Promise<{ count: number; first: number }> {
+  const snapshot = await navigator.locks?.query().catch(() => undefined);
+  let count = 0;
+  let first = Infinity;
+  for (const { name } of snapshot?.held ?? []) {
+    if (!name?.startsWith(ENTRY)) continue;
+    const [key, place] = name.slice(ENTRY.length).split(":");
+    if (!key || own.has(key) || !Number.isSafeInteger(Number(place))) continue;
+    count += 1;
+    first = Math.min(first, Number(place));
+  }
+  return { count, first };
 }
 
-const listeners = new Set<() => void>();
+/** A later sale may reach the store first. It must not be sent first. */
+export async function firstPending(): Promise<number> {
+  const remote = await elsewhere();
+  return Math.min(inOrder()[0]?.place ?? Infinity, remote.first);
+}
+
+const listeners = new Set<(stored: boolean) => void>();
 let channel: BroadcastChannel | null = null;
 
 function askFirst(event: BeforeUnloadEvent): void {
   if (onlyHere() > 0) event.preventDefault();
 }
 
-function heard(): void {
+function heard(stored = false): void {
   // Only while something would be lost: a page that always asks is kept out of
   // the browser's back and forward cache.
   if (onlyHere() > 0) window.addEventListener("beforeunload", askFirst);
   else window.removeEventListener("beforeunload", askFirst);
-  for (const listener of listeners) listener();
+  for (const listener of listeners) listener(stored);
 }
 
-/** Tell every till, in this tab and the others, that the queue or the line is
- *  another one now, and which sale was stored when it was one of the line. */
-export function queueChanged(key?: string): void {
-  channel?.postMessage(key);
+/** A stored sale also wakes an online till that can send it. */
+export function queueChanged(stored = false): void {
+  channel?.postMessage(stored);
   heard();
-}
-
-function isStored(key: string): void {
-  stored.add(key);
-  own.delete(key);
 }
 
 /** Hear the other tabs, from the first till this page draws. */
@@ -112,8 +123,7 @@ function listen(): void {
   if (channel || typeof BroadcastChannel === "undefined") return;
   channel = new BroadcastChannel(CHANNEL);
   channel.onmessage = ({ data }: MessageEvent<unknown>) => {
-    if (typeof data === "string") isStored(data);
-    heard();
+    heard(data === true);
   };
   // Their entries reach this tab in their own time, often after the message.
   window.addEventListener("storage", ({ key }) => {
@@ -122,7 +132,7 @@ function listen(): void {
 }
 
 /** Hear of every such change until the returned function is called. */
-export function onQueueChange(listener: () => void): () => void {
+export function onQueueChange(listener: (stored: boolean) => void): () => void {
   listen();
   listeners.add(listener);
   return () => void listeners.delete(listener);
@@ -131,13 +141,26 @@ export function onQueueChange(listener: () => void): () => void {
 /** Put a sale at the end of the line. The same sale again is already there. */
 export function joinLine(sale: Taken): void {
   const line = inOrder();
-  if (stored.has(sale.key) || line.some((one) => one.sale.key === sale.key)) return;
-  const placed = { place: (line.at(-1)?.place ?? 0) + 1, sale };
-  own.set(sale.key, placed);
+  if (line.some((one) => one.sale.key === sale.key)) return;
+  // Comparable across tabs, even when neither has room for a backup.
+  const place = Math.max(Math.round((performance.timeOrigin + performance.now()) * 1000), (line.at(-1)?.place ?? 0) + 1);
+  const placed = { place, sale };
   try {
     window.localStorage.setItem(ENTRY + sale.key, JSON.stringify(placed));
   } catch {
-    // No second place for it: `onlyHere` counts it, and the page asks.
+    let release!: () => void;
+    const untilStored = new Promise<void>((done) => { release = done; });
+    const released = navigator.locks?.request(`${ENTRY}${sale.key}:${place}`, () => {
+      queueChanged();
+      return untilStored;
+    }).catch(() => {});
+    own.set(sale.key, {
+      ...placed,
+      async release() {
+        release();
+        await released;
+      },
+    });
   }
   queueChanged();
 }
@@ -148,20 +171,30 @@ export async function storeLine(store: QueueStore): Promise<void> {
   if (storing) return;
   storing = true;
   refused = "";
-  for (let sale = notStored()[0]; sale && refused === ""; sale = notStored()[0]) {
+  while (true) {
+    const first = inOrder()[0];
+    if (!first) break;
+    const { sale, place } = first;
+    // Recheck *inside* the transaction. Another tab may have stored and
+    // booked it while we waited to open the database.
+    const pending = () => own.has(sale.key) || window.localStorage.getItem(ENTRY + sale.key) !== null;
     try {
-      await enqueue(store, sale);
+      await store.append(sale, { place, pending });
     } catch {
       refused = sale.key;
-      continue;
+      break;
     }
-    isStored(sale.key);
-    try {
-      window.localStorage.removeItem(ENTRY + sale.key);
-    } catch {
-      // It was never written there.
+    // Publish the new count only once the old place is no longer visible.
+    await own.get(sale.key)?.release();
+    if (!own.delete(sale.key)) {
+      try {
+        window.localStorage.removeItem(ENTRY + sale.key);
+      } catch {
+        // Storage became unavailable. Do not try the same entry in a loop.
+        break;
+      }
     }
-    queueChanged(sale.key);
+    queueChanged(true);
   }
   storing = false;
   if (refused !== "") queueChanged();
