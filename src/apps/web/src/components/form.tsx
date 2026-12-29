@@ -3,8 +3,11 @@
 
 import { createEffect, createMemo, createSignal, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
-import { atPath, type Component } from "../protocol";
-import { refusals, withDefaults } from "../checks";
+import { atPath, type AppError, type Component } from "../protocol";
+import { draftKey, figureIn, refusals, typedInto, withDefaults } from "../checks";
+import { refusalText } from "../i18n";
+import { GRID } from "../drafts";
+import { onceFree, typingIn } from "../typing";
 import { Icon } from "../icons";
 import { serverOrigin } from "../door";
 import { privacyNotice } from "../notice";
@@ -134,7 +137,8 @@ async function signatureFromCard(
 type MatrixValue = { id: string; label: string };
 type MatrixAxis = { name: string; values: MatrixValue[] };
 type MatrixGrid = { rows: MatrixAxis; columns: MatrixAxis };
-type MatrixCell = { values: string[]; qty: string };
+/** `figure` is the quantity read in the language it was typed in. */
+type MatrixCell = { values: string[]; qty: string; figure: ReturnType<typeof figureIn> };
 
 /** The two axes a matrix read answered with, or nothing it cannot draw. */
 function matrixOf(answer: Record<string, unknown> | undefined): MatrixGrid | null {
@@ -159,17 +163,28 @@ function matrixOf(answer: Record<string, unknown> | undefined): MatrixGrid | nul
 }
 
 /** The quantities a grid is holding, empty cells left out. */
-function cellsOf(grid: MatrixGrid, qty: Record<string, string>): MatrixCell[] {
+function cellsOf(grid: MatrixGrid, qty: Record<string, unknown>): MatrixCell[] {
   const cells: MatrixCell[] = [];
   for (const row of grid.rows.values) {
     for (const column of grid.columns.values) {
-      const amount = (qty[`${row.id}|${column.id}`] ?? "").trim();
+      const key = `${row.id}|${column.id}`;
+      const amount = String(qty[key] ?? "").trim();
       if (amount === "" || amount === "0") continue;
-      cells.push({ values: [row.id, column.id], qty: amount });
+      cells.push({ values: [row.id, column.id], qty: amount, figure: figureIn(qty, key) });
     }
   }
   return cells;
 }
+
+/** The server reads decimals and checks their range. Its index counts
+ *  only cells that were sent, including zeroes it may subsequently skip. */
+function refusedCell(cells: MatrixCell[], error: AppError): string | undefined {
+  const named = /^cells[.[](\d+)/.exec(error.field ?? "")?.[1];
+  const at = named === undefined ? (cells.length === 1 ? cells[0] : undefined) : cells[Number(named)];
+  return at?.values.join("|");
+}
+
+let nextGridId = 0;
 
 /**
  * A product's two attributes, quantities typed at once (spec 187). The form
@@ -193,7 +208,30 @@ function MatrixEntry(props: {
   // Choosing the buying VAT was wiping the quantities just typed.
   const sku = createMemo(() => String(props.ctx.draft()[asked.field] ?? "").trim());
   const [grid, setGrid] = createSignal<MatrixGrid | null>(null);
-  const [qty, setQty] = createSignal<Record<string, string>>({});
+  const [qty, setQty] = createSignal<Record<string, unknown>>({});
+  // The refusal of what was sent, and its cell. Typing in the grid ends it.
+  const [refused, setRefused] = createSignal<{ error: AppError; cell?: string } | null>(null);
+  const refusedId = `xl-grid-${++nextGridId}`;
+  const cellName = (cell: string | undefined) => {
+    const [row, column] = cell?.split("|") ?? [];
+    const named = (axis: MatrixAxis | undefined, id: string | undefined) => axis?.values.find((one) => one.id === id)?.label;
+    return cell === undefined ? "" : `${named(grid()?.rows, row)} ${named(grid()?.columns, column)}: `;
+  };
+  createEffect(
+    () => props.ctx.errors()[GRID],
+    (error) => {
+      // What was sent, as it stands now: only the refusal is followed.
+      const cell = untrack(() => {
+        const shown = grid();
+        return error && shown ? refusedCell(cellsOf(shown, qty()), error) : undefined;
+      });
+      setRefused(error ? { error, cell } : null);
+      if (cell === undefined) return;
+      requestAnimationFrame(() => {
+        if (!typingIn()) document.getElementById(`${refusedId}-${cell}`)?.focus();
+      });
+    },
+  );
   createEffect(
     () => sku(),
     (product) => {
@@ -219,6 +257,7 @@ function MatrixEntry(props: {
     },
   );
   return (
+    <>
     <Show when={grid()}>
       {(shown) => (
         <div class="overflow-x-auto">
@@ -245,14 +284,18 @@ function MatrixEntry(props: {
                         return (
                           <td class="p-2">
                             <input
+                              id={`${refusedId}-${key}`}
                               type="text"
                               inputmode="decimal"
                               class="xl-input w-20"
+                              aria-invalid={refused()?.cell === key ? "true" : undefined}
+                              aria-describedby={refused()?.cell === key ? refusedId : undefined}
                               aria-label={`${row.label} ${column.label}`}
-                              value={qty()[key] ?? ""}
+                              value={String(qty()[key] ?? "")}
                               onInput={(event) => {
-                                const next = { ...qty(), [key]: event.currentTarget.value };
+                                const next = typedInto(qty(), key, event.currentTarget.value);
                                 setQty(next);
+                                setRefused(null);
                                 const current = grid();
                                 if (current) asked.report(cellsOf(current, next));
                               }}
@@ -269,6 +312,15 @@ function MatrixEntry(props: {
         </div>
       )}
     </Show>
+    <Show when={refused()}>
+      {(said) => (
+        <p id={refusedId} role="alert" class="xl-field-error">
+          {cellName(said().cell)}
+          {refusalText(said().error.code, said().error.params)}
+        </p>
+      )}
+    </Show>
+    </>
   );
 }
 
@@ -421,6 +473,37 @@ function boxesOf(component: Component, ctx: RenderContext): Component[] {
 }
 
 /**
+ * A form on its way: its boxes hold still until the answer. What was typed
+ * into them after the press was in nobody's save, and the next screen threw it
+ * away. A held box loses the cursor, so it is given back afterwards, unless a
+ * refusal or the next screen has put it somewhere already.
+ */
+function untilAnswered<T>(hold: (held: boolean) => void, work: () => Promise<T>, from = document.activeElement): Promise<T> {
+  hold(true);
+  return work().finally(() => {
+    hold(false);
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body && from instanceof HTMLElement) from.focus();
+    });
+  });
+}
+
+/** The boxes that are held, and the word for it to whoever reads by ear. The
+ *  word is outside them: what is busy or disabled is not read out. */
+function Held(props: { while: boolean; t: RenderContext["t"]; children: JSX.Element }): JSX.Element {
+  return (
+    <>
+      <fieldset class="xl-form-boxes" disabled={props.while}>
+        {props.children}
+      </fieldset>
+      <span class="sr-only" aria-live="polite">
+        {props.while ? props.t("file.on_its_way") : ""}
+      </span>
+    </>
+  );
+}
+
+/**
  * A form. In a dialog it has a cancel beside its save, and closes itself once
  * the save went through — unless the answer is part of what it shows, like a
  * portal link that is shown once and must not vanish with the dialog.
@@ -445,11 +528,27 @@ function Form(props: {
   // A second submit while the first write is in flight is ignored.
   const [sending, setSending] = createSignal(false);
   const once = flightGuard();
+  // Where the person was when they sent it, before the question it may ask.
+  let from: Element | null = null;
   // The variant chosen on a till line. The product box still holds the code
   // that was typed or scanned; this replaces it only as the line is sent.
   const [pickedVariant, setPickedVariant] = createSignal("");
   // Quantities typed on a product's grid. Empty cells are already left out.
   const [matrixCells, setMatrixCells] = createSignal<MatrixCell[]>([]);
+  // The version the record had when somebody began to type here. The screen
+  // is read again under a form as well, and what was typed over an older
+  // record is sent as that, so a colleague's change is said and not undone.
+  const typing = createMemo(() => allFields().some((field) => props.ctx.draft()[draftKey(field)] !== undefined));
+  let readThen: Record<string, unknown> | null = null;
+  createEffect(
+    () => (typing() ? untrack(() => readAt(p(), props.ctx)) : null),
+    (at) => {
+      readThen = at;
+    },
+  );
+  /** The version after this person's own writes since: no conflict of theirs. */
+  const ownWrites = (at: Record<string, unknown>) =>
+    "version" in at ? { version: props.ctx.since((props.ctx.about() as { id?: unknown } | null)?.id, at.version) } : {};
   // One memo. Read in the button's markup, the same question was compiled
   // into a new memo on every pass and the footer was drawn again.
   const noticeShown = createMemo(
@@ -466,6 +565,7 @@ function Form(props: {
       novalidate
       onSubmit={(event) => {
         event.preventDefault();
+        if (!asking()) from = document.activeElement;
         const fields = allFields();
         if (!passes(fields, props.ctx)) return;
         if (p().confirm && !asking()) {
@@ -479,7 +579,9 @@ function Form(props: {
         // One read: a second call of `p()` is a new value and stays unknown.
         const pairPath = p().pair;
         if (typeof pairPath === "string") {
-          void pairOnThisComputer(props.ctx, props.component, pairPath);
+          void once(() =>
+            untilAnswered(setSending, () => pairOnThisComputer(props.ctx, props.component, pairPath), from),
+          );
           return;
         }
         // A form that filters a list on this screen asks the list again with
@@ -517,7 +619,7 @@ function Form(props: {
         const held: Record<string, unknown> = {
           ...given,
           ...(typeof subject === "object" && subject !== null ? subject : {}),
-          ...readAt(p(), props.ctx),
+          ...(readThen ? { ...readThen, ...ownWrites(readThen) } : readAt(p(), props.ctx)),
           ...withDefaults(fields, props.ctx.draft(), props.ctx.model()),
         };
         // A chosen variant is sold by its own code. The box keeps what was
@@ -528,47 +630,65 @@ function Form(props: {
           held[variantField] = pickedVariant();
         }
         if (typeof p().matrix === "string" && p().matrix !== "") {
-          held.cells = matrixCells();
+          const cells = [];
+          for (const { values, qty, figure } of matrixCells()) {
+            if (figure !== undefined && typeof figure !== "string") {
+              props.ctx.refuse({ [GRID]: { code: "field.ambiguous_number", field: `cells.${cells.length}.qty`, params: figure } });
+              return;
+            }
+            cells.push({ values, qty: figure ?? qty });
+          }
+          held.cells = cells;
         }
-        const sent = once(() => {
-          setSending(true);
-          return props.ctx.send(String(p().submit), held, p().after as string | undefined, props.component.id).finally(() => {
-            setSending(false);
+        const sent = once(() =>
+          untilAnswered(
+            setSending,
+            () => props.ctx.send(String(p().submit), held, p().after as string | undefined, props.component.id),
+            from,
+          ),
+        );
+        const done = p().answer ? undefined : props.onDone;
+        if (sent) {
+          void sent.then((through) => {
+            if (!through) return;
+            // Saved: what is typed next is typed over that.
+            readThen = null;
+            done?.();
           });
-        });
-        const done = props.onDone;
-        if (done && !p().answer && sent) void sent.then((through) => through && done());
+        }
       }}
     >
       {/* Boxes side by side on a wide screen when the form says so: a
           period and its two days (spec 038). Otherwise two columns from
           1024 px, a short field in one and a long one across both, in the
           surface's order (spec 213, 2B; `styles/form.css`). */}
-      <div class={p().row === true ? "grid gap-4 sm:grid-cols-3" : "xl-form-grid"}>
-        <For each={kids()}>{(child) => <Render component={child} ctx={props.ctx} />}</For>
-        <For each={boxes()}>{(field) => <Field component={field} ctx={props.ctx} />}</For>
-      </div>
-      <Show when={typeof p().variantChoices === "string" && p().variantChoices !== ""}>
-        <TillVariants
-          ctx={props.ctx}
-          action={String(p().variantChoices)}
-          field={typeof p().variantField === "string" && p().variantField !== "" ? String(p().variantField) : "product"}
-          label={typeof p().variantLabel === "string" ? String(p().variantLabel) : ""}
-          prompt={typeof p().variantPrompt === "string" ? String(p().variantPrompt) : ""}
-          error={typeof p().variantError === "string" ? String(p().variantError) : ""}
-          onPick={setPickedVariant}
-        />
-      </Show>
-      <Show when={typeof p().matrix === "string" && p().matrix !== ""}>
-        <MatrixEntry
-          ctx={props.ctx}
-          action={String(p().matrix)}
-          field={
-            typeof p().matrixField === "string" && p().matrixField !== "" ? String(p().matrixField) : "product"
-          }
-          onCells={setMatrixCells}
-        />
-      </Show>
+      <Held while={sending()} t={props.ctx.t}>
+        <div class={p().row === true ? "grid gap-4 sm:grid-cols-3" : "xl-form-grid"}>
+          <For each={kids()}>{(child) => <Render component={child} ctx={props.ctx} />}</For>
+          <For each={boxes()}>{(field) => <Field component={field} ctx={props.ctx} />}</For>
+        </div>
+        <Show when={typeof p().variantChoices === "string" && p().variantChoices !== ""}>
+          <TillVariants
+            ctx={props.ctx}
+            action={String(p().variantChoices)}
+            field={typeof p().variantField === "string" && p().variantField !== "" ? String(p().variantField) : "product"}
+            label={typeof p().variantLabel === "string" ? String(p().variantLabel) : ""}
+            prompt={typeof p().variantPrompt === "string" ? String(p().variantPrompt) : ""}
+            error={typeof p().variantError === "string" ? String(p().variantError) : ""}
+            onPick={setPickedVariant}
+          />
+        </Show>
+        <Show when={typeof p().matrix === "string" && p().matrix !== ""}>
+          <MatrixEntry
+            ctx={props.ctx}
+            action={String(p().matrix)}
+            field={
+              typeof p().matrixField === "string" && p().matrixField !== "" ? String(p().matrixField) : "product"
+            }
+            onCells={setMatrixCells}
+          />
+        </Show>
+      </Held>
       <FormFooter
         label={() => props.ctx.t(String(p().submitLabel ?? "action.save"))}
         // Not while a file is still going up: the box shows the file and
@@ -597,7 +717,29 @@ function Form(props: {
       {/* Part of the answer, shown once, where the form says: a portal
           link, whose secret this product keeps only a digest of. A path
           is shown as the whole address a customer would open. */}
-      <Show when={p().answer ? props.ctx.answer()?.[String(p().answer)] : undefined}>
+      <Show keyed when={p().answer === "oneTimeCode" && props.ctx.answer()?.oneTimeCode}>
+        {(code) => {
+          const address = () => new URL(String(props.ctx.answer()?.secretLink), serverOrigin()).href;
+          const [copied, setCopied] = createSignal(false);
+          let output: HTMLOutputElement | undefined;
+          return (
+            <div class="flex flex-col gap-2" role="status">
+              <p>{props.ctx.t("identity.invite_once", { minutes: String(props.ctx.answer()?.minutes) })}</p>
+              <output ref={output} class="break-all select-all">{address()} {String(code)}</output>
+              <button type="button" class="xl-button" onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(address() + "\n" + String(code));
+                  setCopied(true);
+                } catch {
+                  const selection = window.getSelection();
+                  if (output) selection?.selectAllChildren(output);
+                }
+              }}>{props.ctx.t(copied() ? "identity.copied" : "identity.copy_invite")}</button>
+            </div>
+          );
+        }}
+      </Show>
+      <Show when={p().answer && p().answer !== "oneTimeCode" ? props.ctx.answer()?.[String(p().answer)] : undefined}>
         {(answered) => (
           <div class="flex flex-col gap-1">
             <span class="text-xs text-xl-muted">{props.ctx.t("action.answer_once")}</span>
@@ -619,6 +761,7 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
   const p = () => props.component.properties ?? {};
   const steps = createMemo(() => props.ctx.childrenOf(props.component.id));
   const [at, setAt] = createSignal(0);
+  const errors = untrack(() => props.ctx.errors);
   const last = () => at() >= steps().length - 1;
   // A second finish while the first write is in flight is ignored.
   const [sending, setSending] = createSignal(false);
@@ -648,7 +791,12 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
       });
     },
     (step) => {
-      if (step >= 0) setAt(step);
+      // Not from under somebody typing: a refusal waits until they leave.
+      if (step < 0) return;
+      onceFree(() => {
+        // Whether they still stand, and not a subscription to them.
+        if (Object.keys(untrack(errors)).length > 0) setAt(step);
+      });
     },
   );
 
@@ -684,19 +832,21 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
 
       {/* A step is a card in the surface and is drawn without its frame: the
           wizard's own card is the frame. */}
-      <Show when={steps()[at()]} keyed>
-        {(step) => (
-          <div class="flex flex-col gap-4">
-            <For each={props.ctx.childrenOf(step.id)}>
-              {(child) => <Render component={child} ctx={props.ctx} />}
-            </For>
-          </div>
-        )}
-      </Show>
+      <Held while={sending()} t={props.ctx.t}>
+        <Show when={steps()[at()]} keyed>
+          {(step) => (
+            <div class="flex flex-col gap-4">
+              <For each={props.ctx.childrenOf(step.id)}>
+                {(child) => <Render component={child} ctx={props.ctx} />}
+              </For>
+            </div>
+          )}
+        </Show>
+      </Held>
 
       <div class="flex gap-2">
         <Show when={at() > 0}>
-          <button type="button" class="xl-button" onClick={() => setAt(at() - 1)}>
+          <button type="button" class="xl-button" disabled={sending()} onClick={() => setAt(at() - 1)}>
             {props.ctx.t("action.back")}
           </button>
         </Show>
@@ -734,17 +884,16 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
               }
               // Every step's boxes, showing what they show: an untouched
               // control sends its own default (`checks.ts`).
-              once(() => {
-                setSending(true);
-                return props.ctx
-                  .send(
+              once(() =>
+                untilAnswered(setSending, () =>
+                  props.ctx.send(
                     String(p().submit),
                     withDefaults(fieldsUnder(props.component.id, props.ctx), props.ctx.draft()),
                     p().after as string | undefined,
                     props.component.id,
-                  )
-                  .finally(() => setSending(false));
-              });
+                  ),
+                ),
+              );
             }}
           >
             {props.ctx.t(String(p().submitLabel ?? "action.save"))}

@@ -76,6 +76,28 @@ test("a customer link opens their own invoices and nothing else", async ({ page,
   await stranger.close();
 });
 
+test("a customer sees a customer account, never a staff account", async ({ page, browser }) => {
+  const token = await signIn(page);
+  const text = await labels(page);
+  const call = async (action: string, context: Record<string, unknown>) => {
+    const response = await page.request.post("/api/v1/action", {
+      headers: { authorization: `Bearer ${token}` },
+      data: { surfaceId: "", action, context },
+    });
+    expect(response.ok()).toBeTruthy();
+    return response.json();
+  };
+  const partner = await call("partners.create", { name: `Portal ${unique()}` });
+  const issued = await call("customer_portal.issue", { partner: partner.id });
+  const stranger = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const customer = await stranger.newPage();
+  await customer.goto(issued.secretLink);
+  const account = customer.getByRole("button", { name: text("shell.account"), exact: true });
+  await expect(account).toContainText(text("identity.role.customer"));
+  await expect(account).not.toContainText(text("identity.role.staff"));
+  await stranger.close();
+});
+
 test("a link that opens nothing says so, and does not offer the staff sign-in", async ({ page }) => {
   const text = await labels(page);
   await page.goto(`/#portal=${"0".repeat(64)}`);

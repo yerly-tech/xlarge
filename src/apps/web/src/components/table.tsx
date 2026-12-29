@@ -3,6 +3,7 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { atPath, MORE, type Component } from "../protocol";
+import { refusalText } from "../i18n";
 import { Icon } from "../icons";
 import { tree, visible } from "../hierarchy";
 import { type RenderContext, value, type Shape, cell, Cell, Render, firstAction, isFirstList } from "../renderer";
@@ -600,7 +601,7 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
           >
             {failure().code === "list.could_not_ask"
               ? props.ctx.t("list.could_not_ask")
-              : props.ctx.t(failure().code, failure().params)}
+              : refusalText(failure().code, failure().params)}
           </p>
         )}
       </Show>

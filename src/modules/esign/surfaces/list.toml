@@ -8,6 +8,10 @@ profile = "full"
 action = "esign.list"
 key = "signatures"
 
+[[reads]]
+action = "esign.my_rights"
+key = "signing"
+
 [[components]]
 id = "root"
 type = "Card"
@@ -32,8 +36,16 @@ action = "screen:esign.rights"
 icon = "users"
 
 [[components]]
+id = "not_allowed"
+type = "Text"
+parent = "root"
+unless = "/signing/{documentKind}/{meaning}"
+code = "esign.not_allowed"
+
+[[components]]
 id = "sign"
 type = "Form"
+when = "/signing/any"
 parent = "root"
 submit = "esign.sign"
 submit_label = "esign.action.sign"
@@ -79,6 +91,7 @@ parent = "sign"
 field = "password"
 label = "esign.field.password"
 input = "password"
+when = "/signing/{documentKind}/{meaning}"
 checks = ["required"]
 
 [[components]]

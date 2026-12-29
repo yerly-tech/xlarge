@@ -103,6 +103,152 @@ used password-reset token writes `auth.passkey_recovery_replacement`. Closing an
 account makes every one of its keys unusable and ends its sessions; account
 erasure deletes its credentials, ceremonies and opaque user handle.
 
+## What an account being given more ends
+
+A way in is good for what it was given for, and it belongs to whoever may hold
+it. What somebody else may hold carries a mark with their names,
+`given:<who>,<who>`. A name alone is somebody who knows it: they set the
+password, were shown the code or made the key, or could sign in as whoever did.
+`~` before a name is somebody who could only have been signed in where its own
+person made it. One place writes the mark, `who_else_knows` in
+`src/platform/src/identity/users.rs`: **what is made in a session belongs to
+whoever could have opened it, and what is given in one belongs to them and to
+the giver.** The session remembers the mark of what opened it
+(`session.opened_by`), through a second step too. A code is spent once, so the
+session it opened has its name with a `~`. Whoever has no account here (the
+support console) or no name (a code an earlier build kept) is somebody else all
+the same.
+
+What lets somebody into an account, or speaks for it. Approval authority a
+person lent (`src/platform/src/delegation.rs`) is not in this table and ends
+with nothing below: it runs to its last day or until it is ended, and reaches
+only as far as its lender's role of the moment.
+
+| Kind | Who else may hold it | How that is known | What ends it |
+|---|---|---|---|
+| A password | Whoever set it, or could have opened the session it was set or chosen in | The mark before its hash | A new one; its mark ending (below); the account erased |
+| A passkey | Whoever could have opened the session it was added in | `given`, first in the stored credential | Its person or an administrator; its mark ending; the account erased |
+| A shown code | Whoever was shown it, or could have opened that session | Their names, in the code's own id | Its first use; ten minutes; a change of role, permission or delegation; the end of an owner who was shown it |
+| A mailed code, a reset link | Nobody: it goes to the account's address | It has no mark | Its first use; its time; a change of role, permission or delegation |
+| A session | Whoever could have offered what opened it | `session.opened_by` | Signing out; its time; a new password; a change of role; its mark ending; the account closed |
+| A sign-in that waits for its second step | The same | The same | Ten minutes; five wrong codes; what ends a session |
+| An authenticator app | Whoever could have opened the session, or taken the first step, it was set up in | The mark, first in the app's id | Its person with a code; an owner's or the server's reset; its mark ending |
+| One's own API key | Whoever could have opened the session it was made in | `api_key.given` | Being revoked; its last day; its mark ending; the account closed or erased |
+| A key somebody else made | Its maker, or whoever could have opened that session | `api_key.given`; `created_by` on one from an earlier build | The same, and its maker being an owner no more |
+| A program's access (a connector) and its refresh token | Whoever could have opened the session it was agreed to in | `given`, after its lendings | Being disconnected; its mark ending; it is never more than its person was that day |
+| A delegate | The manager it was given to | `delegation` on their account | Its day; being recalled; either one's role; the owner closed or erased |
+| A stream's ticket and its stream | Whoever holds the session or key that asked for it | `opened_by` names that session or key | A minute, or its use; the stream, with what asked for it |
+| A browser that is told (push) | Whoever could have opened a session of the account | No mark: a marked session that was good after it subscribed | Being turned off; the browser gone; the account's marks ending |
+| A scheduled report, an automation rule | The same | No mark: the same | Being paused or removed; the account closed; the account's marks ending pauses it |
+| A single sign-on binding, a directory's link | Whoever holds that account there: the provider or the directory answers for it | An owner connected it, and it vouches for the address | The provider or the link changed; the account erased or closed |
+| An agent's token from the server's command | The operator who printed it | The chain | A change of role; its time; the account closed |
+
+Signing in never takes a mark away: whoever set the password could have. What
+is made is the person's own only when the session was opened by what reached the
+person alone: a code or a link sent to their address, a single sign-on provider
+or a directory, or a passkey that has no mark. A workspace with no mail proves
+nothing of the kind, so there a higher role always ends in a fresh code from an
+owner. A password, passkey, app or key from before this rule has no mark and
+counts as the person's own.
+
+What a change ends, in the transaction that writes it (direct or approved, one
+text, `end_ways_in_of_the_old_role`):
+
+| A way in | A step down | Any other role | A permission or a delegation |
+|---|---|---|---|
+| An unused code or reset link | ends | ends | ends |
+| What carries a manager's mark: password, passkey, app, program | stays | ends | ends |
+| What carries an owner's mark: password, passkey, app, program | stays | ends | stays |
+| The person's own password, passkey, app or program | stays | stays | stays |
+| An API key made by, or marked with, somebody who is no owner | stays | ends | ends |
+| An API key made by, or marked with, an owner or the server, or the person's own | stays | stays | stays |
+| A session opened by what is the person's own, or carries an owner's mark | ends | ends | stays |
+| A session that carries a manager's mark | ends | ends | ends |
+| A browser that is told, a scheduled report or a rule, where a manager's mark was in a session | stays | ends | ends |
+
+A step down is from owner to anything, from manager to operator, accountant or
+staff, and from anything to staff. An operator and an accountant each do what
+the other may not, so neither is below the other. Anybody who is no owner in
+office when the change is made counts as the manager does here, a closed owner
+too. When a password ends, so does every session of the account and its lock.
+An invitation's code is also stored as a digest of the code and the role
+together, so it opens nothing once the account has another role, whatever wrote
+it. A report or a rule that ends is paused, and its person turns it on again.
+
+**A program is never more than it was lent.** A connector keeps, beside its
+lendings, the role its person had when they agreed, the permissions added to it,
+the owner whose authority was lent to them and the modules they were narrowed
+to. At each use it holds what is in both that and what the person is now; an
+operator who became an accountant leaves it what staff may do. A connector from
+before this was kept says none of it, so it ends when the account is given more,
+and the person connects the program again.
+
+**An owner who is one no more.** Lowered, closed or erased, what still depends
+on them ends in the same transaction (`end_what_a_former_owner_holds`), on every
+account that is more than plain staff:
+
+| What | They leave by themselves | Another owner lowers or closes them |
+|---|---|---|
+| A code they showed that nobody has used | ends | ends |
+| A key they made for somebody else (plain staff too) | ends | ends |
+| A password they gave, and what else carries their mark on that account | ends | ends |
+| A password its person has chosen since, and what they made there | stays | ends |
+| The ways in of whoever is acting | | stay |
+
+The server's own command and a directory that maps somebody lower count as
+leaving by oneself. With a second person's yes, whoever asked and whoever agreed
+both act. A plain colleague's password they set stays, as a manager's does. The
+endings are one statement a table over the whole workspace, not one a person.
+
+**Whose key.** A key is made for oneself, or by an owner for somebody who is no
+owner. Somebody an owner's authority is lent to makes one for whom they may let
+in, never for an owner; one made for an owner by somebody else opens nothing.
+`apikeys::add` asks this, whoever calls it.
+
+After a permission or a delegation, only an owner may show a code for that
+account or set its password. A sign-in let through before a role, a permission
+or a delegation changed opens no session after it, and `identity.set_password`
+asks again, in the transaction that stores the password, that neither account
+has changed since the caller was allowed.
+
+### Nobody is left outside
+
+For every account that is not closed the person's page (`identity.person`) names
+a way in whenever nothing opens it: no password, no passkey, no session. How it
+came to that does not matter (a change above, a sign-out, a session or a code
+that ran out), nor does the account's state.
+
+- `needsFreshCode`, without mail: the reader presses **Show a fresh code**
+  (`identity.renew_invitation`), once, and the account waits for that code. Only
+  a reader who may let the person in is told so: an owner for another owner and
+  for somebody given more than their role.
+- `asksForACode`, with mail: the person asks for a code on the sign-in screen.
+- `needsTheServer`, for an owner without password, passkey or mail whom no other
+  owner will be able to let in. Somebody who is out is helped by an owner who
+  can get in or is in; for somebody still in, only an owner who can come back
+  counts, so the page warns two owners who both have nothing while they are in.
+  Afterwards the operator runs
+  `xlarge-server admin user code --tenant <workspace> --email <address>`.
+- `asksForTheApp`, when a code from an authenticator app is asked for after the
+  fresh one: an owner presses **Reset their authenticator app** if it is not at
+  hand. `appNeedsTheServer` says the same to an owner no other owner can help,
+  with the operator's
+  `xlarge-server admin user reset-second-step --tenant <workspace> --email <address>`.
+
+An account that nothing opens after a change waits in the state `invited`. An
+owner whose ways in ended because another owner left stays `active`. Neither
+counts as an owner who could let others in: what is asked is whether a way in is
+left, not the state.
+
+**The last owner** is one whom no other owner who can sign in after this stands
+beside; they stay an owner (`identity.last_owner`). Without mail, another owner
+who came in with a shown code is one: signed in, or later with the password they
+chose. One whose only way in is a password the leaving owner gave is not, until
+they choose their own.
+
+The tables and the way back are run line by line in
+`src/platform/tests/mail_server/ways_in.rs`, and `ends.rs` and `leaves.rs` beside it.
+
 ## Sensitive acts need a person
 
 The acts that ask a person to prove themselves again are `apikeys.add`,

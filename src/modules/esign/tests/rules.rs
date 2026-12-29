@@ -484,6 +484,8 @@ async fn one_with_the_right_signs_and_one_without_is_refused() -> Result<()> {
         Role::Operator,
     )
     .await?;
+    assert_eq!(matrix::mine(&manager).await?["report"]["reviewed"], true);
+    assert_eq!(matrix::mine(&operator).await?["any"], false);
     let attempts = identity::get_by_id(&desk.handle, operator.actor())
         .await?
         .failed_attempts;

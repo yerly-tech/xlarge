@@ -19,7 +19,7 @@ pub async fn issue_agent_session(handle: &Handle, email: &str) -> Result<Grant> 
     if !user.state()?.may_sign_in() {
         return Err(AppError::unauthorized("identity.disabled"));
     }
-    open_session(handle, &user, "agent", false, None).await
+    open_session(handle, &user, "agent", false, None, None).await
 }
 
 /// How long a ticket for an event stream is good for. Long enough to open a
@@ -177,10 +177,11 @@ pub async fn stream_still_holds(handle: &Handle, opened_with: Option<&str>) -> R
     if let Some(key) = held.strip_prefix(crate::apikeys::KIND) {
         let mut response = handle
             .conn()
-            .query(
-                "SELECT VALUE revoked_at = NONE AND (expires_at = NONE OR expires_at > time::now())
-                 FROM type::record('api_key', $id)",
-            )
+            .query(concat!(
+                "SELECT VALUE ",
+                crate::apikeys::is_live!(),
+                " FROM type::record('api_key', $id)",
+            ))
             .bind(("id", key.to_string()))
             .await
             .map_err(AppError::from)?;
@@ -384,12 +385,8 @@ pub async fn authenticate_from(
         );
     }
 
-    let (lendings, connector) = match connected {
-        Some((lent, connector)) => (lent, Some(connector)),
-        None => (Vec::new(), None),
-    };
     let (added, delegation) = carried(&user);
-    Ok(Principal {
+    let mut principal = Principal {
         user: user.id,
         email: user.email,
         role: user.role.parse()?,
@@ -397,15 +394,21 @@ pub async fn authenticate_from(
         kind,
         portal: None,
         guest: None,
-        lendings,
-        connector,
+        lendings: Vec::new(),
+        connector: None,
         modules: user.modules,
         added,
         delegation,
         // Only an owner's own session looks without changing.
         view_only: row["view_only"] == true && user.role == "owner",
         script_grants: None,
-    })
+    };
+    if let Some(holding) = connected {
+        holding.narrow(&mut principal)?;
+        principal.connector = Some(holding.id);
+        principal.lendings = holding.lent;
+    }
+    Ok(principal)
 }
 
 /// How long a portal session lives: a customer's visit, not a working week.

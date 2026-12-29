@@ -36,13 +36,20 @@ pub fn read<T: serde::de::DeserializeOwned>(input: serde_json::Value) -> crate::
             path = %err.path(),
             "a call was not shaped as expected"
         );
-        // The top-level field it went wrong under: a form's boxes are
-        // top-level fields, so that is the box to mark.
-        let first = err.path().iter().next().and_then(|segment| match segment {
-            serde_path_to_error::Segment::Map { key } => Some(key.clone()),
+        // A form marks its top-level box. A grid has one quantity box per
+        // sent cell, so keep the index the decimal reader stopped at.
+        use serde_path_to_error::Segment::{Map, Seq};
+        let mut path = err.path().iter();
+        let field = match (path.next(), path.next(), path.next()) {
+            (Some(Map { key }), Some(Seq { index }), Some(Map { key: name }))
+                if key == "cells" && name == "qty" =>
+            {
+                Some(format!("cells.{index}.qty"))
+            }
+            (Some(Map { key }), _, _) => Some(key.clone()),
             _ => None,
-        });
-        crate::error::AppError::bad_input_at(err.inner(), first.as_deref())
+        };
+        crate::error::AppError::bad_input_at(err.inner(), field.as_deref())
     })
 }
 
@@ -222,6 +229,25 @@ fn is_invisible(ch: char) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_unreadable_grid_quantity_names_the_sent_cell() {
+        #[derive(Debug, serde::Deserialize)]
+        struct Grid {
+            #[allow(dead_code)]
+            cells: Vec<Cell>,
+        }
+        #[derive(Debug, serde::Deserialize)]
+        struct Cell {
+            #[allow(dead_code)]
+            qty: rust_decimal::Decimal,
+        }
+        let err = super::read::<Grid>(serde_json::json!({
+            "cells": [{"qty": ".5"}, {"qty": "1.2.3"}]
+        }))
+        .expect_err("an unreadable quantity");
+        assert_eq!(err.field.as_deref(), Some("cells.1.qty"));
+    }
+
     /// A number sent in a shape no number has — `6,5`, or an empty box — is
     /// refused on its own field, not on none: serde says which field only
     /// when one is missing (the phase-3 audit).

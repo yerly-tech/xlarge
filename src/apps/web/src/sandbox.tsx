@@ -8,7 +8,7 @@
 
 import { createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
-import { t } from "./i18n";
+import { refusalText, t } from "./i18n";
 import { Icon } from "./icons";
 import { headers, setToken } from "./session";
 import type { Door } from "./frontpage";
@@ -240,7 +240,7 @@ export function SandboxBar(props: {
               role={message().code.startsWith("demo.code.sent") || message().code === "demo.kept" ? "status" : "alert"}
               class="mt-2 text-sm text-xl-muted"
             >
-              {t(message().code, message().params)}
+              {refusalText(message().code, message().params)}
             </p>
           )}
         </Show>

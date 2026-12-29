@@ -24,7 +24,7 @@ import { ACCENT, accentOf, toneOf, type Tone } from "./look";
 import { headers, token } from "./session";
 import { toServer } from "./door";
 import { isRead, request } from "./request";
-import { language, loadWholeWords, t } from "./i18n";
+import { refusalText, language, loadWholeWords, t } from "./i18n";
 import { clearsFields, confirmation, reviewBatch, type Resume, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
 import { MonthCalendar } from "./calendar";
 import { flightGuard } from "./flight";
@@ -86,8 +86,9 @@ export type RenderContext = {
   setSearchText: (key: string, text: string) => void;
   /** Save one corrected value through the action a detail names (spec 009),
    *  and read the screen again when it went through; answers the refusal,
-   *  which belongs beside the value rather than on the screen. */
-  correct: (action: string, context: Record<string, unknown>) => Promise<AppError | null>;
+   *  which belongs beside the value rather than on the screen, or the version
+   *  the record has now, where the action says it. */
+  correct: (action: string, context: Record<string, unknown>) => Promise<{ error?: AppError; version?: unknown }>;
   /** Ask the server for something that goes into a box rather than onto the
    *  screen — a first version of a text (spec 095): the answer, or why it was
    *  refused. Nothing is saved and the screen is not read again. */
@@ -103,6 +104,15 @@ export type RenderContext = {
   tell: (error: AppError) => void;
   /** Read the screen on display again, about the same thing. */
   again: () => void;
+  /** The same, keeping what is being typed anywhere on it. */
+  refresh: () => void;
+  /** The person began or typed something, or opened this form; or left it. An
+   *  answer on its way is not about that (`drafts.ts`). */
+  began: (form?: string) => void;
+  left: (form: string) => void;
+  /** The version to send for what was typed over this one: the person's own
+   *  writes since then are no conflict. */
+  since: (id: unknown, version: unknown) => unknown;
   /** A component of this screen, by id. */
   find: (id: string) => Component | undefined;
   /** The record the last action answered with, while this screen is open. */
@@ -691,7 +701,7 @@ export function StepReview(props: {
     <Show when={card.state() !== "cancelled"} fallback={<p>{t("agents.outcome.cancelled")}</p>}>
       <Show when={card.state() !== "failed"} fallback={
         <p role="alert">{card.error()?.code === "shell.failed" || card.error()?.code === "once.in_flight"
-          ? t("agents.outcome.uncertain") : t(card.error()?.code ?? "agents.outcome.refused", card.error()?.params)}</p>
+          ? t("agents.outcome.uncertain") : refusalText(card.error()?.code ?? "agents.outcome.refused", card.error()?.params)}</p>
       }>
       <Show when={card.state() === "approval" || card.state() === "refused" || card.state() === "approved" || card.state() === "unknown"}>
         <Show when={props.step.companyName}>
@@ -702,7 +712,7 @@ export function StepReview(props: {
           card.state() === "unknown" ? "shell.write_unknown" : "agents.approval_refused")}</p>
         <Show when={(card.state() === "approval" || card.state() === "unknown") && card.canCheck}>
           <button type="button" class="xl-button" disabled={card.checking()} onClick={card.check}>{t("agents.check_approval")}</button>
-          <Show when={card.error()}>{(reason) => <p role="alert">{t(reason().code, reason().params)}</p>}</Show>
+          <Show when={card.error()}>{(reason) => <p role="alert">{refusalText(reason().code, reason().params)}</p>}</Show>
         </Show>
       </Show>
       <Show when={card.state() === "ready" || card.state() === "sending" || card.state() === "taken"}>
@@ -751,7 +761,7 @@ export function StepReview(props: {
             {(reason) => <p role="alert" class="w-full text-xl-danger">{t(reason())}</p>}
           </Show>
           <Show when={card.error()}>
-            {(reason) => <p role="alert" class="w-full text-xl-danger">{t(reason().code, reason().params)}</p>}
+            {(reason) => <p role="alert" class="w-full text-xl-danger">{refusalText(reason().code, reason().params)}</p>}
           </Show>
           <Show when={!step().blocked}>
           <button
@@ -1518,7 +1528,7 @@ function Drawn(props: Props): JSX.Element {
       // help, never red (the previous panel's friendliest idea).
       return (
         <Refusal
-          words={props.ctx.t(String(p().code ?? "action.not_allowed"))}
+          words={refusalText(String(p().code ?? "action.not_allowed"))}
           hint={p().hint ? props.ctx.t(String(p().hint)) : undefined}
           action={
             p().back ? (
@@ -1656,32 +1666,37 @@ function Conversation(props: Props): JSX.Element {
   const post = async (): Promise<void> => {
     if (sending() || text().trim() === "") return;
     setSending(true);
+    const wrote = compose();
+    const about = record();
     const sent = await props.ctx.send("talk.write", {
       kind: p().kind,
-      id: record(),
+      id: about,
       screen: p().screen,
       label: String(value(p().called, props.ctx) ?? ""),
       text: text(),
       tell: tell(),
     });
     setSending(false);
-    if (sent) {
-      props.ctx.setDraft(composeKey, {});
-      setTelling(false);
-      props.ctx.again();
+    if (sent && record() === about) {
+      // Every edit makes a new draft, even when the words are identical.
+      if (compose() === wrote) {
+        props.ctx.setDraft(composeKey, {});
+        setTelling(false);
+      }
+      props.ctx.refresh();
     }
   };
 
   const takeBack = async (id: string): Promise<void> => {
     setAsking(null);
-    if (await props.ctx.send("talk.take_back", { id })) props.ctx.again();
+    if (await props.ctx.send("talk.take_back", { id })) props.ctx.refresh();
   };
 
   const reactOn = async (message: string, emoji: string): Promise<void> => {
     const kind = typeof p().kind === "string" ? p().kind : "";
     const id = record();
     if (kind === "" || typeof id !== "string") return;
-    if (await props.ctx.send("talk.react_on", { kind, id, message, emoji })) props.ctx.again();
+    if (await props.ctx.send("talk.react_on", { kind, id, message, emoji })) props.ctx.refresh();
   };
 
   const toggle = (person: string): void => {
@@ -2431,7 +2446,7 @@ function Preview(props: Props): JSX.Element {
       <Show when={refused()}>
         {(err) => (
           <p role="alert" class="rounded-lg bg-xl-danger-tint px-3 py-2 text-sm text-xl-danger">
-            {props.ctx.t(err().code, err().params)}
+            {refusalText(err().code, err().params)}
           </p>
         )}
       </Show>

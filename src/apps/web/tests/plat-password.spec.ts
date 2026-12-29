@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { DEVELOPER_EMAIL, labels, unique } from "./session";
+import { DEVELOPER_EMAIL, labels, signIn, unique } from "./session";
 
 // Forgotten password (spec 178). Asking is answered the same way on the
 // screen whether or not the address has an account. The walk stays signed out.
@@ -33,4 +33,20 @@ test("forgotten password gives the same answer for any address", async ({ page }
   await askFor(`nobody-${unique()}@example.com`);
   const second = await page.getByRole("status").filter({ hasText: sentence }).innerText();
   expect(second).toBe(first);
+});
+
+test("the help says which password an added permission leaves alone", async ({ page }) => {
+  const token = await signIn(page);
+  for (const [language, sentence] of [
+    // turkish-on-purpose: the article is read in each of its languages.
+    ["en", "unless an owner set it"],
+    ["tr", "parolayı bir sahip belirlediyse geçerli kalır"],
+    ["de", "außer ein Inhaber hat es gesetzt"],
+  ] as const) {
+    const response = await page.request.post("/api/v1/action", {
+      headers: { authorization: `Bearer ${token}` },
+      data: { surfaceId: "", action: "help.article", context: { id: "identity.people", lang: language } },
+    });
+    expect(await response.text(), language).toContain(sentence);
+  }
 });

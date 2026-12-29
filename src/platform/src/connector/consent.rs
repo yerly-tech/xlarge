@@ -286,6 +286,11 @@ pub(super) struct Agreed {
 /// is made, and a code for it goes back to the program through the browser.
 pub(super) async fn agree(ctx: &Ctx, asked: Agreeing) -> Result<Agreed> {
     crate::lending::the_person_s_own(ctx)?;
+    let session = ctx
+        .principal()
+        .session
+        .as_deref()
+        .ok_or_else(|| AppError::unauthorized("identity.no_session"))?;
     let (row, client) = waiting(ctx, &asked.id).await?;
     // Each scope granted is one of the person's sets, lent (or lent again)
     // at its own rate and for its own days.
@@ -321,18 +326,25 @@ pub(super) async fn agree(ctx: &Ctx, asked: Agreeing) -> Result<Agreed> {
         .ok_or_else(|| AppError::internal("agent.lending_not_written"))?;
     let connector = crate::ids::new_id().to_lowercase();
     let (code, kept) = crate::identity::new_link_secret();
+    // Who else may hold this session may hold what is lent in it, and what the
+    // person is today is the most the program will ever be.
+    let written = [lent.clone(), super::tokens::terms_of(ctx.principal())].concat();
     ctx.handle()
-        .guarded(
+        .guarded(concat!(
+            crate::identity::who_else_knows!(),
             "CREATE type::record('connector', $connector) SET
                  person = $person, client = $client, name = $name,
                  redirect_host = $host, lending = $lending, rights = $rights,
-                 lendings = $lendings, connected_at = <datetime> $now;
+                 lendings = array::concat($lendings, IF $mark = NONE { [] }
+                     ELSE { [{ id: 'given', rights: $mark }] }),
+                 connected_at = <datetime> $now;
              CREATE type::record('oauth_code', $code_id) SET
                  code_hash = $kept, client = $client, redirect_uri = $redirect,
                  challenge = $challenge, connector = $connector,
                  expires_at = <datetime> $now + <duration> $lasts;
              UPDATE type::record('oauth_client', $client) SET used_at = <datetime> $now;",
-        )
+        ))
+        .bind("from", crate::identity::made_in(session))
         .bind("connector", &connector)
         .bind("person", ctx.actor())
         .bind("client", &client.id)
@@ -340,7 +352,7 @@ pub(super) async fn agree(ctx: &Ctx, asked: Agreeing) -> Result<Agreed> {
         .bind("host", host_of(&row.redirect_uri))
         .bind("lending", &first.id)
         .bind("rights", &first.rights)
-        .bind("lendings", &lent)
+        .bind("lendings", &written)
         .bind("now", ctx.now())
         .bind("code_id", crate::ids::new_id())
         .bind("kept", &kept)

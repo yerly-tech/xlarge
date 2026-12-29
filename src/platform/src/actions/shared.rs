@@ -70,6 +70,26 @@ pub(super) fn guard_authority(
     Ok(())
 }
 
+/// Who may make a way into an account: a fresh code or a new password is
+/// signing in as them. Beside the owner's own rule above, an account an owner
+/// gave more than its role is let in again by an owner alone, or a manager
+/// could open the authority that was lent to a colleague.
+pub(crate) fn guard_way_in(ctx: &Ctx, target: &identity::User) -> Result<()> {
+    guard_authority(ctx, target, None)?;
+    let given_more = target.added.as_ref().is_some_and(|added| !added.is_empty())
+        || target
+            .delegation
+            .as_ref()
+            .is_some_and(|held| identity::still_holds(held, ctx.now()));
+    if given_more && ctx.role() != Role::Owner && ctx.principal().user != target.id {
+        return Err(AppError::forbidden("action.not_allowed").with(
+            "because",
+            "only an owner may let in somebody an owner gave more than their role",
+        ));
+    }
+    Ok(())
+}
+
 pub(super) fn guard_passkey_authority(ctx: &Ctx, target: &identity::User) -> Result<()> {
     if ctx.principal().user == target.id {
         return Err(AppError::forbidden("action.not_allowed").with(

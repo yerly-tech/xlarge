@@ -106,8 +106,9 @@ export type Mark = { batch: string; stands: StoredSale["stands"] | undefined };
 export interface QueueStore {
   /** Every waiting sale, earliest first. */
   list(): Promise<StoredSale[]>;
-  /** Keep a sale at the next number, in one step. A number is used once. */
-  append(sale: NewSale): Promise<StoredSale>;
+  /** Keep a sale at the next number, in one step. A number is used once, and
+   *  so is a key: the same sale handed over again is the one already kept. */
+  append(sale: NewSale, pending?: () => boolean): Promise<StoredSale | undefined>;
   /** Mark the sales of a batch, all of them or none. */
   mark(sent: readonly Sent[], mark: Mark): Promise<void>;
   /** Drop the sales of a batch, all of them or none. */
@@ -138,7 +139,10 @@ export function memoryStore(): QueueStore {
     async list() {
       return rows.slice();
     },
-    async append(sale) {
+    async append(sale, pending) {
+      if (pending && !pending()) return;
+      const kept = rows.find((row) => row.key === sale.key);
+      if (kept) return kept;
       last += 1;
       const stored = withSeq(sale, last);
       rows.push(stored);
@@ -256,10 +260,16 @@ export function browserStore(): QueueStore {
       const request = sales.getAll();
       request.onsuccess = () => say(request.result);
     }),
-    append: (sale) => takingOver<StoredSale>((sales, next, say) => {
+    append: (sale, pending) => takingOver<StoredSale | undefined>((sales, next, say) => {
+      // Another tab may have booked the sale while we opened the database.
+      if (pending && !pending()) return say(undefined);
       const stored = withSeq(sale, next());
-      sales.add(stored);
-      say(stored);
+      const request = sales.getAll();
+      request.onsuccess = () => {
+        const kept = (request.result as StoredSale[]).find((row) => row.key === stored.key);
+        if (!kept) sales.add(stored);
+        say(kept ?? stored);
+      };
     }),
     mark: (sent, mark) => toSent(sent, (sales, row) => sales.put({ ...row, ...mark })),
     remove: (sent) => toSent(sent, (sales, row) => sales.delete(row.seq)),
@@ -291,8 +301,10 @@ export function badgeText(count: number, phrase: (n: string) => string): string 
 
 /** Keep a sale. The store gives it its number in one step, so two at once, or
  *  two tabs, cannot take the same one. */
-export function enqueue(store: QueueStore, sale: NewSale): Promise<StoredSale> {
-  return store.append(sale);
+export async function enqueue(store: QueueStore, sale: NewSale): Promise<StoredSale> {
+  const stored = await store.append(sale);
+  if (!stored) throw new Error("unconditional append was dropped");
+  return stored;
 }
 
 interface Batch {

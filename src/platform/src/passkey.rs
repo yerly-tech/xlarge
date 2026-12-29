@@ -348,25 +348,29 @@ pub async fn finish_registration(
     let recovery_replacement = follows_password_recovery(handle, &ceremony.user).await?;
     let id = crate::ids::new_id();
     let now = handle.now();
-    let created = handle
-        .conn()
-        .query(
+    // A key made where somebody else may be signed in is marked as theirs too.
+    let mut created = handle
+        .guarded(concat!(
+            crate::identity::who_else_knows!(),
             "CREATE type::record('passkey', $id) SET
                user = type::record('app_user', $user), credential_key = $credential_key,
-               credential = $credential, counter = 0, name = $name,
+               credential = IF $mark = NONE THEN $credential
+                   ELSE '{\"given\":\"' + string::slice($mark, 6) + '\",'
+                       + string::slice($credential, 1) END,
+               counter = 0, name = $name,
                created_at = <datetime>$created_at, last_used_at = NONE, revoked_at = NONE
              RETURN record::id(id) AS id, name, created_at, last_used_at",
-        )
-        .bind(("id", id))
-        .bind(("user", ceremony.user))
-        .bind(("credential_key", credential_key))
-        .bind(("credential", stored))
-        .bind(("name", ceremony.name))
-        .bind(("created_at", now))
-        .await
-        .map_err(AppError::from)?;
-    let mut created = created.check().map_err(AppError::from)?;
-    let row: Option<PasskeyMetadata> = created.take(0).map_err(AppError::from)?;
+        ))
+        .bind("from", crate::identity::made_in(session))
+        .bind("id", id)
+        .bind("user", ceremony.user)
+        .bind("credential_key", credential_key)
+        .bind("credential", stored)
+        .bind("name", ceremony.name)
+        .bind("created_at", now)
+        .run()
+        .await?;
+    let row: Option<PasskeyMetadata> = created.answer()?;
     let metadata = row.ok_or_else(|| AppError::internal("passkey.credential_not_written"))?;
     if recovery_replacement {
         let user = crate::identity::get_by_id(handle, &owner.user).await?;

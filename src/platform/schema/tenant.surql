@@ -1510,6 +1510,9 @@ DEFINE FIELD OVERWRITE expires_at ON api_key TYPE option<datetime> READONLY;
 DEFINE FIELD OVERWRITE revoked_at ON api_key TYPE option<datetime>;
 DEFINE FIELD OVERWRITE last_used_at ON api_key TYPE option<datetime>;
 DEFINE FIELD OVERWRITE created_by ON api_key TYPE record<app_user> READONLY;
+-- Version 114: who may hold it beside its person, as every other way in says it
+-- (`identity/users.rs`). None is nobody but whoever made it.
+DEFINE FIELD OVERWRITE given ON api_key TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE created_at ON api_key TYPE datetime DEFAULT time::now() READONLY;
 DEFINE EVENT OVERWRITE api_key_stays_revoked ON TABLE api_key
     WHEN $event = "UPDATE" AND $before.revoked_at != NONE AND $after.revoked_at != $before.revoked_at
@@ -2852,6 +2855,9 @@ DEFINE FIELD OVERWRITE every_seconds ON automation_rule TYPE option<int>
     ASSERT $value = NONE OR ($value >= 60 AND $value <= 31622400);
 DEFINE FIELD OVERWRITE at_hour ON automation_rule TYPE option<int>
     ASSERT $value = NONE OR ($value >= 0 AND $value <= 23);
+-- Version 114. A rule from before has none, and is older than any with one.
+DEFINE FIELD OVERWRITE created_at ON automation_rule TYPE option<datetime>
+    DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON automation_rule TYPE int DEFAULT 1;
 DEFINE EVENT OVERWRITE automation_rule_version_moves ON TABLE automation_rule
     WHEN $event = "UPDATE" AND $after.version != $before.version + 1

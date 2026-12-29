@@ -26,11 +26,25 @@ pub const PREFIX: &str = "xl_";
 /// The kind a key's principal carries: `key:` and the key's name.
 pub const KIND: &str = "key:";
 
-const FIELDS: &str = "record::id(id) AS id, name, record::id(user) AS user, user.email AS person, \
+/// Whether a key still opens anything: not revoked, not past its last day, and
+/// not one somebody who is no owner made for an owner.
+macro_rules! is_live {
+    () => {
+        "(revoked_at = NONE AND (expires_at = NONE OR expires_at > time::now())
+          AND (user.role != 'owner' OR created_by = user OR created_by.role = NONE
+               OR created_by.role = 'owner'))"
+    };
+}
+pub(crate) use is_live;
+
+const FIELDS: &str = concat!(
+    "record::id(id) AS id, name, record::id(user) AS user, user.email AS person, \
      expires_on, IF revoked_at = NONE THEN NONE ELSE <string> revoked_at END AS revoked_at, \
      IF last_used_at = NONE THEN NONE ELSE <string> last_used_at END AS last_used_at, \
-     <string> created_at AS created_at, \
-     revoked_at = NONE AND (expires_at = NONE OR expires_at > time::now()) AS live";
+     <string> created_at AS created_at, ",
+    is_live!(),
+    " AS live"
+);
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
@@ -114,6 +128,23 @@ pub async fn list(handle: &Handle, page: Page) -> Result<Listing<Key>> {
     .await
 }
 
+/// Whose key somebody may make: their own, or, as an owner, anybody's below
+/// one. A key signs in as its person, so somebody an owner's authority is lent
+/// to makes one for whom they may let in, and never for an owner: it would
+/// speak as the owner after the authority was taken back.
+fn guard_whose(ctx: &Ctx, person: &crate::identity::User) -> Result<()> {
+    if person.id == ctx.principal().user {
+        return Ok(());
+    }
+    crate::actions::guard_way_in(ctx, person)?;
+    if person.role()? == crate::identity::Role::Owner {
+        return Err(AppError::forbidden("action.not_allowed")
+            .with("because", "an owner's key is made by that owner alone")
+            .on_field("person"));
+    }
+    Ok(())
+}
+
 /// A key for a person who may sign in; its secret is in the answer, once.
 pub async fn add(ctx: &Ctx, input: NewKey) -> Result<Made> {
     let handle = ctx.handle();
@@ -130,6 +161,7 @@ pub async fn add(ctx: &Ctx, input: NewKey) -> Result<Made> {
     if matches!(person.state()?, UserState::Disabled | UserState::Deleted) {
         return Err(AppError::new("apikeys.person_disabled").on_field("person"));
     }
+    guard_whose(ctx, &person)?;
     let (expires_on, expires_at) = match tidy(input.expires_on) {
         Some(day) => {
             let date = chrono::NaiveDate::parse_from_str(&day, "%Y-%m-%d")
@@ -149,22 +181,30 @@ pub async fn add(ctx: &Ctx, input: NewKey) -> Result<Made> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).expect("the operating system has a random source");
     let secret = format!("{PREFIX}{id}_{}", hex::encode(bytes));
+    let me = ctx.principal();
+    let from = if person.id == me.user {
+        me.session.as_deref().map(crate::identity::made_in)
+    } else {
+        Some(crate::identity::given_by(me))
+    };
     handle
-        .guarded(
+        .guarded(concat!(
+            crate::identity::who_else_knows!(),
             "CREATE type::record('api_key', $id) SET name = $name,
                  user = type::record('app_user', $user), secret_hash = $hash,
                  expires_on = $expires_on ?? NONE,
                  expires_at = IF ($expires_at ?? NONE) = NONE THEN NONE
                               ELSE <datetime> $expires_at END,
-                 created_by = type::record('app_user', $by);",
-        )
+                 created_by = type::record('app_user', $by), given = $mark;"
+        ))
+        .bind("from", from)
         .bind("id", id.clone())
         .bind("name", name)
         .bind("user", person.id)
         .bind("hash", crate::identity::digest_of(&secret))
         .bind("expires_on", expires_on)
         .bind("expires_at", expires_at)
-        .bind("by", ctx.principal().user.clone())
+        .bind("by", &me.user)
         .run()
         .await?;
     Ok(Made {
@@ -203,11 +243,11 @@ pub async fn authenticate(handle: &Handle, raw: &str) -> Result<Principal> {
     }
     let mut response = handle
         .conn()
-        .query(
-            "SELECT name, record::id(user) AS user, secret_hash,
-                    revoked_at = NONE AND (expires_at = NONE OR expires_at > time::now()) AS live
-             FROM type::record('api_key', $id)",
-        )
+        .query(concat!(
+            "SELECT name, record::id(user) AS user, secret_hash, ",
+            is_live!(),
+            " AS live FROM type::record('api_key', $id)",
+        ))
         .bind(("id", id.to_string()))
         .await
         .map_err(AppError::from)?;

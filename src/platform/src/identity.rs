@@ -194,9 +194,11 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 113 keeps the company on a waiting assistant step, the approval request
 /// on a retry key, and on an approval request the record id of the approved
 /// write and what the card its asker pressed had shown. All are optional.
-/// 114 keeps an approver's answer on the retry key and identifies matching
+/// 114 keeps on an API key who else may hold it (`api_key.given`), and on a rule
+/// when it was made. Both are optional.
+/// 115 keeps an approver's answer on the retry key and identifies matching
 /// agent calls while their proposal waits.
-pub const SCHEMA_VERSION: u32 = 114;
+pub const SCHEMA_VERSION: u32 = 115;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;
@@ -355,6 +357,16 @@ impl Role {
             Role::Operator => 3,
             Role::Accountant => 2,
             Role::Staff => 1,
+        }
+    }
+
+    /// What two roles may both do, as a role: the lower one. An operator and an
+    /// accountant each do what the other may not, and share what staff do.
+    pub fn shared_with(self, other: Role) -> Role {
+        match (self, other) {
+            (Role::Operator, Role::Accountant) | (Role::Accountant, Role::Operator) => Role::Staff,
+            _ if self.rank() <= other.rank() => self,
+            _ => other,
         }
     }
 
@@ -640,6 +652,12 @@ async fn find_by_email(handle: &Handle, email: &str) -> Result<Option<User>> {
 }
 
 async fn password_hash_of(handle: &Handle, user_id: &str) -> Result<Option<String>> {
+    // The hash alone: who set it matters when the account is given more.
+    Ok(password_of(handle, user_id).await?.map(|(_, hash)| hash))
+}
+
+/// The password's mark, when somebody else set it, and its hash.
+async fn password_of(handle: &Handle, user_id: &str) -> Result<Option<(Option<String>, String)>> {
     let mut response = handle
         .conn()
         .query("SELECT VALUE password_hash FROM type::record('app_user', $id)")
@@ -647,7 +665,11 @@ async fn password_hash_of(handle: &Handle, user_id: &str) -> Result<Option<Strin
         .await
         .map_err(AppError::from)?;
     let hashes: Vec<Option<String>> = response.take(0).map_err(AppError::from)?;
-    Ok(hashes.into_iter().flatten().next())
+    Ok(hashes
+        .into_iter()
+        .flatten()
+        .next()
+        .map(users::mark_and_hash))
 }
 
 /// The kinds of principal the platform makes itself. An outside actor is
@@ -789,12 +811,17 @@ pub(crate) use companies::sync_company_actor;
 #[allow(unused_imports)]
 pub(crate) use opening::looks_like_a_conflict;
 pub(crate) use opening::{
-    OPEN_SESSION, Opening, end_connector_sessions, open_for_a_connector, open_waiting,
+    Mark, OPEN_SESSION, Opening, end_connector_sessions, open_for_a_connector, open_waiting,
 };
 pub(crate) use principal::{lapse_due_delegations, lapse_if_due, note_delegation_lapsed};
 pub(crate) use sign_in::sign_in_with_passkey;
 pub(crate) use users::{
-    delegations_held_for, people_page, people_scope, store_added, store_delegation,
+    add_permission, choose_password, delegations_held_for, end_living_codes,
+    end_ways_in_of_the_old_role, end_what_a_former_owner_holds, end_what_others_hold, former_knows,
+    give_password, given_by, has_a_passkey, is_living, is_signed_in, is_the_last_owner,
+    is_vouched_for, keeps_a_way_in, keeps_one_to_come_back, key_mark, made_in, mark_before,
+    mark_ends, names_in, other_owners, people_page, people_scope, set_role_by, set_state_by,
+    store_added, store_delegation, wait_for_a_code, ways_in, who_else_knows,
 };
 
 #[cfg(test)]

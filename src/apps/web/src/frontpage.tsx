@@ -14,7 +14,7 @@
 import { createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { Corner } from "./corner";
-import { language, t } from "./i18n";
+import { refusalText, language, t } from "./i18n";
 import { Icon } from "./icons";
 import { toServer } from "./door";
 import { SignUp } from "./signup";
@@ -286,7 +286,7 @@ export function FrontPage(props: { door: Door; onLanguage: (chosen: string) => v
               <Show when={refusal()}>
                 {(said) => (
                   <p role="alert" class="mt-3 text-sm text-xl-danger">
-                    {t(said().code, said().params)}
+                    {refusalText(said().code, said().params)}
                   </p>
                 )}
               </Show>

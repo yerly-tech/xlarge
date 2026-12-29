@@ -11,7 +11,7 @@
 
 import { createEffect, createMemo, createSignal } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
-import { language, t } from "./i18n";
+import { refusalText, language, t } from "./i18n";
 import { toServer } from "./door";
 import { countryOf, figure, pickedLine, type Prices } from "./prices";
 
@@ -523,7 +523,7 @@ function Form(props: { about: About }): JSX.Element {
                 role={message().code.startsWith("sign_up.page.") ? "status" : "alert"}
                 class={`text-sm ${message().code.startsWith("sign_up.page.") ? "text-xl-muted" : "text-xl-danger"}`}
               >
-                {t(message().code, message().params)}
+                {refusalText(message().code, message().params)}
               </p>
             )}
           </Show>
