@@ -96,7 +96,7 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
                 ",
                 identity::end_ways_in_of_the_old_role!(),
                 "
-                UPDATE $who SET role = $input.role,
+                UPDATE type::record('app_user', $about) SET role = $input.role,
                     modules = IF $input.role IN ['owner', 'manager'] THEN NONE ELSE modules END,
                     delegation = IF $input.role = 'manager' THEN delegation ELSE NONE END,
                     version += 1;
@@ -118,7 +118,7 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
                 "
                 LET $who = type::record('app_user', $about);
                 LET $acting = [$asker, $decider];
-                UPDATE $who SET state = 'disabled', version += 1;
+                UPDATE type::record('app_user', $about) SET state = 'disabled', version += 1;
                 UPDATE session SET revoked_at = time::now()
                     WHERE user = $who AND revoked_at IS NONE;
                 UPDATE app_user SET delegation = NONE, version += 1

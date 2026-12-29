@@ -513,7 +513,8 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
              IF array::len($already) > 0 { RETURN $already[0] };
              UPSERT type::record('import_claim', [$action, $checksum]) SET at = time::now();
              LET $job = type::record('import_job', $id);
-             CREATE $job SET action = $action, file = type::record('attachment', $file),
+             CREATE type::record('import_job', $id) SET
+                 action = $action, file = type::record('attachment', $file),
                  file_name = $file_name, checksum = $checksum, mapping = $mapping,
                  encoding = $encoding, sheet = $sheet ?? NONE,
                  started_by = type::record('app_user', $by),

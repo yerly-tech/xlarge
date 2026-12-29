@@ -519,7 +519,7 @@ pub async fn finish(
          IF $app = NONE OR $app.confirmed_at = NONE OR ($app.last_step ?? -1) >= $step {
              THROW '{\"code\":\"identity.wrong_second_step_code\",\"field\":\"code\"}'
          };
-         UPDATE $app.id SET last_step = $step;"
+         UPDATE type::record('authenticator', record::id($app.id)) SET last_step = $step;"
     };
     let opening = identity::Opening::person(handle, &user, true)?;
     let body = format!(
@@ -557,9 +557,11 @@ async fn count_a_try(handle: &Handle, session: &str) -> Result<i64> {
     let mut committed = handle
         .guarded(
             "LET $s = type::record('session', $sid);
-             UPDATE $s SET wrong_codes = (wrong_codes ?? 0) + 1;
+             UPDATE type::record('session', $sid) SET wrong_codes = (wrong_codes ?? 0) + 1;
              LET $tries = (SELECT VALUE wrong_codes FROM ONLY $s);
-             IF $tries > $most { UPDATE $s SET revoked_at = revoked_at ?? time::now() };
+             IF $tries > $most {
+                 UPDATE type::record('session', $sid) SET revoked_at = revoked_at ?? time::now()
+             };
              RETURN $tries;",
         )
         .bind("sid", session)
@@ -863,7 +865,7 @@ pub async fn turn_off(
              IF $app = NONE OR ($app.last_step ?? -1) >= $step {
                  THROW '{\"code\":\"identity.wrong_second_step_code\",\"field\":\"appCode\"}'
              };
-             DELETE $app.id;
+             DELETE type::record('authenticator', record::id($app.id));
              UPDATE session SET revoked_at = time::now()
                  WHERE user = type::record('app_user', $user) AND revoked_at IS NONE
                        AND id != type::record('session', $kept);

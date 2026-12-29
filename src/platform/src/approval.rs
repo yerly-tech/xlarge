@@ -52,7 +52,7 @@ const WRITE_REQUESTS: &str = "
             THROW '{\"code\":\"identity.not_in_company\"}'
         };
         LET $request = type::record('approval_request', $ask.id);
-        CREATE $request SET
+        CREATE type::record('approval_request', $ask.id) SET
             subject = $ask.subject,
             -- `?? NONE`, because a Rust `None` crosses the driver as NULL and an
             -- `option<string>` column takes NONE and refuses NULL. Two words for
@@ -353,7 +353,7 @@ pub async fn decide(
         -- inside a 4.1 block. Keep each decision in one RETURN statement.
         LET $input = $r.input;
         RETURN {{
-        IF $r.state != 'pending' {{
+        IF !type::is_record($request, 'approval_request') OR $r.state != 'pending' {{
             THROW '{{\"code\":\"approvals.already_resolved\"}}'
         }};
         -- The current step is the lowest one nobody has decided. Naming any
@@ -364,7 +364,7 @@ pub async fn decide(
         IF $current != $step {{
             THROW '{{\"code\":\"approvals.not_the_current_step\",\"field\":\"step\"}}'
         }};
-        UPDATE $step SET
+        UPDATE type::record('approval_step', $step_id) SET
             decided_by = type::record('app_user', $decider_id),
             on_behalf_of = IF ($on_behalf ?? NONE) = NONE THEN NONE
                            ELSE type::record('app_user', $on_behalf) END,
@@ -373,13 +373,15 @@ pub async fn decide(
         LET $left = array::len((SELECT VALUE id FROM approval_step
                                 WHERE request = $request AND decision = NONE));
         IF $decision = 'rejected' {{
-            UPDATE $request SET state = 'rejected', resolved_at = time::now();
+            UPDATE type::record('approval_request', record::id($request)) SET
+                state = 'rejected', resolved_at = time::now();
             RETURN {{ outcome: 'rejected', left: $left }};
         }};
         IF $left > 0 {{
             RETURN {{ outcome: 'waiting', left: $left }};
         }};
-        UPDATE $request SET state = 'approved', resolved_at = time::now();
+        UPDATE type::record('approval_request', record::id($request)) SET
+            state = 'approved', resolved_at = time::now();
         -- The work runs only under the subject it was written for. Read again
         -- here, from the row, inside the transaction that runs it: the check
         -- before this statement list read the same row outside it.

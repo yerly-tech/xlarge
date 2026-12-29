@@ -687,7 +687,7 @@ async fn note_on(ctx: &Ctx, kind: &str, id: &str, message: &str, text: &str) -> 
         .guarded(
             "LET $t = type::record('talk', $talk);
              IF record::exists(type::record('talk_message', $message)) = false {
-                 UPSERT $t SET about = $about, last_at = <datetime> $now;
+                 UPSERT type::record('talk', $talk) SET about = $about, last_at = <datetime> $now;
                  CREATE type::record('talk_message', $message)
                      SET talk = $t, by = NONE, text = $text, at = <datetime> $now;
              };",

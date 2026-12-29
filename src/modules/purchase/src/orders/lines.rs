@@ -110,7 +110,8 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<LineView> {
                  IF $room = NONE OR $open != 'open' OR $room - $used < type::decimal($qty) {{
                      THROW '{{\"code\":\"purchase.blanket_short\",\"field\":\"qty\"}}'
                  }};
-                 UPDATE $agreement SET taken = taken + type::decimal($qty), version = version + 1;
+                 UPDATE type::record('purchase_blanket_line', $blanket_line) SET
+                     taken = taken + type::decimal($qty), version = version + 1;
                  CREATE type::record('purchase_blanket_draw', $draw) SET
                      order_line = type::record('purchase_order_line', $id),
                      blanket_line = $agreement, qty = type::decimal($qty);
