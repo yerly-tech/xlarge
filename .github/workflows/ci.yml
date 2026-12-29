@@ -296,7 +296,13 @@ jobs:
             --config 'profile.test.package."*".opt-level=2' \
             --config 'profile.test.package.xlarge-platform.opt-level=1' \
             --config 'profile.test.package.xlarge-server.opt-level=1' \
-            --archive-file suite.tar.zst
+            --zstd-level 1 --archive-file tests.tar.zst
+      # Copies of SurrealDB in successive binaries can be farther apart than
+      # nextest's --zstd-long window (128 MiB). Keep its tar intact and let
+      # the runner's zstd look back 512 MiB without writing an uncompressed tar.
+      - name: compress across test binaries
+        shell: bash
+        run: zstd -dc tests.tar.zst | zstd -T0 --long=29 -3 -o suite.tar.zst
       - name: upload test binaries
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -359,10 +365,26 @@ jobs:
       - run: |
           cargo fetch --locked --target "$(rustc -vV | sed -n 's/^host: //p')"
       - name: download test binaries
+        id: download
+        continue-on-error: true
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: suite.tar.zst
-      - run: cargo nextest run --archive-file suite.tar.zst --extract-to . --profile ci --partition hash:${{ matrix.part }}/5
+      - name: retry the download once
+        if: steps.download.outcome == 'failure'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: suite.tar.zst
+      # The larger window needs zstd for extraction. Reuse both manifests
+      # from nextest so every part runs the same build without recompiling.
+      - name: extract test binaries
+        shell: bash
+        run: zstd -dc --long=29 suite.tar.zst | tar -xf -
+      - run: |
+          cargo nextest run --profile ci --partition hash:${{ matrix.part }}/5 \
+            --cargo-metadata target/nextest/cargo-metadata.json \
+            --binaries-metadata target/nextest/binaries-metadata.json \
+            --workspace-remap . --target-dir-remap target
       - name: upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
