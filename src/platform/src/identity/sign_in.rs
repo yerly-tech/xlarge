@@ -1,5 +1,5 @@
 use super::opening::{
-    Tried, done_trying, guard_can_sign_in, open_one_step, open_session, start_trying,
+    Mark, Tried, done_trying, guard_can_sign_in, open_one_step, open_session, start_trying,
 };
 use super::users::mark_of_who_saw;
 use super::*;
@@ -27,7 +27,7 @@ pub async fn sign_in_at_the_door(
 ) -> (Result<Grant>, bool) {
     let mut locked = false;
     let grant = match first_step(handle, email, offered, &mut locked).await {
-        Ok((user, mark)) => open_one_step(handle, &user, mark.as_deref()).await,
+        Ok((user, mark)) => open_one_step(handle, &user, mark.as_ref()).await,
         Err(refused) => Err(refused),
     };
     (grant, locked)
@@ -45,10 +45,10 @@ pub async fn sign_in_as_asked(
     let mut locked = false;
     let opened = match first_step(handle, email, offered, &mut locked).await {
         Ok((user, mark)) => match crate::second_step::is_asked_of(handle, &user.id).await {
-            Ok(true) => crate::second_step::hold(handle, &user, mark.as_deref())
+            Ok(true) => crate::second_step::hold(handle, &user, mark.as_ref())
                 .await
                 .map(Opened::Waiting),
-            Ok(false) => open_session(handle, &user, "person", false, None, mark.as_deref())
+            Ok(false) => open_session(handle, &user, "person", false, None, mark.as_ref())
                 .await
                 .map(Opened::Session),
             Err(err) => Err(err),
@@ -118,7 +118,7 @@ pub async fn sign_in_for_a_second_step(
 ) -> (Result<crate::second_step::Held>, bool) {
     let mut locked = false;
     let held = match first_step(handle, email, offered, &mut locked).await {
-        Ok((user, mark)) => crate::second_step::hold(handle, &user, mark.as_deref()).await,
+        Ok((user, mark)) => crate::second_step::hold(handle, &user, mark.as_ref()).await,
         Err(refused) => Err(refused),
     };
     (held, locked)
@@ -132,7 +132,7 @@ async fn first_step(
     email: &str,
     offered: Credential<'_>,
     locked: &mut bool,
-) -> Result<(User, Option<String>)> {
+) -> Result<(User, Option<Mark>)> {
     match offered {
         Credential::Password(password) => with_password(handle, email, password, locked).await,
         Credential::Code(code) => with_code(handle, email, code, locked).await,
@@ -147,7 +147,7 @@ async fn first_step(
 pub async fn sign_in(handle: &Handle, email: &str, password: &str) -> Result<Grant> {
     let mut ignored = false;
     let (user, mark) = with_password(handle, email, password, &mut ignored).await?;
-    open_one_step(handle, &user, mark.as_deref()).await
+    open_one_step(handle, &user, mark.as_ref()).await
 }
 
 /// `locked` is set when this attempt is the one that took the account out of
@@ -157,7 +157,7 @@ async fn with_password(
     email: &str,
     password: &str,
     locked: &mut bool,
-) -> Result<(User, Option<String>)> {
+) -> Result<(User, Option<Mark>)> {
     let email = normalise_email(email);
     let Some(user) = find_by_email(handle, &email).await? else {
         // Hash anyway, so that an unknown e-mail costs what a known one costs.
@@ -189,6 +189,10 @@ async fn with_password(
         return Err(bad_credentials());
     }
     done_trying(handle, &user, Tried::Right).await?;
+    let mark = mark.map(|text| Mark {
+        text,
+        password: Some(stored),
+    });
     Ok((user, mark))
 }
 
@@ -487,7 +491,7 @@ pub async fn join_with_code(
 pub async fn sign_in_with_code(handle: &Handle, email: &str, code: &str) -> Result<Grant> {
     let mut ignored = false;
     let (user, mark) = with_code(handle, email, code, &mut ignored).await?;
-    open_one_step(handle, &user, mark.as_deref()).await
+    open_one_step(handle, &user, mark.as_ref()).await
 }
 
 /// `locked` is set when this attempt is the one that took the account out of
@@ -497,7 +501,7 @@ async fn with_code(
     email: &str,
     code: &str,
     locked: &mut bool,
-) -> Result<(User, Option<String>)> {
+) -> Result<(User, Option<Mark>)> {
     let email = normalise_email(email);
     let Some(user) = find_by_email(handle, &email).await? else {
         return Err(bad_credentials());
@@ -557,8 +561,9 @@ async fn with_code(
     };
     // A code sent to the address reached its person alone. One that was shown
     // says to whom, or, made by an earlier build, only that it was.
-    let mark = spent
-        .strip_prefix(&shown)
-        .map(|who| mark_of_who_saw(who.strip_prefix(':').unwrap_or_default()));
+    let mark = spent.strip_prefix(&shown).map(|who| Mark {
+        text: mark_of_who_saw(who.strip_prefix(':').unwrap_or_default()),
+        password: None,
+    });
     Ok((user, mark))
 }

@@ -9,7 +9,7 @@ use super::*;
 pub(super) async fn open_one_step(
     handle: &Handle,
     user: &User,
-    mark: Option<&str>,
+    mark: Option<&Mark>,
 ) -> Result<Grant> {
     if crate::second_step::is_asked_of(handle, &user.id).await? {
         tracing::warn!(
@@ -28,6 +28,13 @@ pub(super) async fn open_one_step(
     Ok(grant)
 }
 
+/// Who else may hold what opens a session (`users::who_else_knows`), and, where
+/// that is a password, its hash: the password may end while the session opens.
+pub(crate) struct Mark {
+    pub(super) text: String,
+    pub(super) password: Option<String>,
+}
+
 /// `mark` says who else may hold what opened it (`users::who_else_knows`); a
 /// passkey carries its own.
 pub(super) async fn open_session(
@@ -36,7 +43,7 @@ pub(super) async fn open_session(
     kind: &str,
     stepped: bool,
     passkey: Option<&str>,
-    mark: Option<&str>,
+    mark: Option<&Mark>,
 ) -> Result<Grant> {
     // A person's session lasts as long as the product says for their role; an
     // agent's as it always has (spec 035).
@@ -61,7 +68,7 @@ pub(crate) async fn open_waiting(
     handle: &Handle,
     user: &User,
     lasts: Duration,
-    mark: Option<&str>,
+    mark: Option<&Mark>,
 ) -> Result<(String, DateTime<Utc>)> {
     open_bound(handle, user, "waiting", lasts, false, None, mark).await
 }
@@ -127,6 +134,7 @@ struct MayDo {
     role: String,
     added: Option<Vec<String>>,
     delegation: Option<Delegation>,
+    password_hash: Option<String>,
 }
 
 async fn open_bound(
@@ -136,7 +144,7 @@ async fn open_bound(
     lasts: Duration,
     stepped: bool,
     passkey: Option<&str>,
-    mark: Option<&str>,
+    mark: Option<&Mark>,
 ) -> Result<(String, DateTime<Utc>)> {
     let token = random_token();
     let expires_at = Utc::now() + lasts;
@@ -144,7 +152,8 @@ async fn open_bound(
     // What the account may do is read again once the session stands. A role, a
     // permission or a delegation changed before that is seen here, and one
     // changed after ends this session if it ends the others, so a sign-in let
-    // through as staff never opens an owner.
+    // through as staff never opens an owner. The same goes for a password with a
+    // mark, which ends as whoever gave it stops being an owner.
     let mut response = handle
         .conn()
         .query(
@@ -158,7 +167,7 @@ async fn open_bound(
                      THEN 'given:' + string::split($credential, '\"')[3] ELSE $mark END,
                  passkey = IF $passkey = NONE THEN NONE
                            ELSE type::record('passkey', $passkey) END;
-             SELECT role, added, delegation FROM type::record('app_user', $user);",
+             SELECT role, added, delegation, password_hash FROM type::record('app_user', $user);",
         )
         .bind(("id", id.clone()))
         .bind(("hash", digest(&token)))
@@ -168,13 +177,17 @@ async fn open_bound(
         .bind(("stepped", stepped))
         .bind(("proven", handle.now()))
         .bind(("passkey", passkey.map(str::to_string)))
-        .bind(("mark", mark.map(str::to_string)))
+        .bind(("mark", mark.map(|mark| mark.text.clone())))
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
+    let offered = mark.and_then(|mark| mark.password.as_deref());
     let now: Option<MayDo> = response.take(2).map_err(AppError::from)?;
     if now.is_none_or(|now| {
-        now.role != user.role || now.added != user.added || now.delegation != user.delegation
+        now.role != user.role
+            || now.added != user.added
+            || now.delegation != user.delegation
+            || offered.is_some_and(|hash| !now.password_hash.unwrap_or_default().ends_with(hash))
     }) {
         handle
             .conn()

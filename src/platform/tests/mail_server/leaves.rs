@@ -66,7 +66,9 @@ fn whoever_lowers_an_owner_keeps_their_own_ways_in() {
             let handle = &ready.handle;
             let (heir, _) = joins(&ready, &ready.owner, "heir@acme.com", Role::Owner).await?;
             given_a_password(&ready, &ready.owner, &heir.email).await?;
-            let token = identity::sign_in(handle, &heir.email, PASSWORD).await?.token;
+            let token = identity::sign_in(handle, &heir.email, PASSWORD)
+                .await?
+                .token;
             let there = as_them(&ready, &token).await?;
             if closed {
                 let named = json!({"email": "owner@acme.com"});
@@ -167,7 +169,11 @@ fn what_is_given_in_a_session_carries_the_sessions_own_mark() {
             let key = a_key(&by_second, &staff.email).await?;
             assert!(opens(&ready, &key).await);
 
-            let by = if by_themselves { &by_first } else { &ready.owner };
+            let by = if by_themselves {
+                &by_first
+            } else {
+                &ready.owner
+            };
             role_becomes(&ready, by, &first.email, "staff").await?;
 
             for who in [&second, &owner, &lent] {

@@ -509,13 +509,9 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                     } else {
                         Vec::new()
                     };
-                    let user = identity::set_role_by(
-                        ctx.handle(),
-                        &args.email,
-                        args.role,
-                        ctx.actor(),
-                    )
-                    .await?;
+                    let user =
+                        identity::set_role_by(ctx.handle(), &args.email, args.role, ctx.actor())
+                            .await?;
                     if let Some(dropped) = lapse {
                         identity::note_delegation_lapsed(
                             ctx.handle(),
