@@ -10,6 +10,10 @@ use xlarge_platform::{lending, permission};
 
 use super::*;
 
+/// What stays when an owner hands over, and what ends.
+#[path = "leaves.rs"]
+mod leaves;
+
 const CALLBACK: &str = "https://claude.ai/api/mcp/auth_callback";
 const VERIFIER: &str = "a-verifier-long-enough-to-be-one-of-forty-three-characters";
 const RAISED: Change = Change::Direct(Role::Owner);
@@ -641,6 +645,14 @@ fn an_app_in_the_way_is_named_with_what_helps() {
         let (_, inside) = sets_up_an_app(&ready, &who.email, Credential::Code(&code)).await?;
         role_becomes(&ready, &ready.owner, "owner@acme.com", "staff").await?;
         identity::revoke_token(handle, &inside).await?;
+        // The one the shown code opened is theirs, and they leave it too.
+        sql(
+            &ready,
+            "UPDATE session SET revoked_at = time::now()
+                 WHERE user = type::record('app_user', $id) AND revoked_at IS NONE;",
+            &who.id,
+        )
+        .await?;
         let shown = page(&ready, &ready.manager, &who.id).await?;
         assert_eq!(shown["needsTheServer"], true, "{shown}");
         assert_eq!(shown["appNeedsTheServer"], true, "{shown}");
@@ -769,6 +781,41 @@ fn somebody_with_no_account_or_no_name_is_somebody_else() {
 
 /// What an account leaves running: a browser that is told, a report that is
 /// sent and a rule that runs as its person.
+async fn leaves_running(ready: &Ready, id: &str) -> Result<()> {
+    sql(
+        ready,
+        "LET $me = type::record('app_user', $id);
+         CREATE push_subscription SET user = $me, endpoint = 'https://push/' + $id,
+             p256dh = 'k', set_at = time::now();
+         CREATE report_schedule SET title = 't', surface = 's', screen = 's',
+             language = 'en', recipients = ['a@acme.com'], every = 'day', hour = 1,
+             next_at = time::now() + 1d, made_by = $me;
+         CREATE automation_rule SET name = 'n', owner = $me, model = 'm',
+             trigger = 'created';",
+        id,
+    )
+    .await
+}
+
+/// Which of the three still are.
+async fn still_running(ready: &Ready, id: &str) -> Result<serde_json::Value> {
+    let left: Option<serde_json::Value> = ready
+        .handle
+        .guarded(
+            "LET $me = type::record('app_user', $id);
+             RETURN {
+                 told: array::len(SELECT VALUE id FROM push_subscription WHERE user = $me) > 0,
+                 sent: (SELECT VALUE active FROM report_schedule WHERE made_by = $me)[0],
+                 ruled: (SELECT VALUE enabled FROM automation_rule WHERE owner = $me)[0]
+             };",
+        )
+        .bind("id", id)
+        .run()
+        .await?
+        .answer()?;
+    Ok(left.unwrap_or_default())
+}
+
 #[test]
 fn what_was_left_running_stops_when_somebody_else_could_have_left_it() {
     deep(|| async {
@@ -791,37 +838,11 @@ fn what_was_left_running_stops_when_somebody_else_could_have_left_it() {
                 session_of(&ready, &email, PASSWORD).await?;
                 who
             };
-            sql(
-                &ready,
-                "LET $me = type::record('app_user', $id);
-                 CREATE push_subscription SET user = $me, endpoint = 'https://push/' + $id,
-                     p256dh = 'k', set_at = time::now();
-                 CREATE report_schedule SET title = 't', surface = 's', screen = 's',
-                     language = 'en', recipients = ['a@acme.com'], every = 'day', hour = 1,
-                     next_at = time::now() + 1d, made_by = $me;
-                 CREATE automation_rule SET name = 'n', owner = $me, model = 'm',
-                     trigger = 'created';",
-                &who.id,
-            )
-            .await?;
+            leaves_running(&ready, &who.id).await?;
             happens(&ready, &who, change).await?;
-            let left: Option<serde_json::Value> = ready
-                .handle
-                .guarded(
-                    "LET $me = type::record('app_user', $id);
-                     RETURN {
-                         told: array::len(SELECT VALUE id FROM push_subscription WHERE user = $me) > 0,
-                         sent: (SELECT VALUE active FROM report_schedule WHERE made_by = $me)[0],
-                         ruled: (SELECT VALUE enabled FROM automation_rule WHERE owner = $me)[0]
-                     };",
-                )
-                .bind("id", &who.id)
-                .run()
-                .await?
-                .answer()?;
             assert_eq!(
-                left,
-                Some(json!({"told": runs, "sent": runs, "ruled": runs})),
+                still_running(&ready, &who.id).await?,
+                json!({"told": runs, "sent": runs, "ruled": runs}),
                 "{change:?}, own {own}"
             );
         }

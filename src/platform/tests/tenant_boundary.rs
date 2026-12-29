@@ -1198,12 +1198,6 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          and the rule that says whether it still opens anything; its id is bound",
     ),
     (
-        "platform/src/apikeys.rs",
-        "mark",
-        "one of two `&'static str` literals: who else may be in the session a \
-         key is made in, or nobody; the session is bound",
-    ),
-    (
         "platform/src/approval.rs",
         "WRITE_REQUESTS",
         "a `const &str` of this file: a request's CREATE and its steps', one per \

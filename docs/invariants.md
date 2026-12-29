@@ -1512,8 +1512,9 @@ the session or the proof it came from.
 |---|---|---|
 | Every way into an account and everything that speaks for it carries who else may hold it, and ends with that mark when the account is given more (`docs/platform-auth.md` lists each kind). | `src/platform/src/identity/users.rs` | `every_way_in_is_held_or_lost_as_the_document_says` |
 | A connected program is never more than its person was when they agreed, nor more than they are. | `src/platform/src/connector/tokens.rs` | `a_program_holds_the_smaller_of_what_was_lent_and_what_is` |
-| An owner lowered, closed or erased holds nothing of an account that is more than plain staff, and none of the keys they made for others. | `src/platform/src/identity/users.rs` | `what_a_former_owner_holds_ends_with_their_ownership` |
-| An owner stays one until another can get in with what is their own. | `src/platform/src/identity/users.rs` | `an_owner_stays_one_until_another_can_get_in_on_their_own` |
+| What still depends on an owner ends when they are lowered, closed or erased: unused codes, keys for others and passwords they know; where another owner does it, everything that carries their mark. Whoever does it keeps their own ways in. | `src/platform/src/identity/users.rs` | `what_a_former_owner_holds_ends_with_their_ownership`, `an_owner_who_steps_down_takes_only_what_still_depends_on_them` |
+| What is given in a session carries that session's own mark beside the giver. | `src/platform/src/identity/users.rs` | `what_is_given_in_a_session_carries_the_sessions_own_mark` |
+| An owner stays one until another can sign in after they leave; a workspace without mail is handed over in one step. | `src/platform/src/identity/users.rs` | `a_workspace_without_mail_is_handed_over_in_one_step`, `an_owner_stays_one_until_another_can_get_in_on_their_own` |
 | An API key is made for oneself, or by an owner for somebody who is no owner. | `src/platform/src/apikeys.rs` | `a_key_is_made_for_oneself_or_for_somebody_below` |
 
 ## Sensitive acts and response headers (2026-11-28)
