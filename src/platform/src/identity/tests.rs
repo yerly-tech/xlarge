@@ -201,7 +201,7 @@ async fn a_sign_in_let_through_before_the_account_was_given_more_opens_nothing()
 #[tokio::test]
 async fn a_session_keeps_the_mark_of_the_sign_in_that_waited_for_it() -> Result<()> {
     let (_db, handle, [_, _, staff]) = three_people().await?;
-    let mark = users::mark_of("console:7");
+    let mark = users::mark_of_who_saw("console:7");
     let (token, _) = open_waiting(&handle, &staff, Duration::minutes(5), Some(&mark)).await?;
     let mut waiting = handle
         .conn()
@@ -224,4 +224,15 @@ async fn a_session_keeps_the_mark_of_the_sign_in_that_waited_for_it() -> Result<
     let opened: Vec<Option<String>> = opened.take(0).map_err(AppError::from)?;
     assert_eq!(opened, [Some(mark)]);
     Ok(())
+}
+
+/// An owner's leaving is written once for the whole workspace: no statement of
+/// it runs again for each person, or two thousand people take minutes.
+#[test]
+fn an_owner_leaves_in_as_many_statements_however_many_people_there_are() {
+    let text = crate::surql::code_only(end_what_a_former_owner_holds!());
+    let count = |word: &str| text.split_whitespace().filter(|one| *one == word).count();
+    assert_eq!(count("FOR"), 0, "a statement for each person: {text}");
+    let writes = count("(UPDATE") + count("UPDATE") + count("(DELETE") + count("DELETE");
+    assert_eq!(writes, 14, "{text}");
 }

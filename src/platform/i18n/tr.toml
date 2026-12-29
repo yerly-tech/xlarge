@@ -188,7 +188,7 @@
 "door.slow_down" = "Biraz yavaş. {minutes} dakika sonra yeniden deneyin."
 "identity.no_session" = "Lütfen yeniden giriş yapın."
 "identity.disabled" = "Bu hesap kapalı."
-"identity.last_owner" = "Bu çalışma alanının, giriş yapabilen bir sahibi olmak zorunda. Önce başka bir sahibin kendine ait bir parolası ya da geçiş anahtarı olmalı."
+"identity.last_owner" = "Önce başka bir sahip giriş yapıp kendi parolasını belirlemeli."
 "identity.unknown_role" = "Böyle bir rol yok."
 "identity.user_not_found" = "Bu e-postada kimse yok."
 "identity.no_such_company" = "Bu çalışma alanında böyle bir şirket yok."

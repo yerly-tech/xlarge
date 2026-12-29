@@ -28,7 +28,7 @@ pub(super) async fn open_one_step(
     Ok(grant)
 }
 
-/// `mark` says who else may hold what opened it (`users::mark_of`); a
+/// `mark` says who else may hold what opened it (`users::who_else_knows`); a
 /// passkey carries its own.
 pub(super) async fn open_session(
     handle: &Handle,

@@ -1,22 +1,33 @@
 use super::*;
 
-/// What marks a way in that somebody else may hold too: `given:<who>`, the one
-/// who set the password or was shown the code. It stands before a password's
-/// hash (`given:<who>:<hash>`), on the session such a password or code opened
-/// (`session.opened_by`), and first in a passkey made there
-/// (`{"given":"<who>",…}`, a member an older program reads past), in the id of
-/// an authenticator app set up there (`given:<who>:<id>`), and beside the sets
-/// a program was lent there (`connector::tokens`). Who may be `console:7`, so
-/// the hash is what follows the last colon.
+/// What marks a way in that somebody else may hold too: `given:` and who they
+/// are, with commas between. A name alone is somebody who knows it: they set
+/// the password, were shown the code or made the key, or could sign in as
+/// whoever did. `~` before a name is somebody who could only have been signed in
+/// where its own person made it. So a manager's password is `given:M`, one its
+/// person then chose is `given:~M`, and one given by B, signed in with a password
+/// A had set, is `given:B,A`.
+///
+/// It stands before a password's hash (`<mark>:<hash>`), on the session such a
+/// password or code opened (`session.opened_by`) and on a key (`api_key.given`),
+/// first in a passkey made there (`{"given":"<who>",…}`, a member an older
+/// program reads past), in the id of an authenticator app (`<mark>:<id>`), after
+/// a shown code's own, and beside the sets a program was lent
+/// (`connector::tokens`). Who may be `console:7`, so the hash is what follows the
+/// last colon.
 ///
 /// Signing in never takes the mark away, because nobody can say which of the
-/// two signed in. It is copied to what the session makes ([`who_else_knows`]),
-/// and stays behind only when the session was opened by what reached the person
-/// alone: a code or link sent to their address, or a passkey without a mark.
+/// two signed in. It stays behind only when the session was opened by what
+/// reached the person alone: a code or link sent to their address, or a
+/// passkey without a mark.
 const GIVEN: &str = "given:";
 
-pub(super) fn mark_of(who: &str) -> String {
-    [GIVEN, who].concat()
+/// The mark of a session opened by a code these were shown. It is spent, so
+/// none of them knows a way in any more; one of them may be who is in. A code
+/// an earlier build kept names nobody: that is somebody all the same.
+pub(super) fn mark_of_who_saw(who: &str) -> String {
+    let who = if who.is_empty() { "somebody" } else { who };
+    [GIVEN, "~", &who.replace('~', "").replace(',', ",~")].concat()
 }
 
 /// A stored password as its mark and its hash.
@@ -27,21 +38,43 @@ pub(super) fn mark_and_hash(stored: String) -> (Option<String>, String) {
     }
 }
 
-/// Sets `$mark` for what the session or key in `$from` makes for its own
-/// person: who else may hold it, or none. One that has ended makes nothing. A
-/// code an earlier build kept names nobody: that is somebody all the same.
-/// The session is written, not only read, so a change of role that ends it at
-/// this moment collides with this transaction instead of missing it.
+/// The mark on the API key at `$at`. One from an earlier build has its maker.
+macro_rules! key_mark {
+    ($at:expr) => {
+        concat!(
+            "(", $at, "given ?? IF ", $at, "created_by != NONE AND ", $at, "created_by != ", $at,
+            "user { 'given:' + <string> record::id(", $at, "created_by) } ELSE { '' })"
+        )
+    };
+}
+
+/// Sets `$mark`, the one place a mark is written: for what the session or key
+/// in `$from` makes for its own person, or, with `$from.giver`, for what that
+/// person gives somebody else there. Whoever could have been in that session
+/// goes with either. A session that has ended makes and gives nothing. It is
+/// written, not only read, so a change of role that ends it at this moment
+/// collides with this transaction instead of missing it.
 macro_rules! who_else_knows {
     () => {
-        "LET $here = (UPDATE type::record($from.table, $from.id) SET last_used_at = time::now()
-             WHERE revoked_at IS NONE RETURN AFTER)[0];
-         IF $here = NONE { THROW '{\"code\":\"identity.no_session\",\"status\":401}' };
-         LET $mark = IF $here.opened_by = 'given:' { 'given:somebody' }
-             ELSE IF string::starts_with($here.opened_by ?? '', 'given:') { $here.opened_by }
-             ELSE IF $here.created_by != NONE AND $here.created_by != $here.user {
-                 'given:' + <string> record::id($here.created_by)
+        concat!(
+            "LET $here = IF $from.id = NONE { NONE } ELSE {
+                 (UPDATE type::record($from.table, $from.id) SET last_used_at = time::now()
+                     WHERE revoked_at IS NONE RETURN AFTER)[0] };
+             IF $from.id != NONE AND $here = NONE {
+                 THROW '{\"code\":\"identity.no_session\",\"status\":401}'
+             };
+             LET $held = IF $from.table = 'api_key' { ",
+            crate::identity::key_mark!("$here."),
+            " } ELSE { $here.opened_by ?? '' };
+             LET $others = IF string::starts_with($held, 'given:') {
+                 string::split(string::slice($held, 6), ',') } ELSE { [] };
+             LET $mark = IF $from.giver != NONE {
+                 'given:' + array::join(array::distinct(array::concat([$from.giver], $others)), ',')
+             } ELSE IF array::len($others) > 0 {
+                 'given:~' + string::replace(string::replace(
+                     array::join($others, ','), '~', ''), ',', ',~')
              } ELSE { NONE };"
+        )
     };
 }
 
@@ -53,23 +86,74 @@ pub(crate) fn made_in(session: &str) -> serde_json::Value {
     }
 }
 
-/// True for an account in `$who` that keeps something to sign in with: a
-/// password, or a passkey, which opens no invited account.
-macro_rules! keeps_a_way_in {
-    () => {
-        "(password_hash != NONE OR (state != 'invited' AND array::len(SELECT VALUE id FROM passkey
-             WHERE user = $who AND revoked_at IS NONE LIMIT 1) > 0))"
+/// The same for what `by` gives somebody else.
+pub(crate) fn given_by(by: &Principal) -> serde_json::Value {
+    let mut from = by
+        .session
+        .as_deref()
+        .map_or_else(|| serde_json::json!({}), made_in);
+    from["giver"] = by.user.as_str().into();
+    from
+}
+
+/// Whether the account at hand has a passkey, that is also what `$more` asks.
+macro_rules! has_a_passkey {
+    ($more:expr) => {
+        concat!(
+            "{ LET $theirs = $this.id;
+               array::len(SELECT VALUE id FROM passkey
+                   WHERE user = $theirs AND revoked_at IS NONE ",
+            $more,
+            " LIMIT 1) > 0 }"
+        )
     };
 }
 
-/// True when its person is signed in somewhere, on a session the door reads.
+/// True for an account that keeps something to sign in with: a password, or a
+/// passkey, which opens no invited account.
+macro_rules! keeps_a_way_in {
+    () => {
+        concat!(
+            "(password_hash != NONE OR (state != 'invited' AND ",
+            crate::identity::has_a_passkey!(""),
+            "))"
+        )
+    };
+}
+
+/// Whether the account's single sign-on or directory opens it.
+macro_rules! is_vouched_for {
+    () => {
+        "{ LET $theirs = $this.id;
+           array::len(SELECT VALUE id FROM sso_binding WHERE user = $theirs LIMIT 1) > 0
+           OR array::len(SELECT VALUE id FROM ldap_person WHERE user = $theirs LIMIT 1) > 0 }"
+    };
+}
+
+/// Whether an owner can come back with what is theirs to keep: a password, a
+/// passkey, their single sign-on or the directory.
+macro_rules! keeps_one_to_come_back {
+    () => {
+        concat!(
+            "(password_hash != NONE OR ",
+            crate::identity::has_a_passkey!(""),
+            " OR ",
+            crate::identity::is_vouched_for!(),
+            ")"
+        )
+    };
+}
+
+/// Whether the account's person is signed in somewhere, on a session the door
+/// reads.
 macro_rules! is_signed_in {
     () => {
-        "(array::len(SELECT VALUE id FROM session WHERE user = $who AND kind = 'person'
+        "{ LET $theirs = $this.id;
+           array::len(SELECT VALUE id FROM session WHERE user = $theirs AND kind = 'person'
              AND revoked_at IS NONE AND expires_at > time::now()
              AND (stepped = true
                   OR (type::record('second_step_setting', 'the').required ?? false) = false)
-             LIMIT 1) > 0)"
+             LIMIT 1) > 0 }"
     };
 }
 
@@ -83,18 +167,15 @@ macro_rules! end_living_codes {
     };
 }
 
-/// Whether a mark ends here: it is one, it is not spared, and, where one
-/// person's marks alone end (`$only`), it is theirs.
+/// Whether a mark ends here: it names `$former`, or, where nobody is leaving,
+/// anybody who is not in `$spared`.
 macro_rules! mark_ends {
-    ($mark:expr) => {
+    ($mark:expr, $spared:expr) => {
         concat!(
-            "(string::starts_with(",
-            $mark,
-            ", 'given:') AND !(",
-            $mark,
-            " IN $spared) AND ($only = NONE OR ",
-            $mark,
-            " = $only))"
+            "(string::starts_with(", $mark, ", 'given:') AND { LET $names = string::split(
+                 string::replace(string::slice(", $mark, ", 6), '~', ''), ',');
+               IF $former = NONE { array::len(array::complement($names, ", $spared, ")) > 0 }
+               ELSE { $former IN $names } })"
         )
     };
 }
@@ -103,202 +184,172 @@ macro_rules! mark_ends {
 macro_rules! mark_before {
     ($text:expr) => {
         concat!(
-            "string::replace(",
-            $text,
-            ", ':' + array::last(string::split(",
-            $text,
-            ", ':')), '')"
+            "string::replace(", $text, ", ':' + array::last(string::split(", $text, ", ':')), '')"
         )
     };
 }
 
-/// Whether an API key of `$who` was made by, or is marked with, somebody whose
-/// keys end here: anybody but its person, an owner in office, and the server
-/// itself. Somebody with no account here is somebody else.
-macro_rules! key_ends {
-    () => {
-        "(created_by != $who AND !(('given:' + <string> record::id(created_by)) IN $in_office)
-          AND ($only = NONE OR ('given:' + <string> record::id(created_by)) = $only))"
+/// Whether `$former` knows what carries this mark, not only could have been
+/// there when it was made.
+macro_rules! former_knows {
+    ($mark:expr) => {
+        concat!("($former IN string::split(string::slice(", $mark, ", 6), ','))")
     };
 }
 
-/// Ends what somebody else holds of the account in `$who`, before it is given
-/// more than they were trusted with: everything that carries a mark (a
-/// password, a passkey, an authenticator app, a program's access, a session)
-/// and an API key made by somebody who is no owner. What its own person chose
-/// stays. `$spared` holds the marks that end nothing here, `$only` the one mark
-/// that ends, or none for all of them, and `$later` leaves a marked session to
-/// the caller when nothing else ended that could open it again.
+/// Ends what somebody else holds of the accounts in `$whom`, before one is given
+/// more than they were trusted with, or as an owner leaves: everything that
+/// carries a mark that ends here ([`mark_ends`]). What a person's own ways made
+/// stays. One statement a table, however many accounts there are.
 ///
-/// A program agreed to before its terms were written down says neither who
-/// else held the session nor what the role was, so it ends too. And what the
-/// account left running carries no mark of its own (a browser that is told, a
-/// report that is sent, a rule that runs): it stops when a session or a key
-/// somebody else could have held was good after it was made.
+/// An owner in office and the server itself are spared for a key, whatever
+/// `$spared` says. A program agreed to before its terms were written down says
+/// neither who else held the session nor what the role was, so it ends when
+/// the account is given more. And what the account left running carries no mark
+/// (a browser that is told, a report that is sent, a rule that runs): it stops
+/// when a session or a key somebody else could have held was good after it was
+/// made. `$lost` is left with the accounts something of was ended.
 macro_rules! end_what_others_hold {
     () => {
         concat!(
-            "LET $in_office = array::concat(['given:system', 'given:operator'],
-                 (SELECT VALUE 'given:' + <string> record::id(id) FROM app_user
+            "LET $in_office = array::concat(['system', 'operator'],
+                 (SELECT VALUE <string> record::id(id) FROM app_user
                       WHERE role = 'owner' AND state IN ['invited', 'active']));
-             LET $until = array::max(array::concat(
-                 (SELECT VALUE revoked_at ?? expires_at FROM session
-                      WHERE user = $who AND kind != 'waiting' AND ",
-            crate::identity::mark_ends!("(opened_by ?? '')"),
+             LET $good = array::concat(
+                 (SELECT <string> record::id(user) AS who, revoked_at ?? expires_at AS at
+                      FROM session WHERE user IN $whom AND kind != 'waiting' AND ",
+            crate::identity::mark_ends!("(opened_by ?? '')", "$spared"),
             "),
-                 (SELECT VALUE revoked_at ?? expires_at ?? time::now() FROM api_key
-                      WHERE user = $who AND ",
-            crate::identity::key_ends!(),
-            ")));
-             IF $until != NONE {
-                 DELETE push_auth WHERE endpoint IN (SELECT VALUE endpoint
-                     FROM push_subscription WHERE user = $who AND set_at < $until);
-                 DELETE push_subscription WHERE user = $who AND set_at < $until;
+                 (SELECT <string> record::id(user) AS who,
+                          revoked_at ?? expires_at ?? time::now() AS at
+                      FROM api_key WHERE user IN $whom AND ",
+            crate::identity::mark_ends!(crate::identity::key_mark!(""), "$in_office"),
+            "));
+             IF array::len($good) > 0 {
+                 LET $until = object::from_entries((SELECT VALUE [who, at]
+                     FROM (SELECT who, time::max(at) AS at FROM $good GROUP BY who)));
+                 LET $told = (DELETE push_subscription WHERE user IN $whom
+                     AND set_at < $until[<string> record::id(user)] RETURN BEFORE);
+                 DELETE push_auth WHERE endpoint IN $told.endpoint;
                  UPDATE report_schedule SET active = false, version += 1
-                     WHERE made_by = $who AND active = true AND created_at < $until;
+                     WHERE active = true AND created_at < $until[<string> record::id(made_by)];
                  UPDATE automation_rule SET enabled = false, version += 1
-                     WHERE owner = $who AND enabled = true;
+                     WHERE enabled = true AND created_at < $until[<string> record::id(owner)];
              };
-             LET $stored = (SELECT VALUE password_hash ?? '' FROM $who)[0];
-             LET $by = ",
-            crate::identity::mark_before!("$stored"),
-            ";
-             LET $given = ",
-            crate::identity::mark_ends!("$by"),
-            ";
-             IF $given {
-                 UPDATE $who SET password_hash = NONE, failed_attempts = 0, locked_until = NONE;
-             };
+             LET $given = (UPDATE $whom SET
+                     password_hash = NONE, failed_attempts = 0, locked_until = NONE
+                 WHERE ",
+            crate::identity::mark_ends!(
+                crate::identity::mark_before!("(password_hash ?? '')"),
+                "$spared"
+            ),
+            " RETURN VALUE id);
              LET $passkeys = (UPDATE passkey SET revoked_at = time::now()
-                 WHERE user = $who AND revoked_at IS NONE
+                 WHERE user IN $whom AND revoked_at IS NONE
                    AND string::starts_with(credential, '{\"given\":\"')
                    AND ",
-            crate::identity::mark_ends!("('given:' + string::split(credential, '\"')[3])"),
-            " RETURN VALUE id);
-             DELETE authenticator WHERE user = $who AND ",
-            crate::identity::mark_ends!(crate::identity::mark_before!("<string> record::id(id)")),
+            crate::identity::mark_ends!(
+                "('given:' + string::split(credential, '\"')[3])",
+                "$spared"
+            ),
+            " RETURN VALUE user);
+             DELETE authenticator WHERE user IN $whom AND ",
+            crate::identity::mark_ends!(
+                crate::identity::mark_before!("<string> record::id(id)"),
+                "$spared"
+            ),
             ";
              LET $programs = (UPDATE connector SET disconnected_at = time::now()
-                 WHERE person = <string> record::id($who) AND disconnected_at = NONE
+                 WHERE person IN (SELECT VALUE <string> record::id(id) FROM $whom)
+                   AND disconnected_at = NONE
                    AND (",
-            crate::identity::mark_ends!("(lendings[WHERE id = 'given'][0].rights ?? '')"),
-            " OR ($only = NONE AND (lendings[WHERE id = 'role'][0].rights ?? '') = ''))
+            crate::identity::mark_ends!(
+                "(lendings[WHERE id = 'given'][0].rights ?? '')",
+                "$spared"
+            ),
+            " OR ($former = NONE AND (lendings[WHERE id = 'role'][0].rights ?? '') = ''))
                  RETURN VALUE record::id(id));
              UPDATE oauth_refresh SET spent_at = time::now()
                  WHERE connector IN $programs AND spent_at = NONE;
-             UPDATE session SET revoked_at = time::now()
-                 WHERE user = $who AND revoked_at IS NONE
-                   AND ($given OR (($later = false OR array::len($passkeys) > 0) AND ",
-            crate::identity::mark_ends!("(opened_by ?? '')"),
-            "));
+             LET $sessions = (UPDATE session SET revoked_at = time::now()
+                 WHERE user IN $whom AND revoked_at IS NONE AND (user IN $given OR ",
+            crate::identity::mark_ends!("(opened_by ?? '')", "$spared"),
+            ") RETURN VALUE user);
              UPDATE api_key SET revoked_at = time::now()
-                 WHERE user = $who AND revoked_at = NONE AND ",
-            crate::identity::key_ends!(),
-            ";"
+                 WHERE user IN $whom AND revoked_at = NONE AND ",
+            crate::identity::mark_ends!(crate::identity::key_mark!(""), "$in_office"),
+            ";
+             LET $lost = array::distinct(array::concat($given, $passkeys, $sessions));"
         )
     };
 }
 
-/// Whether an owner in `app_user` can get in with what is theirs to keep: a
-/// password, a passkey, their single sign-on or the directory.
-macro_rules! keeps_one_to_come_back {
-    () => {
-        "(password_hash != NONE OR { LET $theirs = $this.id;
-             array::len(SELECT VALUE id FROM passkey
-                 WHERE user = $theirs AND revoked_at IS NONE LIMIT 1) > 0
-             OR array::len(SELECT VALUE id FROM sso_binding WHERE user = $theirs LIMIT 1) > 0
-             OR array::len(SELECT VALUE id FROM ldap_person WHERE user = $theirs LIMIT 1) > 0 })"
-    };
-}
-
-/// Whether the person in `app_user` has a living session, as the door reads
-/// it, that is also what `$more` asks.
-macro_rules! a_living_session {
-    ($more:expr) => {
-        concat!(
-            "{ LET $inside = $this.id;
-               array::len(SELECT VALUE id FROM session WHERE user = $inside AND kind = 'person'
-                 AND revoked_at IS NONE AND expires_at > time::now()
-                 AND (stepped = true
-                      OR (type::record('second_step_setting', 'the').required ?? false) = false)
-                 ",
-            $more,
-            " LIMIT 1) > 0 }"
-        )
-    };
-}
-
-/// What an owner in `$who` holds of other accounts ends as they stop being one
-/// (lowered, closed or erased; run after that is written): the keys they made
-/// for others, and what carries their mark on every account that is more than
-/// plain staff, as if it were given that now.
-///
-/// Then somebody has to be left who can get in as an owner. A session another
-/// owner opened with a code this one was shown ends too, unless nobody else is
-/// left: a code is spent once, so whoever is in is in, and nothing opens it
-/// again. With no owner left who can get in, the whole of it is refused, as it
-/// is for the last owner. `$mails` says whether the operator's mail server sends
-/// this workspace's mail; a code sent there is a way in for everybody.
-macro_rules! end_what_a_former_owner_holds {
-    () => {
-        concat!(
-            "LET $former = 'given:' + <string> record::id($who);
-             UPDATE api_key SET revoked_at = time::now()
-                 WHERE created_by = $who AND user != $who AND revoked_at = NONE;
-             FOR $one IN (SELECT VALUE id FROM app_user
-                     WHERE id != $who AND state != 'deleted'
-                       AND (role != 'staff' OR array::len(added ?? []) > 0
-                            OR delegation != NONE)) {
-                 LET $who = $one;
-                 LET $only = $former;
-                 LET $spared = [];
-                 LET $later = (SELECT VALUE role FROM $one)[0] = 'owner';
-                 -- A code they were shown and nobody has used.
-                 DELETE login_code WHERE user = $who AND used_at IS NONE
-                     AND string::ends_with(<string> record::id(id), string::slice($former, 5));",
-            crate::identity::end_what_others_hold!(),
-            "    IF $later = false {",
-            crate::identity::wait_for_a_code!(),
-            "    };
-             };
-             LET $sends = ($mails ?? false)
-                 OR array::len(SELECT VALUE id FROM mail_server LIMIT 1) > 0;
-             LET $sure = (SELECT VALUE id FROM app_user
-                 WHERE id != $who AND role = 'owner' AND state = 'active' AND (",
-            crate::identity::keeps_one_to_come_back!(),
-            " OR ",
-            crate::identity::a_living_session!("AND (opened_by ?? '') != $former"),
-            "));
-             IF $sends OR array::len($sure) > 0 {
-                 UPDATE session SET revoked_at = time::now()
-                     WHERE opened_by = $former AND user != $who AND user.role = 'owner'
-                       AND revoked_at IS NONE;
-             } ELSE {
-                 LET $inside = (SELECT VALUE id FROM app_user
-                     WHERE id != $who AND role = 'owner' AND state = 'active' AND ",
-            crate::identity::a_living_session!(""),
-            ");
-                 IF array::len($inside) = 0
-                     AND ((SELECT VALUE state FROM $who)[0] != 'deleted'
-                          OR array::len(SELECT VALUE id FROM app_user
-                                 WHERE state IN ['invited', 'active'] LIMIT 1) > 0) {
-                     THROW '{\"code\":\"identity.last_owner\",\"field\":\"role\"}'
-                 };
-             };"
-        )
-    };
-}
-
-/// An account in `$who` that nothing opens any more waits for a code again, as
+/// An account in `$lost` that nothing opens any more waits for a code again, as
 /// a new one does, and does not count as an owner who could let others in.
 macro_rules! wait_for_a_code {
-    () => {
+    ($more:expr) => {
         concat!(
-            "UPDATE $who SET state = 'invited' WHERE state = 'active' AND !",
+            "UPDATE $lost SET state = 'invited' WHERE state = 'active' AND !",
             crate::identity::keeps_a_way_in!(),
             " AND !",
             crate::identity::is_signed_in!(),
+            $more,
             ";"
+        )
+    };
+}
+
+/// Ends what still depends on an owner in `$who` as they stop being one
+/// (lowered, closed or erased; run after that is written). `$acting` are the
+/// accounts that do it, and what is theirs stays.
+///
+/// - The codes they showed that nobody has used, and the keys they made for
+///   others.
+/// - Where another owner acts: everything that carries their mark, on every
+///   account that is more than plain staff.
+/// - Otherwise they leave by themselves, or the server or a directory lowers
+///   them: the same, but only on an account whose password they still know.
+///   What somebody chose or made since is theirs.
+///
+/// Then another owner has to be left who can get in, or the whole of it is
+/// refused. `$mails` says whether the operator's mail server sends this
+/// workspace's mail; a code sent there is a way in for everybody.
+macro_rules! end_what_a_former_owner_holds {
+    () => {
+        concat!(
+            "LET $former = <string> record::id($who);
+             LET $sent_away = !($who IN $acting) AND 'owner' IN $acting.role;
+             LET $spared = [];
+             LET $whom = (SELECT VALUE id FROM app_user
+                 WHERE id != $who AND !(id IN $acting) AND state != 'deleted'
+                   AND (role != 'staff' OR array::len(added ?? []) > 0 OR delegation != NONE)
+                   AND ($sent_away OR ",
+            crate::identity::former_knows!(crate::identity::mark_before!("(password_hash ?? '')")),
+            "));
+             DELETE login_code WHERE used_at IS NONE AND { LET $saw = string::split(
+                     array::last(string::split(<string> record::id(id), ':')), ',');
+                 $former IN $saw OR ($sent_away AND ('~' + $former) IN $saw) }
+                 AND !(user IN $acting)
+                 AND (user.role != 'staff' OR array::len(user.added ?? []) > 0
+                      OR user.delegation != NONE);
+             UPDATE api_key SET revoked_at = time::now()
+                 WHERE revoked_at = NONE AND user != $who AND !(user IN $acting) AND ",
+            crate::identity::former_knows!(crate::identity::key_mark!("")),
+            ";",
+            crate::identity::end_what_others_hold!(),
+            crate::identity::wait_for_a_code!(" AND role != 'owner'"),
+            "IF array::len(SELECT VALUE id FROM app_user
+                     WHERE role = 'owner' AND state = 'active' AND id != $who AND ($mails = true
+                         OR array::len(SELECT VALUE id FROM mail_server LIMIT 1) > 0 OR ",
+            crate::identity::keeps_one_to_come_back!(),
+            " OR ",
+            crate::identity::is_signed_in!(),
+            ") LIMIT 1) = 0
+                 AND ((SELECT VALUE state FROM $who)[0] != 'deleted'
+                      OR array::len(SELECT VALUE id FROM app_user
+                             WHERE state IN ['invited', 'active'] LIMIT 1) > 0) {
+                 THROW '{\"code\":\"identity.last_owner\",\"field\":\"role\"}'
+             };"
         )
     };
 }
@@ -311,25 +362,27 @@ macro_rules! end_ways_in_of_the_old_role {
     () => {
         concat!(
             "LET $was = (SELECT VALUE role FROM $who)[0];
-             LET $spared = [];
-             LET $only = NONE;
-             LET $later = false;",
+             LET $whom = [$who];
+             LET $former = NONE;
+             LET $spared = [];",
             crate::identity::end_living_codes!(),
             "UPDATE session SET revoked_at = time::now()
                  WHERE user = $who AND revoked_at IS NONE;
              IF !($was = 'owner' OR $becomes = 'staff'
                   OR ($was = 'manager' AND $becomes != 'owner')) {",
             crate::identity::end_what_others_hold!(),
-            "};",
-            crate::identity::wait_for_a_code!(),
+            "};
+             LET $lost = $whom;",
+            crate::identity::wait_for_a_code!(""),
         )
     };
 }
 
 pub(crate) use {
-    a_living_session, end_living_codes, end_ways_in_of_the_old_role, end_what_a_former_owner_holds,
-    end_what_others_hold, is_signed_in, keeps_a_way_in, keeps_one_to_come_back, key_ends,
-    mark_before, mark_ends, wait_for_a_code, who_else_knows,
+    end_living_codes, end_ways_in_of_the_old_role, end_what_a_former_owner_holds,
+    end_what_others_hold, former_knows, has_a_passkey, is_signed_in, is_vouched_for,
+    keeps_a_way_in, keeps_one_to_come_back, key_mark, mark_before, mark_ends, wait_for_a_code,
+    who_else_knows,
 };
 
 /// What opens an account now, for the page that says what is left to do.
@@ -345,17 +398,16 @@ pub(crate) async fn ways_in(handle: &Handle, id: &str) -> Result<WaysIn> {
     let mut response = handle
         .conn()
         .query(concat!(
-            "LET $who = type::record('app_user', $id);
-             SELECT ",
+            "SELECT ",
             keeps_a_way_in!(),
             " AS keeps, ",
             is_signed_in!(),
-            " AS signed_in FROM $who;"
+            " AS signed_in FROM type::record('app_user', $id);"
         ))
         .bind(("id", id.to_string()))
         .await
         .map_err(AppError::from)?;
-    let row: Option<WaysIn> = response.take(1).map_err(AppError::from)?;
+    let row: Option<WaysIn> = response.take(0).map_err(AppError::from)?;
     row.ok_or_else(|| AppError::not_found("identity.user_not_found"))
 }
 
@@ -461,6 +513,7 @@ pub async fn delete_account(handle: &Handle, user_id: &str) -> Result<()> {
     let left = ["deleted-", &user.id.to_lowercase()].concat();
     let ends: &'static str = concat!(
         "LET $who = type::record('app_user', $id);
+             LET $acting = [$who];
              IF (SELECT VALUE role FROM $who)[0] = 'owner' {",
         end_what_a_former_owner_holds!(),
         "};"
@@ -632,23 +685,23 @@ pub(crate) async fn give_password(
             "added": added.clone().unwrap_or_default(),
             "lent": held.as_ref().map(|held| held.owner.as_str()).unwrap_or_default() })
     };
-    let from = serde_json::json!({
-        "mark": mark_of(&by.user),
-        "seen": [
-            seen(&target.id, &target.role, &target.state, &target.added, &target.delegation),
-            seen(&by.user, by.role.as_str(), "active", &by.added, &by.delegation),
-        ],
-    });
+    let mut from = given_by(by);
+    from["seen"] = serde_json::json!([
+        seen(&target.id, &target.role, &target.state, &target.added, &target.delegation),
+        seen(&by.user, by.role.as_str(), "active", &by.added, &by.delegation),
+    ]);
     // The machine and an outside actor have no account to read again.
-    let still = "LET $mark = $from.mark;
-         FOR $one IN $from.seen {
+    let still = concat!(
+        "FOR $one IN $from.seen {
              LET $now = (SELECT role, state, added ?? [] AS added, delegation.owner ?? '' AS lent
                  FROM type::record('app_user', $one.id))[0];
              IF $now != NONE AND ($now.role != $one.role OR $now.state != $one.state
                      OR $now.added != $one.added OR $now.lent != $one.lent) {
                  THROW '{\"code\":\"action.not_allowed\",\"status\":403}'
              };
-         };";
+         };",
+        who_else_knows!()
+    );
     store_password(handle, &target.id, password, still, from).await
 }
 
@@ -682,13 +735,26 @@ async fn store_password(
     row.ok_or_else(|| AppError::internal("identity.not_updated"))
 }
 
+/// Who acts where no person does: the server's own command, a directory.
+const NOBODY: &str = "nobody";
+
 /// Close an account, or open it again.
 ///
 /// Closing ends every session the person holds, in the same call: an account
 /// that is closed while its owner is still signed in is not closed. The schema
 /// refuses to close the last owner, as it refuses to demote them, and so does
-/// this when no other owner could get in.
+/// this when no other owner could get in. The server does it, not a person.
 pub async fn set_state(handle: &Handle, email: &str, state: UserState) -> Result<User> {
+    set_state_by(handle, email, state, NOBODY).await
+}
+
+/// The same by `by`, whose own ways in stay.
+pub(crate) async fn set_state_by(
+    handle: &Handle,
+    email: &str,
+    state: UserState,
+    by: &str,
+) -> Result<User> {
     let user = get_user(handle, email).await?;
     if user.state()? == state {
         return Ok(user);
@@ -704,6 +770,7 @@ pub async fn set_state(handle: &Handle, email: &str, state: UserState) -> Result
     let mut committed = handle
         .guarded(format!(
             "LET $who = type::record('app_user', $id);
+             LET $acting = [type::record('app_user', $by)];
              UPDATE type::record('app_user', $id) SET state = $state, version += 1;
              IF $end_sessions {{
                  UPDATE session SET revoked_at = time::now()
@@ -717,6 +784,7 @@ pub async fn set_state(handle: &Handle, email: &str, state: UserState) -> Result
              RETURN (SELECT {USER_FIELDS} FROM ONLY type::record('app_user', $id));"
         ))
         .bind("id", user.id.clone())
+        .bind("by", by)
         .bind("state", state.as_str().to_string())
         .bind("end_sessions", end_sessions)
         .bind("end_delegations", end_delegations)
@@ -736,7 +804,18 @@ pub async fn set_state(handle: &Handle, email: &str, state: UserState) -> Result
 /// Change what someone may do. Their sessions end with the old authority: the
 /// previous system got this right and it is worth keeping. So does every
 /// living code, and, when they are given more, a password somebody else set.
+/// The server does it, not a person.
 pub async fn set_role(handle: &Handle, email: &str, role: Role) -> Result<User> {
+    set_role_by(handle, email, role, NOBODY).await
+}
+
+/// The same by `by`, whose own ways in stay.
+pub(crate) async fn set_role_by(
+    handle: &Handle,
+    email: &str,
+    role: Role,
+    by: &str,
+) -> Result<User> {
     let user = get_user(handle, email).await?;
     if user.role()? == role {
         return Ok(user);
@@ -751,6 +830,7 @@ pub async fn set_role(handle: &Handle, email: &str, role: Role) -> Result<User> 
     let mut committed = handle
         .guarded(format!(
             "LET $who = type::record('app_user', $id);
+             LET $acting = [type::record('app_user', $by)];
              LET $becomes = $role;
              {ends}
              UPDATE type::record('app_user', $id) SET role = $role,
@@ -765,6 +845,7 @@ pub async fn set_role(handle: &Handle, email: &str, role: Role) -> Result<User> 
              RETURN (SELECT {USER_FIELDS} FROM ONLY type::record('app_user', $id));"
         ))
         .bind("id", user.id.clone())
+        .bind("by", by)
         .bind("role", role.as_str().to_string())
         .bind("end_delegations", end_delegations)
         .bind("mails", crate::mail::configured())
@@ -807,10 +888,10 @@ pub async fn set_modules(
     row.ok_or_else(|| AppError::internal("identity.not_updated"))
 }
 
-/// Whether nobody else would be left who can get in as an owner, were this one
-/// none: what [`end_what_a_former_owner_holds`] and the database's own rule refuse,
-/// asked before a screen offers a role they would. What this owner knows of
-/// another's way in ends with their ownership, so it does not count.
+/// Whether this owner may not step down, because nobody else could get in as
+/// one: what [`end_what_a_former_owner_holds`] and the database's own rule refuse,
+/// asked before a screen offers a role they would. Another owner whose
+/// password this one still knows needs something else to come in with.
 pub(crate) async fn is_the_last_owner(handle: &Handle, user: &User) -> Result<bool> {
     if user.role()? != Role::Owner {
         return Ok(false);
@@ -819,30 +900,24 @@ pub(crate) async fn is_the_last_owner(handle: &Handle, user: &User) -> Result<bo
     let left: Option<bool> = handle
         .conn()
         .query(concat!(
-            "LET $me = 'given:' + $id;
-             LET $mine = '{\"given\":\"' + $id + '\"';
+            "LET $former = $id;
+             LET $spared = [];
              RETURN array::len(SELECT VALUE id FROM app_user
                  WHERE role = 'owner' AND state = 'active' AND id != type::record('app_user', $id)
-                   AND ($mails
-                     OR (password_hash != NONE AND ",
-            mark_before!("password_hash"),
-            " != $me)
-                     OR { LET $theirs = $this.id;
-                          array::len(SELECT VALUE id FROM passkey
-                              WHERE user = $theirs AND revoked_at IS NONE
-                                AND !string::starts_with(credential, $mine) LIMIT 1) > 0
-                          OR array::len(SELECT VALUE id FROM sso_binding
-                              WHERE user = $theirs LIMIT 1) > 0
-                          OR array::len(SELECT VALUE id FROM ldap_person
-                              WHERE user = $theirs LIMIT 1) > 0 }
-                     OR { LET $theirs = $this.id;
-                          LET $bare = $this.password_hash = NONE
-                              AND array::len(SELECT VALUE id FROM passkey
-                                  WHERE user = $theirs AND revoked_at IS NONE LIMIT 1) = 0;
-                          ",
-            a_living_session!("AND ((opened_by ?? '') != $me OR $bare)"),
-            " })
-                 LIMIT 1) > 0;"
+                   AND ($mails OR ",
+            is_vouched_for!(),
+            " OR IF ",
+            former_knows!(mark_before!("(password_hash ?? '')")),
+            " { ",
+            has_a_passkey!(concat!(
+                "AND !",
+                mark_ends!("('given:' + string::split(credential, '\"')[3])", "$spared")
+            )),
+            " } ELSE { password_hash != NONE OR ",
+            has_a_passkey!(""),
+            " OR ",
+            is_signed_in!(),
+            " }) LIMIT 1) > 0;"
         ))
         .bind(("id", user.id.clone()))
         .bind(("mails", mails))
@@ -870,7 +945,7 @@ pub(crate) async fn other_owners(handle: &Handle, id: &str) -> Result<OtherOwner
             "LET $others = (SELECT ",
             keeps_one_to_come_back!(),
             " AS keeps, ",
-            a_living_session!(""),
+            is_signed_in!(),
             " AS inside FROM app_user
                  WHERE role = 'owner' AND state = 'active'
                    AND id != type::record('app_user', $id));
@@ -898,15 +973,16 @@ async fn store_more(
     let ends: &'static str = concat!(
         end_living_codes!(),
         end_what_others_hold!(),
-        wait_for_a_code!()
+        "LET $lost = $whom;",
+        wait_for_a_code!("")
     );
     let mut committed = handle
         .guarded(format!(
             "LET $who = type::record('app_user', $id);
-             LET $spared = (SELECT VALUE 'given:' + <string> record::id(id) FROM app_user
+             LET $whom = [$who];
+             LET $former = NONE;
+             LET $spared = (SELECT VALUE <string> record::id(id) FROM app_user
                  WHERE role = 'owner' AND state IN ['invited', 'active']);
-             LET $only = NONE;
-             LET $later = false;
              {ends}
              UPDATE $who SET {set}, version += 1;
              RETURN (SELECT {USER_FIELDS} FROM ONLY type::record('app_user', $id));",

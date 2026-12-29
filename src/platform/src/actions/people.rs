@@ -91,6 +91,7 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
             body: concat!(
                 "
                 LET $who = type::record('app_user', $about);
+                LET $acting = [$asker, $decider];
                 LET $becomes = $input.role;
                 ",
                 identity::end_ways_in_of_the_old_role!(),
@@ -116,6 +117,7 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
             body: concat!(
                 "
                 LET $who = type::record('app_user', $about);
+                LET $acting = [$asker, $decider];
                 UPDATE $who SET state = 'disabled', version += 1;
                 UPDATE session SET revoked_at = time::now()
                     WHERE user = $who AND revoked_at IS NONE;
@@ -275,8 +277,7 @@ pub async fn may_mail_an_invitation(ctx: &Ctx) -> Result<bool> {
 async fn invitation_answer(ctx: &Ctx, user: &identity::User) -> Result<serde_json::Value> {
     let mut answer = out(user)?;
     // The registry redacts these fields. A repeated write answers only the id.
-    let by = &ctx.principal().user;
-    answer["oneTimeCode"] = identity::invitation_code(ctx.handle(), user, by)
+    answer["oneTimeCode"] = identity::invitation_code(ctx.handle(), user, ctx.principal())
         .await?
         .into();
     answer["minutes"] = identity::CODE_MINUTES.into();
@@ -508,7 +509,13 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                     } else {
                         Vec::new()
                     };
-                    let user = identity::set_role(ctx.handle(), &args.email, args.role).await?;
+                    let user = identity::set_role_by(
+                        ctx.handle(),
+                        &args.email,
+                        args.role,
+                        ctx.actor(),
+                    )
+                    .await?;
                     if let Some(dropped) = lapse {
                         identity::note_delegation_lapsed(
                             ctx.handle(),
@@ -782,10 +789,11 @@ pub(super) fn modules_and_accounts() -> Vec<ActionDef> {
                     } else {
                         Vec::new()
                     };
-                    let user = identity::set_state(
+                    let user = identity::set_state_by(
                         ctx.handle(),
                         &args.email,
                         identity::UserState::Disabled,
+                        ctx.actor(),
                     )
                     .await?;
                     note_delegations_ended(&ctx, ending).await?;

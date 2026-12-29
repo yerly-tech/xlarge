@@ -191,7 +191,7 @@
 "door.slow_down" = "Slow down a little. Try again in {minutes} minutes."
 "identity.no_session" = "Please sign in again."
 "identity.disabled" = "This account is closed."
-"identity.last_owner" = "Someone who can sign in has to own this workspace. Another owner needs a password or a passkey of their own first."
+"identity.last_owner" = "Another owner has to sign in and choose their own password first."
 "identity.unknown_role" = "There is no such role."
 "identity.user_not_found" = "Nobody here has that e-mail."
 "identity.no_such_company" = "There is no such company in this workspace."

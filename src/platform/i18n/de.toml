@@ -191,7 +191,7 @@
 "door.slow_down" = "Etwas langsamer, bitte. Versuchen Sie es in {minutes} Minuten erneut."
 "identity.no_session" = "Bitte melden Sie sich erneut an."
 "identity.disabled" = "Dieses Konto ist geschlossen."
-"identity.last_owner" = "Jemand, der sich anmelden kann, muss diesen Arbeitsbereich besitzen. Eine andere Inhaberin oder ein anderer Inhaber braucht zuerst ein eigenes Passwort oder einen eigenen Passkey."
+"identity.last_owner" = "Zuerst muss sich eine andere Inhaberin oder ein anderer Inhaber anmelden und ein eigenes Passwort wählen."
 "identity.unknown_role" = "Es gibt keine solche Rolle."
 "identity.user_not_found" = "Hier hat niemand diese E-Mail-Adresse."
 "identity.no_such_company" = "In diesem Arbeitsbereich gibt es keine solche Firma."

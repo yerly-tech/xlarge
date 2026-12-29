@@ -1,7 +1,7 @@
 use super::opening::{
     Tried, done_trying, guard_can_sign_in, open_one_step, open_session, start_trying,
 };
-use super::users::mark_of;
+use super::users::mark_of_who_saw;
 use super::*;
 
 /// What somebody offered at the door.
@@ -125,7 +125,7 @@ pub async fn sign_in_for_a_second_step(
 }
 
 /// Whose a right password or code is, and the mark of somebody else who may
-/// have offered it (`users::mark_of`), with every refusal and every count the
+/// have offered it (`users::who_else_knows`), with every refusal and every count the
 /// door keeps; what it opens is the caller's.
 async fn first_step(
     handle: &Handle,
@@ -224,16 +224,22 @@ pub(crate) async fn has_living_invitation_code(handle: &Handle, user: &User) -> 
     Ok(living == Some(true))
 }
 
-/// One replaceable code for an account nothing else opens, shown to `by`,
+/// One replaceable code for an account nothing else opens, shown to `by`, and
+/// so to whoever else could be signed in as them,
 /// separate from codes sent to the account's own address. The account is read
 /// again, at the version we authorised, and waits for the code from here on. A
 /// lock goes too: it counts wrong passwords, and there is no password.
-pub(crate) async fn invitation_code(handle: &Handle, user: &User, by: &str) -> Result<String> {
+pub(crate) async fn invitation_code(
+    handle: &Handle,
+    user: &User,
+    by: &Principal,
+) -> Result<String> {
     let shown = shown_codes(&user.id);
     loop {
         let code = six_digits();
         let replaced: Option<bool> = handle
             .guarded(concat!(
+                who_else_knows!(),
                 "LET $who = type::record('app_user', $user);
                  LET $waits = (SELECT VALUE id FROM $who
                      WHERE state IN ['invited', 'active'] AND version = $version AND !",
@@ -249,7 +255,8 @@ pub(crate) async fn invitation_code(handle: &Handle, user: &User, by: &str) -> R
                  LET $fresh = !($hash IN $old.code_hash);
                  IF $fresh {
                      DELETE $old.id;
-                     CREATE type::record('login_code', $shown + ':' + $by) SET user = $who,
+                     CREATE type::record('login_code',
+                             $shown + ':' + string::slice($mark, 6)) SET user = $who,
                          code_hash = $hash, expires_at = <datetime>$expires;
                      UPDATE $who SET state = 'invited', failed_attempts = 0, locked_until = NONE;
                  };
@@ -258,7 +265,7 @@ pub(crate) async fn invitation_code(handle: &Handle, user: &User, by: &str) -> R
             .bind("user", &user.id)
             .bind("version", user.version)
             .bind("shown", &shown)
-            .bind("by", by)
+            .bind("from", given_by(by))
             .bind("hash", digest_for_role(&code, &user.role))
             .bind("expires", Utc::now() + Duration::minutes(CODE_MINUTES))
             .run()
@@ -552,6 +559,6 @@ async fn with_code(
     // says to whom, or, made by an earlier build, only that it was.
     let mark = spent
         .strip_prefix(&shown)
-        .map(|by| mark_of(by.strip_prefix(':').unwrap_or_default()));
+        .map(|who| mark_of_who_saw(who.strip_prefix(':').unwrap_or_default()));
     Ok((user, mark))
 }

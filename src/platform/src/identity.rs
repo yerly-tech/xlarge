@@ -193,7 +193,9 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 112 defines `fn::named`, who a row names when that is no account.
 /// 113 keeps the company on a waiting assistant step, the approval request
 /// on a retry key, and on an approval request the record id of the approved
-/// write and what the card its asker pressed had shown. All are optional.
+/// write and what the card its asker pressed had shown; on an API key who else
+/// may hold it (`api_key.given`), and on a rule when it was made. All are
+/// optional.
 pub const SCHEMA_VERSION: u32 = 113;
 
 /// The identity schema that first stores an approval request's company.
@@ -812,11 +814,12 @@ pub(crate) use opening::{
 pub(crate) use principal::{lapse_due_delegations, lapse_if_due, note_delegation_lapsed};
 pub(crate) use sign_in::sign_in_with_passkey;
 pub(crate) use users::{
-    a_living_session, add_permission, choose_password, delegations_held_for, end_living_codes,
-    end_ways_in_of_the_old_role, end_what_a_former_owner_holds, end_what_others_hold,
-    give_password, is_signed_in, is_the_last_owner, keeps_a_way_in, keeps_one_to_come_back,
-    key_ends, made_in, mark_before, mark_ends, other_owners, store_added, store_delegation,
-    wait_for_a_code, ways_in, who_else_knows,
+    add_permission, choose_password, delegations_held_for, end_living_codes,
+    end_ways_in_of_the_old_role, end_what_a_former_owner_holds, end_what_others_hold, former_knows,
+    give_password, given_by, has_a_passkey, is_signed_in, is_the_last_owner, is_vouched_for,
+    keeps_a_way_in, keeps_one_to_come_back, key_mark, made_in, mark_before, mark_ends,
+    other_owners, set_role_by, set_state_by, store_added, store_delegation, wait_for_a_code,
+    ways_in, who_else_knows,
 };
 
 #[cfg(test)]
