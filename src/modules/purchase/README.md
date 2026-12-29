@@ -262,8 +262,9 @@ What the laboratory buys, and what people ask for (spec 019).
   the record it is raised for: a subcontract order short of a part, a sale.
   Another company does not read it or count on it, and the order written from
   it is that company's. The number is one series for the workspace. A request
-  from before schema version 32 is given its order's company, or that of an
-  asker who is in one company alone, or the first.
+  from before schema version 32 is given its order's company, or one
+  that both who asked and who decided are in; without one the asker's, and of
+  several the first. The order's line is priced at what that company last paid.
 - **Requests for quotation** (`rfq`, `rfq_quote`), TT-2026-0001: the product
   and quantity on the request stay, so one written before further lines is
   still a single product. Further lines are added while it is a draft. An

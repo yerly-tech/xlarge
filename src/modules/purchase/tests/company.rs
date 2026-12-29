@@ -1555,8 +1555,32 @@ async fn a_material_request_is_its_company_s() -> Result<()> {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 
+    // What the first company paid prices its own order, and never south's.
+    let bought = NewOrder {
+        partner: world.supplier.clone(),
+        currency: None,
+        note: None,
+    };
+    let bought = orders::create(&first, bought).await?;
+    let line = NewLine {
+        id: bought.row.id.clone(),
+        product: "ACID".into(),
+        variant: None,
+        qty: d("1"),
+        unit: Some("KG".into()),
+        unit_price: d("77"),
+        discount: None,
+        expected_on: None,
+        vat_code: "KDV20A".into(),
+        description: None,
+    };
+    orders::add_line(&first, line).await?;
+    let bought = orders::get(first.handle(), &bought.row.id).await?;
+    orders::submit(&first, at_of(&bought)).await?;
+    approve(&world, &both, &bought.row.id).await?;
+
     // Somebody of both orders each for the company that asked, whichever is open.
-    for (request, company) in [(&theirs, "south"), (&ours, "the")] {
+    for (request, company, price) in [(&theirs, "south", "0"), (&ours, "the", "77")] {
         let at = At {
             id: request.id.clone(),
             version: request.version,
@@ -1568,6 +1592,7 @@ async fn a_material_request_is_its_company_s() -> Result<()> {
         };
         let order = requests::order(&both, ordering).await?;
         assert_eq!(order.lines.len(), 1);
+        assert_eq!(order.lines[0].unit_price, d(price), "{company}");
         let kept = company_of(&world.handle, "purchase_order", &order.row.id).await?;
         assert_eq!(kept.as_deref(), Some(company));
     }
@@ -1575,13 +1600,23 @@ async fn a_material_request_is_its_company_s() -> Result<()> {
 }
 
 /// Requests from schema version 31 kept no company. Each is given one once: its
-/// order's, or that of an asker who is in one company alone, or the first.
+/// order's, or one both who asked and who decided are in, or one of the asker's.
+/// Of several it is the first company, and only where the person is in it.
 #[tokio::test]
 async fn a_material_request_from_before_is_given_its_company_once() -> Result<()> {
     let world = ready().await?;
     let ada = south_of(&world).await?;
     let first = person_of(&world, &["the"]).await?;
     let both = person_of(&world, &["the", "south"]).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE type::record('company', 'north') SET name = 'North', tax_number = '1234567891'",
+        )
+        .await?
+        .check()?;
+    let away = person_of(&world, &["north", "south"]).await?;
     let order = orders::create(
         &ada,
         NewOrder {
@@ -1600,6 +1635,7 @@ async fn a_material_request_from_before_is_given_its_company_once() -> Result<()
             .bind(("ada", ada.principal().user.clone()))
             .bind(("first", first.principal().user.clone()))
             .bind(("both", both.principal().user.clone()))
+            .bind(("away", away.principal().user.clone()))
             .await?
             .check()?;
         Ok(())
@@ -1615,6 +1651,17 @@ async fn a_material_request_from_before_is_given_its_company_once() -> Result<()
          CREATE material_request:d SET code = 'TAL-D', product = $acid, qty = 1dec,
              requester = type::record('app_user', $both), state = 'approved',
              purchase_order = type::record('purchase_order', $order);
+         CREATE material_request:e SET code = 'TAL-E', product = $acid, qty = 1dec,
+             requester = type::record('app_user', $both), state = 'preparing',
+             decided_by = type::record('app_user', $ada);
+         CREATE material_request:f SET code = 'TAL-F', product = $acid, qty = 1dec,
+             requester = type::record('app_user', $away);
+         CREATE material_request:g SET code = 'TAL-G', product = $acid, qty = 1dec,
+             requester = type::record('app_user', $away), state = 'approved',
+             decided_by = type::record('app_user', $first);
+         CREATE material_request:h SET code = 'TAL-H', product = $acid, qty = 1dec,
+             requester = type::record('app_user', $away), state = 'approved',
+             decided_by = type::record('app_user', $both);
          UPDATE _schema_version:purchase SET version = 31, fingerprint = NONE;")
     .await?;
     let kept = async || -> Result<Vec<String>> {
@@ -1635,7 +1682,11 @@ async fn a_material_request_from_before_is_given_its_company_once() -> Result<()
             "TAL-A none 1",
             "TAL-B none 1",
             "TAL-C none 1",
-            "TAL-D none 1"
+            "TAL-D none 1",
+            "TAL-E none 1",
+            "TAL-F none 1",
+            "TAL-G none 1",
+            "TAL-H none 1"
         ]
     );
     xlarge_module_purchase::migrate(&world.handle).await?;
@@ -1644,6 +1695,10 @@ async fn a_material_request_from_before_is_given_its_company_once() -> Result<()
         "TAL-B company:the 2",
         "TAL-C company:the 2",
         "TAL-D company:south 2",
+        "TAL-E company:south 2",
+        "TAL-F company:north 2",
+        "TAL-G company:north 2",
+        "TAL-H company:south 2",
     ];
     assert_eq!(kept().await?, given);
     run("UPDATE _schema_version:purchase SET fingerprint = NONE").await?;

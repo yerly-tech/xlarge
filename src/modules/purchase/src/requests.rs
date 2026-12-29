@@ -14,6 +14,7 @@
 use std::collections::BTreeMap;
 
 use rust_decimal::Decimal;
+use surrealdb::types::SurrealValue;
 use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -181,23 +182,38 @@ pub(crate) async fn raise_in(
 }
 
 /// The company of the requests from before they kept one, given once: their
-/// order's, or that of an asker who is in one company alone, or the first.
+/// order's, or the one [`where_asked`] tells from their people.
 pub(crate) async fn give_old_requests_a_company(handle: &Handle) -> Result<()> {
+    #[derive(serde::Deserialize, SurrealValue)]
+    struct People {
+        asker: String,
+        decider: String,
+    }
     let mut given: BTreeMap<String, String> = BTreeMap::new();
     if xlarge_platform::registry::tells_companies_apart(handle).await? {
         let mut response = handle
             .conn()
             .query(
-                "RETURN array::distinct((SELECT VALUE record::id(requester) FROM material_request
-                     WHERE company = NONE AND purchase_order = NONE))",
+                "SELECT asker, decider FROM (
+                     SELECT record::id(requester) AS asker,
+                         IF decided_by = NONE THEN '' ELSE record::id(decided_by) END AS decider
+                     FROM material_request WHERE company = NONE AND purchase_order = NONE)
+                 GROUP BY asker, decider",
             )
             .await
             .map_err(AppError::from)?;
-        let askers: Vec<String> = response.take(0).map_err(AppError::from)?;
-        for asker in askers {
-            let companies = xlarge_platform::identity::companies_of(handle, &asker).await?;
-            if let [only] = companies.as_slice() {
-                given.insert(asker, only.clone());
+        let found: Vec<People> = response.take(0).map_err(AppError::from)?;
+        let mut companies: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for person in found.iter().flat_map(|of| [&of.asker, &of.decider]) {
+            if !person.is_empty() && !companies.contains_key(person) {
+                let of = xlarge_platform::identity::companies_of(handle, person).await?;
+                companies.insert(person.clone(), of);
+            }
+        }
+        let of = |person: &str| companies.get(person).map_or(&[][..], Vec::as_slice);
+        for People { asker, decider } in &found {
+            if let Some(company) = where_asked(of(asker), of(decider)) {
+                given.insert(format!("{asker}/{decider}"), company.to_string());
             }
         }
     }
@@ -206,7 +222,9 @@ pub(crate) async fn give_old_requests_a_company(handle: &Handle) -> Result<()> {
             "UPDATE material_request SET
                  company = type::record('company', (IF purchase_order != NONE
                      THEN record::id(purchase_order.company ?? type::record('company', 'the'))
-                     ELSE $given[record::id(requester)] END) ?? 'the'),
+                     ELSE $given[string::concat(record::id(requester), '/',
+                         IF decided_by = NONE THEN '' ELSE record::id(decided_by) END)]
+                     END) ?? 'the'),
                  version = version + 1
                  WHERE company = NONE;",
         )
@@ -214,6 +232,21 @@ pub(crate) async fn give_old_requests_a_company(handle: &Handle) -> Result<()> {
         .run()
         .await?;
     Ok(())
+}
+
+/// The company of an old request, from who asked and who decided: one both are
+/// in, so that both still read it; without one the asker's, or the decider's
+/// where the asker is in none. Of several, the first company if it is there.
+fn where_asked<'a>(asker: &'a [String], decider: &'a [String]) -> Option<&'a str> {
+    let both: Vec<&String> = asker.iter().filter(|one| decider.contains(one)).collect();
+    [both, asker.iter().collect(), decider.iter().collect()]
+        .into_iter()
+        .find(|some| !some.is_empty())
+        .and_then(|some| {
+            let first = some.iter().find(|one| one.as_str() == "the").copied();
+            first.or_else(|| some.first().copied())
+        })
+        .map(String::as_str)
 }
 
 /// A material request past the day it was needed by and not delivered or
@@ -304,8 +337,8 @@ async fn step(handle: &Handle, at: At, state: &str, by: &str) -> Result<RequestV
 }
 
 /// An approved request as a draft purchase order with a supplier, once, in the
-/// request's company. Its line is priced at what the product was last bought
-/// for, or at nought.
+/// request's company. Its line is priced at what that company last bought the
+/// product for, or at nought.
 pub async fn order(ctx: &Ctx, input: Ordering) -> Result<crate::model::Order> {
     let handle = ctx.handle();
     let found = get(handle, &input.id).await?;
@@ -335,7 +368,7 @@ pub async fn order(ctx: &Ctx, input: Ordering) -> Result<crate::model::Order> {
     let product = xlarge_module_products::published::by_sku(handle, &found.request.product)
         .await?
         .ok_or_else(|| AppError::not_found("purchase.no_such_product").on_field("product"))?;
-    let price = crate::orders::last_price(handle, &product.id)
+    let price = crate::orders::last_price(&handle.only_in(&company)?, &product.id)
         .await?
         .unwrap_or(Decimal::ZERO);
     let added = crate::orders::add_line(
