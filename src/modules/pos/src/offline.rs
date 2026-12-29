@@ -130,7 +130,9 @@ async fn flush_one(ctx: &Ctx, till: &str, item: QueuedSale) -> Result<FlushedSal
     ctx.refuse_read_only("stock", "pos.complete")?;
     if let (Some(id), Some("completing")) = (kept.sale.as_deref(), kept.state.as_deref()) {
         let sale = counter::sale(ctx, id).await?;
-        if sale.row.atomic_handover != Some(true) {
+        // An earlier version named the sale on its key only once it was
+        // completed: its goods may be half out, and a person looks at it.
+        if !kept.named && sale.row.atomic_handover != Some(true) {
             return Err(in_flight());
         }
         return match counter::finish_sale(ctx, &sale).await {
@@ -169,6 +171,7 @@ struct Kept {
     /// completed, so a stop left a key without one: what it had numbered by
     /// then is found by the till's own number, among those no key names.
     sale: Option<String>,
+    named: bool,
     state: Option<String>,
 }
 
@@ -191,6 +194,7 @@ async fn look(ctx: &Ctx, key: &str) -> Result<Kept> {
                      ORDER BY created_at LIMIT 1)[0].id }};
              RETURN IF $sale = NONE {{ NONE }} ELSE {{ {{
                  sale: record::id($sale),
+                 named: $key_row.sale != NONE,
                  state: (SELECT VALUE state
                      FROM type::record('pos_sale', record::id($sale)))[0]
              }} }};",

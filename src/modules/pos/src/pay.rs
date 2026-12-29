@@ -357,10 +357,10 @@ pub async fn show(ctx: &Ctx, sale: &mut Sale) -> Result<()> {
     };
     if sale.row.state == "completing" || row.state != "open" {
         // A stop after numbering leaves the finish button, without asking
-        // the customer to scan an already paid code.
-        sale.pay_open = row.state == "paid"
-            && sale.row.state == "completing"
-            && sale.row.atomic_handover == Some(true);
+        // the customer to scan an already paid code. An earlier version
+        // called the link paid only once its sale was completed, so its own
+        // half-finished sale never stands here.
+        sale.pay_open = row.state == "paid" && sale.row.state == "completing";
         sale.paid_by = sale.pay_open.then_some(row.payment);
         return Ok(());
     }

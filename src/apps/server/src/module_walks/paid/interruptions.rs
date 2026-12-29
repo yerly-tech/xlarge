@@ -89,6 +89,16 @@ async fn an_unclaimed_draft_is_taken_once() {
     assert!(engine::look_at(&c).await.unwrap().is_empty());
 }
 
+/// The same draft, issued by a person, as they could before there were claims.
+#[tokio::test]
+async fn an_unclaimed_draft_is_issued_by_hand() {
+    let (s, o, _) = claimed_draft().await;
+    rows(&s, "DELETE invoice_down_payment RETURN NONE").await;
+    let draft = rows(&s, "SELECT record::id(id) AS id, version FROM invoice").await[0].clone();
+    done(&s, &o, "invoice.issue", draft).await;
+    assert_eq!(stands(&s).await.0[0]["state"], "issued");
+}
+
 /// Each write of the prepayment loses its reply once.
 #[tokio::test]
 async fn a_prepayment_whose_replies_are_lost_is_finished_once() {
@@ -222,6 +232,9 @@ async fn edited(field: &str) {
                 .clone()
         };
         draft = done(&s, &o, "invoice.update", draft).await;
+        // Its screen corrects it or throws it away, and adds no line to it.
+        assert_eq!(draft["correctable"], true, "{draft}");
+        assert_eq!(draft["editable"], false, "{draft}");
     }
     let mut ask = json!({"id":draft["id"], "version":draft["version"]});
     if field == "currency" {

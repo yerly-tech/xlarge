@@ -210,6 +210,9 @@ pub struct Invoice {
     /// A draft whose customer and lines a person writes: not a return, whose
     /// are the purchase's (spec 025).
     pub editable: bool,
+    /// A draft whose customer and currency a person corrects, or which they
+    /// throw away: an advance's too, whose one line is the payment's.
+    pub correctable: bool,
     pub issued: bool,
     /// What was paid and returned against it, what is still open — never
     /// below nought — and what came back past it, the customer's credit

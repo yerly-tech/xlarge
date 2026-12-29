@@ -302,7 +302,7 @@ parent = "root"
 label = "invoice.action.delete_draft"
 action = "invoice.delete_draft"
 version = "/invoice/version"
-when = "/invoice/editable"
+when = "/invoice/correctable"
 after = "screen:invoice.invoices"
 icon = "trash"
 
@@ -323,7 +323,7 @@ type = "Detail"
 parent = "root"
 record = "/invoice"
 update = "invoice.update"
-when = "/invoice/editable"
+when = "/invoice/correctable"
 rows = [
   { field = "customer_name", label = "invoice.field.customer", edit = { input = "record", field = "partner", from = "partners.list", show = "name", value = "id", checks = ["required"] } },
   { field = "currency", label = "invoice.field.currency", edit = { input = "record", from = "currency.list", show = "code", value = "code", checks = ["required"] } },
@@ -343,7 +343,7 @@ id = "as_issued"
 type = "Detail"
 parent = "root"
 record = "/invoice"
-unless = "/invoice/editable"
+unless = "/invoice/correctable"
 rows = [
   { field = "number", label = "invoice.field.number" },
   { field = "kind", label = "invoice.field.kind", enum_prefix = "invoice.kind." },

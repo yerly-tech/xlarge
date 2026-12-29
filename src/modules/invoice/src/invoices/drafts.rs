@@ -158,6 +158,7 @@ pub(super) async fn unwritten_down_payment(
         }],
         draft: true,
         editable: false,
+        correctable: false,
         issued: false,
         paid: Decimal::ZERO,
         returned: Decimal::ZERO,

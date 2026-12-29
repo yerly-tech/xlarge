@@ -312,7 +312,15 @@ pub(crate) async fn check_draft(
                 .await
                 .and_then(|mut rows| rows.take(0))
                 .map_err(AppError::from)?;
-            claimed.ok_or_else(mismatch)?
+            // An earlier version's draft has no claim to hold it to.
+            let Some(minor) = claimed else {
+                return if draft.lines.is_empty() {
+                    Err(AppError::new("invoice.empty").on_field("lines"))
+                } else {
+                    Ok(())
+                };
+            };
+            minor
         }
     };
     let order = xlarge_module_sales::published::order_prepay(handle, order_id).await?;

@@ -160,7 +160,7 @@ async fn a_numbered_offline_sale_from_a_closed_session_gives_its_key_back() {
     c.handle()
         .guarded(
             "UPDATE type::record('pos_sale', $id) SET state = 'completing',
-             code = 'SAT-OLD', cash = 120dec, atomic_handover = true, version += 1;
+             code = 'SAT-OLD', cash = 120dec, version += 1;
          CREATE pos_offline_key SET key = 'queued', local_code = 'Q1',
              till = type::record('pos_till', $till), sale = type::record('pos_sale', $id);",
         )
@@ -200,7 +200,7 @@ async fn a_numbered_paid_link_can_finish_between_sessions_without_a_second_charg
             "UPDATE payment_transaction SET state = 'done', version += 1;
          UPDATE pos_pay_link SET state = 'paid';
          UPDATE type::record('pos_sale', $id) SET state = 'completing',
-             code = 'SAT-LINK', card = 120dec, atomic_handover = true, version += 1;",
+             code = 'SAT-LINK', card = 120dec, version += 1;",
         )
         .bind("id", &sale["id"])
         .run()

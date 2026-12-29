@@ -394,7 +394,7 @@
 "invoice.down_payment_deducted" = "This down payment is already deducted."
 "invoice.down_payment_is_one_line" = "A down-payment invoice has one line."
 "invoice.kind.down_payment" = "Down payment"
-"invoice.down_payment_mismatch" = "The draft doesn’t match the down payment. Correct the customer and currency or delete the draft. A new one will be created."
+"invoice.down_payment_mismatch" = "The draft doesn’t match the down payment. Correct the customer and currency, or delete the draft. While the payment still waits, a new one is made by itself."
 "invoice.down_payment_empty" = "The down payment comes to nothing."
 "invoice.action.send_by_post" = "Send by post"
 "invoice.action.set_autopost" = "Save automatic posting"
