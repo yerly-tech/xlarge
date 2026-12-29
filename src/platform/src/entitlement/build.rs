@@ -23,8 +23,6 @@ pub struct ModuleFact {
 
 #[derive(Debug, Default)]
 struct Build {
-    /// What each module names as its needs, of those the build offers.
-    direct: BTreeMap<String, Vec<String>>,
     /// Everything each module needs, however many steps away.
     needs: BTreeMap<String, BTreeSet<String>>,
     owner: BTreeMap<String, String>,
@@ -72,42 +70,31 @@ impl Build {
         }
         let needs = direct
             .keys()
-            .map(|module| (module.clone(), needed(&direct, module, &BTreeSet::new())))
+            .map(|module| (module.clone(), needed(&direct, module)))
             .collect();
-        Self {
-            direct,
-            needs,
-            owner,
-        }
+        Self { needs, owner }
     }
 
-    fn whole(&self, granted: &BTreeSet<String>, held: &BTreeSet<String>) -> BTreeSet<String> {
+    fn whole(&self, granted: &BTreeSet<String>) -> BTreeSet<String> {
         granted
             .iter()
             .filter(|module| {
-                self.needs.get(*module).is_none_or(|needs| {
-                    needs.is_subset(granted)
-                        || (!needs.is_disjoint(held)
-                            && needed(&self.direct, module, held).is_subset(granted))
-                })
+                self.needs
+                    .get(*module)
+                    .is_none_or(|needs| needs.is_subset(granted))
             })
             .cloned()
             .collect()
     }
 }
 
-/// Everything `module` needs, however many steps away, but none of `held` and
-/// nothing that only those need.
-fn needed(
-    direct: &BTreeMap<String, Vec<String>>,
-    module: &str,
-    held: &BTreeSet<String>,
-) -> BTreeSet<String> {
+/// Everything `module` needs, however many steps away.
+fn needed(direct: &BTreeMap<String, Vec<String>>, module: &str) -> BTreeSet<String> {
     let mut all = BTreeSet::new();
     let mut next = vec![module];
     while let Some(one) = next.pop() {
         for need in direct.get(one).into_iter().flatten() {
-            if !held.contains(need) && all.insert(need.clone()) {
+            if all.insert(need.clone()) {
                 next.push(need);
             }
         }
@@ -115,14 +102,10 @@ fn needed(
     all
 }
 
-/// Of these modules, the ones whose every need is among them too. What this
-/// server holds back is nobody's missing need.
-pub(super) fn with_all_they_need(
-    granted: BTreeSet<String>,
-    held: &BTreeSet<String>,
-) -> Result<BTreeSet<String>> {
+/// Of these modules, the ones whose every need is among them too.
+pub(super) fn with_all_they_need(granted: BTreeSet<String>) -> Result<BTreeSet<String>> {
     Ok(match build()? {
-        Some(build) => build.whole(&granted, held),
+        Some(build) => build.whole(&granted),
         None => granted,
     })
 }
@@ -166,51 +149,22 @@ mod tests {
             fact("beside", &[]),
         ]);
         assert_eq!(
-            build.whole(&set(&["ground", "middle", "top", "beside"]), &set(&[])),
+            build.whole(&set(&["ground", "middle", "top", "beside"])),
             set(&["ground", "middle", "top", "beside"])
         );
         assert_eq!(
-            build.whole(&set(&["middle", "top", "beside"]), &set(&[])),
+            build.whole(&set(&["middle", "top", "beside"])),
             set(&["beside"]),
             "two steps away is still needed"
         );
-        assert_eq!(
-            build.whole(&set(&["ground", "top"]), &set(&[])),
-            set(&["ground"])
-        );
-    }
-
-    /// A need held back closes nothing, and neither does what only it needs. What
-    /// is needed beside it still is.
-    #[test]
-    fn a_need_held_back_is_not_missing_nor_is_what_only_it_needs() {
-        let build = Build::of(vec![
-            fact("ground", &[]),
-            fact("shelf", &[]),
-            fact("till", &["ground", "shelf"]),
-            fact("points", &["ground", "till"]),
-        ]);
-        let held = set(&["till"]);
-        assert_eq!(
-            build.whole(&set(&["ground", "points"]), &held),
-            set(&["ground", "points"])
-        );
-        assert_eq!(
-            build.whole(&set(&["shelf", "points"]), &held),
-            set(&["shelf"])
-        );
-        assert_eq!(
-            build.whole(&set(&["ground", "points"]), &set(&[])),
-            set(&["ground"]),
-            "the till is offered and this workspace has none"
-        );
+        assert_eq!(build.whole(&set(&["ground", "top"])), set(&["ground"]));
     }
 
     #[test]
     fn a_need_the_build_does_not_offer_and_a_module_it_does_not_know_close_nothing() {
         let build = Build::of(vec![fact("books", &["carried"])]);
         assert_eq!(
-            build.whole(&set(&["books", "unknown"]), &set(&[])),
+            build.whole(&set(&["books", "unknown"])),
             set(&["books", "unknown"])
         );
     }
@@ -218,10 +172,7 @@ mod tests {
     #[test]
     fn two_modules_that_need_each_other_end_the_walk() {
         let build = Build::of(vec![fact("one", &["two"]), fact("two", &["one"])]);
-        assert_eq!(
-            build.whole(&set(&["one", "two"]), &set(&[])),
-            set(&["one", "two"])
-        );
-        assert_eq!(build.whole(&set(&["one"]), &set(&[])), set(&[]));
+        assert_eq!(build.whole(&set(&["one", "two"])), set(&["one", "two"]));
+        assert_eq!(build.whole(&set(&["one"])), set(&[]));
     }
 }

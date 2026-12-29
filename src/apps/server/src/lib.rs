@@ -989,6 +989,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
             return Err(AppError::new("server.pos_on_or_off").with("given", other));
         }
     }
+    workspace::nothing_needs_what_is_held_back(&modules::manifests()?)?;
     match cli.scripts.trim() {
         "on" => xlarge_scripts::set_offered(true),
         "off" => xlarge_scripts::set_offered(false),

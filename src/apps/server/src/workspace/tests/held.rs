@@ -248,13 +248,12 @@ async fn whoever_names_a_till_held_back_reads_that_it_is_not_offered() -> Result
     Ok(())
 }
 
-/// On the day the till is offered the plan that stands is settled for it, at
-/// that start and at no other: what covers it brings it with what it needs, a
-/// row that waited stands as it was, and a plan that covers it no longer does
-/// with it what it does with every module it does not cover.
+/// On the day the till is offered a plan that covers it gives it, with what it
+/// needs, to a workspace that has no row of it. No other row changes, the
+/// till's own among them, and the next start changes nothing.
 #[tokio::test]
-async fn a_plan_is_settled_for_the_till_on_the_day_it_is_offered() -> Result<()> {
-    if !holding_the_till("held::a_plan_is_settled_for_the_till_on_the_day_it_is_offered") {
+async fn a_plan_that_covers_the_till_gives_it_on_the_day_it_is_offered() -> Result<()> {
+    if !holding_the_till("held::a_plan_that_covers_the_till_gives_it_on_the_day_it_is_offered") {
         return Ok(());
     }
     let id = |id: &str| serde_json::json!({ "id": id });
@@ -263,161 +262,229 @@ async fn a_plan_is_settled_for_the_till_on_the_day_it_is_offered() -> Result<()>
     let free = |app: &str| serde_json::json!({ "plan": "ucretsiz", "keptApp": app });
     let standard = serde_json::json!({ "plan": "standart" });
     let (bill, plan) = ("workspace.set_billing", "workspace.set_plan");
-    // What was decided last while the till was held back, and what that means
-    // for it: covered, not covered, or readable until the ninety days end.
+    // What was decided last while the till was held back, and whether that
+    // covers it.
     let stories = [
+        (vec![(bill, billed("sales")), (bill, billed("pos"))], true),
+        (vec![(bill, billed("pos")), (bill, billed("sales"))], false),
+        (vec![(bill, billed("sales")), (plan, standard)], true),
+        (vec![(plan, free("sales")), (plan, free("pos"))], true),
+        (vec![(bill, billed("pos")), (plan, free("sales"))], false),
+        (vec![("a sign-up", app("pos"))], true),
         (
-            "pays for it",
-            vec![(bill, billed("sales")), (bill, billed("pos"))],
-            "covered",
-        ),
-        (
-            "pays for another",
-            vec![(bill, billed("pos")), (bill, billed("sales"))],
-            "not",
-        ),
-        (
-            "everything",
-            vec![(bill, billed("sales")), (plan, standard)],
-            "covered",
-        ),
-        (
-            "keeps it free",
-            vec![(plan, free("sales")), (plan, free("pos"))],
-            "covered",
-        ),
-        (
-            "keeps another",
-            vec![(bill, billed("pos")), (plan, free("sales"))],
-            "not",
-        ),
-        ("tries it", vec![("a sign-up", app("pos"))], "covered"),
-        (
-            "tries it later",
             vec![
                 ("a sign-up", app("sales")),
                 ("workspace.switch_app", id("pos")),
             ],
-            "covered",
+            true,
         ),
-        ("tries another", vec![("a sign-up", app("sales"))], "not"),
+        (vec![("a sign-up", app("sales"))], false),
         (
-            "keeps another after the trial",
             vec![
                 ("a sign-up", app("pos")),
                 ("a day passes", id("")),
                 ("workspace.keep_app", id("sales")),
             ],
-            "readable",
+            false,
         ),
         (
-            "keeps it after the trial",
             vec![
                 ("a sign-up", app("sales")),
                 ("a day passes", id("")),
                 ("workspace.keep_app", id("pos")),
             ],
-            "covered",
+            true,
         ),
         (
-            "had it before plans",
             vec![("workspace.apply", id("kind.cafe")), ("plans", id(""))],
-            "kept",
+            true,
         ),
     ];
     let db = an_empty_workspace().await?;
-    let start = || does(&db, "server", "a start", serde_json::json!({}));
     let mut wrong = Vec::new();
-    for (story, steps, meaning) in &stories {
-        // Decided under the hold, or before the first start that held it back.
-        for before_the_hold in [false, true] {
-            for row in ROWS {
-                let told = format!("{story}, {row}, before the hold {before_the_hold}");
-                db.set_clock(xlarge_platform::clock::Clock::fixed(DAY).expect("a day"));
-                emptied(&db).await?;
-                without_a_till(&db).await?;
-                entitlement::hold_back("pos", !before_the_hold);
-                if !before_the_hold {
-                    with_a_till(&db, row).await?;
-                }
-                // A hosted workspace always has a plan; one it had nothing
-                // before is the free one.
-                if *meaning != "kept" {
-                    let none = xlarge_platform::plan::Draft::of("ucretsiz", None, None, false);
-                    xlarge_platform::plan::keep(&db, "acme", none).await?;
-                }
-                for (what, input) in steps {
-                    match *what {
-                        "plans" => {
-                            // A boot marks the workspaces, and then starts them.
-                            xlarge_platform::plan::grandfather_if_unset(&db, "acme").await?;
-                            start().await?;
-                        }
-                        "a day passes" => {
-                            db.advance_days(40);
-                            does(&db, "server", what, input.clone()).await?;
-                        }
-                        _ => {
-                            does(
-                                &db,
-                                if what.starts_with("workspace.set") {
-                                    "console"
-                                } else {
-                                    "owner"
-                                },
-                                what,
-                                input.clone(),
-                            )
-                            .await?
-                        }
-                    }
-                }
-                if before_the_hold {
-                    without_a_till(&db).await?;
-                    with_a_till(&db, row).await?;
-                    entitlement::hold_back("pos", true);
-                    start().await?;
-                }
-                let waited = the_till(&db, "acme").await?;
-                entitlement::hold_back("pos", false);
-                start().await?;
-                let after = the_till(&db, "acme").await?;
-                let read = |text: &Option<String>| -> serde_json::Value {
-                    text.as_deref().map_or(serde_json::Value::Null, |text| {
-                        serde_json::from_str(text).expect("a row")
-                    })
+    for (steps, covers) in &stories {
+        for row in ROWS {
+            let told = format!("{steps:?}, {row}");
+            db.set_clock(xlarge_platform::clock::Clock::fixed(DAY).expect("a day"));
+            entitlement::hold_back("pos", true);
+            emptied(&db).await?;
+            without_a_till(&db).await?;
+            with_a_till(&db, row).await?;
+            for (what, input) in steps {
+                let who = if what.starts_with("workspace.set") {
+                    "console"
+                } else {
+                    "owner"
                 };
-                let mut expected = read(&waited);
-                let alive = ["limited", "read-only"].contains(&row);
-                match *meaning {
-                    "not" if alive => expected["enabled"] = false.into(),
-                    "readable" if alive => expected["readOnly"] = true.into(),
-                    _ => (),
-                }
-                let now = read(&after);
-                if row == "none" && ["covered", "kept"].contains(meaning) {
-                    if now["enabled"] != true || now["readOnly"] != false || !now["until"].is_null()
-                    {
-                        wrong.push(format!("{told}: was not brought: {now}"));
+                match *what {
+                    "plans" => {
+                        xlarge_platform::plan::grandfather_if_unset(&db, "acme").await?;
                     }
-                } else if now != expected {
-                    wrong.push(format!("{told}: {now} is not {expected}"));
+                    _ => {
+                        if *what == "a day passes" {
+                            db.advance_days(40);
+                        } else if who == "console" {
+                            // A hosted workspace always has a plan.
+                            let none =
+                                xlarge_platform::plan::Draft::of("ucretsiz", None, None, false);
+                            xlarge_platform::plan::keep(&db, "acme", none).await?;
+                        }
+                        does(&db, who, what, input.clone()).await?;
+                    }
                 }
-                let live = entitlement::live(&db, "acme").await?;
-                if live.contains("pos") && *meaning != "readable" && !live.contains("stock") {
-                    wrong.push(format!("{told}: a till without stock"));
-                }
-                // Later starts settle nothing again.
-                without_a_till(&db).await?;
-                let settled = terms(&db, "acme").await?;
-                start().await?;
-                if terms(&db, "acme").await? != settled {
-                    wrong.push(format!("{told}: settled twice"));
-                }
+            }
+            let given = row == "none" && *covers;
+            if let Err(why) = offered_for_the_first_time(&db, given).await? {
+                wrong.push(format!("{told}: {why}"));
             }
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// Offer the till and start twice: every row that was there stands as it was,
+/// what could be used still can, and the till comes with what it needs where it
+/// should and brings nothing where it should not.
+async fn offered_for_the_first_time(
+    db: &Db,
+    given: bool,
+) -> Result<std::result::Result<(), String>> {
+    entitlement::hold_back("pos", true);
+    does(db, "server", "a start", serde_json::json!({})).await?;
+    let (before, had) = (
+        terms(db, "acme").await?,
+        entitlement::live(db, "acme").await?,
+    );
+    let own = has_a_till(&before);
+    entitlement::hold_back("pos", false);
+    does(db, "server", "a start", serde_json::json!({})).await?;
+    let (after, has) = (
+        terms(db, "acme").await?,
+        entitlement::live(db, "acme").await?,
+    );
+    does(db, "server", "a start", serde_json::json!({})).await?;
+    let again = terms(db, "acme").await?;
+    let added: Vec<_> = after.iter().filter(|r| !before.contains(r)).collect();
+    let came: BTreeSet<&str> = has.difference(&had).map(String::as_str).collect();
+    Ok(if !before.iter().all(|r| after.contains(r)) {
+        Err(format!("a row changed: {before:?}, now {after:?}"))
+    } else if !had.is_subset(&has) {
+        Err(format!("closed {:?}", had.difference(&has)))
+    } else if given != came.contains("pos") && !own {
+        Err(format!("the till came: {}", !given))
+    } else if !given && added.iter().any(|r| r[0] != "pos" || r[1] == true) {
+        Err(format!("left behind {added:?}"))
+    } else if came.iter().any(|key| !["pos", "stock"].contains(key)) {
+        Err(format!("brought {came:?}"))
+    } else if again != after {
+        Err(format!("the next start changed {after:?} to {again:?}"))
+    } else {
+        Ok(())
+    })
+}
+
+fn has_a_till(rows: &[serde_json::Value]) -> bool {
+    rows.iter().any(|row| row[0] == "pos")
+}
+
+/// What a workspace can hold when the till is first offered to it, and whether
+/// the till comes: a need that ended or was switched off, terms of a need, a
+/// trial that keeps another app, a till of its own, one that is paid for.
+#[tokio::test]
+async fn the_day_the_till_is_offered_changes_no_other_grant() -> Result<()> {
+    if !holding_the_till("held::the_day_the_till_is_offered_changes_no_other_grant") {
+        return Ok(());
+    }
+    let app = |app: &str| serde_json::json!({ "app": app });
+    let pays = serde_json::json!({ "apps": ["pos"], "role": "owner" });
+    let mut wrong = Vec::new();
+    for (case, kind, given) in [
+        ("paid for, and a tax that ended", "services", false),
+        ("paid for, and stock switched off", "services", false),
+        ("a trial that keeps another app", "services", false),
+        ("loyalty and a till that ended", "consulting", false),
+        ("the till is the team's to give", "cafe", false),
+        ("stock is only read, before plans", "cafe", true),
+        ("purchase is off, before plans", "cafe", true),
+        ("a limited till and nothing it needs", "consulting", false),
+    ] {
+        let db = Db::in_memory().await?;
+        db.set_clock(xlarge_platform::clock::Clock::fixed(DAY).expect("a day"));
+        entitlement::hold_back("pos", true);
+        crate::provision_as(&db, acme("acme"), Some(kind), None).await?;
+        let platform = db.platform().await?;
+        let ended = Some(chrono::DateTime::UNIX_EPOCH);
+        if case.starts_with("paid for") {
+            let none = xlarge_platform::plan::Draft::of("ucretsiz", None, None, false);
+            xlarge_platform::plan::keep(&db, "acme", none).await?;
+            does(&db, "console", "workspace.set_billing", pays.clone()).await?;
+        }
+        match case {
+            "paid for, and a tax that ended" => {
+                entitlement::grant(&db, "acme", "tax", None, ended).await?;
+            }
+            "paid for, and stock switched off" => {
+                entitlement::grant(&db, "acme", "stock", None, None).await?;
+                entitlement::revoke(&db, "acme", "stock").await?;
+            }
+            "a trial that keeps another app" => {
+                emptied(&db).await?;
+                does(&db, "server", "a sign-up", app("pos")).await?;
+                db.advance_days(40);
+                does(&db, "server", "a day passes", serde_json::json!({})).await?;
+                let sales = serde_json::json!({ "id": "sales" });
+                does(&db, "owner", "workspace.keep_app", sales).await?;
+            }
+            "loyalty and a till that ended" => {
+                entitlement::grant(&db, "acme", "loyalty", None, None).await?;
+                with_a_till(&db, "ended").await?;
+            }
+            "the till is the team's to give" => {
+                entitlement::keep_free(&db, Some(&all_but(&["loyalty", "pos"])?)).await?;
+                entitlement::grant(&db, "acme", "loyalty", None, None).await?;
+            }
+            "stock is only read, before plans" => {
+                entitlement::mark_read_only(&platform, "acme", &["stock".into()]).await?;
+            }
+            "purchase is off, before plans" => {
+                entitlement::revoke(&db, "acme", "purchase").await?;
+            }
+            _ => with_a_till(&db, "limited").await?,
+        }
+        if case.ends_with("before plans") {
+            xlarge_platform::plan::grandfather_if_unset(&db, "acme").await?;
+        }
+        if let Err(why) = offered_for_the_first_time(&db, given).await? {
+            wrong.push(format!("{case}: {why}"));
+        }
+        if case.starts_with("a limited till") {
+            // It waits for what it needs, and its owner switches it on.
+            assert!(!entitlement::live(&db, "acme").await?.contains("pos"));
+            let till = the_till(&db, "acme").await?;
+            let on = serde_json::json!({ "id": "pos" });
+            does(&db, "owner", "workspace.switch_on", on).await?;
+            assert!(entitlement::live(&db, "acme").await?.contains("pos"));
+            assert_eq!(the_till(&db, "acme").await?, till, "on its own terms");
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// A free list with loyalty and everything loyalty needs starts the server,
+/// whether or not the till is held back.
+#[tokio::test]
+async fn a_free_list_with_loyalty_does_not_have_to_name_the_till() -> Result<()> {
+    if !holding_the_till("held::a_free_list_with_loyalty_does_not_have_to_name_the_till") {
+        return Ok(());
+    }
+    let manifests = modules::manifests()?;
+    for held in [true, false] {
+        entitlement::hold_back("pos", held);
+        nothing_needs_what_is_held_back(&manifests)?;
+        assert!(free_list(&manifests, Some(&SELLS.join(",")))?.is_some());
+    }
     Ok(())
 }
 
@@ -502,7 +569,6 @@ async fn a_server_that_holds_nothing_back_knows_no_hold() -> Result<()> {
         );
         without_a_till(&db).await?;
         does(&db, "console", "workspace.set_billing", billed("pos")).await?;
-        without_a_till(&db).await?;
         let before = terms(&db, "acme").await?;
         does(&db, "server", "a start", id("")).await?;
         assert_eq!(

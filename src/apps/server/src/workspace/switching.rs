@@ -100,10 +100,10 @@ async fn switched_on(ctx: &Ctx, keys: &[String]) -> Result<Vec<String>> {
     let platform = ctx.platform().await?;
     let switched = entitlement::switch_on_in(&platform, ctx.tenant().as_str(), keys, NOTE).await?;
     let handle = ctx.db().tenant_as_server(ctx.tenant()).await?;
-    for key in &switched.wrote {
+    for key in &switched {
         modules::switched_on(&handle, key).await?;
     }
-    Ok(switched.wrote)
+    Ok(switched)
 }
 
 /// Turn a module on because a manager granted an install request (spec 178).

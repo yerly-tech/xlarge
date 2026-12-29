@@ -159,7 +159,7 @@ async fn demo_start_takes_a_ready_day_and_replenishes_its_kind() {
 }
 
 /// A consulting firm's day opens, alone and with loyalty beside it, whether or
-/// not this server holds back the counter sale loyalty needs.
+/// not this server holds back the counter sale, which loyalty does not need.
 #[tokio::test]
 async fn demo_start_opens_a_consulting_day_and_loyalty_beside_it() {
     a_consulting_day_opens().await;
@@ -203,8 +203,7 @@ async fn a_consulting_day_opens() {
             .expect("grants");
         let loyalty = path.ends_with("loyalty");
         assert_eq!(live.contains("loyalty"), loyalty, "{path}: {live:?}");
-        let till = loyalty && !xlarge_platform::entitlement::is_held_back("pos");
-        assert_eq!(live.contains("pos"), till, "{path}: {live:?}");
+        assert!(!live.contains("pos"), "{path}: {live:?}");
     }
 }
 

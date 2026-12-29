@@ -8,7 +8,8 @@ a customer carries a card or presents a code; every change is in the history.
 |---|---|
 | Edition | community |
 | Group | commercial |
-| Depends on | partners, products, sales, pos |
+| Depends on | partners, products, sales |
+| Uses where the workspace has it | pos (a discount on a till sale, and the points it earns) |
 | Schema version | 4 |
 
 ## The rules the database keeps
@@ -35,6 +36,6 @@ a customer carries a card or presents a code; every change is in the history.
 ## What it reaches
 
 A discount is written on a quote or an order through `sales` and on a till sale
-through `pos`; this module never writes their tables. A confirmed order and a
+through `pos`, where the workspace has the till; this module never writes their tables. A confirmed order and a
 completed counter sale raise an event, and this module earns the points on the
 customer's card from it.

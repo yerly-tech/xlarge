@@ -265,14 +265,13 @@ pub(super) fn a_vertical_s(manifest: &ModuleManifest) -> bool {
 /// build they name, and everything those depend on, in the build's order —
 /// the order a workspace takes them in. A module still to come is not here
 /// yet; it is given when a build brings it (`arrivals`). Nor is one this
-/// server holds back, or what only that one needs.
+/// server holds back.
 pub fn given(manifests: &[ModuleManifest], wants: &[String]) -> Vec<String> {
     dependencies(manifests, wants, |m| m.edition == Edition::Community)
 }
 
-/// These and what they need, in the build's order. The walk never passes
-/// through a module this server holds back: what only that one needs waits
-/// with it.
+/// These and what they need, in the build's order, and none this server holds
+/// back.
 pub(super) fn dependencies(
     manifests: &[ModuleManifest],
     wants: &[String],
@@ -457,7 +456,6 @@ pub(crate) async fn grant_modules(
             .ok_or_else(|| crate::kinds::no_such(key))?;
         remember(handle, "kind", &preset).await?;
     }
-    entitlement::settled(&db.platform().await?, tenant).await?;
     Ok(report)
 }
 
@@ -523,8 +521,7 @@ fn restore_grants(
 /// Walk from each requested module down to the first unavailable dependency.
 /// Propagate refusals back up using the same dependents as owner, console and
 /// operator revocations. Only surviving roots can bring dependencies with them.
-/// A module this server holds back is no part of the walk: not granted, not
-/// refused, and nobody's missing dependency.
+/// One this server holds back is neither granted nor refused.
 pub(super) fn grants(
     manifests: &[ModuleManifest],
     roots: &[String],
@@ -568,59 +565,74 @@ pub(super) fn grants(
 }
 
 /// A module a workspace's kind or bundles wanted, which this build is the
-/// first to carry: given at boot, with its tables and starting rows (spec
-/// 081). Only a module the workspace has no row for at all — one its owner
-/// switched off has a row, and stays off. A workspace of no kind is given
-/// nothing new: a build that ships a module does not hand it to every customer
-/// who already had a login. One this server holds back leaves no row, so it
-/// comes at the first start that offers it, where a kind or bundle wants it or
-/// a module in use needs it, or where the plan covers it (`settle_offered`).
+/// first to carry or this server the first to offer: given at boot, with its
+/// tables and starting rows (spec 081). Only a module the workspace has no row
+/// for at all — one its owner switched off has a row, and stays off. No row
+/// that is there is changed. A workspace of no kind is given nothing new: a
+/// build that ships a module does not hand it to every customer who already
+/// had a login.
 pub async fn arrivals(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<String>> {
     // A renamed module's grant moves to its key now before the grants are
     // read: otherwise it reads as a module this build is the first to carry.
     modules::move_renamed_grants(db, tenant).await?;
-    let platform = db.platform().await?;
-    let mut offered = entitlement::waited(&platform, tenant).await?;
-    offered.retain(|key| !entitlement::is_held_back(key));
-    // A plan, including one that still keeps what the workspace uses, decides
-    // the modules. A server of one's own has no row and is unchanged.
-    let switched = match xlarge_platform::plan::of(&platform, tenant).await? {
-        Some(_) if offered.is_empty() => Vec::new(),
-        Some(plan) => settle_offered(db, handle, tenant, &plan, &offered).await?,
-        None => arrived(db, handle, tenant, &offered).await?,
-    };
-    entitlement::settled(&platform, tenant).await?;
+    let manifests = modules::manifests()?;
+    let wants = wanted_at_a_start(db, handle, tenant).await?;
+    let switched = switch_arrivals(db, tenant, &manifests, &Free::on(db).await?, &wants).await?;
     if !switched.is_empty() {
         tracing::info!(tenant, ?switched, "modules arrived with this build");
+    }
+    // These, and any that is on and was left without its tables by whatever
+    // stopped between writing its grant and this.
+    let on = entitlement::granted(&entitlement::list(db, tenant).await?);
+    let here = modules::brought_up(handle).await?;
+    for key in manifests.iter().map(|m| &m.key) {
+        if on.contains(key) && !entitlement::is_held_back(key) && !here.contains(key) {
+            modules::enable(handle, key).await?;
+        }
     }
     Ok(switched)
 }
 
-async fn arrived(
-    db: &Db,
-    handle: &Handle,
-    tenant: &str,
-    offered: &BTreeSet<String>,
-) -> Result<Vec<String>> {
-    let chosen = remembered(handle).await?;
-    let manifests = modules::manifests()?;
-    let free = Free::on(db).await?;
-    let mut wants: Vec<String> = chosen.iter().flat_map(|p| p.modules.clone()).collect();
-    if !offered.is_empty() {
-        // Until now it was nobody's missing need. From here on a module in use
-        // would be closed without it.
-        let used: Vec<String> = entitlement::live_before(db, tenant, offered)
+/// What the kind and the bundles name. A plan decides the modules itself, so
+/// under one only a module a setting of the server holds back or offers is
+/// looked for, where the plan covers it and the workspace has no row of it.
+async fn wanted_at_a_start(db: &Db, handle: &Handle, tenant: &str) -> Result<Vec<String>> {
+    let platform = db.platform().await?;
+    let plan = xlarge_platform::plan::of(&platform, tenant).await?;
+    let rows = entitlement::list_in(&platform, tenant).await?;
+    let mut wants = match &plan {
+        Some(plan) if !plan.grandfathered => the_rest_of_apps_in_use(&rows),
+        // One that keeps what it had before plans had it from its kind.
+        _ => remembered(handle)
             .await?
             .into_iter()
-            .collect();
-        let needed = dependencies(&manifests, &used, |_| true);
-        wants.extend(needed.into_iter().filter(|key| offered.contains(key)));
+            .flat_map(|preset| preset.modules)
+            .collect(),
+    };
+    if plan.is_some() {
+        wants.retain(|key| {
+            entitlement::hold_of(key).is_some() && !rows.iter().any(|row| row.module == *key)
+        });
     }
-    let switched = switch_arrivals(db, tenant, &manifests, &free, &wants).await?;
-    for key in &switched {
-        modules::enable(handle, key).await?;
-    }
-    Ok(switched)
+    Ok(wants)
+}
+
+/// A plan, a trial and a billing each give whole apps, so the one module an app
+/// in use lacks is covered by whichever of them gave the others.
+fn the_rest_of_apps_in_use(rows: &[entitlement::Entitlement]) -> Vec<String> {
+    let used = |key: &String| {
+        rows.iter()
+            .any(|row| row.module == *key && row.is_live() && !row.read_only)
+    };
+    xlarge_catalog::apps::catalog()
+        .apps
+        .iter()
+        .filter_map(|app| {
+            let mut lacks = app.modules.iter().filter(|key| !used(key));
+            let one = lacks.next()?;
+            (app.modules.len() > 1 && lacks.next().is_none()).then(|| one.clone())
+        })
+        .collect()
 }
 
 pub(super) async fn switch_arrivals(
@@ -635,29 +647,26 @@ pub(super) async fn switch_arrivals(
         .into_iter()
         .map(|row| (row.module.clone(), row.is_live()))
         .collect();
-    let new: Vec<String> = free
-        .keep(manifests, given(manifests, wants))
-        .into_iter()
-        .filter(|key| !rows.contains_key(key))
+    // Existing rows keep their terms and switches. A new module comes with
+    // what it needs, and brings nothing where one of those is off.
+    let stands = |m: &ModuleManifest| rows.get(&m.key).copied().unwrap_or_else(|| free.gives(m));
+    let roots: Vec<String> = manifests
+        .iter()
+        .filter(|m| wants.contains(&m.key) && stands(m))
+        .map(|m| m.key.clone())
         .collect();
-    if new.is_empty() {
-        return Ok(new);
-    }
-    // Existing rows keep their terms and switches. A new module can use
-    // another arrival only if its whole dependency chain is available.
-    let (wanted, mut report) = grants(manifests, &new, |m| {
-        new.contains(&m.key) || rows.get(&m.key) == Some(&true)
-    });
+    let (mut arrivals, mut report) = grants(manifests, &roots, stands);
+    arrivals.retain(|key| !rows.contains_key(key));
+    report
+        .not_granted
+        .retain(|key| roots.contains(key) && !rows.contains_key(key));
     let platform = db.platform().await?;
-    report.not_granted.retain(|key| new.contains(key));
     entitlement::keep_off(&platform, tenant, &report.not_granted).await?;
     for module in &report.not_granted {
         tracing::warn!(tenant, module, blocked_by = ?report.blocked_by.get(module), "new module could not be granted");
     }
-    let arrivals: Vec<_> = wanted.into_iter().filter(|key| new.contains(key)).collect();
     if arrivals.is_empty() {
         return Ok(arrivals);
     }
-    let written = entitlement::switch_on_in(&platform, tenant, &arrivals, ARRIVED).await?;
-    Ok(written.wrote)
+    entitlement::switch_on_in(&platform, tenant, &arrivals, ARRIVED).await
 }

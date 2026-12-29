@@ -338,7 +338,7 @@ pub(super) async fn give(ctx: &Ctx, asked: Giving) -> Result<serde_json::Value> 
         the_team_s(&manifests, &free, key)?;
     }
     // What they need: the free ones come with them, a paid one only when it
-    // was named, and one on already or held back by this server stays as it is.
+    // was named, and one on already stays as it is.
     let mut needed: Vec<String> = Vec::new();
     let mut looked = BTreeSet::new();
     let mut ahead: Vec<(String, String)> = wanted
@@ -353,7 +353,7 @@ pub(super) async fn give(ctx: &Ctx, asked: Giving) -> Result<serde_json::Value> 
             continue;
         };
         if !wanted.contains(&key) {
-            if ctx.workspace_has(&key) || entitlement::is_held_back(&key) {
+            if ctx.workspace_has(&key) {
                 continue;
             }
             if !free.gives(manifest) {
@@ -418,8 +418,7 @@ pub(super) async fn give(ctx: &Ctx, asked: Giving) -> Result<serde_json::Value> 
             .map(xlarge_platform::clock::LocalDay::ends_at),
         &note,
     )
-    .await?
-    .wrote;
+    .await?;
     let handle = ctx.db().tenant_as_server(ctx.tenant()).await?;
     for key in given.iter().filter(|key| !were_on.contains(*key)) {
         modules::switched_on(&handle, key).await?;

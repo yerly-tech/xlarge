@@ -132,6 +132,7 @@
 "server.free_unknown" = "XLARGE_FREE_MODULES {module} diyor; bu derlemede öyle bir modül yok."
 "server.free_not_community" = "XLARGE_FREE_MODULES {module} diyor; bu bir topluluk modülü değil."
 "server.free_needs" = "XLARGE_FREE_MODULES {module} diyor ama ihtiyaç duyduğu {needs} listede yok."
+"server.held_back_is_needed" = "{module} modülünün {needs} modülüne ihtiyacı olduğu için, {needs} sunulmazken bu sunucu başlamaz."
 "audit.action.workspace.signed_up" = "Barındırılan hizmete kaydoldu"
 "audit.action.workspace.set_plan" = "Çalışma alanının planını koydu"
 "audit.action.workspace.set_billing" = "Çalışma alanının ne için ödediğini koydu"

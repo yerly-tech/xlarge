@@ -61,7 +61,7 @@ pub(crate) struct Covered {
     /// Everything it covers. What is outside this is not covered, so a plan
     /// may take it away.
     pub(crate) whole: BTreeSet<String>,
-    /// What it gives now: the same, less what only a module that waits needs.
+    /// What it gives now: the same, less what only a module held back needs.
     pub(crate) now: BTreeSet<String>,
 }
 
@@ -69,17 +69,12 @@ impl Covered {
     pub(crate) fn by(
         ask: impl Fn(&[xlarge_catalog::apps::ModuleFact]) -> Result<BTreeSet<String>>,
     ) -> Result<Self> {
-        Self::while_waiting(entitlement::is_held_back, ask)
-    }
-
-    fn while_waiting(
-        waits: impl Fn(&str) -> bool,
-        ask: impl Fn(&[xlarge_catalog::apps::ModuleFact]) -> Result<BTreeSet<String>>,
-    ) -> Result<Self> {
         let mut facts = facts(&modules::manifests()?);
         let whole = ask(&facts)?;
-        for fact in facts.iter_mut().filter(|fact| waits(&fact.key)) {
-            fact.depends_on.clear();
+        for fact in &mut facts {
+            if entitlement::is_held_back(&fact.key) {
+                fact.depends_on.clear();
+            }
         }
         let now = ask(&facts)?;
         Ok(Self { whole, now })
@@ -102,10 +97,10 @@ pub(super) async fn turn_on_covered(
         .collect();
     let switched = entitlement::switch_on_in(platform, tenant, &covered, note).await?;
     entitlement::clear_read_only_in(platform, tenant, &covered).await?;
-    for key in &switched.wrote {
+    for key in &switched {
         modules::switched_on(handle, key).await?;
     }
-    Ok(switched.wrote)
+    Ok(switched)
 }
 
 /// Turn on what the plan grants, and turn off what it does not.
@@ -124,108 +119,6 @@ pub(super) async fn settle(
         .collect();
     entitlement::revoke_each_in(platform, tenant, &over).await?;
     Ok(())
-}
-
-/// Settle the plan for the modules this server held back until now, at the
-/// first start that offers them. What covers one brings it, with what only it
-/// needs; a row it already has stands as it was. A live one that nothing
-/// covers any more is taken as the plan takes every other: read-only while
-/// the owner still chooses what to keep after a trial, and switched off
-/// otherwise, its note and its end date kept.
-pub(super) async fn settle_offered(
-    db: &Db,
-    handle: &Handle,
-    tenant: &str,
-    plan: &xlarge_platform::plan::WorkspacePlan,
-    offered: &BTreeSet<String>,
-) -> Result<Vec<String>> {
-    let platform = db.platform().await?;
-    let manifests = modules::manifests()?;
-    let rows: BTreeMap<String, entitlement::Entitlement> = entitlement::list_in(&platform, tenant)
-        .await?
-        .into_iter()
-        .map(|row| (row.module.clone(), row))
-        .collect();
-    let covered = covered_now(&platform, handle, tenant, plan, offered, &rows).await?;
-    let live = |key: &String| rows.get(key).map(entitlement::Entitlement::is_live);
-
-    let wants: Vec<String> = offered.intersection(&covered).cloned().collect();
-    let (mut brings, _) = grants(&manifests, &wants, |m| {
-        // A row that waited, and what a workspace had before plans, stand.
-        let stands = offered.contains(&m.key) || plan.grandfathered;
-        !stands || live(&m.key) != Some(false)
-    });
-    brings.retain(|key| !offered.contains(key) || live(key).is_none());
-    let brings = brings.into_iter().collect();
-    let brought = turn_on_covered(&platform, handle, tenant, &brings, "plan").await?;
-
-    let over: Vec<String> = offered
-        .difference(&covered)
-        .filter(|key| live(key) == Some(true) && !plan.grandfathered)
-        .cloned()
-        .collect();
-    let record = xlarge_platform::tenant::get(db, tenant).await?;
-    if still_choosing(plan, &db.clock().today(&record.timezone).to_string()) {
-        entitlement::mark_read_only(&platform, tenant, &over).await?;
-    } else {
-        entitlement::revoke_each_in(&platform, tenant, &over).await?;
-    }
-    Ok(brought)
-}
-
-/// What the workspace is covered for, the modules that waited included. Its
-/// plan and its billing are both kept, and which of them was written last is
-/// not; the one that stands is the one whose other modules are all in use.
-/// Beside it, whatever a module in use needs.
-async fn covered_now(
-    platform: &Handle,
-    handle: &Handle,
-    tenant: &str,
-    plan: &xlarge_platform::plan::WorkspacePlan,
-    offered: &BTreeSet<String>,
-    rows: &BTreeMap<String, entitlement::Entitlement>,
-) -> Result<BTreeSet<String>> {
-    let manifests = modules::manifests()?;
-    let waits = |key: &str| offered.contains(key) || entitlement::is_held_back(key);
-    let used: Vec<String> = rows
-        .values()
-        .filter(|row| row.is_live() && !row.read_only && !waits(&row.module))
-        .map(|row| row.module.clone())
-        .collect();
-    let mut decided = Vec::new();
-    if plan.grandfathered {
-        // It keeps what it had, which its kind and its bundles gave it.
-        for preset in remembered(handle).await? {
-            decided.push(Covered {
-                whole: given(&manifests, &preset.modules).into_iter().collect(),
-                now: dependencies(&manifests, &preset.modules, |m| {
-                    m.edition == Edition::Community && !waits(&m.key)
-                })
-                .into_iter()
-                .collect(),
-            });
-        }
-    } else {
-        decided.push(Covered::while_waiting(waits, |facts| {
-            xlarge_catalog::apps::modules_for(&plan.plan, plan.kept_app.as_deref(), facts)
-                .map_err(refused)
-        })?);
-        if let Some(billing) = xlarge_platform::prices::billing_of(platform, tenant).await? {
-            // One that names an app this build no longer has decides nothing.
-            decided.extend(Covered::while_waiting(waits, |facts| {
-                billed_modules(&billing, facts)
-            }));
-        }
-    }
-    let mut covered: BTreeSet<String> = dependencies(&manifests, &used, |_| true)
-        .into_iter()
-        .collect();
-    for one in decided {
-        if one.now.iter().all(|key| waits(key) || used.contains(key)) {
-            covered.extend(one.whole);
-        }
-    }
-    Ok(covered)
 }
 
 /// A new workspace on the hosted service: the free plan, the core only, and

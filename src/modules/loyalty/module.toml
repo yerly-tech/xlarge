@@ -3,10 +3,12 @@ name = "Loyalty"
 group = "commercial"
 edition = "community"
 schema_version = 4
-# A customer is a partner, a buy-X-get-Y reward names a product, a discount
-# is written on a quote or an order through sales, and at the till through pos.
-depends_on = ["partners", "products", "sales", "pos"]
-uses = []
+# A customer is a partner, a buy-X-get-Y reward names a product, and a discount
+# is written on a quote or an order through sales.
+depends_on = ["partners", "products", "sales"]
+# A discount on a till sale and the points it earns, where the workspace has
+# the till (spec 081).
+uses = ["pos"]
 
 [extends]
 schema = []

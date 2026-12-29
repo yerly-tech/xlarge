@@ -336,7 +336,6 @@ pub async fn release_sandbox(db: &Db, key: &str) -> Result<()> {
                  ($demo AND record::exists(type::record('tenant', $key)) = false) {
                  DELETE entitlement WHERE tenant = $key;
                  DELETE type::record('entitlement_turn', $key);
-                 DELETE type::record('entitlement_free', string::concat('waits__', $key));
                  DELETE type::record('workspace_plan', $key);
              };",
         )
@@ -1309,7 +1308,6 @@ async fn reopen(platform: &Handle, key: &str, name: &str, carried: &Carried) -> 
                };
                DELETE entitlement WHERE tenant = $key;
                DELETE type::record('entitlement_turn', $key);
-               DELETE type::record('entitlement_free', string::concat('waits__', $key));
                DELETE type::record('workspace_plan', $key);
                DELETE type::record('tenant', $key);
                CREATE type::record('tenant', $key) SET

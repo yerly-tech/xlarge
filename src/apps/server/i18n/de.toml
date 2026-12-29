@@ -136,6 +136,7 @@
 "server.free_unknown" = "XLARGE_FREE_MODULES nennt {module}, das kein Modul dieses Builds ist."
 "server.free_not_community" = "XLARGE_FREE_MODULES nennt {module}, das kein Community-Modul ist."
 "server.free_needs" = "XLARGE_FREE_MODULES nennt {module}, aber nicht {needs}, das es braucht."
+"server.held_back_is_needed" = "Dieser Server startet nicht, solange er {needs} zurückhält, denn {module} braucht es."
 "audit.action.workspace.signed_up" = "Beim gehosteten Dienst angemeldet"
 "audit.action.workspace.set_plan" = "Hat den Plan des Arbeitsbereichs gesetzt"
 "audit.action.workspace.set_billing" = "Hat gesetzt, wofür der Arbeitsbereich zahlt"

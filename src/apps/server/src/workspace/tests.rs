@@ -624,40 +624,21 @@ async fn arrivals_refuse_an_expired_dependency() -> Result<()> {
     refused_arrival("expired").await
 }
 
-/// A held-back module is not a missing dependency, whatever row it has, and
-/// one with no row comes on the day it is offered where a kind needs it.
-#[tokio::test]
-async fn an_arrival_does_not_wait_for_a_dependency_held_back() -> Result<()> {
-    for row in ["none", "live", "off"] {
-        let db = a_bare_workspace().await?;
-        // A private name keeps the server-wide hold out of concurrent tests.
-        let key = format!("units_held_{row}");
-        let manifests = with_units_named(&key)?;
-        if row != "none" {
-            entitlement::grant(&db, "acme", &key, None, None).await?;
-        }
-        if row == "off" {
-            entitlement::revoke(&db, "acme", &key).await?;
-        }
-        let before = terms(&db, "acme").await?;
-        entitlement::hold_back(&key, true);
-        let wants = ["products".to_string()];
-        let arrived = switch_arrivals(&db, "acme", &manifests, &Free(None), &wants).await;
-        let again = switch_arrivals(&db, "acme", &manifests, &Free(None), &wants).await;
-        entitlement::hold_back(&key, false);
-        assert_eq!(arrived?, ["products"], "{row}");
-        assert!(again?.is_empty(), "{row}");
-        let mut after = terms(&db, "acme").await?;
-        after.retain(|r| r[0] != "products");
-        assert_eq!(after, before, "{row}");
-
-        // Offered: what a kind names brings it, and a workspace of no kind is
-        // given nothing.
-        for (wants, brought) in [(&[][..], false), (&wants[..], row == "none")] {
-            let offered = switch_arrivals(&db, "acme", &manifests, &Free(None), wants).await?;
-            let expected: &[&str] = if brought { &[&key] } else { &[] };
-            assert_eq!(offered, expected, "{row} {wants:?}");
-        }
+/// What a server holds back is in no module's needs, or the server says which
+/// module needs it and does not start.
+#[test]
+fn a_server_does_not_start_while_a_module_needs_what_it_holds_back() -> Result<()> {
+    // A private name keeps the server-wide hold out of concurrent tests.
+    let key = "units_held_and_needed";
+    let manifests = with_units_named(key)?;
+    nothing_needs_what_is_held_back(&manifests)?;
+    entitlement::hold_back(key, true);
+    let refused = nothing_needs_what_is_held_back(&manifests).expect_err("products needs it");
+    assert_eq!(refused.code, "server.held_back_is_needed");
+    assert_eq!(refused.params["module"], "products");
+    assert_eq!(refused.params["needs"], key);
+    for language in xlarge_platform::i18n::LANGUAGES {
+        assert!(modules::dictionary(language)?.get(&refused.code).is_some());
     }
     Ok(())
 }
@@ -849,8 +830,8 @@ async fn a_cafe_and_its_copy_have_the_till_on_the_day_it_is_offered() -> Result<
     Ok(())
 }
 
-/// A workspace of no kind has the till and loyalty, which needs it: both come
-/// back as they were, and the till is still not offered here.
+/// A workspace of no kind has the till and loyalty: both come back as they
+/// were, and the till is still not offered here.
 #[tokio::test]
 async fn a_takeout_carries_the_terms_of_a_till_held_back() -> Result<()> {
     if !holding_the_till("a_takeout_carries_the_terms_of_a_till_held_back") {
@@ -896,7 +877,7 @@ async fn a_till_that_ended_or_was_switched_off_under_a_hold_stays_off_in_the_cop
         with_a_till(&db, if ended { "ended" } else { "revoked" }).await?;
         let row = entitlement::list(&db, "acme").await?;
         let until = row.iter().find(|r| r.module == "pos").expect("a row").until;
-        // Loyalty needs the till, and worked here without it.
+        // Loyalty works beside the till, and without it.
         entitlement::grant(&db, "acme", "loyalty", None, None).await?;
         copied(&db, &takeout_of(&db).await?).await?;
         assert!(entitlement::live(&db, "copy").await?.contains("loyalty"));
@@ -913,9 +894,8 @@ async fn a_till_that_ended_or_was_switched_off_under_a_hold_stays_off_in_the_cop
 }
 
 /// A takeout that left the held-back till out, or that lists no modules at
-/// all, says nothing of its terms, so none are made up while it is held back.
-/// Loyalty, which needs it, works as it did at the source, and the first start
-/// that offers the till brings it, or loyalty would be closed without it.
+/// all, says nothing of its terms, so none are made up, on the day the till is
+/// offered either: the workspace is of no kind. Loyalty works as it did.
 #[tokio::test]
 async fn an_older_takeout_without_the_till_keeps_loyalty_and_makes_up_no_grant() -> Result<()> {
     if !holding_the_till("an_older_takeout_without_the_till_keeps_loyalty_and_makes_up_no_grant") {
@@ -940,11 +920,9 @@ async fn an_older_takeout_without_the_till_keeps_loyalty_and_makes_up_no_grant()
         for held in [true, false] {
             entitlement::hold_back("pos", held);
             start(&db, "copy").await?;
-            let till = the_till(&db, "copy").await?;
-            assert_eq!(till.is_none(), held, "{lists} {held}: {till:?}");
+            assert_eq!(the_till(&db, "copy").await?, None, "{lists} {held}");
             let live = entitlement::live(&db, "copy").await?;
             assert!(live.contains("loyalty"), "{lists} {held}: {live:?}");
-            assert_eq!(live.contains("pos"), !held, "{lists} {held}: {live:?}");
         }
     }
     Ok(())
@@ -969,55 +947,65 @@ async fn called(db: &Db, key: &str, action: &str, id: &str) -> Result<serde_json
     modules::registry()?.call(&ctx, action, input).await
 }
 
-/// Loyalty with neither the till nor stock. While the till is held back no
-/// start adds a row. The first start that offers it brings it, with all it
-/// needs, to loyalty that was in use; without the units and taxes it needs
-/// loyalty was closed already, and nothing is added for it.
-#[tokio::test]
-async fn a_workspace_of_no_kind_is_given_only_what_its_loyalty_would_close_without() -> Result<()> {
-    if !holding_the_till(
-        "a_workspace_of_no_kind_is_given_only_what_its_loyalty_would_close_without",
-    ) {
-        return Ok(());
-    }
+/// What loyalty needs, and loyalty.
+const SELLS: [&str; 7] = [
+    "partners", "uom", "tax", "currency", "products", "sales", "loyalty",
+];
+
+/// A workspace of no kind that has these modules and no row for another.
+async fn having(kept: &[&str]) -> Result<Db> {
     let db = Db::in_memory().await?;
     crate::provision_as(&db, acme("acme"), None, None).await?;
-    let sells = ["partners", "products", "sales", "loyalty"];
-    let settles = ["uom", "tax", "currency"];
-    let all = [&sells[..], &settles[..]].concat();
-    for (kept, comes) in [(all, vec!["pos", "stock"]), (sells.to_vec(), vec![])] {
-        entitlement::hold_back("pos", true);
-        db.platform()
-            .await?
-            .conn()
-            .query("DELETE entitlement WHERE tenant = 'acme' AND module NOT IN $kept")
-            .bind((
-                "kept",
-                kept.iter().map(|k| k.to_string()).collect::<Vec<_>>(),
-            ))
-            .await?
-            .check()?;
-        let before = terms(&db, "acme").await?;
-        assert_eq!(before.len(), kept.len());
-        for held in [true, true, false] {
-            entitlement::hold_back("pos", held);
-            start(&db, "acme").await?;
-            let (stood, came): (Vec<_>, Vec<_>) = terms(&db, "acme")
-                .await?
-                .into_iter()
-                .partition(|row| kept.iter().any(|module| row[0] == *module));
-            assert_eq!(stood, before, "{kept:?}, held: {held}");
-            let came: Vec<_> = came.iter().filter_map(|row| row[0].as_str()).collect();
-            let expected = if held { &[][..] } else { &comes[..] };
-            assert_eq!(came, expected, "{kept:?}, held: {held}");
-            let live = entitlement::live(&db, "acme").await?;
-            assert_eq!(
-                live.contains("loyalty"),
-                !comes.is_empty(),
-                "held: {held}: {live:?}"
-            );
-        }
+    db.platform()
+        .await?
+        .conn()
+        .query("DELETE entitlement WHERE tenant = 'acme' AND module NOT IN $kept")
+        .bind((
+            "kept",
+            kept.iter().map(ToString::to_string).collect::<Vec<_>>(),
+        ))
+        .await?
+        .check()?;
+    Ok(db)
+}
+
+/// A workspace of before this rule has loyalty and no till. The update leaves
+/// both as they were, whether the server offers the till, holds it back, or
+/// offers it again.
+#[tokio::test]
+async fn a_workspace_with_loyalty_and_no_till_keeps_loyalty_after_the_update() -> Result<()> {
+    if !holding_the_till("a_workspace_with_loyalty_and_no_till_keeps_loyalty_after_the_update") {
+        return Ok(());
     }
+    let db = having(&SELLS).await?;
+    let before = terms(&db, "acme").await?;
+    for held in [false, true, false] {
+        entitlement::hold_back("pos", held);
+        start(&db, "acme").await?;
+        assert_eq!(terms(&db, "acme").await?, before, "held: {held}");
+        assert!(entitlement::live(&db, "acme").await?.contains("loyalty"));
+        called(&db, "acme", "loyalty.programs", "").await?;
+    }
+    Ok(())
+}
+
+/// A start that stopped between a grant and its module's tables is finished by
+/// the next one, whatever wrote the grant.
+#[tokio::test]
+async fn the_next_start_finishes_an_arrival_that_was_cut_short() -> Result<()> {
+    let db = Db::in_memory().await?;
+    crate::provision_as(&db, acme("acme"), Some("consulting"), None).await?;
+    let platform = db.platform().await?;
+    let arrived = ["stock".to_string(), "pos".into()];
+    entitlement::switch_on_in(&platform, "acme", &arrived, ARRIVED).await?;
+    entitlement::grant(&db, "acme", "loyalty", None, None).await?;
+    assert!(called(&db, "acme", "pos.tills", "").await.is_err());
+    let before = terms(&db, "acme").await?;
+    start(&db, "acme").await?;
+    for action in ["pos.tills", "loyalty.programs"] {
+        called(&db, "acme", action, "").await?;
+    }
+    assert_eq!(terms(&db, "acme").await?, before);
     Ok(())
 }
 

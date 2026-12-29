@@ -284,13 +284,13 @@ async fn a_till_the_server_holds_back_leaves_loyalty_where_it_was() {
         );
         return;
     }
-    entitlement::hold_back("pos", true);
     let server = ready().await;
     for module in ["pos", "loyalty"] {
         entitlement::grant(&server.db, "acme", module, None, None)
             .await
             .expect("given");
     }
+    entitlement::hold_back("pos", true);
     let owner = server.owner().await;
     let (status, refused) = call(&server, &owner, "pos.tills", json!({})).await;
     assert_eq!(status, 403, "{refused}");
@@ -351,12 +351,11 @@ async fn a_till_the_server_holds_back_leaves_loyalty_where_it_was() {
         1
     );
 
-    // The till's own term is another matter: it ends, and loyalty goes.
+    // Offered, and its term ended: loyalty does not need it then either.
+    entitlement::hold_back("pos", false);
     let ended = Some(Utc::now() - Duration::days(1));
     entitlement::grant(&server.db, "acme", "pos", None, ended)
         .await
         .expect("a term that ended");
-    let (status, refused) = call(&server, &owner, "loyalty.programs", json!({})).await;
-    assert_eq!(status, 403, "{refused}");
-    assert_eq!(refused["code"], "entitlement.not_enabled", "{refused}");
+    done(&server, &owner, "loyalty.programs", json!({})).await;
 }
