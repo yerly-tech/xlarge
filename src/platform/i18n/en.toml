@@ -191,7 +191,7 @@
 "door.slow_down" = "Slow down a little. Try again in {minutes} minutes."
 "identity.no_session" = "Please sign in again."
 "identity.disabled" = "This account is closed."
-"identity.last_owner" = "Someone has to own this workspace."
+"identity.last_owner" = "Someone who can sign in has to own this workspace. Another owner needs a password or a passkey of their own first."
 "identity.unknown_role" = "There is no such role."
 "identity.user_not_found" = "Nobody here has that e-mail."
 "identity.no_such_company" = "There is no such company in this workspace."
@@ -3119,7 +3119,9 @@
 "identity.invitation_unavailable" = "A new code is only for somebody who has no other way in, when mail is not set up."
 "identity.text.needs_fresh_code" = 'The earlier code or password no longer opens this account. Press “Show a fresh code” and give it to them.'
 "identity.text.asks_for_a_code" = "They sign in with a code sent to their e-mail. Ask them to request one on the sign-in screen."
-"identity.text.needs_the_server" = 'This is the only owner, with no password and no passkey, and the workspace sends no mail. While signed in, choose a password. Once signed out, only the operator can make a code: xlarge-server admin user code --tenant <workspace> --email <address>'
+"identity.text.needs_the_server" = 'This person has no password and no passkey, the workspace sends no mail, and no other owner will be able to let them in. While signed in, choose a password. Once signed out, only the operator can make a code: xlarge-server admin user code --tenant <workspace> --email <address>'
+"identity.text.asks_for_the_app" = 'After the code, this account also asks for a code from an authenticator app. If that app is not at hand, an owner presses “Reset their authenticator app” first.'
+"identity.text.app_needs_the_server" = 'This account also asks for a code from an authenticator app. If that app is not at hand, the operator removes it first: xlarge-server admin user reset-second-step --tenant <workspace> --email <address>'
 "identity.invite_once" = "Share the address and code now. The code works once for {minutes} minutes."
 "identity.copy_invite" = "Copy address and code"
 "identity.copied" = "Copied"

@@ -191,7 +191,7 @@
 "door.slow_down" = "Etwas langsamer, bitte. Versuchen Sie es in {minutes} Minuten erneut."
 "identity.no_session" = "Bitte melden Sie sich erneut an."
 "identity.disabled" = "Dieses Konto ist geschlossen."
-"identity.last_owner" = "Jemand muss diesen Arbeitsbereich besitzen."
+"identity.last_owner" = "Jemand, der sich anmelden kann, muss diesen Arbeitsbereich besitzen. Eine andere Inhaberin oder ein anderer Inhaber braucht zuerst ein eigenes Passwort oder einen eigenen Passkey."
 "identity.unknown_role" = "Es gibt keine solche Rolle."
 "identity.user_not_found" = "Hier hat niemand diese E-Mail-Adresse."
 "identity.no_such_company" = "In diesem Arbeitsbereich gibt es keine solche Firma."
@@ -3119,7 +3119,9 @@
 "identity.invitation_unavailable" = "Einen neuen Code gibt es nur ohne eingerichteten Mailversand und für jemanden, der sonst nicht hineinkommt."
 "identity.text.needs_fresh_code" = 'Der frühere Code oder das frühere Passwort öffnet dieses Konto nicht mehr. Drücken Sie „Neuen Code anzeigen“ und geben Sie den Code weiter.'
 "identity.text.asks_for_a_code" = "Die Anmeldung geht mit einem Code per E-Mail. Bitten Sie die Person, ihn auf der Anmeldeseite anzufordern."
-"identity.text.needs_the_server" = 'Dies ist die einzige Inhaberschaft, ohne Passwort und ohne Passkey, und der Arbeitsbereich versendet keine E-Mails. Wählen Sie ein Passwort, solange Sie angemeldet sind. Nach dem Abmelden kann nur der Betreiber einen Code erzeugen: xlarge-server admin user code --tenant <Arbeitsbereich> --email <Adresse>'
+"identity.text.needs_the_server" = 'Diese Person hat weder Passwort noch Passkey, der Arbeitsbereich versendet keine E-Mails, und niemand sonst mit Inhaberrolle kann sie hereinlassen. Wählen Sie ein Passwort, solange Sie angemeldet sind. Nach dem Abmelden kann nur der Betreiber einen Code erzeugen: xlarge-server admin user code --tenant <Arbeitsbereich> --email <Adresse>'
+"identity.text.asks_for_the_app" = 'Nach dem Code verlangt dieses Konto auch einen Code aus einer Authentifizierungs-App. Ist die App nicht zur Hand, drückt zuerst eine Person mit Inhaberrolle „Authenticator-App zurücksetzen“.'
+"identity.text.app_needs_the_server" = 'Dieses Konto verlangt außerdem einen Code aus einer Authentifizierungs-App. Ist die App nicht zur Hand, entfernt sie zuerst der Betreiber: xlarge-server admin user reset-second-step --tenant <Arbeitsbereich> --email <Adresse>'
 "identity.invite_once" = "Geben Sie Adresse und Code jetzt weiter. Der Code gilt einmalig für {minutes} Minuten."
 "identity.copy_invite" = "Adresse und Code kopieren"
 "identity.copied" = "Kopiert"

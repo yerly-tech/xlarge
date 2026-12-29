@@ -77,8 +77,9 @@ pub const MODULE_ACCESS: &str = "identity.module_access";
 /// The work each runs in the approving transaction, the same writes the
 /// actions make: a role or an account changed ends every session the person
 /// holds, an owner who is closed or stops being one ends every delegation that
-/// named them (spec 149), and the database's own rules
-/// (the last owner, a leader never narrowed) refuse it there as they do here.
+/// named them (spec 149) and what they hold of other accounts, and the
+/// database's own rules (the last owner, a leader never narrowed) refuse it
+/// there as they do here.
 /// What cannot join the transaction, the chain's lapses and the closed
 /// account's mail grant, `approvals.decide` writes once it commits.
 pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
@@ -102,6 +103,9 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
                     UPDATE app_user SET delegation = NONE, version += 1
                         WHERE delegation.owner = $about;
                 };
+                IF $was = 'owner' AND $input.role != 'owner' {",
+                identity::end_what_a_former_owner_holds!(),
+                "};
             "
             ),
         },
@@ -109,14 +113,19 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
             action: "identity.disable",
             subject: ACCOUNT_CLOSED,
             summary: "Close a person's account and end the sessions they hold",
-            body: "
+            body: concat!(
+                "
                 LET $who = type::record('app_user', $about);
                 UPDATE $who SET state = 'disabled', version += 1;
                 UPDATE session SET revoked_at = time::now()
                     WHERE user = $who AND revoked_at IS NONE;
                 UPDATE app_user SET delegation = NONE, version += 1
                     WHERE delegation.owner = $about;
-            ",
+                IF (SELECT VALUE role FROM $who)[0] = 'owner' {",
+                identity::end_what_a_former_owner_holds!(),
+                "};
+            "
+            ),
         },
         crate::approval::EffectDef {
             action: "identity.set_modules",
@@ -282,19 +291,35 @@ struct NextWayIn {
     shown: bool,
     /// Nothing opens it, and a code comes by mail when they ask.
     mailed: bool,
-    /// Neither password nor passkey, and no mail, signed in or not: once they
-    /// are out, a code is the only way back.
-    code_alone: bool,
+    /// The only way back is a code that nobody here will be able to show them:
+    /// said while they are still in, and once they are out.
+    server: bool,
+    /// They are out, a code lets them in, and a code from their authenticator
+    /// app is asked for after it.
+    app: bool,
 }
 
 async fn next_way_in(ctx: &Ctx, user: &identity::User) -> Result<NextWayIn> {
     let ways = identity::ways_in(ctx.handle(), &user.id).await?;
     let bare = user.state()?.may_sign_in() && !ways.keeps;
     let mails = bare && crate::mail_server::through(ctx.handle()).await?.is_some();
+    // An owner is let in by another owner. One who is in now helps somebody
+    // who is out; for somebody still in, only one who will be able to come
+    // back counts.
+    let server = if bare && !mails && user.role()? == Role::Owner {
+        let others = identity::other_owners(ctx.handle(), &user.id).await?;
+        !(others.comes_back || (others.now && !ways.signed_in))
+    } else {
+        false
+    };
     Ok(NextWayIn {
         shown: bare && !mails && !ways.signed_in,
         mailed: mails && !ways.signed_in,
-        code_alone: bare && !mails,
+        server,
+        app: bare
+            && !ways.signed_in
+            && second_step::has_app(ctx.handle(), &user.id).await?
+            && second_step::is_asked_of(ctx.handle(), &user.id).await?,
     })
 }
 
@@ -568,8 +593,13 @@ pub(super) fn person_and_second_step() -> Vec<ActionDef> {
                         && !identity::has_living_invitation_code(ctx.handle(), &person).await?)
                         .into();
                     shown["asksForACode"] = next.mailed.into();
-                    // Nobody here may let the only owner in: the server can.
-                    shown["needsTheServer"] = (last && next.code_alone).into();
+                    // No other owner can let this one in: the server can.
+                    shown["needsTheServer"] = next.server.into();
+                    // A fresh code alone does not open an account whose app is
+                    // asked for after it: an owner takes the app away, or the
+                    // server where no owner is left to.
+                    shown["asksForTheApp"] = (next.app && !next.server).into();
+                    shown["appNeedsTheServer"] = (next.app && next.server).into();
                     Ok(shown)
                 })
             },

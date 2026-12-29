@@ -18,6 +18,8 @@ The **People** screen shows everyone who may sign in to the workspace, with thei
 - Roles: an **Owner** may do everything; a **Manager** runs the business and invites people but does not own the workspace; an **Operator** and an **Accountant** do their work and see the people but cannot change them; **Staff** only look.
 - Only an owner can make somebody else an owner.
 - When a person's role changes, their open sessions end; they sign in again with the new role.
-- A change of role also ends every code given out before it. When the new role may do more, a password somebody else set for them ends too. It also ends when you add a permission or give a delegation, unless an owner set it. A password they chose themselves stays. Open the person: the page says how they get in now.
+- A change of role also ends every code given out before it. When the new role may do more, a password somebody else set for them ends too. It also ends when you add a permission or give a delegation, unless an owner set it. The same goes for everything made while signed in with such a password or with a code you were shown: a new password, a passkey, an authenticator app, an API key, a connected program; notifications in a browser stop, and scheduled reports and rules are paused. Without mail, a password chosen after a shown code therefore ends too. What they made after a code sent to their own e-mail stays. A connected program never gets more than the person had when they agreed. Open the person: the page says how they get in now.
+- When an owner stops being one, or their account is closed or deleted, the API keys they made for others end, and so do the passwords they set for anybody who is more than staff.
+- An API key is made for yourself or, by an owner, for somebody who is not an owner.
 - Somebody whose state is **Closed** cannot sign in, and gets no reminder mail and no browser notification.
-- The last owner cannot be demoted or closed.
+- The last owner who can sign in cannot be demoted or closed. Another owner first needs a way in that you do not know.
