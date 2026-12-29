@@ -73,7 +73,9 @@ mod authorize;
 mod call;
 mod declare;
 mod write_company;
-pub use write_company::{WriteCompanies, WriteCompany, WriteSource, record_company};
+pub use write_company::{
+    WriteCompanies, WriteCompany, WriteSource, record_company, tells_companies_apart,
+};
 mod defs;
 mod document;
 mod lending;

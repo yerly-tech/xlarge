@@ -20,6 +20,8 @@ pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
         lookups: &[],
         records: &[
             ("invoice.add_line", "id", "invoice"),
+            ("invoice.credit_note", "invoice|id", "invoice"),
+            ("invoice.debit_note", "invoice|id", "invoice"),
             ("invoice.delete_draft", "id", "invoice"),
             ("invoice.from_order", "salesOrder", "sales_order"),
         ],

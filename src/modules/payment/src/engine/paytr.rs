@@ -1319,6 +1319,32 @@ pub async fn dealt(ctx: &Ctx) -> Result<Vec<Dealt>> {
     Ok(listed)
 }
 
+/// The company of what an order was to pay for, by the order's number: whose
+/// managers a gated [`dealt_with`] asks. A number nothing goes by is refused
+/// in the same words. None in a workspace with one company.
+pub(crate) async fn order_company(ctx: &Ctx, order: &str) -> Result<Option<String>> {
+    if !xlarge_platform::registry::tells_companies_apart(ctx.handle()).await? {
+        return Ok(None);
+    }
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT VALUE record::id(payment) FROM type::record('payment_try', $order);
+             SELECT VALUE record::id(id) FROM payment_transaction
+             WHERE provider = 'paytr' AND (provider_ref ?? record::id(id)) = $order;",
+        )
+        .bind(("order", order.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let mut payments: Vec<String> = response.take(0).map_err(AppError::from)?;
+    payments.extend(response.take::<Vec<String>>(1).map_err(AppError::from)?);
+    let payment = payments
+        .first()
+        .ok_or_else(|| AppError::new("payment.nothing_to_deal_with").on_field("order"))?;
+    super::transaction_company(ctx, payment).await.map(Some)
+}
+
 /// A person says the money of this order was seen to: given back in PayTR's
 /// panel, or agreed otherwise. It leaves the list, and neither the job nor a
 /// notice said again puts it on the invoice. An order PayTR may still say the

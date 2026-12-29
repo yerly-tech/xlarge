@@ -77,6 +77,17 @@ pub const WRITE_COMPANIES: &[WriteCompany] = &[
     of_transaction("payment.refund", &["id"]),
     of_transaction("payment.open_paytr_link", &["id"]),
     of_transaction("payment.iyzico_webhook", &["conversationId"]),
+    // The order's number, as PayTR and the list say it.
+    WriteCompany {
+        action: "payment.dealt_with",
+        fields: &["order"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let order: String = read(input["order"].clone())?;
+                engine::order_company(ctx, order.trim()).await
+            })
+        },
+    },
 ];
 
 const fn of_transaction(action: &'static str, fields: &'static [&'static str]) -> WriteCompany {
@@ -529,7 +540,6 @@ pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
             "payment.ask_paytr",
             "payment.buy_credits",
             "payment.charge_card",
-            "payment.dealt_with",
             "payment.delete_card",
             "payment.store_card",
             "payment.terminal_reverse",

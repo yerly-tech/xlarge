@@ -492,10 +492,35 @@ pub fn definitions() -> Vec<ActionDef> {
 /// Whose managers a gated write asks (`registry::WriteCompanies`).
 pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
     xlarge_platform::registry::WriteCompanies {
-        lookups: &[],
+        lookups: &[xlarge_platform::registry::WriteCompany {
+            action: "accounting.post_accrual",
+            fields: &["id"],
+            resolve: |ctx, input| Box::pin(accrual_company(ctx, input)),
+        }],
         records: &[],
-        current: &["accounting.post_accrual"],
+        current: &[],
     };
+
+/// The company of the orders a preview names: they are all of one, or the
+/// posting refuses them. Read from the order, not from what the preview says.
+/// None in a workspace with one company.
+async fn accrual_company(ctx: &Ctx, input: Value) -> Result<Option<String>> {
+    if !xlarge_platform::registry::tells_companies_apart(ctx.handle()).await? {
+        return Ok(None);
+    }
+    let asked: String = read(input["id"].clone())?;
+    let expected: Expected = decode(&asked)?;
+    let kind = match expected.selection.direction {
+        Direction::Sale => "sales_order",
+        Direction::Purchase => "purchase_order",
+    };
+    match expected.preview.orders.first() {
+        Some(order) => {
+            xlarge_platform::registry::record_company(ctx.handle(), kind, &order.id, "id").await
+        }
+        None => Ok(None),
+    }
+}
 
 #[cfg(test)]
 mod tests {

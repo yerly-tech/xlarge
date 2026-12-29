@@ -91,6 +91,11 @@ const WRITE_COMPANIES: &[WriteCompany] = &[
             })
         },
     },
+    WriteCompany {
+        action: "crm.send_whatsapp",
+        fields: &["record", "lead", "deal", "id"],
+        resolve: |ctx, input| Box::pin(crate::thread::company_named(ctx.handle(), input)),
+    },
 ];
 
 /// The first of these fields that is filled in, in the order the write reads
@@ -113,6 +118,7 @@ pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
         lookups: WRITE_COMPANIES,
         records: &[
             ("crm.add_activity", "id", "crm_lead"),
+            ("crm.apply_activity_plan", "lead", "crm_lead"),
             ("crm.archive_reason", "id", "crm_reason"),
             ("crm.archive_reveal_rule", "id", "crm_reveal_rule"),
             ("crm.archive_stage", "id", "crm_stage"),

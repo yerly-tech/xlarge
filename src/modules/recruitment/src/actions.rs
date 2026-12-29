@@ -606,11 +606,13 @@ pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
     xlarge_platform::registry::WriteCompanies {
         lookups: WRITE_COMPANIES,
         records: &[
+            ("recruitment.add_applicant", "opening|id", "job_opening"),
             ("recruitment.add_interview", "applicant", "applicant"),
             ("recruitment.archive_stage", "id", "recruitment_stage"),
             ("recruitment.rate", "interview", "interview"),
             ("recruitment.restore_stage", "id", "recruitment_stage"),
             ("recruitment.send_survey", "opening", "job_opening"),
+            ("recruitment.set_applicant_skill", "applicant|id", "applicant"),
             ("recruitment.set_survey", "opening", "job_opening"),
             ("recruitment.update_stage", "id", "recruitment_stage"),
         ],

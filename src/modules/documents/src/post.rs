@@ -482,6 +482,24 @@ async fn stored(
     found.take(0).map_err(AppError::from)
 }
 
+/// The company of what a letter is about: the record it names, else the
+/// invoice, else the file it posts.
+pub async fn letter_company(
+    handle: &xlarge_platform::db::Handle,
+    input: serde_json::Value,
+) -> Result<Option<String>> {
+    let text = |field: &str| input[field].as_str().filter(|said| !said.trim().is_empty());
+    let (kind, id, field) = match text("subject").and_then(|about| about.split_once(':')) {
+        Some((kind, id)) => (kind.trim(), id, "subject"),
+        None => match (text("invoice"), text("file")) {
+            (Some(invoice), _) => ("invoice", invoice, "invoice"),
+            (None, Some(file)) => ("attachment", file, "file"),
+            (None, None) => return Ok(None),
+        },
+    };
+    xlarge_platform::registry::record_company(handle, kind, id, field).await
+}
+
 /// Post one letter: read the PDF this workspace already keeps, send it once,
 /// and keep the provider's reference and its state.
 pub async fn post_letter(ctx: &xlarge_platform::context::Ctx, input: Posting) -> Result<Dispatch> {

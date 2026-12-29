@@ -25,7 +25,25 @@ const WRITE_COMPANIES: &[WriteCompany] = &[
             })
         },
     },
+    of_the_job("imports.cancel"),
+    of_the_job("imports.commit"),
 ];
+
+/// An import's job, by its id.
+const fn of_the_job(action: &'static str) -> WriteCompany {
+    WriteCompany {
+        action,
+        fields: &["id"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                match input["id"].as_str() {
+                    Some(id) => crate::import::job_company(ctx.handle(), id).await,
+                    None => Ok(None),
+                }
+            })
+        },
+    }
+}
 
 /// The kind of record in the first field and its id in the second.
 const fn about(action: &'static str, fields: &'static [&'static str]) -> WriteCompany {
@@ -97,8 +115,6 @@ pub const COMPANIES: WriteCompanies = WriteCompanies {
         "identity.set_password_policy",
         "identity.set_role",
         "identity.take",
-        "imports.cancel",
-        "imports.commit",
         "install.grant",
         "install.refuse",
         "links.create",

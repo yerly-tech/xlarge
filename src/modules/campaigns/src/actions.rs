@@ -678,6 +678,7 @@ pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
             ("campaigns.add_sms_recipients", "id", "sms_campaign"),
             ("campaigns.archive_list", "id", "mailing_list"),
             ("campaigns.archive_segment", "id", "mailing_segment"),
+            ("campaigns.attribute", "id|campaign", "campaign"),
             ("campaigns.create_segment", "list", "mailing_list"),
             ("campaigns.note_bounce", "id", "campaign"),
             ("campaigns.note_open", "id", "campaign_recipient"),

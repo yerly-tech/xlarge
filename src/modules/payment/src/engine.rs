@@ -26,7 +26,7 @@ pub use paytr::{
     AskedAbout, Buyer, Dealt, LookAt, PayPage, Said, Standing, Told, dealt, dealt_with, look_at,
     noted, pay_page, pay_start, paytr_ask, paytr_notice, paytr_told, unnoted,
 };
-pub(crate) use paytr::{may_be_dealt_with, newest_to_look_at};
+pub(crate) use paytr::{may_be_dealt_with, newest_to_look_at, order_company};
 pub use provider::{Demo, Hosted, Iyzico, Provider, Reply, Taken, Transfer};
 pub use script::{
     Step, Stop, clear_script, overlap_for_test, script, scripted, stop_once_for_test,

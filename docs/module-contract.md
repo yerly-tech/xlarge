@@ -1046,7 +1046,8 @@ is visible only in the current company. A guest or stranger sees no requests.
 
 Say in your `actions.rs`, beside `SUBJECTS`, whose managers each gated write
 asks: `COMPANIES`, a `registry::WriteCompanies`. Only a write that changes
-the record its `id` names, and has a line in `SUBJECTS`, needs none.
+the record its `id` names, takes it by no other name, and has a line in
+`SUBJECTS`, needs none.
 
 - `records`: the write hangs on another record. Give the action, the field
   that holds the parent's id and the parent's kind:
@@ -1057,12 +1058,16 @@ the record its `id` names, and has a line in `SUBJECTS`, needs none.
 - `lookups`: the module has to read the parent itself, because a code or a
   second field names it. Write a `registry::WriteCompany`, name only the
   fields the lookup needs, and reuse the write's own read of the account,
-  shelf or other source. Return `None` only for the current company.
+  shelf or other source. A record named by its number is found here. Return
+  `None` only for the current company, and where
+  `registry::tells_companies_apart` says that the workspace has one.
 - `current`: the write makes something new that hangs on nothing, or changes
   what every company shares. The asker's current company is asked.
 
 `every_gated_write_says_which_company_is_asked` names a write that says
-nothing.
+nothing, and one that also reads its record from a field `COMPANIES` does not
+say. It cannot see that a field takes a number as well as an id: give such a
+write a row in `a_request_waits_in_its_records_company_by_every_name`.
 An unknown or inaccessible source must fail before the request is queued.
 A field named `company` has no special meaning. On leads and visits it
 holds the name a person typed. The mail action `mail.set_reply_to`

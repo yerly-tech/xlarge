@@ -109,7 +109,7 @@ pub async fn record_company(
     id: &str,
     field: &str,
 ) -> Result<Option<String>> {
-    if !company::places(kind) || identity::companies(handle).await?.len() <= 1 {
+    if !company::places(kind) || !tells_companies_apart(handle).await? {
         return Ok(None);
     }
     let id = id.trim();
@@ -122,6 +122,12 @@ pub async fn record_company(
         .flatten()
         .map(Some)
         .ok_or_else(|| AppError::not_found("approvals.no_such_record").on_field(field))
+}
+
+/// Whether this workspace has companies to tell apart. With one, a lookup that
+/// reads a record by its number has nothing to say, and refuses nothing.
+pub async fn tells_companies_apart(handle: &Handle) -> Result<bool> {
+    Ok(identity::companies(handle).await?.len() > 1)
 }
 
 impl Registry {

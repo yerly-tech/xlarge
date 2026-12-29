@@ -31,10 +31,12 @@ use xlarge_platform::registry::WriteCompany;
 pub const WRITE_COMPANIES: &[WriteCompany] = &[
     WriteCompany {
         action: "manufacturing.make",
-        fields: &["bill"],
+        // The bill's own screen sends it as `id`.
+        fields: &["bill", "id"],
         resolve: |ctx, input| {
             Box::pin(async move {
-                let bill: String = xlarge_platform::wire::read(input["bill"].clone())?;
+                let named = if input["bill"].is_null() { "id" } else { "bill" };
+                let bill: String = xlarge_platform::wire::read(input[named].clone())?;
                 Ok(Some(
                     crate::making::bill_row(ctx.handle(), &bill).await?.company,
                 ))
