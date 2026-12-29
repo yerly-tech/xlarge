@@ -22,9 +22,13 @@ pub async fn person(handle: &Handle, named: &str) -> Result<String> {
     }
 }
 
-/// Everybody who may sign in, for the pickers.
-pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<Pickable>> {
-    let listing = xlarge_platform::identity::list_users_page(handle, page).await?;
+/// A correction or balance can name someone whose work is over.
+pub async fn people(handle: &Handle, page: &Page, work: bool) -> Result<Listing<Pickable>> {
+    let listing = if work {
+        xlarge_platform::identity::people_for_work(handle, page).await?
+    } else {
+        xlarge_platform::identity::list_users_page(handle, page).await?
+    };
     Ok(Listing {
         rows: listing
             .rows

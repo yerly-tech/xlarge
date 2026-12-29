@@ -11,6 +11,8 @@
 "employees.title.card" = "Çalışan"
 "employees.title.details" = "Kart"
 "employees.title.reports" = "Ona bağlı çalışanlar"
+"employees.action.review_account" = "Hesap hâlâ açık. Gerekirse kapatın."
+"employees.action.review_card" = "Çalışan kartı hâlâ açık. Gerekirse ayrılışı kaydedin."
 "employees.action.leave" = "Ayrıldı olarak işaretle"
 "employees.action.rehire" = "Yeniden işe al"
 "employees.action.link_user" = "Hesap bağla"

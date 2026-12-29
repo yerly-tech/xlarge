@@ -741,3 +741,37 @@ async fn an_employee_s_creator_is_a_link_and_the_e_mail_is_read_through_it_never
     assert_eq!(card["createdByEmail"], "boss@acme.test");
     Ok(())
 }
+
+#[tokio::test]
+async fn staff_pick_a_name_without_reading_the_account_or_the_card() -> Result<()> {
+    let world = World::new().await?;
+    let owner = world.as_("owner").await?;
+    let staff = world.as_("staff").await?;
+    let card = world
+        .call(&owner, "employees.create", json!({"name": "Ada"}))
+        .await?;
+    world
+        .call(
+            &owner,
+            "employees.link_user",
+            json!({
+                "id": id(&card), "version": version(&card), "user": world.account("operator").await?
+            }),
+        )
+        .await?;
+    let read = || world.call(&staff, "employees.available", json!({"query": "ada"}));
+    assert_eq!(
+        read().await?["rows"],
+        json!([{"id":id(&card),"name":"Ada"}])
+    );
+    identity::set_state(&world.handle, "operator@acme.test", UserState::Disabled).await?;
+    assert_eq!(read().await?["rows"], json!([]));
+    let directory = world
+        .call(&staff, "employees.directory", json!({"query":"ada"}))
+        .await?;
+    assert_eq!(directory["rows"][0]["name"], "Ada");
+    assert!(directory["rows"][0].get("user").is_none());
+    identity::set_state(&world.handle, "operator@acme.test", UserState::Active).await?;
+    assert_eq!(read().await?["rows"].as_array().map(Vec::len), Some(1));
+    Ok(())
+}

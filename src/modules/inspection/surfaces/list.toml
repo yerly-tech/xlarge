@@ -108,7 +108,7 @@ parent = "plan"
 field = "inspector"
 label = "inspection.field.inspector"
 input = "record"
-from = "employees.directory"
+from = "employees.with_account"
 show = "name"
 value = "id"
 

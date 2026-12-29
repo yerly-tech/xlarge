@@ -14,7 +14,10 @@ uses = ["attendance"]
 schema = []       # fields this module adds to another module's tables
 actions = [
     "employees.directory",
+    "employees.available",
+    "employees.with_account",
     "employees.list",
+    "employees.open_card",
     "employees.get",
     "employees.create",
     "employees.update",
@@ -76,6 +79,7 @@ surfaces = [
     "employees.position_form",
     "employees.unlinked",
     "employees.department_people",
+    "employees.account_card",
     "employees.org_chart",
     "employees.settings",
     "employees.skills",
@@ -86,7 +90,7 @@ surfaces = [
 ]
 # A department's people and its head, hung in the department's own screen
 # (spec 009): the cards are this module's, so this module reads them.
-slots = ["employees.department_people"]
+slots = ["employees.department_people", "employees.account_card"]
 # The default positions, and the reporting-line key every change of manager
 # writes. Sown once, when a workspace is granted this module.
 seeds = ["employees.positions"]

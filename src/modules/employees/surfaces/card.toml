@@ -47,6 +47,15 @@ state = "/employee/archived"
 enum_prefix = "employees.archived."
 tones = { true = "neutral", false = "success" }
 
+[[components]]
+id = "open_account"
+type = "Button"
+parent = "root"
+label = "employees.action.review_account"
+action = "screen:identity.person"
+context = { id = "/employee/openAccount" }
+when = "/employee/openAccount"
+
 # Where they work. A workplace is an office, a branch or a home. Before leaving,
 # so a card that is still open can name one.
 [[components]]
@@ -217,7 +226,7 @@ rows = [
   { field = "phone", label = "employees.field.phone", edit = { input = "text", example = "+90 532 000 00 00" } },
   { field = "position_name", label = "employees.field.position", edit = { field = "position", input = "record", from = "employees.positions", show = "name", value = "code" } },
   { field = "department_name", label = "employees.field.department", edit = { field = "department", input = "record", from = "departments.list", show = "name", value = "code" } },
-  { field = "manager_name", label = "employees.field.manager", edit = { field = "manager", input = "record", from = "employees.list", show = "name", value = "id" } },
+  { field = "manager_name", label = "employees.field.manager", edit = { field = "manager", input = "record", from = "employees.available", show = "name", value = "id" } },
   { field = "heads_name", label = "employees.field.heads" },
   { field = "hired_at", label = "employees.field.hired_at", format = "date", edit = { input = "date" } },
   { field = "workplace_name", label = "employees.field.workplace" },

@@ -3,12 +3,23 @@ use super::*;
 const PEOPLE_IN_COMPANIES: &str =
     "id IN (SELECT VALUE user FROM company_member WHERE record::id(company) IN $xl_companies)";
 
-async fn people_scope(handle: &Handle) -> Result<Option<Vec<String>>> {
+pub(crate) async fn people_scope(handle: &Handle) -> Result<Option<Vec<String>>> {
     let scope = handle.company_scope();
     if !scope.restricted || companies(handle).await?.len() == 1 {
         return Ok(None);
     }
     Ok(Some(scope.companies))
+}
+
+/// The same wall for a link from one record as for the people list.
+pub async fn shares_company(handle: &Handle, user: &str) -> Result<bool> {
+    let Some(allowed) = people_scope(handle).await? else {
+        return Ok(true);
+    };
+    Ok(companies_of(handle, user)
+        .await?
+        .iter()
+        .any(|id| allowed.contains(id)))
 }
 
 /// Everyone sharing an allowed company, by e-mail. Accounts themselves stay
@@ -40,26 +51,52 @@ pub async fn list_users(handle: &Handle) -> Result<Vec<User>> {
 
 /// A page of the people sharing an allowed company, in the order they joined.
 pub async fn list_users_page(handle: &Handle, page: &Page) -> Result<Listing<User>> {
-    // By address or by name (spec 008). A deleted account is nobody to list
-    // (spec 014).
-    let companies = people_scope(handle).await?;
-    let filter: &[&str] = match (page.searched().is_some(), companies.is_some()) {
-        (true, true) => &[
-            "state != 'deleted'",
-            "fn::fold_key(email) CONTAINS fn::fold_key($query) \
-             OR fn::fold_key(name) CONTAINS fn::fold_key($query)",
-            PEOPLE_IN_COMPANIES,
-        ],
-        (true, false) => &[
-            "state != 'deleted'",
-            "fn::fold_key(email) CONTAINS fn::fold_key($query) \
-             OR fn::fold_key(name) CONTAINS fn::fold_key($query)",
-        ],
-        (false, true) => &["state != 'deleted'", PEOPLE_IN_COMPANIES],
-        (false, false) => &["state != 'deleted'"],
-    };
+    people_page(handle, page, false, None).await
+}
+
+/// A work picker keeps the same company, search and cursor rules as the
+/// people list. Only the choices change, never a stored reference.
+pub async fn people_for_work(handle: &Handle, page: &Page) -> Result<Listing<User>> {
+    people_page(handle, page, true, None).await
+}
+
+pub(crate) async fn people_page(
+    handle: &Handle,
+    page: &Page,
+    work: bool,
+    except: Option<&str>,
+) -> Result<Listing<User>> {
+    let mut filter = Vec::new();
     let mut binds = page.query_binds();
-    if let Some(companies) = companies {
+    if work {
+        filter.push("state IN ['invited', 'active']");
+        // A workspace without staff cards can still assign work to accounts.
+        if let Some(left) = crate::lookup::ask::<Vec<String>>(
+            handle,
+            "employees.departed_accounts",
+            serde_json::Value::Null,
+        )
+        .await?
+            && !left.is_empty()
+        {
+            filter.push("record::id(id) NOT IN $left");
+            binds.push(("left", serde_json::Value::from(left)));
+        }
+    } else {
+        filter.push("state != 'deleted'");
+    }
+    if let Some(user) = except {
+        filter.push("id != type::record('app_user', $except)");
+        binds.push(("except", serde_json::Value::from(user)));
+    }
+    if page.searched().is_some() {
+        filter.push(
+            "fn::fold_key(email) CONTAINS fn::fold_key($query) \
+             OR fn::fold_key(name) CONTAINS fn::fold_key($query)",
+        );
+    }
+    if let Some(companies) = people_scope(handle).await? {
+        filter.push(PEOPLE_IN_COMPANIES);
         binds.push(("xl_companies", serde_json::Value::from(companies)));
     }
     crate::page::read(
@@ -70,7 +107,7 @@ pub async fn list_users_page(handle: &Handle, page: &Page) -> Result<Listing<Use
             order_by: "id",
             sort_key: crate::page::SortKey::Id,
             newest_first: false,
-            filter,
+            filter: &filter,
         },
         page,
         binds,
