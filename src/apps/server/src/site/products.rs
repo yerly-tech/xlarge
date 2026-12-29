@@ -41,8 +41,8 @@ pub(super) async fn shop_terms(
     let Some(tenant) = tenant else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
-        return missing_page(&headers);
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
+        return unread_page(&headers);
     };
     let text = xlarge_module_website::cart::published_terms(&handle)
         .await
@@ -67,8 +67,8 @@ pub(super) async fn shop_category(
     let Some(tenant) = tenant else {
         return missing_page(&headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
-        return missing_page(&headers);
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
+        return unread_page(&headers);
     };
     let Ok(Some(page)) = xlarge_module_website::shop::browse_category(&handle, &slug).await else {
         return missing_page(&headers);
@@ -153,8 +153,8 @@ async fn shop_feed(
     let Some(tenant) = tenant else {
         return missing_page(headers);
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
-        return missing_page(headers);
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
+        return unread_page(headers);
     };
     let Some(origin) = feed_origin(headers) else {
         return missing_page(headers);
@@ -259,7 +259,7 @@ async fn wish_html(
     fields: Option<&HashMap<String, String>>,
 ) -> Option<String> {
     let tenant = &tenant?.0;
-    let handle = api.db.tenant(tenant).await.ok()?;
+    let handle = for_a_visitor(&api.db, tenant).await.ok()?;
     let token = presented_token(headers, fields)?;
     let subject = portal_subject(&handle, &token).await?;
     if let Some(fields) = fields {

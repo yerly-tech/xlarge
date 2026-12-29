@@ -193,6 +193,9 @@ struct Tables {
     /// The writes that act on many records at once (spec 133): each one a
     /// module declared an approval's work for under `approval::BULK`.
     many: BTreeSet<&'static str>,
+    /// Writes that tell a module what already happened outside, taken in while
+    /// it is read-only (`hears_while_read_only`).
+    heard: BTreeSet<&'static str>,
     /// The events this build raises. A script may subscribe only to one of
     /// these; a dotted name nobody raises is not an event.
     events: BTreeSet<&'static str>,

@@ -73,7 +73,7 @@ impl Db {
             .map_err(|err| sign_in::sign_in_error(&err))?;
         use_database(&conn, "yerly", "acme").await?;
         Ok(Handle {
-            conn: Arc::new(conn),
+            conn: Arc::new(conn).into(),
             namespace: "yerly".into(),
             database: "acme".into(),
             turn: Arc::new(Mutex::new(())),

@@ -169,13 +169,18 @@ Amended 2026-12-25. What a person approves is what is written:
   on by itself. The header then names each request, with a space between two
   (amended 2026-12-26).
 - What became of a write is one typed value (`registry::Became`): `done`,
-  `waiting`, `approved` or `refused`. The door says it in one header,
+  `waiting`, `approved`, `refused` or `unknown`. The door says it in one header,
   `x-xl-outcome`, on the answer of every write and of everything sent with a
   key, with `; repeat` after it when the key was sent before and nothing ran. An
   error's answer has none. No client reads it from the answer, where a plugin may
   use the same words, and a test keeps it so (`tests/outcome.mjs`). An answer to
   a key that does not say is unknown and never done: the client asks once more
   with the same key, and then says that it does not know (amended 2026-12-26).
+- `unknown` is an approved write that lost its connection, or whose server
+  stopped between the yes and the write. The yes stands and is spent: nobody can
+  run that write again, and pressing again asks nothing new of it. A write that
+  has said nothing for a minute after its yes is told as unknown. Whoever asked
+  looks whether it is there, and asks again if it is not (amended 2026-12-28).
 - A field the write empties is on the card as removed.
 
 We rejected a background job because it would keep going after the person

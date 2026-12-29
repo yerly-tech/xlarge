@@ -19,6 +19,7 @@ use axum::routing::{get, post};
 
 use tower::ServiceExt;
 
+use xlarge_platform::context::for_a_visitor;
 use xlarge_platform::db::TenantId;
 
 use crate::http::Api;
@@ -45,19 +46,34 @@ pub(crate) async fn only_the_site(
     request: Request,
     next: Next,
 ) -> Response {
+    // A custom host lookup runs even before the door's health and
+    // request deadlines. A loopback health probe has no site to resolve.
+    if request.uri().path() == "/health"
+        && matches!(
+            host_name(request.headers()).as_deref(),
+            Some("localhost" | "127.0.0.1" | "[::1]")
+        )
+    {
+        return next.run(request).await;
+    }
     let (mut parts, body) = request.into_parts();
-    let (tenant, answers_as_site) = match tenant_of(&gate.api, &parts.headers).await {
-        Some(tenant) => {
-            if still_there(&gate.api, &tenant).await {
-                (Some(tenant), true)
-            } else {
-                parts.extensions.insert(NoSuchSite);
-                (None, true)
-            }
+    // Only the lookup is given up when the database is lost. What the request
+    // asks for is the app's door's or the site's to answer.
+    let found = gate
+        .api
+        .db
+        .while_connected(site_of(&gate.api, &parts.headers))
+        .await;
+    let (tenant, answers_as_site) = match found {
+        Err(err) => return crate::http::ApiError::from(err).into_response(),
+        Ok(Some(Ok(tenant))) => (Some(tenant), true),
+        Ok(Some(Err(missing))) => {
+            parts.extensions.insert(missing);
+            (None, true)
         }
         // A restaurant that is this server's only workspace has no site host.
         // The table QR and the counter kiosk are still its own (spec 178).
-        None => match guest_counter_on_its_own_server(&gate.api, parts.uri.path()) {
+        Ok(None) => match guest_counter_on_its_own_server(&gate.api, parts.uri.path()) {
             Some(tenant) => (Some(tenant), true),
             None => (None, false),
         },
@@ -79,6 +95,20 @@ pub(crate) async fn only_the_site(
         .extensions_mut()
         .insert(xlarge_door::http::PublishedSite);
     response
+}
+
+/// The workspace whose site this host is, or that the site's workspace is gone.
+/// None is a host that is no site.
+async fn site_of(
+    api: &Api,
+    headers: &HeaderMap,
+) -> Option<std::result::Result<TenantId, NoSuchSite>> {
+    let tenant = tenant_of(api, headers).await?;
+    Some(if still_there(api, &tenant).await {
+        Ok(tenant)
+    } else {
+        Err(NoSuchSite)
+    })
 }
 
 /// The site's origin, as a link in a mail opens it: the host this request
@@ -407,7 +437,7 @@ async fn opened(
     headers: &HeaderMap,
 ) -> Option<(xlarge_platform::db::Handle, String, &'static str)> {
     let tenant = &tenant?.0;
-    let handle = api.db.tenant(tenant).await.ok()?;
+    let handle = for_a_visitor(&api.db, tenant).await.ok()?;
     let theme = xlarge_module_website::shop::theme(&handle)
         .await
         .unwrap_or_else(|_| "default".into());
@@ -420,7 +450,7 @@ async fn opened(
 async fn tender_of(api: &Api, tenant: &TenantId) -> Option<xlarge_module_website::tender::Tender> {
     let found = async {
         let workspace = xlarge_platform::tenant::get(&api.db, tenant.as_str()).await?;
-        let handle = api.db.tenant(tenant).await?;
+        let handle = for_a_visitor(&api.db, tenant).await?;
         xlarge_module_website::tender::Tender::named(&handle, &workspace.base_currency).await
     };
     match found.await {
@@ -436,7 +466,7 @@ async fn page_at(api: &Api, tenant: Option<&Extension<TenantId>>, path: &str) ->
     let Some(tenant) = tenant else {
         return json_missing();
     };
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return json_missing();
     };
     match xlarge_module_website::published::reading(&handle, path).await {
@@ -466,7 +496,7 @@ async fn redirect_to(
     path: &str,
 ) -> Option<xlarge_module_website::model::Redirect> {
     let tenant = &tenant?.0;
-    let handle = api.db.tenant(tenant).await.ok()?;
+    let handle = for_a_visitor(&api.db, tenant).await.ok()?;
     xlarge_module_website::published::redirect_of(&handle, path)
         .await
         .ok()
@@ -560,7 +590,7 @@ async fn chat_button(
     if !live.iter().any(|module| module == "livechat") {
         return "hide".to_string();
     }
-    let Ok(handle) = api.db.tenant(&tenant.0).await else {
+    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
         return "hide".to_string();
     };
     let country = headers

@@ -2,6 +2,7 @@
 
 use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
+use xlarge_platform::db::Guarded;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::event;
 
@@ -16,12 +17,21 @@ use super::write::a_draft;
 /// delivered, and stock reserves for it (stock's after-hook on this action).
 /// An order whose prepayment is still due stays a draft.
 pub async fn confirm(ctx: &Ctx, at: At) -> Result<Order> {
-    confirm_inner(ctx, at, false).await
+    confirm_inner(ctx, at, false, std::convert::identity).await
 }
 
 /// The payment engine settled the prepayment. Confirms the order and marks
 /// the prepayment paid, without asking for the money again.
 pub async fn settle_prepayment(ctx: &Ctx, id: &str) -> Result<Order> {
+    settle_prepayment_checked(ctx, id, std::convert::identity).await
+}
+
+/// The payment engine checks the money in the confirmation transaction.
+pub async fn settle_prepayment_checked<'a>(
+    ctx: &'a Ctx,
+    id: &str,
+    check: impl FnOnce(Guarded<'a>) -> Guarded<'a>,
+) -> Result<Order> {
     let order = get(ctx.handle(), id).await?;
     if order.row.state == "confirmed" {
         return Ok(order);
@@ -33,11 +43,17 @@ pub async fn settle_prepayment(ctx: &Ctx, id: &str) -> Result<Order> {
             version: order.row.version,
         },
         true,
+        check,
     )
     .await
 }
 
-async fn confirm_inner(ctx: &Ctx, at: At, settling: bool) -> Result<Order> {
+async fn confirm_inner<'a>(
+    ctx: &'a Ctx,
+    at: At,
+    settling: bool,
+    check: impl FnOnce(Guarded<'a>) -> Guarded<'a>,
+) -> Result<Order> {
     let handle = ctx.handle();
     let before = row(handle, &at.id).await?;
     a_draft(&before)?;
@@ -70,18 +86,19 @@ async fn confirm_inner(ctx: &Ctx, at: At, settling: bool) -> Result<Order> {
         "gross": before.gross.to_string(),
         "day": ctx.today().to_string(),
     });
-    let outbox = event::statement();
     let (open, companies) = company::bound(handle);
-    let mut response = handle
+    let write = handle
         .guarded(format!(
             "LET $moved = (UPDATE type::record('sales_order', $id)
                  SET state = 'confirmed', confirmed_on = $today,
                      prepayment_state = IF $paid THEN 'paid' ELSE prepayment_state END,
                      version = version + 1
              WHERE version = $version AND {READ_IN} RETURN VALUE record::id(id));
-             IF array::len($moved) = 1 {{ {outbox} }};
-             RETURN $moved;"
+             IF array::len($moved) = 0 {{
+                 THROW '{{\"code\":\"sales.stale\",\"field\":\"version\"}}'
+             }}"
         ))
+        .and(event::statement())
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("id", at.id.clone())
@@ -90,11 +107,8 @@ async fn confirm_inner(ctx: &Ctx, at: At, settling: bool) -> Result<Order> {
         .bind("paid", settling)
         .bind("event_name", "sales.order_confirmed")
         .bind("event_payload", payload)
-        .bind("script_depth", i64::from(event::script_depth()))
-        .run()
-        .await?;
-    let changed: Vec<String> = response.answer()?;
-    moved(&changed)?;
+        .bind("script_depth", i64::from(event::script_depth()));
+    check(write).run().await?;
     get(handle, &at.id).await
 }
 

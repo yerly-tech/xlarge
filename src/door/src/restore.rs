@@ -253,7 +253,7 @@ async fn strip_the_code_a_takeout_carried(handle: &Handle) -> Result<Vec<(String
 }
 
 /// Table names defined by one schema file.
-fn tables_in(text: &str) -> Vec<String> {
+pub(crate) fn tables_in(text: &str) -> Vec<String> {
     use xlarge_platform::scan::{Token, surql_tokens};
     let word = |token: Option<&Token>, w: &str| matches!(token, Some(Token::Ident(found)) if found.eq_ignore_ascii_case(w));
     let tokens = surql_tokens(text);

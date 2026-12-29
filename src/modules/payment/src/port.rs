@@ -1,10 +1,13 @@
-//! The door the host wires so a checkout can talk to iyzico (ADR 0050).
+//! The host supplies checkout egress and the shop's loyalty check (ADR 0050).
 //!
 //! The module owns the trait. A call reads the door the host set. Nothing
 //! here opens a connection of its own, and a second `wire` is ignored.
 
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::OnceLock;
 
+use xlarge_platform::db::Handle;
 use xlarge_platform::egress::Egress;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::iyzico::{self, Checkout, Keys, Retrieved, Started};
@@ -12,6 +15,15 @@ use xlarge_platform::iyzico::{self, Checkout, Keys, Retrieved, Started};
 /// What the host supplies when a checkout actually runs.
 pub trait Door: Send + Sync {
     fn egress(&self) -> Egress;
+
+    /// Asked only when loyalty is read-only and a shop page is about to open.
+    fn cart_has_code<'a>(
+        &self,
+        _handle: &'a Handle,
+        _cart: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> {
+        Box::pin(async { Err(AppError::new("payment.not_wired")) })
+    }
 }
 
 static PORT: OnceLock<&'static dyn Door> = OnceLock::new();
@@ -26,7 +38,7 @@ pub fn is_wired() -> bool {
     PORT.get().is_some()
 }
 
-fn door() -> Result<&'static dyn Door> {
+pub(crate) fn door() -> Result<&'static dyn Door> {
     PORT.get()
         .copied()
         .ok_or_else(|| AppError::new("payment.not_wired"))

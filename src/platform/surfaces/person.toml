@@ -26,6 +26,24 @@ title = "identity.title.person"
 heading = "/person/name"
 
 [[components]]
+id = "disable"
+type = "Button"
+parent = "root"
+label = "identity.action.disable"
+action = "identity.disable"
+context = { email = "/person/email" }
+when = "/person/mayDisable"
+after = "screen:identity.person"
+icon = "user-x"
+
+[[components]]
+id = "staff"
+type = "Card"
+parent = "root"
+plain = true
+slot = "staff"
+
+[[components]]
 id = "reset"
 type = "Button"
 parent = "root"

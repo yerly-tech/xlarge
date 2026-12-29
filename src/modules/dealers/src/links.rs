@@ -264,8 +264,9 @@ pub async fn called(handle: &Handle, link: &str, now: DateTime<Utc>) -> Result<(
         .map_err(AppError::from);
     match written {
         // Calls at once collide on the row; one of them wrote the minute,
-        // which is all this is for.
-        Err(err) if err.code == "db.conflict" => Ok(()),
+        // which is all this is for. A dealer still reads where dealers are
+        // read-only and the minute cannot be written.
+        Err(err) if err.code == "db.conflict" || err.is_read_only() => Ok(()),
         other => other.map(|_| ()),
     }
 }

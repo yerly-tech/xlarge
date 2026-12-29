@@ -409,6 +409,9 @@ pub async fn visit(
             reason: Some("rule".into()),
         });
     }
+    // A company found costs a credit, which partners keep, after what the
+    // provider said is remembered here.
+    ctx.refuse_read_only("partners", "crm.reveal_visitor")?;
     let reference = format!(
         "reveal:{}",
         hex::encode(aws_lc_rs::digest::digest(

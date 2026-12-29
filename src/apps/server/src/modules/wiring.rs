@@ -106,6 +106,7 @@ macro_rules! wiring_in_this_build {
             // Currency answers by name (ADR 0050). Named in `places_port`, so
             // this file still names each module once.
             crate::places_port::wire();
+            xlarge_module_employees::published::wire();
             // A mail is written from a ready text through the port the
             // platform owns. Content templates answers, filling its subject
             // and body from the record (spec 178, ADR 0050). Named in
@@ -307,6 +308,9 @@ macro_rules! wiring_in_this_build {
             registry.add(xlarge_platform::dashboards::definitions(
                 crate::dashboards::ready(),
             ))?;
+            // The customer has paid, whatever the workspace may write now, and a
+            // provider that is refused only says so again.
+            registry.hears_while_read_only("payment.iyzico_webhook")?;
             // What a model is not offered (spec 148, test 3): each manifest says
             // which of its actions navigate or configure the product rather than
             // answer a question about records. The platform's own manifest names

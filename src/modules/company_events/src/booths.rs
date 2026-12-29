@@ -85,6 +85,10 @@ pub async fn add_spot(ctx: &Ctx, input: NewBoothSpot) -> Result<BoothSpot> {
 /// Book a free booth. A free price is booked at once. A paid one is reserved
 /// and taken through the payment engine.
 pub async fn book(ctx: &Ctx, booth: &str, ask: BookAsk) -> Result<BoothBooking> {
+    // A booth with a price is held first and its payment opened after.
+    if one(ctx.handle(), booth).await?.price_kurus > 0 {
+        xlarge_module_payment::published::ask_before_the_money(ctx, "event_booth")?;
+    }
     let made = claim(ctx.handle(), booth, &ask.name, &ask.email).await?;
     if made.price_kurus == 0 {
         return Ok(made);
@@ -208,7 +212,7 @@ async fn settle(ctx: &Ctx, made: BoothBooking, ask: &BookAsk) -> Result<BoothBoo
         pay_note = Some(format!("{} {}", note.iban, note.reference));
     }
     let opened = xlarge_module_payment::published::opened(ctx, &attempt.id).await?;
-    let mut row = if opened.state == "done" {
+    let mut row = if opened.can_finish {
         confirm_paid(ctx.handle(), &made.id).await?
     } else if opened.state == "failed" {
         release(ctx.handle(), &made.id).await?;
@@ -231,7 +235,7 @@ pub async fn confirm_paid(handle: &Handle, id: &str) -> Result<BoothBooking> {
     if was.state != "pending_payment" {
         return Err(AppError::new("company_events.booth_not_now").on_field("state"));
     }
-    handle
+    let write = handle
         .guarded(
             "UPDATE type::record('event_booth_booking', $id) SET state = 'booked'
                  WHERE state = 'pending_payment';
@@ -239,9 +243,12 @@ pub async fn confirm_paid(handle: &Handle, id: &str) -> Result<BoothBooking> {
                  WHERE state = 'reserved';",
         )
         .bind("id", id.to_string())
-        .bind("booth", was.booth)
-        .run()
-        .await?;
+        .bind("booth", was.booth);
+    let write = match was.payment.as_deref() {
+        Some(payment) => xlarge_module_payment::published::require_payment(write, payment, false),
+        None => write,
+    };
+    write.run().await?;
     booking(handle, id).await
 }
 
@@ -306,7 +313,7 @@ pub async fn release_before(ctx: &Ctx, cutoff: chrono::DateTime<chrono::Utc>) ->
     for row in due {
         if let Some(payment) = row.payment.as_deref()
             && let Ok(opened) = xlarge_module_payment::published::opened(ctx, payment).await
-            && opened.state == "done"
+            && opened.can_finish
         {
             confirm_paid(ctx.handle(), &row.id).await?;
             continue;

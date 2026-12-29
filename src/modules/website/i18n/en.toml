@@ -105,6 +105,7 @@
 "website.comment.message" = "Your comment"
 "website.comment.send" = "Send"
 "website.comment.received" = "Your comment is waiting to be read."
+"website.comment.closed" = "Comments are closed right now."
 "website.no_such_blog" = "This blog does not exist."
 "website.no_such_tag" = "This tag does not exist."
 "website.no_such_post" = "This post does not exist."

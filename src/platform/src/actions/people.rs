@@ -565,6 +565,19 @@ pub(super) fn set_password() -> Vec<ActionDef> {
     }]
 }
 
+/// Both the account button and a link to it must respect the target's role.
+/// One's own is closed under My account. Only an owner closes an owner's, so
+/// with that the last one is never offered.
+pub async fn may_disable(ctx: &Ctx, user: &identity::User) -> Result<bool> {
+    Ok(!ctx.principal().view_only
+        && ctx.actor() != user.id
+        && crate::permission::allows_for(ctx.principal(), "identity.read")
+        && crate::permission::allows_for(ctx.principal(), "identity.write")
+        && guard_authority(ctx, user, None).is_ok()
+        && user.state()?.may_sign_in()
+        && identity::shares_company(ctx.handle(), &user.id).await?)
+}
+
 pub(super) fn person_and_second_step() -> Vec<ActionDef> {
     vec![
         ActionDef {
@@ -603,6 +616,9 @@ pub(super) fn person_and_second_step() -> Vec<ActionDef> {
                     // server where no owner is left to.
                     shown["asksForTheApp"] = (next.app && !next.server).into();
                     shown["appNeedsTheServer"] = (next.app && next.server).into();
+                    if may_disable(&ctx, &person).await? {
+                        shown["mayDisable"] = serde_json::Value::Bool(true);
+                    }
                     Ok(shown)
                 })
             },

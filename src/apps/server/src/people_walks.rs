@@ -5,6 +5,7 @@ use crate::walk_helpers::*;
 
 mod approvals;
 mod delegation;
+mod leaving;
 mod narrowing;
 mod sessions;
 
@@ -529,7 +530,7 @@ async fn a_department_names_its_head_and_lists_its_people() {
         "a member of staff cannot open a card, so a person is not a row to click"
     );
     assert!(
-        data.get("employees.directory").is_none(),
+        data.get("employees.available").is_none(),
         "no picker is filled for a form that is not there"
     );
 }

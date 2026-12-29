@@ -182,7 +182,7 @@ pub async fn update(handle: &Handle, change: Change) -> Result<Employee> {
 /// Somebody leaves: the day is written, the card archived, the work phone
 /// cleared and the department they headed left without a head, in one write.
 /// The account is not touched; it is the platform's to close (contract rule
-/// 10), and the answer still names it so the caller can see it is open.
+/// 10). The card screen checks separately whether it is still open.
 pub async fn leave(handle: &Handle, leaving: Leaving) -> Result<Employee> {
     let left_at = day(&leaving.left_at, "leftAt")?;
     let reason = crate::contracts::require_reason(handle, leaving.leaving_reason).await?;
@@ -384,6 +384,39 @@ pub async fn list(handle: &Handle, page: Page, narrowed: &Filter) -> Result<List
         &page,
         binds,
         |row: &Employee| Cursor::at(row.name.clone(), row.id.clone()),
+    )
+    .await
+}
+
+/// The two fields a work picker shows. Nothing about an account or why a
+/// person is absent travels with the choices.
+#[derive(serde::Serialize, serde::Deserialize, SurrealValue)]
+pub(super) struct Choice {
+    id: String,
+    name: String,
+}
+
+pub(super) async fn available(
+    handle: &Handle,
+    page: Page,
+    needs_account: bool,
+) -> Result<Listing<Choice>> {
+    let (mut filter, mut binds) = card_filter(&page, &Filter::default());
+    xlarge_platform::published::staff_filter(handle, needs_account, &mut filter, &mut binds)
+        .await?;
+    xlarge_platform::page::read(
+        handle,
+        Source {
+            table: "employees",
+            fields: "record::id(id) AS id, name",
+            order_by: "name",
+            sort_key: SortKey::Text,
+            newest_first: false,
+            filter: &filter,
+        },
+        &page,
+        binds,
+        |row: &Choice| Cursor::at(row.name.clone(), row.id.clone()),
     )
     .await
 }

@@ -369,7 +369,7 @@ pub async fn assign(ctx: &Ctx, input: Assigning) -> Result<Appointment> {
 
 /// Everybody who may sign in, to take an appointment.
 pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<Pickable>> {
-    let listing = xlarge_platform::identity::list_users_page(handle, page).await?;
+    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
     Ok(Listing {
         rows: listing
             .rows

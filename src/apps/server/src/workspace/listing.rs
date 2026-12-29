@@ -55,13 +55,22 @@ pub(super) async fn waiting_for_the_team(ctx: &Ctx) -> Result<BTreeSet<String>> 
         .collect())
 }
 
-/// One module as the screens show it.
+/// The modules switched on here, each by its own row: what `switch_off` reads.
+/// One whose dependency's term ended is among them, though nobody can open it.
+pub(super) async fn granted(ctx: &Ctx) -> Result<BTreeSet<String>> {
+    let rows = entitlement::list_in(&ctx.platform().await?, ctx.tenant().as_str()).await?;
+    Ok(entitlement::granted(&rows))
+}
+
+/// One module as the screens show it. `granted` is what is switched on
+/// (`granted`), which the two sentences about switching off go by.
 pub(super) fn row(
     ctx: &Ctx,
     manifests: &[ModuleManifest],
     manifest: &ModuleManifest,
     free: &Free,
     asked: &BTreeSet<String>,
+    granted: &BTreeSet<String>,
 ) -> serde_json::Value {
     let key = manifest.key.as_str();
     let on = ctx.workspace_has(key);
@@ -70,7 +79,7 @@ pub(super) fn row(
     let waiting = asked.contains(key);
     let needed_by: Vec<String> = dependents(manifests, key)
         .into_iter()
-        .filter(|other| ctx.workspace_has(other))
+        .filter(|other| granted.contains(other))
         .collect();
     let also: Vec<String> = given(manifests, std::slice::from_ref(&manifest.key))
         .into_iter()
@@ -99,8 +108,9 @@ pub(super) fn row(
         "mayOn": free.gives(manifest) && !on,
         // An enterprise module, and on the hosted service a paid one, is the
         // operator's to give and take; the owner's screen only shows it, and
-        // asks for a paid one.
-        "mayOff": free.gives(manifest) && on && needed_by.is_empty(),
+        // asks for a paid one. One that waits for what it needs is still
+        // switched on, and may be switched off to let go of what it holds.
+        "mayOff": free.gives(manifest) && granted.contains(key) && needed_by.is_empty(),
         "mayAsk": paid && !on && !waiting && team_here(),
     })
 }
@@ -197,6 +207,7 @@ pub(super) async fn listed(ctx: &Ctx) -> Result<serde_json::Value> {
     let manifests = modules::manifests()?;
     let free = Free::of(ctx).await?;
     let asked = waiting_for_the_team(ctx).await?;
+    let granted = granted(ctx).await?;
     let mut rows: Vec<(usize, usize, serde_json::Value)> = manifests
         .iter()
         .enumerate()
@@ -205,7 +216,7 @@ pub(super) async fn listed(ctx: &Ctx) -> Result<serde_json::Value> {
             (
                 xlarge_door::shell::group_rank(&group_of(m)),
                 at,
-                row(ctx, &manifests, m, &free, &asked),
+                row(ctx, &manifests, m, &free, &asked, &granted),
             )
         })
         .collect();

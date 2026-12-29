@@ -797,6 +797,9 @@ jobs:
                 npx playwright test --project="$project" --no-deps --reporter=line,html || red=1
             done
             exit "$red"
+      - name: the database goes away and comes back
+        if: github.event_name == 'schedule' && matrix.part == 'after'
+        run: python3 scripts/rehearse/database-recovery.py --nightly
       - name: upload the Playwright report
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

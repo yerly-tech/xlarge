@@ -1631,6 +1631,61 @@ async fn an_effect_of_a_module_the_workspace_may_not_use_is_refused_and_writes_n
     Ok(())
 }
 
+/// The same request while the module is read-only: the answer names the module,
+/// the request waits as it was, and the same step is approved once it is open.
+#[tokio::test]
+async fn an_effect_of_a_read_only_module_waits_until_the_module_is_open() -> Result<()> {
+    use xlarge_platform::entitlement;
+
+    let (db, handle, request, steps) = asked(&["manager"]).await?;
+    let platform = db.platform().await?;
+    let stock = ["stock".to_string()];
+    entitlement::mark_read_only(&platform, "acme", &stock).await?;
+    let decider = acting_as(&db, &handle, "decider@example.com").await?;
+    let refused = approval::decide(&decider, effects(), &steps[0], "approved")
+        .await
+        .expect_err("stock is read-only");
+    assert_eq!(refused.code, "entitlement.read_only", "{refused:?}");
+    assert_eq!(how_many_posted(&handle).await?, 0, "the effect ran anyway");
+    assert_eq!(state_of(&handle, &request).await?, "pending");
+
+    entitlement::clear_read_only_in(&platform, "acme", &stock).await?;
+    let decider = acting_as(&db, &handle, "decider@example.com").await?;
+    let outcome = approval::decide(&decider, effects(), &steps[0], "approved").await?;
+    assert_eq!(outcome, approval::Outcome::Approved);
+    assert_eq!(how_many_posted(&handle).await?, 1);
+    Ok(())
+}
+
+/// A page nobody signed in to reads neither what waits for a yes nor what
+/// became of it, whether or not a module of the workspace is read-only.
+#[tokio::test]
+async fn a_visitor_reads_no_approval_open_or_read_only() -> Result<()> {
+    use xlarge_platform::context::for_a_visitor;
+
+    let (db, handle, request, _) = asked(&["manager"]).await?;
+    let platform = db.platform().await?;
+    let ids = [request];
+    assert_eq!(
+        approval::waiting_under(&handle, "stock.adjustment")
+            .await?
+            .len(),
+        1
+    );
+    assert_eq!(approval::outcomes(&handle, &ids).await?.len(), 1);
+    for closed in [vec![], vec!["stock".to_string()]] {
+        xlarge_platform::entitlement::mark_read_only(&platform, "acme", &closed).await?;
+        let visitor = for_a_visitor(&db, &TenantId::parse("acme")?).await?;
+        assert!(
+            approval::waiting_under(&visitor, "stock.adjustment")
+                .await?
+                .is_empty()
+        );
+        assert!(approval::outcomes(&visitor, &ids).await?.is_empty());
+    }
+    Ok(())
+}
+
 /// The inbox is a page, and the page a caller asks for is the page they get.
 ///
 /// It was a `SELECT` with no `LIMIT` behind an `ActionDef` that took `|ctx, _|`

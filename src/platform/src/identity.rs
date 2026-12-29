@@ -818,8 +818,8 @@ pub(crate) use users::{
     end_ways_in_of_the_old_role, end_what_a_former_owner_holds, end_what_others_hold, former_knows,
     give_password, given_by, has_a_passkey, is_living, is_signed_in, is_the_last_owner,
     is_vouched_for, keeps_a_way_in, keeps_one_to_come_back, key_mark, made_in, mark_before,
-    mark_ends, names_in, other_owners, set_role_by, set_state_by, store_added, store_delegation,
-    wait_for_a_code, ways_in, who_else_knows,
+    mark_ends, names_in, other_owners, people_page, people_scope, set_role_by, set_state_by,
+    store_added, store_delegation, wait_for_a_code, ways_in, who_else_knows,
 };
 
 #[cfg(test)]

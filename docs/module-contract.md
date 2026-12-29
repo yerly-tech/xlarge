@@ -395,6 +395,22 @@ says so, which is the whole failure this extension point exists to avoid.
 
 **A module's work stops where its grant does — all of it.** A hook runs only where its own module was granted, and so does a subscriber, a job, an approved request's **effect** (added 2026-09-21: approving used to run a lapsed module's write, because the action at the door was `approvals.decide` and its module is the platform's) and a module's **alert rules** (the same day: a revoked module went on ringing the bell every five minutes, for ever, pointing at a screen the door then refused). Rejecting a request is still allowed, because it runs nothing of the module's and somebody has to be able to clear the work a lapsed module left waiting.
 
+**A grant stands only with everything it needs.** A module is live while its own grant is and every module in its `depends_on` is live too, however many steps away (`entitlement::live`). A need that ended, was switched off or was never granted takes the module with it: from the menu, its screens, actions, hooks, jobs and subscribers. A module this server holds back (`entitlement::hold_back`, the till unless `XLARGE_POS` is on) is off by itself and is no missing need: loyalty stays where it was given, on orders, quotes and the shop. The modules page says of a switch what the switch does, by the grants themselves: a module that waits for a need is still switched on, still holds what it needs, and may be switched off. Nothing is written to its own grant, so it is back the moment the need is. A need the build does not offer is not asked for. A released module that gains a `depends_on` is therefore gone in a workspace that lacks the new one until it is granted: the build that adds it grants it too, or says so.
+
+**A read-only module is not written through another one.** The registry refuses a write action of a module that is read-only. The handle an action, a hook or a subscriber is given refuses the rest: a text that writes in a read-only module's table, other than the caller's own, is answered `entitlement.read_only` with that module's name, and none of it is stored. The tables are read from the text, not from what its conditions would have let through; `surql::written_tables` says which shapes it does not read.
+
+**A handler asks before its first write.** One that stores something of its own in an earlier transaction, or asks somebody outside for something, and then writes in another module calls `Ctx::refuse_read_only` for each of those modules before it starts, so a refusal leaves nothing half done: a sale is reversed with its goods or not at all.
+
+**It asks before the money.** Whoever starts something that ends in a payment calls `Ctx::ask_before_the_money` with every module that has to write to finish it, before a payment, a pay link or a pending transaction exists. The payment module holds that list for each kind of document it takes money for (`payment::published::ask_before_the_money`); a door with work of its own around the payment, the till or the shop's cart, adds its own modules. A module the work does not need is not asked for: a cart with no code is paid while loyalty is read-only. Check again before opening a provider page from a saved link, using the cart's stored code.
+
+**What was paid is finished once.** Keep the provider's notice even while another module is read-only. A job or a retry can finish the document when that module reopens. Use payment's published check in the transaction that delivers the document. A payment a person dealt with, a refund or a return reported by PayTR stops automatic delivery, including on a repeated notice. A prepayment claims its invoice in the same transaction that creates the draft. A pass also clears a refusal left behind after confirmation.
+
+**A session owns its receipts.** Check the session in the transaction that hands over the goods and tells the books, including on recovery. Only a sale with a recorded paid link can finish after close. The next Z report counts that receipt once. An ordinary sale refused at close can be rung again.
+
+**A door that calls no action is closed too.** Every way of making a `Ctx` gives a handle on which every read-only module is refused, and a public page without one takes `context::for_a_visitor`. A door that has to be heard whatever the business pays for (a provider's notice of a payment, a person who stops the mails) opens that one module by name with `Ctx::still_writing_in`, or `Registry::hears_while_read_only` where the notice is an action. `tests/source.rs` in the platform names each of them with its reason, and each file that opens a workspace with nothing closed. Migrations and the start of the server keep their free hand.
+
+The platform's own actions write whatever is read-only, and an erasure reaches every module. An approved request is the exception: its effect is held to the read-only modules like a call of the module it belongs to. The approver is told which module, the request stays as it was, and it can be approved once that module is open. A role or a person is the platform's record and waits for no module. A held-back action that meets a read-only module after its yes is not done; a new request with the same content waits in its place. An after-hook of a read-only module does not run, because it can only write and cannot refuse.
+
 **A hook runs only where its own module was granted.** A hook reaches into
 another module's call, reads and writes that workspace's database and can refuse
 their write, so it is not something a workspace gets because the module happens
@@ -444,6 +460,12 @@ ledger posting and a mail on it, sent while the mail server was down, posted to
 the ledger five times. And a subscriber belongs to a module, so a workspace that
 did not buy that module does not run it, the same way it cannot call its
 actions.
+
+**An event for a read-only module waits.** Its subscriber is not asked and no
+attempt is spent; the other subscribers have theirs. The event stays in the
+outbox and is looked at again every fifteen minutes, so it is delivered once the
+module is open. If the module is switched off instead, the event ends as any
+event of a module the workspace does not have.
 
 **What the books are owed goes through the platform's own event**,
 `books.entry_due` (`xlarge_platform::books`, spec 079). A module that moves
@@ -1351,11 +1373,19 @@ bits for every new intent** (an order, a line, a payment noted) and sends the
 same key only when it sends the same thing again.
 
 What became of a write stands beside its answer, in `x-xl-outcome`: `done`,
-`waiting` (an approval is asked for and nothing is written), `approved` or
-`refused`, and `; repeat` after it on a repeat. A module may give its answer
+`waiting` (an approval is asked for and nothing is written), `approved`,
+`refused` or `unknown` (the approval was given, and nobody knows whether the
+write behind it was done), and `; repeat` after it on a repeat. A module may give its answer
 fields of those names; no client takes them for this. A client that sent a key
 and finds no such header does not know what became of the write: it sends the
 same key again to ask.
+
+**An error may leave the outcome open.** `db.outcome_unknown` and
+`db.unreachable` from a write say that the connection broke, not that nothing
+was written (`AppError::outcome_is_unknown`). Code that takes something back
+when a write fails (a claim, a place in a day's allowance, goods off a shelf)
+asks this first and takes nothing back then: it looks for what it wrote, or
+leaves the claim. Taking it back does the same thing twice.
 
 ## The rules a module must satisfy
 

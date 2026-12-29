@@ -696,10 +696,10 @@ pub(crate) async fn release<S>(listening: &mut [Listening], changes: &mut S)
 where
     S: futures::Stream + Unpin,
 {
-    for one in listening.iter_mut() {
-        one.end().await;
-    }
     let drain = async {
+        for one in listening.iter_mut() {
+            one.end().await;
+        }
         use futures::StreamExt;
         while changes.next().await.is_some() {}
     };

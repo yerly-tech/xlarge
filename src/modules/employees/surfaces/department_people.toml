@@ -57,7 +57,7 @@ parent = "name_head"
 field = "head"
 label = "employees.field.head"
 input = "record"
-from = "employees.directory"
+from = "employees.available"
 show = "name"
 value = "id"
 

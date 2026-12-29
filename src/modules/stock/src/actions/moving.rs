@@ -213,42 +213,86 @@ pub(crate) async fn move_stock_booked(
         .unwrap_or(&input.sku)
         .to_string();
 
-    let mut committed = handle
-        .guarded(format!(
-            "{body}
+    let write = || {
+        handle
+            .guarded(format!(
+                "{body}
              RETURN SELECT {MOVE_FIELDS} FROM stock_move
                     WHERE product = $product ORDER BY at DESC LIMIT 2;"
+            ))
+            .bind("product_id", &product)
+            .bind("variant_id", &variant)
+            .bind("lot_id", &lot)
+            .bind("from_id", &from)
+            .bind("to_id", &to)
+            .bind("qty", qty.to_string())
+            .bind("unit_id", &unit)
+            .bind("paid_value", input.value.map(|v| v.to_string()))
+            .bind("reason", reason)
+            .bind("reference", tidy(input.reference.clone()))
+            .bind("by", by)
+            .bind("on_day", on_day)
+            .bind(
+                "rate_currency",
+                rate.as_ref().map(|rate| rate.currency.clone()),
+            )
+            .bind("rate", rate.as_ref().map(|rate| rate.rate.to_string()))
+            .bind("rate_day", rate.as_ref().map(|rate| rate.day.clone()))
+            .bind("out_id", &out_id)
+            .bind("in_id", &in_id)
+            .bind("delivery_cost", kinds.0)
+            .bind("return_cost", kinds.1)
+            .bind("books_day", on_day)
+            .bind("books_reference", &books_reference)
+            .bind("books_partner", Option::<String>::None)
+            .bind("writer", &writer)
+            .bind("restricted", restricted)
+            .run()
+    };
+    let lost = match write().await {
+        Ok(mut committed) => return committed.answer(),
+        Err(err) if err.outcome_is_unknown() => err,
+        Err(err) => return Err(err),
+    };
+    // The reply was lost. Whoever moves several goods and takes them back when
+    // one is refused would leave this one moved, and move it again. Its two
+    // lines have the ids picked above, so it is looked for by them, and written
+    // once more under them where it is not there: a row is made once.
+    match lines_of(handle, &out_id, &in_id).await {
+        Err(_) => return Err(lost),
+        Ok(lines) if !lines.is_empty() => return Ok(lines),
+        Ok(_) => {}
+    }
+    match write().await {
+        Ok(mut committed) => committed.answer(),
+        Err(err) => match lines_of(handle, &out_id, &in_id).await {
+            Ok(lines) if !lines.is_empty() => Ok(lines),
+            Ok(_) => Err(err),
+            Err(_) => Err(lost),
+        },
+    }
+}
+
+/// The two lines of one move, or none when it was not written.
+async fn lines_of(handle: &Handle, out_id: &str, in_id: &str) -> Result<Vec<Move>> {
+    let (open, companies) = company::bound(handle);
+    let mut found = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT {MOVE_FIELDS} FROM type::record('stock_move', $out_id) WHERE {READ_IN};
+             SELECT {MOVE_FIELDS} FROM type::record('stock_move', $in_id) WHERE {READ_IN};"
         ))
-        .bind("product_id", product)
-        .bind("variant_id", variant)
-        .bind("lot_id", lot)
-        .bind("from_id", from)
-        .bind("to_id", to)
-        .bind("qty", qty.to_string())
-        .bind("unit_id", &unit)
-        .bind("paid_value", input.value.map(|v| v.to_string()))
-        .bind("reason", reason)
-        .bind("reference", tidy(input.reference))
-        .bind("by", by)
-        .bind("on_day", on_day)
-        .bind(
-            "rate_currency",
-            rate.as_ref().map(|rate| rate.currency.clone()),
-        )
-        .bind("rate", rate.as_ref().map(|rate| rate.rate.to_string()))
-        .bind("rate_day", rate.map(|rate| rate.day))
-        .bind("out_id", out_id)
-        .bind("in_id", in_id)
-        .bind("delivery_cost", kinds.0)
-        .bind("return_cost", kinds.1)
-        .bind("books_day", on_day)
-        .bind("books_reference", books_reference)
-        .bind("books_partner", Option::<String>::None)
-        .bind("writer", writer)
-        .bind("restricted", restricted)
-        .run()
-        .await?;
-    committed.answer()
+        .bind(("out_id", out_id.to_string()))
+        .bind(("in_id", in_id.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?;
+    let mut lines: Vec<Move> = found.take(0).map_err(AppError::from)?;
+    let coming: Vec<Move> = found.take(1).map_err(AppError::from)?;
+    lines.extend(coming);
+    Ok(lines)
 }
 
 /// The statements that write one move: its two lines, the guard's checks about

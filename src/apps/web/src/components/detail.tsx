@@ -213,13 +213,25 @@ function Correctable(props: {
       props.ctx.began();
       setHeld(typedInto(held(), field, typed));
     },
+    // The saved record may have left the list of new choices. Keep its
+    // label only while this box still holds that record.
+    draftNames: () =>
+      edit().input === "record" && same(held()[name()], current())
+        ? { [name()]: String(props.record[props.row.field] ?? "") }
+        : {},
     errors: () => {
       const said = refused();
       return said ? { [name()]: said } : {};
     },
     refuse: (errors) => setRefused(Object.values(errors)[0] ?? null),
   };
-  const current = () => props.record[name()];
+  const current = () => {
+    const stored = props.record[name()];
+    if (edit().input === "record" && stored && typeof stored === "object") {
+      return (stored as Record<string, unknown>)[String(edit().value)];
+    }
+    return stored;
+  };
   const same = (one: unknown, other: unknown) => String(one ?? "") === String(other ?? "");
 
   function begin(): void {

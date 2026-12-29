@@ -3,6 +3,10 @@
 
 use crate::walk_helpers::*;
 
+mod halves;
+mod paid;
+mod terms;
+
 #[tokio::test]
 async fn a_module_nobody_granted_cannot_be_reached_at_all() {
     let server = ready().await;

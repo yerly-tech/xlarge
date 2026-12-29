@@ -10,7 +10,7 @@ use serde::Deserialize;
 use surrealdb::types::SurrealValue;
 use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
-use xlarge_platform::db::Handle;
+use xlarge_platform::db::{Guarded, Handle};
 use xlarge_platform::error::{AppError, Result};
 
 use crate::model::Issuing;
@@ -50,39 +50,38 @@ pub async fn issue_down_payment(
     payment_id: &str,
     gross_minor: i64,
 ) -> Result<String> {
+    issue_down_payment_checked(
+        ctx,
+        order_id,
+        payment_id,
+        gross_minor,
+        std::convert::identity,
+    )
+    .await
+}
+
+/// The engine supplies the same payment check for drafting and for issuing.
+/// A replay can find a draft if the first run stopped before numbering it.
+pub async fn issue_down_payment_checked<'a>(
+    ctx: &'a Ctx,
+    order_id: &str,
+    payment_id: &str,
+    gross_minor: i64,
+    check: impl Fn(Guarded<'a>) -> Guarded<'a>,
+) -> Result<String> {
     let payment_id = payment_id.trim();
     if payment_id.is_empty() || gross_minor <= 0 {
         return Err(AppError::new("invoice.down_payment_empty").on_field("amount"));
     }
-    if let Some(existing) = linked(ctx.handle(), payment_id).await? {
-        return ensure_issued(ctx, &existing).await;
-    }
-    let order = xlarge_module_sales::published::order_prepay(ctx.handle(), order_id).await?;
-    let id = match orphan(ctx.handle(), &order.id).await? {
+    let id = match linked(ctx.handle(), payment_id).await? {
         Some(id) => id,
         None => {
-            crate::invoices::draft_down_payment(
-                ctx,
-                &order.partner,
-                &order.currency,
-                &order.salesperson,
-                &order.id,
-                &order.company,
-            )
-            .await?
+            let order =
+                xlarge_module_sales::published::order_prepay(ctx.handle(), order_id).await?;
+            claim(ctx, &order, payment_id, gross_minor, &check).await?
         }
     };
-    ensure_line(
-        ctx,
-        &id,
-        gross_minor,
-        &order.vat_code,
-        order.vat_rate,
-        order.places,
-    )
-    .await?;
-    let id = link(ctx, payment_id, &id, &order.id, gross_minor, order.vat_rate).await?;
-    ensure_issued(ctx, &id).await
+    ensure_issued(ctx, &id, check).await
 }
 
 /// Deduct every issued down payment of this order onto the final invoice.
@@ -152,26 +151,46 @@ pub(crate) fn words(ctx: &Ctx) -> String {
     )
 }
 
-async fn ensure_line(
-    ctx: &Ctx,
-    invoice_id: &str,
+/// The draft, its one line and the payment's unique record commit together.
+/// A competing CREATE rolls back the whole draft. Only an older build could
+/// have left an unclaimed draft on this order.
+async fn claim<'a>(
+    ctx: &'a Ctx,
+    order: &xlarge_module_sales::published::OrderPrepay,
+    payment_id: &str,
     gross_minor: i64,
-    vat_code: &str,
-    vat_rate: Decimal,
-    places: u32,
-) -> Result<()> {
-    let invoice = crate::invoices::get(ctx.handle(), invoice_id).await?;
-    if !invoice.lines.is_empty() {
-        return Ok(());
-    }
-    let gross = xlarge_module_sales::published::money_of(gross_minor, places);
+    check: impl FnOnce(Guarded<'a>) -> Guarded<'a>,
+) -> Result<String> {
+    let gross = xlarge_module_sales::published::money_of(gross_minor, order.places);
+    let (id, places, draft, needs_line) = if let Some(id) = orphan(ctx.handle(), &order.id).await? {
+        let old = crate::invoices::get(ctx.handle(), &id).await?;
+        if !old.lines.is_empty()
+            && (old.lines.len() != 1 || old.lines[0].row.signed_gross != Some(gross))
+        {
+            return Err(AppError::new("invoice.down_payment_is_one_line").on_field("lines"));
+        }
+        let draft = crate::invoices::onto(ctx.handle(), &old.row).and(
+            "IF array::len(SELECT id FROM invoice_down_payment
+                WHERE invoice = type::record('invoice', $invoice)) > 0 {
+                THROW '{\"code\":\"invoice.stale\",\"field\":\"version\"}'
+             };
+             UPDATE type::record('invoice', $invoice) SET version += 1;",
+        );
+        (
+            id,
+            u32::try_from(old.row.places).unwrap_or(2),
+            draft,
+            old.lines.is_empty(),
+        )
+    } else {
+        let (id, places, draft) = crate::invoices::draft_down_payment(ctx, order).await?;
+        (id, places, draft, true)
+    };
     let description = words(ctx);
-    let counted = u32::try_from(invoice.row.places).unwrap_or(2);
-    crate::invoices::fits(gross, counted, &description, &invoice.row.currency)?;
-    let (net, _) = split_signed(gross, vat_rate, counted)?;
-    let _turn = xlarge_platform::series::hold(ctx.handle()).await;
-    crate::invoices::onto(ctx.handle(), &invoice.row)
-        .and(
+    crate::invoices::fits(gross, places, &description, &order.currency)?;
+    let (net, _) = split_signed(gross, order.vat_rate, places)?;
+    let draft = if needs_line {
+        draft.and(
             "CREATE invoice_line SET
                  invoice = type::record('invoice', $invoice), position = 1, product = NONE,
                  description = $description, qty = 1dec, unit = NONE,
@@ -181,64 +200,69 @@ async fn ensure_line(
                  signed_gross = type::decimal($gross),
                  withholding_code = NONE, withholding_fraction = NONE;",
         )
-        .bind("invoice", invoice_id.to_string())
-        .bind("description", description)
-        .bind("net", net.to_string())
-        .bind("rate", vat_rate.to_string())
-        .bind("vat_code", vat_code.to_string())
-        .bind("gross", gross.to_string())
-        .run()
-        .await?;
-    Ok(())
-}
-
-async fn link(
-    ctx: &Ctx,
-    payment_id: &str,
-    invoice_id: &str,
-    order_id: &str,
-    gross_minor: i64,
-    rate: Decimal,
-) -> Result<String> {
-    let written = ctx
-        .handle()
-        .guarded(
+    } else {
+        draft
+    };
+    let written = check(draft)
+        .and(
             "CREATE type::record('invoice_down_payment', $payment) SET
                  invoice = type::record('invoice', $invoice),
                  order = type::record('sales_order', $order),
-                 gross_minor = $gross, rate = type::decimal($rate);",
+                 gross_minor = $minor, rate = type::decimal($rate);",
         )
-        .bind("payment", payment_id.to_string())
-        .bind("invoice", invoice_id.to_string())
-        .bind("order", order_id.to_string())
-        .bind("gross", gross_minor)
-        .bind("rate", rate.to_string())
+        .bind("invoice", &id)
+        .bind("description", description)
+        .bind("net", net.to_string())
+        .bind("rate", order.vat_rate.to_string())
+        .bind("vat_code", &order.vat_code)
+        .bind("gross", gross.to_string())
+        .bind("payment", payment_id)
+        .bind("order", &order.id)
+        .bind("minor", gross_minor)
         .run()
         .await;
     match written {
-        Ok(_) => Ok(invoice_id.to_string()),
-        Err(err) if err.code == "db.duplicate" || err.code.contains("exists") => {
+        Ok(_) => Ok(id),
+        Err(err)
+            if matches!(err.code.as_str(), "db.duplicate" | "invoice.stale")
+                || err.code.contains("exists") =>
+        {
             linked(ctx.handle(), payment_id).await?.ok_or(err)
         }
         Err(err) => Err(err),
     }
 }
 
-async fn ensure_issued(ctx: &Ctx, invoice_id: &str) -> Result<String> {
+async fn ensure_issued<'a>(
+    ctx: &'a Ctx,
+    invoice_id: &str,
+    check: impl FnOnce(Guarded<'a>) -> Guarded<'a>,
+) -> Result<String> {
     let invoice = crate::invoices::get(ctx.handle(), invoice_id).await?;
     if invoice.row.state != "draft" {
         return Ok(invoice.row.id);
     }
-    let issued = crate::invoices::issue(
+    let issued = crate::invoices::issue_checked(
         ctx,
         Issuing {
             id: invoice.row.id,
             version: invoice.row.version,
             rate: None,
         },
+        None,
+        check,
     )
-    .await?;
-    Ok(issued.row.id)
+    .await;
+    match issued {
+        Ok(issued) => Ok(issued.row.id),
+        Err(err)
+            if matches!(err.code.as_str(), "invoice.stale" | "invoice.not_a_draft")
+                && crate::invoices::get(ctx.handle(), invoice_id).await?.issued =>
+        {
+            Ok(invoice_id.to_string())
+        }
+        Err(err) => Err(err),
+    }
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]

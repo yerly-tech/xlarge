@@ -190,6 +190,7 @@
 "auth.too_many_attempts" = "Too many tries from here. Wait {minutes} minutes and try again."
 "door.slow_down" = "Slow down a little. Try again in {minutes} minutes."
 "identity.no_session" = "Please sign in again."
+"identity.action.disable" = "Close account"
 "identity.disabled" = "This account is closed."
 "identity.last_owner" = "Another owner has to sign in and choose their own password first."
 "identity.unknown_role" = "There is no such role."
@@ -421,6 +422,7 @@
 "db.two_passwords" = "Something is set up wrongly at our end."
 "db.password_file_unreadable" = "Something is set up wrongly at our end."
 "db.unknown_level" = "Something is set up wrongly at our end."
+"db.outcome_unknown" = "The connection broke while saving. Check whether your change was saved before trying again."
 "db.unreachable" = "The database cannot be reached just now."
 "db.body_opens_a_transaction" = "Something we sent to the database tried to manage its own transaction."
 "db.body_changes_database" = "Something went wrong on our side: something we sent to the database tried to change which workspace it was in."
@@ -2543,7 +2545,9 @@
 "approvals.subject.any_write" = "Every occurrence of “{action}”"
 "approvals.write_waiting" = "This waits for a second person's yes, and is done once it is given."
 "approvals.write_refused" = "Approved, but it could not be done now: {code}"
+"approvals.write_unknown" = "Approved, but the connection broke while it was being done. Look whether it is there before you ask for it again."
 "approvals.write_waits_again" = "Approved. It now waits for the next approval and is not done yet."
+"approvals.write_waits_for_module" = "Not done yet: {app} is read-only. The request waits again and can be approved once it is open."
 "approvals.rule_answered_nothing" = "The rule table that says who decides answered nothing for this. Ask the owner to complete it."
 "approvals.rule_answered_no_role" = "The rule table that says who decides answered {answer}, which is not a role that decides."
 
@@ -2627,7 +2631,7 @@
 "audit.kind.support_thread" = "Messages"
 
 # A trial (spec 145). The banner, the refusals, and the two reminders.
-"entitlement.read_only" = "This app is read-only: nothing new can be written and what is there cannot be changed."
+"entitlement.read_only" = "{app} is read-only: nothing new can be written there and what is there cannot be changed."
 "sign_up.too_many_apps" = "A trial starts with at most 10 apps. More can be switched on later."
 "sign_up.no_such_app" = "There is no such app."
 "sign_up.not_in_this_plan" = "That app is not in this plan."

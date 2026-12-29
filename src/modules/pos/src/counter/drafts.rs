@@ -147,6 +147,7 @@ pub async fn sale(ctx: &Ctx, id: &str) -> Result<Sale> {
         pay_link: String::new(),
         pay_qr: String::new(),
         pay_open: false,
+        paid_by: None,
         row,
     };
     crate::pay::show(ctx, &mut sale).await?;
@@ -212,6 +213,62 @@ pub async fn invoice(ctx: &Ctx, id: &str) -> Result<Invoiced> {
 
 /// Open a draft at an active till.
 pub async fn open(ctx: &Ctx, input: NewSale) -> Result<Sale> {
+    opened(ctx, input, &ids::new_id(), None).await
+}
+
+/// What a draft is opened for, when the till queued the sale while it was
+/// offline (spec 178).
+pub(crate) struct Queued<'a> {
+    /// The till's own key for the sale.
+    pub(crate) key: &'a str,
+    /// The number the till printed.
+    pub(crate) local: &'a str,
+    /// The sale the key names now, left by a try that did not end.
+    pub(crate) left: Option<&'a str>,
+}
+
+/// A draft for a queued sale, under `id`. The key and the draft come to name
+/// each other in the transaction that makes the draft, and the draft an earlier
+/// try left goes in the same one. So the key names at most one sale that can
+/// still be completed, whatever stops and whoever else sends the same sale.
+/// `pos.offline_in_flight` when somebody else moved the key meanwhile.
+pub(crate) async fn open_queued(
+    ctx: &Ctx,
+    input: NewSale,
+    id: &str,
+    queued: Queued<'_>,
+) -> Result<Sale> {
+    opened(ctx, input, id, Some(queued)).await
+}
+
+/// Before the draft: the key still names what the caller saw, and that is not
+/// completed, nor being completed. A sale nobody queued has no key, and both
+/// halves say nothing of it.
+const THE_KEY_IS_FREE: &str = "
+     LET $kept = (SELECT id, sale FROM pos_offline_key WHERE key = $queue_key)[0];
+     LET $left = type::record('pos_sale', $queue_left ?? 'none');
+     LET $has_left = ($queue_left ?? NONE) != NONE;
+     IF $kept != NONE AND $kept.sale != (IF $has_left { $left } ELSE { NONE }) {
+         THROW '{\"code\":\"pos.offline_in_flight\",\"field\":\"key\"}'
+     };
+     IF $has_left {
+         IF ((SELECT VALUE state FROM $left)[0] ?? 'draft') NOT IN ['draft', 'failed'] {
+             THROW '{\"code\":\"pos.offline_in_flight\",\"field\":\"key\"}'
+         };
+         DELETE $left WHERE state = 'draft';
+     };";
+
+/// After it: the key names the draft.
+const THE_KEY_NAMES_IT: &str = "
+     IF ($queue_key ?? NONE) = NONE {
+     } ELSE IF $kept = NONE {
+         CREATE pos_offline_key SET key = $queue_key, till = type::record('pos_till', $till),
+             local_code = $local, sale = type::record('pos_sale', $id);
+     } ELSE {
+         UPDATE pos_offline_key SET sale = type::record('pos_sale', $id) WHERE key = $queue_key;
+     };";
+
+async fn opened(ctx: &Ctx, input: NewSale, id: &str, queued: Option<Queued<'_>>) -> Result<Sale> {
     let handle = ctx.handle();
     let till = till(handle, &input.till).await?;
     if !till.active {
@@ -235,19 +292,24 @@ pub async fn open(ctx: &Ctx, input: NewSale) -> Result<Sale> {
         }
         None => None,
     };
-    let id = ids::new_id();
     let company = company::write_company(handle, Some(&till_company(handle, &till.id).await?))?;
     handle
-        .guarded(
-            "CREATE type::record('pos_sale', $id) SET till = type::record('pos_till', $till),
+        .guarded(format!(
+            "{THE_KEY_IS_FREE}
+             CREATE type::record('pos_sale', $id) SET till = type::record('pos_till', $till),
                  company = type::record('company', $company),
                  till_session = type::record('pos_session', $session_id),
                  cashier = (SELECT VALUE cashier
                      FROM type::record('pos_session', $session_id))[0],
                  partner = IF $partner THEN type::record('partner', $partner) ELSE NONE END,
-                 by = type::record('app_user', $by);",
-        )
-        .bind("id", &id)
+                 local_code = $local ?? NONE,
+                 by = type::record('app_user', $by);
+             {THE_KEY_NAMES_IT}",
+        ))
+        .bind("id", id)
+        .bind("local", queued.as_ref().map(|queued| queued.local))
+        .bind("queue_key", queued.as_ref().map(|queued| queued.key))
+        .bind("queue_left", queued.as_ref().and_then(|queued| queued.left))
         .bind("till", &till.id)
         .bind("company", &company)
         .bind("session_id", &session.id)
@@ -255,8 +317,8 @@ pub async fn open(ctx: &Ctx, input: NewSale) -> Result<Sale> {
         .bind("by", ctx.principal().user.clone())
         .run()
         .await?;
-    crate::display::show(handle, &till.id, Some(&id)).await?;
-    sale(ctx, &id).await
+    crate::display::show(handle, &till.id, Some(id)).await?;
+    sale(ctx, id).await
 }
 
 /// Take back a draft nobody wrote a line on: the one cleanup a refused link

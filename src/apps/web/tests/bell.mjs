@@ -88,6 +88,13 @@ live.hooks.ticket = async () => {
 live.later();
 if (again !== 1) throw new Error("the wait did not ask for a new ticket");
 
+// The stream ended and the first replacement ticket failed too.
+await Promise.resolve();
+live.hooks.ticket = async () => ({ ticket: "restored" });
+live.later();
+await Promise.resolve();
+if (live.opened[1]?.name !== "restored") throw new Error("the bell stayed silent after recovery");
+
 const replaced = harness(async () => ({ ticket: "t2" }));
 await listenBell(replaced.hooks);
 replaced.hooks.replace({ close() {}, addEventListener() {} });

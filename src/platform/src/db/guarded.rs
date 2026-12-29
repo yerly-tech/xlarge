@@ -445,3 +445,86 @@ pub(super) fn inject_conflict(body: &str) -> Result<()> {
         })
         .unwrap_or(Ok(()))
 }
+
+/// Which guarded write is interrupted once it has committed, asked with the
+/// body of each in turn, and what is told when the program stops there.
+#[cfg(feature = "test-support")]
+struct Interrupted {
+    here: Box<dyn Fn(&str) -> bool + Send + Sync>,
+    stop: Option<std::sync::Arc<tokio::sync::Notify>>,
+}
+
+#[cfg(feature = "test-support")]
+tokio::task_local! {
+    static INTERRUPTED: Interrupted;
+}
+
+/// Do `work`, and lose the reply of each guarded write of this task that
+/// `here` picks: it has committed, and its caller is told that nobody knows.
+#[cfg(feature = "test-support")]
+pub async fn reply_lost<T>(
+    here: impl Fn(&str) -> bool + Send + Sync + 'static,
+    work: impl Future<Output = T>,
+) -> T {
+    let here = Box::new(here);
+    INTERRUPTED
+        .scope(Interrupted { here, stop: None }, work)
+        .await
+}
+
+/// Do `work` until the first guarded write `here` picks has committed, and drop
+/// it there, as a program that stops does: nothing after that write runs. None
+/// when it was dropped.
+#[cfg(feature = "test-support")]
+pub async fn stopped_after<T>(
+    here: impl Fn(&str) -> bool + Send + Sync + 'static,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    interrupted(here, |stopped| async move {
+        tokio::select! {
+            biased;
+            () = stopped.notified() => None,
+            done = work => Some(done),
+        }
+    })
+    .await
+}
+
+/// Do a request's work as the door does (`Db::while_connected`), and lose the
+/// database once the first guarded write `here` picks has committed.
+#[cfg(feature = "test-support")]
+pub async fn lost_after<T>(
+    here: impl Fn(&str) -> bool + Send + Sync + 'static,
+    work: impl Future<Output = T>,
+) -> Result<T> {
+    interrupted(here, |stopped| async move {
+        line::unless_lost(work, stopped.notified()).await
+    })
+    .await
+}
+
+#[cfg(feature = "test-support")]
+async fn interrupted<T, F: Future<Output = T>>(
+    here: impl Fn(&str) -> bool + Send + Sync + 'static,
+    work: impl FnOnce(std::sync::Arc<tokio::sync::Notify>) -> F,
+) -> T {
+    let stopped = std::sync::Arc::new(tokio::sync::Notify::new());
+    let interrupted = Interrupted {
+        here: Box::new(here),
+        stop: Some(stopped.clone()),
+    };
+    INTERRUPTED.scope(interrupted, work(stopped)).await
+}
+
+#[cfg(feature = "test-support")]
+pub(super) async fn interrupt(body: &str) -> Result<()> {
+    let stop = INTERRUPTED.try_with(|on| (on.here)(body).then(|| on.stop.clone()));
+    match stop {
+        Ok(Some(Some(stop))) => {
+            stop.notify_one();
+            std::future::pending().await
+        }
+        Ok(Some(None)) => Err(AppError::busy("db.outcome_unknown")),
+        _ => Ok(()),
+    }
+}

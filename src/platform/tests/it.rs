@@ -66,6 +66,7 @@ mod module_rename;
 mod name_key;
 mod notify;
 mod numbers;
+mod outcome;
 mod outgoing;
 mod outgoing_company;
 mod paging;

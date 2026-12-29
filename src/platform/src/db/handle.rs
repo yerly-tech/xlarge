@@ -98,7 +98,7 @@ impl Handle {
         *self
             .company_session
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.conn.clone());
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(session.conn.shared());
         Ok(())
     }
 
@@ -111,7 +111,7 @@ impl Handle {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
-            .unwrap_or_else(|| self.conn.clone());
+            .map_or_else(|| self.conn.clone(), |session| self.conn.over(session));
         Self {
             conn,
             namespace: self.namespace.clone(),
@@ -197,7 +197,7 @@ impl Handle {
             }
         }
         Ok(Handle {
-            conn: Arc::new(conn),
+            conn: self.conn.over(Arc::new(conn)),
             namespace: self.namespace.clone(),
             database: self.database.clone(),
             turn: self.turn.clone(),
@@ -233,8 +233,21 @@ impl Handle {
 
     /// The driver, for a query. Kept narrow on purpose: everything else in the
     /// platform builds on this one accessor.
-    pub fn conn(&self) -> &Surreal<Any> {
+    pub fn conn(&self) -> &Conn {
         &self.conn
+    }
+
+    /// The same handle for one call, which may not write in `modules`
+    /// (`Conn`). Everything else the two share.
+    pub(crate) fn closed_to(
+        &self,
+        action: &str,
+        modules: std::collections::BTreeSet<String>,
+    ) -> Self {
+        Self {
+            conn: self.conn.closed_to(action, modules),
+            ..self.clone()
+        }
     }
 
     /// Which connection this handle shares: the same number for every handle

@@ -105,6 +105,7 @@
 "website.comment.message" = "Yorumunuz"
 "website.comment.send" = "Gönder"
 "website.comment.received" = "Yorumunuz okunmayı bekliyor."
+"website.comment.closed" = "Yorumlar şu anda kapalı."
 "website.no_such_blog" = "Bu blog yok."
 "website.no_such_tag" = "Bu etiket yok."
 "website.no_such_post" = "Bu yazı yok."

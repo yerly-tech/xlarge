@@ -1384,6 +1384,30 @@ fn moving(sku: &str, from: &str, to: &str, qty: &str) -> Moving {
     }
 }
 
+/// The goods move and the reply is lost. The move is found again by its own
+/// lines and answered as made: whoever moves several goods, and takes them back
+/// when one is refused, does not leave this one moved.
+#[tokio::test]
+async fn a_move_whose_reply_was_lost_is_answered_and_made_once() -> Result<()> {
+    let (_db, handle, who) = ready().await?;
+    let acid = product(&handle).await?;
+    let lines = xlarge_platform::db::reply_lost(
+        |body| body.contains("CREATE type::record('stock_move', $out_id)"),
+        actions::move_stock(
+            &handle,
+            &who,
+            "receipt",
+            moving("ACID-1", "SUPPLIER", "STOCK", "10"),
+            TODAY,
+        ),
+    )
+    .await?;
+    assert_eq!(lines.len(), 2);
+    assert_eq!(on_hand(&handle, &acid, "stock").await?, "10");
+    assert_eq!(on_hand(&handle, &acid, "supplier").await?, "-10");
+    Ok(())
+}
+
 /// A transfer is two lines in one transaction, and a refusal on the second
 /// takes the first with it.
 ///

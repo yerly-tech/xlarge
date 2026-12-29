@@ -15,6 +15,7 @@ use rust_decimal::RoundingStrategy;
 use rust_decimal::prelude::ToPrimitive;
 use surrealdb::types::SurrealValue;
 use xlarge_platform::context::Ctx;
+use xlarge_platform::db::Guarded;
 use xlarge_platform::error::{AppError, Result};
 
 use crate::counter;
@@ -49,6 +50,9 @@ pub struct PayAnswer {
 /// exists. `read` does not ask the provider. `pull` asks, and a paid attempt
 /// stays paid.
 pub trait OnlinePay: Send + Sync {
+    /// Recheck the payment when the goods leave the shelf.
+    fn require_payment<'a>(&self, write: Guarded<'a>, payment: &str) -> Guarded<'a>;
+
     fn open<'a>(
         &'a self,
         ctx: &'a Ctx,
@@ -83,7 +87,7 @@ pub fn is_wired() -> bool {
     PORT.get().is_some()
 }
 
-fn port() -> Result<&'static dyn OnlinePay> {
+pub(crate) fn port() -> Result<&'static dyn OnlinePay> {
     PORT.get()
         .copied()
         .ok_or_else(|| AppError::new("pos.pay_not_wired"))
@@ -112,6 +116,7 @@ pub(crate) fn minor_units(amount: Decimal, places: u32) -> Result<i64> {
 /// the guest pays before staff confirm it. The document id is the order's.
 pub(crate) async fn open_amount(ctx: &Ctx, document: &str, amount_kurus: i64) -> Result<PayAnswer> {
     payable(ctx)?;
+    may_ask_for_money(ctx)?;
     if amount_kurus <= 0 {
         return Err(AppError::new("pos.pay_amount"));
     }
@@ -187,7 +192,7 @@ async fn remember(
             "LET $moved = (UPDATE pos_pay_link SET
                  payment = $payment, link = $link, amount_kurus = $amount,
                  state = $state, expires_at = <datetime>$expires
-             WHERE sale = type::record('pos_sale', $sale));
+             WHERE sale = type::record('pos_sale', $sale) AND state != 'paid');
              IF array::len($moved) = 0 {
                  CREATE pos_pay_link SET
                      sale = type::record('pos_sale', $sale),
@@ -210,13 +215,19 @@ async fn mark(ctx: &Ctx, sale: &str, state: &str) -> Result<()> {
     ctx.handle()
         .guarded(
             "UPDATE pos_pay_link SET state = $state
-             WHERE sale = type::record('pos_sale', $sale);",
+             WHERE sale = type::record('pos_sale', $sale) AND state != 'paid';",
         )
         .bind("sale", sale.to_string())
         .bind("state", state.to_string())
         .run()
         .await?;
     Ok(())
+}
+
+/// Nobody is asked to pay for what this till may not finish: the order is the
+/// till's, and its goods leave the shelf.
+fn may_ask_for_money(ctx: &Ctx) -> Result<()> {
+    ctx.ask_before_the_money("pos.open_pay_link", &["payment", "pos", "stock"])
 }
 
 fn payable(ctx: &Ctx) -> Result<()> {
@@ -229,13 +240,16 @@ fn payable(ctx: &Ctx) -> Result<()> {
     Ok(())
 }
 
-/// Close the draft for the amount the link was opened for, paid by card.
+/// Close the draft for the amount the link was opened for, paid by card. The
+/// customer has paid, so a refusal, such as a shelf that is read-only, leaves
+/// the link as it is: it holds the draft's lines and its amount, and settling
+/// it again finishes the sale, whichever session is open by then.
 async fn close(ctx: &Ctx, sale: &Sale, amount_kurus: i64) -> Result<Sale> {
     let (_, places) = counter::currency(ctx).await?;
     if kurus(sale.due, places)? != amount_kurus {
         return Err(AppError::new("pos.pay_amount"));
     }
-    let closed = counter::complete(
+    counter::complete_paid(
         ctx,
         Paying {
             id: sale.row.id.clone(),
@@ -245,9 +259,7 @@ async fn close(ctx: &Ctx, sale: &Sale, amount_kurus: i64) -> Result<Sale> {
             transfer: None,
         },
     )
-    .await?;
-    mark(ctx, &sale.row.id, "paid").await?;
-    counter::sale(ctx, &closed.row.id).await
+    .await
 }
 
 /// Open a pay link for the draft's total, or close the sale when the payment
@@ -261,6 +273,7 @@ pub async fn open(ctx: &Ctx, id: &str) -> Result<Sale> {
     if sale.row.lines.is_empty() {
         return Err(AppError::new("pos.no_lines"));
     }
+    may_ask_for_money(ctx)?;
     let (currency, places) = counter::currency(ctx).await?;
     let due = kurus(sale.due, places)?;
     let answer = port()?.open(ctx, &sale.row.id, due, &currency).await?;
@@ -289,6 +302,10 @@ pub async fn settle(ctx: &Ctx, ask: PayAsk) -> Result<Sale> {
     if sale.row.state == "completed" {
         return Ok(sale);
     }
+    if sale.row.state == "completing" && sale.pay_open {
+        ctx.refuse_read_only("stock", "pos.complete")?;
+        return counter::finish(ctx, &ask.id).await;
+    }
     if sale.row.state != "draft" {
         return Err(AppError::new("pos.not_a_draft"));
     }
@@ -298,8 +315,8 @@ pub async fn settle(ctx: &Ctx, ask: PayAsk) -> Result<Sale> {
     match row.state.as_str() {
         "paid" => return close(ctx, &sale, row.amount_kurus).await,
         "cancelled" => return Err(AppError::new("pos.pay_cancelled")),
-        "expired" => return Err(AppError::new("pos.pay_expired")),
-        "open" => {}
+        // An expiry is only the till's clock: the customer may have paid since.
+        "open" | "expired" => {}
         _ => return Err(AppError::new("pos.pay_none")),
     }
     // A payment that is already paid closes the sale even after the clock
@@ -312,6 +329,8 @@ pub async fn settle(ctx: &Ctx, ask: PayAsk) -> Result<Sale> {
         mark(ctx, &ask.id, "expired").await?;
         return Err(AppError::new("pos.pay_expired"));
     }
+    // Asking may be what takes the money, so what the sale needs is asked first.
+    may_ask_for_money(ctx)?;
     let pulled = port()?.pull(ctx, &row.payment).await?;
     match pulled.state.as_str() {
         "done" => close(ctx, &sale, pulled.amount_kurus).await,
@@ -329,10 +348,15 @@ pub async fn show(ctx: &Ctx, sale: &mut Sale) -> Result<()> {
     sale.pay_link.clear();
     sale.pay_qr.clear();
     sale.pay_open = false;
+    sale.paid_by = None;
     let Some(row) = held(ctx, &sale.row.id).await? else {
         return Ok(());
     };
-    if row.state != "open" {
+    if sale.row.state == "completing" || row.state != "open" {
+        // A stop after numbering leaves the finish button, without asking
+        // the customer to scan an already paid code.
+        sale.pay_open = row.state == "paid" && sale.row.state == "completing";
+        sale.paid_by = sale.pay_open.then_some(row.payment);
         return Ok(());
     }
     sale.pay_link.clone_from(&row.link);

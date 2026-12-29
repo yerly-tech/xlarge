@@ -11,6 +11,8 @@
 "employees.title.card" = "Mitarbeiter"
 "employees.title.details" = "Karte"
 "employees.title.reports" = "Unterstellte Mitarbeiter"
+"employees.action.review_account" = "Das Konto ist noch offen. Bei Bedarf schließen."
+"employees.action.review_card" = "Die Personalkarte ist noch offen. Bei Bedarf Austritt eintragen."
 "employees.action.leave" = "Als ausgeschieden markieren"
 "employees.action.rehire" = "Wieder einstellen"
 "employees.action.link_user" = "Konto verknüpfen"
