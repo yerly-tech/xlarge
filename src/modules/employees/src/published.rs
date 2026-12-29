@@ -32,7 +32,9 @@ pub fn wire() {
                 .and_then(|mut response| response.take(0))
             {
                 Ok(ids) => ids,
-                Err(err) if err.to_string().contains("does not exist") => Vec::new(),
+                Err(err) if err.to_string().contains("table 'employees' does not exist") => {
+                    Vec::new()
+                }
                 Err(err) => return Err(err.into()),
             };
             xlarge_platform::lookup::reply(ids)
