@@ -1,0 +1,1 @@
+- The stock valuation shows the updated average unit cost as soon as freight or a supplier's price difference changes the value on the shelf.

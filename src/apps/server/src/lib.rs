@@ -24,6 +24,8 @@ mod assets_walks;
 mod auth;
 mod background;
 #[cfg(test)]
+mod books_agree_walks;
+#[cfg(test)]
 mod books_walks;
 mod boot;
 mod budgets;

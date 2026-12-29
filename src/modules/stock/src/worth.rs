@@ -261,6 +261,7 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
                 let own = layers_by.get(&key).map(Vec::as_slice).unwrap_or(&[]);
                 let own_added = added_by.get(&key).map(Vec::as_slice).unwrap_or(&[]);
                 let extra = added_after(&last, own_added, &row.product, &row.company);
+                let value = last.on_hand_value + extra;
                 Some(Worth {
                     // A cheaper bill can take off more than the newest layers
                     // alone are worth; goods on a shelf are never below nought.
@@ -271,8 +272,16 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
                     sku: row.sku.unwrap_or_default(),
                     name: row.name.unwrap_or_default(),
                     qty: last.on_hand_qty,
-                    average: last.average,
-                    value: last.on_hand_value + extra,
+                    // Bills and freight can change the value between moves.
+                    // Keep an unknown cost unknown on an unpriced shelf.
+                    average: last.average.map(|known| {
+                        if extra.is_zero() {
+                            known
+                        } else {
+                            value / last.on_hand_qty
+                        }
+                    }),
+                    value,
                     unvalued: last.unvalued,
                 })
             })

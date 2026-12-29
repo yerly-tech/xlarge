@@ -13016,6 +13016,7 @@ dependencies = [
  "jsonschema",
  "libc",
  "mimalloc",
+ "proptest",
  "rust_decimal",
  "serde",
  "serde_json",

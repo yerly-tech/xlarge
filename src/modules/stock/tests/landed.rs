@@ -146,6 +146,43 @@ async fn weight(world: &World, sku: &str, kg: &str) -> Result<()> {
 }
 
 #[tokio::test]
+async fn valuation_updates_the_average_before_the_next_move() -> Result<()> {
+    let world = ready().await?;
+    let acid = receipt(&world, "ACID", "10", "1000").await?;
+    let freight = landed::add(
+        &world.handle,
+        &world.keeper,
+        "2026-10-02",
+        NewLanded {
+            code: "NAV-1".into(),
+            kind: "freight".into(),
+            method: "qty".into(),
+            amount: 2_000,
+            moves: vec![acid],
+            note: None,
+        },
+    )
+    .await?;
+    landed::post(
+        &world.ctx,
+        At {
+            id: freight.id,
+            version: freight.version,
+        },
+    )
+    .await?;
+    let worth = xlarge_module_stock::worth::on_day(
+        &world.handle,
+        chrono::NaiveDate::from_ymd_opt(2026, 10, 2).expect("a day"),
+        world.ctx.timezone(),
+    )
+    .await?;
+    assert_eq!(worth[0].value, d("1020"));
+    assert_eq!(worth[0].average, Some(d("102")));
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_landed_cost_is_spread_by_quantity_and_added_once() -> Result<()> {
     let world = ready().await?;
     let acid = receipt(&world, "ACID", "10", "1000").await?;
