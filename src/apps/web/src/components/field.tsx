@@ -4,7 +4,7 @@ import { createEffect, createMemo, createSignal, onCleanup, untrack } from "soli
 import { For, Show, type JSX } from "@solidjs/web";
 import { atPath, AUTOFILL, MORE, type AppError, type Component } from "../protocol";
 import { defaultOf, draftKey } from "../checks";
-import { typingIn } from "../typing";
+import { elsewhere, typingIn } from "../typing";
 import { Icon } from "../icons";
 import { FieldMark } from "../mark";
 import { closeCamera, hasCamera, openCamera, readFrom } from "../camera";
@@ -225,6 +225,87 @@ function ErrorMark(): JSX.Element {
   );
 }
 
+/**
+ * A box that takes a file.
+ *
+ * The bytes go up the moment one is chosen, and what the form sends is the
+ * attachment's id. Not at submit: a file that fails to arrive should say so
+ * beside the box that asked for it, while the person is still looking at it,
+ * rather than as a refusal of the whole form after everything else was filled
+ * in. What it holds is kept beside the draft it writes into (`files.ts`), so a
+ * box drawn again, on a wizard's step gone back to, still says which file it
+ * has, and one whose draft sends something else says none.
+ */
+function FileBox(props: {
+  component: Component;
+  ctx: RenderContext;
+  id: string;
+  describedBy?: string;
+  invalid: boolean;
+}): JSX.Element {
+  const p = () => props.component.properties ?? {};
+  const name = () => String(p().field);
+  const held = () => props.ctx.files.held()[name()];
+  const sending = () => held()?.id === null;
+  const file = createMemo(() => held()?.file);
+  // The file that arrived, which is what the form would send.
+  const carried = () => (sending() ? null : (file()?.name ?? null));
+  const fileId = untrack(() => `${props.id}-file`);
+  let box: HTMLInputElement | undefined;
+  createEffect(
+    () => file(),
+    (file) => {
+      if (!box) return;
+      if (!file) {
+        // The box shows the name of what was chosen, and it is not attached.
+        box.value = "";
+        return;
+      }
+      // A browser fires no change when the file from the same place is chosen
+      // again, so a corrected one would never go up. The box is given a copy
+      // that came from no place: it still says the name, to the eye and to a
+      // screen reader, and any choice is a new one.
+      const copy = new DataTransfer();
+      copy.items.add(new File([file], file.name, { type: file.type }));
+      box.files = copy.files;
+    },
+  );
+  return (
+    <div class="flex min-w-0 flex-col">
+      <input
+        ref={(element) => {
+          box = element;
+        }}
+        id={props.id}
+        type="file"
+        name={name()}
+        class="max-w-full text-sm text-xl-navy file:me-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-xl-blue-tint file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-xl-blue"
+        accept={p().accept ? String(p().accept) : undefined}
+        aria-invalid={props.invalid ? "true" : undefined}
+        aria-describedby={[props.describedBy, carried() ? fileId : undefined].filter(Boolean).join(" ") || undefined}
+        disabled={sending()}
+        onChange={(event) =>
+          void props.ctx.files.take(name(), event.currentTarget.files?.[0], String(p().retention))
+        }
+      />
+      {/* Drawn while it is empty too: a screen reader says what changes in
+          a status that was already there, not one that appears. */}
+      <div role="status" class="min-w-0 text-xs text-xl-muted [overflow-wrap:anywhere]">
+        <Show when={sending()}>
+          <p class="mt-1.5">{props.ctx.t("file.on_its_way")}</p>
+        </Show>
+        <Show when={carried()}>
+          {(kept) => (
+            <p id={fileId} class="mt-1.5">
+              {kept()}
+            </p>
+          )}
+        </Show>
+      </div>
+    </div>
+  );
+}
+
 /** One id per box on the page. A field's id in its surface is not unique once
  *  two surfaces are open, and the label has to name this box and no other. */
 let nextFieldId = 0;
@@ -234,11 +315,6 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
   // What the box starts at: its default, or what the screen holds where the
   // default points (spec 038).
   const fallback = () => defaultOf(p(), props.ctx.model());
-  // A file on its way, and the name of the one that arrived. Both are this
-  // box's own: nothing about them belongs in the draft, which holds what is
-  // sent, and what is sent is the attachment's id.
-  const [sending, setSending] = createSignal(false);
-  const [carried, setCarried] = createSignal<string | null>(null);
   const name = () => String(p().field);
   const error = () => props.ctx.errors()[name()];
   const required = () => ((p().checks as string[] | undefined) ?? []).includes("required");
@@ -327,7 +403,8 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
   // is for the eye and is not read (spec 213, 2B). The words are the ones a
   // blank box is refused with; while a refusal shows, it is what is read.
   // The person is taken to it unless they are already typing somewhere else:
-  // then it is said under its own box and waits there.
+  // then it is said under its own box and waits there. So does one that comes
+  // late, wherever they went.
   createEffect(error, (refused) => {
     if (!refused) return;
     requestAnimationFrame(() => {
@@ -335,6 +412,7 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
       if (error() !== refused || !field?.getClientRects().length) return;
       const typing = typingIn();
       if (typing && typing !== field) return;
+      if (refused.late && elsewhere(field)) return;
       if (Object.keys(props.ctx.errors())[0] !== name()) return;
       field.focus({ preventScroll: true });
       field.scrollIntoView({ block: "center" });
@@ -552,6 +630,8 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
             looks exactly like a picker that worked. */}
         {/* The label's `for` names the dropdown — what the form sends. The
             box beside it has a name of its own, and so does "more". */}
+        {/* Only a single picker binds value. Even assigning undefined to
+            a multiple select clears the marks its options just set. */}
         <div class="flex gap-2">
           <select
             id={fieldId}
@@ -561,9 +641,11 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
             aria-label={said()}
             multiple={p().input === "records" ? true : undefined}
             size={p().input === "records" ? 6 : undefined}
-            value={p().input === "record" ? String(props.ctx.draft()[name()] ?? fallback() ?? "") : undefined}
+            {...(p().input === "record"
+              ? { value: String(props.ctx.draft()[name()] ?? fallback() ?? "") }
+              : {})}
             aria-invalid={error() ? "true" : undefined}
-          aria-describedby={describedBy()}
+            aria-describedby={describedBy()}
             onChange={(event) => {
               if (p().input === "records") {
                 props.ctx.setDraft(
@@ -577,7 +659,7 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
               setChosen(offered().find((row) => String(row[String(p().value)]) === picked) ?? null);
             }}
           >
-            <option value="">—</option>
+            <Show when={p().input === "record"}><option value="">—</option></Show>
             <For each={offered()} keyed={(row) => String(row.id ?? row[String(p().value)])}>
               {(row) => {
                 // Read in the markup: a For callback is an owner, not a tracking
@@ -644,49 +726,13 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
         </Show>
       </Show>
       <Show when={p().input === "file"}>
-        {/* The bytes go up the moment one is chosen, and what the form sends
-            is the attachment's id. Not at submit: a file that fails to arrive
-            should say so beside the box that asked for it, while the person is
-            still looking at it, rather than as a refusal of the whole form
-            after everything else was filled in. */}
-        <input
+        <FileBox
+          component={props.component}
+          ctx={props.ctx}
           id={fieldId}
-          type="file"
-          name={name()}
-          class="text-sm text-xl-navy file:me-3 file:cursor-pointer file:rounded-lg file:border-0 file:bg-xl-blue-tint file:px-3 file:py-1.5 file:text-sm file:font-semibold file:text-xl-blue"
-          accept={p().accept ? String(p().accept) : undefined}
-          aria-invalid={error() ? "true" : undefined}
-          aria-describedby={describedBy()}
-          disabled={sending()}
-          onChange={async (event) => {
-            const box = event.currentTarget;
-            const chosen = box.files?.[0];
-            props.ctx.setDraft(name(), undefined);
-            setCarried(null);
-            if (!chosen) return;
-            setSending(true);
-            props.ctx.setBusy(true);
-            try {
-              const id = await props.ctx.upload(chosen, String(p().retention));
-              props.ctx.setDraft(name(), id);
-              setCarried(chosen.name);
-            } catch (refused) {
-              // The box itself shows the name of what was chosen, and it is not
-              // attached. Emptied, it also takes the same file again.
-              box.value = "";
-              props.ctx.refuse({ [name()]: refused as AppError });
-            } finally {
-              setSending(false);
-              props.ctx.setBusy(false);
-            }
-          }}
+          describedBy={describedBy()}
+          invalid={error() !== undefined}
         />
-        <Show when={sending()}>
-          <span class="text-xs text-xl-muted">{props.ctx.t("file.on_its_way")}</span>
-        </Show>
-        <Show when={carried()}>
-          {(kept) => <span class="text-xs text-xl-muted">{kept()}</span>}
-        </Show>
       </Show>
       <Show when={error()}>
         {(err) => (

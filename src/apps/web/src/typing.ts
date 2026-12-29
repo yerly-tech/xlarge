@@ -29,13 +29,19 @@ if (typeof document !== "undefined") {
 }
 
 const BOX =
-  "input:not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]):not([type=file]), textarea, select, [contenteditable=true]";
+  "input:not([type=button]):not([type=submit]):not([type=checkbox]):not([type=radio]), textarea, select, [contenteditable=true]";
 
 /** The box somebody entered or typed in since a form was last sent, or none.
  *  Pressing Enter in a box sends its form, and is not typing in it. */
 export function typingIn(): HTMLElement | null {
   const active = document.activeElement;
   return touched > sent && active instanceof HTMLElement && active.matches(BOX) ? active : null;
+}
+
+/** Whether the cursor is somewhere, and not in this box. */
+export function elsewhere(box: Element | null): boolean {
+  const active = document.activeElement;
+  return active !== null && active !== document.body && active !== box;
 }
 
 /** Do this now, or, while somebody is typing, once they leave their box. */

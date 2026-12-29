@@ -11,14 +11,33 @@
 //           |          | sent next, when it is    |                          |        | was sent; else typed, and    | what was asked for next is
 //           |          | not what is being sent   |                          |        | what was asked for next goes | sent all the same
 //
-// An answer finds its own `Draft` or nothing: a box closed, or closed and
-// opened again, is not the one that was sent.
+// A file on its way is one more thing it waits for, and nothing is sent
+// meanwhile:
+//
+//   state   | left             | Escape           | the file arrived      | the file was refused, or lost
+//   --------|------------------|------------------|-----------------------|---------------------------------
+//   waiting | waiting, left    | closed; the file | typed                 | at rest, with the reason said
+//           |                  | is forgotten     |                       |
+//   waiting, left              |                  | sending               | the same
+//
+// The `Draft` is the surface's and not the box's (`corrections`). The page is
+// read again under it, by a save beside it or by a colleague's, and may be drawn
+// from other controls: its row then takes it up where it was. When another
+// screen is opened, one that waits for its file or its answer goes on, and
+// every other is dropped. What is refused with no box left to say it at is said
+// on the page, by the name of its row.
+//
+// An answer, and a file, finds its own `Draft` or nothing: a box closed, or
+// closed and opened again, is not the one that was sent.
 
-import { createMemo, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { type AppError, type Component } from "../protocol";
 import { draftKey, refusals, typedInto, withDefaults } from "../checks";
+import { asBefore } from "../drafts";
+import type { FileShelf } from "../files";
 import { Icon } from "../icons";
+import { token } from "../session";
 import { type RenderContext, value, type Shape, cell, linkWord, Cell } from "../renderer";
 import { Field } from "./field";
 
@@ -33,11 +52,21 @@ type Edit = Record<string, unknown> & { input: string; field?: string };
 
 type Row = Shape & { label: string; edit?: Edit };
 
+/** What is written in a box, or sent from it, by the name of its field. */
+type Values = Record<string, unknown>;
+
 /** One opening of a box. `value` and `version` are what the person changes:
  *  the record's when it opened, for the screen is read again under it, and
  *  after a save of its own what that save made. `shown` is how the page writes
  *  that value. */
-type Draft = {
+export type Draft = {
+  /** The box, and the action that saves what is in it. */
+  box: Component;
+  update: string;
+  /** The session it was opened in: nothing of it is saved in another's. */
+  by: string | null;
+  /** The record as the page last showed it. */
+  record: Values;
   value: unknown;
   shown: unknown;
   version: unknown;
@@ -49,6 +78,23 @@ type Draft = {
   next?: Record<string, unknown>;
   /** What was last sent and not saved. */
   tried?: { value: unknown; version: unknown };
+  /** What stands in the box, and what it was refused for. */
+  held: () => Values;
+  setHeld: (values: Values) => void;
+  refused: () => AppError | null;
+  setRefused: (refusal: AppError | null) => void;
+  saving: () => boolean;
+  setSaving: (saving: boolean) => void;
+  /** The file in it, on its way or arrived. */
+  files: FileShelf;
+  /** Where the page draws it. Nowhere, once the page has no such row. */
+  at?: HTMLElement;
+  /** The person is in it. */
+  here: boolean;
+  /** Closed: `over` for what comes later, `open` for the page. */
+  over: boolean;
+  open: () => boolean;
+  shut: () => void;
 };
 
 /** The formats a row of dates is written in. */
@@ -72,11 +118,12 @@ function Detail(props: { component: Component; ctx: RenderContext }): JSX.Elemen
   const record = createMemo(() => (value(p().record, props.ctx) as Record<string, unknown>) ?? {});
   const update = () => (typeof p().update === "string" ? String(p().update) : null);
   const correctable = (row: Row) => update() !== null && row.edit !== undefined;
-  const rows = createMemo(() => {
+  const rows = createMemo<Row[]>((before) => {
     // The rows are the screen's, or — for the fields of the workspace's own
     // (spec 134) — read with the record, at a path into what the screen read.
     const listed = value(p().rows, props.ctx);
-    const all = (Array.isArray(listed) ? (listed as Row[]) : null) ?? [];
+    // Read again and still the same row, it is not drawn again.
+    const all = asBefore(before ?? [], Array.isArray(listed) ? (listed as Row[]) : [], (row) => row.field);
     if (!p().skipEmpty) return all;
     // A value that may be filled in is shown empty: left out, there would be
     // nowhere to click to fill it.
@@ -127,7 +174,7 @@ function Detail(props: { component: Component; ctx: RenderContext }): JSX.Elemen
                 <dt class="xl-detail-label">{props.ctx.t(row.label)}</dt>
                 <dd class="xl-detail-value">
                   <Show when={correctable(row)} fallback={<Said row={row} record={record()} ctx={props.ctx} />}>
-                    <Correctable row={row} update={update() ?? ""} record={record()} ctx={props.ctx} />
+                    <Correctable of={props.component.id} row={row} update={update() ?? ""} record={record()} ctx={props.ctx} />
                   </Show>
                 </dd>
               </>
@@ -177,141 +224,293 @@ function Said(props: {
  * file.
  */
 function Correctable(props: {
+  /** The detail it is a row of. */
+  of: string;
   row: Row;
   update: string;
-  record: Record<string, unknown>;
+  record: Values;
   ctx: RenderContext;
 }): JSX.Element {
+  const ctx = untrack(() => props.ctx);
   const edit = () => props.row.edit ?? { input: "text" };
   // What the action calls the value, and so what the box holds.
   const name = () => String(edit().field ?? props.row.field);
-  const [open, setOpen] = createSignal(false);
-  const [held, setHeld] = createSignal<Record<string, unknown>>({});
-  const [refused, setRefused] = createSignal<AppError | null>(null);
-  const [saving, setSaving] = createSignal(false);
-  // The open box. Kept beside the signals and read by the event handlers: a box
-  // taken out of the page gives up its focus on the way out, and that is not
-  // the person leaving it.
-  let draft: Draft | null = null;
-  let area: HTMLDivElement | undefined;
-  // Drawn again from other controls, the box goes: that is no leaving either.
-  onCleanup(() => {
-    draft = null;
-  });
-
   const box = (): Component => ({
     id: `${props.row.field}.edit`,
     componentType: "Field",
     properties: { ...edit(), field: name(), label: props.row.label, bare: true },
   });
-  // A form's box with a draft and a refusal of its own: what is typed here is
-  // nobody else's, and a refusal is this value's.
-  const local: RenderContext = {
-    ...props.ctx,
-    draft: held,
-    setDraft: (field, typed) => {
-      props.ctx.began();
-      setHeld(typedInto(held(), field, typed));
-    },
-    errors: () => {
-      const said = refused();
-      return said ? { [name()]: said } : {};
-    },
-    refuse: (errors) => setRefused(Object.values(errors)[0] ?? null),
-  };
-  const current = () => props.record[name()];
+  const fieldOf = (mine: Draft) => String(mine.box.properties?.field);
+  const isFile = () => edit().input === "file";
   const same = (one: unknown, other: unknown) => String(one ?? "") === String(other ?? "");
+
+  // This row's own, on this screen and about this record.
+  const place = () => JSON.stringify([ctx.surface(), props.of, props.row.field, props.record.id]);
+  const [draft, setDraft] = createSignal<Draft | null>(untrack(() => ctx.corrections.get(place()) ?? null));
+  const drawn = () => {
+    const mine = draft();
+    return mine?.open() ? mine : null;
+  };
+  // What the page shows now, for as long as it is this record's page.
+  createEffect(
+    () => [draft(), props.record, place()] as const,
+    ([mine, record, at]) => {
+      if (mine && ctx.corrections.get(at) === mine) mine.record = record;
+    },
+  );
 
   function begin(): void {
     const component = box();
-    draft = { value: current(), shown: current(), version: props.record.version };
-    props.ctx.began();
-    setHeld({ [draftKey(component)]: draft.value });
-    setRefused(null);
-    setSaving(false);
-    setOpen(true);
-    // The box has the cursor at once, as a dialog's first box has.
-    queueMicrotask(() => {
-      area?.querySelector<HTMLElement>(
-        "input:not([type=hidden]), select, textarea, [contenteditable]",
-      )?.focus();
-    });
+    const record = props.record;
+    const value = record[name()];
+    const [held, setHeld] = createSignal<Values>({ [draftKey(component)]: value });
+    const [refused, setRefused] = createSignal<AppError | null>(null);
+    const [saving, setSaving] = createSignal(false);
+    const [open, setOpen] = createSignal(true);
+    const mine: Draft = {
+      box: component,
+      update: props.update,
+      by: token(),
+      record,
+      value,
+      shown: value,
+      version: record.version,
+      held,
+      setHeld,
+      refused,
+      setRefused,
+      saving,
+      setSaving,
+      files: ctx.files.apart({
+        draft: held,
+        setDraft: (field, value) => setHeld((current) => ({ ...current, [field]: value })),
+        mark: (_, refusal) => (refusal ? refuse(mine, refusal) : setRefused(null)),
+      }),
+      here: true,
+      over: false,
+      open,
+      shut: () => setOpen(false),
+    };
+    const at = place();
+    ctx.corrections.set(at, mine);
+    ctx.began();
+    setDraft(mine);
   }
 
-  function close(): void {
+  function enter(mine: Draft): void {
+    const found = mine.at?.querySelector<HTMLElement>(
+      "input:not([type=hidden]), select, textarea, [contenteditable]",
+    );
+    found?.focus();
+    // A box that is off takes no focus, and its row holds it.
+    if (!mine.at?.contains(document.activeElement)) mine.at?.focus();
+  }
+
+  /** No longer anybody's: what is on its way for it is forgotten. */
+  function drop(mine: Draft): void {
+    mine.over = true;
+    for (const [at, each] of ctx.corrections) if (each === mine) ctx.corrections.delete(at);
+    mine.shut();
+  }
+
+  function close(mine: Draft): void {
     // The keyboard goes back to the value, unless it already went elsewhere.
-    const place = area?.contains(document.activeElement) ? area.parentElement : null;
-    draft = null;
-    setOpen(false);
-    setRefused(null);
+    const place = mine.at?.contains(document.activeElement) ? mine.at.parentElement : null;
+    drop(mine);
     queueMicrotask(() => place?.querySelector<HTMLElement>("button, [role=button]")?.focus());
   }
 
+  /** A refusal that came after the asking: at the box, or, with no box left on
+   *  the page, on the page itself. */
+  function refuse(mine: Draft, refusal: AppError): void {
+    mine.setRefused({ ...refusal, late: true });
+    if (mine.at || mine.over) return;
+    drop(mine);
+    // Never to somebody else who signed in here since.
+    if (token() === null || token() === mine.by) ctx.notSaved(String(mine.box.properties?.label), refusal);
+  }
+
+  // The box is off while its file goes up, and a box that is switched off drops
+  // the focus with nobody having left it. The row holds it meanwhile; somebody
+  // who did leave has their file saved when it arrives.
+  const takeFile = (mine: Draft): FileShelf["take"] => async (...chosen) => {
+    ctx.began();
+    mine.at?.focus();
+    const became = await mine.files.take(...chosen);
+    if (became === "dropped" || mine.over) return became;
+    // A file that did not arrive changes nothing: the record keeps its value.
+    if (became === "refused") mine.setHeld({ [fieldOf(mine)]: mine.record[fieldOf(mine)] });
+    if (mine.at?.contains(document.activeElement)) enter(mine);
+    else if (became === "held") void save(mine);
+    return became;
+  };
+
+  // A form's box with a draft and a refusal of its own: what is typed here is
+  // nobody else's, and a refusal is this value's.
+  const local = (mine: Draft): RenderContext => ({
+    ...ctx,
+    draft: mine.held,
+    setDraft: (field, typed) => {
+      ctx.began();
+      mine.setHeld(typedInto(mine.held(), field, typed));
+    },
+    errors: () => {
+      const said = mine.refused();
+      return said ? { [fieldOf(mine)]: said } : {};
+    },
+    refuse: (errors) => mine.setRefused(Object.values(errors)[0] ?? null),
+    files: { ...mine.files, take: takeFile(mine) },
+  });
+
   /** Save what `text` holds, which is what the box held when it was asked. */
-  async function save(text = held(), leaving = false): Promise<void> {
-    const mine = draft;
-    if (!mine) return;
-    const fields = [box()];
-    const key = draftKey(fields[0]!);
+  async function save(mine: Draft, text = mine.held(), leaving = false): Promise<void> {
+    if (mine.over || mine.files.waiting()) return;
+    // Its file arrived after the session it was chosen in.
+    if (mine.by !== token()) return refuse(mine, { code: "shell.failed" });
+    const fields = [mine.box];
+    const key = draftKey(mine.box);
+    const field = fieldOf(mine);
     if (mine.sent) {
       mine.next = same(text[key], mine.sent[key]) ? undefined : text;
       return;
     }
     // Closed only on what was asked about: what was typed since stays.
     const done = () => {
-      if (same(held()[key], text[key])) close();
+      if (same(mine.held()[key], text[key])) close(mine);
     };
     // Nothing typed, or typed back to what it was.
     if (!mine.before && same(text[key], mine.value)) return done();
     // The box's own checks first, on the box, the way a form's are.
     const checked = Object.values(refusals(fields, text))[0];
     if (checked) {
-      setRefused(checked);
+      if (mine.at) mine.setRefused(checked);
+      else refuse(mine, checked);
       return;
     }
-    const typed = withDefaults(fields, text)[name()];
+    const typed = withDefaults(fields, text)[field];
     // A page not read again since this box's own save shows what was there
     // before it: typing that again is a change.
-    const fresh = !mine.before || props.record.version !== mine.before.version;
-    if ((mine.before && same(typed, mine.value)) || (fresh && same(typed, current()))) return done();
+    const fresh = () => !mine.before || mine.record.version !== mine.before.version;
+    if ((mine.before && same(typed, mine.value)) || (fresh() && same(typed, mine.record[field]))) return done();
     // The same value still: another field of the record may have moved on,
     // often by this person's own last correction, and that is no conflict.
-    const version = fresh && same(current(), mine.shown) ? props.record.version : props.ctx.since(props.record.id, mine.version);
+    const over = () =>
+      ctx.since(mine.record.id, fresh() && same(mine.record[field], mine.shown) ? mine.record.version : mine.version);
+    let version = over();
     // Enter asks again, whatever came of it before. Leaving says it once.
     if (leaving && mine.tried && same(typed, mine.tried.value) && mine.tried.version === version) return;
     mine.sent = text;
-    setSaving(true);
-    const saved = await props.ctx
-      .correct(props.update, {
-        id: props.record.id,
-        version,
-        // An emptied box clears the value (contract rule 17).
-        [name()]: typed === "" || typed === undefined ? null : typed,
+    mine.setSaving(true);
+    const saved = await ctx
+      .correct(mine.update, mine.record.id, () => {
+        version = over();
+        return {
+          id: mine.record.id,
+          version,
+          // An emptied box clears the value (contract rule 17).
+          [field]: typed === "" || typed === undefined ? null : typed,
+        };
       })
       .catch((): Awaited<ReturnType<RenderContext["correct"]>> => ({ error: { code: "db.unreachable" } }));
-    if (draft !== mine) return;
+    if (mine.over) return;
     const next = mine.next;
     mine.sent = mine.next = undefined;
-    setSaving(false);
-    setRefused(saved.error ?? null);
+    mine.setSaving(false);
     if (saved.error) {
       mine.tried = { value: typed, version };
+      if (next) mine.setRefused({ ...saved.error, late: true });
+      else refuse(mine, saved.error);
     } else {
-      const now = props.record.version;
+      mine.setRefused(null);
+      const now = mine.record.version;
       const read = saved.version === undefined ? now !== version : now === saved.version;
       mine.value = typed;
-      mine.shown = read ? current() : typed;
+      mine.shown = read ? mine.record[field] : typed;
       mine.version = saved.version ?? now;
       mine.before = { version };
       mine.tried = undefined;
     }
-    if (next) return save(next);
+    if (next) return save(mine, next);
     if (!saved.error) done();
+  }
+
+  /** The box on the page: this drawing of it, which may not be the last. */
+  function Box(own: { mine: Draft }): JSX.Element {
+    const mine = untrack(() => own.mine);
+    let area: HTMLDivElement | undefined;
+    untrack(() => {
+      mine.box = box();
+    });
+    // The box has the cursor at once, as a dialog's first box has. Drawn again
+    // from other controls, it goes and comes back with the person in it. A box taken out of the page gives up its focus on the way
+    // out, and that is not the person leaving it.
+    if (mine.here) queueMicrotask(() => mine.here && mine.at === area && enter(mine));
+    onCleanup(() => {
+      if (mine.at === area) mine.at = undefined;
+    });
+    return (
+      <div
+        ref={(element) => {
+          area = element;
+          mine.at = element;
+        }}
+        tabindex={isFile() ? -1 : undefined}
+        class="flex flex-col gap-2 py-0.5"
+        aria-busy={mine.saving() ? "true" : undefined}
+        onFocusIn={() => {
+          mine.here = true;
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            close(mine);
+            return;
+          }
+          // Several lines, and rich text, take Enter as a new line; Ctrl or
+          // Cmd with it saves.
+          const target = event.target;
+          const lines =
+            target instanceof HTMLTextAreaElement ||
+            (target instanceof HTMLElement && target.isContentEditable);
+          if (event.key === "Enter" && (!lines || event.ctrlKey || event.metaKey)) {
+            event.preventDefault();
+            // An IME confirming Enter is not a save; Safari reports 229.
+            if (event.isComposing || event.keyCode === 229) return;
+            void save(mine);
+          }
+        }}
+        onFocusOut={(event) => {
+          if (mine.at !== area) return;
+          // Leaving the box, not moving inside it: a picker's list and the
+          // search beside it are one box.
+          const next = event.relatedTarget;
+          if (next instanceof Node && area?.contains(next)) return;
+          // The browser's own window of files takes the focus from the page,
+          // and the box keeps it in the page.
+          if (isFile() && area?.contains(document.activeElement)) return;
+          mine.here = false;
+          // Nor is a dialog that opened by itself and took the cursor: it
+          // gives it back, and half a number is not saved meanwhile.
+          const dialog = next instanceof Element ? next.closest("[role=dialog]") : null;
+          if (dialog && !dialog.contains(area ?? null)) return;
+          void save(mine, mine.held(), true);
+        }}
+      >
+        <Field component={mine.box} ctx={local(mine)} />
+        <Show when={mine.refused()?.field === "version"}>
+          <button type="button" class="xl-button self-start" onClick={() => ctx.again()}>
+            {ctx.t("detail.read_again")}
+          </button>
+        </Show>
+      </div>
+    );
   }
 
   return (
     <Show
-      when={open()}
+      when={drawn()}
+      keyed
       fallback={
         <Show
           when={props.row.format === "html"}
@@ -382,49 +581,7 @@ function Correctable(props: {
         </Show>
       }
     >
-      <div
-        ref={(element) => (area = element)}
-        class="flex flex-col gap-2 py-0.5"
-        aria-busy={saving() ? "true" : undefined}
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            close();
-            return;
-          }
-          // Several lines, and rich text, take Enter as a new line; Ctrl or
-          // Cmd with it saves.
-          const target = event.target;
-          const lines =
-            target instanceof HTMLTextAreaElement ||
-            (target instanceof HTMLElement && target.isContentEditable);
-          if (event.key === "Enter" && (!lines || event.ctrlKey || event.metaKey)) {
-            event.preventDefault();
-            // An IME confirming Enter is not a save; Safari reports 229.
-            if (event.isComposing || event.keyCode === 229) return;
-            void save();
-          }
-        }}
-        onFocusOut={(event) => {
-          // Leaving the box, not moving inside it: a picker's list and the
-          // search beside it are one box.
-          const next = event.relatedTarget;
-          if (next instanceof Node && area?.contains(next)) return;
-          // Nor is a dialog that opened by itself and took the cursor: it
-          // gives it back, and half a number is not saved meanwhile.
-          const dialog = next instanceof Element ? next.closest("[role=dialog]") : null;
-          if (dialog && !dialog.contains(area ?? null)) return;
-          void save(held(), true);
-        }}
-      >
-        <Field component={box()} ctx={local} />
-        <Show when={refused()?.field === "version"}>
-          <button type="button" class="xl-button self-start" onClick={() => props.ctx.again()}>
-            {props.ctx.t("detail.read_again")}
-          </button>
-        </Show>
-      </div>
+      {(mine) => <Box mine={mine} />}
     </Show>
   );
 }

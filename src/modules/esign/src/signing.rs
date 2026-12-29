@@ -18,7 +18,7 @@ use xlarge_platform::page::{Cursor, Listing, Page};
 use crate::model::{Checked, Filter, Published, Sign, Signature};
 
 const KEY: &str = "the";
-const FIELDS: &str = "record::id(id) AS id, document_kind, document_id, digest, \
+const FIELDS: &str = "record::id(id) AS id, document_kind, document_id, company_name, digest, \
      sig AS signature, record::id(signer) AS signer, signer_name, meaning, at, chain, kind";
 
 /// sha256 of the bytes that were signed, as 64 hex digits.
@@ -325,6 +325,16 @@ async fn write_signature(
     let pair = open_pair(sealing_key()?, &row)?;
     let sig = base64::engine::general_purpose::STANDARD.encode(pair.sign(bytes).as_ref());
     let digest = digest(bytes);
+    // Only the issuer explicitly printed by the source. Neither the current
+    // workspace nor the signer's company identifies a historical document.
+    // Text in the document's own object, as long as the signer's name may be.
+    let company_name = serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()
+        .and_then(|document| {
+            let name = document.as_object()?.get("companyName")?.as_str()?.trim();
+            let kept: String = name.chars().take(200).collect();
+            Some(kept.trim_end().to_owned()).filter(|name| !name.is_empty())
+        });
     let user = xlarge_platform::identity::get_by_id(ctx.handle(), ctx.actor()).await?;
     let name: String = user.name.chars().take(200).collect();
     if name.trim().is_empty() {
@@ -354,13 +364,15 @@ async fn write_signature(
     ctx.handle()
         .guarded(
             "CREATE type::record('signature', $id) SET
-                 document_kind = $kind, document_id = $document, digest = $digest, sig = $sig,
+                 document_kind = $kind, document_id = $document,
+                 company_name = $company_name ?? NONE, digest = $digest, sig = $sig,
                  signer = type::record('app_user', $signer), signer_name = $name,
                  meaning = $meaning, at = <datetime>$at, chain = $chain, kind = 'ordinary';",
         )
         .bind("id", &id)
         .bind("kind", kind)
         .bind("document", document_id)
+        .bind("company_name", company_name)
         .bind("digest", &digest)
         .bind("sig", &sig)
         .bind("signer", ctx.actor())
@@ -427,6 +439,7 @@ pub async fn verify(ctx: &Ctx, id: &str) -> Result<Checked> {
         id: row.id,
         document_kind: row.document_kind,
         document_id: row.document_id,
+        company_name: row.company_name,
         digest: row.digest,
         signer_name: row.signer_name,
         meaning: row.meaning,

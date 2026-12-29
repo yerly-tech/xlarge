@@ -25,6 +25,8 @@ DEFINE FIELD OVERWRITE document_kind ON signature TYPE string
     ASSERT $value INSIDE ['report', 'certificate', 'review', 'validation', 'calibration', 'notebook'];
 DEFINE FIELD OVERWRITE document_id ON signature TYPE string
     ASSERT string::len($value) > 0 AND string::len($value) <= 80;
+-- The issuer printed on the signed document, absent on older signatures.
+DEFINE FIELD OVERWRITE company_name ON signature TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE digest ON signature TYPE string
     ASSERT string::matches($value, '^[0-9a-f]{64}$');
 DEFINE FIELD OVERWRITE sig ON signature TYPE string
