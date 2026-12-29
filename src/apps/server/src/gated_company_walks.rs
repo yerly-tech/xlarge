@@ -695,6 +695,15 @@ async fn a_request_waits_in_its_records_company_by_every_name() {
             "documents.post_letter",
             json!({ "file": "x", "subject": format!("invoice:{}", invoice.as_str().expect("id")) }),
         ),
+        // Words of a person's own, and a number no record goes by.
+        (
+            "documents.post_letter",
+            json!({ "file": "x", "invoice": invoice, "subject": "Reminder: please pay" }),
+        ),
+        (
+            "documents.post_letter",
+            json!({ "file": file[0], "subject": "invoice:INV-2026-0001" }),
+        ),
         (
             "accounting.post_accrual",
             json!({ "id": preview.to_string(), "journal": "general" }),
