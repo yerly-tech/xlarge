@@ -1,0 +1,16 @@
+surface = "employees.account_card"
+title = "employees.title.card"
+fills = "identity.person#staff"
+
+[[reads]]
+action = "employees.open_card"
+key = "openCard"
+about = "id"
+
+[[components]]
+id = "root"
+type = "Button"
+label = "employees.action.review_card"
+action = "screen:employees.card"
+context = { id = "/openCard" }
+when = "/openCard"

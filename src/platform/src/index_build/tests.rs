@@ -625,7 +625,7 @@ async fn a_queued_start_conflicts_with_the_final_version_write() -> Result<()> {
 
     // Hold the old start open across the real version 3 check and write.
     let index = index_of(CHANGED);
-    let tx = h.conn().clone().begin().await?;
+    let tx = surrealdb::Surreal::clone(h.conn()).begin().await?;
     let mut start = tx
         .query(start_statement(&index))
         .bind(("module", "sample"))

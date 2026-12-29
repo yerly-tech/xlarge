@@ -135,21 +135,36 @@ fn figures(rows: &[SaleRow], places: u32) -> Figures {
     }
 }
 
+/// The sales a session's report counts: its own, and the ones of the same till
+/// that were completed after their own session had closed and since the till
+/// last closed one. Those were paid by a link and finished late
+/// (`completion::complete_paid`); each is in the first report after it, and a
+/// session that has closed takes no more of them.
 async fn completed_of(handle: &Handle, session: &str) -> Result<Vec<SaleRow>> {
     let _wall = handle.company_read();
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {SALE_FIELDS} FROM pos_sale
-             WHERE till_session = type::record('pos_session', $session_id) AND state = 'completed'{READ_AND}"
+            "LET $here = type::record('pos_session', $session_id);
+             LET $till = (SELECT VALUE till FROM $here WHERE state = 'open')[0];
+             LET $last = (SELECT VALUE closed_at FROM pos_session
+                 WHERE till = $till AND state = 'closed' AND id != $here
+                 ORDER BY closed_at DESC LIMIT 1)[0];
+             SELECT {SALE_FIELDS} FROM pos_sale
+             WHERE state = 'completed'
+                   AND (till_session = $here
+                        OR ($till != NONE AND till = $till AND $last != NONE AND completed_at > $last
+                            AND till_session.state = 'closed'
+                            AND till_session.closed_at < completed_at
+                            AND id IN (SELECT VALUE sale FROM pos_pay_link WHERE state = 'paid'))){READ_AND}"
         ))
         .bind(("session_id", session.to_string()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    response.take(0).map_err(AppError::from)
+    response.take(3).map_err(AppError::from)
 }
 
 async fn z_of(handle: &Handle, session: &str) -> Result<Option<ZRow>> {
@@ -420,13 +435,27 @@ pub async fn open_session(ctx: &Ctx, input: NewSession) -> Result<Session> {
 
 /// Close a session with the cash counted out of the drawer: the difference is
 /// posted once, and the Z report is written and kept.
+///
+/// Every sale moves the session's version, so the screen it is closed from is
+/// often older than it. That refuses nobody: the figures are the session's own
+/// when it closes, and a sale completed meanwhile has them read again.
 pub async fn close_session(ctx: &Ctx, closing: Closing) -> Result<ZReport> {
+    for _ in 0..5 {
+        match close_as_it_is(ctx, &closing).await {
+            Err(err) if err.code == "pos.stale" => {}
+            answered => return answered,
+        }
+    }
+    Err(stale(&closing.id))
+}
+
+async fn close_as_it_is(ctx: &Ctx, closing: &Closing) -> Result<ZReport> {
     let handle = ctx.handle();
     let now = session_row(handle, &closing.id).await?;
     if now.state != "open" {
         return Err(AppError::new("pos.session_closed"));
     }
-    if now.version != closing.version {
+    if closing.version > now.version {
         return Err(stale(&closing.id));
     }
     if closing.counted_cash < Decimal::ZERO {
@@ -488,7 +517,7 @@ pub async fn close_session(ctx: &Ctx, closing: Closing) -> Result<ZReport> {
         .bind("id", closing.id.clone())
         .bind("till", now.till.clone())
         .bind("by", ctx.principal().user.clone())
-        .bind("version", closing.version)
+        .bind("version", now.version)
         .bind("counted", closing.counted_cash.to_string())
         .bind("expected", expected.to_string())
         .bind("difference", difference.to_string())

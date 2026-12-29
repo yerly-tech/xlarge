@@ -1443,6 +1443,14 @@
       "confirm": false
     },
     {
+      "name": "attendance.available",
+      "module": "attendance",
+      "summary": "People available for shifts and attendance",
+      "permission": "attendance.read",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "attendance.calendars",
       "module": "attendance",
       "summary": "The working calendars of people, work centres and the workspace",
@@ -1597,7 +1605,7 @@
     {
       "name": "attendance.people",
       "module": "attendance",
-      "summary": "Everybody who may sign in, for a roster's or a balance's picker",
+      "summary": "People for attendance corrections and balances",
       "permission": "attendance.read",
       "kind": "read",
       "confirm": false
@@ -5019,6 +5027,14 @@
       "confirm": false
     },
     {
+      "name": "employees.available",
+      "module": "employees",
+      "summary": "Staff available for work, by name",
+      "permission": "employees.read",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "employees.contracts",
       "module": "employees",
       "summary": "Every employment contract, with its wage in whole kuruş",
@@ -5112,6 +5128,14 @@
       "summary": "Name the person who heads a department, or nobody",
       "permission": "employees.admin",
       "kind": "write",
+      "confirm": false
+    },
+    {
+      "name": "employees.open_card",
+      "module": "employees",
+      "summary": "An open staff card on a closed account",
+      "permission": "employees.admin",
+      "kind": "read",
       "confirm": false
     },
     {
@@ -5312,6 +5336,14 @@
       "summary": "Change a skill's name, level or note, or put it away",
       "permission": "employees.admin",
       "kind": "write",
+      "confirm": false
+    },
+    {
+      "name": "employees.with_account",
+      "module": "employees",
+      "summary": "Staff available for work that requires signing in",
+      "permission": "employees.read",
+      "kind": "read",
       "confirm": false
     },
     {
@@ -16325,7 +16357,7 @@
     {
       "name": "website.release_event_seats",
       "module": "website",
-      "summary": "Free event seats whose payment was not finished in time",
+      "summary": "Finish what was paid on the site, and free event seats whose payment was not finished in time",
       "permission": "website.write",
       "kind": "write",
       "confirm": false

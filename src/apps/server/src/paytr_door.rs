@@ -116,6 +116,9 @@ async fn notice(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(err) => return not_stored(&err),
     };
+    // The customer has paid, whatever this workspace may write now: the payment
+    // is kept, and one whose invoice is read-only waits for it (`unrecorded`).
+    let ctx = ctx.still_writing_in("payment");
     match engine::paytr_told(&ctx, &body).await {
         Ok(told) => {
             if let Err(err) = note(&ctx, &told).await {

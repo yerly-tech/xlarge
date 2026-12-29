@@ -134,7 +134,7 @@ async fn here(api: &Api, headers: &HeaderMap) -> Result<Here> {
     if !live.contains("dealers") {
         return Err(closed());
     }
-    let handle = api.db.tenant(&tenant).await?;
+    let handle = xlarge_platform::context::for_a_visitor(&api.db, &tenant).await?;
     Ok(Here { tenant, handle })
 }
 
@@ -487,6 +487,10 @@ async fn place(State(api): State<Api>, headers: HeaderMap, body: axum::body::Byt
     });
     if priced {
         return refused(AppError::new("dealers.price_is_ours"));
+    }
+    // The dealer's order is kept first and the sales order made from it.
+    if let Err(err) = ctx.refuse_read_only("sales", "dealers.place_order") {
+        return refused(err);
     }
     let acted = async {
         let registry = crate::modules::registry()?;

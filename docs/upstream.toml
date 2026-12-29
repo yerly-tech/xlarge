@@ -161,6 +161,17 @@ or missing user or access method should send the pool into user repair.
 Tokio 1.55.0 drops parking_lot from full. No workspace code uses it directly,
 and cargo tree -e features -i tokio shows no request for that feature. Leave
 it off. Other dependencies still use parking_lot independently.
+Recheck scripts/rehearse/database-recovery.py on upgrades. In 4.1.5
+src/engine/remote/ws/native.rs:207-237 reconnects inside the router, which
+cannot drain new work meanwhile (lines 324, 330). In the same directory,
+mod.rs:931-940 leaves a failed replay as a session error returned on every
+subsequent request (340-345). Lines 1321-1333 close live queries. A
+statement queued meanwhile is sent when the database is back, unless its
+session was dropped (337-353). src/platform/src/db/line.rs is built on this:
+a connection silent for a while is asked before it is handed out, a failed
+session is replaced, a slow answer is waited for, and only a refused connection
+or ten seconds of silence is a loss. Streams reopen with new tickets. Never
+infer rollback from a dropped response.
 The 4.1.5 driver shares object_store 0.14 with this workspace. It uses
 jsonwebtoken 11.1.0 alongside the platform’s 12.0.0. Track the WebAssembly-only JWT dependencies in
 docs/advisories.toml.

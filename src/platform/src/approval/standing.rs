@@ -19,7 +19,17 @@ pub(crate) enum Standing {
     Waiting,
     /// Refused by a person, or refused when it ran.
     Refused,
+    /// Approved, and nobody saw the write end: its reply was lost, or the
+    /// server stopped before it ran or while it did. The decision stands and
+    /// nothing runs the write by itself. Whoever asked looks whether it is
+    /// there, and asks again if it is not, which is another request and
+    /// another yes.
+    Unknown,
 }
+
+/// How long an approved write may take to say how it went. It runs inside the
+/// decider's own request, which the door cuts off long before this.
+const RUNS_WITHIN: &str = "1m";
 
 /// Where each of `waits` stands: a write's requests, as
 /// `registry::Dispatched::approval` says them. None for one whose request this
@@ -36,12 +46,13 @@ pub(crate) async fn standings(handle: &Handle, waits: &[String]) -> Result<Vec<O
     while !next.is_empty() {
         let rows: Vec<serde_json::Value> = handle
             .conn()
-            .query(
-                "SELECT record::id(id) AS id, state, subject, ran, written
+            .query(format!(
+                "SELECT record::id(id) AS id, state, subject, ran, written,
+                        resolved_at < time::now() - {RUNS_WITHIN} AS overdue
                  FROM array::map($ids, |$id| type::record('approval_request', $id))
                  WHERE $every
                        OR record::id(company ?? type::record('company', 'the')) IN $mine",
-            )
+            ))
             .bind(("every", every))
             .bind(("mine", mine.clone()))
             .bind(("ids", next.iter().cloned().collect::<Vec<_>>()))
@@ -69,25 +80,28 @@ fn ids(requests: &str) -> impl Iterator<Item = String> {
 }
 
 /// Refused when one of them is, whatever the others are: the write is not made
-/// then. Unknown when this reader cannot find one of the rest. Waiting while one
-/// waits, and then done, with the first record one of them wrote. The same in
-/// whichever order they are named.
+/// then. None when this reader cannot find one of the rest. Waiting while one
+/// waits, then unknown while nobody knows of one, and then done, with the first
+/// record one of them wrote. The same in whichever order they are named.
 fn together(found: &BTreeMap<String, serde_json::Value>, requests: &str) -> Option<Standing> {
-    let (mut unknown, mut waiting) = (false, false);
+    let (mut unseen, mut waiting, mut unknown) = (false, false, false);
     let mut written = None;
     for request in requests.split_whitespace() {
         match found.get(request).and_then(|row| of_one(found, row)) {
             Some(Standing::Refused) => return Some(Standing::Refused),
-            None => unknown = true,
+            None => unseen = true,
             Some(Standing::Waiting) => waiting = true,
+            Some(Standing::Unknown) => unknown = true,
             Some(Standing::Done(id)) => written = written.or(id),
         }
     }
-    if unknown {
+    if unseen {
         return None;
     }
     Some(if waiting {
         Standing::Waiting
+    } else if unknown {
+        Standing::Unknown
     } else {
         Standing::Done(written)
     })
@@ -100,8 +114,13 @@ fn of_one(
     Some(match outcome(row) {
         RequestOutcome::Ran { record } => Standing::Done(record),
         RequestOutcome::Rejected | RequestOutcome::Refused { .. } => Standing::Refused,
+        // The approved write asked for the next approval.
         RequestOutcome::Waiting if row["ran"] == "waiting" => {
             return together(found, row["written"].as_str()?);
+        }
+        // Its result was lost, or it should have had one long ago.
+        RequestOutcome::ExecutionUnknown if !row["ran"].is_null() || row["overdue"] == true => {
+            Standing::Unknown
         }
         RequestOutcome::Waiting | RequestOutcome::ExecutionUnknown => Standing::Waiting,
     })
@@ -118,6 +137,11 @@ mod tests {
             ("refused".to_string(), row("rejected", None)),
             ("waits".to_string(), row("pending", None)),
             ("done".to_string(), row("approved", Some("done"))),
+            (
+                "lost".to_string(),
+                row("approved", Some("db.outcome_unknown")),
+            ),
+            ("known".to_string(), row("approved", Some("stock.short"))),
         ]);
         for (one, other, want) in [
             ("refused", "unseen", Some(Standing::Refused)),
@@ -126,6 +150,11 @@ mod tests {
             ("waits", "unseen", None),
             ("done", "unseen", None),
             ("done", "waits", Some(Standing::Waiting)),
+            ("lost", "waits", Some(Standing::Waiting)),
+            ("lost", "done", Some(Standing::Unknown)),
+            ("lost", "lost", Some(Standing::Unknown)),
+            ("lost", "refused", Some(Standing::Refused)),
+            ("known", "lost", Some(Standing::Refused)),
         ] {
             assert_eq!(together(&found, &format!("{one} {other}")), want);
             assert_eq!(together(&found, &format!("{other} {one}")), want);

@@ -64,6 +64,8 @@ async fn bill_at_rate(ctx: &Ctx, billing: &Billing, project: ProjectRow) -> Resu
         task_name: String,
         hours: Decimal,
     }
+    // The hours are marked before the order is written: asked before both.
+    ctx.refuse_read_only("sales", "project.bill")?;
     let handle = ctx.handle();
     company::write_company(handle, Some(&project.company))?;
     let partner = project
@@ -200,6 +202,7 @@ async fn bill_service(ctx: &Ctx, billing: &Billing, project: ProjectRow) -> Resu
     if !ctx.workspace_has("invoice") {
         return Err(AppError::new("project.no_invoice"));
     }
+    ctx.refuse_read_only("invoice", "project.bill")?;
     let partner = project
         .partner
         .clone()

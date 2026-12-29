@@ -11,6 +11,8 @@
 "employees.title.card" = "Employee"
 "employees.title.details" = "Card"
 "employees.title.reports" = "Reports to them"
+"employees.action.review_account" = "Account still open. Close it if needed."
+"employees.action.review_card" = "Staff card still open. Mark as left if needed."
 "employees.action.leave" = "Mark as left"
 "employees.action.rehire" = "Hire again"
 "employees.action.link_user" = "Link an account"

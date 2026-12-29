@@ -32,7 +32,11 @@ pub const EXTENDS: &str = include_str!("../extends.surql");
 pub const SCHEMA: &str = include_str!("../schema.surql");
 
 /// The screens this module ships, as data.
-pub const SURFACES: [(&str, &str); 15] = [
+pub const SURFACES: [(&str, &str); 16] = [
+    (
+        "employees.account_card",
+        include_str!("../surfaces/account_card.toml"),
+    ),
     (
         "employees.directory",
         include_str!("../surfaces/directory.toml"),

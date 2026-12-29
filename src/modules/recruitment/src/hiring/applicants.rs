@@ -375,6 +375,7 @@ pub async fn hire(ctx: &Ctx, at: At) -> Result<ApplicantShown> {
         link_hired(ctx, &row.id, &card, &row.stage, &opening.id, &row.company).await?;
         return after_hire(ctx, &opening.id, &row.id).await;
     }
+    ctx.refuse_read_only("employees", "recruitment.hire")?;
     handle
         .guarded(format!(
             "LET $marked = (UPDATE type::record('applicant', $id)

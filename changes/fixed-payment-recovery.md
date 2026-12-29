@@ -1,0 +1,1 @@
+- A closed till refuses ordinary sales and counts late pay links once. Retried payments respect returns and manual decisions, avoid duplicate invoices and clear confirmed orders from the outstanding list. Paid carts can finish even when event seats cannot be released.

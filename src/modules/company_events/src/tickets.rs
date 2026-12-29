@@ -391,7 +391,7 @@ pub async fn confirm(handle: &Handle, id: &str) -> Result<Registration> {
         return Err(AppError::new("company_events.not_pending_payment").on_field("state"));
     }
     let now = handle.now();
-    handle
+    let write = handle
         .guarded(
             "LET $moved = (UPDATE type::record('event_registration', $id) SET
                  state = 'confirmed', confirmed_at = <datetime>$now
@@ -401,9 +401,12 @@ pub async fn confirm(handle: &Handle, id: &str) -> Result<Registration> {
              };",
         )
         .bind("id", id.to_string())
-        .bind("now", now)
-        .run()
-        .await?;
+        .bind("now", now);
+    let write = match was.payment.as_deref() {
+        Some(payment) => xlarge_module_payment::published::require_payment(write, payment, false),
+        None => write,
+    };
+    write.run().await?;
     registration(handle, id).await
 }
 

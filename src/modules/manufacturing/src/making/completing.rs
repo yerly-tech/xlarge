@@ -147,6 +147,7 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         xlarge_platform::money::base_places(ctx, xlarge_module_stock::published::places_of).await?;
     let conversion = operations_cost(&order.copied_steps, places);
     let produced = order.qty - scrap;
+    ctx.refuse_read_only("stock", "manufacturing.complete")?;
 
     // Out of progress at the version read: one of two completions goes on.
     handle

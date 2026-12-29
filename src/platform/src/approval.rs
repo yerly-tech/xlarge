@@ -30,12 +30,12 @@ pub use policy::{
     ANY_WRITE, BULK, Policy, any_write, applies, ensure_default_policy, gated_write, may_be_gated,
     policy_for,
 };
-pub(crate) use request::ran_with_record;
 pub use request::{
     ApprovedWrite, Asking, RequestOutcome, Requests, WaitingRequest, approved_write, ask,
     asked_for_any, assign_companies, belongs_to, outcomes, ran, requests_in, waiting_under,
     waiting_under_with_company,
 };
+pub(crate) use request::{asked_again, ran_with_record};
 pub(crate) use standing::{Standing, standings};
 pub use waiting::{
     Pending, Waiting, current_role, inbox, inbox_page, pending_asked_by, waiting_for, waiting_on,
@@ -316,6 +316,15 @@ pub async fn decide(
             .with("module", crate::entitlement::module_of(def.action)));
     }
 
+    // The work is held to the read-only modules as the action it names is. The
+    // refusal leaves the step and the request as they were, so the same yes is
+    // given again once the module is open. A no writes nothing of a module's.
+    let working = if decision == "approved" {
+        ctx.for_approved_work(&asked.action)?
+    } else {
+        handle.clone()
+    };
+
     // The work is bound to one subject, because the subject is what chose the
     // policy that is deciding now. A request raised under another subject was
     // decided by the wrong people, however many of them said yes. Checked here
@@ -430,7 +439,7 @@ pub async fn decide(
         Vec::new()
     };
     let on_behalf = crate::delegation::lender_for(handle, decider, step).await?;
-    let mut committed = handle
+    let mut committed = working
         .guarded(body)
         .bind("step_id", step)
         .bind("decider_id", decider)

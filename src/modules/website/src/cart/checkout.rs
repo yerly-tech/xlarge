@@ -19,6 +19,11 @@ use super::settings::{legal_hrefs, published_terms, stamp_terms};
 use super::variants::resolve_variant;
 use super::{CartRow, Order, OrderLine, OrderWrite, Paid, PayAsk, PricedLine, stamp, write_order};
 
+/// Whether writing this cart's order will spend a loyalty code.
+pub async fn has_code(handle: &Handle, cart: &str) -> Result<bool> {
+    Ok(load(handle, cart).await?.coupon.is_some())
+}
+
 /// The provider chosen on the payment step. The review step is what pays.
 pub async fn set_provider(
     handle: &Handle,
@@ -104,6 +109,21 @@ pub async fn pay(ctx: &Ctx, cart_id: &str, ask: PayAsk) -> Result<Paid> {
     if cart.order_id.is_some() {
         return paid_existing(ctx, &cart).await;
     }
+    // Paid while the order could not be written: nothing is asked for again.
+    if let Some(payment) = &cart.payment {
+        let opened = pay::opened(ctx, payment).await?;
+        if opened.can_finish {
+            place(ctx, &cart.id).await?;
+            return paid_existing(ctx, &load(ctx.handle(), &cart.id).await?).await;
+        }
+        // The shop gave the money back, or decided on it by hand: what comes
+        // next is between the two of them.
+        if !matches!(opened.state.as_str(), "pending" | "failed") {
+            return Err(AppError::new("website.cart.payment_unavailable"));
+        }
+    }
+    pay::ask_before_the_money(ctx, "cart")?;
+    ctx.ask_before_the_money("payment.begin", &["website"])?;
     if !ask.distance || !ask.preliminary {
         return Err(AppError::new("website.cart.consent"));
     }
@@ -137,6 +157,11 @@ pub async fn pay(ctx: &Ctx, cart_id: &str, ask: PayAsk) -> Result<Paid> {
         places,
     )
     .await?;
+    // Loyalty writes only where a code is spent. A shop whose loyalty is
+    // read-only takes no codes, and says so before the payment.
+    if bill.quote.is_some() && ctx.is_read_only("loyalty") {
+        return Err(AppError::new("website.coupon.unavailable").on_field("code"));
+    }
     let accepted = if terms.is_some() {
         Some(ctx.now())
     } else {
@@ -164,7 +189,7 @@ pub async fn pay(ctx: &Ctx, cart_id: &str, ask: PayAsk) -> Result<Paid> {
         page = Some(started.url);
     }
     let opened = pay::opened(ctx, &opened.id).await?;
-    let order = if opened.state == "done" || opened.provider == "transfer" {
+    let order = if opened.can_order() {
         Some(place(ctx, &cart.id).await?.id)
     } else {
         None
@@ -197,11 +222,52 @@ pub async fn settle(ctx: &Ctx, cart_id: &str) -> Result<Order> {
     place(ctx, &cart.id).await
 }
 
+/// Write the orders of the carts whose payment is done and that have none: the
+/// card page was paid and nobody came back to the cart, or what the order
+/// writes in was read-only. Each is written once, by whoever gets there first.
+/// One that cannot be written yet stays, and the next pass takes it up again;
+/// the others are written, and the first refusal is the answer, which the
+/// job's own row then shows.
+pub async fn finish_paid(ctx: &Ctx) -> Result<i64> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Unfinished {
+        id: String,
+        payment: String,
+    }
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT record::id(id) AS id, payment FROM shop_cart
+             WHERE payment != NONE AND order_id = NONE",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let unfinished: Vec<Unfinished> = response.take(0).map_err(AppError::from)?;
+    if unfinished.is_empty() {
+        return Ok(0);
+    }
+    let asked = unfinished.iter().map(|cart| cart.payment.clone()).collect();
+    let paid = pay::paid_of(ctx.handle(), asked).await?;
+    let mut placed = 0;
+    let mut refused = None;
+    for cart in unfinished
+        .iter()
+        .filter(|cart| paid.contains(&cart.payment))
+    {
+        match place(ctx, &cart.id).await {
+            Ok(_) => placed += 1,
+            Err(err) => refused = refused.or(Some(err)),
+        }
+    }
+    refused.map_or(Ok(placed), Err)
+}
+
 /// A signed iyzico notice. A done cart payment writes one order.
 pub async fn noted(ctx: &Ctx, notice: NoticeIn) -> Result<Option<String>> {
     let attempt = pay::webhook(ctx, notice).await?;
     let opened = pay::opened(ctx, &attempt.id).await?;
-    if opened.document_kind != "cart" || opened.state != "done" {
+    if opened.document_kind != "cart" || !opened.can_finish {
         return Ok(None);
     }
     let order = place(ctx, &opened.document_id).await?;
@@ -269,7 +335,7 @@ async fn place(ctx: &Ctx, cart_id: &str) -> Result<Order> {
         .clone()
         .ok_or_else(|| AppError::new("website.cart.not_paid"))?;
     let opened = pay::opened(ctx, &payment).await?;
-    if opened.state != "done" && opened.provider != "transfer" {
+    if !opened.can_order() {
         return Err(AppError::new("website.cart.not_paid"));
     }
     let method = cart
@@ -546,7 +612,7 @@ async fn order_for_cart(handle: &Handle, cart_id: &str) -> Result<Option<Order>>
 }
 
 /// The lines of one order. A line that stored no variant reads as the
-/// product's default (spec 187). The kuruş are what was written.
+/// product's default (spec 187). The minor units are what was written.
 pub async fn order_lines(handle: &Handle, order_id: &str) -> Result<Vec<OrderLine>> {
     let mut response = handle
         .conn()

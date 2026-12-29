@@ -266,6 +266,8 @@ pub async fn decide(ctx: &Ctx, input: Deciding) -> Result<Decided> {
         "reject" => false,
         _ => return Err(AppError::new("customer_portal.no_such_decision").on_field("decision")),
     };
+    // The one-time code is spent before the quote is written: asked before both.
+    ctx.refuse_read_only("sales", "customer_portal.decide_quote")?;
     let link = live_link(ctx, &partner).await?;
     let found = quote(
         ctx,

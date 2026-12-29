@@ -187,6 +187,7 @@
 "auth.too_many_attempts" = "Buradan çok fazla denendi. {minutes} dakika bekleyip tekrar deneyin."
 "door.slow_down" = "Biraz yavaş. {minutes} dakika sonra yeniden deneyin."
 "identity.no_session" = "Lütfen yeniden giriş yapın."
+"identity.action.disable" = "Hesabı kapat"
 "identity.disabled" = "Bu hesap kapalı."
 "identity.last_owner" = "Bu çalışma alanının bir sahibi olmak zorunda."
 "identity.unknown_role" = "Böyle bir rol yok."
@@ -414,6 +415,7 @@
 "db.two_passwords" = "Bizim tarafta bir ayar yanlış."
 "db.password_file_unreadable" = "Bizim tarafta bir ayar yanlış."
 "db.unknown_level" = "Bizim tarafta bir ayar yanlış."
+"db.outcome_unknown" = "Kaydederken bağlantı kesildi. Yeniden denemeden önce değişikliğin kaydedilip kaydedilmediğini kontrol edin."
 "db.unreachable" = "Veritabanına şu an ulaşılamıyor."
 "db.body_opens_a_transaction" = "Veritabanına gönderilen bir iş kendi işlemini yönetmeye çalıştı."
 "db.body_changes_database" = "Bizim tarafımızda bir sorun oldu: veritabanına gönderilen bir yazı başka bir çalışma alanına geçmeye çalıştı."
@@ -2535,7 +2537,9 @@
 "approvals.subject.any_write" = "Her “{action}” işlemi"
 "approvals.write_waiting" = "Bu, ikinci bir kişinin onayını bekliyor; onay gelince yapılır."
 "approvals.write_refused" = "Onaylandı ama şimdi yapılamadı: {code}"
+"approvals.write_unknown" = "Onaylandı, ama yapılırken bağlantı kesildi. Yeniden istemeden önce yapılıp yapılmadığına bakın."
 "approvals.write_waits_again" = "İzin verildi; şimdi bir sonraki onayı bekliyor, henüz yapılmadı."
+"approvals.write_waits_for_module" = "Henüz yapılmadı: {app} salt okunur. İstek yeniden bekliyor; açılınca onaylanabilir."
 "approvals.rule_answered_nothing" = "Kimin karar vereceğini söyleyen kural tablosu bunun için yanıt vermedi. Sahibinden tamamlamasını isteyin."
 "approvals.rule_answered_no_role" = "Kimin karar vereceğini söyleyen kural tablosu {answer} yanıtını verdi; bu, karar veren bir rol değil."
 
@@ -2618,7 +2622,7 @@
 "audit.kind.support_thread" = "Mesajlar"
 
 # A trial (spec 145). The banner, the refusals, and the two reminders.
-"entitlement.read_only" = "Bu uygulama yalnızca okunur: kayıt açılmaz ve var olan değişmez."
+"entitlement.read_only" = "{app} yalnızca okunur: orada kayıt açılmaz ve var olan değişmez."
 "sign_up.too_many_apps" = "Bir deneme en çok 10 uygulamayla başlar. Gerisi deneme sürerken açılır."
 "sign_up.no_such_app" = "Böyle bir uygulama yok."
 "sign_up.not_in_this_plan" = "Bu uygulama bu planda yok."

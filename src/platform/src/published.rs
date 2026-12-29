@@ -28,6 +28,25 @@ pub struct Account {
 
 const ACCOUNT_FIELDS: &str = "record::id(id) AS id, email, name AS label, state";
 
+/// Restrict a staff picker by its optional `user` link before paging.
+/// Keep the account table and its company membership inside the platform.
+pub async fn staff_filter(
+    handle: &Handle,
+    needs_account: bool,
+    filter: &mut Vec<&'static str>,
+    binds: &mut Vec<(&'static str, serde_json::Value)>,
+) -> Result<()> {
+    if needs_account {
+        filter.push("user != NONE");
+    }
+    filter.push("user = NONE OR user IN (SELECT VALUE id FROM app_user WHERE state IN ['invited', 'active'])");
+    if let Some(companies) = crate::identity::people_scope(handle).await? {
+        filter.push("user = NONE OR user IN (SELECT VALUE user FROM company_member WHERE record::id(company) IN $xl_companies)");
+        binds.push(("xl_companies", serde_json::Value::from(companies)));
+    }
+    Ok(())
+}
+
 /// A page of the accounts that can sign in here, by e-mail, leaving out the
 /// ones the caller names.
 ///

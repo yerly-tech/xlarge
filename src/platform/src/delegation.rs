@@ -123,33 +123,19 @@ pub struct Candidate {
 }
 
 pub async fn candidates(ctx: &Ctx, page: Page) -> Result<Listing<Candidate>> {
-    let mut conditions: Vec<&'static str> = vec![
-        "id != type::record('app_user', $me)",
-        "state NOT IN ['disabled', 'deleted']",
-    ];
-    let mut binds = page.query_binds();
-    binds.push(("me", serde_json::json!(ctx.principal().user)));
-    if page.searched().is_some() {
-        conditions.push(
-            "(fn::fold_key(email) CONTAINS fn::fold_key($query) \
-              OR fn::fold_key(name) CONTAINS fn::fold_key($query))",
-        );
-    }
-    crate::page::read(
-        ctx.handle(),
-        crate::page::Source {
-            table: "app_user",
-            fields: "record::id(id) AS id, email, name",
-            order_by: "id",
-            sort_key: crate::page::SortKey::Id,
-            newest_first: false,
-            filter: &conditions,
-        },
-        &page,
-        binds,
-        |row: &Candidate| Cursor::by_id(row.id.clone()),
-    )
-    .await
+    let listed = crate::identity::people_page(ctx.handle(), &page, true, Some(ctx.actor())).await?;
+    Ok(Listing {
+        rows: listed
+            .rows
+            .into_iter()
+            .map(|user| Candidate {
+                id: user.id,
+                name: user.name,
+                email: user.email,
+            })
+            .collect(),
+        next_cursor: listed.next_cursor,
+    })
 }
 
 /// The signed-in person lends their own approval authority.

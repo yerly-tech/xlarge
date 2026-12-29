@@ -25,6 +25,9 @@ pub struct AppError {
     pub status: u16,
 }
 
+/// What a write in a read-only module is refused with.
+pub(crate) const READ_ONLY: &str = "entitlement.read_only";
+
 fn default_status() -> u16 {
     400
 }
@@ -105,11 +108,44 @@ impl AppError {
         }
     }
 
+    /// Whether nobody knows if what failed was saved, because the reply was
+    /// lost. Whoever takes back what they did, gives a key back or says that
+    /// nothing was saved asks this first, and then does none of the three.
+    pub fn outcome_is_unknown(&self) -> bool {
+        matches!(self.code.as_str(), "db.outcome_unknown" | "db.unreachable")
+    }
+
+    /// What a lost reply means to whoever was saving: the write may have been
+    /// saved, and nobody knows. Any other failure is unchanged.
+    pub(crate) fn of_a_write(self) -> Self {
+        if self.code == "db.unreachable" {
+            Self::busy("db.outcome_unknown")
+        } else {
+            self
+        }
+    }
+
+    /// The other way round: a read that lost its reply has saved nothing.
+    pub(crate) fn of_a_read(self) -> Self {
+        if self.code == "db.outcome_unknown" {
+            Self::busy("db.unreachable")
+        } else {
+            self
+        }
+    }
+
     pub fn internal(code: impl Into<String>) -> Self {
         Self {
             status: 500,
             ..Self::new(code)
         }
+    }
+
+    /// A write in a module that is open to read and closed to every write,
+    /// whichever way it was refused: `Ctx::refuse_read_only` before it, or the
+    /// connection itself (`db::Conn`).
+    pub fn is_read_only(&self) -> bool {
+        self.code == READ_ONLY
     }
 
     pub fn with(mut self, key: impl Into<String>, value: impl fmt::Display) -> Self {
@@ -259,7 +295,28 @@ pub(crate) fn from_database_error_at(err: &surrealdb::Error, statement: Option<u
 /// Map a database failure without logging it, for a caller that logs the line
 /// itself with the action it knows.
 pub(crate) fn map_database_error(err: &surrealdb::Error) -> AppError {
+    // The reply was lost. That is no evidence of a rollback, even where the
+    // transport calls its error retryable: only a confirmed conflict can be
+    // tried again. What it means is the caller's to say (`of_a_write`).
+    if err.is_connection() || session_ended(err) {
+        return AppError::busy("db.unreachable");
+    }
     from_database_text(&err.to_string())
+}
+
+/// Whether the driver's session is over: the database came back without it, or
+/// refused to sign it in again. The driver then answers every statement itself
+/// and sends none (surrealdb 4.1.5, remote/ws/mod.rs 337-353), until the pool
+/// has replaced the connection. A replay refused earlier is kept as its words.
+fn session_ended(err: &surrealdb::Error) -> bool {
+    use surrealdb::types::{AuthError, NotAllowedError, NotFoundError};
+    matches!(
+        err.not_allowed_details(),
+        Some(NotAllowedError::Auth(
+            AuthError::InvalidAuth | AuthError::SessionExpired | AuthError::TokenExpired
+        ))
+    ) || matches!(err.not_found_details(), Some(NotFoundError::Session { .. }))
+        || (err.is_internal() && err.message() == "There was a problem with authentication")
 }
 
 /// What the database said, turned into what the caller is told.
@@ -391,6 +448,11 @@ fn extract_thrown(text: &str) -> Option<AppError> {
     let mut parsed: AppError = serde_json::from_str(text[start..].trim()).ok()?;
     if parsed.code.is_empty() {
         return None;
+    }
+    // A write the connection itself refused (`db::Conn`) is the refusal
+    // `Ctx::refuse_read_only` makes, and the wire carries no status.
+    if parsed.is_read_only() {
+        parsed.status = 403;
     }
     if parsed.code == "erasure.missing_table" {
         return Some(AppError::internal(parsed.code));

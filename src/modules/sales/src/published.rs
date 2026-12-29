@@ -13,6 +13,7 @@ pub use crate::actions::places_of;
 pub use crate::cost::{UnitCost, ask, cost_of_qty, kurus_of};
 pub use crate::delivery_fee::{DeliveryFee, DeliveryPrice};
 pub use crate::levels::{LevelGroup, NamedPartner, groups_html, partner_groups};
+pub use crate::orders::settle_prepayment_checked;
 pub use crate::prepay::{
     Head as OrderPrepay, checked, minor_of, money_of, prepaid_minor, split_gross,
 };
@@ -29,7 +30,8 @@ pub use drafts::{
     draft_order_with_id,
 };
 pub use invoicing::{
-    LineToInvoice, OrderToInvoice, order_prepay, order_to_invoice, settle_prepayment,
+    LineToInvoice, OrderToInvoice, order_prepay, order_to_invoice, prepayments_due,
+    prepayments_received, settle_prepayment,
 };
 pub use quotes::{
     QuoteForCustomer, QuoteToPay, SentQuote, accept_sent, company_of_quote, decide_for_customer,

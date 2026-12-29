@@ -338,7 +338,7 @@ pub async fn timesheet(ctx: &Ctx, week: Week) -> Result<Timesheet> {
 
 /// Everybody who may sign in, for a picker.
 pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<Person>> {
-    let listing = xlarge_platform::identity::list_users_page(handle, page).await?;
+    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
     Ok(Listing {
         rows: listing
             .rows

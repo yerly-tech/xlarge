@@ -716,7 +716,7 @@ pub async fn actions(ctx: &Ctx, filter: ActionFilter) -> Result<Listing<ActionIt
 
 /// Everybody who may sign in, to invite or to give an action item to.
 pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<Pickable>> {
-    let listing = xlarge_platform::identity::list_users_page(handle, page).await?;
+    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
     Ok(Listing {
         rows: listing
             .rows

@@ -105,6 +105,7 @@
 "website.comment.message" = "Ihr Kommentar"
 "website.comment.send" = "Senden"
 "website.comment.received" = "Ihr Kommentar wartet auf die Freigabe."
+"website.comment.closed" = "Kommentare sind derzeit geschlossen."
 "website.no_such_blog" = "Diesen Blog gibt es nicht."
 "website.no_such_tag" = "Dieses Schlagwort gibt es nicht."
 "website.no_such_post" = "Diesen Beitrag gibt es nicht."

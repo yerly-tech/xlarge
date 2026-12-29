@@ -14,6 +14,7 @@ use xlarge_module_payment::settings;
 use xlarge_module_pos::model::PayAsk;
 use xlarge_module_pos::pay::{self, OnlinePay, PayAnswer};
 use xlarge_platform::context::Ctx;
+use xlarge_platform::db::Guarded;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::files::Store;
@@ -70,6 +71,10 @@ async fn turned_on(ctx: &Ctx, kind: &str) -> Result<bool> {
 struct DemoLink;
 
 impl OnlinePay for DemoLink {
+    fn require_payment<'a>(&self, write: Guarded<'a>, payment: &str) -> Guarded<'a> {
+        published::require_payment(write, payment, false)
+    }
+
     fn open<'a>(
         &'a self,
         ctx: &'a Ctx,
