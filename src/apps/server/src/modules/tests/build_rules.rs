@@ -607,13 +607,13 @@ fn assistant_reviews_use_the_submitting_forms_words_and_formats() {
             "accounting.add_simple_entry",
             "amount",
             "accounting.field.amount",
-            "decimal",
+            "amount",
         ),
         (
             "invoice.record_payment",
             "amount",
             "invoice.field.amount",
-            "decimal",
+            "amount",
         ),
         (
             "accounting.add_entry",

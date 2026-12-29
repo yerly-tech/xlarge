@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { confirmation, fieldsOf, reviewBatch } from "../src/assistant-step.ts";
+import { amountIn, confirmation, fieldsOf, reviewBatch } from "../src/assistant-step.ts";
 import { UNKNOWN } from "../src/write-key.ts";
 
 // What the door says beside an answer (`write-key.ts`).
@@ -224,6 +224,15 @@ test("a card shows what the product worked out beside what was given", () => {
     ["unitPrice", "42.50", "EUR"],
   ]);
   assert.deepEqual(line.input, { id: "x7k2", qty: "10" });
+});
+
+test("an amount names a currency only where the write says one", () => {
+  // A payment of an invoice in dollars gives no currency: the figure stands alone.
+  assert.deepEqual(amountIn("amount", undefined), { format: "decimal" });
+  assert.deepEqual(amountIn("amount", ""), { format: "decimal" });
+  assert.deepEqual(amountIn("amount", "USD"), { format: "money", currency: "USD" });
+  assert.deepEqual(amountIn("money", undefined), { format: "money", currency: undefined });
+  assert.deepEqual(amountIn("decimal", "EUR"), { format: "decimal", currency: "EUR" });
 });
 
 test("a module's own waiting field is a finished write", async () => {
