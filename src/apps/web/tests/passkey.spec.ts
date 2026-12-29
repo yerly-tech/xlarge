@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import {
   DEVELOPER_EMAIL,
@@ -166,22 +165,6 @@ async function checkRecoveryWords(page: Page, text: Words): Promise<void> {
   await expect(page.getByRole("button", { name: text("auth.action.set_new_password"), exact: true })).toBeVisible();
 }
 
-async function recoveryToken(): Promise<string> {
-  let token = "";
-  await expect
-    .poll(() => {
-      const log = readFileSync("../../../target/tmp/passkey-server.log", "utf8").replace(
-        /\u001b\[[0-?]*[ -/]*[@-~]/g,
-        "",
-      );
-      const matches = [...log.matchAll(/token="([a-f0-9]{64})"/g)];
-      token = matches.at(-1)?.[1] ?? "";
-      return token !== "";
-    })
-    .toBe(true);
-  return token;
-}
-
 for (const [width, height, size] of [
   [390, 844, "phone"],
   [1280, 800, "desktop"],
@@ -280,18 +263,14 @@ for (const [width, height, size] of [
     await page.screenshot({ path: test.info().outputPath(`passkey-recovery-${size}.png`), fullPage: true });
     await page.getByLabel(text("auth.field.email")).fill(email);
     await page.getByRole("button", { name: text("auth.action.send_reset"), exact: true }).click();
-    await expect(page.getByRole("status").filter({ hasText: text("auth.reset_sent") })).toBeVisible();
-    const token = await recoveryToken();
+    await expect(page.getByRole("status").filter({ hasText: text("auth.reset_no_mail") })).toBeVisible();
     const recoveredPassword = "a recovered password for the passkey walk";
-    await page.getByLabel(text("auth.field.reset_token")).fill(token);
-    await page.getByLabel(text("auth.field.new_password")).fill(recoveredPassword);
-    const reset = page.waitForResponse(
-      (response) =>
-        response.request().method() === "POST" &&
-        (response.request().postData() ?? "").includes("auth.reset_password"),
-    );
-    await page.getByRole("button", { name: text("auth.action.set_new_password"), exact: true }).click();
-    expect((await reset).ok()).toBeTruthy();
+    const reset = await page.request.post("/api/v1/action", {
+      headers: { authorization: `Bearer ${owner}` },
+      data: { surfaceId: "", action: "identity.set_password", context: { email, password: recoveredPassword } },
+    });
+    expect(reset.ok()).toBeTruthy();
+    await page.getByRole("button", { name: text("auth.action.sign_in"), exact: true }).click();
     await expect(page.getByLabel(text("auth.field.password"))).toBeVisible();
     await signInAs(page, email, recoveredPassword);
     await addPasskey(page, text, "Replacement key");

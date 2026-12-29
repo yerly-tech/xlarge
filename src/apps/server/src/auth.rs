@@ -336,6 +336,23 @@ async fn call_at_origin(
             // would otherwise learn who has an account.
             let floor = tokio::time::Instant::now() + CODE_ANSWER_FLOOR;
             let args: EmailInput = read(input)?;
+            let through = xlarge_platform::mail_server::through(&handle)
+                .await
+                .unwrap_or_else(|err| {
+                    tracing::error!(
+                        code = err.code,
+                        "the workspace's mail server could not be read"
+                    );
+                    None
+                });
+            // Without delivery, leave earlier links usable and never look up
+            // the address. The response floor applies in either case.
+            let Some(through) = through else {
+                tokio::time::sleep_until(floor).await;
+                return Ok(
+                    serde_json::json!({"sent": false, "said": {"code": "auth.reset_no_mail"}}),
+                );
+            };
             let asked = xlarge_platform::reset::ask(&handle, &args.email, client, now).await?;
             match &asked.mail {
                 Some(mail) => {
@@ -349,7 +366,7 @@ async fn call_at_origin(
                         serde_json::json!({ "account": mail.user }),
                     )
                     .await;
-                    deliver_reset(&handle, mail).await;
+                    deliver_reset(through, mail);
                 }
                 // An address nobody has, or one that cannot sign in, is
                 // answered exactly like one that was sent a message. Nothing
@@ -601,64 +618,23 @@ pub(crate) async fn deliver(handle: &xlarge_platform::db::Handle, code: &Code) {
     deliver_nowhere(code);
 }
 
-/// Where a password reset goes: the same mail server as a sign-in code, in
-/// the background, so the answer takes as long either way. With no mail
-/// server it is delivered nowhere, under the same two gates as a code.
-async fn deliver_reset(
-    handle: &xlarge_platform::db::Handle,
+/// Queue the reset through the mail server checked before issuing the token.
+fn deliver_reset(
+    through: xlarge_platform::mail_server::Through,
     mail: &xlarge_platform::reset::ResetMail,
 ) {
-    let through = xlarge_platform::mail_server::through(handle)
-        .await
-        .unwrap_or_else(|err| {
-            tracing::error!(
-                code = err.code,
-                "the workspace's mail server could not be read"
-            );
-            None
-        });
-    if let Some(through) = through {
-        let minutes = mail.minutes.to_string();
-        let params = [
-            ("token", mail.token.as_str()),
-            ("minutes", minutes.as_str()),
-        ];
-        xlarge_platform::mail_server::send_later(
-            through,
-            mail.email.clone(),
-            xlarge_platform::i18n::in_every_language("mail.reset.subject", &[])
-                .replace("\n\n---\n\n", " / "),
-            xlarge_platform::i18n::in_every_language("mail.reset.body", &params),
-        );
-        return;
-    }
-    deliver_reset_nowhere(mail);
-}
-
-/// Where a reset goes while there is no mailer. The same two gates as a
-/// sign-in code: a release build has no arm that can write the token, and a
-/// development build writes it only when `XLARGE_CODE_TO_LOG` is set.
-#[cfg(debug_assertions)]
-fn deliver_reset_nowhere(mail: &xlarge_platform::reset::ResetMail) {
-    const CODE_TO_LOG: &str = "XLARGE_CODE_TO_LOG";
-
-    if std::env::var_os(CODE_TO_LOG).is_some() {
-        tracing::warn!(
-            user = mail.user,
-            token = mail.token,
-            "password reset (development delivery)"
-        );
-    } else {
-        tracing::info!(
-            variable = CODE_TO_LOG,
-            "a password reset was made; this build writes one out only when that variable is set"
-        );
-    }
-}
-
-#[cfg(not(debug_assertions))]
-fn deliver_reset_nowhere(_mail: &xlarge_platform::reset::ResetMail) {
-    tracing::info!("a password reset was made and this build has nothing to deliver it with");
+    let minutes = mail.minutes.to_string();
+    let params = [
+        ("token", mail.token.as_str()),
+        ("minutes", minutes.as_str()),
+    ];
+    xlarge_platform::mail_server::send_later(
+        through,
+        mail.email.clone(),
+        xlarge_platform::i18n::in_every_language("mail.reset.subject", &[])
+            .replace("\n\n---\n\n", " / "),
+        xlarge_platform::i18n::in_every_language("mail.reset.body", &params),
+    );
 }
 
 /// Where a sign-in code goes while there is no mailer.

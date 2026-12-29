@@ -268,3 +268,58 @@ async fn a_key_reads_the_invoices_through_the_action_api() {
     assert_eq!(status, 401, "{refused}");
     assert_eq!(refused["code"], "apikeys.not_live");
 }
+
+#[tokio::test]
+async fn without_mail_password_help_is_the_same_for_every_address() {
+    let server = ready().await;
+    let handle = server.db.tenant(&server.tenant).await.expect("workspace");
+    let previous = xlarge_platform::reset::ask(&handle, "owner@example.com", "first", handle.now())
+        .await
+        .expect("previous reset")
+        .mail
+        .expect("owner");
+    for configured in [false, true] {
+        if configured {
+            handle.conn().query("CREATE mail_server:the SET host = 'smtp.example.com', port = 465, security = 'tls', account = 'sender', from_address = 'sender@example.com', set_at = time::now();
+                CREATE mail_secret:the SET key_id = '0000000000000000', sealed = 'unreadable', set_at = time::now()")
+                .await.expect("server with an unreadable secret").check().expect("saved");
+        }
+        for email in ["owner@example.com", "unknown@example.com"] {
+            let answer = auth::call(
+                &server.db,
+                server.tenant.as_str(),
+                "auth.request_password_reset",
+                serde_json::json!({"email": email}),
+                None,
+                "test",
+            )
+            .await
+            .expect("password help");
+            assert_eq!(
+                answer,
+                serde_json::json!({"sent": false, "said": {"code": "auth.reset_no_mail"}})
+            );
+        }
+    }
+    let entries = xlarge_platform::audit::all(&handle).await.expect("chain");
+    assert!(
+        !entries
+            .iter()
+            .any(|entry| entry.action == "auth.reset_asked")
+    );
+    let rows: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE token_hash FROM password_reset")
+        .await
+        .expect("tokens")
+        .take(0)
+        .expect("hashes");
+    assert_eq!(rows.len(), 1);
+    xlarge_platform::reset::reset(
+        &handle,
+        &previous.token,
+        "a replacement password for the owner",
+    )
+    .await
+    .expect("the earlier token remains usable");
+}

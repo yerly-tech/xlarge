@@ -89,7 +89,7 @@ pub(crate) async fn provision_as(
     provision_with_plan(db, input, vertical, country, xlarge_platform::plan::on()).await
 }
 
-pub(crate) async fn provision_with_plan(
+pub async fn provision_with_plan(
     db: &Db,
     input: NewTenant,
     vertical: Option<&str>,
@@ -229,8 +229,7 @@ pub(crate) async fn mark_existing_and_load(
 /// verticals' own where it is no kind, and name the enterprise modules that were
 /// not granted (`workspace::grant_kinds`, spec 081).
 ///
-/// Community means the code is here and it is yours. An enterprise module is
-/// granted one at a time, by somebody who decided to.
+/// An installed kind can also grant modules outside the community edition.
 ///
 /// **The handle is passed in rather than opened here**, because provisioning is
 /// not a request. This used to call `tenant_handle`, which goes through
