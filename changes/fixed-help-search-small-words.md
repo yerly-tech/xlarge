@@ -1,0 +1,1 @@
+- Help search finds "tax" when you ask for "taxes" and "einrichten" when you ask for "Einrichtung". A short word alone, such as "can" in "canteen", no longer brings up unrelated articles. For a single search term, a whole word breaks a tie.

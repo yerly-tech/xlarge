@@ -61,6 +61,16 @@ pub async fn row(handle: &Handle, id: &str) -> Result<Advance> {
     Ok(one)
 }
 
+/// The company of the advance a settlement names, by its id or its number.
+/// None in a workspace with one company.
+pub async fn company_named(handle: &Handle, input: serde_json::Value) -> Result<Option<String>> {
+    if !xlarge_platform::registry::tells_companies_apart(handle).await? {
+        return Ok(None);
+    }
+    let named: String = xlarge_platform::wire::read(input["advance"].clone())?;
+    Ok(Some(row_named(handle, &named).await?.company))
+}
+
 /// An advance by its id or its number.
 pub async fn row_named(handle: &Handle, named: &str) -> Result<Advance> {
     match row(handle, named).await {
@@ -71,7 +81,7 @@ pub async fn row_named(handle: &Handle, named: &str) -> Result<Advance> {
                 .company_read()
                 .conn()
                 .query(format!(
-                    "SELECT {FIELDS} FROM expense_advance WHERE code = $code AND {READ_IN} LIMIT 1"
+                    "SELECT {FIELDS} FROM expense_advance WHERE code = $code AND {READ_IN} ORDER BY id LIMIT 1"
                 ))
                 .bind(("xl_open", open))
                 .bind(("xl_companies", companies))

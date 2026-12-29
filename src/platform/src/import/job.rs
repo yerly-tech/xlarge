@@ -279,6 +279,7 @@ pub(super) async fn counted(handle: &Handle, rows: Vec<JobRow>) -> Result<Vec<Jo
                     Standing::Waiting => job.awaiting_approval += 1,
                     Standing::Done(_) => job.done += 1,
                     Standing::Refused => job.failed += 1,
+                    Standing::Unknown => job.unknown += 1,
                 }
             }
             // The file is made once nothing waits. While something still waits
@@ -299,6 +300,8 @@ pub(super) async fn counted(handle: &Handle, rows: Vec<JobRow>) -> Result<Vec<Jo
 pub(super) const WAITS_APPROVAL: &str = "imports.waits_approval";
 /// The approval was refused, or the write was when it ran.
 pub(super) const NOT_APPROVED: &str = "imports.not_approved";
+/// Nobody knows whether the row went in, before an approval or after one.
+pub(super) const NOT_CONFIRMED: &str = "imports.not_confirmed";
 
 /// The rows of these jobs that asked for an approval: the job, the row's
 /// number and where its request stands. One this reader may not see waits.
@@ -635,6 +638,34 @@ pub async fn job(handle: &Handle, id: &str) -> Result<Job> {
         .into_iter()
         .next()
         .ok_or_else(|| AppError::not_found("imports.not_found").on_field("id"))
+}
+
+/// The company a job is of: the one its file is kept in, which is the one it
+/// was started in. A file that is gone leaves the only company the job may
+/// write to, where it has one. None in a workspace with one company.
+pub(crate) async fn job_company(handle: &Handle, id: &str) -> Result<Option<String>> {
+    if !crate::registry::tells_companies_apart(handle).await? {
+        return Ok(None);
+    }
+    if let Some(file) = stored(handle, id).await?.file
+        && let Some(company) = company::reads_record(handle, "attachment", &file)
+            .await?
+            .flatten()
+    {
+        return Ok(Some(company));
+    }
+    let companies: Vec<Vec<String>> = handle
+        .conn()
+        .query("SELECT VALUE companies ?? [] FROM type::record('import_job', $id)")
+        .bind(("id", id.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    Ok(match companies.concat().as_slice() {
+        [only] => Some(only.clone()),
+        _ => None,
+    })
 }
 
 #[derive(Debug, Clone, Deserialize, SurrealValue)]

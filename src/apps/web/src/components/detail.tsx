@@ -242,6 +242,15 @@ function Correctable(props: {
   });
   const fieldOf = (mine: Draft) => String(mine.box.properties?.field);
   const isFile = () => edit().input === "file";
+  /** What a record holds in a box: of a record chosen from a list, the part
+   *  the box sends. */
+  const storedIn = (record: Values, asked: Draft["box"]): unknown => {
+    const stored = record[String(asked.properties?.field)];
+    if (asked.properties?.input === "record" && stored && typeof stored === "object") {
+      return (stored as Record<string, unknown>)[String(asked.properties.value)];
+    }
+    return stored;
+  };
   const same = (one: unknown, other: unknown) => String(one ?? "") === String(other ?? "");
 
   // This row's own, on this screen and about this record.
@@ -262,7 +271,7 @@ function Correctable(props: {
   function begin(): void {
     const component = box();
     const record = props.record;
-    const value = record[name()];
+    const value = storedIn(record, component);
     const [held, setHeld] = createSignal<Values>({ [draftKey(component)]: value });
     const [refused, setRefused] = createSignal<AppError | null>(null);
     const [saving, setSaving] = createSignal(false);
@@ -339,7 +348,7 @@ function Correctable(props: {
     const became = await mine.files.take(...chosen);
     if (became === "dropped" || mine.over) return became;
     // A file that did not arrive changes nothing: the record keeps its value.
-    if (became === "refused") mine.setHeld({ [fieldOf(mine)]: mine.record[fieldOf(mine)] });
+    if (became === "refused") mine.setHeld({ [fieldOf(mine)]: storedIn(mine.record, mine.box) });
     if (mine.at?.contains(document.activeElement)) enter(mine);
     else if (became === "held") void save(mine);
     return became;
@@ -354,6 +363,12 @@ function Correctable(props: {
       ctx.began();
       mine.setHeld(typedInto(mine.held(), field, typed));
     },
+    // The saved record may have left the list of new choices. Keep its
+    // label only while this box still holds that record.
+    draftNames: () =>
+      mine.box.properties?.input === "record" && same(mine.held()[fieldOf(mine)], mine.value)
+        ? { [fieldOf(mine)]: String(mine.record[props.row.field] ?? "") }
+        : {},
     errors: () => {
       const said = mine.refused();
       return said ? { [fieldOf(mine)]: said } : {};
@@ -391,11 +406,11 @@ function Correctable(props: {
     // A page not read again since this box's own save shows what was there
     // before it: typing that again is a change.
     const fresh = () => !mine.before || mine.record.version !== mine.before.version;
-    if ((mine.before && same(typed, mine.value)) || (fresh() && same(typed, mine.record[field]))) return done();
+    if ((mine.before && same(typed, mine.value)) || (fresh() && same(typed, storedIn(mine.record, mine.box)))) return done();
     // The same value still: another field of the record may have moved on,
     // often by this person's own last correction, and that is no conflict.
     const over = () =>
-      ctx.since(mine.record.id, fresh() && same(mine.record[field], mine.shown) ? mine.record.version : mine.version);
+      ctx.since(mine.record.id, fresh() && same(storedIn(mine.record, mine.box), mine.shown) ? mine.record.version : mine.version);
     let version = over();
     // Enter asks again, whatever came of it before. Leaving says it once.
     if (leaving && mine.tried && same(typed, mine.tried.value) && mine.tried.version === version) return;
@@ -425,7 +440,7 @@ function Correctable(props: {
       const now = mine.record.version;
       const read = saved.version === undefined ? now !== version : now === saved.version;
       mine.value = typed;
-      mine.shown = read ? mine.record[field] : typed;
+      mine.shown = read ? storedIn(mine.record, mine.box) : typed;
       mine.version = saved.version ?? now;
       mine.before = { version };
       mine.tried = undefined;

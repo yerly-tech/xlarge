@@ -539,3 +539,18 @@ pub async fn seed(handle: &xlarge_platform::db::Handle) -> xlarge_platform::erro
         .await?;
     Ok(1)
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &[
+            "company_events.check_in",
+            "company_events.create",
+            "company_events.create_ticket",
+            "company_events.create_type",
+            "company_events.release_booths",
+            "company_events.send_due",
+        ],
+    };

@@ -39,10 +39,13 @@
 //! suffixes ("numuneler" finds "numune", "tekliflerimi" finds "teklif"), and
 //! from five letters on the root loses its last letter too, since a root
 //! changes as it is inflected ("kaydı", "kaydetmek"). Each word is looked for
-//! on its own. An article ranks by how many of the words it holds, then by
-//! how many are in its title, then by how long the root was
-//! (`turkish_as_people_type_it_finds_the_article`, thirty queries over every
-//! article of the build).
+//! on its own. A three-letter word needs a matching ending to answer a
+//! longer word. "tax" matches "taxes" and "ein" cannot answer "Einrichtung".
+//! For German nouns in "-ung", we also look for the exact infinitive,
+//! so "Einrichtung" finds "einrichten".
+//! Title matches count twice. Ties go by the number of title matches, then
+//! total root length. For a single search term a whole word breaks a tie
+//! before the article id does.
 
 /// The language an article falls back to when it has not been written in the
 /// one asked for.

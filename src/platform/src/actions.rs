@@ -10,6 +10,7 @@
 
 mod account;
 mod attachments;
+mod companies;
 mod grants;
 mod notices;
 mod people;
@@ -27,9 +28,11 @@ use crate::identity::Role;
 #[cfg(test)]
 use crate::registry::ActionKind;
 
+pub use companies::COMPANIES;
 pub use grants::{SUBJECTS, delegate, give, recall, take};
 pub use people::{
-    ACCOUNT_CLOSED, MODULE_ACCESS, ROLE_CHANGE, may_mail_an_invitation, sensitive_effects,
+    ACCOUNT_CLOSED, MODULE_ACCESS, ROLE_CHANGE, may_disable, may_mail_an_invitation,
+    sensitive_effects,
 };
 pub(crate) use shared::guard_way_in;
 

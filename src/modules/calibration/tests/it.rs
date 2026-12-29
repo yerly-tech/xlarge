@@ -4,6 +4,7 @@
 //! here, or the platform's `tests/source.rs` says it never runs.
 
 mod bookings;
+mod company;
 mod rules;
 mod the_lock;
 mod through_the_door;

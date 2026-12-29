@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 
+use xlarge_platform::company;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
 use xlarge_platform::page::{Cursor, Listing, Page, SortKey, Source};
 
 use crate::model::{Programme, Usable};
 use crate::published::{self, Lock};
+
+use super::THROUGH_INSTRUMENT;
 
 /// The instruments that may be used for a measurement today: in the register,
 /// under an active programme, with a passing reading in force that has started
@@ -17,6 +20,7 @@ use crate::published::{self, Lock};
 /// whole tree. The picker saves a person a refusal; the lock is the rule.
 pub async fn usable(handle: &Handle, page: Page, on_day: &str) -> Result<Listing<Usable>> {
     let mut filter = vec![
+        THROUGH_INSTRUMENT,
         "state = 'active'",
         "equipment.archived = false",
         "current.outcome = 'pass'",
@@ -33,7 +37,8 @@ pub async fn usable(handle: &Handle, page: Page, on_day: &str) -> Result<Listing
     }
     let mut binds = vec![("today", on_day.to_string().into())];
     binds.extend(page.query_binds());
-    xlarge_platform::page::read(
+    company::extend_binds(handle, &mut binds);
+    xlarge_platform::page::read_editor(
         handle,
         Source {
             table: "calibration",

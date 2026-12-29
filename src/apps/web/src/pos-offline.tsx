@@ -25,7 +25,7 @@
 //   first, held        | storing, under its key | -                  | -
 //   behind another     | waits its turn         | -                  | -
 //
-// How many are in the line is said all the while, in every tab. A page that is
+// Each tab counts shared sales and its own unbacked sales. A page that is
 // reloaded finds the line where it was; where the browser keeps no second copy
 // of it, that is said, and the page asks before it is left.
 //
@@ -141,13 +141,17 @@ export function PosOffline(props: {
     return store;
   }
 
+  let reading = 0;
   async function refresh(): Promise<void> {
+    const turn = ++reading;
     try {
       const rows = await bag().list();
-      setCount(rows.length);
+      if (turn !== reading) return;
+      const pending = new Set(notStored().map(sale => sale.key));
+      setCount(rows.filter(row => !pending.has(row.key)).length);
       setHeld(standing(rows));
     } catch {
-      // No IndexedDB: the till still draws, and nothing is waiting here.
+      if (turn !== reading) return;
       setCount(0);
       setHeld(standing([]));
     }
@@ -173,26 +177,27 @@ export function PosOffline(props: {
   // One flush after another: a sale stored while a batch is on its way goes in
   // the next one, and not in a second batch beside the first.
   let flushing: Promise<void> = Promise.resolve();
-  function flush(): Promise<void> {
-    flushing = flushing.then(flushOnce);
+  let queued = false;
+  function settle(): Promise<void> {
+    if (queued) return flushing;
+    queued = true;
+    flushing = flushing.then(flushOnce, flushOnce);
     return flushing;
   }
 
   async function flushOnce(): Promise<void> {
+    queued = false;
+    if (!spec()) return;
+    await storeLine(bag());
     const named = spec();
     if (!named || !lineIsUp()) return;
     try {
-      await replay(bag(), (body, key) => send(named.action, body, key));
+      const sent = await replay(bag(), (body, key) => send(named.action, body, key));
+      if (sent) queueChanged();
+      else await refresh();
     } catch {
       // A store or a door that fails leaves the sales where they are.
     }
-    queueChanged();
-  }
-
-  /** Store the line, then send what is stored. */
-  async function settle(): Promise<void> {
-    await storeLine(bag());
-    await flush();
   }
 
   createEffect(
@@ -204,21 +209,33 @@ export function PosOffline(props: {
   );
 
   onCleanup(
-    onQueueChange(() => {
+    onQueueChange((remote) => {
       setBehind(lineNow());
       void refresh();
+      if (remote && lineIsUp()) void settle();
     }),
   );
-  // What an earlier page could not store is stored now.
-  void refresh().then(settle);
+  // The shell can mount before the till names its action.
+  createEffect(() => spec()?.action, (action) => {
+    if (action) void refresh().then(settle);
+  });
   const up = () => {
     setOnline(true);
     void settle();
   };
   const down = () => setOnline(false);
+  const shown = () => !document.hidden && lineIsUp() && settle();
+  // Whatever this page last read: a till that closed may have left a sale in
+  // the store without a word to the others.
+  const retry = window.setInterval(() => {
+    if (lineIsUp()) void settle();
+  }, 30_000);
+  document.addEventListener("visibilitychange", shown);
   window.addEventListener("online", up);
   window.addEventListener("offline", down);
   onCleanup(() => {
+    clearInterval(retry);
+    document.removeEventListener("visibilitychange", shown);
     window.removeEventListener("online", up);
     window.removeEventListener("offline", down);
   });
@@ -293,7 +310,9 @@ export function PosOffline(props: {
                 queueSale();
               }}
             >
-              <p class="text-sm text-xl-navy">{t(named().away)}</p>
+              <Show when={!online()}>
+                <p class="text-sm text-xl-navy">{t(named().away)}</p>
+              </Show>
               <label class="flex flex-col gap-1 text-sm">
                 {t(named().till)}
                 <input

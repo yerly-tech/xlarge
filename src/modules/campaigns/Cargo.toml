@@ -33,6 +33,8 @@ xlarge-module-sales = { path = "../sales" }
 xlarge-module-communication = { path = "../communication" }
 
 [dev-dependencies]
+# A reply lost after its write has committed (`db::reply_lost`).
+xlarge-platform = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true }
 
 [[test]]

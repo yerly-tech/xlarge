@@ -118,6 +118,18 @@ const COMPANY_PREDICATE: &str = "the fixed company predicate in `company::READ_I
 /// New entries go in this order: file path, then name.
 const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     (
+        "platform/src/db/conn.rs",
+        "text",
+        "the handle's own `query`, passing on what its caller wrote: every caller \
+         is held to this rule where it calls",
+    ),
+    (
+        "platform/src/db/conn.rs",
+        "refusal",
+        "one THROW built here from an action's name and a module's key, both the \
+         build's own",
+    ),
+    (
         "modules/accounting/src/ledger/journal.rs",
         "entry.sql",
         "the journal entry's own `format!` in `prepare`, which splices only the \
@@ -685,6 +697,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          are one transaction (spec 079)",
     ),
     (
+        "modules/pos/src/counter/completion.rs",
+        "moves",
+        "`published::sale_moves`'s statement, which is stock's own: the literal \
+         statements of one move run per row of the bound `$moves`; every value is \
+         bound, so a sale and its goods are one write",
+    ),
+    (
         "modules/purchase/src/orders/receiving.rs",
         "moves",
         "`published::receipt_move`'s statement, which is stock's          `actions::moves_statement()`: the literal statements of one move run          per row of the bound `$moves`; every value is bound",
@@ -1093,6 +1112,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "modules/website/src/cart.rs",
+        "ORDER",
+        "this file's own constant: the shop order of a cart with no code, whole; \
+         every value is bound",
+    ),
+    (
+        "modules/website/src/cart.rs",
         "spend",
         "`coupon::spend_extra()`: the host's `&'static str`, empty or the \
          loyalty spend (a single-use `used_on`, a gift card's balance, one \
@@ -1196,12 +1221,6 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "concat",
         "`concat!` takes literals alone, or the compiler refuses it: a key's row \
          and the rule that says whether it still opens anything; its id is bound",
-    ),
-    (
-        "platform/src/apikeys.rs",
-        "mark",
-        "one of two `&'static str` literals: who else may be in the session a \
-         key is made in, or nobody; the session is bound",
     ),
     (
         "platform/src/approval.rs",

@@ -44,6 +44,10 @@ pub const SHELF_IN: &str = "($xl_open = true OR record::id(location.warehouse.co
 /// The same predicate, for a query that already says `WHERE`.
 pub const SHELF_AND: &str = " AND ($xl_open = true OR record::id(location.warehouse.company ?? type::record('company', 'the')) IN $xl_companies)";
 
+/// A place, or a request for goods, is its own warehouse's company: for a query
+/// that already says `WHERE`, on the editor connection.
+pub const WAREHOUSE_AND: &str = " AND ($xl_open = true OR record::id(warehouse.company ?? type::record('company', 'the')) IN $xl_companies)";
+
 /// A delivery or a reservation is the sales order's company (spec 189).
 pub const ORDER_IN: &str = "($xl_open = true OR record::id(sales_order.company ?? type::record('company', 'the')) IN $xl_companies)";
 

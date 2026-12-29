@@ -719,7 +719,7 @@ async fn a_service_type(handle: &Handle, code: &str) -> Result<String> {
 
 /// Everybody who may sign in, for a vehicle's manager.
 pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<crate::model::Pickable>> {
-    let listing = xlarge_platform::identity::list_users_page(handle, page).await?;
+    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
     Ok(Listing {
         rows: listing
             .rows

@@ -389,7 +389,7 @@ pub async fn review_rule(handle: &Handle) -> Result<()> {
 
 /// Everybody who may sign in, for a picker.
 pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<crate::model::Pickable>> {
-    let listing = xlarge_platform::identity::list_users_page(handle, page).await?;
+    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
     Ok(Listing {
         rows: listing
             .rows

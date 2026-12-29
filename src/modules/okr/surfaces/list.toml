@@ -50,7 +50,7 @@ parent = "create"
 field = "owner"
 label = "okr.field.owner"
 input = "record"
-from = "employees.directory"
+from = "employees.available"
 show = "name"
 value = "id"
 

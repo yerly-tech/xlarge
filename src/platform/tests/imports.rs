@@ -96,6 +96,10 @@ fn create_thing(ctx: Ctx, input: serde_json::Value) -> ActionResult {
         if new.name == "Stall here" && !STALLED.swap(true, Ordering::SeqCst) {
             std::future::pending::<()>().await;
         }
+        // Made, and the answer of the database never came.
+        if new.name == "Reply lost" {
+            return Err(AppError::busy("db.unreachable"));
+        }
         made.ok_or_else(|| AppError::internal("things.not_made"))
     })
 }
@@ -135,6 +139,17 @@ fn things() -> Vec<ActionDef> {
             personal: &["phone"],
             handler: create_thing,
         },
+        // One an agent may only propose.
+        ActionDef {
+            name: "things.confirmed",
+            permission: "things.admin",
+            kind: ActionKind::Write,
+            confirm: true,
+            script_safe: false,
+            summary: "Make a thing once somebody confirmed it",
+            personal: &["phone"],
+            handler: create_thing,
+        },
     ]
 }
 
@@ -142,6 +157,7 @@ fn test_registry() -> Result<Registry> {
     let mut registry = Registry::new();
     registry.add(xlarge_platform::actions::definitions())?;
     registry.add(things())?;
+    registry.add(xlarge_platform::proposal::definitions())?;
     registry.add(xlarge_platform::approval::definitions(
         crate::approvals::effects(),
     ))?;
@@ -222,16 +238,16 @@ fn test_targets() -> Result<Vec<Target>> {
 
 // ─────────────────────────────── the world ───────────────────────────────
 
-struct World {
+pub(crate) struct World {
     key: String,
     db: Db,
-    handle: Handle,
+    pub(crate) handle: Handle,
     store: Store,
-    registry: Registry,
+    pub(crate) registry: Registry,
 }
 
 impl World {
-    async fn new(key: &str) -> Result<Self> {
+    pub(crate) async fn new(key: &str) -> Result<Self> {
         Self::on(Db::in_memory().await?, key).await
     }
 
@@ -283,7 +299,7 @@ impl World {
         })
     }
 
-    async fn as_(&self, who: &str) -> Result<Ctx> {
+    pub(crate) async fn as_(&self, who: &str) -> Result<Ctx> {
         self.as_on(&self.db, who).await
     }
 
@@ -298,7 +314,7 @@ impl World {
         Ctx::open(db, &self.store, &self.key, &grant.token).await
     }
 
-    async fn upload(&self, ctx: &Ctx, name: &str, text: &str) -> Result<String> {
+    pub(crate) async fn upload(&self, ctx: &Ctx, name: &str, text: &str) -> Result<String> {
         let made = files::attach(
             &self.handle,
             &self.store,
@@ -359,7 +375,7 @@ impl World {
             .await
     }
 
-    async fn commit(&self, ctx: &Ctx, job: &str) -> Result<serde_json::Value> {
+    pub(crate) async fn commit(&self, ctx: &Ctx, job: &str) -> Result<serde_json::Value> {
         self.registry
             .call(
                 ctx,
@@ -369,7 +385,7 @@ impl World {
             .await
     }
 
-    async fn things(&self) -> Result<Vec<String>> {
+    pub(crate) async fn things(&self) -> Result<Vec<String>> {
         let codes: Vec<String> = self
             .handle
             .conn()
@@ -1671,6 +1687,7 @@ fn a_windows_1254_file_keeps_every_turkish_letter_and_refuses_a_bad_byte() {
     let sheet = import::parse(bytes).expect("a Windows-1254 file");
     assert_eq!(sheet.encoding, "windows-1254");
     assert_eq!(sheet.headers, ["code", "name"]);
+    // turkish-on-purpose: the letters windows-1254 has and Latin-1 has not
     assert_eq!(
         sheet.rows,
         vec![(2, vec!["T-1".to_string(), "çğıöşü ÇĞİÖŞÜ".to_string()])]

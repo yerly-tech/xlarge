@@ -106,6 +106,7 @@ macro_rules! wiring_in_this_build {
             // Currency answers by name (ADR 0050). Named in `places_port`, so
             // this file still names each module once.
             crate::places_port::wire();
+            xlarge_module_employees::published::wire();
             // A mail is written from a ready text through the port the
             // platform owns. Content templates answers, filling its subject
             // and body from the record (spec 178, ADR 0050). Named in
@@ -266,6 +267,7 @@ macro_rules! wiring_in_this_build {
                     now: crate::budgets::script_clock(),
                 }))?;
                 registry.about(xlarge_scripts::SUBJECTS)?;
+                registry.say_write_companies(&xlarge_scripts::COMPANIES)?;
             }
             // And which writes act on many records at once (spec 133).
             registry.acting_on_many(effects());
@@ -307,6 +309,9 @@ macro_rules! wiring_in_this_build {
             registry.add(xlarge_platform::dashboards::definitions(
                 crate::dashboards::ready(),
             ))?;
+            // The customer has paid, whatever the workspace may write now, and a
+            // provider that is refused only says so again.
+            registry.hears_while_read_only("payment.iyzico_webhook")?;
             // What a model is not offered (spec 148, test 3): each manifest says
             // which of its actions navigate or configure the product rather than
             // answer a question about records. The platform's own manifest names
@@ -372,15 +377,15 @@ macro_rules! wiring_in_this_build {
             // action is in: a subject names an action, and one naming nobody's
             // is refused here rather than being a history that stays empty.
             $(registry.about($module::actions::SUBJECTS)?;)*
-            registry.declare_write_companies(xlarge_module_payment::actions::WRITE_COMPANIES)?;
-            registry.declare_write_companies(xlarge_module_bank::actions::WRITE_COMPANIES)?;
-            registry.declare_write_companies(xlarge_module_stock::actions::WRITE_COMPANIES)?;
-            registry.declare_write_companies(xlarge_module_pos::actions::WRITE_COMPANIES)?;
-            registry.declare_write_companies(xlarge_module_equipment::actions::WRITE_COMPANIES)?;
-            registry.declare_write_companies(xlarge_module_manufacturing::actions::WRITE_COMPANIES)?;
-            registry.declare_write_companies(xlarge_module_loyalty::actions::WRITE_COMPANIES)?;
+            // And whose managers each gated write asks, the same way.
+            $(registry.say_write_companies(&$module::actions::COMPANIES)?;)*
+            registry.say_write_companies(&xlarge_platform::actions::COMPANIES)?;
+            registry.say_write_companies(&xlarge_door::helper::COMPANIES)?;
+            registry.say_write_companies(&crate::workspace::COMPANIES)?;
+            registry.say_write_companies(&crate::accrued::COMPANIES)?;
             for extra in crate::extras::all() {
                 registry.about(extra.subjects())?;
+                registry.say_write_companies(&extra.write_companies())?;
             }
             // What some roles do not see of a read (spec 023), as each
             // module's manifest says, once every read is in.

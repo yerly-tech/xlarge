@@ -567,9 +567,8 @@ fn searchable(surface: String, label: String, icon: String) -> Option<Searchable
 ///   same list their inbox shows.
 /// - `myPending`: the requests this person asked for that nobody has decided.
 /// - `myActivities`: the activities still open for this person.
-/// - `nothingWaiting`: all three are nought, so the screen can say so in
-///   words rather than as three large zeros (spec 213, 3C). The zeros are
-///   still sent as numbers: a figure nobody counted is absent, not nought.
+/// - `nothingWaiting`: the personal counts are all zero. The dashboard
+///   also checks the module cards once their reads have answered.
 async fn metrics(ctx: &Ctx) -> Result<serde_json::Value> {
     let user = ctx.principal().user.clone();
     // Counted in the database rather than read and measured here: this is one
@@ -584,6 +583,27 @@ async fn metrics(ctx: &Ctx) -> Result<serde_json::Value> {
         "myActivities": open,
         "nothingWaiting": waiting == 0 && mine == 0 && open == 0,
     }))
+}
+
+/// Only the assembled screen knows which cards this person can see.
+/// Read their counts from the same paths as the tiles, without repeating
+/// a module read or treating a money balance as a count.
+pub(crate) fn finish_dashboard(def: &xlarge_catalog::SurfaceDef, model: &mut serde_json::Value) {
+    if def.surface != TODAY || model["metrics"]["nothingWaiting"] != true {
+        return;
+    }
+    let waiting = def.components.iter().any(|component| {
+        let props = &component.properties;
+        component.component_type == xlarge_catalog::component::METRIC
+            && props.get("format").and_then(|v| v.as_str()) == Some("number")
+            && props
+                .get("value")
+                .and_then(|v| v.as_str())
+                .and_then(|path| model.pointer(path))
+                .and_then(serde_json::Value::as_u64)
+                .is_some_and(|count| count > 0)
+    });
+    model["metrics"]["nothingWaiting"] = serde_json::json!(!waiting);
 }
 
 /// The shell's own first screen, on every workspace's menu.

@@ -176,25 +176,11 @@ function cellsOf(grid: MatrixGrid, qty: Record<string, unknown>): MatrixCell[] {
   return cells;
 }
 
-/** The most one cell may order, as the server holds it. */
-const MOST = 1_000_000_000n;
-
-/** The cell a refusal is about. The refusal may name it by its place among the
- *  cells sent (`cells.3.qty`). One that names only `qty` or `cells` is about the
- *  first cell the server could not read, since it reads them all before it looks
- *  at one, and then the first below nought or above the most. None when each
- *  could be a quantity, and then the refusal is the whole grid's. */
+/** The server reads decimals and checks their range. Its index counts
+ *  only cells that were sent, including zeroes it may subsequently skip. */
 function refusedCell(cells: MatrixCell[], error: AppError): string | undefined {
   const named = /^cells[.[](\d+)/.exec(error.field ?? "")?.[1];
-  const read = ({ qty, figure }: MatrixCell) => (figure === undefined ? qty : typeof figure === "string" ? figure : "");
-  const parts = (cell: MatrixCell) => /^([-+]?)(\d{1,28})(?:\.(\d+))?$/.exec(read(cell));
-  const outOfRange = (cell: MatrixCell) => {
-    const [, sign, whole = "0", rest = ""] = parts(cell) ?? [];
-    return sign === "-" || BigInt(whole) > MOST || (BigInt(whole) === MOST && /[1-9]/.test(rest));
-  };
-  const at =
-    (named === undefined ? undefined : cells[Number(named)]) ??
-    (cells.length === 1 ? cells[0] : (cells.find((cell) => !parts(cell)) ?? cells.find(outOfRange)));
+  const at = named === undefined ? (cells.length === 1 ? cells[0] : undefined) : cells[Number(named)];
   return at?.values.join("|");
 }
 

@@ -174,6 +174,12 @@ pub async fn ask_after(
                 blocked.get_or_insert("agents.approval_refused");
                 Some(serde_json::json!({"refused":"the requested write did not run"}))
             }
+            "approval_unknown" => {
+                blocked.get_or_insert("shell.write_unknown");
+                Some(
+                    serde_json::json!({"unknown":"nobody knows whether the write ran; the person has to look"}),
+                )
+            }
             "done" => None,
             _ => continue,
         };

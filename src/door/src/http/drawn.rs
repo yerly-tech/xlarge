@@ -968,8 +968,10 @@ pub(crate) async fn drawn_for(
     if agent.is_some() {
         all_masked(&data, &masked)?;
     }
+    let mut model = serde_json::Value::Object(data);
+    crate::shell::finish_dashboard(&def, &mut model);
     Ok(def
-        .to_messages(serde_json::Value::Object(data))
+        .to_messages(model)
         .into_iter()
         .map(Envelope::new)
         .collect())

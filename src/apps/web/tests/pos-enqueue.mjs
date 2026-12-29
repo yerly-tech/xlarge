@@ -1,5 +1,7 @@
 /** Two sales queued at once both stay, and the till's store takes the next seq in one step. */
-const { browserStore, enqueue, memoryStore } = await import("../src/pos-queue.ts");
+import assert from "node:assert/strict";
+import { sharedDatabase } from "./shared-database.mjs";
+const { browserStore, enqueue, memoryStore, replay } = await import("../src/pos-queue.ts");
 
 const sale = { till: "till-1", lines: [{ product: "PAPER", qty: "1" }], cash: "1.00" };
 
@@ -53,3 +55,17 @@ const till = browserStore();
 if (typeof till.append !== "function") throw new Error("the till queue has no single writer");
 
 console.log("two sales queued at once both stay");
+
+// Another tab stores and books the sale while this tab opens the database.
+globalThis.indexedDB = sharedDatabase();
+const other = browserStore();
+let held = true;
+indexedDB.opening = async () => {
+  indexedDB.opening = undefined;
+  await enqueue(other, named);
+  held = false;
+  await replay(other, async () => true);
+};
+await till.append(named, () => held);
+assert.equal(held, false);
+assert.deepEqual(await till.list(), []);

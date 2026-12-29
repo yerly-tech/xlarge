@@ -106,28 +106,35 @@ erasure deletes its credentials, ceremonies and opaque user handle.
 ## What an account being given more ends
 
 A way in is good for what it was given for, and it belongs to whoever may hold
-it. A password somebody else set, and a code that was shown to somebody, carry a
-mark: `given:<who>`, before the password's hash (`given:<who>:<hash>`; who may
-hold a colon, the hash never does). The rule is one, `who_else_knows` in
+it. What somebody else may hold carries a mark with their names,
+`given:<who>,<who>`. A name alone is somebody who knows it: they set the
+password, were shown the code or made the key, or could sign in as whoever did.
+`~` before a name is somebody who could only have been signed in where its own
+person made it. One place writes the mark, `who_else_knows` in
 `src/platform/src/identity/users.rs`: **what is made in a session belongs to
-whoever could have opened it.** The session remembers the mark of what opened
-it (`session.opened_by`), through a second step too, and copies it to what is
-made there. Whoever has no account here (the support console) or no name (a code
-an earlier build kept) is somebody else all the same.
+whoever could have opened it, and what is given in one belongs to them and to
+the giver.** The session remembers the mark of what opened it
+(`session.opened_by`), through a second step too. A code is spent once, so the
+session it opened has its name with a `~`. Whoever has no account here (the
+support console) or no name (a code an earlier build kept) is somebody else all
+the same.
 
-Everything that lets somebody into an account, or speaks for it:
+What lets somebody into an account, or speaks for it. Approval authority a
+person lent (`src/platform/src/delegation.rs`) is not in this table and ends
+with nothing below: it runs to its last day or until it is ended, and reaches
+only as far as its lender's role of the moment.
 
 | Kind | Who else may hold it | How that is known | What ends it |
 |---|---|---|---|
-| A password | Whoever set it, or could have opened the session it was chosen in | The mark before its hash | A new one; its mark ending (below); the account erased |
+| A password | Whoever set it, or could have opened the session it was set or chosen in | The mark before its hash | A new one; its mark ending (below); the account erased |
 | A passkey | Whoever could have opened the session it was added in | `given`, first in the stored credential | Its person or an administrator; its mark ending; the account erased |
-| A shown code | Whoever was shown it | Their id, in the code's own | Its first use; ten minutes; a change of role, permission or delegation; the end of an owner who was shown it |
+| A shown code | Whoever was shown it, or could have opened that session | Their names, in the code's own id | Its first use; ten minutes; a change of role, permission or delegation; the end of an owner who was shown it |
 | A mailed code, a reset link | Nobody: it goes to the account's address | It has no mark | Its first use; its time; a change of role, permission or delegation |
 | A session | Whoever could have offered what opened it | `session.opened_by` | Signing out; its time; a new password; a change of role; its mark ending; the account closed |
 | A sign-in that waits for its second step | The same | The same | Ten minutes; five wrong codes; what ends a session |
 | An authenticator app | Whoever could have opened the session, or taken the first step, it was set up in | The mark, first in the app's id | Its person with a code; an owner's or the server's reset; its mark ending |
-| One's own API key | Whoever could have opened the session it was made in | Its maker is the one marked | Being revoked; its last day; its maker's mark ending; the account closed or erased |
-| A key somebody else made | Its maker | `created_by` | The same, and its maker being an owner no more |
+| One's own API key | Whoever could have opened the session it was made in | `api_key.given` | Being revoked; its last day; its mark ending; the account closed or erased |
+| A key somebody else made | Its maker, or whoever could have opened that session | `api_key.given`; `created_by` on one from an earlier build | The same, and its maker being an owner no more |
 | A program's access (a connector) and its refresh token | Whoever could have opened the session it was agreed to in | `given`, after its lendings | Being disconnected; its mark ending; it is never more than its person was that day |
 | A delegate | The manager it was given to | `delegation` on their account | Its day; being recalled; either one's role; the owner closed or erased |
 | A stream's ticket and its stream | Whoever holds the session or key that asked for it | `opened_by` names that session or key | A minute, or its use; the stream, with what asked for it |
@@ -176,11 +183,22 @@ operator who became an accountant leaves it what staff may do. A connector from
 before this was kept says none of it, so it ends when the account is given more,
 and the person connects the program again.
 
-**An owner who is one no more.** Lowered, closed or erased, what they hold of
-others ends in the same transaction (`end_what_a_former_owner_holds`): the keys
-they made for others, and, on every account that is more than plain staff, what
-carries their mark, as if that account were given it now. A plain colleague's
-password they set stays, as a manager's does.
+**An owner who is one no more.** Lowered, closed or erased, what still depends
+on them ends in the same transaction (`end_what_a_former_owner_holds`), on every
+account that is more than plain staff:
+
+| What | They leave by themselves | Another owner lowers or closes them |
+|---|---|---|
+| A code they showed that nobody has used | ends | ends |
+| A key they made for somebody else (plain staff too) | ends | ends |
+| A password they gave, and what else carries their mark on that account | ends | ends |
+| A password its person has chosen since, and what they made there | stays | ends |
+| The ways in of whoever is acting | | stay |
+
+The server's own command and a directory that maps somebody lower count as
+leaving by oneself. With a second person's yes, whoever asked and whoever agreed
+both act. A plain colleague's password they set stays, as a manager's does. The
+endings are one statement a table over the whole workspace, not one a person.
 
 **Whose key.** A key is made for oneself, or by an owner for somebody who is no
 owner. Somebody an owner's authority is lent to makes one for whom they may let
@@ -217,20 +235,19 @@ that ran out), nor does the account's state.
   with the operator's
   `xlarge-server admin user reset-second-step --tenant <workspace> --email <address>`.
 
-An account that nothing opens after a change waits in the state `invited`, so it
-does not count as an owner who could let others in.
+An account that nothing opens after a change waits in the state `invited`. An
+owner whose ways in ended because another owner left stays `active`. Neither
+counts as an owner who could let others in: what is asked is whether a way in is
+left, not the state.
 
-**The last owner** is one whom no other owner who can get in stands beside. An
-owner who has no way in, or none but what the leaving owner knows, is no such
-owner, so the leaving one stays an owner (`identity.last_owner`) until another has
-a way in of their own: by a code sent to them, or without mail by the operator's
-code. One session is spared: where nobody else is left, an owner who came in
-with a code the leaving one was shown, and has made nothing with it, stays
-signed in and is warned. A code is spent once, so nothing opens that session
-again.
+**The last owner** is one whom no other owner who can sign in after this stands
+beside; they stay an owner (`identity.last_owner`). Without mail, another owner
+who came in with a shown code is one: signed in, or later with the password they
+chose. One whose only way in is a password the leaving owner gave is not, until
+they choose their own.
 
 The tables and the way back are run line by line in
-`src/platform/tests/mail_server/ways_in.rs` and `ends.rs` beside it.
+`src/platform/tests/mail_server/ways_in.rs`, and `ends.rs` and `leaves.rs` beside it.
 
 ## Sensitive acts need a person
 

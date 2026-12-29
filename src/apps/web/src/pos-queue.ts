@@ -98,7 +98,7 @@ export type NewSale = Omit<StoredSale, "seq" | "key" | "localCode" | "batch" | "
 export type Sent = Pick<StoredSale, "seq" | "key">;
 
 /** What a till remembers of a batch it sent. */
-export type Mark = { batch: string; stands: NonNullable<StoredSale["stands"]> };
+export type Mark = { batch: string; stands: StoredSale["stands"] | undefined };
 
 /** The queue. Two tabs of one browser share it, and an answer may come late,
  *  so a sale that was sent is changed only while its place still holds it, and
@@ -108,7 +108,7 @@ export interface QueueStore {
   list(): Promise<StoredSale[]>;
   /** Keep a sale at the next number, in one step. A number is used once, and
    *  so is a key: the same sale handed over again is the one already kept. */
-  append(sale: NewSale): Promise<StoredSale>;
+  append(sale: NewSale, pending?: () => boolean): Promise<StoredSale | undefined>;
   /** Mark the sales of a batch, all of them or none. */
   mark(sent: readonly Sent[], mark: Mark): Promise<void>;
   /** Drop the sales of a batch, all of them or none. */
@@ -139,7 +139,8 @@ export function memoryStore(): QueueStore {
     async list() {
       return rows.slice();
     },
-    async append(sale) {
+    async append(sale, pending) {
+      if (pending && !pending()) return;
       const kept = rows.find((row) => row.key === sale.key);
       if (kept) return kept;
       last += 1;
@@ -259,7 +260,9 @@ export function browserStore(): QueueStore {
       const request = sales.getAll();
       request.onsuccess = () => say(request.result);
     }),
-    append: (sale) => takingOver<StoredSale>((sales, next, say) => {
+    append: (sale, pending) => takingOver<StoredSale | undefined>((sales, next, say) => {
+      // Another tab may have booked the sale while we opened the database.
+      if (pending && !pending()) return say(undefined);
       const stored = withSeq(sale, next());
       const request = sales.getAll();
       request.onsuccess = () => {
@@ -298,8 +301,10 @@ export function badgeText(count: number, phrase: (n: string) => string): string 
 
 /** Keep a sale. The store gives it its number in one step, so two at once, or
  *  two tabs, cannot take the same one. */
-export function enqueue(store: QueueStore, sale: NewSale): Promise<StoredSale> {
-  return store.append(sale);
+export async function enqueue(store: QueueStore, sale: NewSale): Promise<StoredSale> {
+  const stored = await store.append(sale);
+  if (!stored) throw new Error("unconditional append was dropped");
+  return stored;
 }
 
 interface Batch {
@@ -331,6 +336,8 @@ export function batches(rows: StoredSale[]): Batch[] {
 }
 
 function keyOf(group: StoredSale[]): string {
+  const sent = group[0]?.batch;
+  if (sent) return sent;
   const all = group.reduce((sum, row) => sum ^ BigInt(`0x${row.key}`), 0n);
   return all.toString(16).padStart(32, "0");
 }
@@ -341,17 +348,28 @@ export function standing(rows: StoredSale[]): { waiting: number; refused: number
   return { waiting: of("waiting"), refused: of("refused") };
 }
 
+/** What became of a batch, and whether its key is `spent`: the door says that
+ *  nobody knows, and will say no more under that key for a day. */
+export type Sending = Outcome & { readonly spent?: boolean };
+
+const SPENT: readonly unknown[] = ["db.outcome_unknown", "once.in_flight"];
+
 /** One batch sent, and what the door said became of it: an error or an answer
  *  that never came is unknown, and the batch goes again with the next flush. */
 export async function sendBatch(
   key: string,
   headers: Record<string, string>,
   post: (headers: Record<string, string>) => Promise<Response>,
-): Promise<Outcome> {
+): Promise<Sending> {
   const send = () => post(withRetryKey(headers, key));
   try {
     const response = await send();
-    return response.ok ? await learnt(response, send) : UNKNOWN;
+    if (response.ok) {
+      const said = await learnt(response, send);
+      return said.became === "unknown" && said.request ? { ...said, spent: true } : said;
+    }
+    const { code } = (await response.json()) as { code?: unknown };
+    return SPENT.includes(code) ? { ...UNKNOWN, spent: true } : UNKNOWN;
   } catch {
     return UNKNOWN;
   }
@@ -374,21 +392,24 @@ function withoutPlace(row: StoredSale): QueuedSale {
  * Send the queue. `send` answers what became of the batch, or true when it was
  * made. A batch nobody can say of, or false, stops the walk and leaves that
  * till, and every till after it, where they are. One that waits for an approval
- * or was refused one stays too, marked, and the walk goes on. Returns how many
- * sales were made.
+ * or was refused one stays too, marked, and the walk goes on. One whose key is
+ * spent goes under a new key next time: each sale has a key of its own, and the
+ * door finds out by it what became of that sale. Returns how many sales were
+ * made.
  */
 export async function replay(
   store: QueueStore,
-  send: (body: FlushBody, key: string) => Promise<boolean | Outcome>,
+  send: (body: FlushBody, key: string) => Promise<boolean | Sending>,
 ): Promise<number> {
   let sent = 0;
   for (const batch of batches(await store.list())) {
     const said = await send({ till: batch.till, sales: batch.sales }, batch.key);
-    const outcome = typeof said === "boolean" ? { became: becameOf(said), repeat: false } : said;
+    const outcome: Sending = typeof said === "boolean" ? { became: becameOf(said), repeat: false } : said;
     if (outcome.became === "waiting" || outcome.became === "refused") {
       await store.mark(batch.sent, { batch: batch.key, stands: outcome.became });
       continue;
     }
+    if (outcome.spent) await store.mark(batch.sent, { batch: newKey(), stands: undefined });
     if (!isMade(outcome)) break;
     await store.remove(batch.sent);
     sent += batch.sales.length;

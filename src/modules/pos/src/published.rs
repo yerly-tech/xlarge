@@ -10,7 +10,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 
-use crate::counter;
+use crate::counter::{self, THROUGH_TILL};
 use crate::model::{
     GuestLine, GuestLineRow, GuestOrder, GuestOrderInput, KioskAsk, KioskMenu, KioskTicket, Line,
     Menu, MenuItem, PosTable,
@@ -349,11 +349,15 @@ async fn priced_lines(handle: &Handle, asked: &[GuestLine]) -> Result<Vec<GuestL
 }
 
 pub async fn guest_order_row(handle: &Handle, id: &str) -> Result<GuestOrder> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {GUEST_FIELDS} FROM type::record('pos_guest_order', $id)"
+            "SELECT {GUEST_FIELDS} FROM type::record('pos_guest_order', $id)
+             WHERE {THROUGH_TILL}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("id", id.to_string()))
         .await
         .map_err(AppError::from)?;

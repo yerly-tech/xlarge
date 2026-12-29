@@ -177,6 +177,7 @@ mod xlsx;
 mod tests;
 
 pub use doors::definitions;
+pub(crate) use job::job_company;
 pub use job::{Asking, ById, Continuing, Job, JobRow, Problem, Starting, job, start};
 pub use load::{cancel, list, problems, step};
 pub use reading::{Sheet, parse, parse_with};

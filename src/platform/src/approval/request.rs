@@ -187,7 +187,7 @@ pub(crate) async fn asked_for_write(
     ctx: &Ctx,
     action: &str,
     input: &serde_json::Value,
-    source: Option<&crate::registry::WriteCompany>,
+    source: Option<&crate::registry::WriteSource>,
 ) -> Result<Option<serde_json::Value>> {
     let subject = any_write(action);
     if !applies(ctx.handle(), &subject, None, Decimal::ZERO).await? {
@@ -198,7 +198,7 @@ pub(crate) async fn asked_for_write(
     // redirect the request away from the account or shelf it will use.
     let about = input["id"]
         .as_str()
-        .filter(|_| source.is_none_or(|s| s.fields.contains(&"id")));
+        .filter(|_| source.is_none_or(|source| source.is_about_its_id()));
     let asking = Asking {
         subject: &subject,
         transition: None,
@@ -224,7 +224,7 @@ pub(crate) async fn asked_for_write(
 pub(crate) async fn write_destination(
     ctx: &Ctx,
     input: &serde_json::Value,
-    source: Option<&crate::registry::WriteCompany>,
+    source: Option<&crate::registry::WriteSource>,
 ) -> Result<Option<String>> {
     if let Some(source) = source {
         source.company(ctx, input).await
@@ -298,6 +298,56 @@ pub(crate) async fn ran_with_record(
         .run()
         .await?;
     Ok(())
+}
+
+/// The same request once more, for the same asker and the same deciders: its
+/// write was allowed and met a module that is read-only, so nothing was
+/// written and the yes was spent on nothing. The request that was decided
+/// stays decided and names this one, as it does when an approved write asks
+/// again, and this one can be approved once the module is open.
+pub(crate) async fn asked_again(handle: &Handle, request: &str) -> Result<String> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT position, needs_role FROM approval_step
+             WHERE request = type::record('approval_request', $request) ORDER BY position",
+        )
+        .bind(("request", request.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let steps: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
+    let steps: Vec<serde_json::Value> = steps
+        .into_iter()
+        .map(|mut step| {
+            step["id"] = crate::ids::new_id().into();
+            step
+        })
+        .collect();
+    let id = crate::ids::new_id();
+    handle
+        .guarded(
+            "LET $old = (SELECT * FROM type::record('approval_request', $request)
+                 WHERE state = 'approved' AND ran = NONE)[0];
+             IF $old = NONE { THROW '{\"code\":\"approvals.already_resolved\"}' };
+             LET $new = type::record('approval_request', $id);
+             CREATE $new SET
+                 subject = $old.subject, about = $old.about, transition = $old.transition,
+                 amount = $old.amount, requested_by = $old.requested_by,
+                 company = $old.company, action = $old.action, input = $old.input,
+                 reviewed = $old.reviewed;
+             FOR $at IN $steps {
+                 CREATE type::record('approval_step', $at.id) SET
+                     request = $new, position = $at.position, needs_role = $at.needs_role
+             };
+             UPDATE type::record('approval_request', $request) SET
+                 ran = 'waiting', written = $id;",
+        )
+        .bind("request", request)
+        .bind("id", &id)
+        .bind("steps", steps)
+        .run()
+        .await?;
+    Ok(id)
 }
 
 /// Give every request still waiting from before requests had a company its
@@ -483,7 +533,7 @@ pub(super) fn outcome(row: &serde_json::Value) -> RequestOutcome {
         // itself has a gap between approval and execution.
         Some("approved") if row["subject"].as_str().and_then(gated_write).is_none() => ran(),
         Some("approved") => match row["ran"].as_str() {
-            None => RequestOutcome::ExecutionUnknown,
+            None | Some("db.outcome_unknown") => RequestOutcome::ExecutionUnknown,
             Some("waiting") => RequestOutcome::Waiting,
             Some("done") => ran(),
             Some(code) => RequestOutcome::Refused {

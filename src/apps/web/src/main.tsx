@@ -643,7 +643,7 @@ function App() {
           headers: headers(),
           body: JSON.stringify({ surfaceId: "", action: "notify.ticket", context: {} }),
         })
-          .then((response) => (response.ok ? response.json() : null))
+          .then((response) => (response.ok ? response.json() : response.status >= 500 ? null : { ticket: undefined }))
           .catch(() => null),
       open: (name) => new EventSource(toServer(`/api/v1/events?ticket=${encodeURIComponent(name)}`)),
       list: () => {

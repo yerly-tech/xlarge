@@ -16,6 +16,7 @@ mod rules;
 mod scanner;
 mod schema;
 mod takeout;
+mod written;
 
 pub use rules::{PRIVATE, reaches_no_secret, single_read};
 pub use scanner::{code_only, statements};
@@ -24,6 +25,7 @@ pub use schema::{
 };
 pub(crate) use schema::{outer_words, stored_decimals};
 pub use takeout::{safe_to_replay, without_events, without_rows_of, without_users};
+pub use written::written_tables;
 
 #[cfg(test)]
 mod tests;

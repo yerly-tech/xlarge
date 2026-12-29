@@ -231,7 +231,7 @@ pub async fn release(handle: &Handle, at: At) -> Result<Procedure> {
     procedure_one(handle, &was.id).await
 }
 
-async fn order_of(handle: &Handle, typed: &str) -> Result<crate::model::OrderRow> {
+pub(crate) async fn order_of(handle: &Handle, typed: &str) -> Result<crate::model::OrderRow> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .company_read()

@@ -508,6 +508,10 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
     if was.state != "draft" {
         return Err(AppError::new("subcontracting.not_now").on_field("state"));
     }
+    // What is short is asked of purchase, the parts leave the shelf and the fee
+    // is ordered, one after another: asked before the first of them.
+    ctx.refuse_read_only("stock", "subcontracting.send")?;
+    ctx.refuse_read_only("purchase", "subcontracting.send")?;
     let mut parts = components(handle, &was.bill, was.qty).await?;
     let day = today(ctx);
     let mut split: Option<String> = None;
@@ -708,6 +712,7 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
     if was.state != "sent" {
         return Err(AppError::new("subcontracting.not_now").on_field("state"));
     }
+    ctx.refuse_read_only("stock", "subcontracting.receive")?;
     let fee = fee_total(ctx, &was).await?;
     mark(
         handle,

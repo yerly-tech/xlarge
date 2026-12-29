@@ -18,7 +18,7 @@ mod drafts;
 mod events;
 mod run;
 
-pub use actions::{SUBJECTS, definitions};
+pub use actions::{COMPANIES, SUBJECTS, definitions};
 pub use events::subscriber;
 pub use run::run_narrow;
 

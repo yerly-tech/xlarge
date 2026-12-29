@@ -91,7 +91,9 @@ test("a card is corrected by clicking its values, and leaving and coming back ar
   const stamp = unique();
   const name = `Ayla ${stamp}`;
   const department = `Quality ${stamp}`;
-  await act("employees.create", { name });
+  const manager = await act("employees.create", { name: `Manager ${stamp}` });
+  await act("employees.create", { name, manager: manager.id });
+  await act("employees.leave", { id: manager.id, version: manager.version, leftAt: "2026-01-31" });
   await act("departments.create", { code: `Q${stamp}`, name: department });
   const correct = (label: string) =>
     page.getByTitle(text("detail.correct").replace("{field}", text(label)), { exact: true });
@@ -102,6 +104,14 @@ test("a card is corrected by clicking its values, and leaving and coming back ar
   await page.getByRole("cell", { name, exact: true }).click();
   await expect(page.getByRole("heading", { name })).toBeVisible();
   await expect(page.getByRole("heading").getByText(text("employees.archived.false"))).toBeVisible();
+
+  // A former manager is still the saved value, even inside the picker.
+  await correct("employees.field.manager").click();
+  const managerBox = page.getByRole("combobox", { name: text("employees.field.manager"), exact: true });
+  await expect(managerBox).toHaveValue(manager.id);
+  await expect(managerBox.locator("option:checked")).toHaveText(manager.name);
+  await managerBox.press("Enter");
+  await expect(correct("employees.field.manager")).toHaveText(manager.name);
 
   // Click the name, type, Enter: the screen reads the card again and says the
   // new name, and its history says the card was changed.

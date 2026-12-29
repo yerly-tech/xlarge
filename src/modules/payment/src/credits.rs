@@ -41,6 +41,8 @@ pub async fn buy(ctx: &Ctx, input: Buy) -> Result<Bought> {
         .into_iter()
         .find(|package| package.credits == input.credits)
         .ok_or_else(|| AppError::new("payment.credit_package").on_field("credits"))?;
+    // The purchase is kept before its payment is opened: asked before both.
+    crate::engine::ask_before_the_money(ctx, "credit")?;
     let purchase = xlarge_module_partners::published::payment::open_purchase(
         ctx.handle(),
         package.credits,

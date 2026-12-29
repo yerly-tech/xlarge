@@ -1,0 +1,1 @@
+- Reopening an online till sends waiting sales in order, including sales recovered after a reload. A late tab cannot bring a booked sale back. The till distinguishes a full store from a lost connection and counts sales held in another tab. Order grids name the quantity the server refused. Publishing a file or receiving an answer for another record leaves a draft note intact.

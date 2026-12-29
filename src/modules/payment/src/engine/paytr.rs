@@ -18,8 +18,8 @@ use crate::providers::{self, Hosted, Order, PayTr, PayTrTold};
 
 use super::rows::{enabled, settled};
 use super::{
-    Attempt, can_be_recorded, decimal_of, document_company, finish, invoice_payment_for, load,
-    overlap,
+    Attempt, CAN_FINISH, can_be_recorded, decimal_of, document_company, finish,
+    invoice_payment_for, load, overlap,
 };
 
 /// How long PayTR's page stays open: `timeout_limit`, thirty minutes when it is
@@ -405,6 +405,21 @@ pub async fn pay_start(
         return Err(AppError::new("payment.nothing_due"));
     }
     can_be_recorded(ctx, &row.document_kind, &row.document_id, row.amount_kurus).await?;
+    // The link may outlive the terms in force at checkout.
+    if row.document_kind == "cart" {
+        if row.document_id.starts_with("pos-sale:") {
+            ctx.ask_before_the_money("payment.begin", &["pos", "stock"])?;
+        } else {
+            ctx.ask_before_the_money("payment.begin", &["website"])?;
+            if ctx.is_read_only("loyalty")
+                && crate::port::door()?
+                    .cart_has_code(ctx.handle(), &row.document_id)
+                    .await?
+            {
+                ctx.refuse_read_only("loyalty", "payment.begin")?;
+            }
+        }
+    }
     match claim(ctx, &row, &order.reference, !paytr.is_live()).await {
         Ok(()) => {}
         // Another request opened one in between: its page is this payer's too.
@@ -886,7 +901,7 @@ pub struct AskedAbout {
     /// Still not known, or asked only whether more was given back.
     pub waiting: usize,
     /// Payments that were done and on no invoice, or whose credits were not
-    /// given, and now are.
+    /// given or whose order was not confirmed, and now are.
     pub finished: usize,
     /// The same, that still do not fit: the row now says why.
     pub marked: usize,
@@ -906,7 +921,8 @@ impl AskedAbout {
 ///
 /// Before that, what is done and unfinished is finished: a payment with
 /// neither the invoice's payment nor why there is none, one whose reason may
-/// be gone by now, and credits that were paid for and not given.
+/// be gone by now, credits that were paid for and not given, and an order
+/// whose prepayment is done and that still waits for it.
 pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
     let now = ctx.now();
     let mut came_to = AskedAbout::default();
@@ -987,10 +1003,10 @@ pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
 async fn credits_not_given(handle: &Handle) -> Result<Vec<String>> {
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT VALUE document_id FROM payment_transaction
-             WHERE document_kind = 'credit' AND state = 'done' AND unrecorded = NONE",
-        )
+             WHERE document_kind = 'credit' AND {CAN_FINISH} AND unrecorded = NONE"
+        ))
         .await
         .map_err(AppError::from)?;
     let paid: Vec<String> = response.take(0).map_err(AppError::from)?;
@@ -998,6 +1014,44 @@ async fn credits_not_given(handle: &Handle) -> Result<Vec<String>> {
         return Ok(paid);
     }
     xlarge_module_partners::published::payment::purchases_waiting(handle, paid).await
+}
+
+/// A previous build could stop after confirmation with the refusal still
+/// on the payment. Clear those marks without reissuing anything or waiting
+/// for a turn in the bounded queue of unfinished work.
+async fn orders_not_confirmed(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<Vec<String>> {
+    let handle = ctx.handle();
+    let mut response = handle
+        .conn()
+        .query(format!(
+            "SELECT VALUE document_id FROM payment_transaction
+             WHERE document_kind = 'order' AND {CAN_FINISH};
+             SELECT VALUE document_id FROM payment_transaction
+             WHERE document_kind = 'order' AND unrecorded != NONE AND {CAN_FINISH}"
+        ))
+        .await
+        .map_err(AppError::from)?;
+    let paid: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let marked: Vec<String> = response.take(1).map_err(AppError::from)?;
+    if !marked.is_empty() {
+        let received = xlarge_module_sales::published::prepayments_received(handle, marked).await?;
+        if !received.is_empty() {
+            let mut cleared = handle
+                .guarded(format!(
+                    "UPDATE payment_transaction SET unrecorded = NONE, version += 1
+                 WHERE document_kind = 'order' AND document_id IN $received
+                   AND unrecorded != NONE AND {CAN_FINISH} RETURN VALUE record::id(id)"
+                ))
+                .bind("received", received)
+                .run()
+                .await?;
+            came_to.finished += cleared.answer::<Vec<String>>()?.len();
+        }
+    }
+    if paid.is_empty() || ctx.is_read_only("sales") || ctx.is_read_only("invoice") {
+        return Ok(Vec::new());
+    }
+    xlarge_module_sales::published::prepayments_due(handle, paid).await
 }
 
 /// Done payments whose second half is missing. Any provider's: only PayTR's
@@ -1009,21 +1063,26 @@ async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> 
         id: String,
         unrecorded: Option<String>,
     }
-    let credits = credits_not_given(ctx.handle()).await?;
+    // Nothing is given while the partners' wallet is read-only: it waits here.
+    let credits = if ctx.is_read_only("partners") {
+        Vec::new()
+    } else {
+        credits_not_given(ctx.handle()).await?
+    };
+    let orders = orders_not_confirmed(ctx, came_to).await?;
     let mut response = ctx
         .handle()
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, unrecorded FROM payment_transaction
-             WHERE state = 'done' AND refunded_kurus = 0
-                   AND (unrecorded ?? '') != $given_back
-                   AND ((document_kind = 'invoice' AND (invoice_payment ?? '') = ''
-                         AND dealt_at = NONE)
-                        OR (document_kind = 'credit' AND document_id IN $credits))
+             WHERE {CAN_FINISH}
+                   AND ((document_kind = 'invoice' AND (invoice_payment ?? '') = '')
+                        OR (document_kind = 'credit' AND document_id IN $credits)
+                        OR (document_kind = 'order' AND document_id IN $orders))
              ORDER BY RAND() LIMIT {MOST_LEFT}"
         ))
+        .bind(("orders", orders))
         .bind(("credits", credits))
-        .bind(("given_back", GIVEN_BACK))
         .await
         .map_err(AppError::from)?;
     let left: Vec<Left> = response.take(0).map_err(AppError::from)?;
@@ -1317,6 +1376,32 @@ pub async fn dealt(ctx: &Ctx) -> Result<Vec<Dealt>> {
         });
     }
     Ok(listed)
+}
+
+/// The company of what an order was to pay for, by the order's number: whose
+/// managers a gated [`dealt_with`] asks. A number nothing goes by is refused
+/// in the same words. None in a workspace with one company.
+pub(crate) async fn order_company(ctx: &Ctx, order: &str) -> Result<Option<String>> {
+    if !xlarge_platform::registry::tells_companies_apart(ctx.handle()).await? {
+        return Ok(None);
+    }
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT VALUE record::id(payment) FROM type::record('payment_try', $order);
+             SELECT VALUE record::id(id) FROM payment_transaction
+             WHERE provider = 'paytr' AND (provider_ref ?? record::id(id)) = $order;",
+        )
+        .bind(("order", order.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let mut payments: Vec<String> = response.take(0).map_err(AppError::from)?;
+    payments.extend(response.take::<Vec<String>>(1).map_err(AppError::from)?);
+    let payment = payments
+        .first()
+        .ok_or_else(|| AppError::new("payment.nothing_to_deal_with").on_field("order"))?;
+    super::transaction_company(ctx, payment).await.map(Some)
 }
 
 /// A person says the money of this order was seen to: given back in PayTR's

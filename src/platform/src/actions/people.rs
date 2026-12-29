@@ -91,6 +91,7 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
             body: concat!(
                 "
                 LET $who = type::record('app_user', $about);
+                LET $acting = [$asker, $decider];
                 LET $becomes = $input.role;
                 ",
                 identity::end_ways_in_of_the_old_role!(),
@@ -116,6 +117,7 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
             body: concat!(
                 "
                 LET $who = type::record('app_user', $about);
+                LET $acting = [$asker, $decider];
                 UPDATE $who SET state = 'disabled', version += 1;
                 UPDATE session SET revoked_at = time::now()
                     WHERE user = $who AND revoked_at IS NONE;
@@ -275,8 +277,7 @@ pub async fn may_mail_an_invitation(ctx: &Ctx) -> Result<bool> {
 async fn invitation_answer(ctx: &Ctx, user: &identity::User) -> Result<serde_json::Value> {
     let mut answer = out(user)?;
     // The registry redacts these fields. A repeated write answers only the id.
-    let by = &ctx.principal().user;
-    answer["oneTimeCode"] = identity::invitation_code(ctx.handle(), user, by)
+    answer["oneTimeCode"] = identity::invitation_code(ctx.handle(), user, ctx.principal())
         .await?
         .into();
     answer["minutes"] = identity::CODE_MINUTES.into();
@@ -508,7 +509,9 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                     } else {
                         Vec::new()
                     };
-                    let user = identity::set_role(ctx.handle(), &args.email, args.role).await?;
+                    let user =
+                        identity::set_role_by(ctx.handle(), &args.email, args.role, ctx.actor())
+                            .await?;
                     if let Some(dropped) = lapse {
                         identity::note_delegation_lapsed(
                             ctx.handle(),
@@ -562,6 +565,19 @@ pub(super) fn set_password() -> Vec<ActionDef> {
     }]
 }
 
+/// Both the account button and a link to it must respect the target's role.
+/// One's own is closed under My account. Only an owner closes an owner's, so
+/// with that the last one is never offered.
+pub async fn may_disable(ctx: &Ctx, user: &identity::User) -> Result<bool> {
+    Ok(!ctx.principal().view_only
+        && ctx.actor() != user.id
+        && crate::permission::allows_for(ctx.principal(), "identity.read")
+        && crate::permission::allows_for(ctx.principal(), "identity.write")
+        && guard_authority(ctx, user, None).is_ok()
+        && user.state()?.may_sign_in()
+        && identity::shares_company(ctx.handle(), &user.id).await?)
+}
+
 pub(super) fn person_and_second_step() -> Vec<ActionDef> {
     vec![
         ActionDef {
@@ -600,6 +616,9 @@ pub(super) fn person_and_second_step() -> Vec<ActionDef> {
                     // server where no owner is left to.
                     shown["asksForTheApp"] = (next.app && !next.server).into();
                     shown["appNeedsTheServer"] = (next.app && next.server).into();
+                    if may_disable(&ctx, &person).await? {
+                        shown["mayDisable"] = serde_json::Value::Bool(true);
+                    }
                     Ok(shown)
                 })
             },
@@ -782,10 +801,11 @@ pub(super) fn modules_and_accounts() -> Vec<ActionDef> {
                     } else {
                         Vec::new()
                     };
-                    let user = identity::set_state(
+                    let user = identity::set_state_by(
                         ctx.handle(),
                         &args.email,
                         identity::UserState::Disabled,
+                        ctx.actor(),
                     )
                     .await?;
                     note_delegations_ended(&ctx, ending).await?;

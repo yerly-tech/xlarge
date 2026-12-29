@@ -178,6 +178,9 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Job> {
     if note.is_empty() {
         return Err(AppError::new("service.note_needed").on_field("note"));
     }
+    if job.used.iter().any(|line| line.kind == "part") {
+        ctx.refuse_read_only("stock", "service.complete")?;
+    }
     let mut version = input.version;
     if job.state == "in_progress" {
         // Taking the job out of progress at the version read leaves one winner.
@@ -289,6 +292,11 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Job> {
         )
         .await
         {
+            // Nobody knows whether this part left. The peek above stays, and
+            // the next try reads the shelf and goes on from what it finds.
+            if err.outcome_is_unknown() {
+                return Err(err);
+            }
             handle
                 .guarded(
                     "LET $moved = (UPDATE type::record('service_job', $id) SET

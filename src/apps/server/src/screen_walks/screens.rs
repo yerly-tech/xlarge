@@ -286,7 +286,11 @@ async fn a_card_is_corrected_where_it_is_read_by_whoever_may_change_it() {
         "the account is linked by its own act, never typed over"
     );
     let data = &screen[2]["updateDataModel"]["value"];
-    for list in ["employees.positions", "departments.list", "employees.list"] {
+    for list in [
+        "employees.positions",
+        "departments.list",
+        "employees.available",
+    ] {
         assert!(data[list].is_array(), "the {list} picker is empty: {data}");
     }
     // Leaving is offered to somebody here and coming back to somebody who

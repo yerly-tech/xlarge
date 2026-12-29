@@ -717,7 +717,7 @@ pub async fn take_out(ctx: &Ctx, input: Filing) -> Result<Filed> {
 
 /// Everybody who may sign in, for a picker: by address or name.
 pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<Person>> {
-    let listing = xlarge_platform::identity::list_users_page(handle, page).await?;
+    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
     Ok(Listing {
         rows: listing
             .rows

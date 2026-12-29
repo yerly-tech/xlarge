@@ -466,15 +466,10 @@ export function createSurface(
       // typing while the answer is on its way has just written. A palette open
       // starts clean too, even on the same screen and about: the words it was
       // opened with are the ones it must show.
-      if (
-        openedFromPalette ||
-        message.createSurface.surfaceId !== wasDrawn ||
-        aboutNow !== drawnAbout
-      ) {
-        setSearched({});
-      }
+      const sameRecord = message.createSurface.surfaceId === wasDrawn && aboutNow === drawnAbout;
+      if (openedFromPalette || !sameRecord) setSearched({});
       drawnAbout = aboutNow;
-      const same = applyingRefresh && message.createSurface.surfaceId === surfaceId();
+      const same = applyingRefresh && sameRecord;
       drawing = message.createSurface.surfaceId;
       drawn = [];
       arrived = [];
@@ -486,7 +481,11 @@ export function createSurface(
       if (same) return;
       setComponents([]);
       setModel({});
-      setDraftState({});
+      // A form can lead back to this very record. Its conversation was
+      // never part of the form, so keep the draft, including its identity.
+      setDraftState(sameRecord
+        ? Object.fromEntries(Object.entries(draft()).filter(([key]) => key.endsWith(".compose")))
+        : {});
       setErrors({});
       setFaults({});
       setBusy(false);
@@ -1438,14 +1437,21 @@ export function createSurface(
    *  dropped it, a laptop that slept, a ticket already spent — is opened again
    *  with a new ticket a little later, while the screen still follows it. */
   async function listenTo(record: string, read: string, key: string): Promise<void> {
+    const again = () => {
+      setTimeout(() => {
+        if (followed === key && !following) void listenTo(record, read, key);
+      }, FOLLOW_AGAIN_AFTER_MS);
+    };
     const ticket = await request(toServer("/api/v1/action"), {
       method: "POST",
       headers: headers(),
       body: JSON.stringify({ surfaceId: "", action: "notify.ticket", context: {} }),
     })
-      .then((response) => (response.ok ? response.json() : null))
+      .then((response) => (response.ok ? response.json() : response.status >= 500 ? null : { ticket: undefined }))
       .catch(() => null);
-    if (followed !== key || following || typeof ticket?.ticket !== "string") return;
+    if (followed !== key || following) return;
+    if (ticket === null) return again();
+    if (typeof ticket?.ticket !== "string") return;
     // What the screen saw goes with it: a change made before the stream was
     // listening is told as its first event (spec 140).
     const seen = followSeen ? `&seen=${encodeURIComponent(followSeen)}` : "";
@@ -1459,9 +1465,7 @@ export function createSurface(
       if (following !== opened) return;
       opened.close();
       following = null;
-      setTimeout(() => {
-        if (followed === key && !following) void listenTo(record, read, key);
-      }, FOLLOW_AGAIN_AFTER_MS);
+      again();
     });
   }
 

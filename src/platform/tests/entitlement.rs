@@ -572,3 +572,251 @@ async fn a_module_the_server_holds_back_is_live_in_no_workspace_whatever_it_was_
     );
     Ok(())
 }
+
+/// What this test process says its build is. The names are no other test's:
+/// every file here runs in one process, and the list is said once in it.
+fn a_build_of_three() {
+    fn fact(key: &str, depends_on: &[&str]) -> entitlement::ModuleFact {
+        entitlement::ModuleFact {
+            key: key.into(),
+            depends_on: depends_on.iter().map(ToString::to_string).collect(),
+            tables: vec![format!("{key}_row")],
+        }
+    }
+    entitlement::ask_the_build(|| {
+        Ok(vec![
+            fact("probe_ground", &[]),
+            fact("probe_middle", &["probe_ground"]),
+            fact("probe_top", &["probe_middle"]),
+        ])
+    });
+}
+
+/// A module is live with everything it needs and not without it, whichever
+/// way the need went: its term ended, it was switched off, or it was never
+/// given. No row is written for it, and it is back when the need is. One the
+/// server holds back is off by itself and takes nothing with it.
+#[tokio::test]
+async fn a_module_is_live_only_while_everything_it_needs_is() -> Result<()> {
+    a_build_of_three();
+    let db = Db::in_memory().await?;
+    workspace(&db, "acme").await?;
+    let live = async || -> Result<Vec<String>> {
+        Ok(entitlement::live(&db, "acme").await?.into_iter().collect())
+    };
+    let rows = async || -> Result<Vec<String>> {
+        Ok(entitlement::list(&db, "acme")
+            .await?
+            .into_iter()
+            .filter(|row| row.module != "probe_ground")
+            .map(|row| format!("{row:?}"))
+            .collect())
+    };
+    let whole = ["probe_ground", "probe_middle", "probe_top"];
+
+    entitlement::grant(&db, "acme", "probe_middle", None, None).await?;
+    entitlement::grant(&db, "acme", "probe_top", None, None).await?;
+    let before = rows().await?;
+    assert!(live().await?.is_empty(), "the need has no row at all");
+
+    let ago = chrono::Utc::now() - chrono::Duration::seconds(1);
+    let later = chrono::Utc::now() + chrono::Duration::days(1);
+    entitlement::grant(&db, "acme", "probe_ground", None, Some(ago)).await?;
+    assert!(live().await?.is_empty(), "the need's term has ended");
+    entitlement::grant(&db, "acme", "probe_ground", None, Some(later)).await?;
+    assert_eq!(live().await?, whole, "the term was extended");
+
+    entitlement::revoke(&db, "acme", "probe_ground").await?;
+    assert!(live().await?.is_empty(), "the need is switched off");
+    entitlement::grant(&db, "acme", "probe_ground", None, None).await?;
+    assert_eq!(live().await?, whole);
+
+    entitlement::hold_back("probe_middle", true);
+    let held = live().await;
+    entitlement::hold_back("probe_middle", false);
+    assert_eq!(
+        held?,
+        ["probe_ground", "probe_top"],
+        "the server holds the middle one back, and that is no missing need"
+    );
+    assert_eq!(live().await?, whole);
+
+    // A need that is held back and has ended as well is gone like any other.
+    entitlement::grant(&db, "acme", "probe_middle", None, Some(ago)).await?;
+    entitlement::hold_back("probe_middle", true);
+    let held = live().await;
+    entitlement::hold_back("probe_middle", false);
+    assert_eq!(held?, ["probe_ground"], "its term ended too");
+    entitlement::grant(&db, "acme", "probe_middle", None, None).await?;
+    assert_eq!(live().await?, whole);
+
+    assert_eq!(rows().await?, before, "nothing was written for the others");
+    Ok(())
+}
+
+/// A call writes in no read-only module but its own, by whatever way it
+/// reaches the table, and nothing of the refused text is stored. It reads
+/// there as before, and the platform's own actions write as before.
+#[tokio::test]
+async fn a_call_does_not_write_in_another_module_that_is_read_only() -> Result<()> {
+    a_build_of_three();
+    fn both(ctx: Ctx, _: serde_json::Value) -> ActionResult {
+        Box::pin(async move {
+            ctx.handle()
+                .guarded(
+                    "CREATE probe_top_row SET n = 1;
+                     LET $to = type::record('probe_ground_row', 'one');
+                     UPSERT $to SET n = 1",
+                )
+                .run()
+                .await?;
+            Ok(serde_json::json!({}))
+        })
+    }
+    fn plainly(ctx: Ctx, _: serde_json::Value) -> ActionResult {
+        Box::pin(async move {
+            let mut answer = ctx
+                .handle()
+                .conn()
+                .query("RETURN 1; CREATE ONLY probe_ground_row SET n = 1")
+                .await?;
+            let made: Option<serde_json::Value> = answer.take(1)?;
+            Ok(serde_json::json!({ "made": made.is_some() }))
+        })
+    }
+    fn read(ctx: Ctx, _: serde_json::Value) -> ActionResult {
+        Box::pin(async move {
+            let mut answer = ctx
+                .handle()
+                .conn()
+                .query("RETURN count(SELECT id FROM probe_top_row, probe_ground_row)")
+                .await?;
+            let rows: Option<i64> = answer.take(0)?;
+            Ok(serde_json::json!({ "rows": rows }))
+        })
+    }
+    let action = |name, kind, handler| ActionDef {
+        name,
+        permission: "partners.write",
+        kind,
+        confirm: false,
+        script_safe: false,
+        summary: "A probe",
+        personal: &[],
+        handler,
+    };
+    let mut registry = Registry::new();
+    registry.add([
+        action("probe_top.both", ActionKind::Write, both),
+        action("probe_top.plainly", ActionKind::Write, plainly),
+        action("probe_top.read", ActionKind::Read, read),
+        action("audit.probe", ActionKind::Write, both),
+    ])?;
+
+    let db = Db::in_memory().await?;
+    let handle = workspace(&db, "acme").await?;
+    handle
+        .conn()
+        .query("DEFINE TABLE probe_top_row SCHEMALESS; DEFINE TABLE probe_ground_row SCHEMALESS")
+        .await?
+        .check()?;
+    for module in ["probe_ground", "probe_middle", "probe_top"] {
+        entitlement::grant(&db, "acme", module, None, None).await?;
+    }
+    add_person(&handle, "owner@acme.example", Role::Owner).await?;
+    let platform = db.platform().await?;
+    entitlement::mark_read_only(&platform, "acme", &["probe_ground".to_string()]).await?;
+
+    let ctx = signed_in(&db, &handle, "acme", "owner@acme.example").await?;
+    for name in ["probe_top.both", "probe_top.plainly"] {
+        let refused = registry
+            .call(&ctx, name, serde_json::json!({}))
+            .await
+            .expect_err(name);
+        assert_eq!(refused.code, "entitlement.read_only", "{name}");
+        assert_eq!(refused.status, 403, "{name}");
+        assert_eq!(refused.params["module"], "probe_ground", "{name}");
+        assert_eq!(refused.params["app"], "probe_ground.module_name", "{name}");
+        assert_eq!(refused.params["action"], name);
+    }
+    let seen = registry
+        .call(&ctx, "probe_top.read", serde_json::json!({}))
+        .await?;
+    assert_eq!(seen["rows"], 0, "neither half was stored");
+    registry
+        .call(&ctx, "audit.probe", serde_json::json!({}))
+        .await?;
+
+    entitlement::clear_read_only_in(&platform, "acme", &["probe_ground".to_string()]).await?;
+    let ctx = signed_in(&db, &handle, "acme", "owner@acme.example").await?;
+    registry
+        .call(&ctx, "probe_top.both", serde_json::json!({}))
+        .await?;
+    Ok(())
+}
+
+/// Outside a call a context writes in no read-only module, whoever it was
+/// opened as, and neither does the database a visitor's page is given. A door
+/// that has to be heard opens one module by name and no other.
+#[tokio::test]
+async fn a_door_that_calls_no_action_writes_in_no_read_only_module() -> Result<()> {
+    a_build_of_three();
+    async fn code(handle: &Handle, module: &str) -> String {
+        match handle
+            .guarded(format!("CREATE {module}_row SET n = 1"))
+            .run()
+            .await
+        {
+            Ok(_) => "written".into(),
+            Err(err) => err.code,
+        }
+    }
+    let db = Db::in_memory().await?;
+    let handle = workspace(&db, "acme").await?;
+    handle
+        .conn()
+        .query("DEFINE TABLE probe_top_row SCHEMALESS; DEFINE TABLE probe_ground_row SCHEMALESS")
+        .await?
+        .check()?;
+    for module in ["probe_ground", "probe_middle", "probe_top"] {
+        entitlement::grant(&db, "acme", module, None, None).await?;
+    }
+    let platform = db.platform().await?;
+    let both = ["probe_ground".to_string(), "probe_top".to_string()];
+    entitlement::mark_read_only(&platform, "acme", &both).await?;
+
+    let files = Store::in_memory();
+    let system = Ctx::system(&db, &files, "acme").await?;
+    let person = signed_in(&db, &handle, "acme", "owner@example.com").await?;
+    for (who, ctx) in [
+        ("signed in", person),
+        ("system", system.clone()),
+        ("operator", Ctx::operator(&db, &files, "acme").await?),
+        ("stranger", Ctx::stranger(&db, &files, "acme").await?),
+    ] {
+        for module in ["probe_ground", "probe_top"] {
+            assert_eq!(
+                code(ctx.handle(), module).await,
+                "entitlement.read_only",
+                "{who} in {module}"
+            );
+        }
+    }
+    let visitor = xlarge_platform::context::for_a_visitor(&db, &TenantId::parse("acme")?).await?;
+    assert_eq!(
+        code(&visitor, "probe_ground").await,
+        "entitlement.read_only"
+    );
+
+    let heard = system.still_writing_in("probe_ground");
+    assert_eq!(code(heard.handle(), "probe_ground").await, "written");
+    assert_eq!(
+        code(heard.handle(), "probe_top").await,
+        "entitlement.read_only"
+    );
+    assert!(heard.is_read_only("probe_ground"), "and it still says so");
+
+    // The server's own hand, for a migration, is free.
+    assert_eq!(code(&handle, "probe_top").await, "written");
+    Ok(())
+}

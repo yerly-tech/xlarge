@@ -23,6 +23,10 @@ struct Current {
 /// The platform write stays in the platform crate: a module does not open
 /// that database itself.
 pub async fn choose(ctx: &Ctx, id: &str) -> Result<String> {
+    // The package is loaded into each of these in turn: asked before the first.
+    for module in ["accounting", "tax", "invoice"] {
+        ctx.refuse_read_only(module, "country.choose")?;
+    }
     let package = xlarge_platform::country::choose(ctx, id).await?;
     crate::package::apply(ctx.handle()).await?;
     Ok(package)
@@ -71,3 +75,11 @@ pub fn definitions() -> Vec<ActionDef> {
         },
     ]
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &["country.choose"],
+    };

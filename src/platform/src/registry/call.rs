@@ -98,6 +98,11 @@ impl Registry {
         if def.kind == ActionKind::Write && ctx.files().maintenance() {
             return Err(AppError::busy("updating"));
         }
+        // Said before the first thing this call may save: a lending spent, a
+        // proposal kept, what a hook or the handler writes.
+        if def.kind == ActionKind::Write {
+            crate::db::writing();
+        }
         // Each call an agent under a lending makes spends one of the
         // lending's, after the lending is read again, so one taken back stops
         // it here. Of several, the one whose set names the action is spent,
@@ -136,9 +141,11 @@ impl Registry {
                 Gate::None => "confirm",
                 class => class.as_str(),
             };
+            crate::db::writing();
             return crate::proposal::propose(ctx, def, gate, input)
                 .await
-                .map(Dispatched::done);
+                .map(Dispatched::done)
+                .map_err(AppError::of_a_write);
         }
         // A script never answers the question a confirm is. The person who
         // approved the script is not sitting at that call.
@@ -196,7 +203,7 @@ impl Registry {
         if let Some(expected) = approved {
             // Before even a guard or before-hook can write, compare the
             // destination as it stands now with the company that said yes.
-            let source = self.write_company(def.name);
+            let source = self.write_source(def.name);
             let owner = crate::approval::write_destination(&ctx, &input, source).await?;
             let destination = owner
                 .or_else(|| ctx.current_company())
@@ -320,13 +327,9 @@ impl Registry {
             && !ctx.principal().is_operator()
             && crate::approval::may_be_gated(def.name, def.permission)
             && let Some(opened) = opened
-            && let Some(waiting) = crate::approval::asked_for_write(
-                ctx,
-                def.name,
-                &input,
-                self.write_company(def.name),
-            )
-            .await?
+            && let Some(waiting) =
+                crate::approval::asked_for_write(ctx, def.name, &input, self.write_source(def.name))
+                    .await?
         {
             record(self, ctx, def, input, &waiting, opened).await;
             return Ok(asked(waiting));
@@ -349,7 +352,7 @@ impl Registry {
                 match tokio::time::timeout(deadline, (def.handler)(ctx.clone(), input.clone()))
                     .await
                 {
-                    Ok(result) => result,
+                    Ok(result) => result.map_err(AppError::of_a_read),
                     Err(_) => {
                         tracing::warn!(
                             action = def.name,
@@ -363,7 +366,11 @@ impl Registry {
                     }
                 }
             } else {
-                (def.handler)(ctx.clone(), input.clone()).await
+                // A statement of a write whose reply was lost may have been
+                // saved, whichever statement it was.
+                (def.handler)(ctx.clone(), input.clone())
+                    .await
+                    .map_err(AppError::of_a_write)
             }
         });
         let result = CALLING
@@ -426,13 +433,15 @@ impl Registry {
             return self
                 .run_the_approved_write(ctx, result)
                 .await
-                .map(Dispatched::done);
+                .map(Dispatched::done)
+                .map_err(AppError::of_a_write);
         }
         if def.name == crate::proposal::APPROVE {
             return self
                 .run_the_proposal(ctx, result)
                 .await
-                .map(Dispatched::done);
+                .map(Dispatched::done)
+                .map_err(AppError::of_a_write);
         }
         Ok(Dispatched::first(result, waits))
     }
@@ -472,6 +481,9 @@ impl Registry {
         approved["ran"] = serde_json::Value::String(how.clone());
         match ran {
             Ok(did) => approved["answer"] = did.answer,
+            Err(err) if err.outcome_is_unknown() => {
+                approved["said"] = serde_json::json!({ "code": "approvals.write_unknown" });
+            }
             Err(_) => {
                 approved["said"] = serde_json::json!({
                     "code": "agents.proposal_run_refused",
@@ -492,6 +504,12 @@ impl Registry {
     /// and on the request, and asked for again if it is still wanted. Two
     /// people saying the last yes at once are one decision, because the step
     /// is one row; only the one whose decision stood runs the write.
+    ///
+    /// Nobody else ever runs it. Where its reply was lost, or the server
+    /// stopped after the decision, the decision stands and a second press is
+    /// told that it was decided: asker and approver are told that nobody knows
+    /// (`approval::Standing::Unknown`), and the asker asks again if it is not
+    /// there.
     async fn run_the_approved_write(
         &self,
         ctx: &Ctx,
@@ -510,6 +528,19 @@ impl Registry {
             Some(shown) => crate::review::pressed(&write.action, shown, run).await,
             None => run.await,
         };
+        // It met a module that is read-only, which only its handler could know:
+        // asked again, so the yes can be given once that module is open.
+        if let Err(err) = &ran
+            && err.is_read_only()
+        {
+            crate::approval::asked_again(ctx.handle(), &request).await?;
+            decided["ran"] = "waiting".into();
+            decided["said"] = serde_json::json!({
+                "code": "approvals.write_waits_for_module",
+                "params": err.params,
+            });
+            return Ok(decided);
+        }
         // Allowed, and it asked for the next approval, such as the one its
         // module puts on what it changes: nothing is written until that one is
         // decided. The request names it, so the asker's retry follows it.
@@ -532,6 +563,8 @@ impl Registry {
         decided["ran"] = serde_json::Value::String(how.clone());
         if next.is_some() {
             decided["said"] = serde_json::json!({ "code": "approvals.write_waits_again" });
+        } else if ran.as_ref().is_err_and(AppError::outcome_is_unknown) {
+            decided["said"] = serde_json::json!({ "code": "approvals.write_unknown" });
         } else if ran.is_err() {
             decided["said"] = serde_json::json!({
                 "code": "approvals.write_refused",

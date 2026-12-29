@@ -1339,13 +1339,13 @@ async fn every_role_offered_is_a_role_the_action_takes() -> Result<()> {
         }
     }
     assert!(refused.is_empty(), "offered and refused: {refused:?}");
-    // With a second owner, the first is offered every role again.
+    // With a second owner who can sign in, the first is offered every role again.
     invited(&ready, &ready.owner, "second@acme.com").await?;
     role_becomes(&ready, &ready.owner, "second@acme.com", "owner").await?;
     ready
         .handle
         .conn()
-        .query("UPDATE app_user SET state = 'active' WHERE email = 'second@acme.com'")
+        .query("UPDATE app_user SET state = 'active', password_hash = 'x' WHERE email = 'second@acme.com'")
         .await
         .and_then(|reply| reply.check())
         .map_err(AppError::from)?;

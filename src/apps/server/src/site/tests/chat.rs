@@ -7,6 +7,10 @@ async fn chat_site() -> (Router, xlarge_platform::db::Handle) {
     let db = xlarge_platform::db::Db::in_memory()
         .await
         .expect("a database");
+    chat_site_in(db).await
+}
+
+async fn chat_site_in(db: xlarge_platform::db::Db) -> (Router, xlarge_platform::db::Handle) {
     xlarge_platform::tenant::create(
         &db,
         xlarge_platform::tenant::NewTenant {
@@ -165,4 +169,41 @@ async fn a_stranger_s_transcript_goes_only_to_a_proved_address() {
     )
     .await;
     assert_eq!(status, 404, "a link is spent once");
+}
+
+/// A stranger's chat is live chat's own table, and the page they write it on
+/// calls no action. While live chat is read-only nothing of it is stored.
+#[tokio::test]
+async fn a_stranger_opens_no_chat_while_live_chat_is_read_only() {
+    crate::modules::install();
+    let db = xlarge_platform::db::Db::in_memory()
+        .await
+        .expect("a database");
+    let (app, handle) = chat_site_in(db.clone()).await;
+    let platform = db.platform().await.expect("the platform");
+    let chat = ["livechat".to_string()];
+    let kept = async || -> i64 {
+        let mut found = handle
+            .conn()
+            .query("RETURN count(SELECT id FROM livechat_conversation)")
+            .await
+            .expect("a question");
+        let count: Option<i64> = found.take(0).expect("a number");
+        count.unwrap_or(0)
+    };
+
+    xlarge_platform::entitlement::mark_read_only(&platform, "acme", &chat)
+        .await
+        .expect("read-only");
+    let (status, token, body) = chat_post(&app, "/chat/open", None, "text=Hello").await;
+    assert_eq!(status, 400, "{body}");
+    assert!(token.is_none(), "a token of nothing");
+    assert_eq!(kept().await, 0);
+
+    xlarge_platform::entitlement::clear_read_only_in(&platform, "acme", &chat)
+        .await
+        .expect("open again");
+    let (status, _, body) = chat_post(&app, "/chat/open", None, "text=Hello").await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(kept().await, 1);
 }

@@ -197,11 +197,44 @@ async fn a_sign_in_let_through_before_the_account_was_given_more_opens_nothing()
     Ok(())
 }
 
+/// Nor does a password somebody gave open anything once it has ended, however
+/// late that came between its being compared and the session.
+#[tokio::test]
+async fn a_given_password_that_ended_during_the_sign_in_opens_nothing() -> Result<()> {
+    let (_db, handle, [_, manager, staff]) = three_people().await?;
+    let by = Principal::of_account(&manager, Utc::now())?;
+    give_password(&handle, &staff, "another long password", &by).await?;
+    let staff = get_by_id(&handle, &staff.id).await?;
+    let (text, hash) = password_of(&handle, &staff.id).await?.expect("a password");
+    let mark = Mark {
+        text: text.expect("a mark"),
+        password: Some(hash),
+    };
+    opening::open_one_step(&handle, &staff, Some(&mark)).await?;
+    handle
+        .conn()
+        .query("UPDATE type::record('app_user', $id) SET password_hash = NONE")
+        .bind(("id", staff.id.clone()))
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let late = opening::open_one_step(&handle, &staff, Some(&mark)).await;
+    assert_eq!(
+        late.map(|_| ()).expect_err("ended meanwhile").code,
+        "identity.bad_credentials"
+    );
+    Ok(())
+}
+
 /// The second step does not take the first one's mark away.
 #[tokio::test]
 async fn a_session_keeps_the_mark_of_the_sign_in_that_waited_for_it() -> Result<()> {
     let (_db, handle, [_, _, staff]) = three_people().await?;
-    let mark = users::mark_of("console:7");
+    let text = users::mark_of_who_saw("console:7");
+    let mark = Mark {
+        text: text.clone(),
+        password: None,
+    };
     let (token, _) = open_waiting(&handle, &staff, Duration::minutes(5), Some(&mark)).await?;
     let mut waiting = handle
         .conn()
@@ -222,6 +255,17 @@ async fn a_session_keeps_the_mark_of_the_sign_in_that_waited_for_it() -> Result<
         .await
         .map_err(AppError::from)?;
     let opened: Vec<Option<String>> = opened.take(0).map_err(AppError::from)?;
-    assert_eq!(opened, [Some(mark)]);
+    assert_eq!(opened, [Some(text)]);
     Ok(())
+}
+
+/// An owner's leaving is written once for the whole workspace: no statement of
+/// it runs again for each person, or two thousand people take minutes.
+#[test]
+fn an_owner_leaves_in_as_many_statements_however_many_people_there_are() {
+    let text = crate::surql::code_only(end_what_a_former_owner_holds!());
+    let count = |word: &str| text.split_whitespace().filter(|one| *one == word).count();
+    assert_eq!(count("FOR"), 0, "a statement for each person: {text}");
+    let writes = count("(UPDATE") + count("UPDATE") + count("(DELETE") + count("DELETE");
+    assert_eq!(writes, 14, "{text}");
 }

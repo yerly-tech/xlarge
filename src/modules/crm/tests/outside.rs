@@ -210,6 +210,40 @@ async fn an_empty_wallet_refuses_a_mine_run_before_the_provider() -> Result<()> 
     Ok(())
 }
 
+/// The credit is spent and the reply is lost. The next run for the same company
+/// does not spend another.
+#[tokio::test]
+async fn a_mine_whose_charge_was_not_confirmed_does_not_charge_twice() -> Result<()> {
+    let _guard = MINE_LOCK.lock().await;
+    let ready = ready().await?;
+    xlarge_module_partners::credits::top_up(&ready.handle, 100, None, None).await?;
+    let mut found = company("Lost Reply Co");
+    found.external_id = Some("lost-reply-co".into());
+    *MINE.leads.lock().expect("leads") = vec![found];
+    let filters = serde_json::json!({"country": "TR"});
+    let unsure = xlarge_platform::db::reply_lost(
+        |body| body.contains("CREATE credit_entry"),
+        ready
+            .registry
+            .call(&ready.owner, "crm.mine", filters.clone()),
+    )
+    .await
+    .expect_err("the reply was lost");
+    assert!(unsure.outcome_is_unknown(), "{unsure:?}");
+    ready
+        .registry
+        .call(&ready.owner, "crm.mine", filters)
+        .await?;
+    assert_eq!(
+        xlarge_module_partners::credits::wallet(&ready.handle)
+            .await?
+            .left,
+        90,
+        "the same company was charged twice"
+    );
+    Ok(())
+}
+
 /// A company the provider named is charged once. A lead that cannot be stored
 /// still keeps that charge, and the next run does not take it again.
 #[tokio::test]

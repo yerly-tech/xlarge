@@ -100,7 +100,8 @@ export const OUTCOME = "x-xl-outcome";
 export const APPROVAL = "x-xl-approval";
 
 /** What became of a write. `unknown` is an answer that did not say, and is
- *  never taken for done. */
+ *  never taken for done. With a `request` it is what the door does say of an
+ *  approved write that nobody saw end. */
 export type Became = "done" | "waiting" | "approved" | "refused" | "unknown";
 
 export type Outcome = {
@@ -119,8 +120,9 @@ type Answered = { readonly ok: boolean; readonly headers: { get(name: string): s
 /** What the door said of a write it answered. */
 export function outcomeOf(answer: Answered): Outcome {
   const [became = "", ...more] = (answer.headers.get(OUTCOME) ?? "").split(";").map((part) => part.trim());
-  if (!answer.ok || !SAID.includes(became)) return UNKNOWN;
   const request = answer.headers.get(APPROVAL);
+  if (answer.ok && became === "unknown" && request) return { became, repeat: more.includes("repeat"), request };
+  if (!answer.ok || !SAID.includes(became)) return UNKNOWN;
   return { became: became as Became, repeat: more.includes("repeat"), ...(request ? { request } : {}) };
 }
 
@@ -130,7 +132,7 @@ export function outcomeOf(answer: Answered): Outcome {
  *  no repeat to the person. Still unsaid, it is unknown. */
 export async function learnt(answer: Answered, again: () => Promise<Answered>): Promise<Outcome> {
   const said = outcomeOf(answer);
-  if (said.became !== "unknown") return said;
+  if (said.became !== "unknown" || said.request) return said;
   try {
     return { ...outcomeOf(await again()), repeat: false };
   } catch {

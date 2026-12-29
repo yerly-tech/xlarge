@@ -21,12 +21,12 @@ pub use checkout::{Page, Payer, checkout, webhook};
 pub use links::{LinkView, Offers, for_document, offers, open_link, open_paytr_link};
 pub use money::{decimal_of, minor_of};
 pub use notice::{Notice, notice};
-pub use orders::{Opened, opened, release_failed, take_order, take_order_keyed};
+pub use orders::{Opened, opened, paid_of, release_failed, take_order, take_order_keyed};
 pub use paytr::{
     AskedAbout, Buyer, Dealt, LookAt, PayPage, Said, Standing, Told, dealt, dealt_with, look_at,
     noted, pay_page, pay_start, paytr_ask, paytr_notice, paytr_told, unnoted,
 };
-pub(crate) use paytr::{may_be_dealt_with, newest_to_look_at};
+pub(crate) use paytr::{may_be_dealt_with, newest_to_look_at, order_company};
 pub use provider::{Demo, Hosted, Iyzico, Provider, Reply, Taken, Transfer};
 pub use script::{
     Step, Stop, clear_script, overlap_for_test, script, scripted, stop_once_for_test,
@@ -35,7 +35,7 @@ pub use script::{
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 use xlarge_platform::context::Ctx;
-use xlarge_platform::db::Handle;
+use xlarge_platform::db::{Guarded, Handle};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 
@@ -44,6 +44,25 @@ use crate::settings::kind_of;
 use provider::provider_for;
 use rows::{Settled, enabled, settled};
 use script::{overlap, stopped};
+
+/// One rule for selecting work and for the transaction that delivers it.
+/// The transaction marker also covers notices without a separate PayTR try.
+const CAN_FINISH: &str = "state = 'done' AND refunded_kurus = 0 AND dealt_at = NONE
+    AND (unrecorded ?? '') != 'payment.paytr_given_back'
+    AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)";
+
+/// Append the payment check to the document's own transaction. Shops and
+/// courses can also accept a transfer while it is still pending.
+pub fn require_payment<'a>(write: Guarded<'a>, id: &str, accept_transfer: bool) -> Guarded<'a> {
+    write.and(format!(
+        "IF array::len(SELECT id FROM type::record('payment_transaction', $required_payment)
+             WHERE ({CAN_FINISH}) OR ($accept_transfer AND state = 'pending' AND provider = 'transfer')) = 0 {{
+             THROW '{{\"code\":\"payment.cannot_move\",\"field\":\"state\"}}'
+         }}"
+    ))
+    .bind("required_payment", id)
+    .bind("accept_transfer", accept_transfer)
+}
 
 /// One attempt, in whole minor currency units.
 #[derive(Debug, Clone, Deserialize, Serialize, SurrealValue)]
@@ -219,8 +238,28 @@ async fn begin_with_key(
 /// Asked wherever a payer is about to be asked for money: when a payment is
 /// opened, and before a provider is asked for its page.
 async fn can_be_recorded(ctx: &Ctx, kind: &str, id: &str, minor_units: i64) -> Result<()> {
+    ask_before_the_money(ctx, kind)?;
     invoice_needs(ctx, kind, id, minor_units).await?;
     invoice_counts(ctx, kind, id, minor_units).await
+}
+
+/// The modules a payment of this kind writes in until what it pays for is
+/// finished, asked while nobody has paid (`Ctx::ask_before_the_money`). A door
+/// that keeps something of its own first, a seat or a booth, asks it before
+/// that too. What was paid meanwhile is kept and waits.
+///
+/// A cart is the shop's or the till's. The till's document is `pos-sale:…`,
+/// and what else it needs it asks itself: this module cannot tell.
+pub fn ask_before_the_money(ctx: &Ctx, kind: &str) -> Result<()> {
+    let finished_by: &[&str] = match kind {
+        "order" => &["payment", "invoice", "sales"],
+        "invoice" => &["payment", "invoice"],
+        "credit" => &["payment", "partners"],
+        "course" => &["payment", "trainings"],
+        "event" | "event_booth" => &["payment", "company_events"],
+        _ => &["payment"],
+    };
+    ctx.ask_before_the_money("payment.begin", finished_by)
 }
 
 /// What the invoice of an order's prepayment will need, asked before anybody
@@ -263,7 +302,7 @@ fn counts(
 /// invoice, quote or sales order, read through the company wall. A document
 /// of a kind every company shares (a shop cart, a course, an event), and one
 /// this request does not see, is paid to the company the request works in.
-async fn document_company(ctx: &Ctx, kind: &str, id: &str) -> Result<String> {
+pub(crate) async fn document_company(ctx: &Ctx, kind: &str, id: &str) -> Result<String> {
     let handle = ctx.handle();
     let found = match kind {
         "invoice" => match xlarge_module_invoice::published::company_of(handle, id).await {
@@ -281,6 +320,13 @@ async fn document_company(ctx: &Ctx, kind: &str, id: &str) -> Result<String> {
         Some(company) => Ok(company),
         None => xlarge_platform::company::write_company(handle, None),
     }
+}
+
+/// [`document_company`] of the document a transaction is for: money follows
+/// what it was asked for.
+pub(crate) async fn transaction_company(ctx: &Ctx, id: &str) -> Result<String> {
+    let (kind, document) = rows::document_of(ctx.handle(), id).await?;
+    document_company(ctx, &kind, &document).await
 }
 
 fn short_reference(id: &str) -> String {
@@ -310,6 +356,7 @@ pub async fn collect(ctx: &Ctx, id: &str) -> Result<Attempt> {
         return Err(AppError::new("payment.demo_live"));
     }
     let row = settled(ctx.handle(), &attempt.id).await?;
+    ask_before_the_money(ctx, &row.document_kind)?;
     invoice_needs(ctx, &row.document_kind, &row.document_id, row.amount_kurus).await?;
     let taken = match provider_for(&attempt.provider)?.take(attempt.amount_kurus)? {
         Reply::Settled(taken) => taken,
@@ -408,6 +455,7 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
         if counts(&invoice, attempt.amount_kurus)? && !counts(&invoice, asked_kurus)? {
             return Err(AppError::new("payment.amount_places").on_field("amount"));
         }
+        ctx.refuse_read_only("invoice", "payment.refund")?;
         Some(invoice)
     } else {
         None
@@ -575,7 +623,7 @@ async fn finish(ctx: &Ctx, id: &str) -> Result<Attempt> {
 async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
     let row = settled(ctx.handle(), id).await?;
     // Money PayTR gave back waits for a person: nothing is made of it here.
-    if row.state != "done" || row.unrecorded.as_deref() == Some(paytr::GIVEN_BACK) {
+    if !row.can_finish {
         return load(ctx.handle(), id).await;
     }
     // A second delivery may have read this same row. The pause is only on in
@@ -586,7 +634,7 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
     let recovering = matches!(mode, Finish::Refund);
     if recovering
         && row.invoice_payment.as_deref().is_none_or(str::is_empty)
-        && record_the_invoice(ctx, &row, false, true).await.is_err()
+        && record_the_invoice(ctx, &row, false).await.is_err()
         && settled(ctx.handle(), id)
             .await?
             .invoice_payment
@@ -607,30 +655,47 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
         .as_deref()
         .is_some_and(|payment| !payment.is_empty());
     let mut marked = false;
-    if row.document_kind == "invoice" && !paid_already && !recovering && !row.dealt {
-        match record_the_invoice(ctx, &row, posted, false).await {
+    if row.document_kind == "invoice" && !paid_already && !recovering {
+        match record_the_invoice(ctx, &row, posted).await {
             Ok(()) => marked = true,
             Err(refused) => mark_unrecorded(ctx, &row, refused).await?,
         }
     }
     stopped(&row.id, Stop::AfterPayment)?;
+    // A refusal on the order checks the version we read. Mark it before
+    // advancing that version for the fee.
+    if row.document_kind == "order" {
+        settle_or_mark(ctx, &row).await?;
+    }
     if posted && !marked {
         ctx.handle()
-            .guarded(
+            .guarded(format!(
                 "UPDATE type::record('payment_transaction', $id) SET
                      fee_posted = true, version = version + 1
-                 WHERE fee_posted = false",
-            )
+                 WHERE fee_posted = false AND {CAN_FINISH}"
+            ))
             .bind("id", row.id.clone())
             .run()
             .await?;
     }
-    if row.document_kind == "order" {
-        settle_or_mark(ctx, &row).await?;
-    }
     if row.document_kind == "credit" {
-        xlarge_module_partners::published::payment::settle_purchase(ctx.handle(), &row.document_id)
-            .await?;
+        match xlarge_module_partners::published::payment::settle_purchase_checked(
+            ctx.handle(),
+            &row.document_id,
+            |write| require_payment(write, &row.id, false),
+        )
+        .await
+        {
+            // The money stays done and its credits are owed: the pass that
+            // finishes what is left gives them once partners are open.
+            Err(err) if err.is_read_only() => tracing::warn!(
+                payment = %row.id,
+                "credits that were paid for wait for a read-only module"
+            ),
+            settled => {
+                settled?;
+            }
+        }
     }
     load(ctx.handle(), id).await
 }
@@ -641,18 +706,7 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
 /// database is still the caller's to see.
 async fn settle_or_mark(ctx: &Ctx, row: &Settled) -> Result<()> {
     match settle_the_order(ctx, row).await {
-        Ok(()) => {
-            ctx.handle()
-                .guarded(
-                    "UPDATE type::record('payment_transaction', $id) SET
-                         unrecorded = NONE, version = version + 1
-                     WHERE unrecorded != NONE",
-                )
-                .bind("id", row.id.clone())
-                .run()
-                .await?;
-            Ok(())
-        }
+        Ok(()) => Ok(()),
         Err(refused) => {
             let failed = (refused.status >= 500).then(|| refused.clone());
             mark_unrecorded(ctx, row, refused).await?;
@@ -661,21 +715,37 @@ async fn settle_or_mark(ctx: &Ctx, row: &Settled) -> Result<()> {
     }
 }
 
-/// The prepayment is done: issue its down-payment invoice and confirm the order.
+/// The prepayment is done: issue its down-payment invoice and confirm the
+/// order. Both or neither: one of them read-only leaves the other as it was.
 async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<()> {
-    xlarge_module_invoice::published::issue_down_payment(
+    for module in ["invoice", "sales"] {
+        ctx.refuse_read_only(module, "payment.settle_order")?;
+    }
+    xlarge_module_invoice::published::issue_down_payment_checked(
         ctx,
         &row.document_id,
         &row.id,
         row.amount_kurus,
+        |write| require_payment(write, &row.id, false),
     )
     .await?;
-    xlarge_module_sales::published::settle_prepayment(ctx, &row.document_id).await?;
+    xlarge_module_sales::published::settle_prepayment_checked(ctx, &row.document_id, |write| {
+        // Claim the money and clear the refusal with the confirmation.
+        // A concurrent refund or manual decision writes this same row.
+        write
+            .and(format!(
+                "LET $recorded = (UPDATE type::record('payment_transaction', $prepayment)
+                 SET unrecorded = NONE, version += 1 WHERE {CAN_FINISH} RETURN VALUE id);
+             IF array::len($recorded) = 0 {{
+                 THROW '{{\"code\":\"payment.cannot_move\",\"field\":\"state\"}}'
+             }}"
+            ))
+            .bind("prepayment", &row.id)
+    })
+    .await?;
     Ok(())
 }
 
-/// What a write answers when PayTR said meanwhile that the money was given back.
-const RETURNED: &str = r#"{"code":"payment.paytr_given_back"}"#;
 /// What a write answers when another delivery already named this row's
 /// invoice payment: nothing more is recorded.
 const PAID_ALREADY: &str = r#"{"code":"payment.cannot_move","field":"invoicePayment"}"#;
@@ -725,18 +795,12 @@ async fn invoice_payment_for(
 /// that same write. A payment worked out against
 /// an invoice another document moved meanwhile is worked out again, three
 /// times at most. Only delivery marks a refused payment for reconciliation.
-/// `even_dealt` for a person's own refund, which needs the payment it is of.
-async fn record_the_invoice(
-    ctx: &Ctx,
-    row: &Settled,
-    posted: bool,
-    even_dealt: bool,
-) -> Result<()> {
+async fn record_the_invoice(ctx: &Ctx, row: &Settled, posted: bool) -> Result<()> {
     let mut tries = 0;
     loop {
         tries += 1;
         let written = match invoice_payment_for(ctx, row).await {
-            Ok(written) => write_the_invoice_payment(ctx, row, posted, even_dealt, written).await,
+            Ok(written) => write_the_invoice_payment(ctx, row, posted, written).await,
             Err(err) => Err(err),
         };
         match written {
@@ -755,49 +819,47 @@ async fn mark_unrecorded(ctx: &Ctx, row: &Settled, refused: AppError) -> Result<
     if refused.code == "payment.cannot_move" {
         return Ok(());
     }
-    ctx.handle()
-        .guarded(
+    let mut marked = ctx
+        .handle()
+        .guarded(format!(
             "UPDATE type::record('payment_transaction', $id) SET
                  unrecorded = $code, version = version + 1
-             WHERE state = 'done' AND refunded_kurus = 0 AND (invoice_payment ?? '') = ''
-                   AND dealt_at = NONE AND (unrecorded ?? '') != $code",
-        )
+             WHERE {CAN_FINISH} AND (invoice_payment ?? '') = ''
+                   AND (unrecorded ?? '') != $code
+                   AND (document_kind != 'order' OR version = $seen)
+             RETURN VALUE record::id(id)"
+        ))
+        .bind("seen", row.version)
         .bind("id", row.id.clone())
-        .bind("code", refused.code)
+        .bind("code", &refused.code)
         .run()
-        .await
-        .map(|_| ())
+        .await?;
+    if marked.answer::<Vec<String>>()?.is_empty() {
+        // A repeated refusal or a later decision needs no new mark.
+        tracing::debug!(payment = %row.id, code = %refused.code, "payment left unchanged");
+    }
+    Ok(())
 }
 
 async fn write_the_invoice_payment(
     ctx: &Ctx,
     row: &Settled,
     posted: bool,
-    even_dealt: bool,
     (payment, written): (String, xlarge_module_invoice::published::Written),
 ) -> Result<()> {
     ctx.handle()
         .guarded(format!(
-            "IF !$even_dealt AND type::record('payment_try', $order).returned_at != NONE {{
-                 THROW '{RETURNED}'
-             }};
-             LET $taken = (UPDATE type::record('payment_transaction', $id) SET
+            "LET $taken = (UPDATE type::record('payment_transaction', $id) SET
                  invoice_payment = $payment, fee_posted = fee_posted OR $posted,
                  unrecorded = NONE, version = version + 1
-             WHERE state = 'done' AND refunded_kurus = 0 AND (invoice_payment ?? '') = ''
-                   AND ($even_dealt OR dealt_at = NONE) RETURN VALUE id);
+             WHERE {CAN_FINISH} AND (invoice_payment ?? '') = '' RETURN VALUE id);
              IF array::len($taken) = 0 {{ THROW '{PAID_ALREADY}' }};
              {}",
             written.statement
         ))
         .bind("id", row.id.clone())
-        .bind(
-            "order",
-            row.provider_ref.as_ref().unwrap_or(&row.id).clone(),
-        )
         .bind("payment", payment)
         .bind("posted", posted)
-        .bind("even_dealt", even_dealt)
         .bind(written.bind, written.values)
         .run()
         .await

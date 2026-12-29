@@ -250,7 +250,7 @@ async fn the_series(handle: &Handle, key: &str) -> Result<()> {
 
 /// The instrument a job names, by its code or its id, where the workspace has
 /// equipment.
-async fn an_instrument(ctx: &Ctx, named: Option<String>) -> Result<Option<String>> {
+pub(crate) async fn an_instrument(ctx: &Ctx, named: Option<String>) -> Result<Option<String>> {
     let Some(named) = tidy(named) else {
         return Ok(None);
     };
@@ -724,7 +724,7 @@ pub async fn figures(ctx: &Ctx) -> Result<Figures> {
 
 /// Everybody who may sign in, for a job's picker of people.
 pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<crate::model::Pickable>> {
-    let listing = xlarge_platform::identity::list_users_page(handle, page).await?;
+    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
     Ok(Listing {
         rows: listing
             .rows

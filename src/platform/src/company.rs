@@ -318,6 +318,8 @@ pub const READ_AND_REF: &str = " AND ($xl_open = true OR record::id(company_ref 
 /// by a module; a module's own query names its parent itself.
 const THROUGH: &[(&str, &str)] = &[
     ("company", "id"),
+    ("calibration", "equipment.company"),
+    ("calibration_record", "calibration.equipment.company"),
     ("invoice_payment", "invoice.company"),
     ("invoice_refund", "invoice.company"),
     ("pos_table", "till.company"),
@@ -407,25 +409,161 @@ pub fn write_company(handle: &Handle, asked: Option<&str>) -> Result<String> {
 /// The parent is tagged, or reached through in turn: the walk climbs as many
 /// steps as the list draws. A line that hangs on nothing is
 /// `company:the`, as every read of it takes it: a shelf with no warehouse.
+/// A parent `company` is the company itself, on a table the server alone
+/// writes and no company session opens.
+///
+/// Every table of a build is in [`TAGGED`], here, or in the server's list of
+/// what the workspace shares; its walk refuses one that is in none
+/// (`company_reads_walks.rs`).
 const REACHED_THROUGH: &[(&str, &str, &str)] = &[
+    ("accrual", "company", "company"),
+    ("accrual_line", "company", "company"),
+    ("approval_request", "company", "company"),
+    ("approval_step", "request", "approval_request"),
+    ("asset_custody", "asset", "fixed_asset"),
+    ("asset_depreciation", "asset", "fixed_asset"),
     ("calibration", "equipment", "equipment"),
+    ("calibration_record", "calibration", "calibration"),
+    ("checklist_run_item", "run", "checklist_run"),
+    ("cleaning_done", "task", "cleaning_task"),
+    ("complaint_message", "complaint", "complaint"),
+    ("deferral_slice", "deferral", "deferral"),
+    ("expense_advance_use", "advance", "expense_advance"),
     ("expense_line", "claim", "expense_claim"),
+    ("expense_reinvoice", "claim", "expense_claim"),
+    ("import_job", "file", "attachment"),
+    ("import_row", "job", "import_job"),
+    ("intercompany_bill_line", "bill", "intercompany_bill"),
+    ("invoice_down_deduction", "invoice", "invoice"),
+    ("invoice_down_payment", "invoice", "invoice"),
+    ("invoice_line", "invoice", "invoice"),
+    ("invoice_note", "company", "company"),
+    ("invoice_note_line", "invoice", "invoice"),
+    ("invoice_of_order", "invoice", "invoice"),
+    ("invoice_payment", "invoice", "invoice"),
+    ("invoice_payment_line", "invoice", "invoice"),
+    ("invoice_product_sent", "invoice", "invoice"),
+    ("invoice_refund", "invoice", "invoice"),
+    ("invoice_return", "invoice", "invoice"),
+    ("invoice_return_line", "invoice", "invoice"),
+    ("invoice_sent", "invoice", "invoice"),
+    ("iys_evidence", "company", "company"),
+    ("key_result_value", "key_result", "key_result"),
+    ("meal_mark", "menu", "menu_day"),
+    ("payroll_line", "run", "payroll_run"),
+    ("payroll_month", "company", "company"),
+    ("portal_code", "link", "portal_link"),
+    ("portal_code_claim", "link", "portal_link"),
+    ("portal_code_use", "code", "portal_code"),
+    ("pos_display", "till", "pos_till"),
     ("pos_guest_order", "till", "pos_till"),
+    ("pos_kiosk_code", "till", "pos_till"),
+    ("pos_kiosk_number", "till", "pos_till"),
     ("pos_kitchen_ticket", "sale", "pos_sale"),
+    ("pos_menu_code", "table", "pos_table"),
+    ("pos_offline_key", "till", "pos_till"),
+    ("pos_pay_link", "sale", "pos_sale"),
+    ("pos_quick_key", "till", "pos_till"),
     ("pos_table", "till", "pos_till"),
+    ("pos_z", "session_id", "pos_session"),
+    ("posting_intake", "company", "company"),
+    ("purchase_blanket_draw", "order_line", "purchase_order_line"),
+    ("purchase_blanket_line", "blanket", "purchase_blanket"),
+    ("purchase_debit_note", "company", "company"),
+    ("purchase_invoice_receipt", "invoice", "purchase_invoice"),
+    ("purchase_invoice_term", "invoice", "purchase_invoice"),
+    (
+        "purchase_invoice_term_line",
+        "term",
+        "purchase_invoice_term",
+    ),
+    ("purchase_order_line", "purchase_order", "purchase_order"),
     ("purchase_payment", "invoice", "purchase_invoice"),
+    ("purchase_receipt", "order_line", "purchase_order_line"),
+    ("purchase_return", "receipt", "purchase_receipt"),
+    ("quote_extra_page", "quote", "quote"),
+    ("quote_line", "quote", "quote"),
+    ("quote_line_choice", "quote", "quote"),
+    ("rfq_quote", "rfq", "rfq"),
+    ("sales_order_line", "sales_order", "sales_order"),
+    ("sales_payment_intent", "quote", "quote"),
+    ("sales_subscription_period", "sales_order", "sales_order"),
+    ("stock_count_line", "count", "stock_count"),
+    ("stock_delivery", "sales_order", "sales_order"),
+    ("stock_delivery_line", "delivery", "stock_delivery"),
+    ("stock_despatch_file", "delivery", "stock_delivery"),
+    ("stock_landed_cost_line", "landed", "stock_landed_cost"),
     ("stock_location", "warehouse", "stock_warehouse"),
+    ("stock_on_hand", "location", "stock_location"),
+    ("stock_operation_type", "warehouse", "stock_warehouse"),
+    ("stock_order_shipping", "sales_order", "sales_order"),
+    ("stock_package", "location", "stock_location"),
+    ("stock_package_line", "package", "stock_package"),
+    ("stock_pick_batch_line", "batch", "stock_pick_batch"),
+    ("stock_picking_line", "picking", "stock_picking"),
+    ("stock_procurement", "warehouse", "stock_warehouse"),
+    ("stock_putaway_rule", "location", "stock_location"),
+    ("stock_reservation", "sales_order", "sales_order"),
+    ("stock_route", "warehouse", "stock_warehouse"),
+    ("stock_rule", "route", "stock_route"),
+    ("stock_transfer_line", "transfer", "stock_transfer"),
+    ("supplier_bill_draft", "company", "company"),
+    ("tax_tag_pending", "company", "company"),
+    ("tax_tag_rewrite", "company", "company"),
 ];
 
 /// Kinds of record a write says it is about (spec 008) that are not the name
 /// of the table the record lives in.
 const NAMED: &[(&str, &str)] = &[("livechat", "livechat_conversation")];
 
+/// The link a line hangs by and the table it leads to, when this table is
+/// reached through another one.
+pub fn reached_through(table: &str) -> Option<(&'static str, &'static str)> {
+    REACHED_THROUGH
+        .iter()
+        .find(|(line, _, _)| *line == table)
+        .map(|(_, link, parent)| (*link, *parent))
+}
+
 /// The company of one record, when its table is behind the company wall and
-/// the record is there. A record with no company stored yet is `company:the`,
-/// as every read of that table takes it. CRM keeps its legal company in
-/// `company_ref` (spec 199).
+/// the record is there: its own, or that of the record it is reached through.
+/// A record with no company stored yet is `company:the`, as every read of
+/// that table takes it. CRM keeps its legal company in `company_ref`
+/// (spec 199).
 pub(crate) async fn of_record(handle: &Handle, table: &str, id: &str) -> Result<Option<String>> {
+    let mut table = table;
+    let mut id = id.to_string();
+    // Each step goes up to another table of the list, so the walk ends.
+    for _ in 0..=REACHED_THROUGH.len() {
+        let Some((link, parent)) = reached_through(table) else {
+            return of_tagged(handle, table, &id).await;
+        };
+        let up = handle
+            .conn()
+            .query(
+                "SELECT VALUE (IF $this[$link] THEN record::id($this[$link]) ELSE '' END)
+                 FROM type::record($table, $id)",
+            )
+            .bind(("link", link))
+            .bind(("table", table.to_string()))
+            .bind(("id", id))
+            .await
+            .and_then(|mut response| response.take(0));
+        match first_if_there(up)? {
+            None => return Ok(None),
+            Some(up) if up.is_empty() => return Ok(Some(DEFAULT_COMPANY.to_string())),
+            Some(up) if parent == "company" => return Ok(Some(up)),
+            Some(up) => {
+                table = parent;
+                id = up;
+            }
+        }
+    }
+    Err(AppError::internal("company.reached_through_a_loop").with("table", table))
+}
+
+/// [`of_record`] for a table that carries the company itself.
+async fn of_tagged(handle: &Handle, table: &str, id: &str) -> Result<Option<String>> {
     if !TAGGED.contains(&table) {
         return Ok(None);
     }
@@ -461,35 +599,7 @@ pub async fn reads_record(handle: &Handle, kind: &str, id: &str) -> Result<Optio
     if !places(kind) {
         return Ok(None);
     }
-    let mut table = table_of(kind);
-    let mut id = id.to_string();
-    // Each step goes up to another table of the list, so the walk ends.
-    for _ in 0..=REACHED_THROUGH.len() {
-        let Some((_, link, parent)) = REACHED_THROUGH.iter().find(|(line, _, _)| *line == table)
-        else {
-            return Ok(Some(of_record(handle, table, &id).await?));
-        };
-        let up = handle
-            .conn()
-            .query(
-                "SELECT VALUE (IF $this[$link] THEN record::id($this[$link]) ELSE '' END)
-                 FROM type::record($table, $id)",
-            )
-            .bind(("link", link.to_string()))
-            .bind(("table", table.to_string()))
-            .bind(("id", id.clone()))
-            .await
-            .and_then(|mut response| response.take(0));
-        match first_if_there(up)? {
-            None => return Ok(Some(None)),
-            Some(up) if up.is_empty() => return Ok(Some(Some(DEFAULT_COMPANY.to_string()))),
-            Some(up) => {
-                table = parent;
-                id = up;
-            }
-        }
-    }
-    Err(AppError::internal("company.reached_through_a_loop").with("kind", kind))
+    Ok(Some(of_record(handle, table_of(kind), id).await?))
 }
 
 /// Whether the wall says whose a record of this kind is: its table is
@@ -498,7 +608,7 @@ pub async fn reads_record(handle: &Handle, kind: &str, id: &str) -> Result<Optio
 /// refuses one that is neither (`company_reads_walks.rs`).
 pub fn places(kind: &str) -> bool {
     let table = table_of(kind);
-    TAGGED.contains(&table) || REACHED_THROUGH.iter().any(|(line, _, _)| *line == table)
+    TAGGED.contains(&table) || reached_through(table).is_some()
 }
 
 /// The table a record of this kind lives in.
@@ -527,20 +637,23 @@ pub async fn may_read_record(handle: &Handle, kind: &str, id: &str) -> Result<bo
     }
 }
 
-/// The company of the one company-tagged record with this id, whichever table
-/// it is in: an approval names what it is about by a bare id. None when no
-/// such record is there, and when two in different companies are.
-pub(crate) async fn of_bare_id(handle: &Handle, id: &str) -> Result<Option<String>> {
+/// The company of the one record with this id, whichever table behind the wall
+/// it is in, tagged or reached through a tagged one: an approval names what it
+/// is about by a bare id. None when no such record is there, and when two in
+/// different companies are.
+pub async fn of_bare_id(handle: &Handle, id: &str) -> Result<Option<String>> {
     let mut response = handle.conn().query("INFO FOR DB").await?;
     let known: Option<Value> = response.take(0)?;
-    let tables: Vec<&str> = TAGGED
+    let here = |table: &&str| {
+        known
+            .as_ref()
+            .is_some_and(|db| db["tables"].get(*table).is_some())
+    };
+    let tables: Vec<&str> = TAGGED.iter().copied().filter(here).collect();
+    let lines: Vec<&str> = REACHED_THROUGH
         .iter()
-        .copied()
-        .filter(|table| {
-            known
-                .as_ref()
-                .is_some_and(|db| db["tables"].get(*table).is_some())
-        })
+        .map(|(line, _, _)| *line)
+        .filter(here)
         .collect();
     let mut response = handle
         .conn()
@@ -549,12 +662,23 @@ pub(crate) async fn of_bare_id(handle: &Handle, id: &str) -> Result<Option<Strin
              RETURN array::distinct((SELECT VALUE record::id(
                  (IF string::starts_with(record::tb(id), 'crm_') THEN company_ref ELSE company END)
                      ?? type::record('company', 'the'))
-                 FROM $rows));",
+                 FROM $rows));
+             LET $under = array::map($lines, |$table| type::record($table, $id));
+             RETURN (SELECT VALUE record::tb(id) FROM $under WHERE record::exists(id));",
         )
         .bind(("tables", tables))
+        .bind(("lines", lines))
         .bind(("id", id.to_string()))
         .await?;
-    let found: Vec<String> = response.take(1)?;
+    let mut found: Vec<String> = response.take(1)?;
+    let lines: Vec<String> = response.take(3)?;
+    for line in lines {
+        if let Some(company) = reads_record(handle, &line, id).await?.flatten()
+            && !found.contains(&company)
+        {
+            found.push(company);
+        }
+    }
     match found.as_slice() {
         [only] => Ok(Some(only.clone())),
         _ => Ok(None),

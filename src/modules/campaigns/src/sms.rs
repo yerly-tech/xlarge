@@ -248,6 +248,11 @@ pub async fn send_using(
     if registry.is_none() {
         return Err(AppError::new("campaigns.iys_not_configured"));
     }
+    // A number is claimed before it is handed to communication, which charges
+    // the partners' wallet: both are asked before the first claim.
+    for module in ["communication", "partners"] {
+        ctx.refuse_read_only(module, "campaigns.send_sms_campaign")?;
+    }
     let (open, companies) = company::bound(ctx.handle());
     const EVIDENCE_FIELDS: &str = crate::iys::FIELDS;
     let mut found = ctx
@@ -308,7 +313,11 @@ pub async fn send_using(
         if let Err(err) =
             xlarge_module_communication::published::send(ctx, &phone, &was.body, "marketing").await
         {
-            release(ctx, &one.id, &was.company).await?;
+            // The message may have gone, and only the note of it was lost:
+            // the number is not written to a second time.
+            if !err.outcome_is_unknown() {
+                release(ctx, &one.id, &was.company).await?;
+            }
             return Err(err);
         }
     }

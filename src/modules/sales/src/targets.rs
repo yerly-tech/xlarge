@@ -93,7 +93,7 @@ pub struct Salesperson {
 /// workspace's own people, read through the platform, so a salesperson picker
 /// needs no right to manage people.
 pub async fn salespeople(handle: &Handle, page: Page) -> Result<Listing<Salesperson>> {
-    let listing = xlarge_platform::identity::list_users_page(handle, &page).await?;
+    let listing = xlarge_platform::identity::people_for_work(handle, &page).await?;
     Ok(Listing {
         rows: listing
             .rows

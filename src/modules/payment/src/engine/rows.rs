@@ -1,6 +1,7 @@
 //! The rows the engine reads: one held for a signed answer, one that has
 //! reached done, and the provider flag.
 
+use super::CAN_FINISH;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
 use xlarge_platform::db::Handle;
@@ -45,7 +46,6 @@ pub(super) async fn enabled(handle: &Handle, kind: &str) -> Result<bool> {
 pub(super) struct Settled {
     pub(super) id: String,
     pub(super) state: String,
-    pub(super) provider_ref: Option<String>,
     pub(super) amount_kurus: i64,
     pub(super) fee_kurus: i64,
     pub(super) provider: String,
@@ -58,24 +58,40 @@ pub(super) struct Settled {
     pub(super) done_on: Option<String>,
     /// The money was a test store's.
     pub(super) test: Option<bool>,
-    /// Why the money is not on its invoice.
-    pub(super) unrecorded: Option<String>,
-    /// A person saw to the money another way.
-    pub(super) dealt: bool,
+    pub(super) version: i64,
+    pub(super) can_finish: bool,
 }
 
 pub(super) async fn settled(handle: &Handle, id: &str) -> Result<Settled> {
     let mut response = handle
         .conn()
-        .query(
-            "SELECT record::id(id) AS id, state, provider_ref, amount_kurus, fee_kurus, provider,
+        .query(format!(
+            "SELECT record::id(id) AS id, state, amount_kurus, fee_kurus, provider,
                     document_kind, document_id, invoice_payment, fee_profile, fee_posted,
-                    done_on, test, unrecorded, dealt_at != NONE AS dealt
-             FROM ONLY type::record('payment_transaction', $id)",
-        )
+                    done_on, test, version, ({CAN_FINISH}) AS can_finish
+             FROM ONLY type::record('payment_transaction', $id)"
+        ))
         .bind(("id", id.trim().to_string()))
         .await
         .map_err(AppError::from)?;
     let found: Option<Settled> = response.take(0).map_err(AppError::from)?;
     found.ok_or_else(|| AppError::not_found("payment.cannot_move").on_field("id"))
+}
+
+/// The kind and the id of the document this transaction is for.
+pub(super) async fn document_of(handle: &Handle, id: &str) -> Result<(String, String)> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE [document_kind, document_id]
+             FROM type::record('payment_transaction', $id)",
+        )
+        .bind(("id", id.trim().to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let found: Vec<Vec<String>> = response.take(0).map_err(AppError::from)?;
+    match found.first().map(Vec::as_slice) {
+        Some([kind, id]) => Ok((kind.clone(), id.clone())),
+        _ => Err(AppError::not_found("payment.cannot_move").on_field("id")),
+    }
 }

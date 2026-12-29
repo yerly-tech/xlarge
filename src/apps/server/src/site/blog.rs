@@ -160,7 +160,12 @@ pub(super) async fn blog_comment(
             .await
         }
         Err(err) => {
-            let sentence = xlarge_module_website::draw::word(language, &err.code);
+            let code = if err.is_read_only() {
+                "website.comment.closed"
+            } else {
+                err.code.as_str()
+            };
+            let sentence = xlarge_module_website::draw::word(language, code);
             painted(
                 &api,
                 tenant.as_ref(),

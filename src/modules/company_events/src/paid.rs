@@ -12,7 +12,7 @@ use xlarge_platform::error::Result;
 /// old kind `event` is confirmed when the id is not a registration.
 pub async fn settle_done(ctx: &Ctx, attempt: &str) -> Result<()> {
     let opened = xlarge_module_payment::published::opened(ctx, attempt).await?;
-    if opened.state != "done" {
+    if !opened.can_finish {
         return Ok(());
     }
     match opened.document_kind.as_str() {

@@ -1,11 +1,12 @@
 use chrono::NaiveDate;
+use xlarge_platform::company;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 use crate::model::Programme;
 
-use super::PROGRAMME_FIELDS;
 use super::gate::with_lock_status;
+use super::{PROGRAMME_FIELDS, THROUGH_INSTRUMENT, THROUGH_PROGRAMME};
 
 /// How far ahead the management overview looks for calibrations falling due
 /// (spec 038): a month, the time it takes to book an outside laboratory.
@@ -39,16 +40,21 @@ pub async fn overview(
         _ => {}
     })
     .await?;
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
-            "RETURN {
+        .query(format!(
+            "RETURN {{
                  done: count(SELECT VALUE id FROM calibration_record
-                     WHERE calibrated_on >= $from AND calibrated_on <= $to),
+                     WHERE calibrated_on >= $from AND calibrated_on <= $to
+                       AND {THROUGH_PROGRAMME}),
                  before: count(SELECT VALUE id FROM calibration_record
-                     WHERE calibrated_on >= $before_from AND calibrated_on <= $before_to),
-             }",
-        )
+                     WHERE calibrated_on >= $before_from AND calibrated_on <= $before_to
+                       AND {THROUGH_PROGRAMME}),
+             }}"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("from", period.from.to_string()))
         .bind(("to", period.to.to_string()))
         .bind(("before_from", period.before_from.to_string()))
@@ -115,6 +121,7 @@ async fn for_each_active(
 ) -> Result<()> {
     const CHUNK: usize = 4_000;
     let mut after = None;
+    let (open, companies) = company::bound(handle);
     loop {
         let cursor = if after.is_some() {
             "AND id > type::record('calibration', $after)"
@@ -125,9 +132,12 @@ async fn for_each_active(
             .conn()
             .query(format!(
                 "SELECT {PROGRAMME_FIELDS} FROM calibration
-                 WHERE state = 'active' {cursor} ORDER BY id LIMIT {CHUNK}"
+                 WHERE state = 'active' AND {THROUGH_INSTRUMENT} {cursor}
+                 ORDER BY id LIMIT {CHUNK}"
             ))
             .bind(("after", after))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies.clone()))
             .await
             .map_err(AppError::from)?;
         let mut rows: Vec<Programme> = response.take(0).map_err(AppError::from)?;

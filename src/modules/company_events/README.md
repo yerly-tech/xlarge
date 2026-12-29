@@ -25,6 +25,8 @@ taken, each registration carrying a secret ticket code for its QR. The public li
   A mail schedule is sent once per confirmed registration, through the
   platform's mail templates and outgoing mail: after registration, before
   the event, or after it. A second pass queues nothing.
+- A ticket or booth with a payment checks it again when confirming. A return,
+  refund or manual resolution cannot confirm a booking when its hold expires.
 - A confirmed registration has a badge: the person's name, their company,
   the ticket and a QR of the ticket code. Print-all is one page per
   confirmed attendee. A pending, waiting or cancelled registration is not
