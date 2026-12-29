@@ -55,39 +55,17 @@ module but the laboratory's was granted to every workspace, so there was no
 
 ## Restoring module choices
 
-A takeout lists live modules in `switchedOn`, those the server holds back
-included, and inactive grants in `switchedOff`. Restore grants the live modules with their dependencies on
+A takeout lists live modules in `switchedOn` and inactive grants in
+`switchedOff`. Restore grants the live modules with their dependencies on
 the destination. It records disabled rows only for explicitly inactive
 modules that the restored selection does not need. A preset module absent
-from both lists can arrive at startup. Older takeouts without `switchedOn` use
-the preset defaults.
+from both lists can arrive at startup. Older takeouts without `switchedOn`
+use the preset defaults.
 
 Restoring over a deleted workspace clears its previous grants and plan
 before applying the takeout. The destination checks its own manifests and
 free list, and the command names any modules it cannot grant. Enterprise
 modules still require the operator's grant.
-
-## A module the server holds back
-
-A server may hold a module back from every workspace (`XLARGE_POS=off`):
-
-- **It is not offered.** Nobody is given it, no screen or menu shows it as
-  available, and whoever names it reads `workspace.not_offered`. A row a
-  workspace already has of it stays as it is and does nothing. The functions of
-  `src/platform/src/entitlement.rs` that write the grants keep this, and only a
-  restore, which brings the source's rows with their terms, writes one. A test
-  over the source refuses a write of the table anywhere else.
-- **No module needs it.** One that reaches it names it in `uses`, as loyalty
-  does the till. A build in which a module depends on what the server holds
-  back does not start (`server.held_back_is_needed`).
-- **The first start that offers it gives it as any new module**, to a workspace
-  that has no row of it and whose kind or bundle names it, or whose plan covers
-  it: with a plan, where the rest of its app is in use. It comes with what it
-  needs, or not at all where something it needs was switched off or has ended.
-  No other row changes.
-
-A start that stopped between a grant and the module's tables is finished by the
-next one: whatever is granted and was never brought up here is brought up.
 
 ## Consequences
 

@@ -113,10 +113,7 @@ pub async fn moving_kurus_of(
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let held: Vec<Held> = match response.take(0) {
-        Err(err) if crate::published::is_not_here(&err) => return Ok(None),
-        held => held.map_err(AppError::from)?,
-    };
+    let held: Vec<Held> = response.take(0).map_err(AppError::from)?;
     let last: Vec<Option<Decimal>> = response.take(1).map_err(AppError::from)?;
     let unit = match held.into_iter().next() {
         Some(row) if row.qty > row.unvalued && !row.qty.is_zero() => Some(

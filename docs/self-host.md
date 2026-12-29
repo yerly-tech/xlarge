@@ -243,36 +243,12 @@ docker compose -f deploy/docker-compose.yml exec server xlarge-server admin audi
 
 Import keeps the workspace name unless you pass `--name`. For older takeouts
 without a name, it uses the previous name on a deleted key or the new key.
-It restores grant notes, expiry dates and read-only access for modules this
-server can grant. A module stays off unless an active module needs it. Import
-names each module it switched on only because another one needs it, whether
-it was off in the source workspace or not in its list. It keeps expired grants as expired. For each module it cannot enable
-because a dependency is unavailable, it names that dependency too.
-
-A module the server does not offer (the counter sale while `XLARGE_POS` is
-`off`) travels with its note, expiry date and read-only access. Import names
-it, keeps its grant and does not offer it.
-
-At startup, if a new module in the workspace's kind or bundle needs a
-module that is off or expired, the server records the new module as disabled
-and logs the refusal. A restart leaves it off. A start gives a workspace of
-no kind nothing.
-
-Whoever names a module the server does not offer, the owner, the console or
-`admin entitlement`, reads that this server does not offer it, and nothing
-changes. The lists of modules and apps say the same. A kind, a bundle, a trial,
-a plan or a billing that covers it goes on without it.
-
-The first start that offers it treats it as a new module. A workspace that has
-no grant of it gets it, with what it needs, if its kind or bundle names it; with
-a plan, if the rest of the module's app is in use. Every other grant stays as
-it was, one that waited and its expiry date included. If something it needs is
-off, it stays off, and the owner switches it on from the Modules screen; with a
-plan, the team does.
+Import restores grant notes, end dates and read-only access. It lists modules
+it cannot grant and names any missing dependencies. Expired grants stay
+expired. Import also lists modules it enabled because another module needs
+them, including ones switched off or absent at the source.
 
 A takeout made by an older build is brought up to this one as it is restored.
-It cannot say that a module was held back on the server it came from, so look
-at the Modules screen after restoring one.
 
 Both `admin audit` and `restore-check` print the entry count and the chain's
 head (the newest entry's number and hash), or `no head` for an empty chain.

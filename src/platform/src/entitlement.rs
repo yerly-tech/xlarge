@@ -10,7 +10,7 @@
 //! self-hoster holds both databases and grants themselves everything with one
 //! command, which is exactly the freedom the community edition promises.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -192,71 +192,48 @@ pub fn module_of(action: &str) -> &str {
     action.split('.').next().unwrap_or(action)
 }
 
-/// Modules a server may hold back from every workspace, whatever it was
-/// granted, and whether this one does: set at boot from the server's settings
-/// (Yerly Tech, 2026-10-14: the counter sale behind `XLARGE_POS`, off unless
-/// the server says).
-static HELD_BACK: std::sync::RwLock<BTreeMap<String, bool>> =
-    std::sync::RwLock::new(BTreeMap::new());
+/// Modules this server holds back from every workspace, whatever it was
+/// granted: set at boot from the server's settings (Yerly Tech, 2026-10-14:
+/// the counter sale behind `XLARGE_POS`, off unless the server says).
+static HELD_BACK: std::sync::RwLock<BTreeSet<String>> = std::sync::RwLock::new(BTreeSet::new());
 
 /// Hold these modules back from every workspace, or give one back: a module
 /// held back is not live anywhere, so its menu, its screens and its actions
 /// are not there.
 pub fn hold_back(module: &str, held: bool) {
-    HELD_BACK
+    let mut set = HELD_BACK
         .write()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(module.to_string(), held);
-}
-
-/// Whether a setting of the server says if it holds this module back, and what
-/// it says; nothing for every other module.
-pub fn hold_of(module: &str) -> Option<bool> {
-    HELD_BACK
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(module)
-        .copied()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if held {
+        set.insert(module.to_string());
+    } else {
+        set.remove(module);
+    }
 }
 
 /// Whether this server holds a module back.
 pub fn is_held_back(module: &str) -> bool {
-    hold_of(module) == Some(true)
+    HELD_BACK
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .contains(module)
 }
 
-/// What somebody who names a module this server holds back is told.
-pub const NOT_OFFERED: &str = "workspace.not_offered";
-
-/// Refuse a module this server holds back to somebody who names it.
-pub fn offered(module: &str) -> Result<()> {
-    if is_held_back(module) {
-        return Err(AppError::forbidden(NOT_OFFERED).with("module", module));
-    }
-    Ok(())
-}
-
-/// The guard every write of a grant below passes, and only `restore` does not:
-/// a module this server holds back keeps the row it has, or none, with its
-/// terms. Answers the others, which are the ones to write.
-fn leave_held(tenant: &str, modules: &[String]) -> Vec<String> {
-    let (left, others): (Vec<String>, Vec<String>) =
-        modules.iter().cloned().partition(|key| is_held_back(key));
-    if !left.is_empty() {
-        tracing::info!(tenant, ?left, "modules held back were left as they are");
-    }
-    others
-}
-
-/// Which modules a tenant may use right now: those granted and live and not
-/// held back by this server, less any that needs one which is not among them,
-/// however many steps away. A module whose dependency's term has ended would
+/// Which modules a tenant may use right now: those granted and live, less any
+/// that needs one which is not, however many steps away, and less any this
+/// server holds back. A module whose dependency's term has ended would
 /// otherwise be offered with half of it refusing. Nothing is written for it:
 /// the row keeps saying what was granted, and the module is back the moment
 /// what it needs is.
+///
+/// A module held back is taken out last, by itself: the workspace has it, and
+/// what needs it stays. Loyalty names the till among its needs and serves
+/// orders, quotes and the shop where the server has no till.
 pub async fn live(db: &Db, tenant: &str) -> Result<BTreeSet<String>> {
-    let mut live = granted(&list(db, tenant).await?);
+    let rows = list(db, tenant).await?;
+    let mut live = build::with_all_they_need(granted(&rows))?;
     live.retain(|module| !is_held_back(module));
-    build::with_all_they_need(live)
+    Ok(live)
 }
 
 /// The modules these rows give right now, each by itself: whether or not what
@@ -299,8 +276,7 @@ pub async fn list_in(platform: &Handle, tenant: &str) -> Result<Vec<Entitlement>
     response.take(0).map_err(AppError::from)
 }
 
-/// Grant a module to a tenant, or change the grant it already has. Whoever
-/// grants one module names it, so one this server holds back is refused.
+/// Grant a module to a tenant, or change the grant it already has.
 pub async fn grant(
     db: &Db,
     tenant: &str,
@@ -320,7 +296,6 @@ pub async fn grant_in(
     note: Option<String>,
     until: Option<DateTime<Utc>>,
 ) -> Result<Entitlement> {
-    offered(module)?;
     let mut response = platform
         .conn()
         .query(format!(
@@ -342,9 +317,7 @@ pub async fn grant_in(
     Ok(row)
 }
 
-/// The restore's own door, and the one write a hold does not stop: the row as
-/// the takeout says it was, with its terms, on or off. One this server holds
-/// back is still not live here, and waits as the source's did.
+/// Restore a grant with the terms saved in the takeout.
 pub async fn restore(
     db: &Db,
     tenant: &str,
@@ -373,70 +346,31 @@ pub async fn restore(
     Ok(())
 }
 
-/// A row for modules that could not be given, so a later start does not take
-/// one for a module that has just arrived.
-pub async fn keep_off(platform: &Handle, tenant: &str, modules: &[String]) -> Result<Vec<String>> {
-    let modules = leave_held(tenant, modules);
-    platform
-        .conn()
-        .query(
-            "FOR $module IN $modules {
-                 UPSERT type::record('entitlement', string::concat($tenant, '__', $module)) SET
-                     tenant = $tenant, module = $module, enabled = false;
-             };",
-        )
-        .bind(("tenant", tenant.to_string()))
-        .bind(("modules", modules.clone()))
-        .await
-        .and_then(|response| response.check())
-        .map_err(AppError::from)?;
-    Ok(modules)
-}
-
 /// Switch a module off for a tenant. The row stays, holding the note and the
 /// date, because "this was taken away on that day" is a question with an answer.
 pub async fn revoke(db: &Db, tenant: &str, module: &str) -> Result<()> {
     revoke_in(&db.platform().await?, tenant, module).await
 }
 
-/// `revoke`, through a handle on the platform's database (spec 081). Whoever
-/// revokes one module names it.
+/// `revoke`, through a handle on the platform's database (spec 081).
 pub async fn revoke_in(platform: &Handle, tenant: &str, module: &str) -> Result<()> {
-    offered(module)?;
-    revoke_each_in(platform, tenant, &[module.to_string()]).await?;
-    Ok(())
-}
-
-/// Switch off every one of these: what a plan no longer covers.
-pub async fn revoke_each_in(
-    platform: &Handle,
-    tenant: &str,
-    modules: &[String],
-) -> Result<Vec<String>> {
-    let modules = leave_held(tenant, modules);
     platform
         .conn()
-        .query(
-            "UPDATE entitlement SET enabled = false
-             WHERE tenant = $tenant AND module IN $modules",
-        )
-        .bind(("tenant", tenant.to_string()))
-        .bind(("modules", modules.clone()))
+        .query("UPDATE type::record('entitlement', $id) SET enabled = false")
+        .bind(("id", key(tenant, module)))
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
-    tracing::warn!(tenant, ?modules, "modules revoked");
-    Ok(modules)
+    tracing::warn!(tenant, module, "module revoked");
+    Ok(())
 }
 
 /// Leave these modules open to read and closed to every write. A module with
 /// no row is left alone: only one the workspace already has can be read-only.
-pub async fn mark_read_only(
-    platform: &Handle,
-    tenant: &str,
-    modules: &[String],
-) -> Result<Vec<String>> {
-    let modules = leave_held(tenant, modules);
+pub async fn mark_read_only(platform: &Handle, tenant: &str, modules: &[String]) -> Result<()> {
+    if modules.is_empty() {
+        return Ok(());
+    }
     platform
         .conn()
         .query(
@@ -444,20 +378,18 @@ pub async fn mark_read_only(
              WHERE tenant = $tenant AND module IN $modules",
         )
         .bind(("tenant", tenant.to_string()))
-        .bind(("modules", modules.clone()))
+        .bind(("modules", modules.to_vec()))
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
-    Ok(modules)
+    Ok(())
 }
 
 /// A plan that grants these modules writes in them again.
-pub async fn clear_read_only_in(
-    platform: &Handle,
-    tenant: &str,
-    modules: &[String],
-) -> Result<Vec<String>> {
-    let modules = leave_held(tenant, modules);
+pub async fn clear_read_only_in(platform: &Handle, tenant: &str, modules: &[String]) -> Result<()> {
+    if modules.is_empty() {
+        return Ok(());
+    }
     platform
         .conn()
         .query(
@@ -465,11 +397,11 @@ pub async fn clear_read_only_in(
              WHERE tenant = $tenant AND module IN $modules",
         )
         .bind(("tenant", tenant.to_string()))
-        .bind(("modules", modules.clone()))
+        .bind(("modules", modules.to_vec()))
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
-    Ok(modules)
+    Ok(())
 }
 
 /// Keep the free list this server was started with (spec 084), or none: a
@@ -581,33 +513,29 @@ pub const GIVE: &str = concat!(
 );
 
 /// Give modules to a workspace in one transaction (spec 085): what the
-/// console asked for (`named`), which end at `until` when it is set, and the
-/// free modules they need, which do not. The caller worked out the list from
-/// the build; this writes it, or nothing where one it names is held back.
+/// console asked for, which end at `until` when it is set, and the free
+/// modules they need, which do not. The caller worked out the list from the
+/// build; this writes it.
 pub async fn give_in(
     platform: &Handle,
     tenant: &str,
     modules: &[String],
-    named: &[String],
+    ending: &[String],
     until: Option<DateTime<Utc>>,
     note: &str,
 ) -> Result<Vec<String>> {
-    for module in named {
-        offered(module)?;
-    }
-    let modules = leave_held(tenant, modules);
     let mut committed = platform
         .guarded(GIVE)
         .bind("tenant", tenant)
-        .bind("modules", &modules)
-        .bind("ending", named)
+        .bind("modules", modules)
+        .bind("ending", ending)
         .bind("until", until)
         .bind("note", note)
         .run()
         .await?;
-    let wrote: Vec<String> = committed.answer()?;
-    tracing::info!(tenant, given = ?wrote, "modules given");
-    Ok(wrote)
+    let given: Vec<String> = committed.answer()?;
+    tracing::info!(tenant, ?given, "modules given");
+    Ok(given)
 }
 
 /// Switch modules on for a workspace in one transaction (spec 081): a module
@@ -620,17 +548,16 @@ pub async fn switch_on_in(
     modules: &[String],
     note: &str,
 ) -> Result<Vec<String>> {
-    let modules = leave_held(tenant, modules);
     let mut committed = platform
         .guarded(SWITCH_ON)
         .bind("tenant", tenant)
-        .bind("modules", &modules)
+        .bind("modules", modules)
         .bind("note", note)
         .run()
         .await?;
-    let wrote: Vec<String> = committed.answer()?;
-    tracing::info!(tenant, switched = ?wrote, "modules switched on");
-    Ok(wrote)
+    let switched: Vec<String> = committed.answer()?;
+    tracing::info!(tenant, ?switched, "modules switched on");
+    Ok(switched)
 }
 
 /// Switch one module off for a workspace, refused while a module that is on
@@ -643,7 +570,6 @@ pub async fn switch_off_in(
     module: &str,
     dependents: &[String],
 ) -> Result<()> {
-    offered(module)?;
     platform
         .guarded(SWITCH_OFF)
         .bind("tenant", tenant)

@@ -158,53 +158,27 @@ async fn demo_start_takes_a_ready_day_and_replenishes_its_kind() {
     );
 }
 
-/// A consulting firm's day opens, alone and with loyalty beside it, whether or
-/// not this server holds back the counter sale, which loyalty does not need.
 #[tokio::test]
-async fn demo_start_opens_a_consulting_day_and_loyalty_beside_it() {
-    a_consulting_day_opens().await;
-}
-
-#[tokio::test]
-async fn demo_start_opens_a_consulting_day_where_the_till_is_held_back() {
-    if holding_the_till(
-        "workspace_walks::demo_start::demo_start_opens_a_consulting_day_where_the_till_is_held_back",
-    ) {
-        a_consulting_day_opens().await;
-    }
-}
-
-async fn a_consulting_day_opens() {
+async fn demo_start_opens_a_consulting_day() {
     let log = xlarge_platform::test_support::log::read(tracing::Level::ERROR);
-    let (router, db, _) = many_at(Some(2)).await;
-    for (slot, path) in [
-        ("demo_1", "/start?kind=consulting"),
-        ("demo_2", "/start?kind=consulting&modules=loyalty"),
-    ] {
-        let response = router
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .uri(path)
-                    .header("host", "lab.test")
-                    .body(Body::empty())
-                    .expect("request"),
-            )
-            .await
-            .expect("response");
-        let status = response.status();
-        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .expect("a body");
-        let said = String::from_utf8_lossy(&body);
-        assert_eq!(status, 303, "{path}: {said} {}", log.text());
-        let live = xlarge_platform::entitlement::live(&db, slot)
-            .await
-            .expect("grants");
-        let loyalty = path.ends_with("loyalty");
-        assert_eq!(live.contains("loyalty"), loyalty, "{path}: {live:?}");
-        assert!(!live.contains("pos"), "{path}: {live:?}");
-    }
+    let (router, _, _) = many_at(Some(1)).await;
+    let request = Request::builder()
+        .uri("/start?kind=consulting")
+        .header("host", "lab.test")
+        .body(Body::empty())
+        .expect("request");
+    let response = router.oneshot(request).await.expect("response");
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    assert_eq!(
+        status,
+        303,
+        "{} {}",
+        String::from_utf8_lossy(&body),
+        log.text()
+    );
 }
 
 #[tokio::test]

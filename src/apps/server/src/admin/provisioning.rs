@@ -55,11 +55,11 @@ pub(crate) async fn dependencies_are_granted(db: &Db, tenant: &str, module: &str
 /// broken.
 pub(crate) async fn nothing_granted_needs(db: &Db, tenant: &str, module: &str) -> Result<()> {
     let live = entitlement::live(db, tenant).await?;
-    for dependent in workspace::dependents(&modules::manifests()?, module) {
-        if live.contains(&dependent) {
+    for manifest in modules::manifests()? {
+        if live.contains(&manifest.key) && manifest.depends_on.iter().any(|d| d == module) {
             return Err(AppError::new("entitlement.needed_by")
                 .with("module", module)
-                .with("by", dependent));
+                .with("by", manifest.key));
         }
     }
     Ok(())

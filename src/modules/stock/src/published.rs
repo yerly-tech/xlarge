@@ -23,14 +23,5 @@ pub use places::*;
 pub use planning::*;
 pub use receiving::*;
 pub use trace::*;
-
-/// Whether this error says that the workspace has no stock: its tables are made
-/// when it is given the module. What sales asks of stock then has no answer,
-/// which is no failure.
-pub fn is_not_here(err: &surrealdb::Error) -> bool {
-    let said = err.to_string();
-    said.contains("The table 'stock_") && said.contains("does not exist")
-}
-
 /// Currency precision for modules that value goods as they enter stock.
 pub use xlarge_module_sales::published::places_of;

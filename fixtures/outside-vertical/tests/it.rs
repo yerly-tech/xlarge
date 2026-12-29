@@ -465,7 +465,7 @@ async fn restore_enables_required_modules_and_keeps_their_terms()
     )
     .await?;
     let live = entitlement::live(&db, "copy").await?;
-    for module in ["bank", "stock", "accounting", "invoice", "products", "uom"] {
+    for module in ["bank", "stock"] {
         assert!(live.contains(module), "{module} missing from {live:?}");
     }
     assert!(!live.contains("hives"));
@@ -481,8 +481,21 @@ async fn restore_enables_required_modules_and_keeps_their_terms()
         Some("2099-01-01T00:00:00Z".parse().expect("term"))
     );
     assert!(report.not_granted.is_empty());
-    assert_eq!(report.required.len(), 4, "{report:?}");
-    for module in ["products", "invoice", "accounting", "uom"] {
+    let required = [
+        // Switched off in the takeout.
+        "products",
+        "invoice",
+        "accounting",
+        "uom",
+        // Absent from both lists, also needed by bank or stock.
+        "partners",
+        "tax",
+        "currency",
+        "sales",
+    ];
+    assert_eq!(report.required.len(), required.len(), "{report:?}");
+    for module in required {
+        assert!(live.contains(module), "{module} missing from {live:?}");
         assert!(
             report.required.iter().any(|key| key == module),
             "{report:?}"

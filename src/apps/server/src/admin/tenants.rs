@@ -365,8 +365,6 @@ pub(crate) async fn tenant_command(db: &Db, store: &Store, command: TenantComman
                     eprintln!(
                         "This server could not grant module {module:?} because it needs {dependency:?}."
                     );
-                } else if xlarge_platform::entitlement::is_held_back(&module) {
-                    eprintln!("This server does not offer module {module:?} at present.");
                 } else {
                     eprintln!("This server could not grant module {module:?}.");
                 }

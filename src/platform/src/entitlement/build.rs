@@ -70,42 +70,39 @@ impl Build {
         }
         let needs = direct
             .keys()
-            .map(|module| (module.clone(), needed(&direct, module)))
+            .map(|module| {
+                let mut all = BTreeSet::new();
+                let mut next = vec![module];
+                while let Some(one) = next.pop() {
+                    for need in direct.get(one).into_iter().flatten() {
+                        if all.insert(need.clone()) {
+                            next.push(need);
+                        }
+                    }
+                }
+                (module.clone(), all)
+            })
             .collect();
         Self { needs, owner }
     }
 
-    fn whole(&self, granted: &BTreeSet<String>) -> BTreeSet<String> {
+    fn whole(&self, granted: BTreeSet<String>) -> BTreeSet<String> {
         granted
             .iter()
             .filter(|module| {
                 self.needs
                     .get(*module)
-                    .is_none_or(|needs| needs.is_subset(granted))
+                    .is_none_or(|needs| needs.is_subset(&granted))
             })
             .cloned()
             .collect()
     }
 }
 
-/// Everything `module` needs, however many steps away.
-fn needed(direct: &BTreeMap<String, Vec<String>>, module: &str) -> BTreeSet<String> {
-    let mut all = BTreeSet::new();
-    let mut next = vec![module];
-    while let Some(one) = next.pop() {
-        for need in direct.get(one).into_iter().flatten() {
-            if all.insert(need.clone()) {
-                next.push(need);
-            }
-        }
-    }
-    all
-}
-
 /// Of these modules, the ones whose every need is among them too.
 pub(super) fn with_all_they_need(granted: BTreeSet<String>) -> Result<BTreeSet<String>> {
     Ok(match build()? {
-        Some(build) => build.whole(&granted),
+        Some(build) => build.whole(granted),
         None => granted,
     })
 }
@@ -149,22 +146,22 @@ mod tests {
             fact("beside", &[]),
         ]);
         assert_eq!(
-            build.whole(&set(&["ground", "middle", "top", "beside"])),
+            build.whole(set(&["ground", "middle", "top", "beside"])),
             set(&["ground", "middle", "top", "beside"])
         );
         assert_eq!(
-            build.whole(&set(&["middle", "top", "beside"])),
+            build.whole(set(&["middle", "top", "beside"])),
             set(&["beside"]),
             "two steps away is still needed"
         );
-        assert_eq!(build.whole(&set(&["ground", "top"])), set(&["ground"]));
+        assert_eq!(build.whole(set(&["ground", "top"])), set(&["ground"]));
     }
 
     #[test]
     fn a_need_the_build_does_not_offer_and_a_module_it_does_not_know_close_nothing() {
         let build = Build::of(vec![fact("books", &["carried"])]);
         assert_eq!(
-            build.whole(&set(&["books", "unknown"])),
+            build.whole(set(&["books", "unknown"])),
             set(&["books", "unknown"])
         );
     }
@@ -172,7 +169,7 @@ mod tests {
     #[test]
     fn two_modules_that_need_each_other_end_the_walk() {
         let build = Build::of(vec![fact("one", &["two"]), fact("two", &["one"])]);
-        assert_eq!(build.whole(&set(&["one", "two"])), set(&["one", "two"]));
-        assert_eq!(build.whole(&set(&["one"])), set(&[]));
+        assert_eq!(build.whole(set(&["one", "two"])), set(&["one", "two"]));
+        assert_eq!(build.whole(set(&["one"])), set(&[]));
     }
 }

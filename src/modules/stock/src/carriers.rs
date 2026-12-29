@@ -493,10 +493,7 @@ async fn shipping_of(handle: &Handle, order: &str) -> Result<Option<Shipping>> {
         .bind(("order", order.to_string()))
         .await
         .map_err(AppError::from)?;
-    match response.take(0) {
-        Err(err) if crate::published::is_not_here(&err) => Ok(None),
-        found => found.map_err(AppError::from),
-    }
+    response.take(0).map_err(AppError::from)
 }
 
 /// The price the rule gives this draft, or nothing when the carrier has no

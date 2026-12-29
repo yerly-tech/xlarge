@@ -283,11 +283,6 @@ pub(crate) async fn move_renamed_grants(db: &xlarge_platform::db::Db, tenant: &s
     xlarge_module_erp_import::move_earlier_grants(&platform, tenant).await
 }
 
-/// The modules `enable` has finished here, by the mark it leaves last.
-pub(crate) async fn brought_up(handle: &Handle) -> Result<Vec<String>> {
-    modules_named(handle, "_seeded").await
-}
-
 /// Leave the mark `modules_on` reads, even when the module sows nothing
 /// and runs no job: a boot then still finds it on, and defines its tables.
 pub(super) async fn remember_granted(handle: &Handle, key: &str) -> Result<()> {

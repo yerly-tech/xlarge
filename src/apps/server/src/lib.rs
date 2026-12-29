@@ -761,9 +761,6 @@ enum Admin {
 /// `OnceLock` taken on the first request already includes them.
 pub fn serve_with(extra: &'static [&'static dyn extras::ExtraModule]) -> std::process::ExitCode {
     extras::install(extra);
-    // Every command, not only the one that opens the door: a start that brings
-    // a module in asks which module needs which.
-    modules::install();
     enter()
 }
 
@@ -989,7 +986,6 @@ async fn dispatch(cli: Cli) -> Result<()> {
             return Err(AppError::new("server.pos_on_or_off").with("given", other));
         }
     }
-    workspace::nothing_needs_what_is_held_back(&modules::manifests()?)?;
     match cli.scripts.trim() {
         "on" => xlarge_scripts::set_offered(true),
         "off" => xlarge_scripts::set_offered(false),
@@ -1599,7 +1595,6 @@ async fn dispatch(cli: Cli) -> Result<()> {
                     module,
                     note,
                 } => {
-                    entitlement::offered(&module)?;
                     if workspace::has_a_plan(&db, &tenant).await? {
                         return Err(AppError::forbidden("workspace.plan_decides"));
                     }
@@ -1645,7 +1640,6 @@ async fn dispatch(cli: Cli) -> Result<()> {
                     Ok(())
                 }
                 EntitlementCommand::Revoke { tenant, module } => {
-                    entitlement::offered(&module)?;
                     if workspace::has_a_plan(&db, &tenant).await? {
                         return Err(AppError::forbidden("workspace.plan_decides"));
                     }

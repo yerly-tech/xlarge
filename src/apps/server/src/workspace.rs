@@ -135,24 +135,6 @@ pub fn free_list(manifests: &[ModuleManifest], given: Option<&str>) -> Result<Op
     Ok(Some(list))
 }
 
-/// No module of the build may need one this server holds back: it would be
-/// closed in every workspace, and nobody could open it. Said at the terminal,
-/// before anything is served.
-pub fn nothing_needs_what_is_held_back(manifests: &[ModuleManifest]) -> Result<()> {
-    for manifest in manifests {
-        if let Some(held) = manifest
-            .depends_on
-            .iter()
-            .find(|needed| entitlement::is_held_back(needed))
-        {
-            return Err(AppError::new("server.held_back_is_needed")
-                .with("module", &manifest.key)
-                .with("needs", held));
-        }
-    }
-    Ok(())
-}
-
 /// Whether this server gives each workspace a plan (spec 145).
 ///
 /// `on` does, and then `XLARGE_FREE_MODULES` is not set: the plan replaces
@@ -695,8 +677,8 @@ mod subscription;
 mod switching;
 
 use console::*;
+pub(crate) use kinds::grant_modules;
 use kinds::*;
-pub(crate) use kinds::{dependents, grant_modules};
 use listing::*;
 use plans::*;
 use switching::*;
@@ -705,10 +687,10 @@ pub use console::kind_of;
 pub use kinds::{FrontOffer, arrivals, bundles, front_offers, given, grant_kinds, kinds};
 pub use listing::has_enterprise;
 use menu::*;
-pub(crate) use plans::{Covered, trial_selection};
 pub use plans::{
     begin_on_free, begin_on_trial, has_a_plan, migrate_billing, plant_walk_billing, seed_prices,
 };
+pub(crate) use plans::{facts, trial_selection};
 use subscription::*;
 pub use switching::turn_on_asked;
 pub(crate) use switching::{add_to_demo, owner_modules};

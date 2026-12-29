@@ -133,7 +133,6 @@ async fn open_for(ctx: &Ctx, module: &str) -> Result<bool> {
 /// Ask a manager to turn a module on. The module stays off.
 pub async fn ask(ctx: &Ctx, input: Ask) -> Result<Request> {
     let module = module_name(&input.module)?;
-    crate::entitlement::offered(&module)?;
     let live = crate::entitlement::live(ctx.db(), ctx.tenant().as_str()).await?;
     if live.contains(&module) {
         return Err(AppError::conflict("install.already_on").on_field("module"));

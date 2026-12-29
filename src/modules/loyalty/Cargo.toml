@@ -23,7 +23,7 @@ surrealdb = { workspace = true }
 xlarge-platform = { workspace = true }
 chrono = { workspace = true }
 # A discount is written on a document through the module that owns it: a quote
-# or an order through sales, a till sale through pos where the workspace has it.
+# or an order through sales, a till sale through pos.
 xlarge-module-sales = { path = "../sales" }
 xlarge-module-pos = { path = "../pos" }
 

@@ -510,7 +510,7 @@ async fn open(api: Api, headers: &HeaderMap, peer: Peer, asked: Starting) -> Res
         return Err(AppError::too_many("demo.too_many").with("most", PER_CALLER_PER_HOUR));
     }
     let modules = crate::workspace::owner_modules(&api.db, &selected).await?;
-    if let Some(key) = selected
+    if let Some(key) = modules
         .iter()
         .find(|key| xlarge_platform::entitlement::is_held_back(key))
     {

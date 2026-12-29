@@ -758,19 +758,10 @@ async fn restored_pos_brings_its_new_dependency_before_startup() -> Result<()> {
     let takeout = cafe_before_module("sales").await?;
     let db = Db::in_memory().await?;
     let store = Store::in_memory();
-    let to = Landing {
-        key: "acme",
-        name: "Acme",
-        over_deleted: false,
-    };
-    let open = || Ok(std::io::Cursor::new(takeout.as_bytes()));
-    let (_, report) = restore_onto(&db, &store, to, open, "move").await?;
+    restore(&db, &store, "acme", "Acme", &takeout, "move").await?;
     let live = entitlement::live(&db, "acme").await?;
     assert!(live.contains("pos"));
     assert!(live.contains("sales"));
-    // Not in the source's list, so the operator is told.
-    assert_eq!(report.required, ["sales"]);
-    assert!(report.not_granted.is_empty(), "{report:?}");
     Ok(())
 }
 
@@ -1026,5 +1017,22 @@ async fn a_restored_journal_does_not_inherit_the_exporters_completion() -> Resul
         .await?
         .take(0)?;
     assert_eq!(repaired, ["TFRS_IFRS"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn restore_reports_the_dependency_missing_from_the_takeout() -> Result<()> {
+    let takeout = cafe_before_module("sales").await?;
+    let db = Db::in_memory().await?;
+    let store = Store::in_memory();
+    let to = Landing {
+        key: "acme",
+        name: "Acme",
+        over_deleted: false,
+    };
+    let open = || Ok(std::io::Cursor::new(takeout.as_bytes()));
+    let (_, report) = restore_onto(&db, &store, to, open, "move").await?;
+    assert_eq!(report.required, ["sales"]);
+    assert!(report.not_granted.is_empty(), "{report:?}");
     Ok(())
 }

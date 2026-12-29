@@ -19,7 +19,7 @@ mod wiring;
 mod words;
 
 use bring_up::{bring_up_in_this_build, modules_on, move_renamed, remember_granted};
-pub(crate) use bring_up::{brought_up, key_now, move_renamed_grants};
+pub(crate) use bring_up::{key_now, move_renamed_grants};
 use declared::declared_in_this_build;
 pub use own_text::product_text;
 pub use product::XlargeProduct;

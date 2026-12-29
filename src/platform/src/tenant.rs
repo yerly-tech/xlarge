@@ -691,8 +691,7 @@ pub struct TakeoutHeader {
     /// The country package, absent from a takeout written before spec 186.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<String>,
-    /// The modules with a live grant, any the server holds back included. The
-    /// destination decides what it can grant.
+    /// Live module names only. The destination decides what it can grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switched_on: Option<Vec<String>>,
     /// Explicitly inactive grants. A missing row may arrive in a later build.
@@ -779,7 +778,6 @@ pub async fn export_to<W: std::io::Write>(
     let mut switched_on = Vec::new();
     let mut switched_off = Vec::new();
     for row in crate::entitlement::list(db, key).await? {
-        // What this server holds back is the workspace's all the same.
         if row.is_live() {
             switched_on.push(row.module.clone());
         } else {

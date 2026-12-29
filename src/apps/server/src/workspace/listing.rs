@@ -2,10 +2,6 @@
 
 use super::*;
 
-/// What the screen says of a module this server holds back, and the refusal to
-/// switch it on.
-pub(super) use entitlement::NOT_OFFERED;
-
 /// A module's own name (`<key>.module_name`), which every module carries in
 /// every language: the first entry it puts in the menu named sales "Quotes"
 /// and quality "Nonconformities", which is not what is switched on.
@@ -81,7 +77,6 @@ pub(super) fn row(
     let community = manifest.edition == Edition::Community;
     let paid = free.paid(manifest);
     let waiting = asked.contains(key);
-    let held = entitlement::is_held_back(key);
     let needed_by: Vec<String> = dependents(manifests, key)
         .into_iter()
         .filter(|other| granted.contains(other))
@@ -91,7 +86,6 @@ pub(super) fn row(
         .filter(|other| other != key && !ctx.workspace_has(other))
         .collect();
     let state = match (on, paid, community) {
-        _ if held => "not_offered",
         (true, true, _) => "on_paid",
         (true, false, _) => "on",
         (false, true, _) if waiting => "asked",
@@ -104,28 +98,20 @@ pub(super) fn row(
         "module": key,
         "name": name_of(manifest),
         "stage": manifest.stage.map(|stage| stage.as_str()),
-        // Why it cannot be switched on, where the server does not offer it.
-        "about": if held {
-            NOT_OFFERED.to_string()
-        } else {
-            format!("{key}.module_about")
-        },
+        "about": format!("{key}.module_about"),
         "group": group_of(manifest),
         "state": state,
         "needs": names(manifests, &manifest.depends_on),
         "worksWith": names(manifests, &manifest.uses),
         "neededBy": names(manifests, &needed_by),
         "alsoOn": names(manifests, &also),
-        "mayOn": free.gives(manifest) && !on && !held,
+        "mayOn": free.gives(manifest) && !on,
         // An enterprise module, and on the hosted service a paid one, is the
         // operator's to give and take; the owner's screen only shows it, and
         // asks for a paid one. One that waits for what it needs is still
         // switched on, and may be switched off to let go of what it holds.
-        "mayOff": free.gives(manifest)
-            && granted.contains(key)
-            && !held
-            && needed_by.is_empty(),
-        "mayAsk": paid && !on && !waiting && !held && team_here(),
+        "mayOff": free.gives(manifest) && granted.contains(key) && needed_by.is_empty(),
+        "mayAsk": paid && !on && !waiting && team_here(),
     })
 }
 
@@ -186,8 +172,6 @@ fn app_rows(
                 } else {
                     "not_in_this_edition"
                 }
-            } else if here.iter().any(|key| entitlement::is_held_back(key)) {
-                "not_offered"
             } else if here.iter().any(|key| ctx.is_read_only(key)) {
                 "read_only"
             } else if open_trial {
@@ -247,7 +231,7 @@ pub(super) async fn listed(ctx: &Ctx) -> Result<serde_json::Value> {
     let everything = manifests
         .iter()
         .filter(|m| free.gives(m) && !entitlement::is_platform(&m.key))
-        .all(|m| ctx.workspace_has(&m.key) || entitlement::is_held_back(&m.key));
+        .all(|m| ctx.workspace_has(&m.key));
     let on = rows
         .iter()
         .filter(|r| r["state"] == "on" || r["state"] == "on_paid")

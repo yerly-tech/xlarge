@@ -739,27 +739,3 @@ pub(crate) fn seen_on(screen: &serde_json::Value) -> Option<String> {
         _ => None,
     }
 }
-
-/// The real till is one name for the whole process, and other tests here sell
-/// with it: a walk that holds it back runs in a process whose only test is
-/// that walk, named by its whole path. True in that process.
-pub(crate) fn holding_the_till(walk: &str) -> bool {
-    const ALONE: &str = "XLARGE_TEST_HOLDS_THE_TILL";
-    if std::env::var_os(ALONE).is_some() {
-        xlarge_platform::entitlement::hold_back("pos", true);
-        return true;
-    }
-    let output = std::process::Command::new(std::env::current_exe().expect("the test binary"))
-        .arg(walk)
-        .arg("--exact")
-        .env(ALONE, "1")
-        .output()
-        .expect("the walk's own process");
-    let said = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && said.contains("1 passed"),
-        "{said}{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    false
-}

@@ -56,68 +56,30 @@ pub(super) fn blank(value: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
-/// What a plan, a trial or a billing covers here.
-pub(crate) struct Covered {
-    /// Everything it covers. What is outside this is not covered, so a plan
-    /// may take it away.
-    pub(crate) whole: BTreeSet<String>,
-    /// What it gives now: the same, less what only a module held back needs.
-    pub(crate) now: BTreeSet<String>,
-}
-
-impl Covered {
-    pub(crate) fn by(
-        ask: impl Fn(&[xlarge_catalog::apps::ModuleFact]) -> Result<BTreeSet<String>>,
-    ) -> Result<Self> {
-        let mut facts = facts(&modules::manifests()?);
-        let whole = ask(&facts)?;
-        for fact in &mut facts {
-            if entitlement::is_held_back(&fact.key) {
-                fact.depends_on.clear();
-            }
-        }
-        let now = ask(&facts)?;
-        Ok(Self { whole, now })
-    }
-}
-
-/// Turn on what a plan covers, in the build's own order, and open it to
-/// writing. A module already on keeps its row.
-pub(super) async fn turn_on_covered(
-    platform: &xlarge_platform::db::Handle,
-    handle: &Handle,
-    tenant: &str,
-    target: &BTreeSet<String>,
-    note: &str,
-) -> Result<Vec<String>> {
-    let covered: Vec<String> = modules::manifests()?
-        .into_iter()
-        .map(|manifest| manifest.key)
-        .filter(|key| target.contains(key))
-        .collect();
-    let switched = entitlement::switch_on_in(platform, tenant, &covered, note).await?;
-    entitlement::clear_read_only_in(platform, tenant, &covered).await?;
-    for key in &switched {
-        modules::switched_on(handle, key).await?;
-    }
-    Ok(switched)
-}
-
-/// Turn on what the plan grants, and turn off what it does not.
+/// Turn on what the plan grants, in the build's own order, and turn off
+/// what it does not. A module already on keeps its row.
 pub(super) async fn settle(
     platform: &xlarge_platform::db::Handle,
     handle: &Handle,
     tenant: &str,
-    target: &Covered,
+    target: &BTreeSet<String>,
 ) -> Result<()> {
-    turn_on_covered(platform, handle, tenant, &target.now, "plan").await?;
-    let over: Vec<String> = entitlement::list_in(platform, tenant)
-        .await?
-        .into_iter()
-        .filter(|row| row.is_live() && !target.whole.contains(&row.module))
-        .map(|row| row.module)
+    let manifests = modules::manifests()?;
+    let ordered: Vec<String> = manifests
+        .iter()
+        .filter(|manifest| target.contains(&manifest.key))
+        .map(|manifest| manifest.key.clone())
         .collect();
-    entitlement::revoke_each_in(platform, tenant, &over).await?;
+    let switched = entitlement::switch_on_in(platform, tenant, &ordered, "plan").await?;
+    entitlement::clear_read_only_in(platform, tenant, &ordered).await?;
+    for key in &switched {
+        modules::switched_on(handle, key).await?;
+    }
+    for row in entitlement::list_in(platform, tenant).await? {
+        if row.is_live() && !target.contains(&row.module) {
+            entitlement::revoke_in(platform, tenant, &row.module).await?;
+        }
+    }
     Ok(())
 }
 
@@ -129,9 +91,9 @@ pub async fn begin_on_free(
     tenant: &str,
     kind: Option<&str>,
 ) -> Result<()> {
-    let target = Covered::by(|facts| {
-        xlarge_catalog::apps::modules_for("ucretsiz", None, facts).map_err(refused)
-    })?;
+    let manifests = modules::manifests()?;
+    let target =
+        xlarge_catalog::apps::modules_for("ucretsiz", None, &facts(&manifests)).map_err(refused)?;
     let platform = db.platform().await?;
     xlarge_platform::plan::keep_on(
         &platform,
@@ -286,9 +248,8 @@ pub async fn begin_on_trial(
     let name = xlarge_platform::plan::trial_plan(kind, has_enterprise());
     let manifests = modules::manifests()?;
     let turned_on = apps_the_trial_turns_on(kind, apps, &manifests);
-    let target = Covered::by(|facts| {
-        xlarge_catalog::apps::modules_of(name, &turned_on, facts).map_err(refused)
-    })?;
+    let target =
+        xlarge_catalog::apps::modules_of(name, &turned_on, &facts(&manifests)).map_err(refused)?;
     let record = xlarge_platform::tenant::get(db, tenant).await?;
     let started = db.clock().today(&record.timezone).to_string();
     let ends =
