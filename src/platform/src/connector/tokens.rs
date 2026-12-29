@@ -400,7 +400,7 @@ async fn issue(handle: &Handle, connector: &str, client: &str) -> Result<Tokens>
         .ok_or_else(|| AppError::new("oauth.invalid_grant"))?;
     // The token carries the mark of the session its person agreed in.
     let terms = found.terms.iter().flatten();
-    let mark = terms
+    let mut mark = terms
         .filter(|term| term.id == "given")
         .map(|term| term.rights.as_str());
     let (access, _) = crate::identity::open_for_a_connector(
@@ -408,7 +408,7 @@ async fn issue(handle: &Handle, connector: &str, client: &str) -> Result<Tokens>
         &found.person,
         &found.id,
         TimeDelta::minutes(ACCESS_MINUTES),
-        mark.last(),
+        mark.next_back(),
     )
     .await
     .map_err(|_| AppError::new("oauth.invalid_grant"))?;
