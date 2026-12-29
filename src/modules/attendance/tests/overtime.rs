@@ -16,11 +16,11 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::registry::Registry;
 use xlarge_platform::tenant;
 
-async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+pub(crate) async fn workspace(db: &Db, key: &str) -> Result<Handle> {
     workspace_in(db, key, "Europe/Istanbul").await
 }
 
-async fn workspace_in(db: &Db, key: &str, timezone: &str) -> Result<Handle> {
+pub(crate) async fn workspace_in(db: &Db, key: &str, timezone: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
@@ -40,7 +40,13 @@ async fn workspace_in(db: &Db, key: &str, timezone: &str) -> Result<Handle> {
     Ok(handle)
 }
 
-async fn signed_in(db: &Db, handle: &Handle, key: &str, email: &str, role: Role) -> Result<Ctx> {
+pub(crate) async fn signed_in(
+    db: &Db,
+    handle: &Handle,
+    key: &str,
+    email: &str,
+    role: Role,
+) -> Result<Ctx> {
     identity::create_user(
         handle,
         NewUser {
@@ -56,7 +62,13 @@ async fn signed_in(db: &Db, handle: &Handle, key: &str, email: &str, role: Role)
 }
 
 /// A closed day of work: in at `from` and out at `to`, both on `day`.
-async fn worked(handle: &Handle, person: &str, day: &str, from: &str, to: &str) -> Result<()> {
+pub(crate) async fn worked(
+    handle: &Handle,
+    person: &str,
+    day: &str,
+    from: &str,
+    to: &str,
+) -> Result<()> {
     for (kind, time) in [("in", from), ("out", to)] {
         let at = format!("{day}T{time}:00Z");
         handle
@@ -80,7 +92,13 @@ fn after() -> Clock {
     Clock::fixed("2026-10-12T00:00:00Z").expect("an instant")
 }
 
-async fn punch(handle: &Handle, person: &str, day: &str, time: &str, kind: &str) -> Result<()> {
+pub(crate) async fn punch(
+    handle: &Handle,
+    person: &str,
+    day: &str,
+    time: &str,
+    kind: &str,
+) -> Result<()> {
     punch_at(handle, person, day, &format!("{day}T{time}:00Z"), kind).await
 }
 
@@ -120,7 +138,7 @@ async fn a_week_over_forty_five_hours_is_overtime_at_time_and_a_half() -> Result
     ] {
         worked(&handle, &person, day, "08:00", "16:00").await?;
     }
-    let found = overtime::of_person(&manager, &person, "2026-10-05", "2026-10-10").await?;
+    let found = overtime::of_person(&manager, &person, "2026-10-05", "2026-10-11").await?;
     assert_eq!(found.daily_minutes, 0);
     assert_eq!(found.weekly_minutes, 180);
     assert_eq!(found.total_minutes, 180);
@@ -184,7 +202,7 @@ async fn overtime_becomes_hours_of_compensatory_leave_on_request() -> Result<()>
         ToLeave {
             person: None,
             from: "2026-10-05".into(),
-            to: "2026-10-10".into(),
+            to: "2026-10-11".into(),
             year: Some(2026),
         },
     )
@@ -441,7 +459,7 @@ async fn an_open_shift_stops_at_workspace_midnight() -> Result<()> {
     Ok(())
 }
 
-async fn range_workspace(zone: &str) -> Result<Ctx> {
+pub(crate) async fn range_workspace(zone: &str) -> Result<Ctx> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-11-02T09:00:00Z").expect("an instant"));
@@ -465,7 +483,7 @@ async fn range_end_saturday_night_counts_toward_the_week_once() -> Result<()> {
     // Saturday 18:00 to Sunday 06:00 local gives 52 hours in total.
     punch(handle, person, "2026-10-31", "15:00", "in").await?;
     punch(handle, person, "2026-11-01", "03:00", "out").await?;
-    let week = overtime::of_person(&ctx, person, "2026-10-26", "2026-10-31").await?;
+    let week = overtime::of_person(&ctx, person, "2026-10-26", "2026-11-01").await?;
     assert_eq!((week.daily_minutes, week.weekly_minutes), (240, 180));
     assert_eq!(week.hours, Decimal::from(7));
     Ok(())

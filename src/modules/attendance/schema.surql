@@ -1,3 +1,6 @@
+-- attendance, schema version 9 adds the write time of each clock line.
+-- Older lines keep their original IDs and are never rewritten.
+--
 -- attendance, schema version 8 (spec 112, spec 167, spec 178, spec 205): leave with
 -- configurable types, allocations and two-step approval; shifts and the
 -- roster, handovers, the time clock, kiosk check-in, where a person works
@@ -263,6 +266,7 @@ DEFINE FIELD OVERWRITE person ON clock_line TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE kind ON clock_line TYPE string READONLY
     ASSERT $value IN ['in', 'break', 'back', 'out'];
 DEFINE FIELD OVERWRITE at ON clock_line TYPE datetime READONLY;
+DEFINE FIELD OVERWRITE written_at ON clock_line TYPE option<datetime> READONLY;
 DEFINE FIELD OVERWRITE at_ns ON clock_line TYPE int VALUE fn::at_ns(at);
 DEFINE FIELD OVERWRITE day ON clock_line TYPE string READONLY;
 -- Where the person was at check-in, when the device or the screen asked

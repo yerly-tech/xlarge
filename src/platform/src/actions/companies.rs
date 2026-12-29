@@ -105,6 +105,7 @@ pub const COMPANIES: WriteCompanies = WriteCompanies {
         "identity.recall",
         "identity.remove_ldap",
         "identity.remove_ldap_group",
+        "identity.renew_invitation",
         "identity.require_second_step",
         "identity.revoke",
         "identity.second_step_reset",

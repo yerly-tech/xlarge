@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::{Datelike, NaiveDate};
+use chrono::Datelike;
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
@@ -24,23 +24,32 @@ use crate::rates;
 use crate::runs::{missing, month_days};
 use crate::working;
 
-/// One person's line of a closed month, as much of it as a later month needs.
+#[derive(Debug, Clone, serde::Serialize, Deserialize, SurrealValue)]
+pub struct CarriedWeek {
+    pub sunday: String,
+    pub minutes: i64,
+}
+
+/// A closed payslip can affect the balance in either direction.
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
 pub struct ClosedLine {
+    pub id: String,
+    pub carried_weeks: Vec<CarriedWeek>,
     pub employee: String,
     pub company: String,
     pub month: String,
     pub tax_base: Decimal,
     pub income_tax_worked: Decimal,
     pub min_wage_tax_exemption: Decimal,
+    pub overtime_hours: Decimal,
+    pub paid_minutes: Option<i64>,
+    pub worked_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
-/// Each person's closed lines from the January of the year before until
-/// `first`, the earliest first, in one read. A person with none is absent.
+/// The most recent closed line can predate both tax years.
 pub async fn closed_lines(
     handle: &Handle,
     employees: &[String],
-    first: NaiveDate,
 ) -> Result<HashMap<String, Vec<ClosedLine>>> {
     let mut out: HashMap<String, Vec<ClosedLine>> = HashMap::new();
     if employees.is_empty() {
@@ -49,17 +58,16 @@ pub async fn closed_lines(
     let mut found = handle
         .conn()
         .query(
-            "SELECT record::id(employee) AS employee,
+            "SELECT record::id(id) AS id, record::id(employee) AS employee,
+                    (carried_weeks ?? []) AS carried_weeks,
                     record::id(run.company ?? type::record('company', 'the')) AS company,
-                    run.month AS month, tax_base, income_tax_worked, min_wage_tax_exemption
+                    run.month AS month, tax_base, income_tax_worked, min_wage_tax_exemption,
+                    overtime_hours, overtime_week.paid_minutes AS paid_minutes, run.worked_at AS worked_at
                  FROM payroll_line
                  WHERE record::id(employee) IN $employees AND run.state = 'closed'
-                   AND paid_on >= $from AND paid_on < $first
                  ORDER BY month",
         )
         .bind(("employees", employees.to_vec()))
-        .bind(("from", format!("{:04}-01-01", first.year() - 1)))
-        .bind(("first", rates::day_text(first)))
         .await
         .map_err(AppError::from)?;
     let rows: Vec<ClosedLine> = found.take(0).map_err(AppError::from)?;
@@ -69,10 +77,8 @@ pub async fn closed_lines(
     Ok(out)
 }
 
-/// The company's closed months from the January of the year before until
-/// `month`, the earliest first.
+/// Earlier closed months in this company, the earliest first.
 pub async fn closed_months(handle: &Handle, company: &str, month: &str) -> Result<Vec<String>> {
-    let (year, _) = year_and_month(month)?;
     let (open, companies) = company::bound(handle);
     let mut found = handle
         .company_read()
@@ -80,13 +86,12 @@ pub async fn closed_months(handle: &Handle, company: &str, month: &str) -> Resul
         .query(format!(
             "SELECT VALUE month FROM payroll_run
                  WHERE record::id(company ?? type::record('company', 'the')) = $company
-                   AND month >= $from AND month < $month AND state = 'closed'{READ_AND}
+                   AND month < $month AND state = 'closed'{READ_AND}
                  ORDER BY month ASC"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .bind(("company", company.to_string()))
-        .bind(("from", format!("{:04}-01", year - 1)))
         .bind(("month", month.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -211,10 +216,16 @@ pub fn before(
 ) -> Result<Before> {
     let (year, _) = year_and_month(month)?;
     let january = format!("{year:04}-01");
+    // Later and same-month lines matter only to divided weeks.
+    let lines = &lines[..lines.partition_point(|line| line.month.as_str() < month)];
     let paid: BTreeSet<&str> = lines.iter().map(|line| line.month.as_str()).collect();
     let mut short = Vec::new();
     // The working is this company's, so are the months it is told about.
-    for line in lines.iter().filter(|line| line.company == company) {
+    let last_year = format!("{:04}-01", year - 1);
+    for line in lines
+        .iter()
+        .filter(|line| line.company == company && line.month >= last_year)
+    {
         let counted = months_before(&line.month, started, &paid, company_closed)?;
         let (_, last) = month_days(&line.month)?;
         let rates = rates::rates_on(bases.rows, last)?;

@@ -25,8 +25,8 @@ extends_sha256 = "13ce359cac5b0fa235c22b50f331f9e68d98602241a899e1ea6b821eedb0fe
 
 [[module]]
 key = "attendance"
-schema_version = 8
-schema_sha256 = "cfbdcdac6cae77601f82521d0f94a6b9254cd2d2ac401392e577665a464786e1"
+schema_version = 9
+schema_sha256 = "a0ab444110d50ccb94c7c9dd04581b15725b9a76850a426e476e0ac8fef54962"
 extends_sha256 = "b5efc6cf27c3e0c3c63a9f6767cb17c456ca740e894eadcfcfd52cd401266e3d"
 
 [[module]]
@@ -240,8 +240,8 @@ extends_sha256 = "3753e6bee0a001e22a055dba7fddef74675653400a255049ebb636b8feb823
 
 [[module]]
 key = "payroll"
-schema_version = 8
-schema_sha256 = "020c4c06c16b2000fe79ef1fb5dfc30c683b8d47f513d3c01aa03c1f2e876080"
+schema_version = 9
+schema_sha256 = "209a269cadfbfc09d173889088a0bf70b9ba8dde148361fb2a95aa5727057a1a"
 extends_sha256 = "e1a1136b43134ff1e5abc01818df46d40a7d882876a8855132b1cfee429ba81f"
 
 [[module]]

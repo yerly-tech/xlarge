@@ -22,3 +22,5 @@ asks = ["Jahresurlaub beantragen", "ein- und ausstempeln", "wer ist heute im Url
 - Genehmigter Urlaub und Ihre eigenen Schichten stehen im Kalender.
 - Die Notiz einer Krankmeldung betrifft Ihre Gesundheit und wird mit Ihrem Konto gelöscht.
 - Arbeitszeilen sind ein Tag, eine Art und Stunden, aus dem Dienstplan, genehmigtem Urlaub und auf ein Projekt gebuchten Stunden. Ein Tag, der sich überschneidet, ist markiert. Sie sind kein Lohn, und die Lohnabrechnung liest sie nicht.
+- Eine Pause von mehr als elf Stunden hat die Schicht beendet, als sie begann. Drücken Sie am nächsten Tag **Einstempeln** oder **Pause beenden**: Beides beginnt eine neue Schicht.
+- Die Zeiterfassung zählt die ganze Woche von Montag bis Sonntag am Sonntag. Bei Vertragsende kann die Lohnabrechnung die letzte Woche früher auszahlen.

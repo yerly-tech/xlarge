@@ -1,0 +1,1 @@
+- Creating a workspace with many modules is faster. Recording a module's schema version no longer makes SurrealDB inspect every table in the workspace.
