@@ -10,8 +10,10 @@ use xlarge_module_employees::contracts::{self, NewContract};
 use xlarge_module_payroll::model::{LineRow, Run};
 use xlarge_module_payroll::runs;
 use xlarge_platform::context::Ctx;
-use xlarge_platform::db::Handle;
+use xlarge_platform::db::{Db, Handle};
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::files::Store;
+use xlarge_platform::identity::{self, NewUser, Role};
 
 use crate::overtime::{employee, employee_since, setup, shift, the_year};
 use crate::rules::{a_run, at_version, closed, d, line, refused_with, worked};
@@ -309,13 +311,50 @@ async fn a_month_worked_out_before_the_update_is_worked_out_again_before_it_clos
     Ok(())
 }
 
+/// A payroll manager who can only see this company.
+async fn company(db: &Db, owner: &Ctx, id: &str) -> Result<Ctx> {
+    let handle = owner.handle();
+    identity::add_company(
+        handle,
+        None,
+        owner.actor(),
+        &owner.companies(),
+        Some("the"),
+        id,
+        id,
+    )
+    .await?;
+    let email = format!("{id}@acme.test");
+    let manager = identity::create_user(
+        handle,
+        NewUser {
+            email: email.clone(),
+            name: id.into(),
+            role: Role::Manager,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    identity::add_company_member(handle, id, &manager.id).await?;
+    let grant = identity::sign_in(handle, &email, "a long enough password").await?;
+    let ctx = Ctx::open(db, &Store::in_memory(), "acme", &grant.token).await?;
+    assert_eq!(ctx.companies(), [id]);
+    Ok(ctx)
+}
+
 #[tokio::test]
 async fn a_december_close_invalidates_a_january_working() -> Result<()> {
     let (_db, handle, owner) = setup("UTC", "2027-02-01T12:00:00Z").await?;
-    let (person, employee) = employee(&owner).await?;
-    the_year(&owner, "2027").await?;
+    across_new_year(&handle, &owner, &owner).await?;
+    let (db, handle, owner) = setup("UTC", "2027-02-01T12:00:00Z").await?;
+    across_new_year(&handle, &owner, &company(&db, &owner, "south").await?).await
+}
+
+async fn across_new_year(handle: &Handle, owner: &Ctx, jan: &Ctx) -> Result<()> {
+    let (person, employee) = employee(owner).await?;
+    the_year(owner, "2027").await?;
     hours::set_rule(
-        &handle,
+        handle,
         hours::SetRule {
             weekly_minutes: Some(1800),
             daily_minutes: None,
@@ -323,21 +362,188 @@ async fn a_december_close_invalidates_a_january_working() -> Result<()> {
         },
     )
     .await?;
-    eight_hours_from(&handle, &person, "2026-12-28", 4).await?;
-    let january = worked(&owner, &a_run(&owner, "2027-01").await?).await?;
-    contract(&owner, &employee, "2026-01-01", Some("2026-12-31")).await?;
-    let december = closed(&owner, "2026-12").await?;
-    let january = runs::review(&owner, at_version(&january)).await?;
-    refused_with(
-        runs::close(&owner, at_version(&january)).await,
-        "payroll.prior_changed",
-    );
-    let draft = runs::reopen(&owner, at_version(&january)).await?;
-    let january = worked(&owner, &draft).await?;
-    let january = runs::review(&owner, at_version(&january)).await?;
-    let january = runs::close(&owner, at_version(&january)).await?;
+    eight_hours_from(handle, &person, "2026-12-28", 4).await?;
+    let january = worked(jan, &a_run(jan, "2027-01").await?).await?;
+    assert_eq!(paid(&january).1, d("300"));
+    contract(owner, &employee, "2026-01-01", Some("2026-12-31")).await?;
+    let december = closed(owner, "2026-12").await?;
+    assert_eq!(paid(&december), (d("2"), d("300"), Some(120)));
+    let january = runs::review(jan, at_version(&january)).await?;
+    let err = runs::close(jan, at_version(&january))
+        .await
+        .expect_err("the closed payslips changed");
+    assert_eq!(err.code, "payroll.prior_changed");
+    assert!(err.params.is_empty());
+    let draft = runs::reopen(jan, at_version(&january)).await?;
+    let january = worked(jan, &draft).await?;
+    let january = runs::review(jan, at_version(&january)).await?;
+    let january = runs::close(jan, at_version(&january)).await?;
     assert_eq!(paid(&december).1 + paid(&january).1, d("300"));
     assert_eq!(line(&january, "Ben").cumulative_before, Decimal::ZERO);
+    Ok(())
+}
+
+#[tokio::test]
+async fn november_closed_first_leaves_only_the_balance_for_october() -> Result<()> {
+    let (db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
+    let (person, card) = employee(&owner).await?;
+    let south = company(&db, &owner, "south").await?;
+    eight_hours_from(&handle, &person, "2026-10-26", 6).await?;
+    let november = closed(&south, "2026-11").await?;
+    assert_eq!(paid(&november).1, d("450"));
+    refused_with(a_run(&south, "2026-10").await, "payroll.later_closed");
+    contract(&owner, &card, "2026-01-01", Some("2026-10-31")).await?;
+    let october = closed(&owner, "2026-10").await?;
+    assert_eq!(paid(&october), (d("0"), d("0"), Some(0)));
+    assert_eq!(line(&october, "Ben").cumulative_before, d("0"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_later_line_with_only_the_carried_total_still_counts() -> Result<()> {
+    let (db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
+    let (person, card) = employee(&owner).await?;
+    let south = company(&db, &owner, "south").await?;
+    eight_hours_from(&handle, &person, "2026-10-26", 6).await?;
+    let november = worked(&south, &a_run(&south, "2026-11").await?).await?;
+    assert_eq!(paid(&november).1, d("450"));
+    handle
+        .conn()
+        .query("UPDATE payroll_line SET carried_weeks = NONE;")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let november = runs::review(&south, at_version(&november)).await?;
+    runs::close(&south, at_version(&november)).await?;
+    contract(&owner, &card, "2026-01-01", Some("2026-10-31")).await?;
+    assert_eq!(paid(&closed(&owner, "2026-10").await?).1, d("0"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn companies_closing_together_cannot_both_pay_the_week() -> Result<()> {
+    let (db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
+    let (person, card) = employee(&owner).await?;
+    let south = company(&db, &owner, "south").await?;
+    eight_hours_from(&handle, &person, "2026-10-26", 6).await?;
+    contract(&owner, &card, "2026-01-01", Some("2026-10-31")).await?;
+    let mut reviewed = Vec::new();
+    for (ctx, month) in [(&owner, "2026-10"), (&south, "2026-11")] {
+        let run = worked(ctx, &a_run(ctx, month).await?).await?;
+        assert_eq!(paid(&run).1, d("450"));
+        reviewed.push(runs::review(ctx, at_version(&run)).await?);
+    }
+    let (oct, nov) = tokio::join!(
+        runs::close(&owner, at_version(&reviewed[0])),
+        runs::close(&south, at_version(&reviewed[1])),
+    );
+    let (ctx, stale, err) = match (oct, nov) {
+        (Ok(_), Err(err)) => (&south, &reviewed[1], err),
+        (Err(err), Ok(_)) => (&owner, &reviewed[0], err),
+        _ => panic!("exactly one close should succeed"),
+    };
+    assert_eq!(err.code, "payroll.prior_changed");
+    let draft = runs::reopen(ctx, at_version(stale)).await?;
+    let run = worked(ctx, &draft).await?;
+    let run = runs::review(ctx, at_version(&run)).await?;
+    assert_eq!(paid(&runs::close(ctx, at_version(&run)).await?).1, d("0"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn all_october_payslips_count_in_either_order() -> Result<()> {
+    for paid_first in [true, false] {
+        let (db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
+        let (person, card) = employee(&owner).await?;
+        let south = company(&db, &owner, "south").await?;
+        let north = company(&db, &owner, "north").await?;
+        eight_hours_from(&handle, &person, "2026-10-26", 6).await?;
+        if !paid_first {
+            assert_eq!(paid(&closed(&south, "2026-10").await?).2, Some(0));
+        }
+        contract(&owner, &card, "2026-01-01", Some("2026-10-31")).await?;
+        let october = closed(&owner, "2026-10").await?;
+        assert_eq!(paid(&october).2, Some(180));
+        contract(&owner, &card, "2026-11-01", None).await?;
+        let draft = worked(&owner, &a_run(&owner, "2026-11").await?).await?;
+        assert_eq!(paid(&draft).1, d("0"));
+        if paid_first {
+            assert_eq!(paid(&closed(&south, "2026-10").await?).2, Some(0));
+        }
+        let other = worked(&south, &a_run(&south, "2026-11").await?).await?;
+        let other = runs::review(&south, at_version(&other)).await?;
+        let third = closed(&north, "2026-11").await?;
+        // The same month's close changed neither the tax base nor the
+        // amount due, but the set of closed payslips changed.
+        let error = runs::close(&south, at_version(&other))
+            .await
+            .expect_err("the closed payslips changed");
+        assert_eq!(error.code, "payroll.prior_changed");
+        assert!(error.params.is_empty());
+        assert_eq!((paid(&other).1, paid(&third).1), (d("0"), d("0")));
+        assert!(
+            !serde_json::to_string(&third)
+                .expect("the run serializes")
+                .contains(&october.row.id)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_companies_can_each_pay_part_of_the_same_week() -> Result<()> {
+    let (db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
+    let (person, card) = employee(&owner).await?;
+    let south = company(&db, &owner, "south").await?;
+    let north = company(&db, &owner, "north").await?;
+    eight_hours_from(&handle, &person, "2026-10-26", 6).await?;
+    contract(&owner, &card, "2026-01-01", Some("2026-10-31")).await?;
+    assert_eq!(paid(&closed(&owner, "2026-10").await?).2, Some(180));
+    a_day(&handle, &person, day("2026-11-01"), 8).await?;
+    assert_eq!(paid(&closed(&south, "2026-10").await?).2, Some(480));
+    assert_eq!(paid(&closed(&north, "2026-11").await?).1, d("0"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tied_old_payslip_is_replayed_and_checked() -> Result<()> {
+    let (db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
+    let (person, _) = employee(&owner).await?;
+    let south = company(&db, &owner, "south").await?;
+    eight_hours_from(&handle, &person, "2026-10-26", 7).await?;
+    let october = worked(&owner, &a_run(&owner, "2026-10").await?).await?;
+    as_version_8_worked_it_out(&handle, line(&october, "Ben"), "3").await?;
+    runs::review(&owner, at_version(&october)).await?;
+    handle
+        .conn()
+        .query("UPDATE payroll_run SET state='closed', worked_at=NONE, version+=1;")
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    assert_eq!(paid(&closed(&south, "2026-10").await?).2, Some(0));
+    let november = closed(&south, "2026-11").await?;
+    assert_eq!(paid(&november).0, d("8"));
+    assert_eq!(november.weeks_to_check.as_deref(), Some("Ben (2026-10-26)"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_later_payslip_offsets_only_what_it_paid_for_that_sunday() -> Result<()> {
+    let (db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
+    let (person, card) = employee(&owner).await?;
+    let south = company(&db, &owner, "south").await?;
+    eight_hours_from(&handle, &person, "2026-09-28", 6).await?;
+    eight_hours_from(&handle, &person, "2026-10-26", 6).await?;
+    assert_eq!(paid(&closed(&south, "2026-09").await?).0, d("0"));
+    assert_eq!(paid(&closed(&south, "2026-11").await?).0, d("6"));
+    a_day(&handle, &person, day("2026-11-01"), 8).await?;
+    contract(&owner, &card, "2026-01-01", Some("2026-10-31")).await?;
+    assert_eq!(
+        paid(&closed(&owner, "2026-10").await?),
+        (d("8"), d("1200"), Some(480))
+    );
     Ok(())
 }
 

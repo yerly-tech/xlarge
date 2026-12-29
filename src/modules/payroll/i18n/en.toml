@@ -157,7 +157,7 @@
 "payroll.month_run" = "This company already has a run for that month."
 "payroll.earlier_open" = "The earlier month {month} is still open; review or close it first."
 "payroll.later_closed" = "A later month ({month}) is already closed. You cannot run this earlier month."
-"payroll.prior_changed" = "An earlier month closed after this one was worked out. Take it back to draft and work it out again."
+"payroll.prior_changed" = "Payroll data changed after this calculation. Take it back to draft and work it out again."
 "payroll.weeks_changed" = "This run lacks weekly overtime details. Return it to draft and work it out again."
 "payroll.not_draft" = "Only a draft is worked out."
 "payroll.no_such_line" = "There is no such line."

@@ -158,6 +158,7 @@ DEFINE INDEX OVERWRITE payroll_month_once ON payroll_month FIELDS company, month
 
 -- A company's runs meet on one row across years when attendance is in use.
 -- Concurrent creates, reviews and closes must agree on the order of months.
+-- An array key also makes closes in different companies meet per employee.
 DEFINE TABLE OVERWRITE payroll_year SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE writes ON payroll_year TYPE int DEFAULT 0;
 
@@ -185,6 +186,12 @@ DEFINE FIELD OVERWRITE overtime_hours ON payroll_line TYPE decimal DEFAULT 0dec
     ASSERT $value >= 0dec;
 DEFINE FIELD OVERWRITE overtime_pay ON payroll_line TYPE decimal DEFAULT 0dec
     ASSERT $value >= 0dec;
+-- The closed lines used in the calculation are private to payroll. A gap
+-- can bring two weeks forward, so keep each Sunday's share of the total.
+DEFINE FIELD OVERWRITE closed_lines ON payroll_line TYPE option<array<string>> PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE carried_weeks ON payroll_line TYPE option<array<object>> PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE carried_weeks.*.sunday ON payroll_line TYPE string;
+DEFINE FIELD OVERWRITE carried_weeks.*.minutes ON payroll_line TYPE int ASSERT $value >= 0;
 -- The minutes paid for the week this month end divides, and those brought
 -- forward. A Monday identifies a week whose old payment needs checking.
 DEFINE FIELD OVERWRITE overtime_week ON payroll_line TYPE option<object>;

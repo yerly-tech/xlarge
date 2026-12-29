@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use chrono::{Datelike, NaiveDate};
+use chrono::Datelike;
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
@@ -24,9 +24,18 @@ use crate::rates;
 use crate::runs::{missing, month_days};
 use crate::working;
 
-/// One person's line of a closed month, as much of it as a later month needs.
+#[derive(Debug, Clone, serde::Serialize, Deserialize, SurrealValue)]
+pub struct CarriedWeek {
+    pub sunday: String,
+    pub minutes: i64,
+}
+
+/// A closed payslip can affect the balance in either direction.
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
 pub struct ClosedLine {
+    pub id: String,
+    pub carried_weeks: Vec<CarriedWeek>,
+    pub unallocated_minutes: Option<i64>,
     pub employee: String,
     pub company: String,
     pub month: String,
@@ -42,7 +51,6 @@ pub struct ClosedLine {
 pub async fn closed_lines(
     handle: &Handle,
     employees: &[String],
-    first: NaiveDate,
 ) -> Result<HashMap<String, Vec<ClosedLine>>> {
     let mut out: HashMap<String, Vec<ClosedLine>> = HashMap::new();
     if employees.is_empty() {
@@ -51,17 +59,17 @@ pub async fn closed_lines(
     let mut found = handle
         .conn()
         .query(
-            "SELECT record::id(employee) AS employee,
+            "SELECT record::id(id) AS id, record::id(employee) AS employee,
+                    (carried_weeks ?? []) AS carried_weeks,
+                    (IF carried_weeks = NONE { overtime_week.carried_minutes }) AS unallocated_minutes,
                     record::id(run.company ?? type::record('company', 'the')) AS company,
                     run.month AS month, tax_base, income_tax_worked, min_wage_tax_exemption,
                     overtime_hours, overtime_week.paid_minutes AS paid_minutes, run.worked_at AS worked_at
                  FROM payroll_line
                  WHERE record::id(employee) IN $employees AND run.state = 'closed'
-                   AND paid_on < $first
                  ORDER BY month",
         )
         .bind(("employees", employees.to_vec()))
-        .bind(("first", rates::day_text(first)))
         .await
         .map_err(AppError::from)?;
     let rows: Vec<ClosedLine> = found.take(0).map_err(AppError::from)?;
@@ -210,6 +218,8 @@ pub fn before(
 ) -> Result<Before> {
     let (year, _) = year_and_month(month)?;
     let january = format!("{year:04}-01");
+    // Later and same-month lines matter only to divided weeks.
+    let lines = &lines[..lines.partition_point(|line| line.month.as_str() < month)];
     let paid: BTreeSet<&str> = lines.iter().map(|line| line.month.as_str()).collect();
     let mut short = Vec::new();
     // The working is this company's, so are the months it is told about.

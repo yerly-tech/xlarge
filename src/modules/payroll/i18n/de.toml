@@ -157,7 +157,7 @@
 "payroll.month_run" = "Dieses Unternehmen hat diesen Monat schon abgerechnet."
 "payroll.earlier_open" = "Der frühere Monat {month} ist noch offen; prüfen oder schließen Sie ihn zuerst."
 "payroll.later_closed" = "Ein späterer Monat ({month}) ist bereits abgeschlossen. Dieser frühere Monat kann nicht mehr abgerechnet werden."
-"payroll.prior_changed" = "Ein früherer Monat wurde abgeschlossen, nachdem dieser berechnet wurde. Setzen Sie ihn auf Entwurf zurück und berechnen Sie ihn neu."
+"payroll.prior_changed" = "Die Abrechnungsdaten haben sich seit der Berechnung geändert. Setzen Sie ihn auf Entwurf zurück und berechnen Sie ihn neu."
 "payroll.weeks_changed" = "Die Angaben zu den wöchentlichen Überstunden fehlen. Setzen Sie die Abrechnung auf Entwurf zurück und berechnen Sie sie neu."
 "payroll.not_draft" = "Nur ein Entwurf wird berechnet."
 "payroll.no_such_line" = "Diese Zeile gibt es nicht."

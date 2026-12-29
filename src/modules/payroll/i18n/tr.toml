@@ -157,7 +157,7 @@
 "payroll.month_run" = "Bu şirketin bu ay için zaten bir dönemi var."
 "payroll.earlier_open" = "Önceki ay {month} hâlâ açık; önce onu inceleyin ya da kapatın."
 "payroll.later_closed" = "Daha sonraki bir ay ({month}) zaten kapandı. Bu ay için artık bordro hazırlayamazsınız."
-"payroll.prior_changed" = "Bu ay hesaplandıktan sonra önceki bir ay kapandı. Taslağa geri alıp yeniden hesaplayın."
+"payroll.prior_changed" = "Hesaplamadan sonra bordro bilgileri değişti. Taslağa geri alıp yeniden hesaplayın."
 "payroll.weeks_changed" = "Haftalık fazla mesai bilgisi eksik. Taslağa geri alıp yeniden hesaplayın."
 "payroll.not_draft" = "Yalnız taslak hesaplanır."
 "payroll.no_such_line" = "Böyle bir satır yok."

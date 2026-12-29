@@ -85,13 +85,18 @@ rule's multiplier, inside `extra`.
   only the hours they worked.
 - Each calculation stores the weekly minutes paid for the week crossing
   month end in `overtime_week.paid_minutes`, including zero. The next
-  payroll for that employee subtracts those minutes from the whole week's
-  weekly overtime, with a floor of zero. This covers corrections and a
-  new contract entered after closing. A closed line never changes.
-- The balance follows the employee's last closed line even across New Year
-  or a gap in payroll. Other weeks ending in skipped months stay skipped.
+  payroll for that employee subtracts all payments for that Sunday across
+  companies, with a floor of zero, even if the later month closed first.
+  If a closed line has only a combined carry for two weeks, each possible
+  week is credited up to that total to avoid paying twice.
+  This covers corrections and a new contract entered after closing.
+  A closed line never changes.
+- The balance follows the employee across companies, New Year and gaps
+  in payroll. Other weeks ending in skipped months stay skipped.
   The payslip mentions a divided week only if it includes weekly overtime
   from one, whether brought forward or paid early.
+- When two companies run the same month for one person, each pays the
+  same clock hours, but they share the weekly overtime of a divided week.
 
 **Upgrading from version 8.** Older months counted just their own days of
 each week. For a closed line without the weekly figure, attendance replays
@@ -128,12 +133,16 @@ as paid. See `tests/weeks.rs`.
   close without telling the books. Server code on the editor connection is not
   held by this; there it stays the actions' rule.
 - Earlier open months block review and closing (`payroll.earlier_open`).
-  A later closed month blocks an earlier run (`payroll.later_closed`).
-  With attendance these checks span years. Otherwise they apply within
-  the tax year. Create, review and close write the company's lock row
-  in `payroll_year` before checking the order in the same transaction.
+  Within a company, a later closed month blocks an earlier run
+  (`payroll.later_closed`). With attendance these checks span years.
+  Otherwise they apply within the tax year. Create, review and close write
+  the company's lock row in `payroll_year` before checking the order in
+  the same transaction.
 - A change in the annual tax base or the set of earlier closed months
-  requires a fresh calculation (`payroll.prior_changed`).
+  requires a fresh calculation (`payroll.prior_changed`). Each line also
+  keeps the IDs of that employee's closed payslips across companies.
+  Closings write the same lock row per employee and compare those IDs
+  again before posting.
 
 - A closed month stays as it was closed. Where its exemption was counted from
   before the person started, its income tax was too low: working a later month

@@ -20,7 +20,7 @@ use xlarge_platform::db::{Guarded, Handle};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::money::Rounding;
 
-use crate::exemption::{self, ClosedLine, ExemptBases, Started};
+use crate::exemption::{self, CarriedWeek, ClosedLine, ExemptBases, Started};
 use crate::model::{
     At, LineChange, LineRow, NewRun, OvertimeWeek, Run, RunRow, ShortLine, ShortMonth,
 };
@@ -306,6 +306,8 @@ struct Written {
     overtime_hours: String,
     overtime_pay: String,
     overtime_week: OvertimeWeek,
+    closed_lines: Vec<String>,
+    carried_weeks: Vec<CarriedWeek>,
     figures: serde_json::Map<String, serde_json::Value>,
     tax_short: String,
     tax_short_months: Vec<ShortMonth>,
@@ -419,27 +421,65 @@ fn leaves_in_last_week(contracts: &[ContractSpan], employee: &str, last: NaiveDa
     latest.is_some_and(|day| day >= sunday - Duration::days(6) && day <= last)
 }
 
-/// A Sunday month end leaves no divided week. On a tie, use the line
-/// paid by this company.
-fn previous_week(lines: &[ClosedLine], company: &str) -> Result<Option<attendance::PreviousWeek>> {
-    let Some(line) = lines
-        .iter()
-        .max_by_key(|line| (&line.month, line.company == company))
-    else {
-        return Ok(None);
-    };
-    let (_, month_end) = month_days(&line.month)?;
-    Ok(
-        (attendance::week_ends_on(month_end) != month_end).then(|| attendance::PreviousWeek {
-            month_end,
-            paid_minutes: line.paid_minutes,
-            worked_at: line.worked_at,
-            month_minutes: (line.overtime_hours * Decimal::from(60))
-                .round()
-                .to_i64()
-                .unwrap_or(i64::MAX),
-        }),
-    )
+/// Payments for the divided weeks this run can pay: its first week,
+/// the last closed month's week across a gap, and a leaver's final week.
+fn previous_weeks(
+    lines: &[ClosedLine],
+    first: NaiveDate,
+    last: NaiveDate,
+    pay_last_week: bool,
+) -> Result<Vec<attendance::PreviousWeek>> {
+    let month = first.format("%Y-%m").to_string();
+    let mut ends = std::collections::BTreeSet::from([first - Duration::days(1)]);
+    if let Some(prior) = lines.iter().rev().find(|line| line.month < month) {
+        ends.insert(month_days(&prior.month)?.1);
+    }
+    if pay_last_week {
+        ends.insert(last);
+    }
+    let mut payments = Vec::new();
+    for end in ends {
+        let sunday = attendance::week_ends_on(end);
+        if sunday == end {
+            continue;
+        }
+        let early = end.format("%Y-%m").to_string();
+        let later = sunday.format("%Y-%m").to_string();
+        let date = day_text(sunday);
+        // A line with only a carried total could pay the Sunday in its
+        // month, or bring it across a gap from the last closed month.
+        let after_gap = lines
+            .windows(2)
+            .find(|pair| pair[0].month == early && pair[1].month > later)
+            .map(|pair| &pair[1].month);
+        for line in lines {
+            let paid_minutes = if line.month == early {
+                line.paid_minutes
+            } else if line.month == later && line.paid_minutes.is_none() {
+                // The old rule judged the days after month end separately.
+                None
+            } else if let Some(week) = line.carried_weeks.iter().find(|w| w.sunday == date) {
+                Some(week.minutes)
+            } else if let Some(total) = line.unallocated_minutes
+                && (line.month == later || Some(&line.month) == after_gap)
+            {
+                Some(total)
+            } else {
+                continue;
+            };
+            payments.push(attendance::PreviousWeek {
+                sunday,
+                month_end: month_days(&line.month)?.1,
+                paid_minutes,
+                worked_at: line.worked_at,
+                month_minutes: (line.overtime_hours * Decimal::from(60))
+                    .round()
+                    .to_i64()
+                    .unwrap_or(i64::MAX),
+            });
+        }
+    }
+    Ok(payments)
 }
 
 /// Worked out, again while a draft: a line for every pay card in force of a
@@ -531,7 +571,7 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
     // Read the month list first. A close during the line read then
     // invalidates this working even if only some inputs saw it.
     let closed_months = exemption::closed_months(handle, &was.company, &was.month).await?;
-    let closed_lines = exemption::closed_lines(handle, &ids, first).await?;
+    let closed_lines = exemption::closed_lines(handle, &ids).await?;
     let mut first_cards = crate::cards::first_days(handle, &ids).await?;
     let mut hired = if ctx.workspace_has("employees") && !ids.is_empty() {
         xlarge_module_employees::published::hiring_days_of(handle, &ids).await?
@@ -553,12 +593,13 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
         let mut periods = Vec::with_capacity(users.len());
         for (employee, user) in &users {
             let lines = closed_lines.get(employee).map_or(&[][..], Vec::as_slice);
+            let pay_last_week = leaves_in_last_week(&contracts, employee, last);
             periods.push(attendance::OvertimePeriod {
                 person: user.clone(),
                 from: first,
                 to: last,
-                pay_last_week: leaves_in_last_week(&contracts, employee, last),
-                previous: previous_week(lines, &was.company)?,
+                pay_last_week,
+                previous: previous_weeks(lines, first, last, pay_last_week)?,
             });
         }
         attendance::overtime_of_people(ctx, &periods).await?
@@ -669,6 +710,9 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
                 return Err(awaited);
             }
         }
+        let history = closed_lines
+            .get(&card.employee)
+            .map_or(&[][..], Vec::as_slice);
         let before = exemption::before(
             &was.month,
             &was.company,
@@ -676,9 +720,7 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
                 hired_at: hired.remove(&card.employee),
                 first_card: first_cards.remove(&card.employee),
             },
-            closed_lines
-                .get(&card.employee)
-                .map_or(&[][..], Vec::as_slice),
+            history,
             &closed_months,
             &mut exempt_bases,
         )?;
@@ -702,6 +744,15 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
             overtime_hours: overtime_hours.to_string(),
             overtime_pay: overtime_pay.to_string(),
             overtime_week,
+            closed_lines: history.iter().map(|line| line.id.clone()).collect(),
+            carried_weeks: hours
+                .into_iter()
+                .flat_map(|h| &h.carried_weeks)
+                .map(|&(sunday, minutes)| CarriedWeek {
+                    sunday: day_text(sunday),
+                    minutes,
+                })
+                .collect(),
             figures,
             tax_short: before
                 .short
@@ -735,6 +786,8 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
                      overtime_hours = <decimal> $line.overtime_hours,
                      overtime_pay = <decimal> $line.overtime_pay,
                      overtime_week = $line.overtime_week,
+                     closed_lines = array::sort($line.closed_lines),
+                     carried_weeks = $line.carried_weeks,
                      gross = <decimal> $f.gross, meal_cash = <decimal> $f.meal_cash,
                      travel_cash = <decimal> $f.travel_cash, total_pay = <decimal> $f.total_pay,
                      sgk_base = <decimal> $f.sgk_base, employee_sgk = <decimal> $f.employee_sgk,
@@ -890,8 +943,9 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Run> {
     move_to(ctx, at, &["draft", "reviewed"], "cancelled").await
 }
 
-/// Close on the same earlier months used for tax and weekly overtime,
-/// and post to the books in the same transaction.
+/// Close on the same payslips used for tax and weekly overtime. Closed
+/// lines are immutable, so their IDs identify the calculation inputs.
+/// The employee locks, comparison and posting share one transaction.
 pub async fn close(ctx: &Ctx, at: At) -> Result<Run> {
     let was = row(ctx.handle(), &at.id).await?;
     if was.state != "reviewed" {
@@ -918,7 +972,7 @@ pub async fn close(ctx: &Ctx, at: At) -> Result<Run> {
                  THROW string::concat('{{\"code\":\"payroll.earlier_open\",\"field\":\"month\",\"params\":{{\"month\":\"',
                      $earlier[0], '\"}}}}')
              }};
-             LET $lines = (SELECT employee, overtime_week, cumulative_before, employer_cost, income_tax, stamp_tax,
+             LET $lines = (SELECT employee, closed_lines, overtime_week, cumulative_before, employer_cost, income_tax, stamp_tax,
                  employee_sgk, employee_unemployment, employer_sgk, employer_unemployment
                  FROM payroll_line WHERE run = $run);
              LET $prior = (SELECT employee, <decimal> math::sum(tax_base) AS base FROM payroll_line
@@ -937,6 +991,18 @@ pub async fn close(ctx: &Ctx, at: At) -> Result<Run> {
              }};
              IF $across_years AND array::len($lines.filter(|$l| $l.overtime_week = NONE)) > 0 {{
                  THROW '{{\"code\":\"payroll.weeks_changed\",\"field\":\"state\"}}'
+             }};
+             FOR $line IN $lines {{
+                 UPSERT type::record('payroll_year', ['employee', record::id($line.employee)])
+                     SET writes = (writes ?? 0) + 1;
+             }};
+             LET $history = (SELECT employee, array::group(record::id(id)) AS slips
+                 FROM payroll_line WHERE employee IN $lines.employee AND run != $run
+                     AND run.state = 'closed' GROUP BY employee);
+             LET $by_person = object::from_entries($history.map(|$p|
+                 [<string> $p.employee, array::sort($p.slips)]));
+             IF $lines.any(|$l| $l.closed_lines != ($by_person[<string> $l.employee] ?? [])) {{
+                 THROW '{{\"code\":\"payroll.prior_changed\",\"field\":\"state\"}}'
              }};
              IF array::len($lines) > 0 {{
                  LET $books_document = string::concat('payroll_run:', $id);

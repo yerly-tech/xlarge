@@ -52,12 +52,13 @@ pub struct Period {
     pub to: NaiveDate,
     /// Include the week ending after the period for someone leaving.
     pub pay_last_week: bool,
-    pub previous: Option<PreviousWeek>,
+    pub previous: Vec<PreviousWeek>,
 }
 
-/// What the last closed payslip says about the week its month end divided.
+/// One closed payslip's contribution to a divided week.
 #[derive(Debug, Clone)]
 pub struct PreviousWeek {
+    pub sunday: NaiveDate,
     pub month_end: NaiveDate,
     pub paid_minutes: Option<i64>,
     /// For payslips without a weekly figure, replay the old calculation.
@@ -78,6 +79,8 @@ pub struct Overtime {
     pub last_week_minutes: i64,
     #[serde(skip)]
     pub carried_minutes: i64,
+    #[serde(skip)]
+    pub carried_weeks: Vec<(NaiveDate, i64)>,
     #[serde(skip)]
     pub check_week: Option<NaiveDate>,
     pub hours: Decimal,
@@ -280,6 +283,7 @@ fn empty(rule: &Rule) -> Overtime {
         total_minutes: 0,
         last_week_minutes: 0,
         carried_minutes: 0,
+        carried_weeks: Vec::new(),
         check_week: None,
         hours: Decimal::ZERO,
         multiplier: rule.multiplier,
@@ -315,7 +319,7 @@ pub async fn of_people(
             from,
             to,
             pay_last_week: false,
-            previous: None,
+            previous: Vec::new(),
         })
         .collect();
     of_periods(ctx, &periods).await
@@ -354,7 +358,7 @@ impl PreviousWeek {
         for (sunday, days) in weeks {
             let (daily, weekly) = split(&days, rule.daily_minutes, rule.weekly_minutes);
             total += daily + weekly;
-            if sunday > self.month_end {
+            if sunday == self.sunday {
                 paid = weekly;
             }
         }
@@ -373,12 +377,11 @@ fn weekly_due(
     timezone: &str,
     extra: &mut Overtime,
 ) -> i64 {
+    let early = sunday > period.to && period.pay_last_week && sunday == week_ends_on(period.to);
     let mut due = minutes;
-    if let Some(prior) = period
-        .previous
-        .as_ref()
-        .filter(|p| week_ends_on(p.month_end) == sunday)
-    {
+    let mut carried = false;
+    for prior in period.previous.iter().filter(|p| p.sunday == sunday) {
+        carried = true;
         let paid = prior
             .paid_minutes
             .or_else(|| prior.replay(rows, rule, timezone))
@@ -387,14 +390,15 @@ fn weekly_due(
                 extra.check_week = Some(monday(sunday));
                 prior.month_minutes
             });
-        due = (minutes - paid).max(0);
-    } else if sunday > period.to && period.pay_last_week && sunday == week_ends_on(period.to) {
-        extra.last_week_minutes = minutes;
-    } else if !(period.from..=period.to).contains(&sunday) {
-        return 0;
+        due = (due - paid).max(0);
     }
-    if monday(sunday) < period.from {
+    if early {
+        extra.last_week_minutes = due;
+    } else if !carried && !(period.from..=period.to).contains(&sunday) {
+        return 0;
+    } else if monday(sunday) < period.from && due > 0 {
         extra.carried_minutes += due;
+        extra.carried_weeks.push((sunday, due));
     }
     due
 }
@@ -465,14 +469,12 @@ async fn punches(ctx: &Ctx, periods: &[Period]) -> Result<BTreeMap<String, Vec<P
                 period.to
             },
         );
-        if let Some(prior) = &period.previous {
-            let end = prior.month_end;
-            let start = if prior.paid_minutes.is_none() {
-                end.with_day(1).unwrap_or(end)
-            } else {
-                monday(end)
-            };
-            include(start, week_ends_on(end));
+        for prior in &period.previous {
+            include(monday(prior.sunday), prior.sunday);
+            if prior.paid_minutes.is_none() {
+                let end = prior.month_end;
+                include(end.with_day(1).unwrap_or(end), end);
+            }
         }
     }
     let people: Vec<String> = periods.iter().map(|one| one.person.clone()).collect();
