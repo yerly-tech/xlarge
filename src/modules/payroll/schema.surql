@@ -1,3 +1,6 @@
+-- Payroll schema version 9 records the weekly minutes paid across month
+-- boundaries. Closed lines from versions 1 to 8 keep their original figures.
+--
 -- payroll, schema version 8: a line says which closed months of its person
 -- withheld too little income tax and by how much (`tax_short`,
 -- `tax_short_months`), and a run keeps the closed months it was worked out on
@@ -120,9 +123,8 @@ DEFINE FIELD OVERWRITE state ON payroll_run TYPE string DEFAULT 'draft'
     ASSERT $value IN ['draft', 'reviewed', 'closed', 'cancelled'];
 DEFINE FIELD OVERWRITE worked_at ON payroll_run TYPE option<datetime>;
 DEFINE FIELD OVERWRITE closed_on ON payroll_run TYPE option<string>;
--- The closed months of its company and year when it was last worked out. The
--- minimum wage's exemption counts them, so it does not close once another
--- month has joined them. None on a run worked out before the field.
+-- Earlier months closed when this run was worked out. A new close can
+-- change the tax base or the balance of a week across New Year.
 DEFINE FIELD OVERWRITE closed_before ON payroll_run TYPE option<array<string>>;
 DEFINE FIELD OVERWRITE created_by ON payroll_run TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE version ON payroll_run TYPE int DEFAULT 1;
@@ -154,11 +156,9 @@ DEFINE FIELD OVERWRITE month ON payroll_month TYPE string
 DEFINE FIELD OVERWRITE run ON payroll_month TYPE record<payroll_run> READONLY;
 DEFINE INDEX OVERWRITE payroll_month_once ON payroll_month FIELDS company, month UNIQUE;
 
--- What every create, review and close of one company's year meets on
--- (`<company>_<year>`): each write moves it, so two at once collide and the
--- second runs again on what the first did. A month is never run after a
--- later month of its year closed, and never closes while an earlier one is
--- open or on a year base an earlier month's close has since changed.
+-- A company's runs meet on one row across years when attendance is in use.
+-- Concurrent creates, reviews and closes must agree on the order of months.
+-- An array key also makes closes in different companies meet per employee.
 DEFINE TABLE OVERWRITE payroll_year SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE writes ON payroll_year TYPE int DEFAULT 0;
 
@@ -186,6 +186,18 @@ DEFINE FIELD OVERWRITE overtime_hours ON payroll_line TYPE decimal DEFAULT 0dec
     ASSERT $value >= 0dec;
 DEFINE FIELD OVERWRITE overtime_pay ON payroll_line TYPE decimal DEFAULT 0dec
     ASSERT $value >= 0dec;
+-- The closed lines used in the calculation are private to payroll. A gap
+-- can bring two weeks forward, so keep each Sunday's share of the total.
+DEFINE FIELD OVERWRITE closed_lines ON payroll_line TYPE option<array<string>> PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE carried_weeks ON payroll_line TYPE option<array<object>> PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE carried_weeks.*.sunday ON payroll_line TYPE string;
+DEFINE FIELD OVERWRITE carried_weeks.*.minutes ON payroll_line TYPE int ASSERT $value >= 0;
+-- The minutes paid for the week this month end divides, and those brought
+-- forward. Mondays identify the weeks whose old payment needs checking.
+DEFINE FIELD OVERWRITE overtime_week ON payroll_line TYPE option<object>;
+DEFINE FIELD OVERWRITE overtime_week.paid_minutes ON payroll_line TYPE int ASSERT $value >= 0;
+DEFINE FIELD OVERWRITE overtime_week.carried_minutes ON payroll_line TYPE int ASSERT $value >= 0;
+DEFINE FIELD OVERWRITE overtime_week.check_from ON payroll_line TYPE option<array<string>>;
 DEFINE FIELD OVERWRITE gross ON payroll_line TYPE decimal DEFAULT 0dec;
 DEFINE FIELD OVERWRITE meal_cash ON payroll_line TYPE decimal DEFAULT 0dec;
 DEFINE FIELD OVERWRITE travel_cash ON payroll_line TYPE decimal DEFAULT 0dec;

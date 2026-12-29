@@ -8,7 +8,7 @@ people who sign in.
 | Edition | community |
 | Group | organisation |
 | Depends on | nothing |
-| Schema version | 8 |
+| Schema version | 9 |
 
 ## The rules the database keeps
 
@@ -39,6 +39,40 @@ In Rust, with the reason: no two live requests of a person overlap, and one
 clock-in is open at most — rules over several rows, held by moving the
 person's own row first in each transaction (`attendance_turn`), which the
 database cannot say as one assertion.
+
+## The hours of a day and of a week
+
+Overtime (`overtime.rs`) and the clock read the same lines by the same rules.
+Nothing is stored, so a correction changes the answer, and a line is never
+rewritten.
+
+- **A shift belongs to the day it began**, also the hours after midnight. In
+  22:00, break 00:30, back 01:00, out 06:00 is one shift of the first day.
+- **A shift ends by the end of the day after it began.** With no clock-out by
+  then it stops at the midnight of its own day; a clock-out pressed days later
+  does not stretch it.
+- **A break longer than eleven hours ended the shift when it began.** What
+  follows is a new shift on its own day, whether the person pressed "back" or
+  a manager corrected it to "in". In 08:00, break 12:00, the next day back
+  08:00, out 17:00 is four hours and nine. Eleven hours is the rest the law
+  puts between two shifts (`clock::REST_BETWEEN_SHIFTS`), counted in hours
+  that passed, so a night the clocks change does not move it. Once a break is
+  that long the person is out: the clock offers "in" beside "back", the kiosk
+  checks them in, and the presence list no longer says they are here.
+- **A day's overtime is what is past the daily minutes.** It is in every range
+  that has the day.
+- **A week is judged whole, Monday to Sunday, whichever range asks**, and its
+  overtime, what is past the weekly minutes and not already a day's, belongs
+  to its Sunday. A range that has the Sunday has all of it; a range that stops
+  on the Saturday has none. Months that follow each other therefore pay every
+  week once: Monday 28 September to Saturday 3 October is October's.
+
+Payroll requests the roster together through `published::overtime_of_people`.
+It can include the final week for someone leaving or the unpaid balance of
+a previous week. For old payrolls the clock uses the write time of each
+press and correction. Older records carry this time in the server-generated
+ULID. For an ordinary press its recorded instant also dates the press.
+A correction's shift time alone cannot date the edit.
 
 ## Statutory annual-leave entitlement
 

@@ -25,6 +25,14 @@ parent = "root"
 code = "payroll.text.check_with_accountant"
 
 [[components]]
+id = "weeks_to_check"
+type = "Text"
+parent = "root"
+code = "payroll.text.weeks_to_check"
+params = { weeks = "/run/weeksToCheck" }
+when = "/run/weeksToCheck"
+
+[[components]]
 id = "work_out"
 type = "Button"
 parent = "root"

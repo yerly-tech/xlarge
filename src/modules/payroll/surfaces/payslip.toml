@@ -85,6 +85,13 @@ label = "payroll.field.short_amount"
 format = "money"
 
 [[components]]
+id = "overtime_weeks"
+type = "Text"
+parent = "root"
+code = "payroll.text.overtime_weeks"
+when = "/payslip/hasSplitWeek"
+
+[[components]]
 id = "details"
 type = "Detail"
 parent = "root"
@@ -94,6 +101,8 @@ rows = [
   { field = "mealDays", label = "payroll.field.meal_days", format = "number" },
   { field = "gross", label = "payroll.field.gross", format = "money" },
   { field = "extra", label = "payroll.field.extra", format = "money" },
+  { field = "overtimeHours", label = "payroll.field.overtime_hours", format = "number" },
+  { field = "overtimePay", label = "payroll.field.overtime_pay", format = "money" },
   { field = "mealCash", label = "payroll.field.meal_cash", format = "money" },
   { field = "travelCash", label = "payroll.field.travel_cash", format = "money" },
   { field = "totalPay", label = "payroll.field.total_pay", format = "money" },
