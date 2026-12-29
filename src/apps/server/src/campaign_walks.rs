@@ -10,9 +10,8 @@
 use axum::body::Body;
 use axum::http::Request;
 use serde_json::{Value, json};
-use xlarge_platform::entitlement;
 
-use crate::walk_helpers::{Fixture, ready};
+use crate::walk_helpers::{Fixture, ready_with_modules};
 
 async fn call(fixture: &Fixture, token: &str, action: &str, context: Value) -> Value {
     let (status, answer) = fixture
@@ -25,14 +24,9 @@ async fn call(fixture: &Fixture, token: &str, action: &str, context: Value) -> V
     answer
 }
 
-async fn granted(fixture: &Fixture) {
-    for module in ["partners", "crm", "sales", "campaigns"] {
-        entitlement::grant(&fixture.db, fixture.tenant.as_str(), module, None, None)
-            .await
-            .expect("granted");
-    }
-    let handle = fixture.db.tenant(&fixture.tenant).await.expect("a handle");
-    xlarge_module_crm::seed(&handle).await.expect("sown");
+async fn ready() -> Fixture {
+    let modules = ["partners".into(), "crm".into(), "campaigns".into()];
+    ready_with_modules(None, Some(&modules)).await
 }
 
 /// One request to the withdrawal page, as a browser sends it.
@@ -73,7 +67,6 @@ async fn withdrawn(fixture: &Fixture, owner: &str) -> usize {
 #[tokio::test]
 async fn a_campaign_s_link_withdraws_consent_only_when_pressed() {
     let server = ready().await;
-    granted(&server).await;
     let owner = server.owner().await;
     call(
         &server,
@@ -180,7 +173,6 @@ async fn a_campaign_s_link_withdraws_consent_only_when_pressed() {
 #[tokio::test]
 async fn a_campaign_s_return_is_what_it_brought_against_what_it_cost() {
     let server = ready().await;
-    granted(&server).await;
     let owner = server.owner().await;
     let made = call(
         &server,
