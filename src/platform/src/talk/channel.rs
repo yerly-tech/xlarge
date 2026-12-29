@@ -323,7 +323,7 @@ pub async fn channel_seen(handle: &Handle, id: &str, person: &str) -> Result<()>
         .guarded(
             "LET $r = type::record('channel_member', [$id, $person]);
              IF $r.person IS NOT NONE {
-                 UPDATE $r SET read_at = <datetime>$now;
+                 UPDATE type::record('channel_member', [$id, $person]) SET read_at = <datetime>$now;
                  UPDATE notification SET read_at = read_at ?? time::now(), rule = NONE
                      WHERE user = $person AND rule = $rule AND about = $id;
              };",

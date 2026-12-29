@@ -1,0 +1,1 @@
+- Approvals, channel read receipts and inbound messages take less work in large workspaces because SurrealDB can see which tables they write.

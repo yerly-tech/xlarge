@@ -439,7 +439,7 @@ async fn reply_on(ctx: &Ctx, channel: &str, letter: &Arrived) -> Result<String> 
                  CREATE type::record('channel_message', $message)
                      SET channel = $c, by = NONE, text = $text, mentions = [],
                          at = <datetime> $now;
-                 UPDATE $c SET last_at = <datetime> $now;
+                 UPDATE type::record('channel', $id) SET last_at = <datetime> $now;
              };",
         )
         .bind("id", row.id)

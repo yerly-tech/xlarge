@@ -219,7 +219,7 @@ async fn put_away(ctx: &Ctx, key: &str, id: &str, err: AppError) -> AppError {
                  WHERE key = $key AND sale = $sale)) > 0;
              IF $mine AND ((SELECT VALUE state FROM $sale)[0] ?? 'draft') IN ['draft', 'failed'] {{
                  DELETE pos_offline_key WHERE key = $key;
-                 DELETE $sale WHERE state = 'draft'{READ_AND};
+                 DELETE type::record('pos_sale', $id) WHERE state = 'draft'{READ_AND};
              }};
              RETURN $mine;",
         ))

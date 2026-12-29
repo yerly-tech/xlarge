@@ -202,6 +202,45 @@ fn string_literals(text: &str) -> Vec<(usize, String)> {
     out
 }
 
+#[test]
+fn frequent_writes_name_their_table() {
+    use xlarge_platform::scan::{self, Token};
+
+    // In a block SurrealDB can inspect every table. The two top-level channel
+    // sends and quote acceptance below already resolve their targets by id.
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let writes = ["UPDATE", "UPSERT", "CREATE", "DELETE"];
+    for file in [
+        "platform/src/second_step.rs",
+        "platform/src/approval.rs",
+        "platform/src/actions/people.rs",
+        "platform/src/talk/channel.rs",
+        "platform/src/inbound.rs",
+        "platform/src/incoming/landing.rs",
+        "platform/src/support.rs",
+        "platform/src/import/job.rs",
+        "modules/sales/src/actions/decisions.rs",
+        "modules/purchase/src/orders/lines.rs",
+        "modules/stock/src/value_share.rs",
+        "modules/pos/src/offline.rs",
+    ] {
+        let text = std::fs::read_to_string(src.join(file)).expect("a source file");
+        for sql in scan::string_literals(&text) {
+            let mut tokens = scan::surql_tokens(&sql.text);
+            tokens.retain(|t| !matches!(t, Token::Ident(w) if w.eq_ignore_ascii_case("ONLY")));
+            for pair in tokens.windows(2) {
+                if let [Token::Ident(verb), Token::Param(target)] = pair
+                    && writes.iter().any(|w| verb.eq_ignore_ascii_case(w))
+                    && !(file.ends_with("/channel.rs") && target == "c")
+                    && !(file.ends_with("/decisions.rs") && target == "quote")
+                {
+                    panic!("{file}:{}: name the table in {verb} ${target}", sql.line);
+                }
+            }
+        }
+    }
+}
+
 /// A change to one record made at the version a person saw says when it
 /// changed nothing (spec 072). `UPDATE … WHERE version = $version` matches no
 /// row once somebody else has written, commits nothing and answers `Ok`: the

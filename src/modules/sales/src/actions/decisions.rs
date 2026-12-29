@@ -377,7 +377,8 @@ pub async fn revise(ctx: &Ctx, at: At) -> Result<Quote> {
                  WHERE code = $old.code AND {READ_IN};
              LET $revision = IF array::len($revisions) = 0 THEN 1 ELSE math::max($revisions) + 1 END;
              IF $old.state = 'sent' {{
-                 UPDATE $old SET state = 'superseded', version = version + 1;
+                 UPDATE type::record('quote', $from) SET
+                     state = 'superseded', version = version + 1;
              }};
              CREATE type::record('quote', $id) SET
                  company = $old.company ?? type::record('company', 'the'),

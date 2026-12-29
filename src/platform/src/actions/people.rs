@@ -87,7 +87,7 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
             summary: "Change a person's role and end the sessions they hold",
             body: "
                 LET $who = type::record('app_user', $about);
-                UPDATE $who SET role = $input.role,
+                UPDATE type::record('app_user', $about) SET role = $input.role,
                     modules = IF $input.role IN ['owner', 'manager'] THEN NONE ELSE modules END,
                     delegation = IF $input.role = 'manager' THEN delegation ELSE NONE END,
                     version += 1;
@@ -105,7 +105,7 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
             summary: "Close a person's account and end the sessions they hold",
             body: "
                 LET $who = type::record('app_user', $about);
-                UPDATE $who SET state = 'disabled', version += 1;
+                UPDATE type::record('app_user', $about) SET state = 'disabled', version += 1;
                 UPDATE session SET revoked_at = time::now()
                     WHERE user = $who AND revoked_at IS NONE;
                 UPDATE app_user SET delegation = NONE, version += 1

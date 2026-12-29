@@ -154,7 +154,7 @@ fn statement(books: &str) -> String {
                  ELSE IF $worth + $share < 0dec THEN 0dec - $worth
                  ELSE $share END;
              IF $carried != 0dec {{
-                 UPDATE $cost SET value = $worth + $carried;
+                 UPDATE type::record('stock_cost', record::id($cost)) SET value = $worth + $carried;
              }};
              CREATE stock_value_share SET
                  company = $share_company, product = $product, variant = $variant,

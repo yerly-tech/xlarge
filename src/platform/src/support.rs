@@ -116,10 +116,12 @@ pub async fn write(
             "LET $me = type::record('app_user', $person);
              LET $t = type::record('support_thread', $id);
              IF $new {
-                 CREATE $t SET author = $me, screen = $screen ?? NONE;
+                 CREATE type::record('support_thread', $id) SET
+                     author = $me, screen = $screen ?? NONE;
              } ELSE {
                  IF $t.author != $me { THROW '{\"code\":\"support.not_found\"}' };
-                 UPDATE $t SET state = 'open', updated_at = time::now();
+                 UPDATE type::record('support_thread', $id) SET
+                     state = 'open', updated_at = time::now();
              };
              CREATE support_message SET thread = $t, side = 'person', by = $person, text = $text;",
         )
@@ -147,7 +149,8 @@ pub async fn reply(ctx: &Ctx, thread: &str, text: &str) -> Result<()> {
         .guarded(
             "LET $t = type::record('support_thread', $id);
              IF $t.author = NONE { THROW '{\"code\":\"support.not_found\"}' };
-             UPDATE $t SET state = 'answered', updated_at = time::now();
+             UPDATE type::record('support_thread', $id) SET
+                 state = 'answered', updated_at = time::now();
              CREATE support_message SET thread = $t, side = 'team', by = $by, text = $text;
              RETURN record::id($t.author);",
         )
