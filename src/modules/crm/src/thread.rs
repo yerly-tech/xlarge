@@ -278,8 +278,6 @@ async fn lead_of_deal(handle: &Handle, deal: &str, for_send: bool) -> Result<Opt
     thread_or_closed(handle, &lead, for_send).await
 }
 
-/// The thread this card is about. A send to a customer who never wrote is
-/// the window refusal. A read of that card is an empty thread.
 /// The company of the thread, the lead or the deal a reply names, read in
 /// the order [`locate`] reads them: whose managers a gated one asks.
 pub async fn company_named(handle: &Handle, input: serde_json::Value) -> Result<Option<String>> {
@@ -306,6 +304,8 @@ pub async fn company_named(handle: &Handle, input: serde_json::Value) -> Result<
     record_company(handle, kind, id, field).await
 }
 
+/// The thread this card is about. A send to a customer who never wrote is
+/// the window refusal. A read of that card is an empty thread.
 async fn locate(handle: &Handle, asked: &Asked, for_send: bool) -> Result<Option<ThreadRow>> {
     if let Some(record) = named(&asked.record)
         && let Some(id) = record.strip_prefix("crm_whatsapp_thread:")

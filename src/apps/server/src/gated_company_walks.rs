@@ -586,8 +586,14 @@ async fn a_request_waits_in_its_records_company_by_every_name() {
     let opening = id("recruitment.create_opening", opening).await;
     let stage = "CREATE recruitment_stage:south_new SET company = company:south, kind = 'open',
                      name = 'New', position = 10";
-    let stage = two.handle().await.conn().query(stage).await;
-    stage.expect("the database").check().expect("a stage");
+    let handle = two.handle().await;
+    handle
+        .conn()
+        .query(stage)
+        .await
+        .expect("the database")
+        .check()
+        .expect("a stage");
     let person = json!({ "opening": opening, "name": "Sam" });
     let applicant = id("recruitment.add_applicant", person).await;
     let stage = id("crm.add_stage", json!({ "name": "New" })).await;
@@ -616,8 +622,11 @@ async fn a_request_waits_in_its_records_company_by_every_name() {
          CREATE payment_try:ORDER1 SET payment = payment_transaction:twice, state = 'paid',
              unplaced = 'payment.paytr_paid_twice';"
     );
-    let paid = two.handle().await.conn().query(paid).await;
-    paid.expect("the database")
+    handle
+        .conn()
+        .query(paid)
+        .await
+        .expect("the database")
         .check()
         .expect("a payment to look at");
     two.works_in("the").await;
