@@ -1,6 +1,6 @@
 // A form behind a button, and the dialog it opens in. Moved out of renderer.tsx (spec 213, 1D).
 
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import { Portal, Show, type JSX } from "@solidjs/web";
 import { Icon } from "../icons";
 import { type Props } from "../renderer";
@@ -24,11 +24,19 @@ function DialogForm(props: Props): JSX.Element {
   // guide opened closes when the step moves on, so the next ring is not
   // left under it.
   let openedByGuide = false;
+  // One number for each opening: a form saved after it was left does not
+  // close the one opened since (`drafts.ts`).
+  let opening = 0;
+  const begin = (): void => {
+    opening += 1;
+    untrack(() => props.ctx.began(props.component.id));
+    setOpen(true);
+  };
   createEffect(
     () => [props.ctx.openedDialog(), props.component.id] as const,
     ([dialog, id]) => {
       if (dialog === id) {
-        setOpen(true);
+        begin();
         openedByGuide = true;
         return;
       }
@@ -42,12 +50,20 @@ function DialogForm(props: Props): JSX.Element {
     setOpen(false);
     if (props.ctx.openedDialog() === props.component.id) props.ctx.closeOpenedDialog();
   };
+  /** Closed by the person, whatever is on its way. */
+  const leave = (): void => {
+    props.ctx.left(props.component.id);
+    close();
+  };
+  const saved = (which: number) => (): void => {
+    if (which === opening) close();
+  };
   return (
     <>
       <button
         type="button"
         class={p().variant === "primary" ? "xl-button xl-button-primary" : "xl-button"}
-        onClick={() => setOpen(true)}
+        onClick={begin}
       >
         <Show when={p().icon}>
           <Icon name={p().icon} class="size-4" />
@@ -55,8 +71,8 @@ function DialogForm(props: Props): JSX.Element {
         {label()}
       </button>
       <Show when={open()}>
-        <Dialog label={label()} closeLabel={props.ctx.t("action.close")} onClose={close}>
-          <Form component={props.component} ctx={props.ctx} onDone={close} onCancel={close} />
+        <Dialog label={label()} closeLabel={props.ctx.t("action.close")} onClose={leave}>
+          <Form component={props.component} ctx={props.ctx} onDone={saved(opening)} onCancel={leave} />
         </Dialog>
       </Show>
     </>

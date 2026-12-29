@@ -9,6 +9,15 @@ mod notifications;
 mod pages;
 mod screens;
 
+#[test]
+fn a_cross_module_refusal_can_fetch_just_its_module() {
+    for language in ["en", "de", "tr"] {
+        let words = modules::dictionary_for(language, Some("module:calibration")).unwrap();
+        assert!(words["calibration.retired"].is_string());
+        assert!(words.get("partners.field.name").is_none());
+    }
+}
+
 /// The deals screen as any A2UI 1.0 renderer reads it (spec 208): the type
 /// under `component`, the properties beside it, the tree hung from `root` by
 /// its `children`, the rows bound as `{"@path": …}`. Run with `--nocapture`,

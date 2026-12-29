@@ -4,7 +4,7 @@ name = "Hives"
 # a module's `shell.group.*` does not travel in the shell's answer, the kind's
 # dictionary does (`OwnKind::dictionary`, spec 207 step 2.1).
 group = "apiary"
-edition = "community"
+edition = "enterprise"
 schema_version = 1
 depends_on = []
 uses = []

@@ -871,10 +871,25 @@ async fn describe(ctx: &Ctx, with_reads: bool) -> Result<serde_json::Value> {
         xlarge_platform::lookup::ask(ctx.handle(), "currency.places", serde_json::Value::Null)
             .await?;
 
+    // The portal principal's staff role is an internal limit. A portal
+    // visitor has no staff account or email address in this workspace.
+    let role = match ctx.principal().portal.as_deref() {
+        Some(subject) if subject.starts_with("subcontractor:") => "subcontractor",
+        Some(_) => "customer",
+        None => ctx.role().as_str(),
+    };
+    let (name, email) = if ctx.principal().is_person() && ctx.principal().portal.is_none() {
+        let account =
+            xlarge_platform::identity::get_by_id(ctx.handle(), &ctx.principal().user).await?;
+        (Some(account.name), account.email)
+    } else {
+        (None, String::new())
+    };
     let mut described = serde_json::json!({
         "person": {
-            "email": ctx.principal().email,
-            "role": ctx.role().as_str(),
+            "name": name,
+            "email": email,
+            "role": role,
             // Looking without changing (spec 131): the shell says so above
             // every screen, with the way back.
             "viewOnly": ctx.principal().view_only,

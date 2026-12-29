@@ -34,6 +34,47 @@ async fn an_owner_sees_who_is_here_and_a_manager_may_invite() {
         .await;
     assert_eq!(status, 200, "{body}");
     assert_eq!(body["email"], "new@example.com");
+    let code = body["oneTimeCode"].as_str().expect("no mail");
+    assert_eq!(code.len(), 6);
+    let handle = server.db.tenant(&server.tenant).await.unwrap();
+    let audit = xlarge_platform::audit::all(&handle).await.unwrap();
+    let invite = audit
+        .iter()
+        .find(|event| event.action == "identity.invite")
+        .unwrap();
+    assert!(
+        invite
+            .after
+            .as_ref()
+            .is_none_or(|value| value["oneTimeCode"] != code)
+    );
+    assert_eq!(body["minutes"], xlarge_platform::identity::CODE_MINUTES);
+    let (_, again) = server
+        .post(
+            serde_json::json!({
+                "surfaceId": "", "action": "identity.invite",
+                "context": { "email": "new@example.com" }
+            }),
+            Some(&manager),
+        )
+        .await;
+    assert!(again.get("oneTimeCode").is_none());
+    let (_, person) = server
+        .post(
+            serde_json::json!({
+                "surfaceId": "", "action": "identity.person", "context": { "id":body["id"] }
+            }),
+            Some(&manager),
+        )
+        .await;
+    assert!(person.get("oneTimeCode").is_none());
+    assert!(
+        person["roles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|role| role != "owner")
+    );
     assert_eq!(body["state"], "invited", "an invitation is not a password");
 }
 

@@ -343,12 +343,14 @@ export async function unfold(target: Locator): Promise<Locator> {
   const toggle = page.locator("[data-xl-page-header] .xl-header-more").locator("visible=true").first();
   // A dialog or a confirmation on the screen: the menu's button is under it.
   const covered = page.locator("[role='dialog'], [role='alertdialog']").locator("visible=true");
+  // The header is drawn again while a screen is read, and the menu's button may
+  // be gone by the next line: then there is no answer, and nobody waits for one.
+  const opened = async () =>
+    (await toggle.isVisible())
+      ? await toggle.getAttribute("aria-expanded", { timeout: 2_000 }).catch(() => null)
+      : null;
   while (!(await target.isVisible())) {
-    if (
-      (await covered.count()) === 0 &&
-      (await toggle.isVisible()) &&
-      (await toggle.getAttribute("aria-expanded")) === "false"
-    ) {
+    if ((await covered.count()) === 0 && (await opened()) === "false") {
       // The screen may be read again under the press: the header is drawn
       // anew, and the loop looks again.
       await toggle.click({ timeout: 2_000 }).catch(() => undefined);
@@ -357,7 +359,7 @@ export async function unfold(target: Locator): Promise<Locator> {
   }
   // Opened for nothing: the button was elsewhere, and the menu would cover it.
   const inMenu = await target.evaluate((button) => button.closest(".xl-header-rest") !== null);
-  if (!inMenu && (await toggle.isVisible()) && (await toggle.getAttribute("aria-expanded")) === "true") {
+  if (!inMenu && (await opened()) === "true") {
     await toggle.click();
   }
   return target;

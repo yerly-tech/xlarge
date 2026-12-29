@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, revealEntry, signIn } from "./session";
+import { DEVELOPER_PASSWORD, labels, revealEntry, signIn } from "./session";
 
 // The owner takes the whole workspace away (spec 082): asked for on its
 // screen, made by the server in the background, and downloaded as the file a
@@ -66,8 +66,10 @@ for (const [width, height, name] of [
     await expect(
       page.getByRole("heading", { level: 1, name: text("workspace.title.takeout"), exact: true }),
     ).toBeVisible();
+    await page.route("**/api/v1/export/workspace.takeout_file**", route =>
+      route.fulfill({ status: 403, json: { code: "identity.step_up_needed" } }), { times: 1 });
     const answered = page.waitForResponse((response) =>
-      response.url().includes("/api/v1/export/workspace.takeout_file"),
+      response.ok() && response.url().includes("/api/v1/export/workspace.takeout_file"),
     );
     const saving = page.waitForEvent("download");
     const download = page.getByRole("button", { name: text("workspace.action.takeout_download") });
@@ -77,6 +79,9 @@ for (const [width, height, name] of [
       throw new Error(`${error}\nthe takeout's screen as the server drew it:\n${drawn.join("\n")}`);
     }
     await download.click();
+    const proof = page.getByRole("dialog");
+    await proof.getByLabel(text("auth.field.password")).fill(DEVELOPER_PASSWORD);
+    await proof.getByRole("button", { name: text("action.yes_go_ahead") }).click();
     const file = await answered;
     expect(file.status()).toBe(200);
     expect(file.headers()["content-disposition"]).toMatch(/^attachment;.*\.xlarge/);

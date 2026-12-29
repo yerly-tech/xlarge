@@ -2126,8 +2126,15 @@ async fn walk_every_field_of_every_form() {
     .await
     .expect("a guest order");
     let guest_order = guest.id;
+    // The person form can replace a code only before the first sign-in.
+    let pending = call(
+        "identity.invite",
+        serde_json::json!({ "email": "invited@example.com" }),
+    )
+    .await;
     let subject_of = |surface: &str| match surface {
         "rules.one" => rule_table.clone(),
+        "identity.person" => pending["id"].as_str().expect("an invitation").to_string(),
         "identity.person-passkeys" => account.clone(),
         "fields.one" => own_field.clone(),
         "scripts.script" => own_script.clone(),
@@ -3424,7 +3431,15 @@ async fn walk_every_field_of_every_form() {
                                     10 + 2 * (moments % 6)
                                 ))
                             }
-                            (None, Some("choice")) => props["options"][0].clone(),
+                            (None, Some("choice")) => {
+                                let choices = match props["optionsAt"]["@path"].as_str() {
+                                    Some(path) => messages[2]["updateDataModel"]["value"]
+                                        .pointer(path)
+                                        .expect("the screen supplies its choices"),
+                                    None => &props["options"],
+                                };
+                                choices[0].clone()
+                            }
                             // A box that is ticked or not sends a boolean, and
                             // the one this form starts with is the one sent.
                             (None, Some("flag")) => {
@@ -3494,8 +3509,26 @@ async fn walk_every_field_of_every_form() {
                         (name, value)
                     })
                     .collect();
-            let mut context: serde_json::Map<String, serde_json::Value> =
-                fields.iter().cloned().collect();
+            let form = def
+                .components
+                .iter()
+                .find(|component| component.id == *form_id)
+                .expect("the form being submitted");
+            let model = &messages[2]["updateDataModel"]["value"];
+            let mut context = serde_json::Map::new();
+            // Resolve the form's own context before the subject and typed fields,
+            // as in the browser. The role form takes the account's email here.
+            if let Some(given) = form.properties.get("context").and_then(|v| v.as_table()) {
+                for (key, raw) in given {
+                    let value = match raw.as_str() {
+                        Some(path) if path.starts_with('/') => {
+                            model.pointer(path).expect("a form context value").clone()
+                        }
+                        _ => serde_json::json!(raw),
+                    };
+                    context.insert(key.clone(), value);
+                }
+            }
             // A form on a screen about one record submits that record beside
             // what was typed, which is what the browser's own form does
             // (`renderer.tsx`): the sample screen's hand-over is one box and a
@@ -3506,19 +3539,15 @@ async fn walk_every_field_of_every_form() {
             // A form that changes its record sends the version the screen
             // read, from where the screen says it holds it, as the
             // browser's does (spec 009).
-            if let Some(path) = def
-                .components
-                .iter()
-                .find(|component| component.id == *form_id)
-                .and_then(|form| form.properties.get("version"))
+            if let Some(path) = form
+                .properties
+                .get("version")
                 .and_then(|path| path.as_str())
             {
-                let read = messages[2]["updateDataModel"]["value"]
-                    .pointer(path)
-                    .cloned()
-                    .unwrap_or_default();
+                let read = model.pointer(path).cloned().unwrap_or_default();
                 context.insert("version".into(), read);
             }
+            context.extend(fields.iter().cloned());
             let (status, saved) = server
             .post(
                 serde_json::json!({ "surfaceId": opened, "action": submit, "context": context }),

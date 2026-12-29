@@ -92,12 +92,14 @@ pub async fn apply_matrix(ctx: &Ctx, input: ApplyMatrix) -> Result<Order> {
 /// is refused before any line is written.
 fn filled(cells: &[MatrixCell]) -> Result<Vec<MatrixCell>> {
     let mut wanted = Vec::new();
-    for cell in cells {
+    for (index, cell) in cells.iter().enumerate() {
         if cell.qty.is_zero() {
             continue;
         }
         if cell.qty.is_sign_negative() || cell.qty > Decimal::from(1_000_000_000_i64) {
-            return Err(AppError::new("sales.qty_out_of_range").on_field("qty"));
+            return Err(
+                AppError::new("sales.qty_out_of_range").on_field(format!("cells.{index}.qty"))
+            );
         }
         wanted.push(cell.clone());
     }

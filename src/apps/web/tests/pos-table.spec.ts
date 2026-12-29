@@ -68,6 +68,8 @@ test("a table's order goes to the kitchen and the bill splits", async ({ page })
   await expect(page.getByRole("row").filter({ hasText: `Dish ${second}` })).toBeVisible();
 
   await menu(page, text("pos.nav.floor"));
+  // The kitchen ticket also names the table while the floor is loading.
+  await expect(page.getByRole("heading", { level: 1, name: text("pos.title.floor"), exact: true })).toBeVisible();
   await page.getByRole("row").filter({ hasText: table }).click();
   await page.getByRole("button", { name: text("pos.action.split_bill"), exact: true }).click();
   const splitting = page.getByRole("dialog");

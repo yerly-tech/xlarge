@@ -9,7 +9,7 @@ use surrealdb::types::SurrealValue;
 use crate::context::Ctx;
 use crate::db::Handle;
 use crate::error::{AppError, Result};
-use crate::identity::Role;
+use crate::identity::{Principal, Role};
 use crate::lending::Lent;
 
 use super::{ACCESS_MINUTES, REFRESH_DAYS, scope_of};
@@ -41,10 +41,80 @@ pub struct Connector {
     pub connected_at: DateTime<Utc>,
     pub disconnected_at: Option<DateTime<Utc>>,
     pub used_at: Option<DateTime<Utc>>,
+    /// What the person was on the day they agreed ([`terms_of`]): the server's
+    /// own to read, and no part of what a screen is told.
+    #[serde(skip)]
+    pub terms: Option<Vec<Held>>,
 }
 
+/// The terms stand on the connector in the list of its lendings, after them:
+/// the list is written once and never again. Each is named by one of these
+/// words where a lending has its id.
 const FIELDS: &str = "record::id(id) AS id, person, client, name, redirect_host, lending, rights, \
-                      lendings, connected_at, disconnected_at, used_at";
+                      lendings[WHERE id NOT IN ['given', 'role', 'added', 'lent', 'module']] AS lendings, \
+                      lendings[WHERE id IN ['given', 'role', 'added', 'lent', 'module']] AS terms, \
+                      connected_at, disconnected_at, used_at";
+
+/// What a person is as they agree, kept with the connector: their role, each
+/// permission added to it, the owner whose authority is lent to them and the
+/// modules they are narrowed to. Who else may hold the session they agreed in
+/// (`given`) is written beside these, in the transaction that reads it.
+pub(super) fn terms_of(person: &Principal) -> Vec<Held> {
+    let term = |id: &str, rights: &str| Held {
+        id: id.into(),
+        rights: rights.into(),
+    };
+    let mut terms = vec![term("role", person.role.as_str())];
+    let added = person.added.iter().flatten();
+    terms.extend(added.map(|permission| term("added", permission)));
+    let lent = person.delegation.iter();
+    terms.extend(lent.map(|held| term("lent", &held.owner)));
+    let modules = person.modules.iter().flatten();
+    terms.extend(modules.map(|module| term("module", module)));
+    terms
+}
+
+/// What a connector holds at this request.
+pub(crate) struct Holding {
+    pub(crate) id: String,
+    pub(crate) lent: Vec<Lent>,
+    terms: Vec<Held>,
+}
+
+impl Holding {
+    fn named<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a str> {
+        let of_that_name = self.terms.iter().filter(move |term| term.id == id);
+        of_that_name.map(|term| term.rights.as_str())
+    }
+
+    /// The agent is never more than its person was when they agreed, nor more
+    /// than they are now. A connector with no terms was agreed to before they
+    /// were written down; it ends when its person is given more
+    /// (`identity::end_what_others_hold`), so what they are now is no more.
+    pub(crate) fn narrow(&self, agent: &mut Principal) -> Result<()> {
+        let Some(role) = self.named("role").next() else {
+            return Ok(());
+        };
+        agent.role = agent.role.shared_with(role.parse()?);
+        if let Some(added) = &mut agent.added {
+            added.retain(|permission| self.named("added").any(|had| had == permission));
+        }
+        let lender = self.named("lent").next();
+        agent.delegation = agent
+            .delegation
+            .take()
+            .filter(|held| Some(held.owner.as_str()) == lender);
+        if self.named("module").next().is_some() {
+            let now = agent.modules.take();
+            let had = self.named("module").map(str::to_string);
+            agent.modules = Some(
+                had.filter(|module| now.as_ref().is_none_or(|now| now.contains(module)))
+                    .collect(),
+            );
+        }
+        Ok(())
+    }
+}
 
 impl Connector {
     /// Every lending it holds: the list, or the one a connector agreed before
@@ -82,9 +152,9 @@ pub(super) async fn one(handle: &Handle, id: &str) -> Result<Option<Connector>> 
 }
 
 /// What a connector's access token holds, read at every request: its
-/// lendings, and the connector by id. A connector disconnected, or one that
+/// lendings and its terms. A connector disconnected, or one that
 /// is not this person's, holds nothing.
-pub(crate) async fn held(handle: &Handle, id: &str, person: &str) -> Result<(Vec<Lent>, String)> {
+pub(crate) async fn held(handle: &Handle, id: &str, person: &str) -> Result<Holding> {
     let found = one(handle, id)
         .await?
         .filter(|connector| connector.person == person && connector.disconnected_at.is_none())
@@ -114,7 +184,11 @@ pub(crate) async fn held(handle: &Handle, id: &str, person: &str) -> Result<(Vec
             rights: held.rights,
         })
         .collect();
-    Ok((lent, found.id))
+    Ok(Holding {
+        id: found.id,
+        lent,
+        terms: found.terms.unwrap_or_default(),
+    })
 }
 
 /// A person's connectors, newest first; an owner's, everybody's.
@@ -324,11 +398,17 @@ async fn issue(handle: &Handle, connector: &str, client: &str) -> Result<Tokens>
         .await?
         .filter(|found| found.disconnected_at.is_none() && found.client == client)
         .ok_or_else(|| AppError::new("oauth.invalid_grant"))?;
+    // The token carries the mark of the session its person agreed in.
+    let terms = found.terms.iter().flatten();
+    let mut mark = terms
+        .filter(|term| term.id == "given")
+        .map(|term| term.rights.as_str());
     let (access, _) = crate::identity::open_for_a_connector(
         handle,
         &found.person,
         &found.id,
         TimeDelta::minutes(ACCESS_MINUTES),
+        mark.next_back(),
     )
     .await
     .map_err(|_| AppError::new("oauth.invalid_grant"))?;

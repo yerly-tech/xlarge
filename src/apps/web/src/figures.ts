@@ -63,3 +63,51 @@ export function barFigure(raw: unknown, format: (value: unknown) => string): { h
   const height = Number(raw);
   return { height: Number.isFinite(height) ? height : 0, label: format(raw) };
 }
+
+/** One number that could be two, each as the reader would write it. */
+export type TwoFigures = { decimal: string; grouped: string };
+
+function marks(locale: string): { group?: string; decimal: string } {
+  const parts = new Intl.NumberFormat(locale).formatToParts(12345.6);
+  return {
+    group: parts.find(p => p.type === "group")?.value,
+    decimal: parts.find(p => p.type === "decimal")?.value ?? ".",
+  };
+}
+
+/** The inverse of count(), retaining every digit, including trailing zeros.
+ * A dot may also be the wire decimal mark. Never choose between two values.
+ * A plus sign and zeros in front change neither the value nor the question:
+ * "+1.234" and "01.234" are asked about as "1.234" is. */
+export function readFigure(text: string, locale: string): string | TwoFigures {
+  const typed = text.trim().replace(/^\+(?=\d)/, "");
+  const { group, decimal } = marks(locale);
+  const [whole = "", fraction, extra] = typed.split(decimal);
+  if (extra !== undefined || (fraction !== undefined && !/^\d+$/.test(fraction))) return typed;
+  const pieces = group ? whole.split(group) : [whole];
+  if (pieces.length > 1) {
+    if (!/^-?0*[1-9]\d{0,2}$/.test(pieces[0]!) || !pieces.slice(1).every(piece => /^\d{3}$/.test(piece))) return typed;
+    pieces[0] = pieces[0]!.replace(/^(-?)0+/, "$1");
+    if (group === "." && pieces.length === 2 && fraction === undefined) {
+      return { decimal: pieces.join(decimal), grouped: pieces.join("") };
+    }
+  } else if (!/^-?\d+$/.test(whole)) {
+    return typed;
+  }
+  return pieces.join("") + (fraction === undefined ? "" : "." + fraction);
+}
+
+/** What a box holds, read in the language it was typed in. A box typed in
+ *  across a change of language is read in each; where they disagree the person
+ *  is asked, in the language they read now. */
+export function readTyped(text: string, languages: readonly string[], reader: string): string | TwoFigures {
+  const read = languages.map((locale) => readFigure(text, locale));
+  if (read.length === 1) return read[0]!;
+  const unsure = read.find((figure) => typeof figure !== "string");
+  if (unsure) return unsure;
+  const figures = [...new Set(read as string[])].filter((figure) => /^-?\d+(\.\d+)?$/.test(figure));
+  if (figures.length < 2) return figures[0] ?? text.trim();
+  const { decimal } = marks(reader);
+  const [small, large] = figures.sort((one, other) => Math.abs(Number(one)) - Math.abs(Number(other)));
+  return { decimal: small!.replace(".", decimal), grouped: large!.replace(".", decimal) };
+}

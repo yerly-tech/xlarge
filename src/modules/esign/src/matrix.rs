@@ -29,12 +29,37 @@ fn user_holder(user: &str) -> String {
     format!("user:{user}")
 }
 
+async fn holders(ctx: &Ctx) -> Result<Vec<String>> {
+    let user = identity::get_by_id(ctx.handle(), ctx.actor()).await?;
+    Ok(vec![role_holder(user.role()?), user_holder(ctx.actor())])
+}
+
+/// Only this caller's choices. Signing still checks the current grant.
+pub async fn mine(ctx: &Ctx) -> Result<serde_json::Value> {
+    let mut found = ctx
+        .handle()
+        .conn()
+        .query("SELECT document_kind, meaning FROM signing_right WHERE holder IN $holders")
+        .bind(("holders", holders(ctx).await?))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<serde_json::Value> = found.take(0).map_err(AppError::from)?;
+    let mut choices = serde_json::json!({"any": !rows.is_empty()});
+    for row in rows {
+        if let (Some(kind), Some(meaning)) =
+            (row["document_kind"].as_str(), row["meaning"].as_str())
+        {
+            choices[kind][meaning] = true.into();
+        }
+    }
+    Ok(choices)
+}
+
 /// Whether the signed-in person may sign this kind with this meaning.
 /// The role is matched exactly: a grant to a manager is not a grant to
 /// an owner, and a grant to staff is not a grant to everyone above them.
 pub async fn permits(ctx: &Ctx, kind: &str, meaning: &str) -> Result<bool> {
-    let user = identity::get_by_id(ctx.handle(), ctx.actor()).await?;
-    let holders = vec![role_holder(user.role()?), user_holder(ctx.actor())];
+    let holders = holders(ctx).await?;
     let mut found = ctx
         .handle()
         .conn()

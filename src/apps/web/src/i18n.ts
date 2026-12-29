@@ -175,6 +175,17 @@ export function foldKey(text: string): string {
   return text.replaceAll("İ", "I").replaceAll("ı", "i").toLowerCase();
 }
 
+/** Refusals can come from a different module than the open screen.
+ * Keep the localized shell sentence until the reactive dictionary fills in. */
+export function refusalText(code: string, params?: Record<string, string>): string {
+  if (dictionary()[code]) return t(code, params);
+  const module = code.split(".")[0];
+  if (module && !read.has("*")) {
+    void loadScreenWords(`module:${module}`).catch(() => {});
+  }
+  return t("shell.failed");
+}
+
 export function t(code: string, params?: Record<string, string>): string {
   const template = dictionary()[code];
   if (template === undefined) {

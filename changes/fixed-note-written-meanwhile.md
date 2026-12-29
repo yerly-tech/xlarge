@@ -1,0 +1,1 @@
+- What is written in a note's box while the last note is on its way stays there whole. The box used to cut off its beginning when that read like the note just sent.

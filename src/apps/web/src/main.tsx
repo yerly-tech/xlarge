@@ -11,7 +11,8 @@ import { showChat } from "./chat";
 import { stepAway, stopPresence, watchPresence } from "./presence";
 import { Corner } from "./corner";
 import { Tour } from "./tour";
-import { loadScreenWords, loadWholeWords, language, setLanguage, t } from "./i18n";
+import { Dialog } from "./components/dialog";
+import { refusalText, loadScreenWords, loadWholeWords, language, setLanguage, t } from "./i18n";
 import { describe, forget, workspace, type NavEntry } from "./workspace";
 import { headers, setToken, token } from "./session";
 import { Icon } from "./icons";
@@ -357,13 +358,10 @@ function App() {
     // The screen is drawn from codes, so it has to be asked for again to be
     // read in the new language — about the record it was about. Asked for
     // bare, a sample's screen refused itself (the phase-3 audit, spec 010).
-    const here = surface.surfaceId();
-    if (here) {
-      const about = surface.about();
-      await surface.dispatch(
-        `screen:${here}`,
-        typeof about === "object" && about !== null ? (about as Record<string, unknown>) : undefined,
-      );
+    // Read again rather than opened again: what somebody was typing stays in
+    // its boxes, and is still in the language it was typed in.
+    if (surface.surfaceId()) {
+      await surface.refresh();
     } else {
       await surface.dispatch(home());
     }
@@ -863,6 +861,7 @@ function App() {
                   </Show>
                   <Notices failed={failed()} refusal={surface.notice()} told={surface.told()}
                     openRequest={(id) => void surface.dispatch("screen:approvals.request", { id })} />
+                  <Show keyed when={surface.proof()}>{step => <Proof finish={step.finish} verify={surface.verify} />}</Show>
                   <Busy />
                   <Show when={ready()} fallback={<Waiting />}>
                     {panels().length > 0 ? (
@@ -941,6 +940,37 @@ function Busy() {
   );
 }
 
+function Proof(props: { finish: (ok: boolean) => void; verify: ReturnType<typeof createSurface>["verify"] }) {
+  const [fault, setFault] = createSignal("");
+  const [sending, setSending] = createSignal(false);
+  return (
+    <Dialog label={t("identity.step_up_needed")} closeLabel={t("action.close")} onClose={() => props.finish(false)}>
+      <form class="flex flex-col gap-4" onSubmit={async event => {
+        event.preventDefault();
+        if (sending()) return;
+        setSending(true);
+        const form = event.currentTarget;
+        const data = new FormData(form);
+        form.reset();
+        try {
+          const error = await props.verify(String(data.get("password") ?? ""), String(data.get("appCode") ?? ""));
+          if (error) setFault(error.code);
+          else props.finish(true);
+        } catch {
+          setFault("shell.failed");
+        } finally {
+          setSending(false);
+        }
+      }}>
+        <label>{t("auth.field.password")}<input class="xl-input" name="password" type="password" autocomplete="current-password" /></label>
+        <label>{t("auth.field.second_step_code")}<input class="xl-input" name="appCode" inputmode="numeric" autocomplete="one-time-code" /></label>
+        <Show when={fault()}>{(code) => <p role="alert">{refusalText(code())}</p>}</Show>
+        <button type="submit" class="xl-button" disabled={sending()}>{t("action.yes_go_ahead")}</button>
+      </form>
+    </Dialog>
+  );
+}
+
 function Notices(props: { failed: string | null; refusal: Notice | null; told: Told | null; openRequest?: (id: string) => void }) {
   return (
     <>
@@ -972,11 +1002,13 @@ function Notices(props: { failed: string | null; refusal: Notice | null; told: T
           </div>
         )}
       </Show>
-      <Show when={props.refusal}>
+      <Show keyed when={props.refusal}>
         {(refusal) => (
-          <div class="mb-4">
+          <div class="mb-4" ref={(box: HTMLDivElement) => {
+            requestAnimationFrame(() => box.scrollIntoView({ block: "center" }));
+          }}>
             <Toast tone="danger" alert>
-              {t(refusal().code, refusal().params)}
+              {refusalText(refusal.code, refusal.params)}
             </Toast>
           </div>
         )}

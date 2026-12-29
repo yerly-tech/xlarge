@@ -1,5 +1,7 @@
 /** Two sales queued at once both stay, and the till's store takes the next seq in one step. */
-const { browserStore, enqueue, memoryStore } = await import("../src/pos-queue.ts");
+import assert from "node:assert/strict";
+import { sharedDatabase } from "./shared-database.mjs";
+const { browserStore, enqueue, memoryStore, replay } = await import("../src/pos-queue.ts");
 
 const sale = { till: "till-1", lines: [{ product: "PAPER", qty: "1" }], cash: "1.00" };
 
@@ -17,6 +19,13 @@ const waiting = await store.list();
 if (waiting.length !== 2) throw new Error(`one sale replaced the other (${waiting.length})`);
 const keys = new Set(waiting.map((row) => row.key));
 if (keys.size !== 2) throw new Error("the two sales share a key");
+
+// The same sale handed over twice, by a second press or a second tab, is one.
+const pressed = memoryStore();
+const named = { ...sale, key: "ab".repeat(16) };
+await Promise.all([enqueue(pressed, named), enqueue(pressed, named)]);
+const once = await pressed.list();
+if (once.length !== 1) throw new Error(`one sale is in the queue ${once.length} times`);
 
 let appends = 0;
 const atomic = {
@@ -46,3 +55,17 @@ const till = browserStore();
 if (typeof till.append !== "function") throw new Error("the till queue has no single writer");
 
 console.log("two sales queued at once both stay");
+
+// Another tab stores and books the sale while this tab opens the database.
+globalThis.indexedDB = sharedDatabase();
+const other = browserStore();
+let held = true;
+indexedDB.opening = async () => {
+  indexedDB.opening = undefined;
+  await enqueue(other, named);
+  held = false;
+  await replay(other, async () => true);
+};
+await till.append(named, () => held);
+assert.equal(held, false);
+assert.deepEqual(await till.list(), []);

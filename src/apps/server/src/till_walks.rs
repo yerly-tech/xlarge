@@ -1,4 +1,4 @@
-//! A sale rung up offline, sent by two clients. A browser may have a tab with
+//! Till walks. A sale rung up offline, sent by two clients. A browser may have a tab with
 //! an older client open beside a newer one, and each sends what it has queued:
 //! the older one without a retry key, in a batch of its own, the newer one with
 //! one. Both keep the sale's own key, and the till's queue rests on the door
@@ -6,7 +6,9 @@
 #![cfg(test)]
 
 use serde_json::{Value, json};
+use xlarge_platform::context::Ctx;
 use xlarge_platform::entitlement;
+use xlarge_platform::error::Result;
 use xlarge_platform::identity::Role;
 
 use crate::agent_walks::said_of;
@@ -213,4 +215,170 @@ async fn a_sale_two_clients_wait_with_is_booked_once() {
             }
         }
     }
+}
+
+// The hold is process-wide. Run each walk in its own copy of the test binary.
+fn alone() -> bool {
+    const CHILD: &str = "XLARGE_TILL_WALK";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let thread = std::thread::current();
+    let walk = thread.name().expect("test name");
+    let ran = std::process::Command::new(std::env::current_exe().expect("test binary"))
+        .args(["--exact", walk])
+        .env(CHILD, "1")
+        .output()
+        .expect("isolated walk");
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(
+        ran.status.success() && said.contains("1 passed"),
+        "{said}{}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    false
+}
+
+#[tokio::test]
+async fn a_completed_sale_earns_points_across_a_hold() {
+    if !alone() {
+        return;
+    }
+    let desk = Till::open().await;
+    let customer = desk
+        .call(
+            "partners.create",
+            json!({"name":"Deniz", "kind":"customer"}),
+        )
+        .await;
+    let program = json!({"code":"PTS", "name":"Points", "kind":"points", "pointsPerKurus":"0.01"});
+    let program = desk.call("loyalty.add_program", program).await;
+    let card = json!({"code":"CARD", "program":program["id"], "partner":customer["id"]});
+    desk.call("loyalty.issue_card", card).await;
+    let sale = desk
+        .call(
+            "pos.open_sale",
+            json!({"till":desk.till, "partner":customer["id"]}),
+        )
+        .await;
+    let line = json!({"id":sale["id"], "version":sale["version"], "product":"PAPER", "qty":"2"});
+    let sale = desk.call("pos.add_line", line).await;
+    let pay = json!({"id":sale["id"], "version":sale["version"], "cash":"240"});
+    desk.call("pos.complete", pay).await;
+    entitlement::hold_back("pos", true);
+    let drained = desk.call("events.drain", json!({})).await;
+    assert_eq!(drained["failed"], 0);
+    entitlement::hold_back("pos", false);
+    let card = desk
+        .call("loyalty.card_by_code", json!({"code":"CARD"}))
+        .await;
+    assert_eq!(card["points"], 240);
+}
+
+async fn bill(server: &Fixture, app: &str) -> Result<()> {
+    let ctx = Ctx::system(&server.db, &server.files, "acme")
+        .await?
+        .acting_for("console", "7")?;
+    let input = json!({"apps":[app], "role":"owner"});
+    crate::modules::registry()?
+        .call(&ctx, "workspace.set_billing", input)
+        .await?;
+    Ok(())
+}
+
+async fn add_till(server: &Fixture) -> Result<Value> {
+    let ctx = Ctx::system(&server.db, &server.files, "acme").await?;
+    let till = json!({"name":"New counter", "shelf":"STOCK"});
+    crate::modules::registry()?
+        .call(&ctx, "pos.add_till", till)
+        .await
+}
+
+#[tokio::test]
+async fn a_cancelled_till_is_not_writable_after_a_hold() -> Result<()> {
+    if !alone() {
+        return Ok(());
+    }
+    let server = ready().await;
+    bill(&server, "pos").await?;
+    entitlement::hold_back("pos", true);
+    bill(&server, "stock").await?;
+    entitlement::hold_back("pos", false);
+    let refused = add_till(&server).await.expect_err("only stock is billed");
+    assert_eq!(refused.code, "entitlement.not_enabled");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_till_billed_after_grace_is_available_after_a_hold() -> Result<()> {
+    if !alone() {
+        return Ok(());
+    }
+    let server = ready().await;
+    let db = &server.db;
+    db.set_clock(xlarge_platform::clock::Clock::fixed("2026-12-01T09:00:00Z").expect("day"));
+    let handle = db.tenant_as_server(&server.tenant).await?;
+    crate::workspace::begin_on_trial(db, &handle, "acme", None, &["pos".into()], "en").await?;
+    db.advance_days(31);
+    crate::trial::pass(db, &server.files).await?;
+    let ctx = Ctx::system(db, &server.files, "acme").await?;
+    crate::modules::registry()?
+        .call(&ctx, "workspace.keep_app", json!({"id":"sales"}))
+        .await?;
+    db.advance_days(91);
+    crate::trial::pass(db, &server.files).await?;
+    assert!(!entitlement::live(db, "acme").await?.contains("pos"));
+    entitlement::hold_back("pos", true);
+    bill(&server, "pos").await?;
+    entitlement::hold_back("pos", false);
+    add_till(&server).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cafe_and_its_copy_keep_the_till_grant_during_a_hold() -> Result<()> {
+    use xlarge_platform::{db::Db, files::Store, tenant};
+    if !alone() {
+        return Ok(());
+    }
+    entitlement::hold_back("pos", true);
+    let db = Db::in_memory().await?;
+    let files = Store::in_memory();
+    let input = tenant::NewTenant {
+        key: "cafe".into(),
+        name: "Cafe".into(),
+        timezone: None,
+        base_currency: None,
+        state: None,
+    };
+    crate::provision_as(&db, input, Some("cafe"), None).await?;
+    let grants = entitlement::list(&db, "cafe").await?;
+    for module in ["pos", "stock", "sales"] {
+        assert!(grants.iter().any(|r| r.module == module && r.is_live()));
+    }
+    let until = "2099-01-01T00:00:00Z".parse().expect("term");
+    for (key, end) in [
+        ("limited", until),
+        ("revoked", until),
+        ("ended", chrono::DateTime::UNIX_EPOCH),
+    ] {
+        entitlement::grant(&db, "cafe", "pos", Some("till trial".into()), Some(end)).await?;
+        entitlement::mark_read_only(&db.platform().await?, "cafe", &["pos".into()]).await?;
+        if key == "revoked" {
+            entitlement::revoke(&db, "cafe", "pos").await?;
+        }
+        let dump = tenant::export(&db, &files, "cafe").await?;
+        let (_, skipped) = crate::restore(&db, &files, key, "Copy", &dump, "move").await?;
+        assert_eq!(skipped.contains(&"pos".to_string()), key == "ended");
+        let rows = entitlement::list(&db, key).await?;
+        let till = rows.iter().find(|r| r.module == "pos").expect("till");
+        assert_eq!(till.is_live(), key == "limited");
+        assert_eq!(till.note.as_deref(), Some("till trial"));
+        assert_eq!(till.until, Some(end));
+        assert!(till.read_only);
+        assert!(!entitlement::live(&db, key).await?.contains("pos"));
+    }
+    entitlement::hold_back("pos", false);
+    assert!(entitlement::live(&db, "limited").await?.contains("pos"));
+    Ok(())
 }

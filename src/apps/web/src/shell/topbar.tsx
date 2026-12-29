@@ -94,7 +94,8 @@ export function TopBar(props: {
         all={props.allNotices}
       />
       <Account
-        email={props.here.person.email}
+        name={props.here.person.name}
+        email={props.here.person.email || t("identity.portal")}
         role={t(`identity.role.${props.here.person.role}`)}
         onLanguage={props.onLanguage}
         onSignOut={props.onSignOut}
@@ -165,6 +166,7 @@ function Trail(props: { crumbs: Crumb[]; onOpen: (screen: string) => void }): JS
  * keys; Escape closes whatever opened last and hands the focus back here.
  */
 function Account(props: {
+  name?: string | null;
   email: string;
   role: string;
   onLanguage: (chosen: string) => void;
@@ -236,10 +238,10 @@ function Account(props: {
           aria-hidden="true"
           class="grid size-8 shrink-0 place-items-center rounded-full bg-xl-blue-tint text-xs font-bold text-xl-blue"
         >
-          {initials(props.email.split("@")[0] ?? "")}
+          {initials(props.name || props.email.split("@")[0] || "")}
         </span>
         <span aria-hidden="true" class="hidden max-w-40 min-w-0 flex-col text-start leading-tight xl:flex">
-          <span class="truncate text-xl-13 font-semibold text-xl-navy">{props.email}</span>
+          <span class="truncate text-xl-13 font-semibold text-xl-navy">{props.name || props.email}</span>
           <span class="truncate text-xs text-xl-muted">{props.role}</span>
         </span>
         <Icon name="chevron-down" class="hidden size-4 shrink-0 text-xl-muted sm:block" />
@@ -247,7 +249,10 @@ function Account(props: {
       <Show when={menu()}>
         <div class="absolute top-full end-0 z-40 mt-2 w-64 rounded-xl border border-xl-stroke bg-xl-card p-1 shadow-lg">
           <div class="border-b border-xl-stroke px-3 pt-2 pb-2.5">
-            <p class="text-sm font-semibold break-words text-xl-navy">{props.email}</p>
+            <Show when={props.name && props.name !== props.email}>
+              <p class="text-sm font-semibold break-words text-xl-navy">{props.name}</p>
+            </Show>
+            <p class="text-sm break-words text-xl-navy">{props.email}</p>
             <p class="text-xs text-xl-muted">{props.role}</p>
           </div>
           <div ref={list} role="menu" aria-label={t("shell.account")} class="pt-1" onKeyDown={move}>

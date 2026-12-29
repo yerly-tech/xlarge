@@ -5827,6 +5827,14 @@
       "confirm": false
     },
     {
+      "name": "esign.my_rights",
+      "module": "esign",
+      "summary": "Which document kinds and meanings I may sign",
+      "permission": "esign.sign",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "esign.public_key",
       "module": "esign",
       "summary": "The public half of this workspace's signing key, for an offline check",
@@ -6753,6 +6761,14 @@
       "permission": "tenant.admin",
       "kind": "write",
       "confirm": true
+    },
+    {
+      "name": "identity.renew_invitation",
+      "module": "identity",
+      "summary": "Replace an unaccepted invitation code when mail is unavailable",
+      "permission": "identity.write",
+      "kind": "write",
+      "confirm": false
     },
     {
       "name": "identity.require_second_step",

@@ -86,8 +86,9 @@ async fn every_person_agent_key_and_stream_is_restricted() -> Result<()> {
     assert_eq!(agent_ctx.principal().kind, "agent");
     restricted(&agent_ctx, &["the"]);
 
+    // An owner's key is made by that owner alone.
     let made = apikeys::add(
-        &Ctx::system(&db, &files, "acme").await?,
+        &ada_ctx,
         NewKey {
             name: "Books".into(),
             person: "ada@example.com".into(),

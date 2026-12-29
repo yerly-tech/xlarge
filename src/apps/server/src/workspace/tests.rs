@@ -550,3 +550,106 @@ fn every_kind_offers_its_own_apps_and_button() {
         }
     }
 }
+
+/// Resolve a takeout with no saved terms or installed kind.
+fn grants(
+    manifests: &[ModuleManifest],
+    free: &Free,
+    wants: &[String],
+    switched_on: Option<&[String]>,
+) -> (Vec<String>, Vec<String>) {
+    let (wanted, report) =
+        resolve_grants(manifests, switched_on.unwrap_or(wants), |m| free.gives(m));
+    (wanted, report.not_granted)
+}
+
+#[test]
+fn grants_keep_exactly_the_complete_branches_of_random_dependency_graphs() {
+    // A fixed seed keeps a failing graph reproducible. Include cycles, shared
+    // dependencies, unrelated roots and modules missing from this build.
+    let mut state = 406_u32;
+    let mut draw = || {
+        state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+        state >> 16
+    };
+    let mut manifests = modules::manifests().expect("manifests");
+    manifests.truncate(12);
+    let names: Vec<_> = (0..manifests.len()).map(|i| format!("m{i}")).collect();
+    for (m, key) in manifests.iter_mut().zip(&names) {
+        m.key = key.clone();
+        m.edition = Edition::Community;
+    }
+    for _ in 0..512 {
+        for m in &mut manifests {
+            m.depends_on = names
+                .iter()
+                .filter(|key| **key != m.key && draw().is_multiple_of(10))
+                .cloned()
+                .collect();
+            if draw().is_multiple_of(20) {
+                m.depends_on.push("missing".into());
+            }
+        }
+        let roots: Vec<_> = names
+            .iter()
+            .filter(|_| draw().is_multiple_of(3))
+            .cloned()
+            .collect();
+        let allowed: BTreeSet<_> = names
+            .iter()
+            .filter(|_| !draw().is_multiple_of(4))
+            .cloned()
+            .collect();
+        // Independent oracle: expand each root separately and keep its entire
+        // branch only if every name is allowed.
+        let mut expected = BTreeSet::new();
+        for root in &roots {
+            let mut branch = BTreeSet::from([root.clone()]);
+            loop {
+                let count = branch.len();
+                for m in &manifests {
+                    if branch.contains(&m.key) {
+                        branch.extend(m.depends_on.iter().cloned());
+                    }
+                }
+                if branch.len() == count {
+                    break;
+                }
+            }
+            if branch.is_subset(&allowed) {
+                expected.extend(branch);
+            }
+        }
+        let (live, refused) = resolve_grants(&manifests, &roots, |m| allowed.contains(&m.key));
+        assert_eq!(live.into_iter().collect::<BTreeSet<_>>(), expected);
+        for key in &roots {
+            assert_eq!(refused.not_granted.contains(key), !expected.contains(key));
+        }
+    }
+}
+
+/// A demo's day switches on what it shows, and a list or a code asks no plan:
+/// a wrong setting of the plans stops only what starts a workspace.
+#[test]
+fn only_a_workspace_made_or_put_back_asks_the_plans() {
+    use clap::Parser;
+    let asks = |words: &str| {
+        let words = std::iter::once("xlarge-server").chain(words.split(' '));
+        match crate::Cli::try_parse_from(words)
+            .expect("a command")
+            .command
+        {
+            crate::Command::Admin(admin) => admin.starts_a_workspace(),
+            _ => panic!("not an admin command"),
+        }
+    };
+    assert!(asks("admin tenant import --tenant a --file a.tar"));
+    for command in [
+        "admin demo-workspace --tenant a --owner o@example.com",
+        "admin user code --tenant a --email o@example.com",
+        "admin tenant list",
+        "admin actions",
+    ] {
+        assert!(!asks(command), "{command}");
+    }
+}

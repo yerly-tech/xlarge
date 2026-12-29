@@ -1,6 +1,7 @@
 use super::opening::{
-    Tried, done_trying, guard_can_sign_in, open_one_step, open_session, start_trying,
+    Mark, Tried, done_trying, guard_can_sign_in, open_one_step, open_session, start_trying,
 };
+use super::users::mark_of_who_saw;
 use super::*;
 
 /// What somebody offered at the door.
@@ -26,7 +27,7 @@ pub async fn sign_in_at_the_door(
 ) -> (Result<Grant>, bool) {
     let mut locked = false;
     let grant = match first_step(handle, email, offered, &mut locked).await {
-        Ok(user) => open_one_step(handle, &user).await,
+        Ok((user, mark)) => open_one_step(handle, &user, mark.as_ref()).await,
         Err(refused) => Err(refused),
     };
     (grant, locked)
@@ -43,11 +44,11 @@ pub async fn sign_in_as_asked(
 ) -> (Result<Opened>, bool) {
     let mut locked = false;
     let opened = match first_step(handle, email, offered, &mut locked).await {
-        Ok(user) => match crate::second_step::is_asked_of(handle, &user.id).await {
-            Ok(true) => crate::second_step::hold(handle, &user)
+        Ok((user, mark)) => match crate::second_step::is_asked_of(handle, &user.id).await {
+            Ok(true) => crate::second_step::hold(handle, &user, mark.as_ref())
                 .await
                 .map(Opened::Waiting),
-            Ok(false) => open_session(handle, &user, "person", false, None)
+            Ok(false) => open_session(handle, &user, "person", false, None, mark.as_ref())
                 .await
                 .map(Opened::Session),
             Err(err) => Err(err),
@@ -72,11 +73,11 @@ pub async fn sign_in_vouched_for(handle: &Handle, user: &User) -> Result<Opened>
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
     if crate::second_step::is_asked_of(handle, &user.id).await? {
-        crate::second_step::hold(handle, user)
+        crate::second_step::hold(handle, user, None)
             .await
             .map(Opened::Waiting)
     } else {
-        open_session(handle, user, "person", false, None)
+        open_session(handle, user, "person", false, None, None)
             .await
             .map(Opened::Session)
     }
@@ -101,7 +102,7 @@ pub(crate) async fn sign_in_with_passkey(
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
-    open_session(handle, user, "person", true, Some(passkey))
+    open_session(handle, user, "person", true, Some(passkey), None)
         .await
         .map(Opened::Session)
 }
@@ -117,20 +118,21 @@ pub async fn sign_in_for_a_second_step(
 ) -> (Result<crate::second_step::Held>, bool) {
     let mut locked = false;
     let held = match first_step(handle, email, offered, &mut locked).await {
-        Ok(user) => crate::second_step::hold(handle, &user).await,
+        Ok((user, mark)) => crate::second_step::hold(handle, &user, mark.as_ref()).await,
         Err(refused) => Err(refused),
     };
     (held, locked)
 }
 
-/// Whose a right password or e-mailed code is, with every refusal and every
-/// count the door keeps; what it opens is the caller's.
+/// Whose a right password or code is, and the mark of somebody else who may
+/// have offered it (`users::who_else_knows`), with every refusal and every count the
+/// door keeps; what it opens is the caller's.
 async fn first_step(
     handle: &Handle,
     email: &str,
     offered: Credential<'_>,
     locked: &mut bool,
-) -> Result<User> {
+) -> Result<(User, Option<Mark>)> {
     match offered {
         Credential::Password(password) => with_password(handle, email, password, locked).await,
         Credential::Code(code) => with_code(handle, email, code, locked).await,
@@ -144,8 +146,8 @@ async fn first_step(
 /// which is a message that tells a stranger who works here.
 pub async fn sign_in(handle: &Handle, email: &str, password: &str) -> Result<Grant> {
     let mut ignored = false;
-    let user = with_password(handle, email, password, &mut ignored).await?;
-    open_one_step(handle, &user).await
+    let (user, mark) = with_password(handle, email, password, &mut ignored).await?;
+    open_one_step(handle, &user, mark.as_ref()).await
 }
 
 /// `locked` is set when this attempt is the one that took the account out of
@@ -155,7 +157,7 @@ async fn with_password(
     email: &str,
     password: &str,
     locked: &mut bool,
-) -> Result<User> {
+) -> Result<(User, Option<Mark>)> {
     let email = normalise_email(email);
     let Some(user) = find_by_email(handle, &email).await? else {
         // Hash anyway, so that an unknown e-mail costs what a known one costs.
@@ -169,8 +171,8 @@ async fn with_password(
         return Err(refused);
     }
 
-    let stored = password_hash_of(handle, &user.id).await?;
-    let Some(stored) = stored else {
+    let stored = password_of(handle, &user.id).await?;
+    let Some((mark, stored)) = stored else {
         let _ = hash_password(password);
         return Err(bad_credentials());
     };
@@ -187,7 +189,96 @@ async fn with_password(
         return Err(bad_credentials());
     }
     done_trying(handle, &user, Tried::Right).await?;
-    Ok(user)
+    let mark = mark.map(|text| Mark {
+        text,
+        password: Some(stored),
+    });
+    Ok((user, mark))
+}
+
+/// What is stored for an invitation's code: the code and the role it was given
+/// for together, so it is no code at all once the account has another role,
+/// whatever changed it.
+fn digest_for_role(code: &str, role: &str) -> String {
+    digest(&["invitation", role, code].join("\n"))
+}
+
+/// The start of the id of every code somebody was shown for this account. The
+/// one who was shown it follows a colon, which marks what the code opens.
+fn shown_codes(user: &str) -> String {
+    format!("invite-{user}")
+}
+
+/// Whether an invitation still has a code that opens it.
+pub(crate) async fn has_living_invitation_code(handle: &Handle, user: &User) -> Result<bool> {
+    let mut response = handle
+        .conn()
+        .query(
+            "RETURN array::len(SELECT VALUE id FROM login_code
+                 WHERE user = type::record('app_user', $user)
+                   AND string::starts_with(<string> record::id(id), $shown)
+                   AND used_at IS NONE AND expires_at > time::now() AND attempts < $limit) > 0",
+        )
+        .bind(("user", user.id.clone()))
+        .bind(("shown", shown_codes(&user.id)))
+        .bind(("limit", MAX_CODE_ATTEMPTS))
+        .await
+        .map_err(AppError::from)?;
+    let living: Option<bool> = response.take(0).map_err(AppError::from)?;
+    Ok(living == Some(true))
+}
+
+/// One replaceable code for an account nothing else opens, shown to `by`, and
+/// so to whoever else could be signed in as them,
+/// separate from codes sent to the account's own address. The account is read
+/// again, at the version we authorised, and waits for the code from here on. A
+/// lock goes too: it counts wrong passwords, and there is no password.
+pub(crate) async fn invitation_code(
+    handle: &Handle,
+    user: &User,
+    by: &Principal,
+) -> Result<String> {
+    let shown = shown_codes(&user.id);
+    loop {
+        let code = six_digits();
+        let replaced: Option<bool> = handle
+            .guarded(concat!(
+                who_else_knows!(),
+                "LET $who = type::record('app_user', $user);
+                 LET $waits = (SELECT VALUE id FROM $who
+                     WHERE state IN ['invited', 'active'] AND version = $version AND !",
+                keeps_a_way_in!(),
+                " AND !",
+                is_signed_in!(),
+                ");
+                 IF array::len($waits) = 0 {
+                     THROW '{\"code\":\"identity.invitation_unavailable\"}';
+                 };
+                 LET $old = (SELECT id, code_hash FROM login_code WHERE user = $who
+                     AND string::starts_with(<string> record::id(id), $shown));
+                 LET $fresh = !($hash IN $old.code_hash);
+                 IF $fresh {
+                     DELETE $old.id;
+                     CREATE type::record('login_code',
+                             $shown + ':' + string::slice($mark, 6)) SET user = $who,
+                         code_hash = $hash, expires_at = <datetime>$expires;
+                     UPDATE $who SET state = 'invited', failed_attempts = 0, locked_until = NONE;
+                 };
+                 RETURN $fresh;",
+            ))
+            .bind("user", &user.id)
+            .bind("version", user.version)
+            .bind("shown", &shown)
+            .bind("from", given_by(by))
+            .bind("hash", digest_for_role(&code, &user.role))
+            .bind("expires", Utc::now() + Duration::minutes(CODE_MINUTES))
+            .run()
+            .await?
+            .answer()?;
+        if replaced == Some(true) {
+            return Ok(code);
+        }
+    }
 }
 
 /// Ask for a six-digit code. The code is returned to the caller, which hands it
@@ -393,24 +484,30 @@ pub async fn join_with_code(
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
-    open_one_step(handle, &user).await
+    open_one_step(handle, &user, None).await
 }
 
 /// Spend a code and receive a session.
 pub async fn sign_in_with_code(handle: &Handle, email: &str, code: &str) -> Result<Grant> {
     let mut ignored = false;
-    let user = with_code(handle, email, code, &mut ignored).await?;
-    open_one_step(handle, &user).await
+    let (user, mark) = with_code(handle, email, code, &mut ignored).await?;
+    open_one_step(handle, &user, mark.as_ref()).await
 }
 
 /// `locked` is set when this attempt is the one that took the account out of
 /// use, exactly as on the password door.
-async fn with_code(handle: &Handle, email: &str, code: &str, locked: &mut bool) -> Result<User> {
+async fn with_code(
+    handle: &Handle,
+    email: &str,
+    code: &str,
+    locked: &mut bool,
+) -> Result<(User, Option<Mark>)> {
     let email = normalise_email(email);
     let Some(user) = find_by_email(handle, &email).await? else {
         return Err(bad_credentials());
     };
     guard_can_sign_in(&user)?;
+    let shown = shown_codes(&user.id);
 
     // Every live code of this person takes the guess in the transaction that
     // looks the code up, and one past its five matches nothing (spec 080):
@@ -430,9 +527,14 @@ async fn with_code(handle: &Handle, email: &str, code: &str, locked: &mut bool) 
             "UPDATE login_code SET attempts += 1
                  WHERE user = type::record('app_user', $user)
                    AND used_at IS NONE AND expires_at > time::now();
+             LET $who = type::record('app_user', $user);
+             LET $pending = (SELECT VALUE id FROM $who WHERE state = 'invited' AND role = $role);
              LET $found = (SELECT record::id(id) AS id, created_at FROM login_code
                  WHERE user = type::record('app_user', $user)
-                   AND used_at IS NONE AND expires_at > time::now() AND code_hash = $hash
+                   AND used_at IS NONE AND expires_at > time::now()
+                   AND IF string::starts_with(<string> record::id(id), $shown)
+                       THEN code_hash = $for_role AND array::len($pending) > 0
+                       ELSE code_hash = $hash END
                    AND attempts <= $limit
                  ORDER BY created_at DESC LIMIT 1);
              IF array::len($found) = 0 {
@@ -440,28 +542,28 @@ async fn with_code(handle: &Handle, email: &str, code: &str, locked: &mut bool) 
                      AND attempts >= $limit;
              } ELSE {
                  UPDATE type::record('login_code', $found[0].id) SET used_at = time::now();
+                 UPDATE $who SET state = 'active' WHERE state = 'invited';
              };
              RETURN $found[0].id;",
         )
         .bind("user", &user.id)
         .bind("hash", digest(code))
+        .bind("role", &user.role)
+        .bind("for_role", digest_for_role(code, &user.role))
+        .bind("shown", &shown)
         .bind("limit", MAX_CODE_ATTEMPTS)
         .run()
         .await?;
     let spent: Option<String> = committed.answer()?;
-    if spent.is_none() {
+    let Some(spent) = spent else {
         *locked = false;
         return Err(bad_credentials());
-    }
-    // Signing in with a code proves the address, so an invitation is accepted
-    // by using it rather than by a second confirmation step.
-    handle
-        .conn()
-        .query("UPDATE type::record('app_user', $id) SET state = 'active' WHERE state = 'invited'")
-        .bind(("id", user.id.clone()))
-        .await
-        .and_then(|response| response.check())
-        .map_err(AppError::from)?;
-
-    Ok(user)
+    };
+    // A code sent to the address reached its person alone. One that was shown
+    // says to whom, or, made by an earlier build, only that it was.
+    let mark = spent.strip_prefix(&shown).map(|who| Mark {
+        text: mark_of_who_saw(who.strip_prefix(':').unwrap_or_default()),
+        password: None,
+    });
+    Ok((user, mark))
 }

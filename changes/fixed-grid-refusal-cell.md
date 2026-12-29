@@ -1,0 +1,1 @@
+- A quantity grid names the cell a refusal is about when the quantity is too large, and when the server names the cell itself.

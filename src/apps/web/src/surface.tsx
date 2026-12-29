@@ -32,6 +32,9 @@ import {
   type WireComponent,
 } from "./protocol";
 import { language, loadScreenWords, t } from "./i18n";
+import { draftKey, typedInto } from "./checks";
+import { GRID, draftsOf } from "./drafts";
+import { typingIn } from "./typing";
 import { headers, setToken, token } from "./session";
 import { describe, workspace } from "./workspace";
 import { toServer } from "./door";
@@ -98,6 +101,7 @@ const DOOR_SCREENS = new Set([
 function wayIn(body: unknown, asked: string): string {
   // The address that asks for the door opens the door: where a product's own
   // front page sends somebody who wants to sign in.
+  if (window.location.hash === "#sign-in-with-code") return "screen:auth.sign-in-with-code";
   if (askedForTheDoor()) return SIGN_IN;
   const front = (body as AppError | null)?.params?.front;
   const screen = typeof front === "string" && front ? `screen:${front}` : null;
@@ -106,7 +110,7 @@ function wayIn(body: unknown, asked: string): string {
 
 /** Whether the address asks for the door itself: `/#sign-in`. */
 function askedForTheDoor(): boolean {
-  return window.location.hash === "#sign-in";
+  return ["#sign-in", "#sign-in-with-code"].includes(window.location.hash);
 }
 
 /** The product's own page a stranger is sent to (Yerly's spec 027), when the
@@ -168,6 +172,7 @@ export function createSurface(
   const [components, setComponents] = createSignal<Component[]>([]);
   const [model, setModel] = createSignal<unknown>({});
   const [draft, setDraftState] = createSignal<Record<string, unknown>>({});
+  const drafts = draftsOf();
   /** The dialog a filled open asked to show, once its screen is the one on
    *  display. Empty while the person opened a dialog themselves. */
   const [openedDialog, setOpenedDialog] = createSignal<string | null>(null);
@@ -179,6 +184,37 @@ export function createSurface(
   // A refusal the server did not pin to a field belongs to the whole screen.
   // Without this it lands nowhere and the person is left looking at a form that
   // simply did not do anything, which is the worst kind of failure there is.
+  const [proof, setProof] = createSignal<{ finish: (ok: boolean) => void } | null>(null);
+  function prove(): Promise<boolean> {
+    proof()?.finish(false);
+    return new Promise(resolve => {
+      const question = { finish(ok: boolean) {
+        if (proof() !== question) return;
+        setProof(null);
+        resolve(ok);
+      }};
+      setProof(question);
+    });
+  }
+  // Never put credentials in the screen draft, history or retry queue.
+  async function verify(password: string, appCode: string): Promise<AppError | null> {
+    const message: ClientMessage = {
+      version: PROTOCOL_VERSION,
+      action: {
+        name: "auth.step_up",
+        surfaceId: surfaceId() ?? "",
+        sourceComponentId: "",
+        timestamp: new Date().toISOString(),
+        context: { password, appCode },
+      },
+    };
+    const response = await fetch(toServer("/api/v1/action"), {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify(message),
+    });
+    return response.ok ? null : errorOf(await response.json());
+  }
   const [notice, setNotice] = createSignal<AppError | null>(null);
   /** A list search that failed, by the rows' key. The first page stays; this
    *  is why, so the empty state is not read as "nothing matched". */
@@ -372,25 +408,26 @@ export function createSurface(
       // typing while the answer is on its way has just written. A palette open
       // starts clean too, even on the same screen and about: the words it was
       // opened with are the ones it must show.
-      if (
-        openedFromPalette ||
-        message.createSurface.surfaceId !== wasDrawn ||
-        aboutNow !== drawnAbout
-      ) {
-        setSearched({});
-      }
+      const sameRecord = message.createSurface.surfaceId === wasDrawn && aboutNow === drawnAbout;
+      if (openedFromPalette || !sameRecord) setSearched({});
       drawnAbout = aboutNow;
-      const same = applyingRefresh && message.createSurface.surfaceId === surfaceId();
+      const same = applyingRefresh && sameRecord;
       drawing = message.createSurface.surfaceId;
       drawn = [];
       arrived = [];
       bound = {};
-      if (message.createSurface.surfaceId !== surfaceId()) setAnswer(null);
+      // An invitation belongs only to this visit, even on another person's
+      // page with the same surface id.
+      if (message.createSurface.surfaceId !== surfaceId() || (!same && answer()?.oneTimeCode)) setAnswer(null);
       setSurfaceId(message.createSurface.surfaceId);
       if (same) return;
       setComponents([]);
       setModel({});
-      setDraftState({});
+      // A form can lead back to this very record. Its conversation was
+      // never part of the form, so keep the draft, including its identity.
+      setDraftState(sameRecord
+        ? Object.fromEntries(Object.entries(draft()).filter(([key]) => key.endsWith(".compose")))
+        : {});
       setErrors({});
       setFaults({});
       setBusy(false);
@@ -404,7 +441,11 @@ export function createSurface(
       for (const next of update.components) byId.set(next.id, next);
       arrived = [...byId.values()];
       drawn = fromWire(arrived);
-      setComponents(drawn);
+      // The root is keyed by object identity. A reread with the same
+      // controls must update the record without unmounting live editors.
+      if (!applyingRefresh || JSON.stringify(components()) !== JSON.stringify(drawn)) {
+        setComponents(drawn);
+      }
       return;
     }
     if ("updateDataModel" in message) {
@@ -511,16 +552,31 @@ export function createSurface(
     fromPalette = false,
     refused?: (error: AppError) => void,
     review?: import("./assistant-step").ReviewRequest,
+    proved = false,
   ): Promise<boolean> {
     // Every screen asked for is numbered, and a refresh is known by its own
     // number rather than by a flag: a person who pressed back while their
     // screen was being read again is going somewhere, not refreshing.
     const turn = action.startsWith("screen:") ? ++screenTurn : 0;
     const asRefresh = turn !== 0 && turn === refreshTurn;
-    if (turn !== 0 && !asRefresh) opened += 1;
+    if (turn !== 0 && !asRefresh) {
+      proof()?.finish(false);
+      opened += 1;
+    }
     // Where the person was when this action started. A screen opened while it
     // was being saved — back, a row, the menu — moves `opened`.
     const generation = opened;
+    // Whose the answer is (`drafts.ts`), and what the boxes held.
+    const mine = drafts.sent(from);
+    const typed = draft();
+    /** Where the answer leads, on this screen still. What was begun meanwhile
+     *  stays: the screen is read again under it, and only what was sent goes. */
+    const goOnwards = async (onwards: () => Promise<unknown>): Promise<void> => {
+      if (opened !== generation) return;
+      if (mine.alone()) return void (await onwards());
+      if (!mine.again()) emptyWhatWasSent(from, typed, context);
+      await refresh();
+    };
     if (!asRefresh) {
       setErrors({});
       setNotice(null);
@@ -647,7 +703,11 @@ export function createSurface(
     }
 
     if (!response.ok) {
-      const error = body as AppError;
+      const error = errorOf(body);
+      if (!proved && error.code === "identity.step_up_needed" && opened === generation && action !== "auth.step_up") {
+        if (!await prove()) return false;
+        return dispatch(action, context, after, from, fromPalette, refused, review, true);
+      }
       // Being told "you may not" is not an error to apologise for in small red
       // text: it is a screen, with what to do about it.
       if (response.status === 403 && action.startsWith("screen:")) {
@@ -664,18 +724,11 @@ export function createSurface(
       // refusals used to be written into a signal nobody read — no mark, no
       // sentence, no notice — and the person was left pressing a button that
       // did nothing at all.
-      const named = error.field;
-      if (
-        named !== undefined &&
-        drawn.some(
-          (component) =>
-            component.componentType === "Field" && component.properties?.field === named,
-        )
-      ) {
-        setErrors({ [named]: error });
-      } else {
-        setNotice(error);
-      }
+      //
+      // Nor is a box of another form's, or of a draft that was not sent.
+      const box = mine.left() ? undefined : boxFor(error.field, from);
+      if (box !== undefined) setErrors({ [box]: error });
+      else setNotice(error);
       return false;
     }
 
@@ -691,7 +744,7 @@ export function createSurface(
 
     if (unmade) {
       events.acted?.(action);
-      if (opened === generation) await goOn(after);
+      await goOnwards(() => goOn(after));
       setTold({ code: whyNotMade(outcome), waits: true, request: outcome.request });
       return true;
     }
@@ -741,7 +794,7 @@ export function createSurface(
         setNotice({ code: "shell.failed" });
         return false;
       }
-      if (opened === generation) await goOn(after);
+      await goOnwards(() => goOn(after));
       return true;
     }
     // A sign-in that waits for its second step (spec 031) answers with a
@@ -779,7 +832,7 @@ export function createSurface(
 
     // A record, kept for a form that shows part of its answer once.
     const record = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-    setAnswer(record);
+    if (opened === generation) setAnswer(record);
     events.acted?.(action);
     // What the action says it did, shown once the next screen is up.
     const said = record.said as Told | undefined;
@@ -808,8 +861,10 @@ export function createSurface(
     // wins over the screen's own `after`. Not when the person has already
     // opened another screen: back from a kind of business, pressed while
     // applying it was still being saved, was painted over by the kind again.
-    if (opened === generation) {
-      const next = screenNext(record);
+    noteWritten(context, record);
+    const next = screenNext(record);
+    // Nowhere to go is nothing drawn, unless what was sent has to be emptied.
+    if (next || after || mine.left()) await goOnwards(async () => {
       if (next) {
         tellIfNotShown(await dispatch(next.screen, next.about));
       } else if (after === BACK) {
@@ -828,9 +883,52 @@ export function createSurface(
             : undefined;
         tellIfNotShown(await dispatch(after, onwards));
       }
-    }
+    });
     if (said && typeof said.code === "string") setTold(said);
     return true;
+  }
+
+  /** Under which name a refusal is said at a box: the field's own, when the
+   *  form that was sent has a box for it, or the grid's for one of its cells. A
+   *  form beside it, closed or not, may have a box of the same name. */
+  function boxFor(field: string | undefined, from: string | undefined): string | undefined {
+    if (field === undefined) return undefined;
+    const sender = drawn.find((component) => component.id === from);
+    const form = sender?.componentType === "Form" || sender?.componentType === "Wizard";
+    const named = (form ? drawnUnder(sender.id) : drawn).some(
+      (component) => component.componentType === "Field" && component.properties?.field === field,
+    );
+    if (named) return field;
+    const cell = typeof sender?.properties?.matrix === "string" && /^(qty|cells)\b/.test(field);
+    return cell ? GRID : undefined;
+  }
+
+  /** Everything drawn inside this component, however deep. */
+  function drawnUnder(id: string): Component[] {
+    return drawn
+      .filter((component) => component.properties?.parent === id)
+      .flatMap((component) => [component, ...drawnUnder(component.id)]);
+  }
+
+  /** What was sent is saved: its boxes start again, except one typed in since. */
+  function emptyWhatWasSent(from: string | undefined, typed: Record<string, unknown>, context: unknown): void {
+    if (from === undefined) return;
+    const names = new Set<string>([
+      ...Object.keys((context ?? {}) as Record<string, unknown>),
+      ...drawnUnder(from).filter((component) => component.componentType === "Field").map(draftKey),
+    ]);
+    const now = draft();
+    const next = { ...now };
+    for (const name of names) if (name in now && now[name] === typed[name]) delete next[name];
+    setDraftState(next);
+  }
+
+  /** A write of this person's own moved the record's version. */
+  function noteWritten(context: unknown, answered: unknown): void {
+    const was = (context ?? {}) as { id?: unknown; version?: unknown };
+    const now = (answered ?? {}) as { id?: unknown; version?: unknown };
+    // An answer may be about another record, made from this one.
+    if (now.id === was.id) drafts.wrote(was.id, was.version, now.version);
   }
 
   /** After a write whose answer is not to be shown: where the screen says to
@@ -874,9 +972,16 @@ export function createSurface(
         asked.set("to", held.to);
       }
     }
-    const response = await fetch(toServer(`/api/v1/export/${screen}?${asked}`), { headers: headers() });
+    const generation = opened;
+    const requestFile = () => fetch(toServer(`/api/v1/export/${screen}?${asked}`), { headers: headers() });
+    let response = await requestFile();
+    if (response.status === 403 && opened === generation &&
+        errorOf(await response.clone().json()).code === "identity.step_up_needed") {
+      if (!await prove()) return false;
+      response = await requestFile();
+    }
     if (!response.ok) {
-      setNotice((await response.json()) as AppError);
+      setNotice(errorOf(await response.json()));
       return false;
     }
     const named = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "");
@@ -1099,11 +1204,16 @@ export function createSurface(
    * through a link — says the new one, and the next correction carries the
    * new version. A refusal is handed back to the box instead of being put on
    * the screen: it belongs beside the value that was refused, and the box
-   * stays open with what the person typed.
+   * stays open with what the person typed. The version the save made goes
+   * back too, so what is typed next is typed over that one.
    */
-  async function correct(action: string, context: Record<string, unknown>): Promise<AppError | null> {
+  async function correct(
+    action: string,
+    context: Record<string, unknown>,
+  ): Promise<{ error?: AppError; version?: unknown }> {
     setNotice(null);
     setTold(null);
+    const generation = opened;
     const retry = retryHeaders(action, "correct", context);
     const payload: ClientMessage = {
       version: PROTOCOL_VERSION,
@@ -1128,15 +1238,18 @@ export function createSurface(
         setToken(null);
         events.signedOut?.();
         await dispatch(SIGN_IN);
-        return null;
+        return {};
       }
-      if (!response.ok) return body as AppError;
+      if (!response.ok) return { error: body as AppError };
       const waits = unmade && outcome.became === "waiting";
-      if (unmade && !waits) return { code: whyNotMade(outcome) } as AppError;
+      if (unmade && !waits) return { error: { code: whyNotMade(outcome) } };
+      const made = { version: waits ? undefined : (body as { version?: unknown } | null)?.version };
+      drafts.wrote(context.id, context.version, made.version);
       events.acted?.(action);
-      await again();
+      if (generation !== opened) return made;
+      await refresh();
       if (waits) setTold({ code: whyNotMade(outcome), waits, request: outcome.request });
-      return null;
+      return made;
     } finally {
       if (!settled) retry.finish("uncertain");
     }
@@ -1353,9 +1466,16 @@ export function createSurface(
     ask,
     tell: (error) => setNotice(error),
     again: () => void again(),
+    refresh: () => void refresh(),
+    began: drafts.began,
+    left: drafts.left,
+    since: drafts.since,
     find: (id) => components().find((component) => component.id === id),
     draft,
-    setDraft: (field, value) => setDraftState({ ...draft(), [field]: value }),
+    setDraft: (field, value) => {
+      drafts.began();
+      setDraftState(typedInto(draft(), field, value));
+    },
     openedDialog,
     closeOpenedDialog: dropHeld,
     highlight,
@@ -1367,6 +1487,7 @@ export function createSurface(
       // The box is marked by the drawing, so this asks for it after the mark
       // is there (the accessibility audit).
       queueMicrotask(() => {
+        if (typingIn()) return;
         const marked = Array.from(document.querySelectorAll<HTMLElement>('[aria-invalid="true"]'));
         (marked.find((element) => element.offsetParent !== null) ?? marked[0])?.focus();
       });
@@ -1383,8 +1504,13 @@ export function createSurface(
    *  somebody who has left. */
   function offered(component: Component): boolean {
     const p = component.properties ?? {};
-    if (typeof p.when === "string" && !isSet(atPath(model(), p.when))) return false;
-    if (typeof p.unless === "string" && isSet(atPath(model(), p.unless))) return false;
+    // A choice can select a branch of a server-supplied permissions map.
+    const resolve = (path: string) => path.replace(/\{(\w+)\}/g, (_, name: string) => {
+      const field = components().find(c => c.componentType === "Field" && c.properties?.field === name);
+      return String(draft()[name] ?? field?.properties?.default ?? "").replaceAll("~", "~0").replaceAll("/", "~1");
+    });
+    if (typeof p.when === "string" && !isSet(atPath(model(), resolve(p.when)))) return false;
+    if (typeof p.unless === "string" && isSet(atPath(model(), resolve(p.unless)))) return false;
     return true;
   }
 
@@ -1422,16 +1548,20 @@ export function createSurface(
     apply,
     dispatch,
     send: ctx.send,
+    /** The screen on display read again, with what was typed into it kept. */
+    refresh,
     start,
     navigation,
     view,
     notice,
+    proof,
+    verify,
     told,
     model,
     components,
     surfaceId,
     // What the screen on display is about, for drawing it again: the
-    // language switch asks for the same screen about the same record.
+    // company switch asks for the same screen about the same record.
     about: () => about,
     /** Remember a filled open before its screen is asked for. */
     holdOpen,

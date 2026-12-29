@@ -8,7 +8,9 @@ use crate::registry::{ActionDef, ActionKind};
 use crate::second_step;
 
 use super::grants::{delegate, give, note_delegation, person_for_the_screen, recall, take};
-use super::shared::{ById, PERSON, asked_first, guard_authority, guard_password, out, read};
+use super::shared::{
+    ById, PERSON, asked_first, guard_authority, guard_password, guard_way_in, out, read,
+};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -75,8 +77,9 @@ pub const MODULE_ACCESS: &str = "identity.module_access";
 /// The work each runs in the approving transaction, the same writes the
 /// actions make: a role or an account changed ends every session the person
 /// holds, an owner who is closed or stops being one ends every delegation that
-/// named them (spec 149), and the database's own rules
-/// (the last owner, a leader never narrowed) refuse it there as they do here.
+/// named them (spec 149) and what they hold of other accounts, and the
+/// database's own rules (the last owner, a leader never narrowed) refuse it
+/// there as they do here.
 /// What cannot join the transaction, the chain's lapses and the closed
 /// account's mail grant, `approvals.decide` writes once it commits.
 pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
@@ -85,32 +88,46 @@ pub fn sensitive_effects() -> Vec<crate::approval::EffectDef> {
             action: "identity.set_role",
             subject: ROLE_CHANGE,
             summary: "Change a person's role and end the sessions they hold",
-            body: "
+            body: concat!(
+                "
                 LET $who = type::record('app_user', $about);
+                LET $acting = [$asker, $decider];
+                LET $becomes = $input.role;
+                ",
+                identity::end_ways_in_of_the_old_role!(),
+                "
                 UPDATE $who SET role = $input.role,
                     modules = IF $input.role IN ['owner', 'manager'] THEN NONE ELSE modules END,
                     delegation = IF $input.role = 'manager' THEN delegation ELSE NONE END,
                     version += 1;
-                UPDATE session SET revoked_at = time::now()
-                    WHERE user = $who AND revoked_at IS NONE;
                 IF $input.role != 'owner' {
                     UPDATE app_user SET delegation = NONE, version += 1
                         WHERE delegation.owner = $about;
                 };
-            ",
+                IF $was = 'owner' AND $input.role != 'owner' {",
+                identity::end_what_a_former_owner_holds!(),
+                "};
+            "
+            ),
         },
         crate::approval::EffectDef {
             action: "identity.disable",
             subject: ACCOUNT_CLOSED,
             summary: "Close a person's account and end the sessions they hold",
-            body: "
+            body: concat!(
+                "
                 LET $who = type::record('app_user', $about);
+                LET $acting = [$asker, $decider];
                 UPDATE $who SET state = 'disabled', version += 1;
                 UPDATE session SET revoked_at = time::now()
                     WHERE user = $who AND revoked_at IS NONE;
                 UPDATE app_user SET delegation = NONE, version += 1
                     WHERE delegation.owner = $about;
-            ",
+                IF (SELECT VALUE role FROM $who)[0] = 'owner' {",
+                identity::end_what_a_former_owner_holds!(),
+                "};
+            "
+            ),
         },
         crate::approval::EffectDef {
             action: "identity.set_modules",
@@ -257,6 +274,56 @@ pub async fn may_mail_an_invitation(ctx: &Ctx) -> Result<bool> {
     Ok(true)
 }
 
+async fn invitation_answer(ctx: &Ctx, user: &identity::User) -> Result<serde_json::Value> {
+    let mut answer = out(user)?;
+    // The registry redacts these fields. A repeated write answers only the id.
+    answer["oneTimeCode"] = identity::invitation_code(ctx.handle(), user, ctx.principal())
+        .await?
+        .into();
+    answer["minutes"] = identity::CODE_MINUTES.into();
+    answer["secretLink"] = "/#sign-in-with-code".into();
+    Ok(answer)
+}
+
+/// How somebody gets in next, whoever reads the page.
+struct NextWayIn {
+    /// Nothing opens the account, and no mail can carry a code: it has to be
+    /// shown to somebody who may let them in.
+    shown: bool,
+    /// Nothing opens it, and a code comes by mail when they ask.
+    mailed: bool,
+    /// The only way back is a code that nobody here will be able to show them:
+    /// said while they are still in, and once they are out.
+    server: bool,
+    /// They are out, a code lets them in, and a code from their authenticator
+    /// app is asked for after it.
+    app: bool,
+}
+
+async fn next_way_in(ctx: &Ctx, user: &identity::User) -> Result<NextWayIn> {
+    let ways = identity::ways_in(ctx.handle(), &user.id).await?;
+    let bare = user.state()?.may_sign_in() && !ways.keeps;
+    let mails = bare && crate::mail_server::through(ctx.handle()).await?.is_some();
+    // An owner is let in by another owner. One who is in now helps somebody
+    // who is out; for somebody still in, only one who will be able to come
+    // back counts.
+    let server = if bare && !mails && user.role()? == Role::Owner {
+        let others = identity::other_owners(ctx.handle(), &user.id).await?;
+        !(others.comes_back || (others.now && !ways.signed_in))
+    } else {
+        false
+    };
+    Ok(NextWayIn {
+        shown: bare && !mails && !ways.signed_in,
+        mailed: mails && !ways.signed_in,
+        server,
+        app: bare
+            && !ways.signed_in
+            && second_step::has_app(ctx.handle(), &user.id).await?
+            && second_step::is_asked_of(ctx.handle(), &user.id).await?,
+    })
+}
+
 pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
     vec![
         ActionDef {
@@ -293,6 +360,26 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
             },
         },
         ActionDef {
+            name: "identity.renew_invitation",
+            permission: "identity.write",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Replace an unaccepted invitation code when mail is unavailable",
+            personal: PERSON,
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let args: ById = read(input)?;
+                    let user = identity::get_by_id(ctx.handle(), &args.id).await?;
+                    guard_way_in(&ctx, &user)?;
+                    if !ctx.principal().is_person() || !next_way_in(&ctx, &user).await?.shown {
+                        return Err(AppError::forbidden("identity.invitation_unavailable"));
+                    }
+                    invitation_answer(&ctx, &user).await
+                })
+            },
+        },
+        ActionDef {
             name: "identity.invite",
             permission: "identity.write",
             kind: ActionKind::Write,
@@ -316,7 +403,7 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                     if crate::plan::adds_a_seat(crate::plan::state_of(&ctx, &args.email).await?) {
                         crate::plan::ensure_seat(&ctx).await?;
                     }
-                    let user = identity::create_user(
+                    let (user, created) = identity::create_or_find(
                         ctx.handle(),
                         NewUser {
                             name: args.name.unwrap_or_else(|| args.email.clone()),
@@ -333,6 +420,9 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                     // and how to get in. No code in it — a code lasts minutes,
                     // and an invitation is read tomorrow.
                     let through = crate::mail_server::through(ctx.handle()).await?;
+                    if created && ctx.principal().is_person() && through.is_none() {
+                        return invitation_answer(&ctx, &user).await;
+                    }
                     if let Some(through) = through
                         && may_mail_an_invitation(&ctx).await?
                     {
@@ -355,7 +445,9 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                             crate::i18n::in_every_language(body_code, &params),
                         );
                     }
-                    out(&user)
+                    let mut answer = out(&user)?;
+                    answer["next"] = serde_json::json!({"screen": "screen:identity.people"});
+                    Ok(answer)
                 })
             },
         },
@@ -417,7 +509,9 @@ pub(super) fn seats_and_invitations() -> Vec<ActionDef> {
                     } else {
                         Vec::new()
                     };
-                    let user = identity::set_role(ctx.handle(), &args.email, args.role).await?;
+                    let user =
+                        identity::set_role_by(ctx.handle(), &args.email, args.role, ctx.actor())
+                            .await?;
                     if let Some(dropped) = lapse {
                         identity::note_delegation_lapsed(
                             ctx.handle(),
@@ -453,14 +547,18 @@ pub(super) fn set_password() -> Vec<ActionDef> {
                 let target = identity::get_user(ctx.handle(), &args.email).await?;
                 // Setting somebody's password is signing in as them. A
                 // manager who could do it to an owner could become one.
-                guard_authority(&ctx, &target, None)?;
+                guard_way_in(&ctx, &target)?;
                 // A closed account is opened by a password, which is a
                 // seat the same as inviting them again.
                 if crate::plan::adds_a_seat(Some(target.state()?)) {
                     crate::plan::ensure_seat(&ctx).await?;
                 }
-                let user =
-                    identity::set_password(ctx.handle(), &args.email, &args.password).await?;
+                let me = ctx.principal();
+                let user = if me.user == target.id {
+                    identity::choose_password(ctx.handle(), me, &args.password).await?
+                } else {
+                    identity::give_password(ctx.handle(), &target, &args.password, me).await?
+                };
                 out(&user)
             })
         },
@@ -498,7 +596,26 @@ pub(super) fn person_and_second_step() -> Vec<ActionDef> {
                     let args: ById = read(input)?;
                     let person = identity::get_by_id(ctx.handle(), &args.id).await?;
                     let second = second_step::has_app(ctx.handle(), &person.id).await?;
-                    let mut shown = person_for_the_screen(&ctx, &person, second)?;
+                    let last = identity::is_the_last_owner(ctx.handle(), &person).await?;
+                    let mut shown = person_for_the_screen(&ctx, &person, second, last)?;
+                    // The role choices already require identity.write and authority over this person.
+                    let lets_in = shown["roles"].is_array() && guard_way_in(&ctx, &person).is_ok();
+                    let next = next_way_in(&ctx, &person).await?;
+                    let renews = lets_in && ctx.principal().is_person() && next.shown;
+                    shown["mayRenewInvitation"] = renews.into();
+                    // What is left to do for somebody nothing opens the door
+                    // to: a changed role ends a code, and so do ten minutes.
+                    shown["needsFreshCode"] = (renews
+                        && !identity::has_living_invitation_code(ctx.handle(), &person).await?)
+                        .into();
+                    shown["asksForACode"] = next.mailed.into();
+                    // No other owner can let this one in: the server can.
+                    shown["needsTheServer"] = next.server.into();
+                    // A fresh code alone does not open an account whose app is
+                    // asked for after it: an owner takes the app away, or the
+                    // server where no owner is left to.
+                    shown["asksForTheApp"] = (next.app && !next.server).into();
+                    shown["appNeedsTheServer"] = (next.app && next.server).into();
                     if may_disable(&ctx, &person).await? {
                         shown["mayDisable"] = serde_json::Value::Bool(true);
                     }
@@ -684,10 +801,11 @@ pub(super) fn modules_and_accounts() -> Vec<ActionDef> {
                     } else {
                         Vec::new()
                     };
-                    let user = identity::set_state(
+                    let user = identity::set_state_by(
                         ctx.handle(),
                         &args.email,
                         identity::UserState::Disabled,
+                        ctx.actor(),
                     )
                     .await?;
                     note_delegations_ended(&ctx, ending).await?;

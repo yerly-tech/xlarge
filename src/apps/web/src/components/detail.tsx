@@ -1,9 +1,23 @@
 // One record read, its values corrected in place. Moved out of renderer.tsx (spec 213, 1D).
+//
+// A box corrected in place, from its opening to its closing, is one `Draft`:
+//
+//   state   | typed in | Enter                    | left                     | Escape | answer: saved                | answer: refused, or none came
+//   --------|----------|--------------------------|--------------------------|--------|------------------------------|------------------------------
+//   at rest | typed    | closed                   | closed                   | closed | -                            | -
+//   typed   | typed    | sending                  | sending, unless this was | closed | -                            | -
+//           |          |                          | just answered            |        |                              |
+//   sending | sending  | what stands there now is | the same as Enter        | closed | closed when it holds what    | typed, with the reason said;
+//           |          | sent next, when it is    |                          |        | was sent; else typed, and    | what was asked for next is
+//           |          | not what is being sent   |                          |        | what was asked for next goes | sent all the same
+//
+// An answer finds its own `Draft` or nothing: a box closed, or closed and
+// opened again, is not the one that was sent.
 
-import { createMemo, createSignal } from "solid-js";
+import { createMemo, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { type AppError, type Component } from "../protocol";
-import { draftKey, refusals, withDefaults } from "../checks";
+import { draftKey, refusals, typedInto, withDefaults } from "../checks";
 import { Icon } from "../icons";
 import { type RenderContext, value, type Shape, cell, linkWord, Cell } from "../renderer";
 import { Field } from "./field";
@@ -18,6 +32,24 @@ import { Field } from "./field";
 type Edit = Record<string, unknown> & { input: string; field?: string };
 
 type Row = Shape & { label: string; edit?: Edit };
+
+/** One opening of a box. `value` and `version` are what the person changes:
+ *  the record's when it opened, for the screen is read again under it, and
+ *  after a save of its own what that save made. `shown` is how the page writes
+ *  that value. */
+type Draft = {
+  value: unknown;
+  shown: unknown;
+  version: unknown;
+  /** The version the page showed until this box's own last save. */
+  before?: { version: unknown };
+  /** What is on its way. The box is sending while there is one. */
+  sent?: Record<string, unknown>;
+  /** What stood there when it was asked to save again meanwhile. */
+  next?: Record<string, unknown>;
+  /** What was last sent and not saved. */
+  tried?: { value: unknown; version: unknown };
+};
 
 /** The formats a row of dates is written in. */
 const DATES = new Set(["date", "datetime", "month_day"]);
@@ -133,12 +165,16 @@ function Said(props: {
  * A value that is corrected by clicking it (spec 009).
  *
  * The click opens the box a form would have for it, holding the value as it
- * is. Enter, or leaving the box, saves that one field at the version the
- * screen was read at; Escape puts it back. Nothing changed is nothing sent, so
- * a look inside the box writes no version and no line of history. A refusal is
+ * is. Enter, or leaving the box, saves that one field; Escape puts it back.
+ * Nothing typed is nothing sent and nothing asked, so a look inside the box
+ * writes no version and no line of history, whatever a colleague saved
+ * meanwhile. Something typed over a value that changed since the box opened is
+ * sent at the version it opened at, which the server refuses. A refusal is
  * said under the box, which stays open with what was typed; a value somebody
  * else changed first says so in the module's words, with a way to open the
- * record again as it is now.
+ * record again as it is now. Typed on in while its save is on its way, the box
+ * stays open and goes on from what was saved. The states are at the top of this
+ * file.
  */
 function Correctable(props: {
   row: Row;
@@ -153,15 +189,15 @@ function Correctable(props: {
   const [held, setHeld] = createSignal<Record<string, unknown>>({});
   const [refused, setRefused] = createSignal<AppError | null>(null);
   const [saving, setSaving] = createSignal(false);
-  // What was last sent and refused: leaving the box again says it once.
-  let tried: { value: unknown } | null = null;
-  // Plain flags rather than signals, read by the event handlers: a box taken
-  // out of the page gives up its focus on the way out, and that is not the
-  // person leaving it. Escape closed the box, the browser said the focus had
-  // gone, and what Escape was meant to throw away was saved.
-  let closing = false;
-  let sending = false;
+  // The open box. Kept beside the signals and read by the event handlers: a box
+  // taken out of the page gives up its focus on the way out, and that is not
+  // the person leaving it.
+  let draft: Draft | null = null;
   let area: HTMLDivElement | undefined;
+  // Drawn again from other controls, the box goes: that is no leaving either.
+  onCleanup(() => {
+    draft = null;
+  });
 
   const box = (): Component => ({
     id: `${props.row.field}.edit`,
@@ -173,13 +209,16 @@ function Correctable(props: {
   const local: RenderContext = {
     ...props.ctx,
     draft: held,
+    setDraft: (field, typed) => {
+      props.ctx.began();
+      setHeld(typedInto(held(), field, typed));
+    },
     // The saved record may have left the list of new choices. Keep its
     // label only while this box still holds that record.
     draftNames: () =>
       edit().input === "record" && same(held()[name()], current())
         ? { [name()]: String(props.record[props.row.field] ?? "") }
         : {},
-    setDraft: (field, typed) => setHeld({ ...held(), [field]: typed }),
     errors: () => {
       const said = refused();
       return said ? { [name()]: said } : {};
@@ -197,10 +236,11 @@ function Correctable(props: {
 
   function begin(): void {
     const component = box();
-    setHeld({ [draftKey(component)]: current() });
+    draft = { value: current(), shown: current(), version: props.record.version };
+    props.ctx.began();
+    setHeld({ [draftKey(component)]: draft.value });
     setRefused(null);
-    tried = null;
-    closing = false;
+    setSaving(false);
     setOpen(true);
     // The box has the cursor at once, as a dialog's first box has.
     queueMicrotask(() => {
@@ -211,49 +251,74 @@ function Correctable(props: {
   }
 
   function close(): void {
-    closing = true;
+    // The keyboard goes back to the value, unless it already went elsewhere.
+    const place = area?.contains(document.activeElement) ? area.parentElement : null;
+    draft = null;
     setOpen(false);
     setRefused(null);
+    queueMicrotask(() => place?.querySelector<HTMLElement>("button, [role=button]")?.focus());
   }
 
-  async function save(): Promise<void> {
-    if (closing || sending) return;
+  /** Save what `text` holds, which is what the box held when it was asked. */
+  async function save(text = held(), leaving = false): Promise<void> {
+    const mine = draft;
+    if (!mine) return;
     const fields = [box()];
+    const key = draftKey(fields[0]!);
+    if (mine.sent) {
+      mine.next = same(text[key], mine.sent[key]) ? undefined : text;
+      return;
+    }
+    // Closed only on what was asked about: what was typed since stays.
+    const done = () => {
+      if (same(held()[key], text[key])) close();
+    };
+    // Nothing typed, or typed back to what it was.
+    if (!mine.before && same(text[key], mine.value)) return done();
     // The box's own checks first, on the box, the way a form's are.
-    const checked = Object.values(refusals(fields, held()))[0];
+    const checked = Object.values(refusals(fields, text))[0];
     if (checked) {
       setRefused(checked);
       return;
     }
-    const typed = withDefaults(fields, held())[name()];
-    if (same(typed, current())) {
-      close();
-      return;
-    }
-    if (tried && same(typed, tried.value)) return;
-    sending = true;
+    const typed = withDefaults(fields, text)[name()];
+    // A page not read again since this box's own save shows what was there
+    // before it: typing that again is a change.
+    const fresh = !mine.before || props.record.version !== mine.before.version;
+    if ((mine.before && same(typed, mine.value)) || (fresh && same(typed, current()))) return done();
+    // The same value still: another field of the record may have moved on,
+    // often by this person's own last correction, and that is no conflict.
+    const version = fresh && same(current(), mine.shown) ? props.record.version : props.ctx.since(props.record.id, mine.version);
+    // Enter asks again, whatever came of it before. Leaving says it once.
+    if (leaving && mine.tried && same(typed, mine.tried.value) && mine.tried.version === version) return;
+    mine.sent = text;
     setSaving(true);
-    let answer: AppError | null;
-    try {
-      answer = await props.ctx.correct(props.update, {
+    const saved = await props.ctx
+      .correct(props.update, {
         id: props.record.id,
-        version: props.record.version,
+        version,
         // An emptied box clears the value (contract rule 17).
         [name()]: typed === "" || typed === undefined ? null : typed,
-      });
-    } catch {
-      answer = { code: "db.unreachable" };
-    } finally {
-      sending = false;
-      setSaving(false);
+      })
+      .catch((): Awaited<ReturnType<RenderContext["correct"]>> => ({ error: { code: "db.unreachable" } }));
+    if (draft !== mine) return;
+    const next = mine.next;
+    mine.sent = mine.next = undefined;
+    setSaving(false);
+    setRefused(saved.error ?? null);
+    if (saved.error) {
+      mine.tried = { value: typed, version };
+    } else {
+      const now = props.record.version;
+      const read = saved.version === undefined ? now !== version : now === saved.version;
+      mine.value = typed;
+      mine.shown = read ? current() : typed;
+      mine.version = saved.version ?? now;
+      mine.before = { version };
+      mine.tried = undefined;
     }
-    if (answer) {
-      tried = { value: typed };
-      setRefused(answer);
-      return;
-    }
-    // Saved: the screen is being read again, and this box goes with it.
-    close();
+    if (next) return save(next);
+    if (!saved.error) done();
   }
 
   return (
@@ -358,7 +423,11 @@ function Correctable(props: {
           // search beside it are one box.
           const next = event.relatedTarget;
           if (next instanceof Node && area?.contains(next)) return;
-          void save();
+          // Nor is a dialog that opened by itself and took the cursor: it
+          // gives it back, and half a number is not saved meanwhile.
+          const dialog = next instanceof Element ? next.closest("[role=dialog]") : null;
+          if (dialog && !dialog.contains(area ?? null)) return;
+          void save(held(), true);
         }}
       >
         <Field component={box()} ctx={local} />

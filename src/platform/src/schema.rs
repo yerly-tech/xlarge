@@ -965,16 +965,19 @@ async fn record_applied(
              }};"
         ));
     }
+    // Name the table at the write too. With `UPSERT $key`, SurrealDB 4.1
+    // plans for a write to any table and reads the whole workspace's
+    // fields, events and views again for every schema file.
     crate::db::again_on_conflict_for(crate::db::SCHEMA_RETRY_FOR, || async {
         let mut response = handle.conn().query(format!(
             "IF true {{
-                LET $key = type::record('_schema_version', $module);
+                LET $key = type::record('{VERSION_TABLE}', $module);
                 LET $version = $row.definitions_version ?? $row.version;
                 IF ($key.version ?? 0) > $version OR ($key.definitions_version ?? 0) > $version {{ RETURN 'newer'; }};
                 IF $key.version != $before.version OR $key.fingerprint != $before.fingerprint
                    OR $key.applied_at != $before.applied_at {{ RETURN 'changed'; }};
                 {checks}
-                UPSERT $key CONTENT $row;
+                UPSERT type::record('{VERSION_TABLE}', $module) CONTENT $row;
                 RETURN 'written';
             }};"))
             .bind(("module", record.applied.module.clone()))

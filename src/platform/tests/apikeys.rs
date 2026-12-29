@@ -46,8 +46,11 @@ async fn ready() -> Result<(Db, Handle)> {
     Ok((db, handle))
 }
 
+/// A key a person made for themselves.
 async fn a_key(db: &Db, person: &str, name: &str) -> Result<apikeys::Made> {
-    let ctx = Ctx::system(db, &Store::in_memory(), "acme").await?;
+    let handle = db.tenant(&TenantId::parse("acme")?).await?;
+    let grant = identity::sign_in(&handle, person, "a long enough password").await?;
+    let ctx = Ctx::open(db, &Store::in_memory(), "acme", &grant.token).await?;
     apikeys::add(
         &ctx,
         NewKey {

@@ -245,9 +245,14 @@ pub async fn check_restored_users(handle: &Handle) -> Result<()> {
 /// Invite someone. Safe to run twice: an e-mail already here is returned as it
 /// is, so seeding a tenant's first owner is not a one-shot command.
 pub async fn create_user(handle: &Handle, input: NewUser) -> Result<User> {
+    create_or_find(handle, input).await.map(|(user, _)| user)
+}
+
+/// Only the call that actually created the account may hand over a code.
+pub(crate) async fn create_or_find(handle: &Handle, input: NewUser) -> Result<(User, bool)> {
     let email = normalise_email(&input.email);
     if let Some(existing) = find_by_email(handle, &email).await? {
-        return Ok(existing);
+        return Ok((existing, false));
     }
 
     let hash = match input.password.as_deref() {
@@ -274,5 +279,6 @@ pub async fn create_user(handle: &Handle, input: NewUser) -> Result<User> {
         .await
         .map_err(AppError::from)?;
     let row: Option<User> = response.take(0).map_err(AppError::from)?;
-    row.ok_or_else(|| AppError::internal("identity.not_created"))
+    row.map(|user| (user, true))
+        .ok_or_else(|| AppError::internal("identity.not_created"))
 }

@@ -88,12 +88,13 @@ pub async fn apply_matrix(ctx: &Ctx, input: ApplyMatrix) -> Result<Order> {
 /// is refused before any line is written.
 fn filled(cells: &[MatrixCell]) -> Result<Vec<MatrixCell>> {
     let mut wanted = Vec::new();
-    for cell in cells {
+    for (index, cell) in cells.iter().enumerate() {
         if cell.qty.is_zero() {
             continue;
         }
         if cell.qty.is_sign_negative() {
-            return Err(AppError::new("purchase.quantity_must_be_positive").on_field("qty"));
+            return Err(AppError::new("purchase.quantity_must_be_positive")
+                .on_field(format!("cells.{index}.qty")));
         }
         wanted.push(cell.clone());
     }

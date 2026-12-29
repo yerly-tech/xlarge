@@ -42,7 +42,7 @@ export type PaletteEntry = {
 };
 
 export type Workspace = {
-  person: { email: string; role: string };
+  person: { name?: string | null; email: string; role: string };
   workspace: {
     key: string;
     name: string;

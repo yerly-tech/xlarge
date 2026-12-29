@@ -1223,6 +1223,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          which nothing outside the crate sets",
     ),
     (
+        "platform/src/apikeys.rs",
+        "concat",
+        "`concat!` takes literals alone, or the compiler refuses it: a key's row \
+         and the rule that says whether it still opens anything; its id is bound",
+    ),
+    (
         "platform/src/approval.rs",
         "WRITE_REQUESTS",
         "a `const &str` of this file: a request's CREATE and its steps', one per \
@@ -1449,6 +1455,58 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          compare ended; the account and the limit are bound (spec 080)",
     ),
     (
+        "platform/src/connector/consent.rs",
+        "concat",
+        "`concat!` takes literals alone, or the compiler refuses it: the rule \
+         that says who else may be in the session, and the connector's rows; \
+         every value is bound",
+    ),
+    (
+        "platform/src/identity/sessions.rs",
+        "concat",
+        "`concat!` takes literals alone, or the compiler refuses it: whether a \
+         key still opens anything; its id is bound",
+    ),
+    (
+        "platform/src/identity/sign_in.rs",
+        "concat",
+        "`concat!` takes literals alone, or the compiler refuses it: the two \
+         questions `users.rs` asks about an account; every value is bound",
+    ),
+    (
+        "platform/src/identity/users.rs",
+        "concat",
+        "`concat!` takes literals alone, or the compiler refuses it: the same \
+         two questions, and what the other owners have to get in with; the \
+         account and whether mail is sent are bound",
+    ),
+    (
+        "platform/src/identity/users.rs",
+        "ends",
+        "a `&'static str` the macros of this file put together from literals: \
+         what a change of role or a permission ends; the account, the role and \
+         the owners it spares are bound or read there",
+    ),
+    (
+        "platform/src/identity/users.rs",
+        "former",
+        "a `&'static str` the macros of this file put together from literals: \
+         what an owner who is one no more holds of others; the account and \
+         whether mail is sent are bound",
+    ),
+    (
+        "platform/src/identity/users.rs",
+        "mark",
+        "one of three `&'static str` literals that say who else knows a \
+         password; the session, the setter and the account are bound",
+    ),
+    (
+        "platform/src/identity/users.rs",
+        "set",
+        "one of two `&'static str` literals `store_more` is handed: the \
+         permissions or the delegation; its value is bound",
+    ),
+    (
         "platform/src/index_build.rs",
         "start_statement(index)",
         "the complete DEFINE INDEX statement from a compiled schema file, \
@@ -1517,6 +1575,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          `&'static str` — so a `String` built from a request cannot be one, and \
          the compiler is what says so rather than this list. Every value in the \
          conditions travels as a bound parameter",
+    ),
+    (
+        "platform/src/passkey.rs",
+        "concat",
+        "`concat!` takes literals alone, or the compiler refuses it: the rule \
+         that says who else may be in the session, and the new passkey's row; \
+         every value is bound",
     ),
     (
         "platform/src/pay.rs",
@@ -1650,6 +1715,13 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          open, one of two `&'static str` keeps chosen by whether the account \
          is setting an app up, and `identity::OPEN_SESSION`; the person, the \
          step, the sign-in and the session are bound (spec 080)",
+    ),
+    (
+        "platform/src/second_step.rs",
+        "concat",
+        "`concat!` takes literals alone, or the compiler refuses it: the rule \
+         that says who else may be in the session, and the app's row; every \
+         value is bound",
     ),
     (
         "platform/src/series.rs",

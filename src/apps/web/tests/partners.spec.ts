@@ -61,6 +61,7 @@ test("a rule the server keeps is shown on the field that broke it", async ({ pag
   await nameField.fill("   ");
   await page.getByRole("button", { name: text("action.save") }).click();
 
+  await expect(nameField).toBeFocused();
   await expect(nameField).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByText(text("db.invalid_value"))).toBeVisible();
 });
@@ -162,8 +163,23 @@ test("a partner's name is corrected by clicking it, and a member of staff only r
   );
   await correctName.click();
   const box = page.getByLabel(text("partners.field.name"), { exact: true });
+  // Hold the reread until the next editor contains unsaved text.
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/v1/action", async route => {
+    if (route.request().postDataJSON().action?.name === "screen:partners.partner") await delayed;
+    await route.continue();
+  });
   await box.fill(right);
   await box.press("Enter");
+  await page.getByTitle(text("detail.correct").replace("{field}", text("partners.field.phone")), { exact: true }).click();
+  const phone = page.getByLabel(text("partners.field.phone"), { exact: true });
+  await phone.fill("012345");
+  release();
+  await expect(page.getByRole("heading", { name: right })).toBeVisible();
+  await expect(phone).toHaveValue("012345");
+  await expect(phone).toBeFocused();
+  await phone.press("Escape");
   await expect(page.getByRole("heading", { name: right })).toBeVisible();
   await expect(page.getByRole("cell", { name: text("audit.action.partners.update"), exact: true })).toHaveCount(1);
 
