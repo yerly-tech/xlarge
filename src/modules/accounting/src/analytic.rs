@@ -380,12 +380,21 @@ async fn account_by_code(
 }
 
 /// The company of the document a distribution names: `invoice:<id>` as the
-/// books name it, with what part of it is meant after that
-/// (`supplier_invoice:<id>:cost`), or the bare id. None when no such record is
-/// there.
+/// books name it, with what part of it is meant around the id
+/// (`supplier_invoice:<id>:cost`, `closing:return:<id>:0`), or the bare id. None
+/// when no such record is there.
 pub(crate) async fn document_company(handle: &Handle, document: &str) -> Result<Option<String>> {
-    let id = document.split(':').nth(1).unwrap_or(document);
-    company::of_bare_id(handle, id.trim()).await
+    let named = document.split_once(':').map_or(document, |(_, rest)| rest);
+    for part in named
+        .split(':')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+    {
+        if let Some(company) = company::of_bare_id(handle, part).await? {
+            return Ok(Some(company));
+        }
+    }
+    Ok(None)
 }
 
 /// The company of the distributions from before they kept one, given once: the

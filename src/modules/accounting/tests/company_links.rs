@@ -151,11 +151,13 @@ async fn a_distribution_is_its_document_s_company_s() -> Result<()> {
     assert_eq!(theirs, nobodys);
     // The books name a part of a document after its id: the cost of a bill, a
     // category of a claim. It is the document's company's all the same.
-    let part = format!("{document}:cost");
-    two.shares(&two.both, &part, &two.beta).await;
-    let of_part = "SELECT VALUE record::id(company) FROM analytic_distribution WHERE document = ";
-    let of_part = rows(&two.world.handle, &format!("{of_part}'{part}'")).await?;
-    assert_eq!(of_part, ["south"]);
+    let id = document.trim_start_matches("invoice:");
+    for part in [format!("{document}:cost"), format!("closing:return:{id}:0")] {
+        two.shares(&two.both, &part, &two.beta).await;
+        let of = "SELECT VALUE record::id(company) FROM analytic_distribution WHERE document = ";
+        let of = rows(&two.world.handle, &format!("{of}'{part}'")).await?;
+        assert_eq!(of, ["south"], "{part}");
+    }
     let seen = "SELECT VALUE shares[0].account.code FROM analytic_distribution
                 WHERE document = $document";
     let seen = seen.replace("$document", &format!("'{document}'"));
@@ -197,6 +199,7 @@ async fn a_distribution_from_before_is_given_its_document_s_company() -> Result<
         &format!("invoice:{of_south}"),
         &format!("invoice:{own}"),
         &format!("supplier_invoice:{of_south}:cost"),
+        &format!("closing:return:{of_south}:0"),
         "invoice:gone",
         "receipt:one",
         "bill:1",
@@ -228,6 +231,7 @@ async fn a_distribution_from_before_is_given_its_document_s_company() -> Result<
         format!("invoice:{of_south} south"),
         format!("invoice:{own} the"),
         format!("supplier_invoice:{of_south}:cost south"),
+        format!("closing:return:{of_south}:0 south"),
     ];
     wanted.sort();
     assert_eq!(given, wanted);
