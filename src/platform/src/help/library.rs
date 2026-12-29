@@ -4,7 +4,7 @@ use crate::error::{AppError, Result};
 
 use super::article::{Article, Block, parse};
 use super::meaning::{Embedder, Nearness};
-use super::search::{root_of, tokens, word_covers, words_of};
+use super::search::{Fit, Root, fit_of, root_of, tokens, words_of};
 use super::{FALLBACK, SHORTEST_WORD};
 
 /// How the full-text list and the meaning list are merged into the one a
@@ -16,6 +16,7 @@ const FUSION_K: Nearness = 60.0;
 const MEANING_WEIGHT: Nearness = 1.5;
 const MEANING_DEPTH: usize = 5;
 
+// turkish-on-purpose: an unrelated Turkish question used to measure the threshold
 /// Below this cosine for the nearest article, a query is taken to be about
 /// nothing the articles say, and meaning adds nothing. Measured: the nearest
 /// article to every one of the thirty questions was at 0.826 or more; to
@@ -209,60 +210,59 @@ impl Library {
             .collect())
     }
 
-    // turkish-on-purpose: the search is made for Turkish, and these are the words it is measured on
-    /// The articles a query's words are in, best first: the full-text half. Each word is looked for
-    /// by its stem and by its plain letters; an article ranks by how many of
-    /// the words it holds, then by how many of them are in its title, then by
-    /// how well. The title comes before the score because an article that
-    /// mentions "iade" on every line is not the one called "Müşteri
-    /// iadesini kaydetmek".
+    /// Count each matching word once and each title match twice. Break
+    /// ties by title matches and total root length. For a single search
+    /// term prefer the whole word where it matched, then sort by article id.
     fn search_words(&self, query: &str, lang: &str) -> Vec<&Article> {
         let lang = if crate::i18n::LANGUAGES.contains(&lang) {
             lang
         } else {
             FALLBACK
         };
-        let roots: Vec<String> = words_of(lang, query)
+        let roots: Vec<Root> = words_of(lang, query)
             .into_iter()
             .map(|word| root_of(lang, &word))
-            .filter(|root| root.chars().count() >= SHORTEST_WORD)
+            .filter(|root| root.start.chars().count() >= SHORTEST_WORD)
             .collect();
-        let mut tally: HashMap<String, (usize, usize, usize)> = HashMap::new();
-        if !roots.is_empty() {
-            for article in self.all(lang) {
-                let title = tokens(lang, &article.title);
-                let body = tokens(lang, &article.text);
-                let mut words = 0usize;
-                let mut in_title = 0usize;
-                let mut score = 0usize;
-                for root in &roots {
-                    let titled = title.iter().any(|word| word_covers(word, root));
-                    let held = titled || body.iter().any(|word| word_covers(word, root));
-                    if !held {
-                        continue;
-                    }
-                    words += 1;
-                    in_title += usize::from(titled);
-                    score += root.chars().count();
-                }
-                if words > 0 {
-                    tally.insert(article.id.clone(), (words, in_title, score));
-                }
+        if roots.is_empty() {
+            return Vec::new();
+        }
+        let mut ranked: Vec<(Rank, &Article)> = Vec::new();
+        for article in self.all(lang) {
+            let title = tokens(lang, &article.title);
+            let body = tokens(lang, &article.text);
+            let mut rank = Rank::default();
+            for root in &roots {
+                let best = |words: &[String]| {
+                    words
+                        .iter()
+                        .filter_map(|word| fit_of(lang, word, root))
+                        .max()
+                };
+                let title_fit = best(&title);
+                let Some(fit) = title_fit.or_else(|| best(&body)) else {
+                    continue;
+                };
+                let titled = usize::from(title_fit.is_some());
+                rank.words += 1 + titled;
+                rank.titled += titled;
+                rank.score += root.start.chars().count();
+                rank.whole = roots.len() == 1 && fit == Fit::Whole;
+            }
+            if rank.words > 0 {
+                ranked.push((rank, article));
             }
         }
-        let mut ranked: Vec<(String, (usize, usize, usize))> = tally.into_iter().collect();
-        // A word in the title counts twice: once for being in the article,
-        // and again for saying what the article is for.
-        ranked.sort_by(|a, b| {
-            (b.1.0 + b.1.1)
-                .cmp(&(a.1.0 + a.1.1))
-                .then(b.1.1.cmp(&a.1.1))
-                .then(b.1.2.cmp(&a.1.2))
-                .then(a.0.cmp(&b.0))
-        });
-        ranked
-            .iter()
-            .filter_map(|(id, _)| self.article(id, lang))
-            .collect()
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
+        ranked.into_iter().map(|(_, article)| article).collect()
     }
+}
+
+/// How well an article answers a query, compared field by field in this order.
+#[derive(Default, PartialEq, Eq, PartialOrd, Ord)]
+struct Rank {
+    words: usize,
+    titled: usize,
+    score: usize,
+    whole: bool,
 }
