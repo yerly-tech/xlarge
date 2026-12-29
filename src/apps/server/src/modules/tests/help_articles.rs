@@ -284,6 +284,84 @@ async fn the_meaning_pairs_share_no_word_with_their_article() {
     assert!(sharing.is_empty(), "{sharing:#?}");
 }
 
+// turkish-on-purpose: the questions are asked in the three languages
+/// A query that starts with a common word still narrows the list.
+#[tokio::test]
+async fn a_small_word_does_not_bring_every_article() {
+    let library = xlarge_platform::help::Library::open(&super::help())
+        .await
+        .expect("the library");
+    for (lang, query) in [
+        ("de", "Einrichtung"),
+        ("de", "Einladung"),
+        ("de", "Wasser"),
+        ("en", "canteen"),
+        ("en", "these"),
+        ("en", "forecast"),
+        ("tr", "kurulum"),
+    ] {
+        let every = library.all(lang).len();
+        let found = library.search(query, lang).await.expect("a search").len();
+        assert!(found * 4 < every, "{query:?} found {found} of {every}");
+    }
+}
+
+// turkish-on-purpose: questions and short forms in each language of the build
+#[tokio::test]
+async fn short_words_and_questions_find_their_articles() {
+    let library = xlarge_platform::help::Library::open(&super::help())
+        .await
+        .expect("the library");
+    for (lang, query, wanted, limit) in [
+        ("en", "taxes", "tax.rates", 1),
+        ("en", "apis", "payment.about", 1),
+        ("en", "pdfs", "invoice.issue", 8),
+        ("en", "gases", "equipment.energy", 1),
+        ("en", "erps", "erp_import.about", 1),
+        ("en", "buying", "manufacturing.planning", 1),
+        ("en", "paying", "payroll.about", 1),
+        ("en", "running", "payroll.about", 1),
+        ("en", "order", "sales.order", 1),
+        ("en", "how do I set up taxes", "tax.rates", 1),
+        ("en", "how do I add a customer", "partners.add", 3),
+        ("en", "how do I move stock", "stock.transfer", 3),
+        ("de", "APIs", "payment.about", 1),
+        ("de", "PDFs", "invoice.issue", 8),
+        ("de", "Gase", "equipment.energy", 1),
+        ("de", "ERPs", "erp_import.about", 1),
+        ("de", "Einrichtung", "mail.server", 8),
+        ("tr", "kdvli", "accounting.books", 1),
+        ("tr", "stok sayımı nasıl yapılır", "stock.count", 1),
+        ("tr", "nasıl müşteri eklerim", "partners.add", 3),
+    ] {
+        let found = library.search(query, lang).await.expect("a search");
+        assert!(
+            found.iter().take(limit).any(|article| article.id == wanted),
+            "{lang} {query:?} did not find {wanted} in the first {limit}"
+        );
+    }
+}
+
+// turkish-on-purpose: German nouns and articles with similar words
+#[tokio::test]
+async fn german_nouns_do_not_match_unrelated_words_with_the_same_start() {
+    let library = xlarge_platform::help::Library::open(&super::help())
+        .await
+        .expect("the library");
+    for (query, unrelated) in [
+        ("Verbindung", "accounting.statements"),
+        ("Fertigung", "employees.card"),
+        ("Lieferung", "purchase.return"),
+        ("Lieferung", "purchase.order"),
+    ] {
+        let found = library.search(query, "de").await.expect("a search");
+        assert!(
+            !found.iter().any(|article| article.id == unrelated),
+            "{query:?} found {unrelated}"
+        );
+    }
+}
+
 // turkish-on-purpose: Turkish as people type it is what this test measures
 /// Turkish, as people type it, finds the article (spec 036): a word in
 /// another of its forms, typed without Turkish letters, in capitals with
@@ -346,4 +424,100 @@ async fn turkish_as_people_type_it_finds_the_article() {
         }
     }
     assert!(missed.is_empty(), "{missed:#?}");
+}
+
+// turkish-on-purpose: compare the eight results shown for everyday searches in all three languages
+#[tokio::test]
+async fn a_single_word_finds_its_article_in_the_first_eight() {
+    let library = xlarge_platform::help::Library::open(&super::help())
+        .await
+        .unwrap();
+    let cases = [
+        ("auth.account", "parolamı", "password", "Passwort"),
+        (
+            "notify.bell",
+            "bildirimler",
+            "notifications",
+            "Benachrichtigungen",
+        ),
+        ("calendar.about", "takvim", "calendar", "Kalender"),
+        ("shell.camera", "kamera", "camera", "Kamera"),
+        ("identity.people", "roller", "roles", "Rollen"),
+        ("imports.load", "tablodan", "spreadsheet", "Tabelle"),
+        ("mail.server", "sunucunuz", "server", "Mailserver"),
+        ("scripts.about", "betikler", "scripts", "Skripte"),
+        ("series.about", "serileri", "series", "Nummernkreise"),
+        ("accounting.entry", "yevmiye", "journal", "Buchungssatz"),
+        ("accounting.statements", "bilanço", "balance", "Bilanz"),
+        (
+            "accounting.profitability",
+            "karlilik",
+            "profitability",
+            "Rentabilität",
+        ),
+        ("appointment.about", "randevu", "appointments", "Termine"),
+        ("assets.about", "demirbaş", "depreciation", "Abschreibung"),
+        ("attendance.about", "vardiya", "roster", "Dienstplan"),
+        ("bank.cheques", "çekler", "cheques", "Schecks"),
+        ("bank.matching", "banka", "matching", "Kontoauszüge"),
+        (
+            "calibration.record",
+            "kalibrasyonlar",
+            "calibration",
+            "Kalibrierung",
+        ),
+        ("campaigns.about", "kampanya", "campaigns", "Kampagnen"),
+        (
+            "communication.about",
+            "duyurular",
+            "announcements",
+            "Mitteilungen",
+        ),
+        (
+            "company_events.about",
+            "etkinlikler",
+            "events",
+            "Veranstaltungen",
+        ),
+        ("crm.form", "iletişim", "inquiry", "Anfrageformular"),
+        ("crm.whatsapp", "whatsapp", "WhatsApp", "Einrichtung"),
+        ("currency.central_bank", "TCMB", "rates", "Zentralbank"),
+        ("dealers.about", "bayiler", "dealers", "Händler"),
+        (
+            "departments.manage",
+            "departmanlar",
+            "departments",
+            "Abteilung",
+        ),
+        (
+            "trainings.about",
+            "sertifikalar",
+            "certificates",
+            "Zertifikate",
+        ),
+        ("vehicles.about", "sürücüler", "drivers", "Fahrer"),
+        ("visitors.about", "ziyaretçiler", "visitors", "Besucher"),
+        ("workplace.about", "yemekhane", "cafeteria", "Kantine"),
+    ];
+    let mut missed = Vec::new();
+    for lang in ["tr", "en", "de"] {
+        let mut hits = 0;
+        for (wanted, tr, en, de) in cases {
+            let query = match lang {
+                "tr" => tr,
+                "de" => de,
+                _ => en,
+            };
+            let results = library.search(query, lang).await.unwrap();
+            let rank = results.iter().position(|a| a.id == wanted).map(|i| i + 1);
+            println!("{lang} {query}: {wanted} at {rank:?} of {}", results.len());
+            if rank.is_some_and(|r| r <= 8) {
+                hits += 1;
+            } else {
+                missed.push((lang, query, wanted, rank));
+            }
+        }
+        println!("{lang}: {hits}/{} in the first eight", cases.len());
+    }
+    assert!(missed.is_empty(), "{missed:?}");
 }
