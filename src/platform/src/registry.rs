@@ -78,7 +78,9 @@ mod authorize;
 mod call;
 mod declare;
 mod write_company;
-pub use write_company::WriteCompany;
+pub use write_company::{
+    WriteCompanies, WriteCompany, WriteSource, record_company, tells_companies_apart,
+};
 mod defs;
 mod document;
 mod lending;
@@ -175,7 +177,8 @@ pub struct Registry {
 #[derive(Debug, Default, Clone)]
 struct Tables {
     actions: BTreeMap<&'static str, ActionDef>,
-    write_companies: BTreeMap<&'static str, WriteCompany>,
+    /// Whose managers a gated write asks, where its module said.
+    write_sources: BTreeMap<&'static str, WriteSource>,
     /// What each write is about, for the chain (spec 008).
     subjects: BTreeMap<&'static str, SubjectDef>,
     /// By the action they name, then in the order they were added, which is the

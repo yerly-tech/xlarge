@@ -728,3 +728,28 @@ pub fn definitions() -> Vec<ActionDef> {
         },
     ]
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &[
+            "trainings.add_badge",
+            "trainings.add_competence",
+            "trainings.archive",
+            "trainings.assign",
+            "trainings.course_archive",
+            "trainings.course_draft",
+            "trainings.course_save",
+            "trainings.create",
+            "trainings.lesson_remove",
+            "trainings.lesson_save",
+            "trainings.offer_outside",
+            "trainings.question_remove",
+            "trainings.question_save",
+            "trainings.rename_badge",
+            "trainings.restore",
+            "trainings.update",
+        ],
+    };

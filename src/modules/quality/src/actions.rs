@@ -680,3 +680,18 @@ pub fn definitions() -> Vec<ActionDef> {
         },
     ]
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[("quality.tick", "id", "checklist_run")],
+        current: &[
+            "quality.add_item",
+            "quality.add_point",
+            "quality.add_template",
+            "quality.open_nonconformity",
+            "quality.receive_complaint",
+            "quality.report_incident",
+        ],
+    };

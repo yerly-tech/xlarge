@@ -398,3 +398,19 @@ pub fn definitions() -> Vec<ActionDef> {
         },
     ]
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[
+            ("workplace.create_task", "area", "cleaning_area"),
+            ("workplace.delete_catering", "id", "catering"),
+        ],
+        current: &[
+            "workplace.create_area",
+            "workplace.create_catering",
+            "workplace.create_menu",
+            "workplace.set_settings",
+        ],
+    };

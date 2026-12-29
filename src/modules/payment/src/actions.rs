@@ -2,6 +2,7 @@
 
 use xlarge_platform::error::AppError;
 use xlarge_platform::registry::{ActionDef, ActionKind, SubjectDef, WriteCompany};
+use xlarge_platform::wire::read;
 
 use crate::cards;
 use crate::credits;
@@ -46,18 +47,65 @@ pub const SUBJECTS: &[SubjectDef] = &[
 ];
 
 /// A transfer names an account by IBAN. Other settings use the current company.
-pub const WRITE_COMPANIES: &[WriteCompany] = &[WriteCompany {
-    action: "payment.save",
-    fields: &["kind", "currency", "iban"],
-    resolve: |ctx, input| {
-        Box::pin(async move {
-            let handle = ctx.handle();
-            let save: Save =
-                serde_json::from_value(input).map_err(|err| AppError::bad_input(&err))?;
-            settings::transfer_company(handle, save).await
-        })
+pub const WRITE_COMPANIES: &[WriteCompany] = &[
+    WriteCompany {
+        action: "payment.save",
+        fields: &["kind", "currency", "iban"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let handle = ctx.handle();
+                let save: Save =
+                    serde_json::from_value(input).map_err(|err| AppError::bad_input(&err))?;
+                settings::transfer_company(handle, save).await
+            })
+        },
     },
-}];
+    WriteCompany {
+        action: "payment.open_link",
+        fields: &["documentKind", "documentId"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let kind: String = read(input["documentKind"].clone())?;
+                let id: String = read(input["documentId"].clone())?;
+                engine::document_company(ctx, kind.trim(), id.trim())
+                    .await
+                    .map(Some)
+            })
+        },
+    },
+    of_transaction("payment.confirm", &["id"]),
+    of_transaction("payment.refund", &["id"]),
+    of_transaction("payment.open_paytr_link", &["id"]),
+    of_transaction("payment.iyzico_webhook", &["conversationId"]),
+    // The order's number, as PayTR and the list say it.
+    WriteCompany {
+        action: "payment.dealt_with",
+        fields: &["order"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let order: String = read(input["order"].clone())?;
+                engine::order_company(ctx, order.trim()).await
+            })
+        },
+    },
+];
+
+const fn of_transaction(action: &'static str, fields: &'static [&'static str]) -> WriteCompany {
+    WriteCompany {
+        action,
+        fields,
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let id: String = read(if input["id"].is_null() {
+                    input["conversationId"].clone()
+                } else {
+                    input["id"].clone()
+                })?;
+                engine::transaction_company(ctx, &id).await.map(Some)
+            })
+        },
+    }
+}
 
 pub fn definitions() -> Vec<ActionDef> {
     vec![
@@ -482,3 +530,19 @@ pub fn definitions() -> Vec<ActionDef> {
         },
     ]
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: WRITE_COMPANIES,
+        records: &[],
+        current: &[
+            "payment.ask_paytr",
+            "payment.buy_credits",
+            "payment.charge_card",
+            "payment.delete_card",
+            "payment.store_card",
+            "payment.terminal_reverse",
+            "payment.terminal_start",
+        ],
+    };

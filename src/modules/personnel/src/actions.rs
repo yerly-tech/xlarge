@@ -172,3 +172,16 @@ pub fn definitions() -> Vec<ActionDef> {
     .chain(crate::annual_leave::definitions())
     .collect()
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &[
+            "personnel.accrue_annual",
+            "personnel.catch_up_annual",
+            "personnel.correct_annual",
+            "personnel.tidy",
+        ],
+    };

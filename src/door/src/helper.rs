@@ -557,3 +557,11 @@ async fn article(ctx: &Ctx, asked: &Asked) -> Result<serde_json::Value> {
         AppError::internal("action.bad_output")
     })
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &["support.reply"],
+    };

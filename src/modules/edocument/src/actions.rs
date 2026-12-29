@@ -723,3 +723,15 @@ impl SendOut {
         }
     }
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[
+            ("edocument.peppol_send", "invoice", "invoice"),
+            ("edocument.receive", "file", "attachment"),
+            ("edocument.send", "file", "attachment"),
+        ],
+        current: &["edocument.peppol_receive", "edocument.peppol_respond"],
+    };

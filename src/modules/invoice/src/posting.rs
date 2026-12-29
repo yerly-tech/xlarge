@@ -557,7 +557,6 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
 
     // Payments, at their invoice's rate.
     let mut response = handle
-        .company_read()
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, record::id(invoice.partner) AS partner, paid_on,
@@ -686,9 +685,9 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         out.extend(fx);
     }
 
-    // A customer's returns, at their invoice's rate.
+    // A customer's returns, at their invoice's rate, on the editor connection
+    // for the reason `refunds` gives.
     let mut response = handle
-        .company_read()
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, record::id(invoice.partner) AS partner,
@@ -877,11 +876,24 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
              WHERE number != NONE AND state = 'issued' AND kind = 'sale'
                AND issued_on >= $from AND issued_on <= $to{READ_AND}
              ORDER BY number;
-             SELECT VALUE record::id(id) FROM invoice_return
-             WHERE document_on >= $from AND document_on <= $to AND {THROUGH_INVOICE}
-             ORDER BY id;
              SELECT VALUE record::id(id) FROM invoice
              WHERE reversal_closings != NONE AND brought != true {READ_AND} ORDER BY number;",
+        ))
+        .bind(("from", from.to_string()))
+        .bind(("to", to.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let issued: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let closed: Vec<String> = response.take(1).map_err(AppError::from)?;
+    // On the editor connection, for the reason `refunds` gives.
+    let mut response = handle
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(id) FROM invoice_return
+             WHERE document_on >= $from AND document_on <= $to AND {THROUGH_INVOICE}
+             ORDER BY id"
         ))
         .bind(("from", from.to_string()))
         .bind(("to", to.to_string()))
@@ -889,9 +901,7 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let issued: Vec<String> = response.take(0).map_err(AppError::from)?;
-    let returned: Vec<String> = response.take(1).map_err(AppError::from)?;
-    let closed: Vec<String> = response.take(2).map_err(AppError::from)?;
+    let returned: Vec<String> = response.take(0).map_err(AppError::from)?;
     let noted = crate::notes::issued_between(handle, from, to).await?;
     for id in issued {
         let invoice = crate::invoices::get(handle, &id).await?;

@@ -186,12 +186,20 @@ pub async fn shown(handle: &Handle, id: &str) -> Result<SupplierInvoiceView> {
     })
 }
 
+/// One payment, reached through its supplier invoice (spec 189). Read on the
+/// editor connection, which sees the invoice of every company; the predicate is
+/// the wall.
 pub async fn payment(handle: &Handle, id: &str) -> Result<SupplierPayment> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {FIELDS} FROM type::record('purchase_payment', $id)"
+            "SELECT {FIELDS} FROM type::record('purchase_payment', $id)
+             WHERE ($xl_open = true
+                    OR record::id(invoice.company ?? type::record('company', 'the')) IN $xl_companies)"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("id", id.trim().to_string()))
         .await
         .map_err(AppError::from)?;

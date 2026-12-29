@@ -695,5 +695,33 @@ use subscription::*;
 pub use switching::turn_on_asked;
 pub(crate) use switching::{add_to_demo, owner_modules};
 
+/// Whose managers a gated write asks (`registry::WriteCompanies`):
+/// the workspace is every company's, its takeout and its group included.
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &[
+            "workspace.ask_quarter",
+            "workspace.ask_to_buy",
+            "workspace.ask_year",
+            "workspace.buy",
+            "workspace.everything_on",
+            "workspace.give",
+            "workspace.group_agree",
+            "workspace.group_ask",
+            "workspace.group_end",
+            "workspace.group_form",
+            "workspace.group_leave",
+            "workspace.group_withdraw",
+            "workspace.order_menu",
+            "workspace.reset_menu",
+            "workspace.set_billing",
+            "workspace.set_menu_mode",
+            "workspace.set_plan",
+            "workspace.takeout_ask",
+        ],
+    };
+
 #[cfg(test)]
 mod tests;

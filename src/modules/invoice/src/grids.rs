@@ -15,8 +15,11 @@ use std::collections::BTreeMap;
 use rust_decimal::Decimal;
 use serde::Serialize;
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
+
+use crate::collections::THROUGH_INVOICE;
 
 /// One tag in one currency: the net the VAT was charged on, and the VAT.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -55,17 +58,21 @@ struct Sum {
 
 /// Issued invoices only. A draft and a cancelled invoice are not in a return.
 /// Untagged lines are not in a row. Order is the tag, then the currency.
+/// Only invoices of the companies this request sees are summed (spec 189).
 pub async fn by_tag(handle: &Handle) -> Result<Vec<TaxByTag>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT declaration_tag AS tag, invoice.currency AS currency,
                     invoice.places AS places, qty, unit_price, discount, vat_rate, vat_formula,
                     IF product = NONE THEN NONE ELSE product.sku END AS product,
                     issued_net, issued_vat
              FROM invoice_line
-             WHERE declaration_tag != NONE AND invoice.state = 'issued'",
-        )
+             WHERE declaration_tag != NONE AND invoice.state = 'issued' AND {THROUGH_INVOICE}"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let rows: Vec<RawLine> = response.take(0).map_err(AppError::from)?;

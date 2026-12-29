@@ -926,6 +926,81 @@ fn on_the_session(body: &str) -> bool {
     body.contains("company_read") || body.contains("extend_binds") || body.contains(".guarded(")
 }
 
+/// Tables with no company of their own whose module reads them by themselves,
+/// not only under a parent it has read: the wall goes through the parent, or
+/// through the row's own link to the company.
+const LISTED_THROUGH: &[&str] = &["calibration", "calibration_record", "posting_intake"];
+
+/// Queries on those tables that name no wall, and why.
+const THROUGH_EXCEPTIONS: &[Exception] = &[
+    Exception {
+        file: "calibration/src/actions/programmes.rs",
+        item: "enrol",
+        reason: "the instrument was read by its code in the request's companies just before; the new row hangs from it",
+    },
+    Exception {
+        file: "calibration/src/actions/readings.rs",
+        item: "reissue",
+        reason: "the reading was read through its programme's instrument just before; both ids come from that row",
+    },
+    Exception {
+        file: "calibration/src/actions/seed.rs",
+        item: "seed",
+        reason: "a workspace alert rule, not a person's read; the alert reader carries every company",
+    },
+    Exception {
+        file: "calibration/src/actions/seed.rs",
+        item: "seed_due_soon",
+        reason: "a workspace alert rule, not a person's read; the alert reader carries every company",
+    },
+    Exception {
+        file: "accounting/src/intake.rs",
+        item: "keep",
+        reason: "the server keeps the one document it was posting, by its id; no person reads it here",
+    },
+];
+
+/// The words of a wall that goes through a parent.
+fn walled_through(body: &str) -> bool {
+    walled(body) || body.contains("THROUGH_") || body.contains(".company ?? type::record(")
+}
+
+#[test]
+fn every_query_on_a_table_reached_through_another_names_the_wall() {
+    let mut missed = Vec::new();
+    for path in sources() {
+        let text = std::fs::read_to_string(&path).expect("source");
+        let file = path.display().to_string();
+        let owned = items(&text);
+        for table in LISTED_THROUGH {
+            assert!(
+                xlarge_platform::company::reached_through(table).is_some(),
+                "{table} is reached through nothing"
+            );
+            for at in queries(&text, table) {
+                let item = owned
+                    .iter()
+                    .filter(|item| item.start <= at && at <= item.end)
+                    .min_by_key(|item| item.end - item.start);
+                let walled = item.is_some_and(|item| {
+                    walled_through(&text[item.start..=item.end])
+                        || THROUGH_EXCEPTIONS
+                            .iter()
+                            .any(|left| file.ends_with(left.file) && left.item == item.name)
+                });
+                if !walled {
+                    missed.push(format!(
+                        "{file}:{} in {} queries {table} without its parent's company",
+                        line_of(&text, at),
+                        item.map_or("no function", |item| item.name.as_str())
+                    ));
+                }
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{}", missed.join("\n"));
+}
+
 fn allowed(file: &str, item: &str) -> bool {
     EXCEPTIONS
         .iter()

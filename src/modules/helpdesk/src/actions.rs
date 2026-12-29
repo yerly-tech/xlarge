@@ -394,3 +394,11 @@ pub fn definitions() -> Vec<ActionDef> {
     );
     actions
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &["helpdesk.create", "helpdesk.set_settings"],
+    };

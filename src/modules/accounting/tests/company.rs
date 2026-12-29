@@ -4,12 +4,12 @@
 
 use rust_decimal::Decimal;
 use serde_json::json;
-use xlarge_module_accounting::ledger;
 use xlarge_module_accounting::model::{
     AdjustmentLine, LedgerKind, NewAdjustment, NewEntry, NewLine, Reversing,
 };
 use xlarge_module_accounting::posting;
 use xlarge_module_accounting::statements::{self, ConsolidatedRow, Range};
+use xlarge_module_accounting::{check, intake, ledger};
 use xlarge_module_invoice::invoices;
 use xlarge_module_invoice::model::{At, InvoiceFilter};
 use xlarge_platform::context::Ctx;
@@ -434,6 +434,42 @@ async fn a_person_sees_only_the_companies_they_are_in() -> Result<()> {
         .take(0)
         .map_err(xlarge_platform::error::AppError::from)?;
     assert_eq!(draft.as_deref(), Some("Bey Draft"));
+
+    // What another module told the books keeps to its company too: the check
+    // names it, and the run posts it, for the people of that company.
+    intake::keep(
+        &bey_ctx,
+        &json!({
+            "document": "stock_scrap:b", "kind": "stock.scrap", "day": "2026-09-30",
+            "reference": "SCRAP-B", "amount": "25", "company": "subsidiary",
+        }),
+    )
+    .await?;
+    intake::keep(
+        &bey_ctx,
+        &json!({
+            "document": "supplier_payment:b", "kind": "supplier.payment.refused",
+            "day": "2026-08-31", "reference": "REFUSED-B", "amount": "40",
+            "company": "subsidiary",
+        }),
+    )
+    .await?;
+    ledger::close(
+        &bey_ctx,
+        serde_json::from_value(json!({ "id": "2026-08" })).expect("a month"),
+    )
+    .await?;
+    let named = |findings: Vec<check::Finding>| -> Vec<String> {
+        findings
+            .into_iter()
+            .map(|finding| finding.document)
+            .filter(|document| document == "stock_scrap:b" || document == "supplier_payment:b")
+            .collect()
+    };
+    assert!(named(check::findings(&ada_ctx).await?).is_empty());
+    let mut told = named(check::findings(&bey_ctx).await?);
+    told.sort();
+    assert_eq!(told, ["stock_scrap:b", "supplier_payment:b"]);
     Ok(())
 }
 
@@ -860,5 +896,182 @@ async fn the_group_trial_balance_adds_every_company() -> Result<()> {
         .await
         .expect_err("the handler refuses the same person");
     assert_eq!(direct.code, "accounting.not_the_group");
+    Ok(())
+}
+
+/// What waits for the books and what they refused, named by the check and
+/// posted by the run, for a person of one company, somebody of both and the
+/// night run. An entry that names no company is the first one's.
+#[tokio::test]
+async fn what_waits_for_the_books_is_its_own_company_s_to_see_and_post() -> Result<()> {
+    let db = Db::in_memory().await?;
+    tenant::create(
+        &db,
+        tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: Some("Europe/Istanbul".into()),
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await?;
+    xlarge_platform::entitlement::grant(&db, "acme", "accounting", None, None).await?;
+    let handle = db.tenant(&TenantId::parse("acme")?).await?;
+    identity::migrate(&handle).await?;
+    xlarge_module_partners::migrate(&handle).await?;
+    xlarge_module_currency::migrate(&handle).await?;
+    xlarge_module_currency::actions::seed(&handle).await?;
+    xlarge_module_tax::migrate(&handle).await?;
+    xlarge_module_tax::actions::seed(&handle).await?;
+    xlarge_module_accounting::migrate(&handle).await?;
+    xlarge_module_accounting::extend(&handle).await?;
+    ledger::seed(&handle).await?;
+    posting::seed(&handle).await?;
+    xlarge_module_invoice::migrate(&handle).await?;
+    handle
+        .conn()
+        .query("CREATE type::record('company', 'south') SET name = 'South'")
+        .await?
+        .check()?;
+    let files = Store::in_memory();
+    let mut people = Vec::new();
+    for companies in [&["the"][..], &["south"][..], &["the", "south"][..]] {
+        let email = format!("{}@example.com", companies.join("-"));
+        let person = identity::create_user(
+            &handle,
+            NewUser {
+                email: email.clone(),
+                name: "Somebody".into(),
+                role: Role::Owner,
+                password: Some("a long enough password".into()),
+            },
+        )
+        .await?;
+        for company in companies {
+            identity::add_company_member(&handle, company, &person.id).await?;
+        }
+        let grant = identity::sign_in(&handle, &email, "a long enough password").await?;
+        people.push(Ctx::open(&db, &files, "acme", &grant.token).await?);
+    }
+    let [first, south, both] = &people[..] else {
+        panic!("three people");
+    };
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_accounting::actions::definitions())?;
+
+    let due = |document: &str, kind: &str, day: &str, company: Option<&str>| {
+        json!({ "document": document, "kind": kind, "day": day, "reference": document,
+                "amount": "25", "company": company })
+    };
+    for (document, company) in [
+        ("scrap:first", Some("the")),
+        ("scrap:unnamed", None),
+        ("scrap:south", Some("south")),
+    ] {
+        intake::keep(both, &due(document, "stock.scrap", "2026-09-30", company)).await?;
+    }
+    for (document, company) in [("refused:first", "the"), ("refused:south", "south")] {
+        let refused = due(
+            document,
+            "supplier.payment.refused",
+            "2026-08-31",
+            Some(company),
+        );
+        intake::keep(both, &refused).await?;
+    }
+    // One the drain has not reached: whoever runs the books collects it.
+    xlarge_platform::event::publish(
+        &handle,
+        xlarge_platform::books::DUE,
+        due("scrap:late", "stock.scrap", "2026-09-30", Some("the")),
+    )
+    .await?;
+    registry
+        .call(both, "accounting.close_period", json!({ "id": "2026-08" }))
+        .await?;
+
+    let named = async |who: &Ctx| -> Result<Vec<String>> {
+        let told = registry.call(who, "accounting.findings", json!({})).await?;
+        let mut named: Vec<String> = told["rows"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .map(|row| row["document"].as_str().expect("a document").to_string())
+            .collect();
+        named.sort();
+        Ok(named)
+    };
+    let journal = async || -> Result<Vec<String>> {
+        handle
+            .conn()
+            .query(
+                "SELECT VALUE string::concat(document, ' ', record::id(company)) FROM journal_entry
+                 WHERE document != NONE AND (ledger ?? 'VUK') = 'VUK' ORDER BY document",
+            )
+            .await?
+            .take(0)
+            .map_err(Into::into)
+    };
+    let of_first = ["refused:first", "scrap:first", "scrap:unnamed"];
+    assert_eq!(named(first).await?, of_first);
+    assert_eq!(named(south).await?, ["refused:south", "scrap:south"]);
+    assert_eq!(named(both).await?.len(), 5);
+    for (who, notes) in [(first, 2), (south, 1)] {
+        let checked = registry.call(who, "accounting.check", json!({})).await?;
+        assert_eq!(
+            (&checked["errors"], &checked["notes"]),
+            (&json!(1), &json!(notes))
+        );
+    }
+
+    // South's person posts south's entry and says nothing of the rest.
+    let ran = registry.call(south, "accounting.post", json!({})).await?;
+    assert_eq!(
+        (&ran["posted"], &ran["waiting"], &ran["refused"]),
+        (&json!(1), &json!(0), &json!([])),
+        "{ran}"
+    );
+    assert_eq!(journal().await?, ["scrap:south south"]);
+    assert_eq!(named(south).await?, ["refused:south"]);
+    let waiting = [
+        "refused:first",
+        "scrap:first",
+        "scrap:late",
+        "scrap:unnamed",
+    ];
+    assert_eq!(named(first).await?, waiting);
+
+    // The first company's person posts theirs, the unnamed one with it.
+    let ran = registry.call(first, "accounting.post", json!({})).await?;
+    assert_eq!(ran["posted"], json!(3), "{ran}");
+    let mut posted = journal().await?;
+    posted.sort();
+    assert_eq!(
+        posted,
+        [
+            "scrap:first the",
+            "scrap:late the",
+            "scrap:south south",
+            "scrap:unnamed the"
+        ]
+    );
+
+    // The night run, and somebody of both, post both companies'.
+    for (round, who) in [
+        ("night", &Ctx::system(&db, &files, "acme").await?),
+        ("both", both),
+    ] {
+        for company in ["the", "south"] {
+            let document = format!("scrap:{round}:{company}");
+            let entry = due(&document, "stock.scrap", "2026-09-30", Some(company));
+            intake::keep(both, &entry).await?;
+        }
+        assert_eq!(posting::run(who).await?.posted, 2, "{round}");
+        for company in ["the", "south"] {
+            let written = format!("scrap:{round}:{company} {company}");
+            assert!(journal().await?.contains(&written), "{written}");
+        }
+    }
     Ok(())
 }

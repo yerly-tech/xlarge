@@ -250,7 +250,7 @@ async fn the_series(handle: &Handle, key: &str) -> Result<()> {
 
 /// The instrument a job names, by its code or its id, where the workspace has
 /// equipment.
-async fn an_instrument(ctx: &Ctx, named: Option<String>) -> Result<Option<String>> {
+pub(crate) async fn an_instrument(ctx: &Ctx, named: Option<String>) -> Result<Option<String>> {
     let Some(named) = tidy(named) else {
         return Ok(None);
     };

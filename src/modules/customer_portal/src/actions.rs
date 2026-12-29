@@ -493,3 +493,11 @@ pub fn definitions() -> Vec<ActionDef> {
     .chain(crate::account::definitions())
     .collect()
 }
+
+/// Whose managers a gated write asks (`registry::WriteCompanies`).
+pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
+    xlarge_platform::registry::WriteCompanies {
+        lookups: &[],
+        records: &[],
+        current: &["customer_portal.issue", "customer_portal.withdraw"],
+    };

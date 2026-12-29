@@ -8,6 +8,7 @@
 //! that company may hold the same number until its day.
 
 use rust_decimal::Decimal;
+use serde_json::json;
 use xlarge_module_purchase::model::{
     At, NewBlanket, NewBlanketLine, NewLine, NewOrder, NewReturn, NewRfq, NewSupplierInvoice,
     NewSupplierPayment, NewSupplierPrice, OrderChange, OrderFilter, Receiving, StateFilter,
@@ -23,6 +24,7 @@ use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::page::Page;
+use xlarge_platform::registry::Registry;
 
 use crate::rules::ready;
 
@@ -126,9 +128,30 @@ async fn a_person_in_one_company_does_not_touch_anothers_buying() -> Result<()> 
         Some("the".to_string())
     );
 
+    let paid = payments::record(
+        &world.buyer,
+        NewSupplierPayment {
+            id: bill.id.clone(),
+            paid_on: world.buyer.today().to_string(),
+            amount: d("1"),
+            method: "cash".into(),
+            reference: None,
+        },
+    )
+    .await?;
+
     let south = south_of(&world).await?;
     assert_eq!(south.current_company().as_deref(), Some("south"));
 
+    let hidden = payments::payment(south.handle(), &paid.id).await;
+    assert_eq!(
+        hidden.expect_err("south does not open the payment").code,
+        "purchase.no_such_payment"
+    );
+    assert_eq!(
+        payments::payment(world.buyer.handle(), &paid.id).await?.id,
+        paid.id
+    );
     let hidden = orders::get(south.handle(), &order.row.id).await;
     assert_eq!(
         hidden.expect_err("south does not open the order").code,
@@ -1186,5 +1209,260 @@ async fn another_company_may_hold_the_same_supplier_number() -> Result<()> {
     let other = bill_hold::hold(&south, holding(&away.row.id)).await?;
     assert_eq!(other.state, "draft");
     assert_ne!(other.id, held.id);
+    Ok(())
+}
+
+/// What is wrong with a refusal, if anything. `asked` names another company's
+/// record where it says THEIRS; the answer has to be `refusal`, and word for
+/// word what the same question about a record that is not there is answered.
+async fn wrongly_refused(
+    registry: &Registry,
+    who: &Ctx,
+    (action, asked, theirs, refusal): (&str, serde_json::Value, &str, &str),
+) -> Option<String> {
+    let mut told = Vec::new();
+    for about in [theirs, "not-there"] {
+        let asked = asked.to_string().replace("THEIRS", about);
+        let asked = serde_json::from_str(&asked).expect("an input");
+        told.push(match registry.call(who, action, asked).await {
+            Ok(answer) => format!("answered {answer}"),
+            Err(err) => format!(
+                "{} {} {:?} {:?}",
+                err.code, err.status, err.field, err.params
+            )
+            .replace(about, "it"),
+        });
+    }
+    let refused = told[0].starts_with(&format!("{refusal} "));
+    (!refused || told[0] != told[1]).then(|| format!("{action} of {theirs}: {told:?}"))
+}
+
+/// A person of these companies and of no other, working in the last named.
+async fn person_of(world: &crate::rules::World, companies: &[&str]) -> Result<Ctx> {
+    let email = format!("{}@people.example", companies.join("-"));
+    let person = identity::create_user(
+        &world.handle,
+        NewUser {
+            email: email.clone(),
+            name: "Somebody".into(),
+            role: Role::Owner,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    for company in companies {
+        identity::add_company_member(&world.handle, company, &person.id).await?;
+    }
+    let grant = identity::sign_in(&world.handle, &email, "a long enough password").await?;
+    Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token).await
+}
+
+/// What one company bought: a bill, a payment on it, a receipt and a return.
+struct Bought {
+    bill: String,
+    payment: String,
+    receipt: String,
+    sent_back: String,
+}
+
+async fn bought(
+    world: &crate::rules::World,
+    registry: &Registry,
+    who: &Ctx,
+    (approver, shelf, number): (&Ctx, &str, &str),
+) -> Result<Bought> {
+    let text = |value: &serde_json::Value| value.as_str().expect("an id").to_string();
+    let today = who.today().to_string();
+    let order = registry
+        .call(
+            who,
+            "purchase.create_order",
+            json!({ "partner": world.supplier }),
+        )
+        .await?;
+    registry
+        .call(
+            who,
+            "purchase.add_line",
+            json!({ "id": order["id"], "product": "ACID", "qty": "2", "unit": "KG",
+                    "unitPrice": "10", "vatCode": "KDV20A" }),
+        )
+        .await?;
+    let order = orders::get(who.handle(), &text(&order["id"])).await?;
+    orders::submit(who, at_of(&order)).await?;
+    approve(world, approver, &order.row.id).await?;
+    registry
+        .call(
+            who,
+            "purchase.receive",
+            json!({ "id": order.lines[0].id, "qty": "2", "place": shelf }),
+        )
+        .await?;
+    let bill = registry
+        .call(
+            who,
+            "purchase.enter_invoice",
+            json!({ "id": order.row.id, "number": number, "day": today }),
+        )
+        .await?;
+    let payment = registry
+        .call(
+            who,
+            "purchase.record_payment",
+            json!({ "id": bill["id"], "paidOn": today, "amount": "1", "method": "cash" }),
+        )
+        .await?;
+    let receipts = returns::receipts(who.handle(), Page::default()).await?;
+    let receipt = receipts.rows[0].id.clone();
+    let sent = registry
+        .call(
+            who,
+            "purchase.return_to_supplier",
+            json!({ "receipt": receipt, "qty": "1", "reason": "Broken seal",
+                    "supplierInvoiceNumber": number, "supplierInvoiceDate": today }),
+        )
+        .await?;
+    Ok(Bought {
+        bill: text(&bill["id"]),
+        payment: text(&payment["id"]),
+        receipt,
+        sent_back: text(&sent["id"]),
+    })
+}
+
+/// Every door on a supplier payment, and those beside it on the bill, the
+/// receipt and the return, asked by a person of one company about the
+/// other's, both ways.
+#[tokio::test]
+async fn a_supplier_payment_is_not_there_for_the_other_company() -> Result<()> {
+    let world = ready().await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_purchase::actions::definitions())?;
+    world
+        .handle
+        .conn()
+        .query("CREATE type::record('company', 'south') SET name = 'South'")
+        .await?
+        .check()?;
+    let first = person_of(&world, &["the"]).await?;
+    let south = person_of(&world, &["south"]).await?;
+    let both = person_of(&world, &["the", "south"]).await?;
+    xlarge_module_stock::warehouses::add_warehouse(
+        south.handle(),
+        serde_json::from_value(json!({ "code": "SOUTH", "name": "South depot" }))
+            .expect("a warehouse"),
+    )
+    .await?;
+    let of_first = bought(&world, &registry, &first, (&both, "STOCK", "SUP-FIRST")).await?;
+    let of_south = bought(
+        &world,
+        &registry,
+        &south,
+        (&both, "SOUTH-STOCK", "SUP-SOUTH"),
+    )
+    .await?;
+
+    let written = async || -> Result<Option<String>> {
+        world
+            .handle
+            .conn()
+            .query(
+                "RETURN <string> [(SELECT * FROM purchase_payment ORDER BY id),
+                     (SELECT * FROM purchase_invoice ORDER BY id),
+                     (SELECT * FROM purchase_return ORDER BY id),
+                     (SELECT * FROM purchase_debit_note ORDER BY id)]",
+            )
+            .await?
+            .take(0)
+            .map_err(Into::into)
+    };
+    let before = written().await?;
+    let today = first.today().to_string();
+    let mut wrong = Vec::new();
+    for (who, other) in [(&first, &of_south), (&south, &of_first)] {
+        let (bill, payment) = (other.bill.as_str(), other.payment.as_str());
+        for row in [
+            (
+                "purchase.payment",
+                json!({ "id": "THEIRS" }),
+                payment,
+                "purchase.no_such_payment",
+            ),
+            (
+                "purchase.void_payment",
+                json!({ "id": "THEIRS", "version": 1, "voidReason": "not theirs" }),
+                payment,
+                "purchase.no_such_payment",
+            ),
+            (
+                "purchase.record_payment",
+                json!({ "id": "THEIRS", "paidOn": today, "amount": "1", "method": "cash" }),
+                bill,
+                "purchase.no_such_invoice",
+            ),
+            (
+                "purchase.supplier_invoice",
+                json!({ "id": "THEIRS" }),
+                bill,
+                "purchase.no_such_invoice",
+            ),
+            (
+                "purchase.debit_note",
+                json!({ "id": "THEIRS", "day": today, "net": "1", "vat": "0" }),
+                bill,
+                "purchase.no_such_invoice",
+            ),
+            (
+                "purchase.return_to_supplier",
+                json!({ "receipt": "THEIRS", "qty": "1", "reason": "Not ours",
+                        "supplierInvoiceNumber": "S-1", "supplierInvoiceDate": today }),
+                other.receipt.as_str(),
+                "purchase.no_such_receipt",
+            ),
+        ] {
+            wrong.extend(wrongly_refused(&registry, who, row).await);
+        }
+        let hidden = returns::get(who.handle(), &other.sent_back).await;
+        assert_eq!(
+            hidden.expect_err("a return").code,
+            "purchase.no_such_return"
+        );
+        for action in ["purchase.returns", "purchase.receipts", "purchase.orders"] {
+            let told = registry.call(who, action, json!({})).await?.to_string();
+            for word in [bill, payment, &other.receipt, &other.sent_back] {
+                if told.contains(word) {
+                    wrong.push(format!("{action} shows {word}: {told}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(written().await?, before, "a refused write wrote");
+
+    // Each on their own, somebody of both, and the server's own handle.
+    for (who, own) in [
+        (&first, &of_first),
+        (&south, &of_south),
+        (&both, &of_first),
+        (&both, &of_south),
+    ] {
+        let bill = registry
+            .call(who, "purchase.supplier_invoice", json!({ "id": own.bill }))
+            .await?;
+        assert_eq!(bill["payments"][0]["id"], json!(own.payment));
+        registry
+            .call(who, "purchase.payment", json!({ "id": own.payment }))
+            .await?;
+        payments::payment(&world.handle, &own.payment).await?;
+    }
+    for own in [&of_first, &of_south] {
+        registry
+            .call(
+                &both,
+                "purchase.void_payment",
+                json!({ "id": own.payment, "version": 1, "voidReason": "a typing mistake" }),
+            )
+            .await?;
+    }
     Ok(())
 }

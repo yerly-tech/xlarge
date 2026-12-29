@@ -10,13 +10,17 @@ use surrealdb::types::SurrealValue;
 use xlarge_module_sales::model::NewLine;
 use xlarge_module_sales::orders::{self, NewOrder};
 use xlarge_module_stock::actions;
+use xlarge_module_stock::batches;
 use xlarge_module_stock::counts;
 use xlarge_module_stock::delivery::{self, ShipLine};
 use xlarge_module_stock::landed::{self, At, NewLanded};
 use xlarge_module_stock::levels;
-use xlarge_module_stock::model::Moving;
+use xlarge_module_stock::model::{Moving, NewLot};
+use xlarge_module_stock::packages::{self, NewPackage, PackLine};
 use xlarge_module_stock::picking_batch::{self, Opening};
 use xlarge_module_stock::published;
+use xlarge_module_stock::putaway::{self, NewPutaway, NewStorageCategory};
+use xlarge_module_stock::removal;
 use xlarge_module_stock::reorder::{self, NewRule};
 use xlarge_module_stock::routes;
 use xlarge_module_stock::transfers::{self, NewTransfer};
@@ -2501,6 +2505,135 @@ async fn on_hand_at(registry: &Registry, ctx: &Ctx, place: &str) -> Result<Optio
         .map(|row| qty_of(&row["qty"])))
 }
 
+/// A package, a batch about to expire, a shelf's own settings and what a sale
+/// asked a warehouse for are of the company whose shelf or warehouse it is.
+/// BIN is south's.
+async fn what_lies_on_a_shelf_is_its_company_s(
+    handle: &Handle,
+    only_south: &Ctx,
+    only_the: &Ctx,
+) -> Result<()> {
+    let (south, the) = (only_south.handle(), only_the.handle());
+    let on_bin = |code: &str| NewPackage {
+        code: code.into(),
+        package_type: None,
+        location: "BIN".into(),
+        lines: vec![PackLine {
+            sku: "ACID-1".into(),
+            lot: None,
+            qty: d("1"),
+        }],
+    };
+    packages::pack(south, on_bin("BOX-S")).await?;
+    assert_eq!(packages::package(south, "BOX-S").await?.location, "BIN");
+    let err = packages::package(the, "BOX-S")
+        .await
+        .expect_err("a package");
+    assert_eq!(err.code, "stock.no_such_package");
+    let err = packages::move_package(the, "nobody", "BOX-S", "SPARE", "2026-10-02")
+        .await
+        .expect_err("a package to move");
+    assert_eq!(err.code, "stock.no_such_package");
+    let err = packages::pack(the, on_bin("BOX-T"))
+        .await
+        .expect_err("a shelf to pack on");
+    assert_eq!(err.code, "stock.no_such_location");
+
+    let err = removal::set_on_location(the, "BIN", Some("fifo".into()))
+        .await
+        .expect_err("a shelf to pick from");
+    assert_eq!(err.code, "stock.no_such_location");
+    let bins = putaway::add_storage_category(
+        the,
+        NewStorageCategory {
+            name: "Bins".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    let err = putaway::set_storage(the, "BIN", &bins.id)
+        .await
+        .expect_err("a shelf to size");
+    assert_eq!(err.code, "stock.no_such_location");
+    let err = putaway::add_putaway_rule(
+        the,
+        NewPutaway {
+            product: Some("ACID-1".into()),
+            category: None,
+            location: "BIN".into(),
+            sequence: None,
+        },
+    )
+    .await
+    .expect_err("a shelf to put away on");
+    assert_eq!(err.code, "stock.no_such_location");
+
+    xlarge_module_products::actions::create(
+        handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "BATCHED".into(),
+            name: "Buffer".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: None,
+        },
+    )
+    .await?;
+    actions::find_or_create_lot(
+        handle,
+        NewLot {
+            sku: "BATCHED".into(),
+            code: "B-1".into(),
+            produced_on: None,
+            expires_on: Some("2026-10-20".into()),
+        },
+    )
+    .await?;
+    actions::move_stock(
+        south,
+        only_south.principal().user.as_str(),
+        "receipt",
+        Moving {
+            sku: "BATCHED".into(),
+            lot: Some("B-1".into()),
+            from: "SUPPLIER".into(),
+            to: "BIN".into(),
+            qty: d("3"),
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-10-01",
+    )
+    .await?;
+    assert_eq!(batches::expiring(south, "2026-10-02").await?.len(), 1);
+    assert!(batches::expiring(the, "2026-10-02").await?.is_empty());
+
+    // No sale asked for it: this workspace has no sales module.
+    handle
+        .conn()
+        .query(
+            "CREATE stock_procurement SET qty = 1dec, kind = 'purchase', origin = '',
+                 product = (SELECT VALUE id FROM ONLY product WHERE sku = 'ACID-1' LIMIT 1),
+                 warehouse = (SELECT VALUE id FROM ONLY stock_warehouse
+                              WHERE code = 'SOUTH' LIMIT 1)",
+        )
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let asked = routes::procurements(south, None).await?;
+    assert_eq!(asked.len(), 1);
+    assert_eq!(routes::procurements_of(south, "").await?.len(), 1);
+    assert!(routes::procurements(the, None).await?.is_empty());
+    assert!(routes::procurements_of(the, "").await?.is_empty());
+    let err = routes::procurement_of(the, &asked[0].id)
+        .await
+        .expect_err("a request of the other company's warehouse");
+    assert_eq!(err.code, "stock.no_such_procurement");
+    Ok(())
+}
+
 /// A new shelf belongs to a company. Added under
 /// another shelf it is in that shelf's warehouse; added with no parent it is in
 /// a warehouse of the company its maker works in. A shelf with no warehouse
@@ -2631,6 +2764,8 @@ async fn a_new_shelf_belongs_to_its_parents_or_its_makers_company() -> Result<()
         )
         .await?;
     assert_eq!(spare["warehouse"], json!("ANA"), "{spare}");
+
+    what_lies_on_a_shelf_is_its_company_s(&handle, &only_south, &only_the).await?;
 
     // Not under the first company's shelf, by adding or by moving one there.
     let sneaked = registry
@@ -2939,6 +3074,367 @@ async fn routing_transfer_counts_only_internal_shelves() -> Result<()> {
         let rows = approval::waiting_under_with_company(&handle, &subject).await?;
         assert_eq!(rows.len(), if action == "stock.transfer" { 6 } else { 0 });
         assert!(rows.iter().all(|row| row.company == "south"));
+    }
+    Ok(())
+}
+
+/// Somebody of these companies and of no other, working in the last named.
+async fn person_of(db: &Db, handle: &Handle, companies: &[&str]) -> Result<Ctx> {
+    let email = format!("{}@acme.test", companies.join("-"));
+    let person = identity::create_user(
+        handle,
+        NewUser {
+            email: email.clone(),
+            name: "Somebody".into(),
+            role: Role::Owner,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    for company in companies {
+        identity::add_company_member(handle, company, &person.id).await?;
+    }
+    let grant = identity::sign_in(handle, &email, "a long enough password").await?;
+    open_as(db, &grant.token).await
+}
+
+/// What is wrong with a refusal, if anything. `asked` names another company's
+/// record where it says THEIRS; the answer has to be `refusal`, and word for
+/// word what the same question about a record that is not there is answered.
+async fn wrongly_refused(
+    registry: &Registry,
+    who: &Ctx,
+    (action, asked, theirs, refusal): (&str, serde_json::Value, &str, &str),
+) -> Option<String> {
+    let mut told = Vec::new();
+    for about in [theirs, "not-there"] {
+        let asked = asked.to_string().replace("THEIRS", about);
+        let asked = serde_json::from_str(&asked).expect("an input");
+        told.push(match registry.call(who, action, asked).await {
+            Ok(answer) => format!("answered {answer}"),
+            Err(err) => format!(
+                "{} {} {:?} {:?}",
+                err.code, err.status, err.field, err.params
+            )
+            .replace(about, "it"),
+        });
+    }
+    let refused = told[0].starts_with(&format!("{refusal} "));
+    (!refused || told[0] != told[1]).then(|| format!("{action} of {theirs}: {told:?}"))
+}
+
+/// What one company has: a shelf, a batch and two packages on it, and a
+/// request for goods. BATCHED's batch SHARED lies in both companies.
+struct Shelved {
+    warehouse: &'static str,
+    shelf: String,
+    batch: String,
+    package: String,
+    package_id: String,
+    second: String,
+    request: String,
+    /// How much of SHARED is on this company's shelf.
+    qty: &'static str,
+}
+
+async fn shelved(
+    registry: &Registry,
+    handle: &Handle,
+    ctx: &Ctx,
+    (warehouse, parent, qty): (&'static str, &str, &'static str),
+) -> Result<Shelved> {
+    let shelf = format!("{warehouse}-BIN");
+    let batch = format!("LOT-{warehouse}");
+    let expires = (ctx.today().date + chrono::Duration::days(9)).to_string();
+    registry
+        .call(
+            ctx,
+            "stock.add_location",
+            json!({ "code": shelf, "name": shelf, "kind": "internal", "parent": parent }),
+        )
+        .await?;
+    for (lot, qty) in [(batch.as_str(), "4"), ("SHARED", qty)] {
+        registry
+            .call(
+                ctx,
+                "stock.find_or_create_lot",
+                json!({ "sku": "BATCHED", "code": lot, "expiresOn": expires }),
+            )
+            .await?;
+        registry
+            .call(
+                ctx,
+                "stock.receive",
+                json!({ "sku": "BATCHED", "lot": lot, "from": "SUPPLIER", "to": shelf, "qty": qty }),
+            )
+            .await?;
+    }
+    let (package, second) = (format!("BOX-{warehouse}"), format!("CRATE-{warehouse}"));
+    let mut ids = Vec::new();
+    for code in [&package, &second] {
+        let packed = registry
+            .call(
+                ctx,
+                "stock.pack",
+                json!({ "code": code, "location": shelf,
+                        "lines": [{ "sku": "BATCHED", "lot": batch, "qty": "1" }] }),
+            )
+            .await?;
+        ids.push(packed["id"].as_str().expect("an id").to_string());
+    }
+    let requests: Vec<String> = handle
+        .conn()
+        .query(
+            "CREATE stock_procurement SET qty = 1dec, kind = 'purchase', origin = '',
+                 product = (SELECT VALUE id FROM ONLY product WHERE sku = 'BATCHED' LIMIT 1),
+                 warehouse = (SELECT VALUE id FROM ONLY stock_warehouse
+                              WHERE code = $warehouse LIMIT 1)
+             RETURN VALUE record::id(id)",
+        )
+        .bind(("warehouse", warehouse))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    Ok(Shelved {
+        warehouse,
+        shelf,
+        batch,
+        package,
+        package_id: ids[0].clone(),
+        second,
+        request: requests[0].clone(),
+        qty,
+    })
+}
+
+/// Everything a refused write could have touched.
+async fn on_the_shelves(handle: &Handle) -> Result<Option<String>> {
+    handle
+        .conn()
+        .query(
+            "RETURN <string> [(SELECT * FROM stock_package ORDER BY id),
+                 (SELECT * FROM stock_package_line ORDER BY id),
+                 (SELECT * FROM stock_location ORDER BY id),
+                 (SELECT * FROM stock_on_hand ORDER BY id),
+                 (SELECT * FROM stock_putaway_rule ORDER BY id),
+                 (SELECT * FROM stock_route ORDER BY id),
+                 (SELECT * FROM stock_procurement ORDER BY id)]",
+        )
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)
+}
+
+/// Every door on packages, expiring batches, a shelf's settings and requests
+/// for goods, asked by a person of one company about the other's, both ways.
+#[tokio::test]
+async fn a_shelf_and_what_is_on_it_are_not_there_for_the_other_company() -> Result<()> {
+    let (db, handle, _owner) = workspace().await?;
+    let mut registry = Registry::new();
+    registry.add(actions::definitions())?;
+    handle
+        .conn()
+        .query("CREATE type::record('company', 'south') SET name = 'South'")
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    xlarge_module_products::actions::create(
+        &handle,
+        serde_json::from_value(json!({ "sku": "BATCHED", "name": "Buffer", "unit": "KG" }))
+            .expect("a product"),
+    )
+    .await?;
+    let first = person_of(&db, &handle, &["the"]).await?;
+    let south = person_of(&db, &handle, &["south"]).await?;
+    let both = person_of(&db, &handle, &["the", "south"]).await?;
+    registry
+        .call(
+            &south,
+            "stock.add_warehouse",
+            json!({ "code": "SOUTH", "name": "South depot" }),
+        )
+        .await?;
+    let category = registry
+        .call(
+            &both,
+            "stock.add_storage_category",
+            json!({ "name": "Bins" }),
+        )
+        .await?;
+    let of_first = shelved(&registry, &handle, &first, ("ANA", "STOCK", "3")).await?;
+    let of_south = shelved(&registry, &handle, &south, ("SOUTH", "SOUTH-STOCK", "5")).await?;
+
+    let before = on_the_shelves(&handle).await?;
+    let mut wrong = Vec::new();
+    for (who, own, other) in [
+        (&first, &of_first, &of_south),
+        (&south, &of_south, &of_first),
+    ] {
+        let (shelf, package) = (other.shelf.as_str(), other.package.as_str());
+        let line = json!([{ "sku": "BATCHED", "lot": own.batch, "qty": "1" }]);
+        for row in [
+            (
+                "stock.package",
+                json!({ "code": "THEIRS" }),
+                package,
+                "stock.no_such_package",
+            ),
+            (
+                "stock.package_label",
+                json!({ "code": "THEIRS" }),
+                package,
+                "stock.no_such_package",
+            ),
+            (
+                "stock.pack",
+                json!({ "code": "NEW", "location": "THEIRS", "lines": line }),
+                shelf,
+                "stock.no_such_location",
+            ),
+            (
+                "stock.nest",
+                json!({ "code": own.package, "parent": "THEIRS" }),
+                package,
+                "stock.no_such_package",
+            ),
+            (
+                "stock.nest",
+                json!({ "code": "THEIRS", "parent": own.package }),
+                package,
+                "stock.no_such_package",
+            ),
+            (
+                "stock.move_package",
+                json!({ "code": "THEIRS", "to": own.shelf }),
+                package,
+                "stock.no_such_package",
+            ),
+            (
+                "stock.move_package",
+                json!({ "code": own.package, "to": "THEIRS" }),
+                shelf,
+                "stock.no_such_location",
+            ),
+            (
+                "stock.set_storage",
+                json!({ "location": "THEIRS", "category": category["id"] }),
+                shelf,
+                "stock.no_such_location",
+            ),
+            (
+                "stock.add_putaway_rule",
+                json!({ "location": "THEIRS", "product": "BATCHED" }),
+                shelf,
+                "stock.no_such_location",
+            ),
+            (
+                "stock.set_removal",
+                json!({ "location": "THEIRS", "removal": "fifo" }),
+                shelf,
+                "stock.no_such_location",
+            ),
+            (
+                "stock.procurement",
+                json!({ "id": "THEIRS" }),
+                other.request.as_str(),
+                "stock.no_such_procurement",
+            ),
+            (
+                "stock.fulfil_procurement",
+                json!({ "id": "THEIRS" }),
+                other.request.as_str(),
+                "stock.no_such_procurement",
+            ),
+            (
+                "stock.set_warehouse_flow",
+                json!({ "code": "THEIRS", "receiptSteps": 2, "deliverySteps": 2 }),
+                other.warehouse,
+                "stock.no_such_warehouse",
+            ),
+        ] {
+            wrong.extend(wrongly_refused(&registry, who, row).await);
+        }
+        for (action, asked) in [
+            ("stock.expiring", json!({})),
+            ("stock.procurements", json!({})),
+            ("stock.procurements", json!({ "state": "open" })),
+            ("stock.package", json!({ "code": own.package })),
+        ] {
+            let told = registry.call(who, action, asked).await?.to_string();
+            for word in [
+                shelf,
+                package,
+                &other.package_id,
+                &other.batch,
+                &other.request,
+            ] {
+                if told.contains(word) {
+                    wrong.push(format!("{action} shows {word}: {told}"));
+                }
+            }
+        }
+        // A batch both companies hold is counted on one's own shelf.
+        let expiring = registry.call(who, "stock.expiring", json!({})).await?;
+        let shared = expiring
+            .as_array()
+            .and_then(|rows| rows.iter().find(|row| row["code"] == json!("SHARED")))
+            .expect("the shared batch");
+        assert_eq!(qty_of(&shared["onHand"]), d(own.qty), "{expiring}");
+        assert_eq!(routes::procurements_of(who.handle(), "").await?.len(), 1);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(
+        on_the_shelves(&handle).await?,
+        before,
+        "a refused write wrote"
+    );
+
+    // Somebody of both and the server's own handle have all of it.
+    for (who, seen) in [(both.handle(), 2), (&handle, 2), (first.handle(), 1)] {
+        assert_eq!(routes::procurements(who, None).await?.len(), seen);
+        let expiring = batches::expiring(who, &both.today().to_string()).await?;
+        assert_eq!(expiring.len(), seen + 1, "{expiring:?}");
+        assert!(packages::package(who, &of_first.package).await.is_ok());
+        assert_eq!(
+            packages::package(who, &of_south.package).await.is_ok(),
+            seen == 2
+        );
+    }
+    // And each company still works on its own.
+    for (who, own) in [
+        (&first, &of_first),
+        (&south, &of_south),
+        (&both, &of_first),
+        (&both, &of_south),
+    ] {
+        for (action, asked) in [
+            (
+                "stock.nest",
+                json!({ "code": own.second, "parent": own.package }),
+            ),
+            (
+                "stock.move_package",
+                json!({ "code": own.package, "to": own.shelf }),
+            ),
+            ("stock.package_label", json!({ "code": own.second })),
+            (
+                "stock.set_storage",
+                json!({ "location": own.shelf, "category": category["id"] }),
+            ),
+            (
+                "stock.add_putaway_rule",
+                json!({ "location": own.shelf, "product": "BATCHED" }),
+            ),
+            (
+                "stock.set_removal",
+                json!({ "location": own.shelf, "removal": "fifo" }),
+            ),
+            ("stock.procurement", json!({ "id": own.request })),
+        ] {
+            registry.call(who, action, asked).await?;
+        }
     }
     Ok(())
 }
