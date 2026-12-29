@@ -113,13 +113,16 @@ impl Dice {
     }
 }
 
+/// When what was pressed.
+type Presses = Vec<(DateTime<Utc>, &'static str)>;
+
 /// One person's lines from `first` to `last`, and the minutes each day has.
 fn roster(
     dice: &mut Dice,
     zone: &str,
     first: NaiveDate,
     last: NaiveDate,
-) -> (Vec<(DateTime<Utc>, &'static str)>, BTreeMap<NaiveDate, i64>) {
+) -> (Presses, BTreeMap<NaiveDate, i64>) {
     let mut lines = Vec::new();
     let mut truth = BTreeMap::new();
     let mut free_from = first;
