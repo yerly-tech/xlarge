@@ -1,0 +1,1 @@
+- With search by meaning enabled, help gives priority to matching titles and distinctive words in example questions. A passing mention in the body of another article carries less weight.

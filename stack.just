@@ -81,7 +81,7 @@ meaning-model:
 meaning-model-qwen3:
     XLARGE_MEANING_MODEL_KIND=qwen3 just meaning-model
 
-# Measure search by meaning on the thirty frozen questions, with the model and a release build (spec 036, task 9): at least eighteen in the first three of the list shown
+# Measure help search in release. The first three must cover at least 17 of 27 original questions and 15 of 30 multilingual questions (ADR 0034).
 [group('rust')]
 meaning-check:
     #!/usr/bin/env bash

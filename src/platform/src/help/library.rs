@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::error::{AppError, Result};
 
@@ -7,29 +7,17 @@ use super::meaning::{Embedder, Nearness};
 use super::search::{Fit, Root, fit_of, root_of, tokens, words_of};
 use super::{FALLBACK, SHORTEST_WORD};
 
-/// How the full-text list and the meaning list are merged into the one a
-/// person is shown: reciprocal rank fusion, each list's rank `r` adding
-/// `weight / (FUSION_K + r)`. Measured on the thirty frozen Turkish questions
-/// (ADR 0034): equal weights put 17 in the first three, meaning at one and a
-/// half and its first five put 18, and no setting tried put more.
-const FUSION_K: Nearness = 60.0;
-const MEANING_WEIGHT: Nearness = 1.5;
+/// Only the nearest few articles can join the matches found by word.
 const MEANING_DEPTH: usize = 5;
 
-// turkish-on-purpose: an unrelated Turkish question used to measure the threshold
-/// Below this cosine for the nearest article, a query is taken to be about
-/// nothing the articles say, and meaning adds nothing. Measured: the nearest
-/// article to every one of the thirty questions was at 0.826 or more; to
-/// "kediler ne yer" 0.838, to two other questions about nothing here 0.799
-/// and 0.766. It keeps every real question and some unrelated ones out.
+/// Below this nearest cosine, use word search alone (ADR 0034).
 const MEANING_FLOOR: Nearness = 0.80;
 
 /// Whether a meaning failure has already been said. One line, not one per
 /// query: a service that is down stays down until somebody starts it.
 static MEANING_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-/// The vectors of every article: its title and first paragraph, and each of
-/// its example questions, one vector each.
+/// One vector for the title with its examples, and one per example.
 struct Meaning {
     embedder: std::sync::Arc<dyn Embedder>,
     /// (article id, language, vector).
@@ -75,9 +63,8 @@ impl Library {
         })
     }
 
-    /// The same, searched by meaning too: every article's title and first
-    /// paragraph, and each of its example questions, turned into a vector
-    /// now, so a search turns only the query into one.
+    /// Read the examples together for context and separately so a close
+    /// match to a single question counts. A search embeds only the query.
     pub async fn open_with_meaning(
         sources: &[&str],
         embedder: std::sync::Arc<dyn Embedder>,
@@ -85,20 +72,27 @@ impl Library {
         let mut library = Self::open(sources).await?;
         let mut units: Vec<(String, String, String)> = Vec::new();
         for article in library.every_version() {
-            let first = article.blocks.iter().find_map(|block| match block {
-                Block::Paragraph { spans } => Some(
-                    spans
-                        .iter()
-                        .map(|span| span.text.as_str())
-                        .collect::<Vec<_>>()
-                        .join(""),
-                ),
-                _ => None,
-            });
+            let context = if article.asks.is_empty() {
+                article
+                    .blocks
+                    .iter()
+                    .find_map(|block| match block {
+                        Block::Paragraph { spans } => Some(
+                            spans
+                                .iter()
+                                .map(|span| span.text.as_str())
+                                .collect::<String>(),
+                        ),
+                        _ => None,
+                    })
+                    .unwrap_or_default()
+            } else {
+                article.asks.join(". ")
+            };
             units.push((
                 article.id.clone(),
                 article.lang.clone(),
-                format!("{}. {}", article.title, first.unwrap_or_default()),
+                format!("{}. {context}", article.title),
             ));
             for asked in &article.asks {
                 units.push((article.id.clone(), article.lang.clone(), asked.clone()));
@@ -144,14 +138,15 @@ impl Library {
     /// them: the full-text list alone, or, where the server has the model,
     /// the full-text list and the meaning list merged (spec 036, task 9).
     pub async fn search(&self, query: &str, lang: &str) -> Result<Vec<&Article>> {
-        let words = self.search_words(query, lang);
-        let Some(meaning) = &self.meaning else {
-            return Ok(words);
-        };
         let lang = if crate::i18n::LANGUAGES.contains(&lang) {
             lang
         } else {
             FALLBACK
+        };
+        let terms = words_of(lang, query);
+        let (words, titles) = self.search_words(&terms, lang);
+        let Some(meaning) = &self.meaning else {
+            return Ok(words);
         };
         // The query's vector, off the threads that answer requests: a few
         // milliseconds of arithmetic. A service that has gone down, or a model
@@ -191,41 +186,40 @@ impl Library {
             .first()
             .is_none_or(|(_, near)| *near < MEANING_FLOOR)
         {
-            by_meaning.clear();
+            return Ok(words);
         }
-        let mut fused: HashMap<String, Nearness> = HashMap::new();
-        for (rank, article) in words.iter().enumerate() {
-            *fused.entry(article.id.clone()).or_default() +=
-                1.0 / (FUSION_K + rank as Nearness + 1.0);
-        }
-        for (rank, (id, _)) in by_meaning.iter().take(MEANING_DEPTH).enumerate() {
-            *fused.entry((*id).to_string()).or_default() +=
-                MEANING_WEIGHT / (FUSION_K + rank as Nearness + 1.0);
-        }
-        let mut ranked: Vec<(String, Nearness)> = fused.into_iter().collect();
-        ranked.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-        Ok(ranked
+
+        // A complete title match or a distinctive example is stronger
+        // evidence than a paraphrase. An incidental word deep in a long
+        // article used to lift even the fifth neighbour above the first.
+        let examples = matching_examples(&words, lang, &terms);
+        let close = by_meaning
             .iter()
-            .filter_map(|(id, _)| self.article(id, lang))
+            .take(MEANING_DEPTH)
+            .filter_map(|(id, _)| self.article(id, lang));
+        let mut seen = HashSet::new();
+        Ok(words[..titles]
+            .iter()
+            .copied()
+            .chain(examples)
+            .chain(close)
+            .chain(words.iter().copied())
+            .filter(|article| seen.insert(&article.id))
             .collect())
     }
 
     /// Count each matching word once and each title match twice. Break
     /// ties by title matches and total root length. For a single search
     /// term prefer the whole word where it matched, then sort by article id.
-    fn search_words(&self, query: &str, lang: &str) -> Vec<&Article> {
-        let lang = if crate::i18n::LANGUAGES.contains(&lang) {
-            lang
-        } else {
-            FALLBACK
-        };
-        let roots: Vec<Root> = words_of(lang, query)
-            .into_iter()
-            .map(|word| root_of(lang, &word))
+    /// Return the length of the leading run of titles matching every root.
+    fn search_words(&self, terms: &[String], lang: &str) -> (Vec<&Article>, usize) {
+        let roots: Vec<Root> = terms
+            .iter()
+            .map(|word| root_of(lang, word))
             .filter(|root| root.start.chars().count() >= SHORTEST_WORD)
             .collect();
         if roots.is_empty() {
-            return Vec::new();
+            return (Vec::new(), 0);
         }
         let mut ranked: Vec<(Rank, &Article)> = Vec::new();
         for article in self.all(lang) {
@@ -254,8 +248,39 @@ impl Library {
             }
         }
         ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
-        ranked.into_iter().map(|(_, article)| article).collect()
+        let titles = ranked.partition_point(|(rank, _)| rank.titled == roots.len());
+        (
+            ranked.into_iter().map(|(_, article)| article).collect(),
+            titles,
+        )
     }
+}
+
+/// Two different words in the examples, or one word found in the examples
+/// of only one article. Count whole words here, since even a short prefix
+/// can match dozens of unrelated articles. Keep word rank for ties.
+fn matching_examples<'a>(words: &[&'a Article], lang: &str, terms: &[String]) -> Vec<&'a Article> {
+    let mut terms = tokens(lang, &terms.join(" "));
+    terms.sort_unstable();
+    terms.dedup();
+    let mut frequency = vec![0; terms.len()];
+    let mut ranked = Vec::new();
+    for article in words {
+        let examples = tokens(lang, &article.asks.join(" "));
+        let mut hits = Vec::new();
+        for (index, term) in terms.iter().enumerate() {
+            if examples.contains(term) {
+                frequency[index] += 1;
+                hits.push(index);
+            }
+        }
+        if !hits.is_empty() {
+            ranked.push((hits, *article));
+        }
+    }
+    ranked.retain(|(hits, _)| hits.len() >= 2 || frequency[hits[0]] == 1);
+    ranked.sort_by_key(|(hits, _)| std::cmp::Reverse(hits.len()));
+    ranked.into_iter().map(|(_, article)| article).collect()
 }
 
 /// How well an article answers a query, compared field by field in this order.

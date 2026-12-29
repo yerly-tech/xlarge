@@ -108,6 +108,56 @@ async fn found(library: &Library, query: &str, lang: &str) -> Result<Vec<String>
         .collect())
 }
 
+/// The model favours one article. An incidental word in another article's
+/// body used to put that article first, even for an exact title.
+#[tokio::test]
+async fn meaning_respects_titles_and_specific_examples_but_not_incidental_words() -> Result<()> {
+    use xlarge_platform::help::{Embedder, ModelId, Nearness};
+
+    struct Model;
+    impl Embedder for Model {
+        fn embed(&self, text: &str) -> Result<Vec<Nearness>> {
+            Ok(match text {
+                "Dispatch. send a parcel. trace delivery" => vec![1.0, 0.0],
+                "Archive. record delivery" => vec![0.9, 0.43589],
+                _ => vec![0.0, 1.0],
+            })
+        }
+
+        fn embed_query(&self, query: &str) -> Result<Vec<Nearness>> {
+            Ok(if query == "unrelated" {
+                vec![-1.0, 0.0]
+            } else {
+                vec![1.0, 0.0]
+            })
+        }
+
+        fn model(&self) -> ModelId {
+            ModelId::new("test", "", 2)
+        }
+    }
+
+    let sources = [
+        "+++\nid='a'\nmodule='notes'\nlang='en'\ntitle='Dispatch'\n\
+         asks=['send a parcel', 'trace delivery']\n+++\nPackages",
+        "+++\nid='b'\nmodule='notes'\nlang='en'\ntitle='Archive'\n\
+         asks=['record delivery']\n+++\nPackages arrive",
+        "+++\nid='c'\nmodule='notes'\nlang='en'\ntitle='Return'\n\
+         asks=['trace parcel']\n+++\nItems",
+    ];
+    let library = Library::open_with_meaning(&sources, std::sync::Arc::new(Model)).await?;
+    assert_eq!(found(&library, "arrive", "en").await?[0], "a");
+    assert_eq!(found(&library, "return", "en").await?[0], "c");
+    assert_eq!(found(&library, "record", "en").await?[0], "b");
+    assert_eq!(found(&library, "delivery", "en").await?[0], "a");
+    assert_eq!(
+        found(&library, "trace parcel", "en").await?[..2],
+        ["a", "c"]
+    );
+    assert!(found(&library, "unrelated", "en").await?.is_empty());
+    Ok(())
+}
+
 async fn check_word_pairs(lang: &str, pairs: &[(&str, &str, bool)]) -> Result<()> {
     for &(query, word, matches) in pairs {
         let library = titled(lang, &[("notes.entry", word, "Xyz")]).await?;

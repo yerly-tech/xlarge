@@ -1,0 +1,36 @@
+# Frozen 2026-12-29 before comparing rankings for issue 429. Ten questions per
+# language, on distinct articles outside meaning-pairs.toml. At freeze time
+# even the example questions shared no word with these queries.
+# turkish-on-purpose: search questions in the three languages of the help
+pairs = [
+  { lang = "tr", article = "attendance.about", query = "Cuma işe gelemeyeceğim, müsaade alabilir miyim?" },
+  { lang = "tr", article = "vehicles.about", query = "Arabaya alınan benzini nereye işlerim?" },
+  { lang = "tr", article = "payroll.about", query = "Maaşımdan niçin para düşülmüş?" },
+  { lang = "tr", article = "stock.transfer", query = "Kutuları yan depoya nakletmek" },
+  { lang = "tr", article = "expense.about", query = "Seyahat harcamalarımı tahsil edebilir miyim?" },
+  { lang = "tr", article = "trainings.about", query = "Ustaların yeterlilik belgeleri doluyor mu?" },
+  { lang = "tr", article = "visitors.about", query = "Kapıya gelen misafiri karşılamak" },
+  { lang = "tr", article = "recall.recalls", query = "Hatalı partiden etkilenen alıcıları bilgilendirmek" },
+  { lang = "tr", article = "assets.about", query = "Ekibe teslim edilen laptoplar" },
+  { lang = "tr", article = "equipment.energy", query = "Geçen kış kaç metreküp gaz yaktık?" },
+  { lang = "de", article = "recruitment.about", query = "Kandidaten fürs Vorstellungsgespräch auswählen" },
+  { lang = "de", article = "lunch.about", query = "Heute Kantinenessen vorbestellen" },
+  { lang = "de", article = "meetings.about", query = "Sitzungsbeschlüsse schriftlich festhalten" },
+  { lang = "de", article = "company_events.about", query = "Zur Betriebsfeier zusagen" },
+  { lang = "de", article = "feedback.about", query = "Anonym Verbesserungsideen einreichen" },
+  { lang = "de", article = "appointment.about", query = "Verfügbare Sprechstunden reservieren" },
+  { lang = "de", article = "emergency.about", query = "Alarm! Wohin flüchten?" },
+  { lang = "de", article = "sales.subscription", query = "Regelmäßige Lieferungen stoppen" },
+  { lang = "de", article = "manufacturing.about", query = "Benötigte Einzelteile zur Herstellung auflisten" },
+  { lang = "de", article = "okr.about", query = "Erfüllungsgrad strategischer Vorgaben prüfen" },
+  { lang = "en", article = "workspace.takeout", query = "Complete database backup" },
+  { lang = "en", article = "loyalty.about", query = "Reward frequent shoppers" },
+  { lang = "en", article = "purchase.rfq", query = "Solicit competing bids" },
+  { lang = "en", article = "stock.serials", query = "Track individual devices via unique identifiers" },
+  { lang = "en", article = "campaigns.about", query = "Bulk newsletters targeting subscribers" },
+  { lang = "en", article = "documents.publish", query = "Updated policies require employee signoff" },
+  { lang = "en", article = "weighbridge.about", query = "Calculate cargo mass excluding empty lorry" },
+  { lang = "en", article = "project.about", query = "Charge clients based upon time spent" },
+  { lang = "en", article = "reports.schedules", query = "Automatically email weekly summaries" },
+  { lang = "en", article = "subcontracting.about", query = "Outsource assembly using our fabric" },
+]
