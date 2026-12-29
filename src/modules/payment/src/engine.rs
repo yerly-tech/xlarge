@@ -440,7 +440,20 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
     // payment afterwards invalidates a transaction-only refund.
     let mut attempt = load(ctx.handle(), id).await?;
     let mut row = settled(ctx.handle(), &attempt.id).await?;
-    if row.advance_due == Some(true) && (1..=attempt.amount_kurus).contains(&asked_kurus) {
+    // All of it given back before the order was confirmed: nothing was kept, so
+    // no invoice is made for it and the order stays a draft.
+    let whole_of_a_draft = row.advance_due == Some(true)
+        && asked_kurus == attempt.amount_kurus
+        && xlarge_module_sales::published::prepayments_received(
+            ctx.handle(),
+            vec![row.document_id.clone()],
+        )
+        .await?
+        .is_empty();
+    if row.advance_due == Some(true)
+        && !whole_of_a_draft
+        && (1..=attempt.amount_kurus).contains(&asked_kurus)
+    {
         // Use the link even if another delivery won the receipt. Only a
         // complete refund can leave an advance without a receipt.
         attempt = finish_for(ctx, &attempt.id, Finish::Refund).await?;
@@ -960,18 +973,15 @@ async fn post_the_fee(ctx: &Ctx, row: &Settled, profile: &str) -> bool {
     let Ok(places) = places else {
         return false;
     };
-    let Ok(mut fee) = decimal_of(row.fee_kurus, places) else {
+    let Ok(fee) = decimal_of(row.fee_kurus, places) else {
         return false;
     };
     let day = ctx.today().to_string();
-    if row.document_kind != "quote" {
-        let Ok(base) =
-            xlarge_module_invoice::published::fee_in_base(ctx, &row.currency, &day, fee).await
-        else {
-            return false;
-        };
-        fee = base;
-    }
+    let Ok(fee) =
+        xlarge_module_invoice::published::fee_in_base(ctx, &row.currency, &day, fee).await
+    else {
+        return false;
+    };
     // One key per settlement: a second delivery finds the first one's entry.
     matches!(
         xlarge_module_accounting::published::post_fee_once(

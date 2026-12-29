@@ -279,6 +279,50 @@ async fn an_invoice_fee_is_in_the_workspace_currency() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_quote_fee_is_in_the_workspace_currency() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let w = crate::fx::world_of(&db, "100", "40").await?;
+    crate::fx::usd_rate_today(&w, "41.25").await?;
+    fee_profile(&w.handle).await?;
+    let partner = invoices::get(&w.handle, &w.invoice).await?.row.partner;
+    let quote = xlarge_module_sales::published::draft_quote(&w.owner, &partner, None).await?;
+    w.handle
+        .conn()
+        .query("UPDATE quote SET currency = 'USD', version += 1")
+        .await?
+        .check()?;
+    let paid = engine::begin(&w.owner, "transfer", "quote", &quote, 3600, "USD").await?;
+    fee(&w.handle).await?;
+    engine::confirm(&w.owner, &paid.id).await?;
+    one_fee(&w.owner, "12.38").await
+}
+
+#[tokio::test]
+async fn the_whole_given_back_before_the_order_is_confirmed_leaves_a_draft() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    let h = a.ctx.handle();
+    h.conn()
+        .query(
+            "UPDATE payment_transaction SET state = 'done', done_on = $day,
+                 advance_due = true, version += 1",
+        )
+        .bind(("day", a.ctx.today().to_string()))
+        .await?
+        .check()?;
+    let given = engine::refund(&a.ctx, &a.id, 3600).await?;
+    assert_eq!(given.state, "refunded");
+    assert_eq!(orders::get(h, &a.order).await?.row.state, "draft");
+    let ids: Vec<String> = h
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM invoice")
+        .await?
+        .take(0)?;
+    assert!(ids.is_empty());
+    assert_eq!(engine::paytr_ask(&a.ctx).await?.finished, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_invoice_fee_that_was_not_posted_is_left_to_a_person() -> Result<()> {
     let db = Db::in_memory().await?;
     let w = crate::fx::world_of(&db, "100", "40").await?;
