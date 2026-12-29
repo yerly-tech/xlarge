@@ -130,6 +130,7 @@ quantities = [
   "payroll_card.disability", "payroll_run.version",
   "payroll_line.days", "payroll_line.meal_days", "payroll_line.extra",
   "payroll_line.overtime_hours", "payroll_line.overtime_pay",
+  "payroll_line.overtime_week.paid_minutes", "payroll_line.overtime_week.carried_minutes",
   "payroll_line.gross", "payroll_line.meal_cash", "payroll_line.travel_cash",
   "payroll_line.total_pay", "payroll_line.sgk_base", "payroll_line.employee_sgk",
   "payroll_line.employee_unemployment", "payroll_line.employer_sgk",

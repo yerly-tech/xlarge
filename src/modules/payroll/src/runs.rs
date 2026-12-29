@@ -63,14 +63,19 @@ const MEET_ON_ORDER: &str =
     "UPSERT type::record('payroll_year', $company) SET writes = (writes ?? 0) + 1;";
 
 // An older draft may already exist when a later year is closed.
-const CHECK_LATER: &str = "LET $later = (SELECT VALUE month FROM payroll_run
-    WHERE record::id(company ?? type::record('company', 'the')) = $company
-      AND month > $month AND ($across_years OR month <= $year_last) AND state = 'closed'
-    ORDER BY month DESC LIMIT 1);
-IF array::len($later) > 0 {
-    THROW string::concat('{\"code\":\"payroll.later_closed\",\"field\":\"month\",\"params\":{\"month\":\"',
-        $later[0], '\"}}')
-};";
+fn check_later() -> String {
+    format!(
+        "LET $later = (SELECT VALUE month FROM payroll_run
+             WHERE record::id(company ?? type::record('company', 'the')) = $company
+               AND month > $month AND ($across_years OR month <= $year_last)
+               AND state = 'closed'{READ_AND}
+             ORDER BY month DESC LIMIT 1);
+         IF array::len($later) > 0 {{
+             THROW string::concat('{{\"code\":\"payroll.later_closed\",\"field\":\"month\",\"params\":{{\"month\":\"',
+                 $later[0], '\"}}}}')
+         }};"
+    )
+}
 
 fn month_order<'a>(guarded: Guarded<'a>, ctx: &Ctx, company: &str, month: &str) -> Guarded<'a> {
     let year = month.get(..4).unwrap_or(month);
@@ -221,6 +226,8 @@ pub async fn create(ctx: &Ctx, input: NewRun) -> Result<Run> {
     let id = xlarge_platform::ids::new_id();
     let company = company::write_company(ctx.handle(), None)?;
     let lock = month_lock(&company, &month);
+    let (open, companies) = company::bound(ctx.handle());
+    let no_later = check_later();
     // Check the month order in the transaction that creates the run.
     month_order(
         ctx.handle().guarded(format!(
@@ -228,7 +235,7 @@ pub async fn create(ctx: &Ctx, input: NewRun) -> Result<Run> {
              IF record::exists(type::record('payroll_month', $lock)) {{
                  THROW '{{\"code\":\"payroll.month_run\",\"field\":\"month\"}}'
              }};
-             {CHECK_LATER}
+             {no_later}
              CREATE type::record('payroll_run', $id) SET month = $month,
                  company = type::record('company', $company),
                  created_by = type::record('app_user', $me);
@@ -244,6 +251,8 @@ pub async fn create(ctx: &Ctx, input: NewRun) -> Result<Run> {
     .bind("id", &id)
     .bind("lock", &lock)
     .bind("me", ctx.actor())
+    .bind("xl_open", open)
+    .bind("xl_companies", companies)
     .run()
     .await
     .map_err(|err| {
@@ -890,6 +899,7 @@ pub async fn close(ctx: &Ctx, at: At) -> Result<Run> {
     }
     let (first, last) = month_days(&was.month)?;
     let entry = books::statement();
+    let no_later = check_later();
     let (open, companies) = company::bound(ctx.handle());
     month_order(
         ctx.handle().guarded(format!(
@@ -898,7 +908,7 @@ pub async fn close(ctx: &Ctx, at: At) -> Result<Run> {
              LET $moved = (UPDATE $run SET state = 'closed', closed_on = $today, version = version + 1
                  WHERE version = $version AND state = 'reviewed' AND {READ_IN} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{STALE}' }};
-             {CHECK_LATER}
+             {no_later}
              LET $earlier = (SELECT VALUE month FROM payroll_run
                  WHERE record::id(company ?? type::record('company', 'the')) = $company
                    AND ($across_years OR month >= $year_first) AND month < $month
