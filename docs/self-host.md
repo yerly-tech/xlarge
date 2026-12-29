@@ -241,7 +241,43 @@ docker compose -f deploy/docker-compose.yml exec server xlarge-server admin user
 docker compose -f deploy/docker-compose.yml exec server xlarge-server admin audit --tenant acme_restored
 ```
 
+Import keeps the workspace name unless you pass `--name`. For older takeouts
+without a name, it uses the previous name on a deleted key or the new key.
+It restores grant notes, expiry dates and read-only access for modules this
+server can grant. A module stays off unless an active module needs it. Import
+names each module it switched on only because another one needs it, whether
+it was off in the source workspace or not in its list. It keeps expired grants as expired. For each module it cannot enable
+because a dependency is unavailable, it names that dependency too.
+
+A module the server does not offer (the counter sale while `XLARGE_POS` is
+`off`) travels with its note, expiry date and read-only access. Import names
+it, keeps its grant and does not offer it. The workspace has it on the first
+start with the module offered, until the same expiry date.
+
+At startup, if a new module in the workspace's kind or bundle needs a
+module that is off or expired, the server records the new module as disabled
+and logs the refusal. A restart leaves it off. A start gives a workspace of
+no kind nothing.
+
+A module the server does not offer stands in nobody's way: one that needs it
+works without it. Only a restore writes its row, and what only it needs waits
+with it. Whoever names the module itself, the owner, the console or
+`admin entitlement`, reads that this server does not offer it, and nothing
+changes. The lists of modules and apps say the same, and invite nobody to ask
+for it. A kind, a bundle, a trial, a plan or a billing that covers it goes on
+without it.
+
+On the day the server offers it, a workspace whose kind, bundle or plan covers
+it, and which has no row for it, gets it at that start, if what it needs is on.
+A row that waited stands as it was. Where the plan covers it no longer, that
+start switches it off, or leaves it to read while the owner still chooses what
+to keep after a trial; its note and its end date stay. In every other workspace
+the owner switches it on from the Modules screen. A plan is settled only if
+this version had started once with the module held back.
+
 A takeout made by an older build is brought up to this one as it is restored.
+It cannot say that a module was held back on the server it came from, so look
+at the Modules screen after restoring one.
 
 Both `admin audit` and `restore-check` print the entry count and the chain's
 head (the newest entry's number and hash), or `no head` for an empty chain.

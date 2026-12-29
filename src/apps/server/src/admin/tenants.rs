@@ -75,6 +75,7 @@ pub(crate) enum TenantCommand {
         /// The key of the new tenant. It must not exist yet.
         #[arg(long)]
         tenant: String,
+        /// Override the workspace name saved in the takeout.
         #[arg(long)]
         name: Option<String>,
         #[arg(long)]
@@ -336,21 +337,13 @@ pub(crate) async fn tenant_command(db: &Db, store: &Store, command: TenantComman
                 AppError::new("tenant.export_not_read").with("path", file.display())
             })?;
             let open = || std::fs::File::open(&file).map(std::io::BufReader::new);
-            let label = match name {
-                Some(name) => name,
-                // Put back under its own key, it keeps its own name.
-                None if over_deleted => tenant::get(db, &tenant)
-                    .await
-                    .map_or_else(|_| tenant.clone(), |was| was.name),
-                None => tenant.clone(),
-            };
             let file_name = file.display().to_string();
             let to = Landing {
                 key: &tenant,
-                name: &label,
+                name: name.as_deref().unwrap_or_default(),
                 over_deleted,
             };
-            let (record, to_grant) = restore_onto(db, store, to, open, &file_name).await?;
+            let (record, report) = restore_onto(db, store, to, open, &file_name).await?;
             // How many files came back with it, so a restore rehearsal reads
             // its files as well as its rows (spec 021).
             let files = store
@@ -362,23 +355,21 @@ pub(crate) async fn tenant_command(db: &Db, store: &Store, command: TenantComman
                 record.key,
                 file.display()
             );
-            let manifests = modules::manifests()?;
-            for module in to_grant {
-                let Some(manifest) = manifests.iter().find(|m| m.key == module) else {
-                    eprintln!("{module:?} was not granted because this build does not carry it");
-                    continue;
-                };
-                if manifest.edition == xlarge_platform::manifest::Edition::Community {
+            for module in report.required {
+                eprintln!("Module {module:?} was switched on because another module needs it.");
+            }
+            for module in report.not_granted {
+                if report.expired.contains(&module) {
+                    eprintln!("The grant for module {module:?} has expired.");
+                } else if let Some(dependency) = report.blocked_by.get(&module) {
                     eprintln!(
-                        "{module} was not granted because it is outside this server's free list"
+                        "This server could not grant module {module:?} because it needs {dependency:?}."
                     );
-                    continue;
+                } else if xlarge_platform::entitlement::is_held_back(&module) {
+                    eprintln!("This server does not offer module {module:?} at present.");
+                } else {
+                    eprintln!("This server could not grant module {module:?}.");
                 }
-                eprintln!(
-                    "{module} is an enterprise module and is not granted again by itself: \
-                     xlarge-server admin entitlement grant --tenant {} --module {module}",
-                    record.key
-                );
             }
             Ok(())
         }

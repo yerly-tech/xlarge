@@ -25,6 +25,37 @@ fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
 
+/// A draft sale of 240.00 at the till, by the customer.
+async fn till_sale(world: &World) -> Result<xlarge_module_pos::model::Sale> {
+    let till =
+        xlarge_module_pos::counter::tills(&world.handle, xlarge_platform::page::Page::default())
+            .await?
+            .rows
+            .into_iter()
+            .next()
+            .expect("a till")
+            .id;
+    let sale = xlarge_module_pos::counter::open(
+        &world.owner,
+        xlarge_module_pos::model::NewSale {
+            till,
+            partner: Some(world.customer.clone()),
+        },
+    )
+    .await?;
+    xlarge_module_pos::counter::add_line(
+        &world.owner,
+        xlarge_module_pos::model::NewLine {
+            id: sale.row.id.clone(),
+            version: sale.row.version,
+            product: "PAPER".into(),
+            qty: d("2"),
+            price: None,
+        },
+    )
+    .await
+}
+
 /// Applying a code moves money and can spend a single-use code, so the person
 /// confirms it.
 #[test]
@@ -90,8 +121,10 @@ async fn ready() -> Result<World> {
     xlarge_module_accounting::posting::seed(&handle).await?;
     xlarge_module_pos::migrate(&handle).await?;
     xlarge_module_pos::extend(&handle).await?;
-    xlarge_platform::entitlement::grant(&db, "acme", "loyalty", Some("a test".into()), None)
-        .await?;
+    for module in ["loyalty", "pos"] {
+        xlarge_platform::entitlement::grant(&db, "acme", module, Some("a test".into()), None)
+            .await?;
+    }
     let owner = person(&db, &handle, "owner@example.com", Role::Owner).await?;
     let user = owner.principal().user.clone();
     let customer = xlarge_module_partners::actions::create(
@@ -360,33 +393,7 @@ async fn a_gift_card_pays_a_till_sale_and_its_balance_falls() -> Result<()> {
     .await?;
     assert_eq!(topped.balance_kurus, 75_000);
 
-    let till =
-        xlarge_module_pos::counter::tills(&world.handle, xlarge_platform::page::Page::default())
-            .await?
-            .rows
-            .into_iter()
-            .next()
-            .expect("a till")
-            .id;
-    let sale = xlarge_module_pos::counter::open(
-        &world.owner,
-        xlarge_module_pos::model::NewSale {
-            till,
-            partner: Some(world.customer.clone()),
-        },
-    )
-    .await?;
-    let sale = xlarge_module_pos::counter::add_line(
-        &world.owner,
-        xlarge_module_pos::model::NewLine {
-            id: sale.row.id.clone(),
-            version: sale.row.version,
-            product: "PAPER".into(),
-            qty: d("2"),
-            price: None,
-        },
-    )
-    .await?;
+    let sale = till_sale(&world).await?;
     assert_eq!(sale.gross, d("240.00"));
     let applied = actions::apply(
         &world.owner,
@@ -402,6 +409,46 @@ async fn a_gift_card_pays_a_till_sale_and_its_balance_falls() -> Result<()> {
     assert_eq!(applied.balance_kurus, 55_000);
     let after = xlarge_module_pos::counter::sale(&world.owner, &sale.row.id).await?;
     assert_eq!(after.gross, d("40.00"), "240 less 200");
+    Ok(())
+}
+
+/// A till that is only open to read is not written through a card either: the
+/// sale keeps its price and the card its balance.
+#[tokio::test]
+async fn a_card_does_not_change_a_sale_of_a_read_only_till() -> Result<()> {
+    let world = ready().await?;
+    let made = actions::add_program(&world.handle, program("gift_card")).await?;
+    let card = NewCard {
+        code: "GIFT-2".into(),
+        program: made.id,
+        partner: Some(world.customer.clone()),
+        kind: Some("gift_card".into()),
+        points: None,
+        balance_kurus: Some(50_000),
+    };
+    let card = actions::issue_card(&world.handle, card, Some(&world.user)).await?;
+    let sale = till_sale(&world).await?;
+    let db = world.owner.db();
+    let till = ["pos".to_string()];
+    xlarge_platform::entitlement::mark_read_only(&db.platform().await?, "acme", &till).await?;
+    // A person who comes in now finds the till read-only.
+    let manager = person(db, &world.handle, "manager@example.com", Role::Manager).await?;
+    let refused = actions::apply(
+        &manager,
+        Apply {
+            code: "GIFT-2".into(),
+            document_kind: "sale".into(),
+            document: sale.row.id.clone(),
+            amount_kurus: Some(20_000),
+        },
+    )
+    .await
+    .expect_err("the till is read-only");
+    assert_eq!(refused.code, "entitlement.read_only");
+    let after = xlarge_module_pos::counter::sale(&manager, &sale.row.id).await?;
+    assert_eq!(after.gross, d("240.00"));
+    let after = actions::card(&world.handle, &card.id).await?;
+    assert_eq!(after.balance_kurus, 50_000);
     Ok(())
 }
 
@@ -998,4 +1045,47 @@ async fn a_code_and_a_card_cannot_share_a_text() -> Result<()> {
     assert_eq!(kept, 1, "the same text landed more than once");
     assert_eq!(taken, 7);
     Ok(())
+}
+
+/// The event of a counter sale gives the customer's card its points where the
+/// workspace has a till.
+#[tokio::test]
+async fn a_counter_sale_earns_its_customer_points() -> Result<()> {
+    let world = ready().await?;
+    let made = actions::add_program(&world.handle, program("points")).await?;
+    let card = NewCard {
+        code: "POINTS-TILL".into(),
+        program: made.id,
+        partner: Some(world.customer.clone()),
+        kind: Some("points".into()),
+        points: None,
+        balance_kurus: None,
+    };
+    let card = actions::issue_card(&world.handle, card, Some(&world.user)).await?;
+    let sale = till_sale(&world).await?;
+    a_sale_was_completed(&world.owner, &sale.row.id, &world.customer).await?;
+    // 240.00 gross is 24000 kurus, at 0.01 points a kurus.
+    let after = actions::card(&world.handle, &card.id).await?;
+    assert_eq!(after.points, 240);
+    Ok(())
+}
+
+/// Hand the module the till's event, as the outbox does.
+pub async fn a_sale_was_completed(ctx: &Ctx, sale: &str, partner: &str) -> Result<()> {
+    let subscriber = xlarge_module_loyalty::events::definitions()
+        .into_iter()
+        .find(|def| def.event == "pos.sale_completed")
+        .expect("the subscriber");
+    let event = xlarge_platform::event::Event {
+        id: "one".into(),
+        name: "pos.sale_completed".into(),
+        payload: json!({ "sale": sale, "partner": partner }),
+        at: chrono::Utc::now(),
+        attempts: 0,
+        delivered: Vec::new(),
+        delivered_at: None,
+        last_error: None,
+        script_depth: 0,
+    };
+    (subscriber.handler)(ctx.clone(), event).await
 }

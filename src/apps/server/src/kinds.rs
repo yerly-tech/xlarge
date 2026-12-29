@@ -135,3 +135,19 @@ pub fn no_such(key: &str) -> AppError {
         .with("vertical", key)
         .with("known", known)
 }
+
+/// Only installed kinds promise that every named module ships today.
+/// Core presets can also name modules on the roadmap.
+pub fn validate(manifests: &[xlarge_platform::manifest::ModuleManifest]) -> Result<()> {
+    for kind in all() {
+        let preset = kind.preset()?;
+        for module in preset.modules {
+            if !manifests.iter().any(|m| m.key == module) {
+                return Err(AppError::new("server.kind_missing_module")
+                    .with("kind", preset.key)
+                    .with("module", module));
+            }
+        }
+    }
+    Ok(())
+}

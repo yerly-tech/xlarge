@@ -10,7 +10,7 @@ use xlarge_platform::entitlement;
 use xlarge_platform::identity::Role;
 
 use crate::agent_walks::said_of;
-use crate::walk_helpers::{Fixture, ready};
+use crate::walk_helpers::{Fixture, holding_the_till, ready};
 
 struct Till {
     server: Fixture,
@@ -213,4 +213,58 @@ async fn a_sale_two_clients_wait_with_is_booked_once() {
             }
         }
     }
+}
+
+/// A code presented on a draft sale through the door: refused, and the sale
+/// left as it was, where the till has no row and where the server holds it
+/// back; taken off the sale once the workspace has its till.
+#[tokio::test]
+async fn a_code_is_taken_off_a_sale_only_where_there_is_a_till() {
+    if !holding_the_till("till_walks::a_code_is_taken_off_a_sale_only_where_there_is_a_till") {
+        return;
+    }
+    entitlement::hold_back("pos", false);
+    let desk = Till::open().await;
+    let (db, tenant) = (&desk.server.db, desk.server.tenant.as_str());
+    let sale = desk
+        .call("pos.open_sale", json!({ "till": desk.till }))
+        .await;
+    let line =
+        json!({ "id": sale["id"], "version": sale["version"], "product": "PAPER", "qty": "2" });
+    desk.call("pos.add_line", line).await;
+    let tenth = json!({ "code": "TENTH", "name": "A tenth", "kind": "discount", "percent": "10" });
+    let program = desk.call("loyalty.add_program", tenth).await;
+    let code = json!({ "code": "TEN", "program": program["id"] });
+    desk.call("loyalty.issue_code", code).await;
+    let gross = async || desk.call("pos.sale", json!({ "id": sale["id"] })).await["gross"].clone();
+    let apply = json!({ "code": "TEN", "documentKind": "sale", "document": sale["id"] });
+
+    for held in [false, true] {
+        if held {
+            entitlement::hold_back("pos", true);
+        } else {
+            let platform = db.platform().await.expect("the platform");
+            platform
+                .conn()
+                .query("DELETE entitlement WHERE tenant = $tenant AND module = 'pos'")
+                .bind(("tenant", tenant.to_string()))
+                .await
+                .and_then(|response| response.check())
+                .expect("no row");
+        }
+        let (status, _, said) =
+            said_of(&desk.server, &desk.owner, "loyalty.apply", &apply, None).await;
+        assert_eq!(status, 403, "held {held}: {said}");
+        assert!(
+            said.to_string().contains("entitlement.not_enabled"),
+            "{said}"
+        );
+        entitlement::hold_back("pos", false);
+        entitlement::grant(db, tenant, "pos", None, None)
+            .await
+            .expect("granted");
+        assert_eq!(gross().await, "240.00", "held {held}");
+    }
+    desk.call("loyalty.apply", apply).await;
+    assert_eq!(gross().await, "216.00");
 }

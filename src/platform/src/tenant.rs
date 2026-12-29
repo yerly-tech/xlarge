@@ -10,7 +10,7 @@
 //! Here creating a tenant is one call, it is idempotent, and it ends with a
 //! tenant that can be used.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -336,6 +336,7 @@ pub async fn release_sandbox(db: &Db, key: &str) -> Result<()> {
                  ($demo AND record::exists(type::record('tenant', $key)) = false) {
                  DELETE entitlement WHERE tenant = $key;
                  DELETE type::record('entitlement_turn', $key);
+                 DELETE type::record('entitlement_free', string::concat('waits__', $key));
                  DELETE type::record('workspace_plan', $key);
              };",
         )
@@ -657,6 +658,16 @@ pub struct TakeoutFile {
 /// What the first line of a takeout says of itself (spec 012).
 pub const FORMAT: &str = "xlarge-takeout/2";
 
+/// Information about an existing grant, never permission to create one.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GrantDetails {
+    pub note: Option<String>,
+    pub until: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
+    pub read_only: bool,
+}
+
 /// A takeout as it is written since spec 012: a line saying what it is — the
 /// workspace, its rows and how many files follow — and then each file on a line
 /// of its own, `{"key": …, "bytes": …}`, written as it is read and read back the
@@ -669,6 +680,10 @@ pub struct TakeoutHeader {
     pub product: String,
     pub version: String,
     pub tenant: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub grants: BTreeMap<String, GrantDetails>,
     pub taken_at: chrono::DateTime<chrono::Utc>,
     #[serde(default)]
     pub timezone: Option<String>,
@@ -677,7 +692,8 @@ pub struct TakeoutHeader {
     /// The country package, absent from a takeout written before spec 186.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub country: Option<String>,
-    /// Live module names only. The destination decides what it can grant.
+    /// The modules with a live grant, any the server holds back included. The
+    /// destination decides what it can grant.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub switched_on: Option<Vec<String>>,
     /// Explicitly inactive grants. A missing row may arrive in a later build.
@@ -705,6 +721,8 @@ fn header_prefix(header: &TakeoutHeader) -> Result<Vec<u8>> {
         product: header.product.clone(),
         version: header.version.clone(),
         tenant: header.tenant.clone(),
+        name: header.name.clone(),
+        grants: header.grants.clone(),
         taken_at: header.taken_at,
         timezone: header.timezone.clone(),
         base_currency: header.base_currency.clone(),
@@ -716,7 +734,7 @@ fn header_prefix(header: &TakeoutHeader) -> Result<Vec<u8>> {
     };
     let json = serde_json::to_string(&probe).map_err(|err| not_written(err.into()))?;
     let needle = serde_json::to_string("\u{0000}").map_err(|err| not_written(err.into()))?;
-    let at = json.find(&needle).ok_or_else(|| {
+    let at = json.rfind(&needle).ok_or_else(|| {
         tracing::error!("a takeout header was not where its rows belong");
         AppError::internal("tenant.export_not_written")
     })?;
@@ -758,20 +776,32 @@ pub async fn export_to<W: std::io::Write>(
     let handle = db.backup(&id.database()).await?;
     let mut backup = handle.conn().export(()).await.map_err(AppError::from)?;
 
+    let mut grants = BTreeMap::new();
     let mut switched_on = Vec::new();
     let mut switched_off = Vec::new();
     for row in crate::entitlement::list(db, key).await? {
-        if !row.is_live() {
-            switched_off.push(row.module);
-        } else if !crate::entitlement::is_held_back(&row.module) {
-            switched_on.push(row.module);
+        // What this server holds back is the workspace's all the same.
+        if row.is_live() {
+            switched_on.push(row.module.clone());
+        } else {
+            switched_off.push(row.module.clone());
         }
+        grants.insert(
+            row.module,
+            GrantDetails {
+                note: row.note,
+                until: row.until,
+                read_only: row.read_only,
+            },
+        );
     }
     let header = TakeoutHeader {
         format: FORMAT.into(),
         product: "Yerly XL".into(),
         version: env!("CARGO_PKG_VERSION").into(),
         tenant: tenant.key.clone(),
+        name: Some(tenant.name),
+        grants,
         taken_at: chrono::Utc::now(),
         timezone: Some(tenant.timezone.clone()),
         base_currency: Some(tenant.base_currency.clone()),
@@ -843,6 +873,7 @@ fn not_readable(why: &str) -> AppError {
 
 /// What a restore needs to reapply erasures and recover module choices.
 pub struct Origin {
+    pub grants: BTreeMap<String, GrantDetails>,
     pub tenant: String,
     pub taken_at: chrono::DateTime<chrono::Utc>,
     pub switched_on: Option<Vec<String>>,
@@ -852,6 +883,7 @@ pub struct Origin {
 pub fn origin<R: std::io::BufRead>(reader: R) -> Result<Origin> {
     let carried = read_carried(reader)?;
     Ok(Origin {
+        grants: carried.grants,
         tenant: carried.tenant,
         taken_at: carried.taken_at,
         switched_on: carried.switched_on,
@@ -861,6 +893,8 @@ pub fn origin<R: std::io::BufRead>(reader: R) -> Result<Origin> {
 
 /// What a takeout carries, read either way it may have been written.
 struct Carried {
+    name: Option<String>,
+    grants: BTreeMap<String, GrantDetails>,
     tenant: String,
     taken_at: chrono::DateTime<chrono::Utc>,
     timezone: Option<String>,
@@ -888,6 +922,8 @@ fn read_carried<R: std::io::BufRead>(mut reader: R) -> Result<Carried> {
             ));
         }
         return Ok(Carried {
+            name: header.name,
+            grants: header.grants,
             tenant: header.tenant,
             taken_at: header.taken_at,
             timezone: header.timezone,
@@ -908,6 +944,8 @@ fn read_carried<R: std::io::BufRead>(mut reader: R) -> Result<Carried> {
     let takeout: Takeout =
         serde_json::from_str(&rest).map_err(|_| not_readable("neither shape of a takeout"))?;
     Ok(Carried {
+        name: None,
+        grants: BTreeMap::new(),
         tenant: takeout.tenant,
         taken_at: takeout.taken_at,
         timezone: takeout.timezone,
@@ -1005,6 +1043,7 @@ pub async fn import(
 #[derive(Debug, Clone, Copy)]
 pub struct Landing<'a> {
     pub key: &'a str,
+    /// An explicit override. Empty keeps the saved name or the legacy fallback.
     pub name: &'a str,
     /// The operator asked for this workspace to be put back, so the takeout may
     /// also land on a key whose workspace is deleted. Never on one that is
@@ -1069,9 +1108,11 @@ where
     migrate(db).await?;
     let platform = db.platform().await?;
     let id = TenantId::parse(key.to_string())?;
-    let deleted = match find(&platform, id.as_str()).await? {
-        None => false,
-        Some(existing) if over_deleted && existing.state()? == State::Deleted => true,
+    let previous = match find(&platform, id.as_str()).await? {
+        None => None,
+        Some(existing) if over_deleted && existing.state()? == State::Deleted => {
+            Some(existing.name)
+        }
         Some(_) => {
             return Err(AppError::conflict("tenant.exists")
                 .with("tenant", id.as_str())
@@ -1138,7 +1179,17 @@ where
     crate::surql::safe_to_replay(&carried.rows)?;
 
     // `create` hands this record back as it is, and gives it its database.
-    if deleted {
+    let name = if name.is_empty() {
+        carried
+            .name
+            .as_deref()
+            .filter(|value| !value.trim().is_empty())
+            .or(previous.as_deref())
+            .unwrap_or(key)
+    } else {
+        name
+    };
+    if previous.is_some() {
         reopen(&platform, id.as_str(), name, &carried).await?;
     }
     let tenant = create(
@@ -1258,6 +1309,7 @@ async fn reopen(platform: &Handle, key: &str, name: &str, carried: &Carried) -> 
                };
                DELETE entitlement WHERE tenant = $key;
                DELETE type::record('entitlement_turn', $key);
+               DELETE type::record('entitlement_free', string::concat('waits__', $key));
                DELETE type::record('workspace_plan', $key);
                DELETE type::record('tenant', $key);
                CREATE type::record('tenant', $key) SET
@@ -1348,6 +1400,8 @@ mod takeout_header {
                 product: "Yerly XL".into(),
                 version: "0.1.0".into(),
                 tenant: "yerly".into(),
+                name: Some("Orchard bees".into()),
+                grants: BTreeMap::new(),
                 taken_at: chrono::DateTime::parse_from_rfc3339("2026-10-27T12:14:00Z")
                     .unwrap()
                     .with_timezone(&chrono::Utc),

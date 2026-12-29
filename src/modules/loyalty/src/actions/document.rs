@@ -40,12 +40,18 @@ async fn places_of(ctx: &Ctx, kind: &str, document: &str) -> Result<u32> {
     }
 }
 
+/// The company a document is in, which everything here asks first. A counter
+/// sale is the till's: where the workspace has no till, or this server holds
+/// it back, the sale is refused before any of the till's tables is read.
 pub(crate) async fn document_company(
     ctx: &Ctx,
     kind: &str,
     document: &str,
 ) -> Result<Option<String>> {
     match kind {
+        "sale" if !ctx.workspace_has("pos") => {
+            Err(AppError::forbidden("entitlement.not_enabled").with("module", "pos"))
+        }
         "quote" | "order" => {
             xlarge_module_sales::published::document_company(ctx.handle(), kind, document).await
         }
@@ -81,6 +87,10 @@ pub async fn apply(ctx: &Ctx, input: Apply) -> Result<Applied> {
     let kind = input.document_kind.trim().to_lowercase();
     if !["quote", "order", "sale"].contains(&kind.as_str()) {
         return Err(AppError::new("loyalty.bad_document_kind").on_field("document_kind"));
+    }
+    if kind == "sale" {
+        // The discount is written on the till's sale.
+        ctx.refuse_read_only("pos", "loyalty.apply")?;
     }
     let company_id = document_company(ctx, &kind, &input.document)
         .await?

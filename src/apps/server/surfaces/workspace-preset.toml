@@ -59,4 +59,4 @@ grow = true
 field = "state"
 label = "workspace.field.state"
 enum_prefix = "workspace.preset_state."
-tones = { on = "success", added = "info", paid = "warning", coming = "neutral" }
+tones = { on = "success", added = "info", paid = "warning", coming = "neutral", not_offered = "neutral" }

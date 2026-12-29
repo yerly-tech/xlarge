@@ -34,9 +34,9 @@ pub(super) async fn set_plan(ctx: &Ctx, asked: Setting) -> Result<serde_json::Va
             Some(date.format("%Y-%m-%d").to_string())
         }
     };
-    let manifests = modules::manifests()?;
-    let target = xlarge_catalog::apps::modules_for(&name, kept_app.as_deref(), &facts(&manifests))
-        .map_err(refused)?;
+    let target = Covered::by(|facts| {
+        xlarge_catalog::apps::modules_for(&name, kept_app.as_deref(), facts).map_err(refused)
+    })?;
     let platform = ctx.platform().await?;
     if let Some(before) = xlarge_platform::plan::of(&platform, ctx.tenant().as_str()).await? {
         ctx.remember(&before);
@@ -101,7 +101,7 @@ fn default_period() -> String {
 }
 
 /// The modules the billed apps, the free app and any bundle turn on.
-fn billed_modules(
+pub(super) fn billed_modules(
     billing: &xlarge_platform::prices::Billing,
     present: &[xlarge_catalog::apps::ModuleFact],
 ) -> Result<BTreeSet<String>> {
@@ -175,9 +175,7 @@ pub(super) async fn set_billing(ctx: &Ctx, asked: BillingAsked) -> Result<serde_
         currency: blank(asked.currency),
         grandfathered: false,
     };
-    let manifests = modules::manifests()?;
-    let present = facts(&manifests);
-    let target = billed_modules(&billing, &present)?;
+    let target = Covered::by(|facts| billed_modules(&billing, facts))?;
     let platform = ctx.platform().await?;
     if let Some(version) = billing.price_version
         && !xlarge_platform::prices::load_all(&platform)
@@ -265,6 +263,7 @@ pub(super) async fn ask_for(ctx: &Ctx, key: &str) -> Result<serde_json::Value> {
         .iter()
         .find(|m| m.key == key && !entitlement::is_platform(&m.key))
         .ok_or_else(|| AppError::not_found("workspace.no_such_module").with("module", key))?;
+    entitlement::offered(key)?;
     if !Free::of(ctx).await?.paid(manifest) {
         return Err(AppError::new("workspace.not_paid").with("module", key));
     }
@@ -320,12 +319,9 @@ fn the_team_s<'a>(
 /// owner's conversation when it names one. Only a console account gives:
 /// the owner holds the permission and is refused here.
 pub(super) async fn give(ctx: &Ctx, asked: Giving) -> Result<serde_json::Value> {
-    when_a_plan_decides(ctx).await?;
     if ctx.principal().kind != "console" {
         return Err(AppError::forbidden("workspace.not_yours_to_give"));
     }
-    let manifests = modules::manifests()?;
-    let free = Free::of(ctx).await?;
     let mut wanted = vec![asked.id.clone()];
     for also in &asked.also {
         if !wanted.contains(also) {
@@ -333,10 +329,16 @@ pub(super) async fn give(ctx: &Ctx, asked: Giving) -> Result<serde_json::Value> 
         }
     }
     for key in &wanted {
+        entitlement::offered(key)?;
+    }
+    when_a_plan_decides(ctx).await?;
+    let manifests = modules::manifests()?;
+    let free = Free::of(ctx).await?;
+    for key in &wanted {
         the_team_s(&manifests, &free, key)?;
     }
     // What they need: the free ones come with them, a paid one only when it
-    // was named, and one on already stays as it is.
+    // was named, and one on already or held back by this server stays as it is.
     let mut needed: Vec<String> = Vec::new();
     let mut looked = BTreeSet::new();
     let mut ahead: Vec<(String, String)> = wanted
@@ -351,7 +353,7 @@ pub(super) async fn give(ctx: &Ctx, asked: Giving) -> Result<serde_json::Value> 
             continue;
         };
         if !wanted.contains(&key) {
-            if ctx.workspace_has(&key) {
+            if ctx.workspace_has(&key) || entitlement::is_held_back(&key) {
                 continue;
             }
             if !free.gives(manifest) {
@@ -416,7 +418,8 @@ pub(super) async fn give(ctx: &Ctx, asked: Giving) -> Result<serde_json::Value> 
             .map(xlarge_platform::clock::LocalDay::ends_at),
         &note,
     )
-    .await?;
+    .await?
+    .wrote;
     let handle = ctx.db().tenant_as_server(ctx.tenant()).await?;
     for key in given.iter().filter(|key| !were_on.contains(*key)) {
         modules::switched_on(&handle, key).await?;
@@ -455,10 +458,11 @@ pub(super) async fn give(ctx: &Ctx, asked: Giving) -> Result<serde_json::Value> 
 /// refused while a module that is on needs it. Only a console account; and
 /// only a module the owner may not switch, since a free one is theirs.
 pub(super) async fn take_back(ctx: &Ctx, key: &str) -> Result<serde_json::Value> {
-    when_a_plan_decides(ctx).await?;
     if ctx.principal().kind != "console" {
         return Err(AppError::forbidden("workspace.not_yours_to_give"));
     }
+    entitlement::offered(key)?;
+    when_a_plan_decides(ctx).await?;
     let manifests = modules::manifests()?;
     let free = Free::of(ctx).await?;
     the_team_s(&manifests, &free, key)?;

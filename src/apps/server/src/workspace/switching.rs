@@ -17,22 +17,18 @@ pub(super) async fn switch_app(ctx: &Ctx, id: &str) -> Result<serde_json::Value>
     if key.is_empty() {
         return Err(AppError::new("sign_up.no_such_app").on_field("id"));
     }
-    let manifests = modules::manifests()?;
-    let target =
-        xlarge_catalog::apps::modules_of(&plan.plan, &[key.to_string()], &facts(&manifests))
-            .map_err(refused)?;
-    let ordered: Vec<String> = manifests
-        .iter()
-        .filter(|manifest| target.contains(&manifest.key))
-        .map(|manifest| manifest.key.clone())
-        .collect();
-    let switched =
-        entitlement::switch_on_in(&platform, ctx.tenant().as_str(), &ordered, "trial").await?;
-    entitlement::clear_read_only_in(&platform, ctx.tenant().as_str(), &ordered).await?;
+    let target = Covered::by(|facts| {
+        xlarge_catalog::apps::modules_of(&plan.plan, &[key.to_string()], facts).map_err(refused)
+    })?;
     let handle = ctx.db().tenant_as_server(ctx.tenant()).await?;
-    for module in &switched {
-        modules::switched_on(&handle, module).await?;
-    }
+    turn_on_covered(
+        &platform,
+        &handle,
+        ctx.tenant().as_str(),
+        &target.now,
+        "trial",
+    )
+    .await?;
     Ok(serde_json::json!({ "id": key, "on": true }))
 }
 
@@ -49,25 +45,22 @@ pub(super) async fn keep_app(ctx: &Ctx, id: &str) -> Result<serde_json::Value> {
         return Err(AppError::forbidden("workspace.trial_over"));
     }
     let key = id.trim();
-    let manifests = modules::manifests()?;
-    let target = xlarge_catalog::apps::modules_for("ucretsiz", Some(key), &facts(&manifests))
-        .map_err(refused)?;
-    let ordered: Vec<String> = manifests
-        .iter()
-        .filter(|manifest| target.contains(&manifest.key))
-        .map(|manifest| manifest.key.clone())
-        .collect();
-    let switched =
-        entitlement::switch_on_in(&platform, ctx.tenant().as_str(), &ordered, "plan").await?;
-    entitlement::clear_read_only_in(&platform, ctx.tenant().as_str(), &ordered).await?;
+    let target = Covered::by(|facts| {
+        xlarge_catalog::apps::modules_for("ucretsiz", Some(key), facts).map_err(refused)
+    })?;
     let handle = ctx.db().tenant_as_server(ctx.tenant()).await?;
-    for module in &switched {
-        modules::switched_on(&handle, module).await?;
-    }
+    turn_on_covered(
+        &platform,
+        &handle,
+        ctx.tenant().as_str(),
+        &target.now,
+        "plan",
+    )
+    .await?;
     let mut readonly = Vec::new();
     for row in entitlement::list_in(&platform, ctx.tenant().as_str()).await? {
         if row.is_live()
-            && !target.contains(&row.module)
+            && !target.whole.contains(&row.module)
             && xlarge_catalog::apps::app_of(&row.module).is_some()
         {
             readonly.push(row.module);
@@ -107,10 +100,10 @@ async fn switched_on(ctx: &Ctx, keys: &[String]) -> Result<Vec<String>> {
     let platform = ctx.platform().await?;
     let switched = entitlement::switch_on_in(&platform, ctx.tenant().as_str(), keys, NOTE).await?;
     let handle = ctx.db().tenant_as_server(ctx.tenant()).await?;
-    for key in &switched {
+    for key in &switched.wrote {
         modules::switched_on(&handle, key).await?;
     }
-    Ok(switched)
+    Ok(switched.wrote)
 }
 
 /// Turn a module on because a manager granted an install request (spec 178).
@@ -122,6 +115,7 @@ pub async fn turn_on_asked(ctx: &Ctx, key: &str) -> Result<()> {
 }
 
 pub(super) async fn switch_on(ctx: &Ctx, key: &str) -> Result<serde_json::Value> {
+    entitlement::offered(key)?;
     when_a_plan_decides(ctx).await?;
     let keys = owner_modules(ctx.db(), &[key.to_owned()]).await?;
     let switched = switched_on(ctx, &keys).await?;
@@ -159,6 +153,7 @@ pub(crate) async fn add_to_demo(ctx: &Ctx, keys: &[String]) -> Result<()> {
 }
 
 pub(super) async fn switch_off(ctx: &Ctx, key: &str) -> Result<serde_json::Value> {
+    entitlement::offered(key)?;
     when_a_plan_decides(ctx).await?;
     let manifests = modules::manifests()?;
     let manifest = manifests
@@ -216,14 +211,18 @@ pub(super) async fn preset(ctx: &Ctx, id: &str) -> Result<serde_json::Value> {
         .into_iter()
         .map(|c| c.key)
         .collect();
-    let mut rows: Vec<serde_json::Value> = given(&manifests, &preset.modules)
+    let brought = given(&manifests, &preset.modules);
+    let held = |m: &ModuleManifest| entitlement::is_held_back(&m.key);
+    let mut rows: Vec<serde_json::Value> = manifests
         .iter()
-        .filter_map(|key| manifests.iter().find(|m| &m.key == key))
+        .filter(|m| brought.contains(&m.key) || (held(m) && preset.modules.contains(&m.key)))
         .map(|m| {
             serde_json::json!({
                 "id": m.key,
                 "name": name_of(m),
-                "state": if ctx.workspace_has(&m.key) {
+                "state": if held(m) {
+                    "not_offered"
+                } else if ctx.workspace_has(&m.key) {
                     "on"
                 } else if free.gives(m) {
                     "added"

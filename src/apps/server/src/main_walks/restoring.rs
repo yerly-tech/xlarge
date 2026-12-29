@@ -758,10 +758,19 @@ async fn restored_pos_brings_its_new_dependency_before_startup() -> Result<()> {
     let takeout = cafe_before_module("sales").await?;
     let db = Db::in_memory().await?;
     let store = Store::in_memory();
-    restore(&db, &store, "acme", "Acme", &takeout, "move").await?;
+    let to = Landing {
+        key: "acme",
+        name: "Acme",
+        over_deleted: false,
+    };
+    let open = || Ok(std::io::Cursor::new(takeout.as_bytes()));
+    let (_, report) = restore_onto(&db, &store, to, open, "move").await?;
     let live = entitlement::live(&db, "acme").await?;
     assert!(live.contains("pos"));
     assert!(live.contains("sales"));
+    // Not in the source's list, so the operator is told.
+    assert_eq!(report.required, ["sales"]);
+    assert!(report.not_granted.is_empty(), "{report:?}");
     Ok(())
 }
 

@@ -51,16 +51,14 @@ impl xlarge_door::Product for XlargeProduct {
         db: &'a xlarge_platform::db::Db,
         handle: &'a xlarge_platform::db::Handle,
         tenant: &'a str,
-        switched_on: Option<&'a [String]>,
-        switched_off: &'a [String],
-    ) -> xlarge_door::BoxFuture<'a, Result<Vec<String>>> {
+        origin: &'a xlarge_platform::tenant::Origin,
+    ) -> xlarge_door::BoxFuture<'a, Result<xlarge_door::restore::GrantReport>> {
         Box::pin(crate::workspace::grant_modules(
             db,
             handle,
             tenant,
             None,
-            switched_on,
-            switched_off,
+            Some(origin),
         ))
     }
 

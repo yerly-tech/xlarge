@@ -63,7 +63,7 @@ grow = true
 field = "state"
 label = "workspace.field.state"
 enum_prefix = "workspace.state."
-tones = { included = "success", grandfathered = "info", needs_standart = "warning", needs_kurumsal = "warning", not_in_this_edition = "neutral", on = "success", off = "neutral", read_only = "warning" }
+tones = { included = "success", grandfathered = "info", needs_standart = "warning", needs_kurumsal = "warning", not_in_this_edition = "neutral", on = "success", off = "neutral", read_only = "warning", not_offered = "neutral" }
 
 [[components.columns]]
 field = "about"
@@ -193,7 +193,7 @@ mark_tones = { beta = "info" }
 field = "state"
 label = "workspace.field.state"
 enum_prefix = "workspace.state."
-tones = { on = "success", on_paid = "success", off = "neutral", paid = "warning", asked = "info", enterprise = "neutral" }
+tones = { on = "success", on_paid = "success", off = "neutral", paid = "warning", asked = "info", enterprise = "neutral", not_offered = "neutral" }
 
 [[components.columns]]
 field = "needs"

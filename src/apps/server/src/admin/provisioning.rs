@@ -41,7 +41,8 @@ pub(crate) async fn dependencies_are_granted(db: &Db, tenant: &str, module: &str
     };
     let live = entitlement::live(db, tenant).await?;
     for needed in &manifest.depends_on {
-        if !live.contains(needed) {
+        // One this server holds back is nobody's missing dependency.
+        if !live.contains(needed) && !entitlement::is_held_back(needed) {
             return Err(AppError::new("entitlement.needs_dependency")
                 .with("module", module)
                 .with("needs", needed));
@@ -55,11 +56,11 @@ pub(crate) async fn dependencies_are_granted(db: &Db, tenant: &str, module: &str
 /// broken.
 pub(crate) async fn nothing_granted_needs(db: &Db, tenant: &str, module: &str) -> Result<()> {
     let live = entitlement::live(db, tenant).await?;
-    for manifest in modules::manifests()? {
-        if live.contains(&manifest.key) && manifest.depends_on.iter().any(|d| d == module) {
+    for dependent in workspace::dependents(&modules::manifests()?, module) {
+        if live.contains(&dependent) {
             return Err(AppError::new("entitlement.needed_by")
                 .with("module", module)
-                .with("by", manifest.key));
+                .with("by", dependent));
         }
     }
     Ok(())
@@ -89,7 +90,7 @@ pub(crate) async fn provision_as(
     provision_with_plan(db, input, vertical, country, xlarge_platform::plan::on()).await
 }
 
-pub(crate) async fn provision_with_plan(
+pub async fn provision_with_plan(
     db: &Db,
     input: NewTenant,
     vertical: Option<&str>,
@@ -229,8 +230,7 @@ pub(crate) async fn mark_existing_and_load(
 /// verticals' own where it is no kind, and name the enterprise modules that were
 /// not granted (`workspace::grant_kinds`, spec 081).
 ///
-/// Community means the code is here and it is yours. An enterprise module is
-/// granted one at a time, by somebody who decided to.
+/// An installed kind can also grant modules outside the community edition.
 ///
 /// **The handle is passed in rather than opened here**, because provisioning is
 /// not a request. This used to call `tenant_handle`, which goes through

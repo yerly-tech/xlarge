@@ -73,7 +73,13 @@ pub fn definitions() -> Vec<SubscriberDef> {
             event: "pos.sale_completed",
             summary: "Give a customer's points card what the counter sale earned",
             handler: |ctx, event| {
-                Box::pin(async move { earn_on(&ctx, &event.payload, "sale", "sale").await })
+                Box::pin(async move {
+                    // An event from before the till was taken away.
+                    if !ctx.workspace_has("pos") {
+                        return Ok(());
+                    }
+                    earn_on(&ctx, &event.payload, "sale", "sale").await
+                })
             },
         },
         SubscriberDef {

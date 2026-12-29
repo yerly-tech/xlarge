@@ -36,7 +36,11 @@ async fn delivered(handle: &Handle, order_line: &str) -> Result<Decimal> {
         .bind(("line", order_line.to_string()))
         .await
         .map_err(AppError::from)?;
-    let qty: Option<Decimal> = response.take(0).map_err(AppError::from)?;
+    let qty: Option<Decimal> = match response.take(0) {
+        // Nothing leaves on a delivery note where there is no stock.
+        Err(err) if xlarge_module_stock::published::is_not_here(&err) => None,
+        qty => qty.map_err(AppError::from)?,
+    };
     Ok(qty.unwrap_or(Decimal::ZERO))
 }
 
