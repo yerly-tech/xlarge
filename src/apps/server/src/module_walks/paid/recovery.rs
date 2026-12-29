@@ -1,6 +1,6 @@
 use super::*;
 
-async fn waiting_order() -> (Fixture, String, Ctx) {
+pub(super) async fn waiting_order() -> (Fixture, String, Ctx) {
     let s = ready().await;
     s.sells().await;
     let o = s.owner().await;
