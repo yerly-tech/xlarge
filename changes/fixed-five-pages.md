@@ -9,3 +9,4 @@
 - A printed figure is never cut and never lies over another. Where the columns do not hold their figures, the column titles wrap, the letters get smaller (never under 6 points), the figures go on a line of their own, or each stands beside its own label.
 - A word with no space in it breaks inside its own column on printed pages, and a long line at the bottom of a till roll is printed whole. Pages that had room stay as they were.
 - The words at the foot of an A4 page are printed whole on every page, however many lines they have, and a table that goes on over several pages carries its column titles on each of them.
+- The foot of a printed page that would take more than half of it keeps its first lines and the page's number on every page, and is printed whole once after the document.

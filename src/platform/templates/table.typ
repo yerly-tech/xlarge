@@ -207,7 +207,35 @@
   #h(1fr)
   #number
 ]
-#let foot = footed(inputs.footer, context counter(page).display("1 / 1", both: true))
+// How tall this is at the page's width. Asked inside a `context`.
+#let tall(it) = measure(it, width: room()).height
+#let foot-lift = 0.3 * margin
+// How tall these words are as the foot of the last page, whose number is the
+// widest.
+#let foot-height(words) = {
+  let last = counter(page).final().first()
+  tall(footed(words, numbering("1 / 1", last, last)))
+}
+// What an A4 foot may take: half the page is the document's, and the last 4 mm
+// are what a printer cannot print on.
+#let foot-room() = page.height / 2 - foot-lift - 4mm
+// A foot taller than that is no foot. Every page has its first lines and the
+// number, and all of it is printed once, after the document.
+#let overlong() = not roll and foot-height(inputs.footer) > foot-room()
+#let foot-words() = {
+  if not overlong() { return inputs.footer }
+  let letters = inputs.footer.clusters()
+  let begun(count) = letters.slice(0, count).join() + " …"
+  // The most letters that fit, and then no part of a word.
+  let (some, most) = (1, letters.len())
+  while some < most {
+    let half = calc.quo(some + most + 1, 2)
+    if foot-height(begun(half)) <= foot-room() { some = half } else { most = half - 1 }
+  }
+  let ends = range(1, some + 1).filter(at => at == letters.len() or letters.at(at) in (" ", "\n"))
+  begun(if ends.len() > 0 { ends.last() } else { some })
+}
+#let foot = context footed(foot-words(), counter(page).display("1 / 1", both: true))
 
 // A page that is not the document itself says so across every page: a layout
 // drawn before it was saved.
@@ -220,21 +248,11 @@
   ))
 } else { none }
 
-// How tall this is at the page's width. Asked inside a `context`.
-#let tall(it) = measure(it, width: room()).height
 // What the foot needs at the bottom beyond the margin every page has. An
 // ordinary foot stands inside it, and then this is nothing. The roll's margin
-// holds one line. A4's holds what leaves 4 mm of paper under it, which is what
-// a printer cannot print on. The foot is as tall as on the last page, whose
-// number is the widest.
-#let foot-lift = 0.3 * margin
-#let more() = {
-  let last = counter(page).final().first()
-  let height = tall(footed(inputs.footer, numbering("1 / 1", last, last)))
-  if roll { height - tall(footed("", numbering("1 / 1", last, last))) } else {
-    // A foot taller than half the page is no foot: the page keeps its half.
-    calc.min(calc.max(0pt, foot-lift + height + 4mm - margin), page.height / 2 - margin)
-  }
+// holds one line. A4's holds what leaves 4 mm of paper under it.
+#let more() = if roll { foot-height(inputs.footer) - foot-height("") } else {
+  calc.max(0pt, foot-lift + calc.min(foot-height(inputs.footer), foot-room()) + 4mm - margin)
 }
 // How much of the page is the document's.
 #let body-height() = page.height - 2 * margin - more()
@@ -434,6 +452,14 @@
   }
 
   #if parts.len() == 0 and pay != none [#payment]
+
+  #if overlong() {
+    whole[
+      #v(1.2em)
+      #set text(size: 8pt, fill: luma(40%))
+      #context as-typed(inputs.footer)
+    ]
+  }
 
   // Uploaded PDF pages, after the document, each of their pages in order.
   // An empty list adds no page.

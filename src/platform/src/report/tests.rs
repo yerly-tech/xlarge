@@ -1292,6 +1292,60 @@ fn a_foot_of_several_lines_is_whole_on_every_page_with_its_number() {
 }
 
 #[test]
+fn a_foot_too_tall_for_a_foot_is_begun_on_every_page_and_printed_whole_once() {
+    let lowest = 841.89 - 4.0 * 72.0 / 25.4 + 0.1;
+    let lines = |count: usize| -> String {
+        let facts: Vec<String> = (1..=count)
+            .map(|i| format!("fact{i} of the company"))
+            .collect();
+        facts.join("\n")
+    };
+    let words = |count: usize| -> String {
+        let facts: Vec<String> = (1..=count).map(|i| format!("fact{i} said")).collect();
+        facts.join(" ")
+    };
+    for (what, foot, facts, rows) in [
+        ("40 lines, 3 rows", lines(40), 40, 3),
+        ("40 lines, 100 rows", lines(40), 40, 100),
+        ("250 lines, 3 rows", lines(250), 250, 3),
+        ("one paragraph, 3 rows", words(900), 900, 3),
+    ] {
+        let stood = all_on_paper(&long_invoice(rows).with_footer(foot), what);
+        let pages = stood.iter().map(|run| run.page).max().unwrap() + 1;
+        let said = |page: Option<usize>| -> String {
+            stood
+                .iter()
+                .filter(|run| page.is_none_or(|page| run.page == page))
+                .map(|run| format!("{} ", run.text))
+                .collect()
+        };
+        for page in 0..pages {
+            let here = said(Some(page));
+            assert!(here.contains("fact1 "), "{what}, page {page}: {here}");
+            let number = format!("{} / {pages}", page + 1);
+            assert!(
+                here.contains(&number),
+                "{what}, page {page}: no {number}: {here}"
+            );
+        }
+        assert!(
+            stood.iter().all(|run| run.base <= lowest),
+            "{what}: too low"
+        );
+        let all = said(None);
+        for fact in 1..=facts {
+            assert!(all.contains(&format!("fact{fact} ")), "{what}: no {fact}");
+        }
+        assert_eq!(all.matches(&format!("fact{facts} ")).count(), 1, "{what}");
+        let printed = stood
+            .iter()
+            .filter(|run| run.text.starts_with("row"))
+            .count();
+        assert_eq!(printed, rows, "{what}");
+    }
+}
+
+#[test]
 fn an_ordinary_foot_moves_nothing_on_the_page() {
     let body = |footer: &str| -> Vec<(usize, f64, f64, String)> {
         all_on_paper(&long_invoice(100).with_footer(footer), footer)
