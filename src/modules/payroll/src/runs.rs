@@ -462,8 +462,8 @@ fn previous_weeks(
                 month_end: month_days(&line.month)?.1,
                 paid_minutes,
                 worked_at: line.worked_at,
-                month_minutes: (line.overtime_hours * Decimal::from(60))
-                    .round()
+                month_minutes: Rounding::HalfUp
+                    .apply(line.overtime_hours * Decimal::from(60), 0)
                     .to_i64()
                     .unwrap_or(i64::MAX),
             });

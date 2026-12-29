@@ -387,7 +387,9 @@ fn weekly_due(
             .or_else(|| prior.replay(rows, rule, timezone))
             .unwrap_or_else(|| {
                 // Any of the old overtime could have been in this week.
-                extra.check_weeks.push(monday(sunday));
+                if extra.check_weeks.last() != Some(&monday(sunday)) {
+                    extra.check_weeks.push(monday(sunday));
+                }
                 prior.month_minutes
             });
         due = (due - paid).max(0);

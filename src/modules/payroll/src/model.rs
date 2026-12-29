@@ -221,6 +221,9 @@ pub struct LineRow {
     /// they came to (spec 178, C41).
     pub overtime_hours: Decimal,
     pub overtime_pay: Decimal,
+    /// How the hours above fall across a month's end: the next month's working
+    /// reads it, an answer says only `has_split_week`.
+    #[serde(default, skip_serializing)]
     pub overtime_week: Option<OvertimeWeek>,
     pub has_split_week: bool,
     pub gross: Decimal,
