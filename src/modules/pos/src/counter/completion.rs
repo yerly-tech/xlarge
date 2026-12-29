@@ -104,7 +104,7 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
             "{take}
              LET $moved = (UPDATE type::record('pos_sale', $id) SET code = $code,
                  state = 'completing', cash = <decimal>$cash, card = <decimal>$card,
-                 transfer = <decimal>$transfer,
+                 transfer = <decimal>$transfer, atomic_handover = true,
                  change = <decimal>$change, version = version + 1
              WHERE version = $version AND state = 'draft'{READ_AND} RETURN VALUE id);
              IF array::len($moved) = 0 {{
@@ -132,7 +132,7 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
     taken
         .answer::<Option<String>>()?
         .ok_or_else(|| AppError::internal("pos.not_numbered"))?;
-    finish(ctx, &paying.id).await
+    finish_sale(ctx, &sale(ctx, &paying.id).await?).await
 }
 
 /// Opening the till also picks up ordinary numbered sales. The offline
@@ -148,7 +148,8 @@ pub(super) async fn resume_at(ctx: &Ctx, till: &str) -> Result<()> {
         .conn()
         .query(format!(
             "SELECT VALUE record::id(id) FROM pos_sale
-             WHERE till = type::record('pos_till', $till) AND state = 'completing'{READ_AND}"
+             WHERE till = type::record('pos_till', $till) AND state = 'completing'
+               AND atomic_handover = true {READ_AND}"
         ))
         .bind(("till", till.to_string()))
         .bind(("xl_open", open))
@@ -172,10 +173,6 @@ pub(super) async fn resume_at(ctx: &Ctx, till: &str) -> Result<()> {
 
 /// Resume handover using the saved number and tender. Only one caller
 /// can move the sale out of `completing`.
-pub(crate) async fn finish(ctx: &Ctx, id: &str) -> Result<Sale> {
-    finish_sale(ctx, &sale(ctx, id).await?).await
-}
-
 pub(crate) async fn finish_sale(ctx: &Ctx, now: &Sale) -> Result<Sale> {
     ctx.refuse_read_only("stock", "pos.complete")?;
     let handle = ctx.handle();

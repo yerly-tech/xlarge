@@ -257,8 +257,8 @@ schema_sha256 = "47a99b0df1975c8b29a44905b01ebd17177bc121c9320c12d50b174f32f4685
 
 [[module]]
 key = "pos"
-schema_version = 15
-schema_sha256 = "f7b4e47a8db5cd35d9fc433e1e5069f74ff74597ca5d6ae64c6e9dc781e90bca"
+schema_version = 16
+schema_sha256 = "b35dc88ee49df5cf69d9c74b87521183fb4dd0c4271df82485335a26c4f4bf7f"
 extends_sha256 = "4f2a863a2d5a8c2468a4136f8c0e43112ef01595082264cf709a2bc01c1b690d"
 
 [[module]]

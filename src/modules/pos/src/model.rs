@@ -115,6 +115,8 @@ pub struct SaleRow {
     /// The number the till printed while it was offline, before the SAT- number.
     #[serde(default)]
     pub local_code: Option<String>,
+    #[serde(skip)]
+    pub(crate) atomic_handover: Option<bool>,
     pub till: String,
     pub till_name: String,
     pub shelf: String,

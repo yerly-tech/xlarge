@@ -153,6 +153,7 @@ pub async fn sale(ctx: &Ctx, id: &str) -> Result<Sale> {
     };
     crate::pay::show(ctx, &mut sale).await?;
     sale.resumable = sale.row.state == "completing"
+        && sale.row.atomic_handover == Some(true)
         && sale.row.code.is_some()
         && sale.row.local_code.is_none()
         && sale.paid_by.is_none()

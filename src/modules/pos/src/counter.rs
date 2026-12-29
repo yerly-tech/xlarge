@@ -54,7 +54,7 @@ const SALE_FIELDS: &str = "record::id(id) AS id, code, local_code, record::id(ti
      IF cashier = NONE THEN NONE ELSE cashier.name END AS cashier_name, \
      IF partner = NONE THEN NONE ELSE record::id(partner) END AS partner, \
      IF partner = NONE THEN NONE ELSE partner.name END AS partner_name, \
-     state, sold.map(|$line| { \
+     state, atomic_handover, sold.map(|$line| { \
          product: $line.product, sku: $line.sku, name: $line.name, \
          qty: $line.qty, list_price: $line.list_price, price: $line.price, \
          vat: $line.vat, rate: $line.rate, discount: $line.discount, \
@@ -204,7 +204,7 @@ mod sessions;
 mod till_setup;
 
 pub use completion::{complete, reverse};
-pub(crate) use completion::{complete_paid, finish, finish_sale};
+pub(crate) use completion::{complete_paid, finish_sale};
 pub(crate) use drafts::{Queued, open_queued};
 pub use drafts::{
     add_line, discount, invoice, open, remove_line, remove_sale, sale, totals, totals_of,

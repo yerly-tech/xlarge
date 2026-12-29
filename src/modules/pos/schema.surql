@@ -326,6 +326,9 @@ DEFINE FIELD OVERWRITE company ON pos_sale TYPE record<company>
     VALUE $before.company ?? $value ?? type::record('company', 'the');
 -- Its number, taken when it is completed.
 DEFINE FIELD OVERWRITE code ON pos_sale TYPE option<string>;
+-- Set with the number when stock moves and completion commit together.
+-- An older sale in 'completing' may already have moved some of its goods.
+DEFINE FIELD OVERWRITE atomic_handover ON pos_sale TYPE option<bool>;
 -- The number the till printed while it was offline (spec 178). The SAT-
 -- number is taken when the queue is flushed.
 DEFINE FIELD OVERWRITE local_code ON pos_sale TYPE option<string>

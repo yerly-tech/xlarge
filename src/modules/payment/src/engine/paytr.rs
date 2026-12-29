@@ -697,7 +697,7 @@ async fn returned(ctx: &Ctx, order: &str, what: Option<&String>) -> Result<()> {
         .bind("now", ctx.now().to_rfc3339())
         .bind("what", what)
         .bind("given_back", GIVEN_BACK);
-    super::discard_advances(write).run().await.map(|_| ())
+    super::discard_advances(ctx, write).run().await.map(|_| ())
 }
 
 /// Whether PayTR gave back money of one of this payment's orders and nobody
@@ -1412,7 +1412,7 @@ pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
         .bind("order", order.trim().to_string())
         .bind("now", ctx.now().to_rfc3339())
         .bind("by", ctx.principal().user.clone());
-    super::discard_advances(write).run().await.map(|_| ())
+    super::discard_advances(ctx, write).run().await.map(|_| ())
 }
 
 /// What a quote's or an invoice's own screen is told of its PayTR payment:

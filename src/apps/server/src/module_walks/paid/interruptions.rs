@@ -46,15 +46,20 @@ async fn a_session_closes_from_the_screen_it_was_read_on() {
     assert_eq!(status, 200, "{z}");
 }
 
-/// The draft is claimed, the run stops, a person throws the draft away.
-#[tokio::test]
-async fn a_claimed_draft_a_person_deletes_is_made_again() {
+async fn claimed_draft() -> (Fixture, String, Ctx) {
     let (s, o, c) = waiting_order().await;
     assert!(
         db::stopped_after(claims, engine::paytr_ask(&c))
             .await
             .is_none()
     );
+    (s, o, c)
+}
+
+/// The draft is claimed, the run stops, a person throws the draft away.
+#[tokio::test]
+async fn a_claimed_draft_a_person_deletes_is_made_again() {
+    let (s, o, c) = claimed_draft().await;
     let draft = rows(&s, "SELECT record::id(id) AS id, version FROM invoice").await[0].clone();
     done(&s, &o, "invoice.delete_draft", draft).await;
     assert_eq!(counted(&s, "SELECT id FROM invoice_down_payment").await, 0);
@@ -70,12 +75,7 @@ async fn a_claimed_draft_a_person_deletes_is_made_again() {
 /// An older build's draft, without its claim, and two runs together.
 #[tokio::test]
 async fn an_unclaimed_draft_is_taken_once() {
-    let (s, _, c) = waiting_order().await;
-    assert!(
-        db::stopped_after(claims, engine::paytr_ask(&c))
-            .await
-            .is_none()
-    );
+    let (s, _, c) = claimed_draft().await;
     rows(&s, "DELETE invoice_down_payment RETURN NONE").await;
     let d = machine(&s).await;
     let (a, b) = tokio::join!(engine::paytr_ask(&c), engine::paytr_ask(&d));
@@ -200,12 +200,7 @@ async fn an_advance_with_a_changed_customer_waits() {
 }
 
 async fn edited(field: &str) {
-    let (s, o, c) = waiting_order().await;
-    assert!(
-        db::stopped_after(claims, engine::paytr_ask(&c))
-            .await
-            .is_none()
-    );
+    let (s, o, c) = claimed_draft().await;
     let mut draft = rows(&s, "SELECT record::id(id) AS id, version FROM invoice").await[0].clone();
     if field == "gross" {
         rows(
@@ -226,8 +221,17 @@ async fn edited(field: &str) {
             .await["id"]
                 .clone()
         };
-        done(&s, &o, "invoice.update", draft).await;
+        draft = done(&s, &o, "invoice.update", draft).await;
     }
+    let mut ask = json!({"id":draft["id"], "version":draft["version"]});
+    if field == "currency" {
+        ask["rate"] = json!("40");
+    }
+    let (_, refusal) = call(&s, &o, "invoice.issue", ask).await;
+    assert_eq!(
+        refusal["code"], "invoice.down_payment_mismatch",
+        "{refusal}"
+    );
     engine::paytr_ask(&c).await.unwrap();
     let now = stands(&s).await;
     assert_eq!(now.0[0]["state"], "draft", "{field} {now:?}");
@@ -236,16 +240,34 @@ async fn edited(field: &str) {
         now.2[0]["unrecorded"], "invoice.down_payment_mismatch",
         "{field} {now:?}"
     );
+    if field == "currency" {
+        let fix = json!({"id":draft["id"], "version":draft["version"], "currency":"TRY"});
+        let corrected = done(&s, &o, "invoice.update", fix).await;
+        let issue = json!({"id":draft["id"], "version":corrected["version"]});
+        done(&s, &o, "invoice.issue", issue).await;
+    }
+}
+
+#[tokio::test]
+async fn stopping_a_payment_keeps_the_draft_in_another_company() {
+    let (s, o, _) = claimed_draft().await;
+    done(
+        &s,
+        &o,
+        "identity.add_company",
+        json!({"id":"north","name":"North"}),
+    )
+    .await;
+    let north = crate::company_reads_walks::only_in(&s, "north").await;
+    engine::dealt_with(&north, "ORDER1").await.unwrap();
+    for table in ["invoice", "invoice_line", "invoice_down_payment"] {
+        assert_eq!(counted(&s, &format!("SELECT id FROM {table}")).await, 1);
+    }
 }
 
 #[tokio::test]
 async fn a_refund_before_numbering_removes_the_unissued_advance() {
-    let (s, _, c) = waiting_order().await;
-    assert!(
-        db::stopped_after(claims, engine::paytr_ask(&c))
-            .await
-            .is_none()
-    );
+    let (s, _, c) = claimed_draft().await;
     // Use the local refund path. Hosted payments are refunded at the provider.
     rows(
         &s,

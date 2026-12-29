@@ -358,7 +358,9 @@ pub async fn show(ctx: &Ctx, sale: &mut Sale) -> Result<()> {
     if sale.row.state == "completing" || row.state != "open" {
         // A stop after numbering leaves the finish button, without asking
         // the customer to scan an already paid code.
-        sale.pay_open = row.state == "paid" && sale.row.state == "completing";
+        sale.pay_open = row.state == "paid"
+            && sale.row.state == "completing"
+            && sale.row.atomic_handover == Some(true);
         sale.paid_by = sale.pay_open.then_some(row.payment);
         return Ok(());
     }

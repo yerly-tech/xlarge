@@ -16,7 +16,7 @@ PIN signs in to the till, and the session and each receipt carry who it was.
 | Group | commercial |
 | Depends on | partners, products, tax, currency, sales, stock |
 | Uses where the workspace has it | invoice (the receipt's fiscal identity, and an e-Archive draft from a sale) |
-| Schema version | 15 |
+| Schema version | 16 |
 
 ## The rules the database keeps
 
@@ -53,7 +53,9 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   and money (`counter.cash`, `counter.card`, `counter.transfer`): all of it or
   nothing. A line the shelf cannot cover leaves the sale failed with its number.
   A sale whose second write was lost stays `completing`, and is not called
-  refused. Rehearsed in `scripts/rehearse/pos.sh`.
+  refused. Only sales numbered with `atomic_handover` can resume. A person
+  checks older sales because some goods may already have left the shelf.
+  Rehearsed in `scripts/rehearse/pos.sh`.
 - Cash, card and transfer add up to the total; the card and the transfer never
   take more than the total, so the change comes out of the cash. The VAT is
   split between the three halves in proportion, at the currency's places.

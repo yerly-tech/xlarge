@@ -128,18 +128,15 @@ async fn flush_one(ctx: &Ctx, till: &str, item: QueuedSale) -> Result<FlushedSal
     // A sale that cannot be completed is neither rung up nor finished: it
     // stays in the till's queue, as it is.
     ctx.refuse_read_only("stock", "pos.complete")?;
-    match (kept.sale.as_deref(), kept.state.as_deref()) {
-        // An earlier version left this one, and its goods may be half out:
-        // a person looks at it.
-        (Some(_), Some("completing")) if !kept.named => return Err(in_flight()),
-        // It has its number, and nobody saw it end.
-        (Some(id), Some("completing")) => {
-            return match counter::finish(ctx, id).await {
-                Ok(sale) => Ok(rung_up(local, sale)),
-                Err(err) => Err(put_away(ctx, key, id, err).await),
-            };
+    if let (Some(id), Some("completing")) = (kept.sale.as_deref(), kept.state.as_deref()) {
+        let sale = counter::sale(ctx, id).await?;
+        if sale.row.atomic_handover != Some(true) {
+            return Err(in_flight());
         }
-        _ => {}
+        return match counter::finish_sale(ctx, &sale).await {
+            Ok(sale) => Ok(rung_up(local, sale)),
+            Err(err) => Err(put_away(ctx, key, id, err).await),
+        };
     }
     let id = ids::new_id();
     let queued = Queued {
@@ -172,7 +169,6 @@ struct Kept {
     /// completed, so a stop left a key without one: what it had numbered by
     /// then is found by the till's own number, among those no key names.
     sale: Option<String>,
-    named: bool,
     state: Option<String>,
 }
 
@@ -195,7 +191,6 @@ async fn look(ctx: &Ctx, key: &str) -> Result<Kept> {
                      ORDER BY created_at LIMIT 1)[0].id }};
              RETURN IF $sale = NONE {{ NONE }} ELSE {{ {{
                  sale: record::id($sale),
-                 named: $key_row.sale != NONE,
                  state: (SELECT VALUE state
                      FROM type::record('pos_sale', record::id($sale)))[0]
              }} }};",

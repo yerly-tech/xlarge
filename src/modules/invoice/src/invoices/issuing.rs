@@ -45,7 +45,7 @@ pub async fn issue(ctx: &Ctx, input: Issuing) -> Result<Invoice> {
 /// the workspace's today, which is what a person issuing by hand means.
 /// The number's year is that day's year, including when the job runs late.
 pub async fn issue_on(ctx: &Ctx, input: Issuing, on: Option<&str>) -> Result<Invoice> {
-    issue_checked(ctx, input, on, |_| Ok(()), std::convert::identity).await
+    issue_checked(ctx, input, on, None, std::convert::identity).await
 }
 
 /// A prepayment adds its own condition to the transaction taking the number.
@@ -53,7 +53,7 @@ pub(crate) async fn issue_checked<'a>(
     ctx: &'a Ctx,
     input: Issuing,
     on: Option<&str>,
-    validate: impl FnOnce(&Invoice) -> Result<()>,
+    payment: Option<(&str, i64)>,
     check: impl FnOnce(Guarded<'a>) -> Guarded<'a>,
 ) -> Result<Invoice> {
     let handle = ctx.handle();
@@ -62,10 +62,10 @@ pub(crate) async fn issue_checked<'a>(
     if found.row.state != "draft" {
         return Err(AppError::new("invoice.not_a_draft").on_field("state"));
     }
-    if found.lines.is_empty() {
-        return Err(AppError::new("invoice.empty").on_field("lines"));
-    }
     if found.row.kind != "down_payment" {
+        if found.lines.is_empty() {
+            return Err(AppError::new("invoice.empty").on_field("lines"));
+        }
         crate::fiscal::apply_draft(handle, &found).await?;
     }
     // From here on the draft is the one these lines are: whatever is checked
@@ -74,7 +74,9 @@ pub(crate) async fn issue_checked<'a>(
     let lines_seen = lines_as_they_are(handle, &input.id).await?;
     let mut found = get(handle, &input.id).await?;
     stale(&found.row, input.version)?;
-    validate(&found)?;
+    if found.row.kind == "down_payment" || payment.is_some() {
+        crate::down::check_draft(handle, &found, payment).await?;
+    }
     let today = match on {
         Some(day) => {
             chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d")
