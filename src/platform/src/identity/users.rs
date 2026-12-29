@@ -203,22 +203,28 @@ macro_rules! end_what_others_hold {
 /// password, a passkey, their single sign-on or the directory.
 macro_rules! keeps_one_to_come_back {
     () => {
-        "(password_hash != NONE
-          OR array::len(SELECT VALUE id FROM passkey
-                 WHERE user = $parent.id AND revoked_at IS NONE LIMIT 1) > 0
-          OR array::len(SELECT VALUE id FROM sso_binding WHERE user = $parent.id LIMIT 1) > 0
-          OR array::len(SELECT VALUE id FROM ldap_person WHERE user = $parent.id LIMIT 1) > 0)"
+        "(password_hash != NONE OR { LET $theirs = $this.id;
+             array::len(SELECT VALUE id FROM passkey
+                 WHERE user = $theirs AND revoked_at IS NONE LIMIT 1) > 0
+             OR array::len(SELECT VALUE id FROM sso_binding WHERE user = $theirs LIMIT 1) > 0
+             OR array::len(SELECT VALUE id FROM ldap_person WHERE user = $theirs LIMIT 1) > 0 })"
     };
 }
 
-/// A living session of the person in `app_user`, as the door reads it; the
-/// caller closes the bracket after what else it must be.
+/// Whether the person in `app_user` has a living session, as the door reads
+/// it, that is also what `$more` asks.
 macro_rules! a_living_session {
-    () => {
-        "array::len(SELECT VALUE id FROM session WHERE user = $parent.id AND kind = 'person'
-             AND revoked_at IS NONE AND expires_at > time::now()
-             AND (stepped = true
-                  OR (type::record('second_step_setting', 'the').required ?? false) = false)"
+    ($more:expr) => {
+        concat!(
+            "{ LET $inside = $this.id;
+               array::len(SELECT VALUE id FROM session WHERE user = $inside AND kind = 'person'
+                 AND revoked_at IS NONE AND expires_at > time::now()
+                 AND (stepped = true
+                      OR (type::record('second_step_setting', 'the').required ?? false) = false)
+                 ",
+            $more,
+            " LIMIT 1) > 0 }"
+        )
     };
 }
 
@@ -261,8 +267,8 @@ macro_rules! end_what_a_former_owner_holds {
                  WHERE id != $who AND role = 'owner' AND state = 'active' AND (",
             crate::identity::keeps_one_to_come_back!(),
             " OR ",
-            crate::identity::a_living_session!(),
-            " AND (opened_by ?? '') != $former LIMIT 1) > 0));
+            crate::identity::a_living_session!("AND (opened_by ?? '') != $former"),
+            "));
              IF $sends OR array::len($sure) > 0 {
                  UPDATE session SET revoked_at = time::now()
                      WHERE opened_by = $former AND user != $who AND user.role = 'owner'
@@ -270,8 +276,8 @@ macro_rules! end_what_a_former_owner_holds {
              } ELSE {
                  LET $inside = (SELECT VALUE id FROM app_user
                      WHERE id != $who AND role = 'owner' AND state = 'active' AND ",
-            crate::identity::a_living_session!(),
-            " LIMIT 1) > 0);
+            crate::identity::a_living_session!(""),
+            ");
                  IF array::len($inside) = 0
                      AND ((SELECT VALUE state FROM $who)[0] != 'deleted'
                           OR array::len(SELECT VALUE id FROM app_user
@@ -814,33 +820,35 @@ pub(crate) async fn is_the_last_owner(handle: &Handle, user: &User) -> Result<bo
         .conn()
         .query(concat!(
             "LET $me = 'given:' + $id;
+             LET $mine = '{\"given\":\"' + $id + '\"';
              RETURN array::len(SELECT VALUE id FROM app_user
                  WHERE role = 'owner' AND state = 'active' AND id != type::record('app_user', $id)
                    AND ($mails
                      OR (password_hash != NONE AND ",
             mark_before!("password_hash"),
             " != $me)
-                     OR array::len(SELECT VALUE id FROM passkey
-                            WHERE user = $parent.id AND revoked_at IS NONE
-                              AND !string::starts_with(credential, '{\"given\":\"' + $id + '\"')
-                            LIMIT 1) > 0
-                     OR array::len(SELECT VALUE id FROM sso_binding
-                            WHERE user = $parent.id LIMIT 1) > 0
-                     OR array::len(SELECT VALUE id FROM ldap_person
-                            WHERE user = $parent.id LIMIT 1) > 0
-                     OR ",
-            a_living_session!(),
-            " AND ((opened_by ?? '') != $me OR ($parent.password_hash = NONE
-                      AND array::len(SELECT VALUE id FROM passkey
-                             WHERE user = $parent.user AND revoked_at IS NONE LIMIT 1) = 0))
-                     LIMIT 1) > 0)
+                     OR { LET $theirs = $this.id;
+                          array::len(SELECT VALUE id FROM passkey
+                              WHERE user = $theirs AND revoked_at IS NONE
+                                AND !string::starts_with(credential, $mine) LIMIT 1) > 0
+                          OR array::len(SELECT VALUE id FROM sso_binding
+                              WHERE user = $theirs LIMIT 1) > 0
+                          OR array::len(SELECT VALUE id FROM ldap_person
+                              WHERE user = $theirs LIMIT 1) > 0 }
+                     OR { LET $theirs = $this.id;
+                          LET $bare = $this.password_hash = NONE
+                              AND array::len(SELECT VALUE id FROM passkey
+                                  WHERE user = $theirs AND revoked_at IS NONE LIMIT 1) = 0;
+                          ",
+            a_living_session!("AND ((opened_by ?? '') != $me OR $bare)"),
+            " })
                  LIMIT 1) > 0;"
         ))
         .bind(("id", user.id.clone()))
         .bind(("mails", mails))
         .await
         .map_err(AppError::from)?
-        .take(1)
+        .take(2)
         .map_err(AppError::from)?;
     Ok(left != Some(true))
 }
@@ -862,8 +870,8 @@ pub(crate) async fn other_owners(handle: &Handle, id: &str) -> Result<OtherOwner
             "LET $others = (SELECT ",
             keeps_one_to_come_back!(),
             " AS keeps, ",
-            a_living_session!(),
-            " LIMIT 1) > 0 AS inside FROM app_user
+            a_living_session!(""),
+            " AS inside FROM app_user
                  WHERE role = 'owner' AND state = 'active'
                    AND id != type::record('app_user', $id));
              RETURN { comes_back: true IN $others.keeps,
