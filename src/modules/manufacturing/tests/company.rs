@@ -4,6 +4,8 @@ use rust_decimal::Decimal;
 use serde_json::json;
 use xlarge_module_manufacturing::making;
 use xlarge_module_manufacturing::model::{At, Completing, NewOrder, OrderFilter};
+use xlarge_module_manufacturing::planning;
+use xlarge_module_stock::reorder;
 use xlarge_module_stock::warehouses::{self, NewWarehouse};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
@@ -326,6 +328,192 @@ async fn old_manufacturing_rows_migrate_to_the_first_company() -> Result<()> {
         making::order_row(world.b.handle(), &made.order)
             .await
             .is_err()
+    );
+    Ok(())
+}
+
+/// The owner, who is in both companies, with this one open.
+async fn owner_in(world: &World, company: &str) -> Result<Ctx> {
+    let grant =
+        identity::sign_in(&world.handle, "owner@example.com", "a long enough password").await?;
+    let open = async || Ctx::open(&world._db, &Store::in_memory(), "acme", &grant.token).await;
+    let owner = open().await?;
+    let session = owner.principal().session.clone().expect("a session");
+    identity::set_current_company(&world.handle, &session, &owner.principal().user, company)
+        .await?;
+    open().await
+}
+
+/// A workspace that plans what it buys as well: a product with a reorder point
+/// of thirty, twenty on the first company's shelves and two on south's.
+async fn two_that_plan() -> Result<(World, Ctx, Ctx)> {
+    let world = ready().await?;
+    xlarge_module_purchase::migrate(&world.handle).await?;
+    for module in ["purchase", "manufacturing", "stock"] {
+        xlarge_platform::entitlement::grant(&world._db, "acme", module, None, None).await?;
+    }
+    let first = owner_in(&world, "the").await?;
+    let south = owner_in(&world, "south").await?;
+    let glove = xlarge_module_products::actions::create(
+        &world.handle,
+        serde_json::from_value(json!({ "sku": "GLOVE", "name": "Glove", "unit": "PCS" }))
+            .expect("a product"),
+    )
+    .await?;
+    let widget = xlarge_module_products::published::by_sku(&world.handle, "WIDGET")
+        .await?
+        .expect("a product");
+    for id in [&glove.id, &widget.id] {
+        xlarge_module_stock::levels::set_item(
+            &world.handle,
+            serde_json::from_value(json!({ "id": id, "reorderPoint": "30" })).expect("a setting"),
+        )
+        .await?;
+    }
+    for (who, to, qty) in [(&first, "STOCK", 20), (&south, "SOUTH-STOCK", 2)] {
+        xlarge_module_stock::published::receive(
+            who.handle(),
+            who.actor(),
+            xlarge_module_stock::published::Receiving {
+                sku: "GLOVE".into(),
+                lot: None,
+                produced_on: None,
+                expires_on: None,
+                to: to.into(),
+                qty: Decimal::from(qty),
+                unit: None,
+                value: Decimal::from(qty),
+                reference: format!("R-{to}"),
+                rate: None,
+                variant: None,
+            },
+            "2026-12-01",
+        )
+        .await?;
+    }
+    Ok((world, first, south))
+}
+
+/// What the plan says of a product to somebody with this company open: on
+/// hand, on order, needed and suggested. Nothing when it is not suggested.
+async fn planned(who: &Ctx, sku: &str) -> Result<Option<[i64; 4]>> {
+    use rust_decimal::prelude::ToPrimitive;
+    Ok(planning::suggestions(who)
+        .await?
+        .into_iter()
+        .find(|one| one.plan.sku == sku)
+        .map(|one| {
+            [one.plan.on_hand, one.on_order, one.need, one.suggested]
+                .map(|qty| qty.to_i64().expect("a whole number"))
+        }))
+}
+
+/// What the replenishment report of the company open asks for.
+async fn reported(who: &Ctx) -> Result<Vec<(String, Decimal)>> {
+    Ok(reorder::report(who.handle())
+        .await?
+        .into_iter()
+        .map(|row| (row.sku, row.suggested))
+        .collect())
+}
+
+/// Somebody of both companies plans the one they have open: its shelves
+/// against its minimum, less what is on order for it.
+#[tokio::test]
+async fn a_company_s_need_is_weighed_against_its_own_shelves_and_orders() -> Result<()> {
+    let (world, first, south) = two_that_plan().await?;
+    reorder::set_rule(
+        south.handle(),
+        serde_json::from_value(json!({ "sku": "GLOVE", "minQty": "10", "maxQty": "40" }))
+            .expect("a rule"),
+    )
+    .await?;
+    assert_eq!(planned(&first, "GLOVE").await?, Some([20, 0, 10, 10]));
+    assert!(reported(&first).await?.is_empty(), "the first has no rule");
+    assert_eq!(planned(&south, "GLOVE").await?, Some([2, 0, 28, 38]));
+    assert_eq!(
+        reported(&south).await?,
+        [("GLOVE".to_string(), Decimal::from(38))]
+    );
+    // Somebody of one company alone is told the same.
+    let of_first = open_again(&world._db, &world.handle, "a@example.com").await?;
+    let of_south = open_again(&world._db, &world.handle, "b@example.com").await?;
+    assert_eq!(planned(&of_first, "GLOVE").await?, Some([20, 0, 10, 10]));
+    assert_eq!(planned(&of_south, "GLOVE").await?, Some([2, 0, 28, 38]));
+
+    // Five ordered for south are on order for south, and for nobody else.
+    let maker = xlarge_module_partners::actions::create(
+        &world.handle,
+        serde_json::from_value(json!({ "name": "Maker", "kind": "supplier" })).expect("a partner"),
+    )
+    .await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE purchase_order:one SET company = company:south, code = 'SAS-1',
+                 partner = type::record('partner', $maker), currency = 'TRY',
+                 created_by = type::record('app_user', $by);
+             CREATE purchase_order_line SET purchase_order = purchase_order:one, position = 1,
+                 product = (SELECT VALUE id FROM product WHERE sku = 'GLOVE')[0],
+                 description = 'Glove', qty = 5dec, unit_price = 1dec, vat_code = 'KDV20A',
+                 vat_rate = 20dec;",
+        )
+        .bind(("by", south.principal().user.clone()))
+        .bind(("maker", maker.id))
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    assert_eq!(planned(&first, "GLOVE").await?, Some([20, 0, 10, 10]));
+    assert_eq!(planned(&south, "GLOVE").await?, Some([2, 5, 23, 33]));
+
+    // Three asked for by the first wait for the first.
+    let three = Decimal::from(3);
+    xlarge_module_purchase::published::raise_request(&first, "GLOVE", three, None, None).await?;
+    assert_eq!(planned(&first, "GLOVE").await?, Some([20, 3, 7, 7]));
+    assert_eq!(planned(&south, "GLOVE").await?, Some([2, 5, 23, 33]));
+
+    // South's safety stock and multiple are south's.
+    let settings = json!({ "id": "GLOVE", "safety": "4", "multiple": "50" });
+    planning::set_plan(&south, serde_json::from_value(settings).expect("settings")).await?;
+    assert_eq!(planned(&first, "GLOVE").await?, Some([20, 3, 7, 7]));
+    assert_eq!(planned(&south, "GLOVE").await?, Some([2, 5, 27, 50]));
+    let kept = planning::plans(&first).await?;
+    let glove = kept.iter().find(|plan| plan.sku == "GLOVE").expect("kept");
+    assert_eq!((glove.safety, glove.version), (Decimal::ZERO, 0));
+    Ok(())
+}
+
+/// Each company makes the product by its own bill, and what one is making is
+/// not on order for the other.
+#[tokio::test]
+async fn a_suggestion_is_made_by_the_bill_of_the_company_open() -> Result<()> {
+    let (_world, first, south) = two_that_plan().await?;
+    let bill = async |who: &Ctx| {
+        let input = json!({ "product": "WIDGET", "name": "Widget" });
+        making::add_bill(who.handle(), serde_json::from_value(input).expect("a bill")).await
+    };
+    bill(&south).await?;
+    let source = async |who: &Ctx| -> Result<String> {
+        let kept = planning::plans(who).await?;
+        let widget = kept.into_iter().find(|plan| plan.sku == "WIDGET");
+        Ok(widget.expect("kept").source)
+    };
+    assert_eq!(source(&south).await?, "make");
+    assert_eq!(source(&first).await?, "buy", "the first has no bill of it");
+    bill(&first).await?;
+    assert_eq!(planned(&first, "WIDGET").await?, Some([0, 0, 30, 30]));
+    let converted = planning::convert(&south, "WIDGET").await?;
+    assert_eq!(converted.kind, "order");
+    assert_eq!(planned(&south, "WIDGET").await?, None);
+    assert_eq!(planned(&first, "WIDGET").await?, Some([0, 0, 30, 30]));
+    let made = making::orders(south.handle(), Page::default(), OrderFilter { state: None }).await?;
+    assert_eq!(made.rows.len(), 1);
+    assert_eq!(
+        making::order_row(south.handle(), &made.rows[0].id)
+            .await?
+            .company,
+        "south"
     );
     Ok(())
 }

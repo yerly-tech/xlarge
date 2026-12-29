@@ -208,8 +208,4 @@ pub(crate) const WORKSPACE: &[(&str, &str)] = &[
         "asset_category check_point checklist_item checklist_template pos_cashier \
          pos_floor",
     ),
-    (
-        "Asks for goods before any company orders them. The order only says how it ended.",
-        "material_request",
-    ),
 ];

@@ -258,6 +258,12 @@ What the laboratory buys, and what people ask for (spec 019).
   open past that day, its asker is told once (`purchase.request_overdue`).
   Planning raises one for a bought product and reads what is on order
   through purchase's door (`published::on_order`).
+  A request belongs to the company it is asked for in (spec 189), or to that of
+  the record it is raised for: a subcontract order short of a part, a sale.
+  Another company does not read it or count on it, and the order written from
+  it is that company's. The number is one series for the workspace. A request
+  from before schema version 32 is given its order's company, or that of an
+  asker who is in one company alone, or the first.
 - **Requests for quotation** (`rfq`, `rfq_quote`), TT-2026-0001: the product
   and quantity on the request stay, so one written before further lines is
   still a single product. Further lines are added while it is a draft. An

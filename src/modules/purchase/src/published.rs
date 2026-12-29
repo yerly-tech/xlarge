@@ -23,7 +23,7 @@ pub async fn on_order(handle: &Handle, product: &str) -> Result<Decimal> {
             "LET $product = type::record('product', $id);
              LET $asked = <decimal> math::sum(SELECT VALUE qty FROM material_request
                  WHERE product = $product AND purchase_order = NONE
-                   AND state IN ['pending', 'approved']);
+                   AND state IN ['pending', 'approved'] AND {READ_IN});
              LET $lines = (SELECT id, qty FROM purchase_order_line
                  WHERE product = $product
                    AND purchase_order.state IN ['draft', 'waiting', 'approved', 'partly_received']
@@ -43,14 +43,16 @@ pub async fn on_order(handle: &Handle, product: &str) -> Result<Decimal> {
 }
 
 /// A material request raised for a product, as a person raises one, by
-/// planning (spec 117): its number.
+/// planning (spec 117): its number. It is `company`'s, the company of the
+/// record it is raised for, or that of the company worked in.
 pub async fn raise_request(
     ctx: &Ctx,
     sku: &str,
     qty: Decimal,
     note: Option<String>,
+    company: Option<&str>,
 ) -> Result<String> {
-    let made = crate::requests::raise(
+    let made = crate::requests::raise_in(
         ctx,
         crate::model::NewRequest {
             product: sku.to_string(),
@@ -59,6 +61,7 @@ pub async fn raise_request(
             note,
             needed_by: None,
         },
+        company,
     )
     .await?;
     Ok(made.request.code)

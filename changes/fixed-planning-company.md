@@ -1,0 +1,1 @@
+- Planning is for the company you have open: what to make or buy is worked out from that company's shelves, orders, bills and settings, against its own minimum and maximum, for somebody who is in several companies too.

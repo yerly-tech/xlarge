@@ -1708,7 +1708,7 @@ async fn a_bought_product_below_its_point_is_suggested_to_its_multiple_less_what
     let first = glove(planning::suggestions(&owner).await?).expect("suggested");
     assert_eq!((first.need, first.suggested), (d("12"), d("12")));
     // Six already asked for: six more.
-    xlarge_module_purchase::published::raise_request(&owner, "GLOVE", d("6"), None).await?;
+    xlarge_module_purchase::published::raise_request(&owner, "GLOVE", d("6"), None, None).await?;
     let second = glove(planning::suggestions(&owner).await?).expect("suggested");
     assert_eq!((second.on_order, second.suggested), (d("6"), d("6")));
     // Turned into a request, it is on order and no longer suggested.

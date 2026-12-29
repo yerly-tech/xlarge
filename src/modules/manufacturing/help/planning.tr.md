@@ -16,5 +16,6 @@ asks = ["ne sipariş etmeliyiz", "kitten ne kadar üretmeli", "emniyet stoku bel
 
 ## Bilmekte yarar var
 - Yoldaki miktar, üretilen ürün için açık üretim emirleri; alınan ürün için açık malzeme talepleri ve satın alma siparişleridir.
+- Birden çok şirketi olan çalışma alanında planlama açık olan şirketindir: onun rafları, emirleri ve ayarları. Başka bir şirketi planlamak için o şirketi açın.
 - Öneri baktığınızda hesaplanır, hiç saklanmaz; gereği olmayan ürün listede yer almaz.
 - Yeniden sipariş noktasına düşen bir ürün yöneticilere bir kez haber verir; ancak noktanın üstüne çıkıp yeniden düşerse bir daha verir.

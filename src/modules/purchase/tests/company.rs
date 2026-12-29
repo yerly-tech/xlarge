@@ -10,12 +10,12 @@
 use rust_decimal::Decimal;
 use serde_json::json;
 use xlarge_module_purchase::model::{
-    At, NewBlanket, NewBlanketLine, NewLine, NewOrder, NewReturn, NewRfq, NewSupplierInvoice,
-    NewSupplierPayment, NewSupplierPrice, OrderChange, OrderFilter, Receiving, StateFilter,
-    VoidSupplierPayment,
+    At, NewBlanket, NewBlanketLine, NewLine, NewOrder, NewRequest, NewReturn, NewRfq,
+    NewSupplierInvoice, NewSupplierPayment, NewSupplierPrice, OrderChange, OrderFilter, Ordering,
+    Receiving, RequestFilter, StateFilter, VoidSupplierPayment,
 };
 use xlarge_module_purchase::{
-    blankets, orders, payments, prices, published, returns, rfqs, supplier_invoices,
+    blankets, orders, payments, prices, published, requests, returns, rfqs, supplier_invoices,
 };
 use xlarge_platform::approval;
 use xlarge_platform::context::Ctx;
@@ -1465,5 +1465,189 @@ async fn a_supplier_payment_is_not_there_for_the_other_company() -> Result<()> {
             )
             .await?;
     }
+    Ok(())
+}
+
+fn asking(qty: &str) -> NewRequest {
+    NewRequest {
+        product: "ACID".into(),
+        qty: d(qty),
+        unit: None,
+        note: None,
+        needed_by: None,
+    }
+}
+
+/// The numbers of the requests somebody reads, newest first.
+async fn asked_by(who: &Ctx) -> Result<Vec<String>> {
+    let page = requests::list(who.handle(), Page::default(), RequestFilter::default()).await?;
+    Ok(page.rows.into_iter().map(|row| row.code).collect())
+}
+
+/// A material request is the company's it is asked for in: its people read it,
+/// decide it and order it, and another company's plan does not count on it.
+#[tokio::test]
+async fn a_material_request_is_its_company_s() -> Result<()> {
+    let world = ready().await?;
+    let ada = south_of(&world).await?;
+    let first = person_of(&world, &["the"]).await?;
+    let south = person_of(&world, &["south"]).await?;
+    let both = person_of(&world, &["the", "south"]).await?;
+    let registry = {
+        let mut registry = Registry::new();
+        registry.add(xlarge_module_purchase::actions::definitions())?;
+        registry.about(xlarge_module_purchase::actions::SUBJECTS)?;
+        registry.say_write_companies(&xlarge_module_purchase::actions::COMPANIES)?;
+        registry
+    };
+    let theirs = requests::raise(&ada, asking("38")).await?.request;
+    let ours = requests::raise(&first, asking("3")).await?.request;
+    for (id, company) in [(&theirs.id, "south"), (&ours.id, "the")] {
+        let kept = company_of(&world.handle, "material_request", id).await?;
+        assert_eq!(kept.as_deref(), Some(company));
+    }
+    assert_eq!(asked_by(&first).await?, [ours.code.as_str()]);
+    assert_eq!(asked_by(&south).await?, [theirs.code.as_str()]);
+    assert_eq!(
+        asked_by(&both).await?,
+        [ours.code.as_str(), theirs.code.as_str()]
+    );
+    let seen = requests::get(south.handle(), &theirs.id).await?;
+    assert_eq!(seen.request.requester, "ada@south.example");
+
+    let acid = xlarge_module_products::published::by_sku(&world.handle, "ACID")
+        .await?
+        .expect("a product")
+        .id;
+    for (who, waits_for) in [(&first, "3"), (&south, "38"), (&both, "41")] {
+        let found = published::on_order(who.handle(), &acid).await?;
+        assert_eq!(found, d(waits_for), "{}", who.principal().user);
+    }
+
+    let mut wrong = Vec::new();
+    let supplier = world.supplier.clone();
+    for (action, input) in [
+        ("purchase.request", json!({ "id": "THEIRS" })),
+        (
+            "purchase.approve_request",
+            json!({ "id": "THEIRS", "version": 1 }),
+        ),
+        (
+            "purchase.reject_request",
+            json!({ "id": "THEIRS", "version": 1 }),
+        ),
+        (
+            "purchase.advance_request",
+            json!({ "id": "THEIRS", "version": 1 }),
+        ),
+        (
+            "purchase.order_from_request",
+            json!({ "id": "THEIRS", "partner": supplier }),
+        ),
+    ] {
+        let row = (
+            action,
+            input,
+            theirs.id.as_str(),
+            "purchase.no_such_request",
+        );
+        wrong.extend(wrongly_refused(&registry, &first, row).await);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+
+    // Somebody of both orders each for the company that asked, whichever is open.
+    for (request, company) in [(&theirs, "south"), (&ours, "the")] {
+        let at = At {
+            id: request.id.clone(),
+            version: request.version,
+        };
+        requests::approve(&both, at).await?;
+        let ordering = Ordering {
+            id: request.id.clone(),
+            partner: world.supplier.clone(),
+        };
+        let order = requests::order(&both, ordering).await?;
+        assert_eq!(order.lines.len(), 1);
+        let kept = company_of(&world.handle, "purchase_order", &order.row.id).await?;
+        assert_eq!(kept.as_deref(), Some(company));
+    }
+    Ok(())
+}
+
+/// Requests from schema version 31 kept no company. Each is given one once: its
+/// order's, or that of an asker who is in one company alone, or the first.
+#[tokio::test]
+async fn a_material_request_from_before_is_given_its_company_once() -> Result<()> {
+    let world = ready().await?;
+    let ada = south_of(&world).await?;
+    let first = person_of(&world, &["the"]).await?;
+    let both = person_of(&world, &["the", "south"]).await?;
+    let order = orders::create(
+        &ada,
+        NewOrder {
+            partner: world.supplier.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+    let run = async |sql: &str| -> Result<()> {
+        world
+            .handle
+            .conn()
+            .query(sql.to_string())
+            .bind(("order", order.row.id.clone()))
+            .bind(("ada", ada.principal().user.clone()))
+            .bind(("first", first.principal().user.clone()))
+            .bind(("both", both.principal().user.clone()))
+            .await?
+            .check()?;
+        Ok(())
+    };
+    run("REMOVE FIELD company ON material_request;
+         LET $acid = (SELECT VALUE id FROM product WHERE sku = 'ACID')[0];
+         CREATE material_request:a SET code = 'TAL-A', product = $acid, qty = 1dec,
+             requester = type::record('app_user', $ada);
+         CREATE material_request:b SET code = 'TAL-B', product = $acid, qty = 1dec,
+             requester = type::record('app_user', $first);
+         CREATE material_request:c SET code = 'TAL-C', product = $acid, qty = 1dec,
+             requester = type::record('app_user', $both);
+         CREATE material_request:d SET code = 'TAL-D', product = $acid, qty = 1dec,
+             requester = type::record('app_user', $both), state = 'approved',
+             purchase_order = type::record('purchase_order', $order);
+         UPDATE _schema_version:purchase SET version = 31, fingerprint = NONE;")
+    .await?;
+    let kept = async || -> Result<Vec<String>> {
+        world
+            .handle
+            .conn()
+            .query(
+                "SELECT VALUE string::concat(code, ' ', <string> (company ?? 'none'), ' ',
+                     <string> version) FROM material_request ORDER BY code",
+            )
+            .await?
+            .take(0)
+            .map_err(Into::into)
+    };
+    assert_eq!(
+        kept().await?,
+        [
+            "TAL-A none 1",
+            "TAL-B none 1",
+            "TAL-C none 1",
+            "TAL-D none 1"
+        ]
+    );
+    xlarge_module_purchase::migrate(&world.handle).await?;
+    let given = [
+        "TAL-A company:south 2",
+        "TAL-B company:the 2",
+        "TAL-C company:the 2",
+        "TAL-D company:south 2",
+    ];
+    assert_eq!(kept().await?, given);
+    run("UPDATE _schema_version:purchase SET fingerprint = NONE").await?;
+    xlarge_module_purchase::migrate(&world.handle).await?;
+    assert_eq!(kept().await?, given, "a second start gave them again");
     Ok(())
 }

@@ -487,10 +487,6 @@ const SHARED_KINDS: &[(&str, &str)] = &[
         "a course is every company's; its test method only says what it teaches",
     ),
     (
-        "material_request",
-        "a request asks for goods before any company orders them; the order only says how it ended",
-    ),
-    (
         "workspace_billing",
         "the workspace's own bill, not a company's",
     ),

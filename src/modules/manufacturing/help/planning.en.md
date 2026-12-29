@@ -16,5 +16,6 @@ asks = ["what should we order", "how much of the kit to make", "set a safety sto
 
 ## Good to know
 - What is on order is the open manufacturing orders for a made product, and the open material requests and purchase orders for a bought one.
+- In a workspace of several companies, planning is for the company you have open: its shelves, orders and settings. To plan another, open that company.
 - A suggestion is worked out when you look and never kept; a product whose need is nothing is left out.
 - A product that falls to its reorder point tells the managers once, and again only after it has risen above it and fallen again.

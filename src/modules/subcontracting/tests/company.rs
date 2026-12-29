@@ -397,6 +397,51 @@ async fn the_fee_is_ordered_by_the_order_s_company() -> Result<()> {
     Ok(())
 }
 
+/// A send short of a part asks for it in the order's company, whoever sends:
+/// the request names the order, the partner and the place.
+#[tokio::test]
+async fn a_short_send_asks_in_the_order_s_company() -> Result<()> {
+    let two = two().await?;
+    let mut wrong = Vec::new();
+    for (who, name) in [(&two.south, "south"), (&two.both, "both")] {
+        let order = json!({ "subcontractor": two.shop.painter, "bill": two.bill, "qty": "50",
+                            "fee": "5", "shelf": "SOUTH-STOCK" });
+        let order = two.asks(&two.both, "subcontracting.create", order).await?;
+        let at = json!({ "id": order["id"], "version": order["version"] });
+        let short = two.asks(who, "subcontracting.send", at).await;
+        assert_eq!(
+            short.expect_err("a short shelf").code,
+            "subcontracting.resupply_raised",
+            "sent by {name}"
+        );
+        let code = order["code"].as_str().expect("a number");
+        let asked = rows(
+            &two.shop.handle,
+            &format!(
+                "SELECT VALUE record::id(company) FROM material_request
+                 WHERE string::starts_with(note, '{code} ')"
+            ),
+        )
+        .await?;
+        if asked != ["south"] {
+            wrong.push(format!("sent by {name}: {asked:?}"));
+        }
+    }
+    for (who, reads) in [(&two.first, 0), (&two.south, 2), (&two.both, 2)] {
+        let listed = xlarge_module_purchase::requests::list(
+            who.handle(),
+            Default::default(),
+            Default::default(),
+        )
+        .await?;
+        if listed.rows.len() != reads {
+            wrong.push(format!("{} reads {:?}", who.principal().user, listed.rows));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
 /// Two orders of a company sent at once make one place for it.
 #[tokio::test]
 async fn two_first_sends_at_once_make_one_place() -> Result<()> {

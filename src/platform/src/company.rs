@@ -66,7 +66,8 @@ use crate::identity::DEFAULT_COMPANY;
 /// leave; what hangs from either is reached through it. A dealer's order
 /// belongs to its sales order's company, and what was posted or printed to the
 /// company of what it is about. A minimum and maximum belongs to the company
-/// whose shelves it is measured against.
+/// whose shelves it is measured against. A material request belongs to the
+/// company that asks for the goods.
 /// The guard reads this same list.
 pub const TAGGED: &[&str] = &[
     "journal_entry",
@@ -87,6 +88,7 @@ pub const TAGGED: &[&str] = &[
     "purchase_order",
     "purchase_blanket",
     "purchase_sent",
+    "material_request",
     "rfq",
     "purchase_invoice",
     "intercompany_bill",

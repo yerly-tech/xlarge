@@ -319,6 +319,21 @@ before are kept by every company that has a warehouse.
 `a_minimum_from_before_is_kept_by_each_company_with_a_warehouse` in stock's
 tests hold these rules.
 
+2026-12-29 (spec 189): planning is the company's worked in, for somebody of
+several companies too: its shelves, its settings, its bill, what is on order
+for it and its minimum and maximum. The reorder point is the product's.
+`a_company_s_need_is_weighed_against_its_own_shelves_and_orders` and
+`a_suggestion_is_made_by_the_bill_of_the_company_open` in manufacturing's tests
+hold these rules.
+
+2026-12-29 (spec 189): a material request belongs to the company it is asked for
+in, or to that of the record it is raised for: a subcontract order short of a
+part, a sale. It names what that record is about, and planning counts it as on
+its way to that company alone. The purchase order written from it is that
+company's. `a_material_request_is_its_company_s` and
+`a_material_request_from_before_is_given_its_company_once` in purchase's tests and
+`a_short_send_asks_in_the_order_s_company` in subcontracting's hold these rules.
+
 ## auth
 
 | # | Invariant | Kind | Tables | Legacy | New | Ed | v1 | Sources | Conf | Checked |

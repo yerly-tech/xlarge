@@ -67,6 +67,15 @@ impl Handle {
         Ok(own)
     }
 
+    /// [`Self::working_in`], seeing that company alone: for figures that are
+    /// one company's, such as what it has and what it is short of, asked by
+    /// somebody who may be in others as well.
+    pub fn only_in(&self, company: &str) -> Result<Self> {
+        let own = self.working_in(company)?;
+        own.restrict_companies(vec![company.to_string()], Some(company.to_string()));
+        Ok(own)
+    }
+
     /// The same connection, with a scope of its own, still open. A scheduled
     /// draw must not narrow the machine's handle: the two would share it.
     pub(crate) fn with_its_own_companies(&self) -> Self {

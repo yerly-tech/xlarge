@@ -30,7 +30,7 @@ mod lines;
 mod receiving;
 mod report;
 
-pub(crate) use changes::{OrderDraft, raise_service, write_order};
+pub(crate) use changes::{OrderDraft, create_in, raise_service, write_order};
 pub use changes::{
     cancel, create, lock, note_despatch, set_billing, submit, unlock, update, withdraw,
 };

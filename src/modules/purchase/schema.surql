@@ -1,3 +1,7 @@
+-- purchase, schema version 32 (spec 189): a material request belongs to the
+-- company it was asked for in. One from before is given its company once, by
+-- `give_old_requests_a_company`. Versions 1 to 31 stay.
+--
 -- purchase, schema version 31 (spec 189): the mark of a document sent to its
 -- supplier belongs to the document's company. A mark from before is given it.
 --
@@ -202,7 +206,12 @@ DEFINE EVENT OVERWRITE purchase_receipt_is_written_once ON TABLE purchase_receip
 -- it, has it ready and delivers it, in that order (docs/invariants.md 522),
 -- each step stamped with its time and the decision with who made it (475).
 -- An approved request becomes a draft purchase order once.
-DEFINE TABLE OVERWRITE material_request SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE material_request SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+-- The company it was asked for in, whose managers decide it and whose store
+-- prepares it (spec 189): what one company waits for covers no other's need.
+DEFINE FIELD OVERWRITE company ON material_request TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
 DEFINE FIELD OVERWRITE code ON material_request TYPE string READONLY
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE INDEX OVERWRITE material_request_code ON material_request FIELDS code UNIQUE;

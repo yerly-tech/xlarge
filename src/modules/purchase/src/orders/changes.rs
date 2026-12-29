@@ -108,6 +108,11 @@ async fn the_series(handle: &Handle, company: &str) -> Result<String> {
 
 /// A new draft order with a supplier (docs/invariants.md 329).
 pub async fn create(ctx: &Ctx, input: NewOrder) -> Result<Order> {
+    create_in(ctx, input, None).await
+}
+
+/// [`create`] in the company of the record the order is written from.
+pub(crate) async fn create_in(ctx: &Ctx, input: NewOrder, company: Option<&str>) -> Result<Order> {
     let handle = ctx.handle();
     let partner = supplier_named(handle, &input.partner).await?;
     let base = base_of(ctx).await?;
@@ -121,7 +126,7 @@ pub async fn create(ctx: &Ctx, input: NewOrder) -> Result<Order> {
             dropship: false,
             service: false,
             origin: None,
-            company: None,
+            company,
         },
     )
     .await?;

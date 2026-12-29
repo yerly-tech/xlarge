@@ -5,6 +5,7 @@
 //! `READ_AND` or `write_company` fails here. The exceptions are listed, each
 //! with why it was left.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use xlarge_platform::company::TAGGED;
@@ -645,6 +646,26 @@ const EXCEPTIONS: &[Exception] = &[
                  through document_gross, which is company-filtered. This lane does not own loyalty",
     },
     Exception {
+        file: "purchase/src/requests.rs",
+        item: "get",
+        reason: "the answer names who asked and who decided, which no company session reads; READ_IN and its binds keep the wall on the editor connection",
+    },
+    Exception {
+        file: "purchase/src/requests.rs",
+        item: "give_old_requests_a_company",
+        reason: "the upgrade gives every request that has no company its own; no person asks",
+    },
+    Exception {
+        file: "purchase/src/requests.rs",
+        item: "overdue_rule",
+        reason: "a workspace alert rule, not a person's read: it tells the person who asked, and the alert reader carries every company",
+    },
+    Exception {
+        file: "purchase/src/published.rs",
+        item: "on_order",
+        reason: "one statement adds what is asked for to the lines of the open orders, which are reached through their order on the editor connection; READ_IN and its binds keep the wall on the requests",
+    },
+    Exception {
         file: "purchase/src/approvals.rs",
         item: "definitions",
         reason: "the effect runs inside the approver's transaction, which binds only \
@@ -1063,41 +1084,47 @@ fn close_brace(text: &str, open: usize) -> usize {
     text.len()
 }
 
-fn queries(text: &str, table: &str) -> Vec<usize> {
-    let mut found = Vec::new();
-    let bytes = text.as_bytes();
-    let record = format!("type::record('{table}'");
-    let page = format!("table: \"{table}\"");
-    let mut at = 0;
-    while at < bytes.len() {
-        if commented(text, at) {
-            at = text[at..].find('\n').map_or(text.len(), |n| at + n + 1);
-            continue;
-        }
-        if text[at..].starts_with(&record) || text[at..].starts_with(&page) {
-            if verb_before(text, at) || text[at..].starts_with(&page) {
-                found.push(at);
+/// Where each table is queried in one source, by the table's name. The source
+/// is read once for all of them: one reading for each of two hundred tables is
+/// minutes of work in a debug build.
+fn queries(text: &str) -> HashMap<&str, Vec<usize>> {
+    let mut found: HashMap<&str, Vec<usize>> = HashMap::new();
+    let mut line = 0;
+    for whole in text.split_inclusive('\n') {
+        if !commented(text, line) {
+            for (at, _) in whole.char_indices() {
+                if let Some(table) = queried_at(text, line + at) {
+                    found.entry(table).or_default().push(line + at);
+                }
             }
-            at += table.len();
-            continue;
         }
-        if let Some(verb) = verb_at(text, at) {
-            let after = at + verb.len();
-            let rest = text[after..].trim_start();
-            if rest.starts_with(table)
-                && rest
-                    .as_bytes()
-                    .get(table.len())
-                    .is_none_or(|byte| !byte.is_ascii_alphanumeric() && *byte != b'_')
-            {
-                found.push(at);
-            }
-            at = after;
-            continue;
-        }
-        at = step(text, at);
+        line += whole.len();
     }
     found
+}
+
+/// The table queried by the words that start here: `table: "invoice"` of a
+/// paged read, `type::record('invoice'` after a verb, or a verb and the name.
+fn queried_at(text: &str, at: usize) -> Option<&str> {
+    let rest = &text[at..];
+    if let Some(name) = rest.strip_prefix("table: \"") {
+        let table = named(name);
+        return name[table.len()..].starts_with('"').then_some(table);
+    }
+    if let Some(name) = rest.strip_prefix("type::record('") {
+        let table = named(name);
+        return (name[table.len()..].starts_with('\'') && verb_before(text, at)).then_some(table);
+    }
+    let verb = verb_at(text, at)?;
+    Some(named(rest[verb.len()..].trim_start()))
+}
+
+/// The name these words begin with, empty when they begin with none.
+fn named(text: &str) -> &str {
+    let end = text
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .unwrap_or(text.len());
+    &text[..end]
 }
 
 fn verb_at(text: &str, at: usize) -> Option<&str> {
@@ -1250,12 +1277,13 @@ fn every_query_on_a_table_reached_through_another_names_the_wall() {
         let text = std::fs::read_to_string(&path).expect("source");
         let file = path.display().to_string();
         let owned = items(&text);
+        let asked = queries(&text);
         for table in LISTED_THROUGH {
             assert!(
                 xlarge_platform::company::reached_through(table).is_some(),
                 "{table} is reached through nothing"
             );
-            for at in queries(&text, table) {
+            for &at in asked.get(table).into_iter().flatten() {
                 let item = owned
                     .iter()
                     .filter(|item| item.start <= at && at <= item.end)
@@ -1291,12 +1319,14 @@ fn allowed(file: &str, item: &str) -> bool {
 #[test]
 fn every_tagged_query_names_the_company_wall() {
     let mut missed = Vec::new();
-    for path in sources() {
-        let text = std::fs::read_to_string(&path).expect("source");
+    let sources = sources();
+    for path in &sources {
+        let text = std::fs::read_to_string(path).expect("source");
         let file = path.display().to_string();
         let owned = items(&text);
+        let asked = queries(&text);
         for table in TAGGED {
-            for at in queries(&text, table) {
+            for &at in asked.get(table).into_iter().flatten() {
                 let item = owned
                     .iter()
                     .filter(|item| item.start <= at && at <= item.end)
@@ -1336,7 +1366,7 @@ fn every_tagged_query_names_the_company_wall() {
     for exception in EXCEPTIONS {
         assert!(!exception.reason.is_empty(), "an exception needs a reason");
         assert!(
-            sources()
+            sources
                 .iter()
                 .any(|path| path.display().to_string().ends_with(exception.file)),
             "exception {} no longer has a file",

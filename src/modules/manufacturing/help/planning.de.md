@@ -16,5 +16,6 @@ Die **Planung** sieht jedes Produkt mit Meldebestand an und sagt, was jetzt zu m
 
 ## Gut zu wissen
 - Bestellt ist bei einem gemachten Produkt, was offene Fertigungsaufträge machen werden, bei einem gekauften, was offene Materialanforderungen und Bestellungen bringen.
+- In einem Arbeitsbereich mit mehreren Firmen gilt die Planung für die geöffnete Firma: ihre Regale, Aufträge und Einstellungen. Um eine andere zu planen, öffnen Sie diese Firma.
 - Ein Vorschlag wird beim Ansehen berechnet und nie gespeichert; ein Produkt ohne Bedarf fehlt.
 - Ein Produkt, das auf seinen Meldebestand fällt, sagt es den Führungskräften einmal, und erst wieder, wenn es darüber gestiegen und erneut gefallen ist.

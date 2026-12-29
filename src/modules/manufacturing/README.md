@@ -99,7 +99,9 @@ and orders for a bought one; the need is point + safety - on hand - on
 order, none at nought or below (314), rounded up to the multiple, one
 unless it is set (310). Turned into a draft manufacturing order by its
 active bill or a material request (purchase's door), it is then on order
-and no longer suggested.
+and no longer suggested. All of it is the company's worked in (spec 189):
+its shelves, settings, bill, orders and minimum and maximum. The reorder
+point is the product's, the same for every company.
 
 ## The batch record
 

@@ -106,7 +106,6 @@ const OF_NO_COMPANY: &[(&str, &str)] = &[
     ("payment", "delete_card id, terminal_reverse id"),
     ("payroll", "delete_rate id, load_file file"),
     ("personnel", "catch_up_annual id, correct_annual id"),
-    ("purchase", "order_from_request id"),
     ("qms", "answer_survey id, record_result id"),
     ("quality", "add_item id"),
     ("recruitment", "set_settings id"),

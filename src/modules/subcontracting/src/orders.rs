@@ -648,7 +648,8 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
     // What the shelf has not got becomes a material request at once, so the
     // store can resupply it; the components still go to the subcontractor's
     // place when it arrives, because that is where this order sends them
-    // (spec 178, C27). Nothing moves and the order stays a draft.
+    // (spec 178, C27). It names the order and the partner, so it is the order's
+    // company's. Nothing moves and the order stays a draft.
     let mut short = Vec::new();
     for part in &parts {
         let unbatched =
@@ -674,6 +675,7 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
                     "{} · {} · for {} at {}",
                     was.code, sku, was.partner_name, place
                 )),
+                Some(&company),
             )
             .await?;
         }

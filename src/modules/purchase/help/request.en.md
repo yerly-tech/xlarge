@@ -17,6 +17,7 @@ A material request is somebody saying they need a product and how much of it. Ev
 
 ## Good to know
 - A manager or the owner decides a request; nobody decides their own.
+- A request belongs to the company you have open: its managers and its store see it. To ask for another company, open that company first.
 - The steps go only in that order, and each one is recorded with its time.
 - The purchase order written from a request is a draft, its line priced at what the product was last bought for. A request gets one purchase order only.
 - A request is never removed.

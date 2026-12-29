@@ -16,7 +16,7 @@ pub(crate) const ORDER_IN: &str = "($xl_open = true OR \
      record::id(purchase_order.company ?? type::record('company', 'the')) IN $xl_companies)";
 
 /// The company stored on this document. A company this request cannot see is
-/// the same as no document. The table is one of the three this module tags;
+/// the same as no document. The table is one of the four this module tags;
 /// each statement is written here, so a caller's text never becomes the name.
 pub(crate) async fn company_of(
     handle: &Handle,
@@ -57,6 +57,17 @@ pub(crate) async fn company_of(
             .query(format!(
                 "SELECT VALUE record::id(company ?? type::record('company', 'the')) \
                  FROM type::record('purchase_invoice', $id) WHERE {READ_IN}"
+            ))
+            .bind(("id", id))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies))
+            .await
+            .map_err(AppError::from)?,
+        "material_request" => read
+            .conn()
+            .query(format!(
+                "SELECT VALUE record::id(company ?? type::record('company', 'the')) \
+                 FROM type::record('material_request', $id) WHERE {READ_IN}"
             ))
             .bind(("id", id))
             .bind(("xl_open", open))

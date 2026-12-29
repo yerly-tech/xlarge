@@ -9,6 +9,10 @@
 //! is on order is the open manufacturing orders' for a made product and
 //! purchase's open requests and orders for a bought one, asked of purchase's
 //! door where the workspace has purchase.
+//!
+//! Planning is the company's worked in (spec 189): its shelves, its settings,
+//! its bill, its orders and its minimum. The reorder point is the product's,
+//! the same for every company.
 
 use rust_decimal::Decimal;
 use surrealdb::types::SurrealValue;
@@ -29,6 +33,13 @@ struct Kept {
     multiple: Decimal,
     source: Option<String>,
     version: i64,
+}
+
+/// This request narrowed to the company worked in, the one that is planned:
+/// what another company of the person's holds or awaits covers none of its need.
+fn planned(ctx: &Ctx) -> Result<Handle> {
+    let company = company::write_company(ctx.handle(), None)?;
+    ctx.handle().only_in(&company)
 }
 
 async fn kept(handle: &Handle) -> Result<Vec<Kept>> {
@@ -98,7 +109,7 @@ pub fn rounded_up(need: Decimal, multiple: Decimal) -> Decimal {
 /// Every product with a reorder point, with its settings: what the planning
 /// screen lists and changes.
 pub async fn plans(ctx: &Ctx) -> Result<Vec<Plan>> {
-    let handle = ctx.handle();
+    let handle = &planned(ctx)?;
     let settings = kept(handle).await?;
     let mut out = Vec::new();
     for level in xlarge_module_stock::published::plan_levels(handle, None).await? {
@@ -180,7 +191,7 @@ pub async fn set_plan(ctx: &Ctx, change: PlanChange) -> Result<Vec<Plan>> {
 /// below its reorder point, with its working; read, never kept (288), and
 /// none where nothing is needed (314).
 pub async fn suggestions(ctx: &Ctx) -> Result<Vec<Suggestion>> {
-    let handle = ctx.handle();
+    let handle = &planned(ctx)?;
     let mut out = Vec::new();
     for plan in plans(ctx).await? {
         let Some(point) = plan.reorder_point else {
@@ -233,13 +244,13 @@ async fn suggested(ctx: &Ctx, product: &str) -> Result<Suggestion> {
 }
 
 /// The company a suggestion's order is made in: its bill's. None for a
-/// request to buy, which belongs to nobody's record yet.
+/// request to buy, which is raised in the company worked in.
 pub(crate) async fn converts_in(ctx: &Ctx, product: &str) -> Result<Option<String>> {
     let found = suggested(ctx, product).await?;
     if found.plan.source != "make" {
         return Ok(None);
     }
-    match bill_of(ctx.handle(), &found.plan.id).await? {
+    match bill_of(&planned(ctx)?, &found.plan.id).await? {
         Some(bill) => Ok(Some(
             crate::making::bill_row(ctx.handle(), &bill).await?.company,
         )),
@@ -253,7 +264,7 @@ pub(crate) async fn converts_in(ctx: &Ctx, product: &str) -> Result<Option<Strin
 pub async fn convert(ctx: &Ctx, product: &str) -> Result<Converted> {
     let found = suggested(ctx, product).await?;
     if found.plan.source == "make" {
-        let bill = bill_of(ctx.handle(), &found.plan.id)
+        let bill = bill_of(&planned(ctx)?, &found.plan.id)
             .await?
             .ok_or_else(|| AppError::new("manufacturing.no_bill").on_field("id"))?;
         let order = crate::making::make(
@@ -280,6 +291,7 @@ pub async fn convert(ctx: &Ctx, product: &str) -> Result<Converted> {
             ctx,
             &found.plan.sku,
             found.suggested,
+            None,
             None,
         )
         .await?;

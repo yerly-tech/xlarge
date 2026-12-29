@@ -1,0 +1,1 @@
+- A material request belongs to the company it is asked for in: its people see, decide and prepare it, the purchase order written from it is that company's, and planning counts it for that company alone. One raised by a subcontract order short of a part, or by a sale, belongs to that order's company. Requests kept before are given theirs once.

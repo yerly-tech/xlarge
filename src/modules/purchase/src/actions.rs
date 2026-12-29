@@ -72,6 +72,7 @@ pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
             ("purchase.hold_bill", "id", "purchase_order"),
             ("purchase.note_waybill", "id", "purchase_order"),
             ("purchase.open_rfq", "id", "rfq"),
+            ("purchase.order_from_request", "id", "material_request"),
             ("purchase.order_from_rfq", "id", "rfq"),
             ("purchase.return_to_supplier", "receipt", "purchase_receipt"),
         ],
@@ -81,7 +82,6 @@ pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
             "purchase.approve",
             "purchase.create_order",
             "purchase.evaluate",
-            "purchase.order_from_request",
             "purchase.set_supplier_price",
         ],
     };
