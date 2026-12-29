@@ -60,7 +60,7 @@ update = "workplace.update_task"
 rows = [
   { field = "title", label = "workplace.field.title", edit = { input = "text" } },
   { field = "every", label = "workplace.field.every", enum_prefix = "workplace.every.", edit = { input = "choice", options = ["once", "daily", "weekly", "monthly"], option_prefix = "workplace.every." } },
-  { field = "assigneeName", label = "workplace.field.assignee", edit = { input = "record", field = "assignee", from = "employees.list", show = "name", value = "id" } },
+  { field = "assigneeName", label = "workplace.field.assignee", edit = { input = "record", field = "assignee", from = "employees.available", show = "name", value = "id" } },
   { field = "due", label = "workplace.field.due", format = "date" },
   { field = "lastDone", label = "workplace.field.last_done", format = "date" },
   { field = "createdOn", label = "workplace.field.created_on", format = "date" },

@@ -84,7 +84,7 @@ parent = "create_task"
 field = "assignee"
 label = "workplace.field.assignee"
 input = "record"
-from = "employees.list"
+from = "employees.available"
 show = "name"
 value = "id"
 

@@ -483,7 +483,7 @@ pub async fn update_contact(ctx: &Ctx, change: ContactChange) -> Result<Vec<Cont
 
 /// Everybody who may sign in, to lead a plan.
 pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<Pickable>> {
-    let listing = xlarge_platform::identity::list_users_page(handle, page).await?;
+    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
     Ok(Listing {
         rows: listing
             .rows

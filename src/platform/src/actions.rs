@@ -29,7 +29,8 @@ use crate::registry::ActionKind;
 
 pub use grants::{SUBJECTS, delegate, give, recall, take};
 pub use people::{
-    ACCOUNT_CLOSED, MODULE_ACCESS, ROLE_CHANGE, may_mail_an_invitation, sensitive_effects,
+    ACCOUNT_CLOSED, MODULE_ACCESS, ROLE_CHANGE, may_disable, may_mail_an_invitation,
+    sensitive_effects,
 };
 
 pub fn definitions() -> Vec<ActionDef> {

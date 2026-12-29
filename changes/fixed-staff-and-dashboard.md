@@ -1,0 +1,2 @@
+- Closing a staff card or an account now points to the other if it is still open. Work pickers omit people who have left or whose account is closed. Earlier records keep their names.
+- The dashboard no longer says nothing is waiting beside a positive work count on a module card.
