@@ -194,10 +194,9 @@ pub(crate) async fn give_old_requests_a_company(handle: &Handle) -> Result<()> {
         let mut response = handle
             .conn()
             .query(
-                "SELECT asker, decider FROM (
-                     SELECT record::id(requester) AS asker,
-                         IF decided_by = NONE THEN '' ELSE record::id(decided_by) END AS decider
-                     FROM material_request WHERE company = NONE AND purchase_order = NONE)
+                "SELECT record::id(requester) AS asker,
+                     IF decided_by = NONE THEN '' ELSE record::id(decided_by) END AS decider
+                 FROM material_request WHERE company = NONE AND purchase_order = NONE
                  GROUP BY asker, decider",
             )
             .await
