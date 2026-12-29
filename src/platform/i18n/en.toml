@@ -192,6 +192,7 @@
 "auth.too_many_attempts" = "Too many tries from here. Wait {minutes} minutes and try again."
 "door.slow_down" = "Slow down a little. Try again in {minutes} minutes."
 "identity.no_session" = "Please sign in again."
+"identity.action.disable" = "Close account"
 "identity.disabled" = "This account is closed."
 "identity.last_owner" = "Someone has to own this workspace."
 "identity.unknown_role" = "There is no such role."

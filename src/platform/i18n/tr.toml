@@ -189,6 +189,7 @@
 "auth.too_many_attempts" = "Buradan çok fazla denendi. {minutes} dakika bekleyip tekrar deneyin."
 "door.slow_down" = "Biraz yavaş. {minutes} dakika sonra yeniden deneyin."
 "identity.no_session" = "Lütfen yeniden giriş yapın."
+"identity.action.disable" = "Hesabı kapat"
 "identity.disabled" = "Bu hesap kapalı."
 "identity.last_owner" = "Bu çalışma alanının bir sahibi olmak zorunda."
 "identity.unknown_role" = "Böyle bir rol yok."

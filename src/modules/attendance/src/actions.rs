@@ -657,12 +657,27 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: true,
-            summary: "Everybody who may sign in, for a roster's or a balance's picker",
+            summary: "People for attendance corrections and balances",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
                     let asked: Page = read(input)?;
-                    out(&people::people(ctx.handle(), &asked).await?)
+                    out(&people::people(ctx.handle(), &asked, false).await?)
+                })
+            },
+        },
+        ActionDef {
+            name: "attendance.available",
+            permission: "attendance.read",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: true,
+            summary: "People available for shifts and attendance",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let asked: Page = read(input)?;
+                    out(&people::people(ctx.handle(), &asked, true).await?)
                 })
             },
         },

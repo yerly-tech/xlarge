@@ -192,6 +192,7 @@
 "auth.too_many_attempts" = "Zu viele Versuche von hier. Warten Sie {minutes} Minuten und versuchen Sie es erneut."
 "door.slow_down" = "Etwas langsamer, bitte. Versuchen Sie es in {minutes} Minuten erneut."
 "identity.no_session" = "Bitte melden Sie sich erneut an."
+"identity.action.disable" = "Konto schließen"
 "identity.disabled" = "Dieses Konto ist geschlossen."
 "identity.last_owner" = "Jemand muss diesen Arbeitsbereich besitzen."
 "identity.unknown_role" = "Es gibt keine solche Rolle."

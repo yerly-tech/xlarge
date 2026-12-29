@@ -136,7 +136,7 @@ parent = "driver"
 field = "employee"
 label = "vehicles.field.driver"
 input = "record"
-from = "employees.directory"
+from = "employees.available"
 show = "name"
 value = "id"
 checks = ["required"]
@@ -352,7 +352,7 @@ rows = [
   { field = "location", label = "vehicles.field.location", edit = { input = "text", example = "vehicles.example.location" } },
   { field = "trailer_hitch", label = "vehicles.field.trailer_hitch", format = "flag", edit = { input = "flag" } },
   { field = "registered_on", label = "vehicles.field.registered_on", format = "date", edit = { input = "date", example = "2026-11-17" } },
-  { field = "next_driver_name", label = "vehicles.field.next_driver", edit = { input = "record", field = "next_driver", from = "employees.directory", show = "name", value = "id" } },
+  { field = "next_driver_name", label = "vehicles.field.next_driver", edit = { input = "record", field = "next_driver", from = "employees.available", show = "name", value = "id" } },
   { field = "asset_code", label = "vehicles.field.asset", edit = { input = "text", field = "asset", example = "DB-001" } },
   { field = "manager", label = "vehicles.field.manager", enum_prefix = "", edit = { input = "record", from = "vehicles.people", show = "email", value = "email" } },
   { field = "driver_name", label = "vehicles.field.driver" },

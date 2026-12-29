@@ -16,7 +16,7 @@ actions = [
   "attendance.shifts", "attendance.add_shift", "attendance.roster", "attendance.put_on",
   "attendance.take_off", "attendance.handovers", "attendance.hand_over", "attendance.acknowledge",
   "attendance.clock", "attendance.clock_in", "attendance.start_break", "attendance.end_break",
-  "attendance.clock_out", "attendance.lines", "attendance.correct", "attendance.people",
+  "attendance.clock_out", "attendance.lines", "attendance.correct", "attendance.people", "attendance.available",
   "attendance.leave_calendar", "attendance.shift_calendar",
   "attendance.calendars", "attendance.save_calendar", "attendance.add_resource_leave",
   "attendance.working_hours",
