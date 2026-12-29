@@ -110,11 +110,17 @@ pub async fn pay(ctx: &Ctx, cart_id: &str, ask: PayAsk) -> Result<Paid> {
         return paid_existing(ctx, &cart).await;
     }
     // Paid while the order could not be written: nothing is asked for again.
-    if let Some(payment) = &cart.payment
-        && pay::opened(ctx, payment).await?.can_finish
-    {
-        place(ctx, &cart.id).await?;
-        return paid_existing(ctx, &load(ctx.handle(), &cart.id).await?).await;
+    if let Some(payment) = &cart.payment {
+        let opened = pay::opened(ctx, payment).await?;
+        if opened.can_finish {
+            place(ctx, &cart.id).await?;
+            return paid_existing(ctx, &load(ctx.handle(), &cart.id).await?).await;
+        }
+        // The shop gave the money back, or decided on it by hand: what comes
+        // next is between the two of them.
+        if !matches!(opened.state.as_str(), "pending" | "failed") {
+            return Err(AppError::new("website.cart.payment_unavailable"));
+        }
     }
     pay::ask_before_the_money(ctx, "cart")?;
     ctx.ask_before_the_money("payment.begin", &["website"])?;

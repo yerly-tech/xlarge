@@ -435,13 +435,27 @@ pub async fn open_session(ctx: &Ctx, input: NewSession) -> Result<Session> {
 
 /// Close a session with the cash counted out of the drawer: the difference is
 /// posted once, and the Z report is written and kept.
+///
+/// Every sale moves the session's version, so the screen it is closed from is
+/// often older than it. That refuses nobody: the figures are the session's own
+/// when it closes, and a sale completed meanwhile has them read again.
 pub async fn close_session(ctx: &Ctx, closing: Closing) -> Result<ZReport> {
+    for _ in 0..5 {
+        match close_as_it_is(ctx, &closing).await {
+            Err(err) if err.code == "pos.stale" => {}
+            answered => return answered,
+        }
+    }
+    Err(stale(&closing.id))
+}
+
+async fn close_as_it_is(ctx: &Ctx, closing: &Closing) -> Result<ZReport> {
     let handle = ctx.handle();
     let now = session_row(handle, &closing.id).await?;
     if now.state != "open" {
         return Err(AppError::new("pos.session_closed"));
     }
-    if now.version != closing.version {
+    if closing.version > now.version {
         return Err(stale(&closing.id));
     }
     if closing.counted_cash < Decimal::ZERO {
@@ -503,7 +517,7 @@ pub async fn close_session(ctx: &Ctx, closing: Closing) -> Result<ZReport> {
         .bind("id", closing.id.clone())
         .bind("till", now.till.clone())
         .bind("by", ctx.principal().user.clone())
-        .bind("version", closing.version)
+        .bind("version", now.version)
         .bind("counted", closing.counted_cash.to_string())
         .bind("expected", expected.to_string())
         .bind("difference", difference.to_string())

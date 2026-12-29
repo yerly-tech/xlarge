@@ -436,6 +436,12 @@ async fn a_resolved_return_is_skipped_by_the_cart_pass() {
         cart::settle(&c, &a).await.unwrap_err().code,
         "website.cart.not_paid"
     );
+    // Pressed again, the customer is sent to the shop and not asked to pay.
+    assert_eq!(
+        cart::pay(&c, &a, paying("paytr")).await.unwrap_err().code,
+        "website.cart.payment_unavailable"
+    );
+    assert_eq!(counted(&s, "SELECT id FROM payment_transaction").await, 1);
     assert_eq!(counted(&s, "SELECT id FROM shop_order").await, 0);
 }
 
