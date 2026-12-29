@@ -35,7 +35,11 @@ pub const WRITE_COMPANIES: &[WriteCompany] = &[
         fields: &["bill", "id"],
         resolve: |ctx, input| {
             Box::pin(async move {
-                let named = if input["bill"].is_null() { "id" } else { "bill" };
+                let named = if input["bill"].is_null() {
+                    "id"
+                } else {
+                    "bill"
+                };
                 let bill: String = xlarge_platform::wire::read(input[named].clone())?;
                 Ok(Some(
                     crate::making::bill_row(ctx.handle(), &bill).await?.company,
