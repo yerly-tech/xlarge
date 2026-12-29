@@ -791,7 +791,9 @@ pub(crate) use opening::{
 };
 pub(crate) use principal::{lapse_due_delegations, lapse_if_due, note_delegation_lapsed};
 pub(crate) use sign_in::sign_in_with_passkey;
-pub(crate) use users::{delegations_held_for, store_added, store_delegation};
+pub(crate) use users::{
+    delegations_held_for, people_page, people_scope, store_added, store_delegation,
+};
 
 #[cfg(test)]
 mod tests;

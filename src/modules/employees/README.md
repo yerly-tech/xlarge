@@ -150,6 +150,14 @@ that card's history.
 one write; the database refuses any of the three without the others, and a
 leaving day before the hiring day. It does not close the account: the account
 is the platform's, and the report above shows it until somebody does.
+When only one side is closed, the card and the account link to the other
+side for someone who may close it.
+
+Work pickers use `employees.available` for staff names and
+`employees.with_account` for inspections. They exclude leavers and people
+whose linked account cannot sign in. Account pickers for work also exclude
+people whose staff card is archived. The directory and existing records keep
+their names.
 
 **Four eyes** (spec 118): where the owner turns on `employees.settings`'
 "leaving waits for a second yes", `employees.leave` writes nothing and asks

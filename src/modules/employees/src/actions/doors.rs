@@ -133,6 +133,40 @@ pub const SUBJECTS: &[SubjectDef] = &[
 pub fn definitions() -> Vec<ActionDef> {
     let mut defs = vec![
         ActionDef {
+            name: "employees.available",
+            permission: "employees.read",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "Staff available for work, by name",
+            personal: PERSONAL,
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    answer(
+                        cards::available(ctx.handle(), xlarge_platform::wire::read(input)?, false)
+                            .await?,
+                    )
+                })
+            },
+        },
+        ActionDef {
+            name: "employees.with_account",
+            permission: "employees.admin",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "Staff available for work that requires signing in",
+            personal: PERSONAL,
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    answer(
+                        cards::available(ctx.handle(), xlarge_platform::wire::read(input)?, true)
+                            .await?,
+                    )
+                })
+            },
+        },
+        ActionDef {
             name: "employees.directory",
             permission: "employees.read",
             kind: ActionKind::Read,
@@ -165,6 +199,35 @@ pub fn definitions() -> Vec<ActionDef> {
             },
         },
         ActionDef {
+            name: "employees.open_card",
+            permission: "employees.admin",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "An open staff card on a closed account",
+            personal: PERSONAL,
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let at: ById = xlarge_platform::wire::read(input)?;
+                    let handle = ctx.handle();
+                    if !ctx.principal().view_only
+                        && !ctx.is_read_only("employees")
+                        && xlarge_platform::permission::allows_for(ctx.principal(), "identity.read")
+                        && xlarge_platform::identity::shares_company(handle, &at.id).await?
+                        && let Some(card) = crate::published::of_user(handle, &at.id).await?
+                        && !card.archived
+                        && !xlarge_platform::identity::get_by_id(handle, &at.id)
+                            .await?
+                            .state()?
+                            .may_sign_in()
+                    {
+                        return answer(card.id);
+                    }
+                    Ok(serde_json::Value::Null)
+                })
+            },
+        },
+        ActionDef {
             name: "employees.get",
             permission: "employees.admin",
             kind: ActionKind::Read,
@@ -175,7 +238,18 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = xlarge_platform::wire::read(input)?;
-                    answer(get(ctx.handle(), &at.id).await?)
+                    let card = get(ctx.handle(), &at.id).await?;
+                    let mut shown = answer(&card)?;
+                    if card.archived
+                        && let Some(user) = card.user
+                    {
+                        let account =
+                            xlarge_platform::identity::get_by_id(ctx.handle(), &user).await?;
+                        if xlarge_platform::actions::may_disable(&ctx, &account).await? {
+                            shown["openAccount"] = serde_json::Value::String(user);
+                        }
+                    }
+                    Ok(shown)
                 })
             },
         },

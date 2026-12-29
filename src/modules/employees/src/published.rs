@@ -16,6 +16,24 @@ use surrealdb::types::SurrealValue;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
+/// The account picker asks by name so a build without this module can
+/// still offer accounts. No card or account state leaves the server.
+pub fn wire() {
+    xlarge_platform::lookup::answer("employees.departed_accounts", |handle, _| {
+        Box::pin(async move {
+            let mut response = handle
+                .conn()
+                .query(
+                    "SELECT VALUE record::id(user) FROM employees WHERE archived = true AND user != NONE",
+                )
+                .await
+                .map_err(AppError::from)?;
+            let ids: Vec<String> = response.take(0).map_err(AppError::from)?;
+            xlarge_platform::lookup::reply(ids)
+        })
+    });
+}
+
 /// A person at work, as much of them as another module needs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SurrealValue)]
 pub struct EmployeeRef {
