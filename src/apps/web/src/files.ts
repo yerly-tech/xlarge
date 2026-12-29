@@ -2,8 +2,8 @@
 //
 // A shelf belongs to one draft. It is made where the draft is made, writes
 // into that one alone, and goes with it: the screen's forms, their steps and
-// their dialogs write one draft and have one shelf, and a value corrected in
-// place has a draft and a shelf of its own.
+// their dialogs write one draft and have one shelf, and the `Draft` of a value
+// corrected in place (`components/detail.tsx`) has its shelf in it.
 //
 // Kept beside the draft and not by the box. A box goes away while its file is
 // still going up, when a wizard moves to another step or a dialog is closed,
@@ -24,6 +24,8 @@ export type HeldFile = { file: File; id: string | null };
 /** The draft a shelf belongs to. */
 export type ShelvedDraft = {
   draft: () => Record<string, unknown>;
+  /** What a file writes when it is chosen and when it arrives, which is nobody
+   *  typing: only the choice is something the person began. */
   setDraft: (field: string, value: unknown) => void;
   /** This box's refusal, or that it has none. Every other box keeps its own. */
   mark: (field: string, refusal: AppError | null) => void;

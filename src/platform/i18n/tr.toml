@@ -87,6 +87,7 @@
 "detail.whatsapp" = "WhatsApp'tan yaz"
 "detail.open_link" = "Bağlantıyı aç"
 "detail.read_again" = "Yeniden aç"
+"detail.not_saved" = "Kaydedilmedi. {what}"
 "picker.search" = "Ara…"
 "action.save" = "Kaydet"
 "action.yes_go_ahead" = "Evet, devam et"

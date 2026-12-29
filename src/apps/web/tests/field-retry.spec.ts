@@ -542,3 +542,275 @@ test("a row stays open while the window of files is in front of it", async ({ pa
   await expect(row(page).getByRole("status").filter({ hasText: "proof.csv" })).toBeVisible();
   expect(sent).toEqual([]);
 });
+
+/** The record behind the rows: it takes what it is sent, at the version it has,
+ *  and the screen is read again with it. `drawn` is what the screen is by then. */
+async function keeps(page: Page, drawn: () => unknown[]) {
+  const card: Record<string, unknown> = { id: "card1", version: 1 };
+  const saved: Record<string, unknown>[] = [];
+  const surfaceId = "lab.edit";
+  await page.route("**/api/v1/action", async (route) => {
+    const { action } = route.request().postDataJSON();
+    if (action?.name === "lab.fix") {
+      if (action.context.version !== card.version) {
+        return route.fulfill({ status: 409, json: { code: "crm.stale", field: "version" } });
+      }
+      saved.push(action.context);
+      Object.assign(card, action.context, { version: Number(card.version) + 1 });
+      return route.fulfill({
+        headers: { "x-xl-outcome": "done" },
+        json: { id: card.id, version: card.version },
+      });
+    }
+    if (action?.name === "screen:lab.edit") {
+      return route.fulfill({ json: [
+        { version: "1.0", createSurface: { surfaceId, catalogId: "tech.yerly.xlarge/v1" } },
+        { version: "1.0", updateComponents: { surfaceId, components: drawn() } },
+        { version: "1.0", updateDataModel: { surfaceId, path: "/", value: { card } } },
+      ] });
+    }
+    return route.fallback();
+  });
+  return { card, saved };
+}
+
+/** Everything the page complains of. */
+function complaints(page: Page): string[] {
+  const said: string[] = [];
+  // The browser's own line about a refused request is no fault of the page's.
+  page.on("console", (line) => {
+    if (line.type() === "error" && !line.text().startsWith("Failed to load resource")) said.push(line.text());
+  });
+  page.on("pageerror", (error) => said.push(String(error)));
+  return said;
+}
+
+const NAME = { field: "name", label: "Name" };
+const TEXT = { input: "text", field: "memo", label: "Memo" };
+const elsewhere = (page: Page) => page.getByLabel("Name", { exact: true });
+
+for (const reread of ["the same", "drawn with other rows", "drawn with another button"]) {
+  test(`two rows left with a file on its way are both saved, the screen ${reread}`, async ({ page }) => {
+    const said = complaints(page);
+    const end = await slowUploads(page);
+    const rows: Box[] = [SHEET, PLAN, TEXT];
+    await form(page, [], "tr", desk(NAME, SHEET, rows));
+    const after = desk(NAME, SHEET, reread === "drawn with other rows" ? [...rows, { ...TEXT, field: "more", label: "More" }] : rows);
+    if (reread === "drawn with another button") Object.assign(after[1]!, { submitLabel: "Save it" });
+    const { card, saved } = await keeps(page, () => after);
+    await correctRow(page, "a.csv");
+    await correctRow(page, "b.csv", 1);
+    // A third row somebody is writing in when the first is saved.
+    await row(page, 2).getByRole("button").click();
+    const memo = row(page, 2).getByRole("textbox");
+    await memo.fill("half a");
+    await end("a.csv", "arrives");
+    await expect.poll(() => saved).toHaveLength(1);
+    if (reread === "drawn with other rows") await expect(row(page, 3)).toBeVisible();
+    if (reread === "drawn with another button") await expect(page.getByRole("button", { name: "Save it" })).toBeVisible();
+    await expect(row(page).getByRole("button")).toHaveText("id of a.csv");
+    await expect(memo).toBeFocused();
+    await page.keyboard.type(" sentence");
+    await expect(memo).toHaveValue("half a sentence");
+    await expect(row(page, 1).locator("input[type=file]")).toBeDisabled();
+    await end("b.csv", "arrives");
+    await expect.poll(() => card.plan).toBe("id of b.csv");
+    await expect(row(page, 1).getByRole("button")).toHaveText("id of b.csv");
+    await expect(memo).toBeFocused();
+    await memo.press("Enter");
+    await expect.poll(() => card.memo).toBe("half a sentence");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+    expect(said).toEqual([]);
+  });
+}
+
+test("two files that arrive in one moment are both saved", async ({ page }) => {
+  const end = await slowUploads(page);
+  const screen = desk(NAME, SHEET, [SHEET, PLAN]);
+  await form(page, [], "tr", screen);
+  const { card } = await keeps(page, () => screen);
+  await correctRow(page, "a.csv");
+  await correctRow(page, "b.csv", 1);
+  await elsewhere(page).click();
+  await Promise.all([end("a.csv", "arrives"), end("b.csv", "arrives")]);
+  await expect.poll(() => [card.sheet, card.plan]).toEqual(["id of a.csv", "id of b.csv"]);
+  await expect(page.locator("dl input[type=file]")).toHaveCount(0);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+for (const reread of ["the same", "with another button"]) {
+  test(`a dialog keeps its file while a row beside it is saved, the screen ${reread}`, async ({ page }) => {
+    const end = await slowUploads(page);
+    const screen = desk(NAME, PLAN, [SHEET]);
+    await form(page, [], "tr", screen);
+    const after = desk(NAME, PLAN, [SHEET]);
+    if (reread === "with another button") Object.assign(after[1]!, { submitLabel: "Save it" });
+    const { card } = await keeps(page, () => after);
+    await correctRow(page, "a.csv");
+    const { dialog, box, send } = await openDialog(page);
+    await box.setInputFiles(chosen("dialog.csv"));
+    await end("dialog.csv", "arrives");
+    await expect(dialog.getByRole("status").filter({ hasText: "dialog.csv" })).toBeVisible();
+    await end("a.csv", "arrives");
+    await expect.poll(() => card.sheet).toBe("id of a.csv");
+    await expect(row(page).getByRole("button", { includeHidden: true })).toHaveText("id of a.csv");
+    await expect(dialog.getByRole("status").filter({ hasText: "dialog.csv" })).toBeVisible();
+    expect(await inTheBox(box)).toEqual(["dialog.csv"]);
+    const sent = page.waitForRequest((request) =>
+      request.method() === "POST" && request.postData()?.includes('"lab.save"') === true);
+    await send.click();
+    expect((await sent).postDataJSON().action.context).toMatchObject({ plan: "id of dialog.csv" });
+  });
+}
+
+/** Another screen of the product, as a person opens one. */
+async function openAnother(page: Page) {
+  const say = await labels(page);
+  await openEntry(page, say("crm.nav.leads"));
+  await expect(page.locator("dl input[type=file]")).toHaveCount(0);
+  return say;
+}
+
+test("rows are saved when their files arrive on another screen", async ({ page }) => {
+  const said = complaints(page);
+  const end = await slowUploads(page);
+  const screen = desk(NAME, SHEET, [SHEET, PLAN]);
+  await form(page, [], "tr", screen);
+  const { card } = await keeps(page, () => screen);
+  await correctRow(page, "a.csv");
+  await correctRow(page, "b.csv", 1);
+  await openAnother(page);
+  await end("a.csv", "arrives");
+  await expect.poll(() => card.sheet).toBe("id of a.csv");
+  await end("b.csv", "arrives");
+  await expect.poll(() => card.plan).toBe("id of b.csv");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  expect(said).toEqual([]);
+});
+
+for (const language of ["tr", "en", "de"]) {
+  test(`what could not be saved is said on the screen gone to, in ${language}`, async ({ page }) => {
+    const end = await slowUploads(page);
+    const screen = desk(NAME, SHEET, [SHEET, PLAN]);
+    await form(page, [], language, screen);
+    const { card } = await keeps(page, () => screen);
+    await correctRow(page, "a.csv");
+    await correctRow(page, "b.csv", 1);
+    const words: Record<string, string> = await (await page.request.get(`/api/v1/i18n/${language}`)).json();
+    await openEntry(page, words["crm.nav.leads"]!, (code) => words[code]!);
+    await expect(page.locator("dl input[type=file]")).toHaveCount(0);
+    await end("a.csv", "refused");
+    const notice = page.getByRole("alert");
+    await expect(notice).toContainText("Sheet");
+    await expect(notice).toContainText(words["files.empty"]!);
+    // The second is saved nowhere either: somebody else changed the record.
+    card.version = 9;
+    await end("b.csv", "arrives");
+    await expect(notice).toContainText("Plan");
+    await expect(notice).toContainText(words["crm.stale"]!);
+    await expect(notice).toContainText("Sheet");
+    expect(card.plan).toBeUndefined();
+  });
+}
+
+test("a row gone back to still waits for its file", async ({ page }) => {
+  const end = await slowUploads(page);
+  const screen = desk(NAME, SHEET, [SHEET]);
+  await form(page, [], "tr", screen);
+  const { card, saved } = await keeps(page, () => screen);
+  await correctRow(page, "old.csv");
+  await openAnother(page);
+  await page.goBack();
+  const box = row(page).locator("input[type=file]");
+  await expect(box).toBeDisabled();
+  // Put back, the first file is forgotten, and does not write over the second.
+  await box.evaluate((input) => (input.closest("[tabindex]") as HTMLElement).focus());
+  await page.keyboard.press("Escape");
+  await expect(box).toHaveCount(0);
+  await correctRow(page, "new.csv");
+  await elsewhere(page).click();
+  await end("new.csv", "arrives");
+  await expect.poll(() => card.sheet).toBe("id of new.csv");
+  const arrived = page.waitForResponse("**/api/v1/files");
+  await end("old.csv", "arrives");
+  await arrived;
+  await page.waitForTimeout(500);
+  expect(saved).toHaveLength(1);
+});
+
+test("a row taken off the page complains of nothing", async ({ page }) => {
+  const said = complaints(page);
+  await form(page, [], "tr", desk(NAME, SHEET, [SHEET, PLAN, TEXT]));
+  await row(page).getByRole("button").click();
+  await openAnother(page);
+  await page.waitForTimeout(500);
+  expect(said).toEqual([]);
+});
+
+for (const place of ["a file's row", "a button"]) {
+  test(`a late refusal of a form's file leaves the cursor on ${place}`, async ({ page }) => {
+    const end = await slowUploads(page);
+    await form(page, [], "tr", desk(SHEET, NOTE, [PLAN, TEXT]));
+    const sheet = page.getByLabel("Sheet", { exact: true });
+    await sheet.setInputFiles(chosen("slow.csv"));
+    let at = row(page, 1).getByRole("button");
+    if (place === "a button") await at.focus();
+    else {
+      await row(page).getByRole("button").click();
+      at = row(page).locator("input[type=file]");
+    }
+    await expect(at).toBeFocused();
+    await end("slow.csv", "refused");
+    await expect(sheet).toHaveAttribute("aria-invalid", "true");
+    await expect(sheet).toHaveAccessibleDescription((await labels(page))("files.empty"));
+    await page.waitForTimeout(300);
+    await expect(at).toBeFocused();
+  });
+}
+
+test("a late refusal takes somebody who stayed to its box", async ({ page }) => {
+  const end = await slowUploads(page);
+  await form(page, [SHEET, PLAN]);
+  const sheet = page.getByLabel("Sheet", { exact: true });
+  await sheet.focus();
+  await sheet.setInputFiles(chosen("slow.csv"));
+  await end("slow.csv", "refused");
+  await expect(sheet).toBeFocused();
+});
+
+test("a row's file refused after it was left leaves the cursor where the person went", async ({ page }) => {
+  const end = await slowUploads(page);
+  await form(page, [], "tr", desk(NAME, SHEET, [SHEET, PLAN]));
+  const box = await correctRow(page, "slow.csv");
+  const next = row(page, 1).getByRole("button");
+  await next.focus();
+  await end("slow.csv", "refused");
+  await expect(box).toHaveAccessibleDescription((await labels(page))("files.empty"));
+  await page.waitForTimeout(300);
+  await expect(next).toBeFocused();
+});
+
+test("a file that arrives is nobody typing: what was pressed goes on", async ({ page }) => {
+  const end = await slowUploads(page);
+  const screen = [
+    ...desk(SHEET, NOTE).map((part) => (part.id === "root" ? { ...part, children: ["form", "ask", "card", "go"] } : part)),
+    { id: "go", component: "Button", label: "Go", action: "lab.go", after: "screen:crm.leads" },
+  ];
+  await form(page, [], "tr", screen);
+  await keeps(page, () => screen);
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await page.route("**/api/v1/action", async (route) => {
+    if (route.request().postDataJSON().action?.name !== "lab.go") return route.fallback();
+    await held;
+    return route.fulfill({ headers: { "x-xl-outcome": "done" }, json: { id: "card1" } });
+  });
+  await page.getByLabel("Sheet", { exact: true }).setInputFiles(chosen("slow.csv"));
+  const pressed = page.waitForRequest((request) => request.postData()?.includes('"lab.go"') === true);
+  await page.getByRole("button", { name: "Go", exact: true }).click();
+  await pressed;
+  await end("slow.csv", "arrives");
+  await expect(page.getByRole("status").filter({ hasText: "slow.csv" })).toBeVisible();
+  answer();
+  await expect(page.getByLabel("Sheet", { exact: true })).toHaveCount(0);
+});

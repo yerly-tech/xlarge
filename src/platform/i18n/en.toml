@@ -90,6 +90,7 @@
 "detail.whatsapp" = "Write on WhatsApp"
 "detail.open_link" = "Open the link"
 "detail.read_again" = "Open it again"
+"detail.not_saved" = "Not saved. {what}"
 "picker.search" = "Search…"
 "action.save" = "Save"
 "action.yes_go_ahead" = "Yes, go ahead"
