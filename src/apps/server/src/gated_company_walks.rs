@@ -705,6 +705,10 @@ async fn a_request_waits_in_its_records_company_by_every_name() {
             json!({ "file": file[0], "subject": "invoice:INV-2026-0001" }),
         ),
         (
+            "documents.post_letter",
+            json!({ "file": file[0], "invoice": "INV-1", "subject": "Reminder: please pay" }),
+        ),
+        (
             "accounting.post_accrual",
             json!({ "id": preview.to_string(), "journal": "general" }),
         ),

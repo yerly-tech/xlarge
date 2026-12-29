@@ -483,25 +483,29 @@ async fn stored(
 }
 
 /// The company of what a letter is about: the record its subject names, else
-/// the invoice, else the file it posts. A subject is a person's own words too,
-/// so one that names no record there is says nothing here.
+/// the invoice, else the file it posts. The subject and the invoice's number are
+/// a person's own words too, so one that no record goes by says nothing here.
 pub async fn letter_company(
     handle: &xlarge_platform::db::Handle,
     input: serde_json::Value,
 ) -> Result<Option<String>> {
     use xlarge_platform::registry::record_company;
     let text = |field: &str| input[field].as_str().filter(|said| !said.trim().is_empty());
-    if let Some((kind, id)) = text("subject").and_then(|about| about.split_once(':')) {
-        match record_company(handle, kind.trim(), id, "subject").await {
+    let subject = text("subject").and_then(|about| about.split_once(':'));
+    let named = [
+        subject.map(|(kind, id)| (kind.trim(), id, "subject")),
+        text("invoice").map(|id| ("invoice", id, "invoice")),
+    ];
+    for (kind, id, field) in named.into_iter().flatten() {
+        match record_company(handle, kind, id, field).await {
             Ok(None) => {}
             Err(err) if err.code == "approvals.no_such_record" => {}
             found => return found,
         }
     }
-    match (text("invoice"), text("file")) {
-        (Some(invoice), _) => record_company(handle, "invoice", invoice, "invoice").await,
-        (None, Some(file)) => record_company(handle, "attachment", file, "file").await,
-        (None, None) => Ok(None),
+    match text("file") {
+        Some(file) => record_company(handle, "attachment", file, "file").await,
+        None => Ok(None),
     }
 }
 
