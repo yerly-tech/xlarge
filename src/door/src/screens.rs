@@ -110,7 +110,9 @@ fn form_fields<'a>(
             (submit.to_string(), wire(field)),
             ReviewField {
                 label: label.to_string(),
-                format: input.to_string(),
+                // A money box says how its figure is typed, not which currency
+                // it is in: the card names one only where the write does.
+                format: if input == "money" { "amount" } else { input }.to_string(),
                 lookup: None,
                 coded: props
                     .get("value")

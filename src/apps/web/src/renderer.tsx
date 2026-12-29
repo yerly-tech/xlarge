@@ -25,7 +25,7 @@ import { headers, token } from "./session";
 import { toServer } from "./door";
 import { isRead, request } from "./request";
 import { refusalText, language, loadWholeWords, t } from "./i18n";
-import { clearsFields, confirmation, reviewBatch, type Resume, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
+import { amountIn, clearsFields, confirmation, reviewBatch, type Resume, fieldsOf, presentFields, type ReviewColumn, type ReviewStep, type SendStep } from "./assistant-step";
 import { MonthCalendar } from "./calendar";
 import type { Draft } from "./components/detail";
 import type { FileShelf } from "./files";
@@ -706,7 +706,8 @@ export function StepReview(props: {
     }
     if (value == null || value === "") return "";
     const date = typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
-    const words = shown(value, format || (date ? "date" : ""), currency ?? props.step.input.currency) || String(value);
+    const drawn = amountIn(format, currency ?? props.step.input.currency);
+    const words = shown(value, drawn.format || (date ? "date" : ""), drawn.currency) || String(value);
     // A price keeps every place it has, so its currency stands beside it.
     return format === "decimal" && currency ? `${words} ${currency}` : words;
   };

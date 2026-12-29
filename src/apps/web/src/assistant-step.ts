@@ -54,6 +54,16 @@ export function presentFields(input: object, clears = false): [string, unknown][
   return Object.entries(input).filter(([, value]) => !empty(value) || (clears && value !== undefined));
 }
 
+/** How a figure typed in a money box is drawn: in its currency where the write
+ *  or its row says one, and otherwise as the figure alone. A payment takes its
+ *  invoice's currency and a bank line its account's, so the workspace's own is
+ *  never assumed. */
+export function amountIn(format: string | undefined, currency: unknown): { format?: string; currency?: string } {
+  const known = typeof currency === "string" && currency !== "" ? currency : undefined;
+  if (format !== "amount") return { format, currency: known };
+  return known ? { format: "money", currency: known } : { format: "decimal" };
+}
+
 /** A field given empty is removed by the write, unless the write makes a new
  *  record: there it was only left blank. */
 export function clearsFields(action?: string): boolean {
