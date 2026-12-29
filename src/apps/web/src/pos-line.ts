@@ -24,6 +24,9 @@ const page = newKey();
 let place = 0;
 /** Only sales without a backup belong to this page alone. */
 const own = new Map<string, Placed>();
+/** Stored from here, with an entry the browser would not remove. It is not
+ *  stored again: two tills would hand it to each other without end. */
+const handed = new Set<string>();
 /** The sale the device did not take when it was last tried. */
 let refused = "";
 
@@ -145,8 +148,12 @@ export async function storeLine(store: QueueStore): Promise<void> {
     const name = ENTRY + sale.key;
     try {
       const pending = () => own.has(sale.key) || window.localStorage.getItem(name) !== null;
-      if (!await store.append(sale, pending)) continue;
-      if (!own.delete(sale.key)) window.localStorage.removeItem(name);
+      if (!handed.has(sale.key) && !await store.append(sale, pending)) continue;
+      if (!own.delete(sale.key)) {
+        handed.add(sale.key);
+        window.localStorage.removeItem(name);
+        handed.delete(sale.key);
+      }
       queueChanged();
     } catch {
       refused ||= sale.key;

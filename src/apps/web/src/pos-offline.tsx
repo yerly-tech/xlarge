@@ -142,19 +142,16 @@ export function PosOffline(props: {
   }
 
   let reading = 0;
-  let unread = false;
   async function refresh(): Promise<void> {
     const turn = ++reading;
     try {
       const rows = await bag().list();
       if (turn !== reading) return;
-      unread = false;
       const pending = new Set(notStored().map(sale => sale.key));
       setCount(rows.filter(row => !pending.has(row.key)).length);
       setHeld(standing(rows));
     } catch {
       if (turn !== reading) return;
-      unread = true;
       setCount(0);
       setHeld(standing([]));
     }
@@ -184,7 +181,7 @@ export function PosOffline(props: {
   function settle(): Promise<void> {
     if (queued) return flushing;
     queued = true;
-    flushing = flushing.then(flushOnce);
+    flushing = flushing.then(flushOnce, flushOnce);
     return flushing;
   }
 
@@ -228,8 +225,10 @@ export function PosOffline(props: {
   };
   const down = () => setOnline(false);
   const shown = () => !document.hidden && lineIsUp() && settle();
+  // Whatever this page last read: a till that closed may have left a sale in
+  // the store without a word to the others.
   const retry = window.setInterval(() => {
-    if (lineIsUp() && (unread || count() || behind().sales.length)) void settle();
+    if (lineIsUp()) void settle();
   }, 30_000);
   document.addEventListener("visibilitychange", shown);
   window.addEventListener("online", up);

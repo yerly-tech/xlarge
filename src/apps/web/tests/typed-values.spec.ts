@@ -1410,6 +1410,57 @@ test("an online tab finishes a handover interrupted by close within half a minut
   expect(await page.evaluate(() => Object.keys(localStorage).some(key => key.startsWith("offline-sale:")))).toBe(false);
 });
 
+test("a sale stored by a till that closed without a word is booked within half a minute", async ({ page, context }) => {
+  await page.clock.install();
+  const b = await openSession(page);
+  await context.setOffline(false);
+  const other = await context.newPage();
+  await other.goto("/");
+  await other.evaluate(async ({ line, queue, till, product }) => {
+    const { joinLine, storeLine } = await import(/* @vite-ignore */ line);
+    const { browserStore, newKey } = await import(/* @vite-ignore */ queue);
+    Storage.prototype.setItem = () => { throw new Error("full"); };
+    joinLine({ key: newKey(), till, lines: [{ product, qty: "1" }], cash: "120" });
+    await storeLine(browserStore());
+  }, { line: "/src/pos-line.ts", queue: "/src/pos-queue.ts", till: b.id, product: b.sku });
+  await other.close();
+  expect(await b.kept()).toHaveLength(1);
+  expect(await b.booked()).toBe(0);
+  await expect(b.waiting).toHaveCount(0);
+  await page.clock.fastForward(30_000);
+  await expect.poll(b.booked).toBe(1);
+  expect(await b.kept()).toEqual([]);
+});
+
+test("two tills that cannot remove a stored entry do not hand it back and forth", async ({ page, context }) => {
+  const a = await openSession(page);
+  await context.setOffline(false);
+  const other = await context.newPage();
+  const b = await downTill(other);
+  await b.box("till").fill(a.id);
+  for (const at of [page, other]) {
+    await at.evaluate(() => {
+      const remove = Storage.prototype.removeItem;
+      Storage.prototype.removeItem = function (name) {
+        if (name.startsWith("offline-sale:")) throw new Error("unavailable");
+        remove.call(this, name);
+      };
+    });
+  }
+  let sent = 0;
+  context.on("request", (request) => {
+    if (request.method() === "POST" && request.postData()?.includes("\"sales\":[")) sent += 1;
+  });
+  await ringSale(a, a.sku);
+  await context.setOffline(false);
+  await expect.poll(a.booked).toBe(1);
+  await page.waitForTimeout(2_000);
+  expect(sent).toBeGreaterThan(0);
+  // One from each till, and the second is told that it was booked.
+  expect(sent).toBeLessThanOrEqual(2);
+  expect(await a.booked()).toBe(1);
+});
+
 test("a clock set back leaves sales in store order", async ({ page }) => {
   const a = await downTill(page);
   await ringSale(a, "PAPER");
