@@ -18,7 +18,7 @@ use tower::ServiceExt;
 use xlarge_platform::identity::Role;
 
 use crate::connector_burst::{Burst, Clock, MOST_TOKENS, PER_SECOND, TOO_MANY_CALLS};
-use crate::walk_helpers::{Fixture, ready};
+use crate::walk_helpers::{Fixture, ready_with_modules};
 
 const HOST: &str = "acme.localhost:3001";
 const ORIGIN: &str = "http://acme.localhost:3001";
@@ -49,6 +49,11 @@ impl Hand {
         let millis = u64::try_from(by.as_millis()).expect("a short move");
         self.millis.fetch_add(millis, Ordering::SeqCst);
     }
+}
+
+// The only module action these rate checks call is partners.list.
+async fn ready() -> Fixture {
+    ready_with_modules(None, Some(&["partners".into()])).await
 }
 
 /// The connector's routes over the fixture's database, held to this burst.

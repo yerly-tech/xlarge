@@ -48,18 +48,41 @@ async fn lines_between(
     found.take(0).map_err(AppError::from)
 }
 
-/// Where a person is, from their lines oldest first: `out`, `in` or
-/// `on_break`. A corrected line counts for nothing.
-pub(crate) fn standing(lines: &[Line]) -> &'static str {
-    let mut now = "out";
-    for line in lines.iter().filter(|line| !line.corrected) {
-        now = match line.kind.as_str() {
-            "in" | "back" => "in",
-            "break" => "on_break",
-            _ => "out",
-        };
+/// The rest between two shifts. A break longer than this ended its shift at
+/// the moment it began, and what follows is a new shift on its own day.
+///
+/// Eleven hours is what the law has a person rest before the next shift: the
+/// Turkish Labour Law (4857, article 69) and the European Union's working time
+/// directive (2003/88/EC, article 3) both say it. Nobody is on a break for
+/// longer than they are off work, so such a break is a clock-out somebody
+/// forgot. The same everywhere, so it is not a setting.
+pub(crate) const REST_BETWEEN_SHIFTS: Duration = Duration::hours(11);
+
+/// Where a person is after a line of this kind: `out`, `in` or `on_break`.
+pub(crate) fn standing_after(kind: &str, at: DateTime<Utc>, now: DateTime<Utc>) -> &'static str {
+    match kind {
+        "in" | "back" => "in",
+        "break" if now - at <= REST_BETWEEN_SHIFTS => "on_break",
+        _ => "out",
     }
-    now
+}
+
+/// Where a person is, from their lines oldest first. A corrected line counts
+/// for nothing.
+fn standing(lines: &[Line], now: DateTime<Utc>) -> &'static str {
+    lines
+        .iter()
+        .rfind(|line| !line.corrected)
+        .map_or("out", |line| standing_after(&line.kind, line.at, now))
+}
+
+/// Whether the latest line is a break, however long ago it began: its person
+/// may still come back from it.
+fn broke_off(lines: &[Line]) -> bool {
+    lines
+        .iter()
+        .rfind(|line| !line.corrected)
+        .is_some_and(|line| line.kind == "break")
 }
 
 /// The clock and overtime both read corrected lines in time order. Either
@@ -68,6 +91,7 @@ pub(crate) fn standing(lines: &[Line]) -> &'static str {
 pub(crate) struct Worked {
     minutes: i64,
     since: Option<DateTime<Utc>>,
+    on_break: Option<DateTime<Utc>>,
 }
 
 impl Worked {
@@ -75,12 +99,23 @@ impl Worked {
         self.since.is_some()
     }
 
+    /// Whether the break these lines stopped at was, by `now`, too long to be
+    /// one, so the shift ended where it began.
+    pub(crate) fn ended_by_break(&self, now: DateTime<Utc>) -> bool {
+        self.on_break
+            .is_some_and(|began| now - began > REST_BETWEEN_SHIFTS)
+    }
+
     pub(crate) fn record(&mut self, kind: &str, at: DateTime<Utc>) {
         match kind {
-            "in" | "back" => self.since = self.since.or(Some(at)),
+            "in" | "back" => {
+                self.since = self.since.or(Some(at));
+                self.on_break = None;
+            }
             "break" | "out" => {
                 self.minutes = self.minutes_at(at);
                 self.since = None;
+                self.on_break = (kind == "break").then_some(at);
             }
             _ => {}
         }
@@ -132,7 +167,7 @@ pub(crate) async fn state_now(
     person: &str,
     now: DateTime<Utc>,
 ) -> Result<&'static str> {
-    Ok(standing(&recent(handle, person, now).await?))
+    Ok(standing(&recent(handle, person, now).await?, now))
 }
 
 /// One person's clock now.
@@ -143,7 +178,7 @@ pub async fn clock(ctx: &Ctx) -> Result<Clock> {
     let timezone = ctx.timezone();
     let today = ctx.today();
     let recent = recent(handle, me, now).await?;
-    let state = standing(&recent);
+    let state = standing(&recent, now);
     let todays = lines_between(handle, me, today.starts_at(), today.ends_at()).await?;
     let monday =
         today.date - Duration::days(i64::from(today.date.weekday().num_days_from_monday()));
@@ -156,7 +191,7 @@ pub async fn clock(ctx: &Ctx) -> Result<Clock> {
         now: state.to_string(),
         may_clock_in: state == "out",
         may_break: state == "in",
-        may_come_back: state == "on_break",
+        may_come_back: broke_off(&recent),
         may_clock_out: state != "out",
         today_minutes: worked(&todays, now),
         week_minutes: worked(&week, now),
@@ -175,6 +210,8 @@ pub async fn clock(ctx: &Ctx) -> Result<Clock> {
 /// One line of a person's own, at the server's instant, when it follows
 /// where they are: in only when out (549), a break only when in, back only
 /// from a break, out from either; out with nothing open writes nothing (529).
+/// After a break longer than the rest between two shifts the person is out,
+/// and may press in or back: either one opens a new shift.
 pub async fn stamp(ctx: &Ctx, kind: &str) -> Result<Clock> {
     stamp_at(ctx, kind, None).await
 }
@@ -186,11 +223,12 @@ pub async fn stamp_at(ctx: &Ctx, kind: &str, location: Option<String>) -> Result
     let now = ctx.now();
     let location =
         xlarge_platform::wire::tidy(location).filter(|place| place.chars().count() <= 160);
-    let state = standing(&recent(handle, me, now).await?);
+    let recent = recent(handle, me, now).await?;
+    let state = standing(&recent, now);
     let fits = match kind {
         "in" => state == "out",
         "break" => state == "in",
-        "back" => state == "on_break",
+        "back" => broke_off(&recent),
         "out" => state != "out",
         _ => false,
     };
@@ -207,12 +245,14 @@ pub async fn stamp_at(ctx: &Ctx, kind: &str, location: Option<String>) -> Result
     handle
         .guarded(
             "UPSERT type::record('attendance_turn', $me) SET turns += 1;
-             LET $last = (SELECT VALUE kind FROM clock_line
+             LET $latest = (SELECT kind, at FROM clock_line
                  WHERE person = type::record('app_user', $me)
                    AND { LET $line = $this.id;
                        count(SELECT VALUE id FROM clock_line WHERE corrects = $line) = 0 }
-                 ORDER BY at DESC LIMIT 1)[0] ?? 'out';
-             IF $kind = 'in' AND $last != 'out' {
+                 ORDER BY at DESC LIMIT 1)[0];
+             LET $last = $latest.kind ?? 'out';
+             LET $ended = $last = 'break' AND $latest.at < <datetime>$rested;
+             IF $kind = 'in' AND $last != 'out' AND !$ended {
                  THROW '{\"code\":\"attendance.clocked_in_already\"}'
              };
              IF $kind = 'break' AND $last NOT IN ['in', 'back'] {
@@ -225,13 +265,15 @@ pub async fn stamp_at(ctx: &Ctx, kind: &str, location: Option<String>) -> Result
                  THROW '{\"code\":\"attendance.not_now\"}'
              };
              CREATE type::record('clock_line', $id) SET person = type::record('app_user', $me),
-                 kind = $kind, at = <datetime>$now, day = $day, location = $location ?? NONE,
+                 written_at = time::now(), kind = $kind,
+                 at = <datetime>$now, day = $day, location = $location ?? NONE,
                  by = type::record('app_user', $me);",
         )
         .bind("me", me)
         .bind("kind", kind)
         .bind("id", ids::new_id())
         .bind("now", now)
+        .bind("rested", now - REST_BETWEEN_SHIFTS)
         .bind("day", LocalDay::of(now, ctx.timezone()).to_string())
         .bind("location", location)
         .run()
@@ -252,7 +294,7 @@ pub async fn stamp_for(
     let now = ctx.now();
     let location =
         xlarge_platform::wire::tidy(location).filter(|place| place.chars().count() <= 160);
-    let state = standing(&recent(handle, person, now).await?);
+    let state = standing(&recent(handle, person, now).await?, now);
     let fits = match kind {
         "in" => state == "out",
         "out" => state != "out",
@@ -270,12 +312,14 @@ pub async fn stamp_for(
     handle
         .guarded(
             "UPSERT type::record('attendance_turn', $person) SET turns += 1;
-             LET $last = (SELECT VALUE kind FROM clock_line
+             LET $latest = (SELECT kind, at FROM clock_line
                  WHERE person = type::record('app_user', $person)
                    AND { LET $line = $this.id;
                        count(SELECT VALUE id FROM clock_line WHERE corrects = $line) = 0 }
-                 ORDER BY at DESC LIMIT 1)[0] ?? 'out';
-             IF $kind = 'in' AND $last != 'out' {
+                 ORDER BY at DESC LIMIT 1)[0];
+             LET $last = $latest.kind ?? 'out';
+             LET $ended = $last = 'break' AND $latest.at < <datetime>$rested;
+             IF $kind = 'in' AND $last != 'out' AND !$ended {
                  THROW '{\"code\":\"attendance.clocked_in_already\"}'
              };
              IF $kind = 'break' AND $last NOT IN ['in', 'back'] {
@@ -288,13 +332,15 @@ pub async fn stamp_for(
                  THROW '{\"code\":\"attendance.not_now\"}'
              };
              CREATE type::record('clock_line', $id) SET person = type::record('app_user', $person),
-                 kind = $kind, at = <datetime>$now, day = $day, location = $location ?? NONE,
+                 written_at = time::now(), kind = $kind,
+                 at = <datetime>$now, day = $day, location = $location ?? NONE,
                  by = type::record('app_user', $me);",
         )
         .bind("person", person)
         .bind("kind", kind)
         .bind("id", ids::new_id())
         .bind("now", now)
+        .bind("rested", now - REST_BETWEEN_SHIFTS)
         .bind("day", LocalDay::of(now, ctx.timezone()).to_string())
         .bind("location", location)
         .bind("me", ctx.actor())
@@ -332,7 +378,8 @@ pub async fn correct(ctx: &Ctx, input: Correcting) -> Result<Vec<Line>> {
                  THROW '{\"code\":\"attendance.corrected_already\",\"field\":\"corrects\"}'
              };
              CREATE type::record('clock_line', $id) SET person = type::record('app_user', $person),
-                 kind = $kind, at = <datetime>$at, day = $day, by = type::record('app_user', $me),
+                 written_at = time::now(), kind = $kind,
+                 at = <datetime>$at, day = $day, by = type::record('app_user', $me),
                  corrects = IF $corrects THEN type::record('clock_line', $corrects) ELSE NONE END,
                  reason = $reason;",
         )

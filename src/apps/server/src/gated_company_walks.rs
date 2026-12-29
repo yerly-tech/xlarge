@@ -86,7 +86,7 @@ const OF_NO_COMPANY: &[(&str, &str)] = &[
     ("helpdesk", "set_settings id"),
     (
         "identity",
-        "close_module id, open_module id, second_step_reset id",
+        "close_module id, open_module id, renew_invitation id, second_step_reset id",
     ),
     ("inspection", "add_item template, plan template"),
     ("install", "grant id, refuse id"),

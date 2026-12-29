@@ -118,6 +118,12 @@ const COMPANY_PREDICATE: &str = "the fixed company predicate in `company::READ_I
 /// New entries go in this order: file path, then name.
 const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     (
+        "modules/payroll/src/runs.rs",
+        "no_later",
+        "`check_later`'s own `format!`, which splices only `READ_AND`; the \
+         company and the month are bound",
+    ),
+    (
         "platform/src/db/conn.rs",
         "text",
         "the handle's own `query`, passing on what its caller wrote: every caller \

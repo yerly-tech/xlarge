@@ -131,15 +131,15 @@ pub(crate) fn a_newest_takeout(dir: &std::path::Path, today: chrono::NaiveDate) 
 }
 
 /// Put a workspace back from its takeout, ready to use: the door's restore
-/// (spec 080) grants the kind's modules and community modules switched on
-/// before the move. It returns the names that need the operator's attention.
-pub(crate) async fn restore_onto<R, F>(
+/// (spec 080) checks the saved grants against this build and its free list.
+/// It returns the names that need the operator's attention.
+pub async fn restore_onto<R, F>(
     db: &Db,
     store: &Store,
     to: Landing<'_>,
     open: F,
     from: &str,
-) -> Result<(Tenant, Vec<String>)>
+) -> Result<(Tenant, xlarge_door::restore::GrantReport)>
 where
     R: std::io::BufRead,
     F: Fn() -> std::io::Result<R>,
@@ -171,5 +171,6 @@ pub(crate) async fn restore(
         name,
         over_deleted: false,
     };
-    restore_onto(db, store, to, open, from).await
+    let (record, report) = restore_onto(db, store, to, open, from).await?;
+    Ok((record, report.not_granted))
 }

@@ -159,6 +159,29 @@ async fn demo_start_takes_a_ready_day_and_replenishes_its_kind() {
 }
 
 #[tokio::test]
+async fn demo_start_opens_a_consulting_day() {
+    let log = xlarge_platform::test_support::log::read(tracing::Level::ERROR);
+    let (router, _, _) = many_at(Some(1)).await;
+    let request = Request::builder()
+        .uri("/start?kind=consulting")
+        .header("host", "lab.test")
+        .body(Body::empty())
+        .expect("request");
+    let response = router.oneshot(request).await.expect("response");
+    let status = response.status();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body");
+    assert_eq!(
+        status,
+        303,
+        "{} {}",
+        String::from_utf8_lossy(&body),
+        log.text()
+    );
+}
+
+#[tokio::test]
 async fn demo_start_rejects_bad_choices_and_previews_before_allocating() {
     let (router, db, _) = many_at(Some(1)).await;
     for (method, host, path, purpose, expected) in [

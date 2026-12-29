@@ -50,6 +50,7 @@ async fn a_takeout_to_a_file_is_there_whole_or_not_at_all() -> Result<()> {
     )
     .await?;
     assert_eq!(tenant::get(&db, "acme_back").await?.state, "active");
+    assert_eq!(tenant::get(&db, "acme_back").await?.name, "Acme Kimya");
 
     // A takeout that stops leaves nothing where a takeout is looked for.
     let nobody = folder.join("nobody.xlarge");
