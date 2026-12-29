@@ -29,7 +29,7 @@ test("a shelf goes inside a place and the on-hand screen counts a product", asyn
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel(text("stock.field.code"), { exact: true }).fill(shelf);
   await dialog.getByLabel(text("stock.field.name"), { exact: true }).fill("Shelf");
-  await dialog.getByRole("combobox", { name: text("stock.field.inside") }).selectOption({ label: "STOCK" });
+  await dialog.getByRole("combobox", { name: text("stock.field.inside") }).selectOption({ value: "STOCK" });
   await dialog.getByRole("button", { name: text("stock.action.add_place"), exact: true }).click();
   await page.getByPlaceholder(text("list.search")).fill(shelf);
   await expect(page.getByRole("cell", { name: `STOCK / ${shelf}`, exact: true })).toBeVisible();

@@ -67,7 +67,7 @@ rows = [
   { field = "fee", label = "subcontracting.field.fee", format = "decimal" },
   { field = "feeTotal", label = "subcontracting.field.fee_total", format = "decimal" },
   { field = "place", label = "subcontracting.field.place" },
-  { field = "shelf", label = "subcontracting.field.shelf" },
+  { field = "shelf_label", label = "subcontracting.field.shelf" },
   { field = "sentOn", label = "subcontracting.field.sent_on", format = "date" },
   { field = "receivedOn", label = "subcontracting.field.received_on", format = "date" },
   { field = "materials", label = "subcontracting.field.materials", format = "money" },

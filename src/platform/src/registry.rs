@@ -222,6 +222,7 @@ struct Tables {
     /// say (spec 211 §3). An action not here is `Gate::None`.
     gates: BTreeMap<&'static str, Gate>,
     /// What the card of a prepared write shows beside its input, by write.
+    approval_labels: BTreeMap<&'static str, crate::manifest::ApprovalLabel>,
     reviews: BTreeMap<&'static str, crate::manifest::ReviewDecl>,
     /// The fields a module says hold a record, by action and path.
     records: std::collections::BTreeSet<(&'static str, String)>,

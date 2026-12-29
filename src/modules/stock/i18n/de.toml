@@ -513,3 +513,5 @@
 "stock.procurement_already_done" = "Diese Beschaffung wurde bereits weitergegeben."
 "stock.procurement_not_taken" = "Noch nimmt kein Lieferant und keine Stückliste diese Anfrage an; sie bleibt offen."
 "audit.action.stock.fulfil_procurement" = "Beschaffung weitergegeben"
+
+"stock.warehouse_name" = "Lager"

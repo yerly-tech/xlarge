@@ -124,7 +124,7 @@ pub async fn issue(ctx: &Ctx, input: Moving) -> Result<serde_json::Value> {
             }
             other => other?,
         };
-        return serde_json::to_value(rows).map_err(|_| AppError::internal("action.bad_output"));
+        return super::publishing::move_answer(&rows);
     }
     if location_kind(handle, &to).await?.as_deref() == Some("customer") {
         return Err(AppError::new("stock.issue_to_a_customer").on_field("to"));

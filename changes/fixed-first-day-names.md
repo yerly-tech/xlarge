@@ -1,0 +1,4 @@
+- Pending purchase orders show who can decide and open the request. Approval lists, pickers and cards identify the work using the viewer's access to its source. Search checks up to 100 documents per answer. Lists and the top search follow empty pages automatically and offer to continue after ten.
+- Stock places show local names alongside their codes. Saving a parent change preserves translations. Renamed places retain their names.
+- At first sign-in the company and its linked partner take the workspace name where they still have placeholders. Corrected names and issued documents stay as they were.
+- Unbatched receipts, issues and transfers open On hand for the product moved. Batched moves open Batches.

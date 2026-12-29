@@ -31,6 +31,7 @@ type = "Table"
 parent = "root"
 rows = "/inbox"
 search = true
+row_action = "screen:approvals.request"
 
 [[components.columns]]
 field = "subject"
@@ -38,9 +39,8 @@ label = "approvals.field.subject"
 enum_prefix = "approvals.subject."
 
 [[components.columns]]
-field = "requestedBy"
-label = "approvals.field.requested_by"
-enum_prefix = ""
+field = "label"
+label = "approvals.field.step"
 grow = true
 
 [[components.columns]]

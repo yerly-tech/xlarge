@@ -25,6 +25,7 @@ pub use lots::{
 pub use moving::{
     CONVERTED_PLACES, CONVERTED_ROUNDING, cost, move_stock, move_stock_rated, moves, on_hand,
 };
+pub use places::with_places;
 pub use places::{
     add_location, declare_rules, held_place, location, locations, move_locations, seed,
     seed_locations, shelves, update_location,

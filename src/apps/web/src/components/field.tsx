@@ -595,7 +595,10 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
             the list looked whole. Pressed until it goes, the picker holds
             everything — a hundred presses for those twenty thousand, which is
             why the box beside it asks the server what somebody typed. */}
-        <Show when={hasMore()}>
+        <Show when={props.ctx.looking(from())}>
+          <span role="status">{props.ctx.t("list.looking")}</span>
+        </Show>
+        <Show when={hasMore() && !props.ctx.looking(from())}>
           <button type="button" class="xl-button self-start" onClick={() => props.ctx.more(from())}>
             {props.ctx.t("list.more")}
           </button>

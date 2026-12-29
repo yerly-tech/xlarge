@@ -649,7 +649,7 @@ async fn open_tenant(db: &Db, tenant_key: &str) -> Result<(TenantId, Handle, Str
     let handle = db.tenant(&id).await?;
     // The default company's name is the workspace's, once identity keeps
     // companies. A database that does not yet is left alone.
-    identity::use_workspace_name(&handle, &record.name).await?;
+    crate::company_partner::use_workspace_name(&handle, &record.name).await?;
     Ok((id, handle, record.timezone.clone()))
 }
 

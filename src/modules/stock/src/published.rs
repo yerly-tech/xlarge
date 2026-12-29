@@ -7,6 +7,8 @@
 //! in the same write. A sample drawn from a batch asks which product the batch
 //! is of, here too.
 
+pub use crate::actions::with_places;
+
 mod places;
 mod planning;
 mod receiving;

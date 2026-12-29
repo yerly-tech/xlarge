@@ -163,6 +163,38 @@ impl Registry {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// A description can only point to a read, never another write.
+    pub fn declare_approval_labels(
+        &mut self,
+        module: &str,
+        labels: &[crate::manifest::ApprovalLabel],
+    ) -> Result<()> {
+        for label in labels {
+            let read = self.get(&label.reads)?;
+            if read.kind != ActionKind::Read || read.name.starts_with("approvals.") {
+                return Err(AppError::internal("registry.bad_review").with("action", read.name));
+            }
+            for action in &label.actions {
+                let write = self.get(action)?;
+                let name = write.name;
+                if write.kind != ActionKind::Write
+                    || crate::entitlement::module_of(name) != module
+                    || self.tables.approval_labels.contains_key(name)
+                {
+                    return Err(AppError::internal("registry.bad_review").with("action", name));
+                }
+                self.tables_mut()
+                    .approval_labels
+                    .insert(name, label.clone());
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn approval_label(&self, action: &str) -> Option<&crate::manifest::ApprovalLabel> {
+        self.tables.approval_labels.get(action)
+    }
+
     /// Name the read behind the card of a module's prepared write (ADR 0033),
     /// as its `[[reviews]]` entries say: one per write, both of that module.
     /// Anything else stops the boot, so a renamed read cannot quietly leave a

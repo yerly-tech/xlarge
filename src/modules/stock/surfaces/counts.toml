@@ -33,7 +33,7 @@ field = "place"
 label = "stock.field.place"
 input = "record"
 from = "stock.shelves"
-show = "path"
+show = "label"
 value = "code"
 checks = ["required"]
 
@@ -51,7 +51,7 @@ label = "stock.field.count_code"
 grow = true
 
 [[components.columns]]
-field = "place"
+field = "place_label"
 label = "stock.field.place"
 
 [[components.columns]]
