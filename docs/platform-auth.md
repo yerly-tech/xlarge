@@ -119,7 +119,10 @@ session it opened has its name with a `~`. Whoever has no account here (the
 support console) or no name (a code an earlier build kept) is somebody else all
 the same.
 
-Everything that lets somebody into an account, or speaks for it:
+What lets somebody into an account, or speaks for it. Approval authority a
+person lent (`src/platform/src/delegation.rs`) is not in this table and ends
+with nothing below: it runs to its last day or until it is ended, and reaches
+only as far as its lender's role of the moment.
 
 | Kind | Who else may hold it | How that is known | What ends it |
 |---|---|---|---|
@@ -232,8 +235,10 @@ that ran out), nor does the account's state.
   with the operator's
   `xlarge-server admin user reset-second-step --tenant <workspace> --email <address>`.
 
-An account that nothing opens after a change waits in the state `invited`, so it
-does not count as an owner who could let others in.
+An account that nothing opens after a change waits in the state `invited`. An
+owner whose ways in ended because another owner left stays `active`. Neither
+counts as an owner who could let others in: what is asked is whether a way in is
+left, not the state.
 
 **The last owner** is one whom no other owner who can sign in after this stands
 beside; they stay an owner (`identity.last_owner`). Without mail, another owner
