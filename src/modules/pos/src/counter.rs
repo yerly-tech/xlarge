@@ -6,10 +6,9 @@
 //! through stock's own moves, which refuse a shelf going below zero and tell
 //! the books what the goods cost (`delivery.cost`), with the sale completed and
 //! the books told its revenue, its VAT and its money (`counter.cash`,
-//! `counter.card`). A line the shelf has not got refuses the second whole and
-//! leaves the sale failed with its number, so the series keeps no hole and
-//! nobody's shelf is short (docs/invariants.md 243, 256). One left between the
-//! two is finished by whoever finds it (`completion::finish`).
+//! `counter.card`). A shortage rolls back the whole handover. An ordinary
+//! sale keeps its number as failed, and a paid link keeps it for another
+//! attempt once the shelf is filled (docs/invariants.md 243, 256).
 
 use rust_decimal::{Decimal, RoundingStrategy};
 use xlarge_platform::company::{self, READ_AND, READ_IN};
@@ -55,7 +54,7 @@ const SALE_FIELDS: &str = "record::id(id) AS id, code, local_code, record::id(ti
      IF cashier = NONE THEN NONE ELSE cashier.name END AS cashier_name, \
      IF partner = NONE THEN NONE ELSE record::id(partner) END AS partner, \
      IF partner = NONE THEN NONE ELSE partner.name END AS partner_name, \
-     state, sold.map(|$line| { \
+     state, atomic_handover, sold.map(|$line| { \
          product: $line.product, sku: $line.sku, name: $line.name, \
          qty: $line.qty, list_price: $line.list_price, price: $line.price, \
          vat: $line.vat, rate: $line.rate, discount: $line.discount, \
@@ -205,7 +204,7 @@ mod sessions;
 mod till_setup;
 
 pub use completion::{complete, reverse};
-pub(crate) use completion::{complete_paid, finish};
+pub(crate) use completion::{complete_paid, finish_sale};
 pub(crate) use drafts::{Queued, open_queued};
 pub use drafts::{
     add_line, discount, invoice, open, remove_line, remove_sale, sale, totals, totals_of,

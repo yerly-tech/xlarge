@@ -394,6 +394,7 @@
 "invoice.down_payment_deducted" = "Bu avans zaten düşülmüş."
 "invoice.down_payment_is_one_line" = "Avans faturasında bir satır vardır."
 "invoice.kind.down_payment" = "Avans"
+"invoice.down_payment_mismatch" = "Taslak ön ödemeyle uyuşmuyor. Müşterisini ve para birimini düzeltin ya da taslağı silin. Ödeme hâlâ bekliyorsa yenisi kendiliğinden oluşturulur."
 "invoice.down_payment_empty" = "Avans tutarı sıfırdır."
 "invoice.action.send_by_post" = "Postayla gönder"
 "invoice.action.set_autopost" = "Otomatik kaydı sakla"

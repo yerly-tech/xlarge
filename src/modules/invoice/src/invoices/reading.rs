@@ -291,6 +291,7 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Invoice> {
     Ok(Invoice {
         draft: row.state == "draft",
         editable: row.state == "draft" && row.kind == "sale",
+        correctable: row.state == "draft" && matches!(row.kind.as_str(), "sale" | "down_payment"),
         issued: row.state == "issued",
         payable: row.state == "issued" && row.kind != "return" && worked.open > Decimal::ZERO,
         gross,

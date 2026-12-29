@@ -316,10 +316,11 @@ pub async fn send_using(
             // The message may have gone, and only the note of it was lost:
             // the number is not written to a second time.
             if !err.outcome_is_unknown() {
-                release(ctx, &one.id, &was.company).await?;
+                finish_claim(ctx, &one.id, &was.company, false).await?;
             }
             return Err(err);
         }
+        finish_claim(ctx, &one.id, &was.company, true).await?;
     }
     ctx.handle()
         .guarded(format!(
@@ -344,7 +345,7 @@ async fn claim(ctx: &Ctx, id: &str, company_id: &str) -> Result<bool> {
         .conn()
         .query(
             "UPDATE type::record('sms_campaign_recipient', $id) SET
-                 state = 'sent', sent_at = time::now(), iys_consent = true
+                 state = 'unconfirmed', iys_consent = true
              WHERE state = 'waiting' AND company = type::record('company', $company)
              RETURN VALUE record::id(id)",
         )
@@ -356,16 +357,18 @@ async fn claim(ctx: &Ctx, id: &str, company_id: &str) -> Result<bool> {
     Ok(!taken.is_empty())
 }
 
-/// The provider refused the number. It waits again, so a later send can try.
-async fn release(ctx: &Ctx, id: &str, company_id: &str) -> Result<()> {
+/// Only a confirmed send has a time. A definite refusal allows another try.
+async fn finish_claim(ctx: &Ctx, id: &str, company_id: &str, sent: bool) -> Result<()> {
     company::write_company(ctx.handle(), Some(company_id))?;
     ctx.handle()
         .conn()
         .query(
             "UPDATE type::record('sms_campaign_recipient', $id) SET
-                 state = 'waiting', sent_at = NONE
-             WHERE state = 'sent' AND company = type::record('company', $company)",
+                 state = IF $sent THEN 'sent' ELSE 'waiting' END,
+                 sent_at = IF $sent THEN time::now() ELSE NONE END
+             WHERE state = 'unconfirmed' AND company = type::record('company', $company)",
         )
+        .bind(("sent", sent))
         .bind(("company", company_id.to_string()))
         .bind(("id", id.to_string()))
         .await

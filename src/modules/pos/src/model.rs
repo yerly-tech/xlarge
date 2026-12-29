@@ -115,6 +115,8 @@ pub struct SaleRow {
     /// The number the till printed while it was offline, before the SAT- number.
     #[serde(default)]
     pub local_code: Option<String>,
+    #[serde(skip)]
+    pub(crate) atomic_handover: Option<bool>,
     pub till: String,
     pub till_name: String,
     pub shelf: String,
@@ -199,6 +201,8 @@ pub struct Sale {
     pub due: Decimal,
     pub currency: String,
     pub draft: bool,
+    /// A numbered counter sale that needs only handover.
+    pub resumable: bool,
     pub reversible: bool,
     /// A completed sale that names a customer, where invoicing is on: an
     /// e-Archive draft can be written from it (spec 088).

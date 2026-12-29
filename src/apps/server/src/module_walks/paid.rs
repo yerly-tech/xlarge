@@ -848,4 +848,5 @@ async fn an_order_with_a_prepayment(server: &Fixture, owner: &str) -> String {
     orders[0]["id"].as_str().expect("an order").to_string()
 }
 
+mod interruptions;
 mod recovery;

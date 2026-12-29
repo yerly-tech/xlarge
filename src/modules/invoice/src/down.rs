@@ -8,12 +8,12 @@
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
-use xlarge_platform::company::{self, READ_IN};
+use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Guarded, Handle};
 use xlarge_platform::error::{AppError, Result};
 
-use crate::model::Issuing;
+use crate::model::{Invoice, Issuing};
 
 /// Net and VAT of a signed gross, at `rate`, half up to `places`.
 /// The two sum to the gross.
@@ -81,7 +81,25 @@ pub async fn issue_down_payment_checked<'a>(
             claim(ctx, &order, payment_id, gross_minor, &check).await?
         }
     };
-    ensure_issued(ctx, &id, check).await
+    ensure_issued(ctx, &id, order_id, gross_minor, check).await
+}
+
+/// The payment transaction supplies the ids it just stopped in
+/// `$stopped_payments`. Issued advances and their deductions stay intact.
+pub fn discard_unissued_advances<'a>(handle: &Handle, write: Guarded<'a>) -> Guarded<'a> {
+    let (open, companies) = company::bound(handle);
+    let drop_draft = crate::invoices::DROP_DRAFT;
+    write.and(format!(
+        "FOR $stopped IN $stopped_payments {{
+             LET $advance = (SELECT VALUE invoice FROM type::record('invoice_down_payment', record::id($stopped)))[0];
+             FOR $draft_id IN (SELECT VALUE record::id(id) FROM invoice
+                 WHERE id = $advance AND state = 'draft' AND kind = 'down_payment'{READ_AND}) {{
+                 {drop_draft}
+             }};
+         }}"
+    ))
+    .bind("xl_open", open)
+    .bind("xl_companies", companies)
 }
 
 /// Deduct every issued down payment of this order onto the final invoice.
@@ -109,7 +127,7 @@ async fn linked(handle: &Handle, payment_id: &str) -> Result<Option<String>> {
         .conn()
         .query(
             "SELECT VALUE record::id(invoice)
-             FROM ONLY type::record('invoice_down_payment', $payment)",
+             FROM ONLY type::record('invoice_down_payment', $payment) WHERE record::exists(invoice)",
         )
         .bind(("payment", payment_id.to_string()))
         .await
@@ -169,13 +187,13 @@ async fn claim<'a>(
         {
             return Err(AppError::new("invoice.down_payment_is_one_line").on_field("lines"));
         }
-        let draft = crate::invoices::onto(ctx.handle(), &old.row).and(
+        let draft = crate::invoices::onto(ctx.handle(), &old.row).and(format!(
             "IF array::len(SELECT id FROM invoice_down_payment
-                WHERE invoice = type::record('invoice', $invoice)) > 0 {
-                THROW '{\"code\":\"invoice.stale\",\"field\":\"version\"}'
-             };
-             UPDATE type::record('invoice', $invoice) SET version += 1;",
-        );
+                WHERE invoice = type::record('invoice', $invoice)) > 0 {{
+                THROW '{{\"code\":\"invoice.stale\",\"field\":\"version\"}}'
+             }};
+             UPDATE type::record('invoice', $invoice) SET version += 1 WHERE {READ_IN};"
+        ));
         (
             id,
             u32::try_from(old.row.places).unwrap_or(2),
@@ -205,7 +223,9 @@ async fn claim<'a>(
     };
     let written = check(draft)
         .and(
-            "CREATE type::record('invoice_down_payment', $payment) SET
+            "-- A draft deleted by an older build may have left its claim.
+             DELETE type::record('invoice_down_payment', $payment) WHERE !record::exists(invoice);
+             CREATE type::record('invoice_down_payment', $payment) SET
                  invoice = type::record('invoice', $invoice),
                  order = type::record('sales_order', $order),
                  gross_minor = $minor, rate = type::decimal($rate);",
@@ -236,6 +256,8 @@ async fn claim<'a>(
 async fn ensure_issued<'a>(
     ctx: &'a Ctx,
     invoice_id: &str,
+    order_id: &str,
+    gross_minor: i64,
     check: impl FnOnce(Guarded<'a>) -> Guarded<'a>,
 ) -> Result<String> {
     let invoice = crate::invoices::get(ctx.handle(), invoice_id).await?;
@@ -250,6 +272,7 @@ async fn ensure_issued<'a>(
             rate: None,
         },
         None,
+        Some((order_id, gross_minor)),
         check,
     )
     .await;
@@ -263,6 +286,54 @@ async fn ensure_issued<'a>(
         }
         Err(err) => Err(err),
     }
+}
+
+/// A manual issue takes the order and amount from the payment's claim.
+pub(crate) async fn check_draft(
+    handle: &Handle,
+    draft: &Invoice,
+    payment: Option<(&str, i64)>,
+) -> Result<()> {
+    let mismatch = || AppError::new("invoice.down_payment_mismatch");
+    let order_id = draft.row.sales_order.as_deref().ok_or_else(mismatch)?;
+    let minor = match payment {
+        Some((id, amount)) if id == order_id => amount,
+        Some(_) => return Err(mismatch()),
+        None => {
+            let claimed: Option<i64> = handle
+                .conn()
+                .query(
+                    "SELECT VALUE gross_minor FROM invoice_down_payment
+                     WHERE invoice = type::record('invoice', $id)
+                       AND order = type::record('sales_order', $order)",
+                )
+                .bind(("id", draft.row.id.clone()))
+                .bind(("order", order_id.to_string()))
+                .await
+                .and_then(|mut rows| rows.take(0))
+                .map_err(AppError::from)?;
+            // An earlier version's draft has no claim to hold it to.
+            let Some(minor) = claimed else {
+                return if draft.lines.is_empty() {
+                    Err(AppError::new("invoice.empty").on_field("lines"))
+                } else {
+                    Ok(())
+                };
+            };
+            minor
+        }
+    };
+    let order = xlarge_module_sales::published::order_prepay(handle, order_id).await?;
+    let gross = xlarge_module_sales::published::money_of(minor, order.places);
+    if draft.row.partner != order.partner
+        || draft.row.currency != order.currency
+        || draft.gross != gross
+        || draft.lines.len() != 1
+        || draft.lines[0].row.signed_gross != Some(gross)
+    {
+        return Err(mismatch());
+    }
+    Ok(())
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]

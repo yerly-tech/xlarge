@@ -1,3 +1,5 @@
+-- campaigns, schema version 11. An SMS recipient stays unconfirmed until the send succeeds.
+--
 -- campaigns, schema version 10: withdraw consent by the erased record id.
 --
 -- campaigns, schema version 9 (comments only): a note names the rule it
@@ -361,7 +363,7 @@ DEFINE FIELD OVERWRITE name ON sms_campaign_recipient TYPE option<string>;
 -- A legacy cache only. The evidence table, not this flag, decides a send.
 DEFINE FIELD OVERWRITE iys_consent ON sms_campaign_recipient TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE state ON sms_campaign_recipient TYPE string DEFAULT 'waiting'
-    ASSERT $value IN ['waiting', 'sent', 'skipped'];
+    ASSERT $value IN ['waiting', 'unconfirmed', 'sent', 'skipped'];
 DEFINE FIELD OVERWRITE reason ON sms_campaign_recipient TYPE option<string>
     ASSERT $value = NONE OR $value IN ['no_consent', 'no_evidence', 'refused', 'withdrawn', 'stale_evidence', 'opted_out', 'not_configured'];
 DEFINE FIELD OVERWRITE sent_at ON sms_campaign_recipient TYPE option<datetime>;

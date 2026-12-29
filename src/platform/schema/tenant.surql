@@ -490,6 +490,8 @@ DEFINE FIELD OVERWRITE at_ns ON retry_key TYPE int VALUE fn::at_ns(at);
 DEFINE FIELD OVERWRITE done ON retry_key TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE approval ON retry_key TYPE option<string>;
 DEFINE FIELD OVERWRITE written ON retry_key TYPE option<string>;
+-- The approver's receipt, distinct from the request the original writer awaits.
+DEFINE FIELD OVERWRITE decision ON retry_key TYPE option<object> FLEXIBLE PERMISSIONS NONE;
 
 DEFINE INDEX OVERWRITE retry_key_at ON retry_key FIELDS at_ns;
 
@@ -3334,6 +3336,9 @@ DEFINE FIELD OVERWRITE entry ON proposal TYPE option<int>;
 -- refused with.
 DEFINE FIELD OVERWRITE ran ON proposal TYPE option<string>;
 
+-- Identical calls share one card until it is decided or expires.
+DEFINE FIELD OVERWRITE pending_key ON proposal TYPE option<string>;
+DEFINE INDEX OVERWRITE proposal_pending ON proposal FIELDS pending_key UNIQUE;
 DEFINE INDEX OVERWRITE proposal_waiting ON proposal FIELDS state, created_at;
 
 -- A proposal starts waiting, with seven days and not one more (question 7).

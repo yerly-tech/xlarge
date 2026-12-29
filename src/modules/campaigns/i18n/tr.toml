@@ -64,6 +64,7 @@
 "campaigns.partner_kind.customer" = "Müşteriler"
 "campaigns.partner_kind.supplier" = "Tedarikçiler"
 "campaigns.brought.lead" = "Aday müşteri"
+"campaigns.recipient.unconfirmed" = "Doğrulanmadı"
 "campaigns.recipient.waiting" = "Bekliyor"
 "campaigns.recipient.queued" = "Postaya verildi"
 "campaigns.recipient.skipped" = "Atlandı"

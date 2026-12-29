@@ -394,6 +394,7 @@
 "invoice.down_payment_deducted" = "Diese Anzahlung ist bereits abgezogen."
 "invoice.down_payment_is_one_line" = "Eine Anzahlungsrechnung hat eine Zeile."
 "invoice.kind.down_payment" = "Anzahlung"
+"invoice.down_payment_mismatch" = "Der Entwurf passt nicht zur Anzahlung. Korrigieren Sie Kunde und Währung oder löschen Sie den Entwurf. Solange die Zahlung noch wartet, wird von selbst ein neuer erstellt."
 "invoice.down_payment_empty" = "Die Anzahlung ergibt nichts."
 "invoice.action.send_by_post" = "Mit der Post senden"
 "invoice.action.set_autopost" = "Automatische Buchung speichern"

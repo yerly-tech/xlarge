@@ -555,7 +555,6 @@ async fn write_the_refund(
     refused: Option<&str>,
 ) -> Result<()> {
     stopped(&attempt.id, Stop::RefundBusy)?;
-    let (open, companies) = xlarge_platform::company::bound(ctx.handle());
     let mut body = String::from(
         "LET $taken = (UPDATE type::record('payment_transaction', $id) SET
              state = IF (refunded_kurus + $given) = amount_kurus
@@ -583,13 +582,25 @@ async fn write_the_refund(
                 refused.map(str::to_owned)
             },
         )
-        .bind("version", attempt.version)
-        .bind("xl_open", open)
-        .bind("xl_companies", companies);
+        .bind("version", attempt.version);
     if let Some(written) = written {
         guarded = guarded.bind(written.bind, written.values);
     }
-    guarded.run().await.map(|_| ())
+    discard_advances(ctx, guarded.and("LET $payments = $taken"))
+        .run()
+        .await
+        .map(|_| ())
+}
+
+/// Only an order can own an advance. A workspace taking cart payments
+/// may not even have the invoice tables.
+fn discard_advances<'a>(ctx: &Ctx, write: Guarded<'a>) -> Guarded<'a> {
+    xlarge_module_invoice::published::discard_unissued_advances(
+        ctx.handle(),
+        write.and(
+            "LET $stopped_payments = array::filter($payments, |$p| $p.document_kind = 'order')",
+        ),
+    )
 }
 
 fn unrecorded() -> AppError {

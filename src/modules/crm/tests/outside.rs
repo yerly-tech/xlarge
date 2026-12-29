@@ -214,6 +214,15 @@ async fn an_empty_wallet_refuses_a_mine_run_before_the_provider() -> Result<()> 
 /// does not spend another.
 #[tokio::test]
 async fn a_mine_whose_charge_was_not_confirmed_does_not_charge_twice() -> Result<()> {
+    mine_after_lost_reply(|body| body.contains("CREATE credit_entry")).await
+}
+
+#[tokio::test]
+async fn a_mine_whose_mark_lost_its_reply_spends_one_credit_on_retry() -> Result<()> {
+    mine_after_lost_reply(|body| body.contains("CREATE crm_credit_once")).await
+}
+
+async fn mine_after_lost_reply(at: fn(&str) -> bool) -> Result<()> {
     let _guard = MINE_LOCK.lock().await;
     let ready = ready().await?;
     xlarge_module_partners::credits::top_up(&ready.handle, 100, None, None).await?;
@@ -222,7 +231,7 @@ async fn a_mine_whose_charge_was_not_confirmed_does_not_charge_twice() -> Result
     *MINE.leads.lock().expect("leads") = vec![found];
     let filters = serde_json::json!({"country": "TR"});
     let unsure = xlarge_platform::db::reply_lost(
-        |body| body.contains("CREATE credit_entry"),
+        at,
         ready
             .registry
             .call(&ready.owner, "crm.mine", filters.clone()),
@@ -230,16 +239,24 @@ async fn a_mine_whose_charge_was_not_confirmed_does_not_charge_twice() -> Result
     .await
     .expect_err("the reply was lost");
     assert!(unsure.outcome_is_unknown(), "{unsure:?}");
-    ready
+    let mark_only = at("CREATE crm_credit_once");
+    assert_eq!(
+        xlarge_module_partners::credits::wallet(&ready.handle)
+            .await?
+            .left,
+        if mark_only { 100 } else { 90 }
+    );
+    let retried = ready
         .registry
         .call(&ready.owner, "crm.mine", filters)
         .await?;
+    assert_eq!(retried["charged"], if mark_only { 10 } else { 0 });
     assert_eq!(
         xlarge_module_partners::credits::wallet(&ready.handle)
             .await?
             .left,
         90,
-        "the same company was charged twice"
+        "one charge for the company"
     );
     Ok(())
 }

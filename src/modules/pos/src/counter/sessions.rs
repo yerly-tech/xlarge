@@ -406,6 +406,7 @@ pub async fn open_session(ctx: &Ctx, input: NewSession) -> Result<Session> {
     if opening < Decimal::ZERO {
         return Err(AppError::new("pos.bad_opening_cash").on_field("opening_cash"));
     }
+    super::completion::resume_at(ctx, &till.id).await?;
     let id = ids::new_id();
     let company = company::write_company(handle, Some(&till_company(handle, &till.id).await?))?;
     let created = handle

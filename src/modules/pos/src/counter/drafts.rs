@@ -123,6 +123,7 @@ pub async fn sale(ctx: &Ctx, id: &str) -> Result<Sale> {
     let tip = at_places(row.tip, places);
     let mut sale = Sale {
         draft: row.state == "draft",
+        resumable: false,
         reversible: row.state == "completed",
         invoiceable: row.state == "completed"
             && row
@@ -151,6 +152,12 @@ pub async fn sale(ctx: &Ctx, id: &str) -> Result<Sale> {
         row,
     };
     crate::pay::show(ctx, &mut sale).await?;
+    sale.resumable = sale.row.state == "completing"
+        && sale.row.atomic_handover == Some(true)
+        && sale.row.code.is_some()
+        && sale.row.local_code.is_none()
+        && sale.paid_by.is_none()
+        && !crate::offline::owns(ctx, &sale.row.id).await?;
     Ok(sale)
 }
 
@@ -278,6 +285,9 @@ async fn opened(ctx: &Ctx, input: NewSale, id: &str, queued: Option<Queued<'_>>)
     let session = open_session_of(handle, &till.id)
         .await?
         .ok_or_else(|| AppError::new("pos.no_open_session").on_field("till"))?;
+    if queued.is_none() {
+        super::completion::resume_at(ctx, &till.id).await?;
+    }
     let partner = match input
         .partner
         .as_deref()

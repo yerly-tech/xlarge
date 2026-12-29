@@ -1,6 +1,6 @@
 use super::*;
 
-async fn waiting_order() -> (Fixture, String, Ctx) {
+pub(super) async fn waiting_order() -> (Fixture, String, Ctx) {
     let s = ready().await;
     s.sells().await;
     let o = s.owner().await;
@@ -85,6 +85,70 @@ async fn nothing_handed_over(s: &Fixture) {
     ] {
         assert_eq!(counted(s, query).await, 0, "{query}");
     }
+}
+
+#[tokio::test]
+async fn an_older_counter_sale_does_not_hand_over_its_goods_twice() {
+    use xlarge_module_stock::published::{Selling, sell};
+    let (s, o) = selling().await;
+    let (sale, _) = a_sale(&s, &o).await;
+    rows(
+        &s,
+        "UPDATE pos_sale SET state = 'completing', code = 'SAT-OLD',
+        cash = 120dec, card = 0dec, transfer = 0dec, change = 0dec, version += 1 RETURN NONE",
+    )
+    .await;
+    let c = Ctx::open(&s.db, &s.files, "acme", &o).await.unwrap();
+    sell(
+        c.handle(),
+        &c.principal().user,
+        Selling {
+            sku: "PAPER".into(),
+            lot: None,
+            shelf: "STOCK".into(),
+            qty: 1.into(),
+            reference: "SAT-OLD".into(),
+        },
+        &c.today().to_string(),
+    )
+    .await
+    .unwrap();
+    done(&s, &o, "pos.open_sale", json!({"till":sale["till"]})).await;
+    let moves = "SELECT id FROM stock_move WHERE qty < 0 AND location.code = 'STOCK'";
+    assert_eq!(counted(&s, moves).await, 1);
+    let now = done(&s, &o, "pos.sale", json!({"id":sale["id"]})).await;
+    assert_eq!(now["state"], "completing");
+    assert_eq!(now["resumable"], false);
+    let ask = json!({"id":now["id"],"version":now["version"],"cash":"120"});
+    let (_, refusal) = call(&s, &o, "pos.complete", ask).await;
+    assert_eq!(refusal["code"], "pos.not_a_draft");
+}
+
+#[tokio::test]
+async fn an_older_paid_sale_with_an_open_link_is_left_for_a_person() {
+    let (s, o) = selling().await;
+    let (sale, first) = a_sale(&s, &o).await;
+    done(&s, &o, "pos.open_pay_link", json!({"id":sale["id"]})).await;
+    rows(
+        &s,
+        "UPDATE payment_transaction SET state = 'done', version += 1 RETURN NONE",
+    )
+    .await;
+    rows(
+        &s,
+        "UPDATE pos_sale SET state = 'completing', code = 'SAT-OLD',
+        cash = 0dec, card = 120dec, transfer = 0dec, change = 0dec, version += 1 RETURN NONE",
+    )
+    .await;
+    closed(&s, &o, &first).await;
+    opened(&s, &o, &sale["till"]).await;
+    let now = done(&s, &o, "pos.sale", json!({"id":sale["id"]})).await;
+    assert_eq!(now["state"], "completing");
+    assert_eq!(now["resumable"], false);
+    let ask = json!({"id":now["id"],"version":now["version"]});
+    let (_, refusal) = call(&s, &o, "pos.settle_pay", ask).await;
+    assert_eq!(refusal["code"], "pos.not_a_draft");
+    nothing_handed_over(&s).await;
 }
 
 #[tokio::test]
@@ -175,7 +239,7 @@ async fn a_return_before_handover_stops_a_numbered_link_sale() {
                  unrecorded = 'payment.paytr_given_back', version += 1;
              UPDATE pos_pay_link SET state = 'paid';
              UPDATE type::record('pos_sale', $id) SET state = 'completing',
-                 code = 'SAT-RETURN', card = 120dec, version += 1;",
+                 code = 'SAT-RETURN', card = 120dec, atomic_handover = true, version += 1;",
         )
         .bind("id", &sale["id"])
         .run()
@@ -211,6 +275,11 @@ async fn a_person_can_stop_a_prepayment_while_it_is_being_drafted() {
     );
     h.unwrap();
     r.unwrap();
+    assert_eq!(counted(&s, "SELECT id FROM invoice_down_payment").await, 0);
+    assert_eq!(
+        counted(&s, "SELECT id FROM invoice WHERE state='draft'").await,
+        0
+    );
     assert_eq!(
         counted(&s, "SELECT id FROM invoice WHERE state='issued'").await,
         0

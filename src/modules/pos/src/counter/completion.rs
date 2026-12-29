@@ -51,6 +51,10 @@ pub(crate) async fn complete_paid(ctx: &Ctx, paying: Paying) -> Result<Sale> {
 async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale> {
     let handle = ctx.handle();
     let now = sale(ctx, &paying.id).await?;
+    if !already_paid && now.resumable {
+        // The original tender and number are already on the sale.
+        return finish_sale(ctx, &now).await;
+    }
     if now.row.state != "draft" {
         return Err(AppError::new("pos.not_a_draft"));
     }
@@ -100,7 +104,7 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
             "{take}
              LET $moved = (UPDATE type::record('pos_sale', $id) SET code = $code,
                  state = 'completing', cash = <decimal>$cash, card = <decimal>$card,
-                 transfer = <decimal>$transfer,
+                 transfer = <decimal>$transfer, atomic_handover = true,
                  change = <decimal>$change, version = version + 1
              WHERE version = $version AND state = 'draft'{READ_AND} RETURN VALUE id);
              IF array::len($moved) = 0 {{
@@ -128,17 +132,52 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
     taken
         .answer::<Option<String>>()?
         .ok_or_else(|| AppError::internal("pos.not_numbered"))?;
-    finish(ctx, &paying.id).await
+    finish_sale(ctx, &sale(ctx, &paying.id).await?).await
 }
 
-/// The second half of completing: a sale that has its number and its money is
-/// completed, or it has failed. Whoever finds one left between the two, because
-/// a reply was lost or the server stopped there, calls this again. It is
-/// finished once, however many call it at the same moment.
-pub(crate) async fn finish(ctx: &Ctx, id: &str) -> Result<Sale> {
+/// Opening the till also picks up ordinary numbered sales. The offline
+/// queue and paid links each have their own retry and payment checks.
+pub(super) async fn resume_at(ctx: &Ctx, till: &str) -> Result<()> {
+    if ctx.is_read_only("stock") {
+        return Ok(());
+    }
     let handle = ctx.handle();
-    let now = sale(ctx, id).await?;
-    match hand_over(ctx, &now).await {
+    let (open, companies) = company::bound(handle);
+    let ids: Vec<String> = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(id) FROM pos_sale
+             WHERE till = type::record('pos_till', $till) AND state = 'completing'
+               AND atomic_handover = true {READ_AND}"
+        ))
+        .bind(("till", till.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    for id in ids {
+        let now = sale(ctx, &id).await?;
+        // A known refusal has already put this sale away with its number.
+        if now.resumable
+            && let Err(err) = finish_sale(ctx, &now).await
+            && (err.outcome_is_unknown() || err.status >= 500)
+        {
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+
+/// Resume handover using the saved number and tender. Only one caller
+/// can move the sale out of `completing`.
+pub(crate) async fn finish_sale(ctx: &Ctx, now: &Sale) -> Result<Sale> {
+    ctx.refuse_read_only("stock", "pos.complete")?;
+    let handle = ctx.handle();
+    let id = &now.row.id;
+    match hand_over(ctx, now).await {
         Ok(()) => {
             crate::display::show(handle, &now.row.till, None).await?;
             sale(ctx, id).await
@@ -149,6 +188,16 @@ pub(crate) async fn finish(ctx: &Ctx, id: &str) -> Result<Sale> {
             let after = sale(ctx, id).await?;
             if matches!(after.row.state.as_str(), "completed" | "reversed") {
                 return Ok(after);
+            }
+            // This customer's card has already paid. Keep the same number,
+            // link and tender until the missing stock is received.
+            if now.paid_by.is_some()
+                && matches!(
+                    err.code.as_str(),
+                    "stock.would_go_negative" | "stock.lot_would_go_negative"
+                )
+            {
+                return Err(err);
             }
             let (open, companies) = company::bound(handle);
             handle
@@ -312,11 +361,6 @@ pub async fn reverse(ctx: &Ctx, reversing: Reversing) -> Result<Sale> {
     }
     // A closed session's Z report is final: its sales are not reversed (spec
     // 178, A46).
-    if let Some(session) = now.row.session.clone()
-        && session_row(handle, &session).await?.state != "open"
-    {
-        return Err(AppError::new("pos.session_closed"));
-    }
     let reason = reversing
         .reason
         .trim()
@@ -334,13 +378,22 @@ pub async fn reverse(ctx: &Ctx, reversing: Reversing) -> Result<Sale> {
     // Taken first, at the version read, so two reversals at once make one.
     handle
         .guarded(format!(
-            "LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'reversed',
+            "-- A sale from before the till had sessions belongs to none.
+             IF ($rung_in ?? NONE) != NONE {{
+                 LET $own = (UPDATE type::record('pos_session', $rung_in) SET version += 1
+                     WHERE state = 'open'{READ_AND} RETURN VALUE id);
+                 IF array::len($own) = 0 {{
+                     THROW '{{\"code\":\"pos.session_closed\"}}'
+                 }};
+             }};
+             LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'reversed',
                  reason = $reason, reversed_at = time::now(), version = version + 1
              WHERE version = $version AND state = 'completed'{READ_AND} RETURN VALUE id);
              IF array::len($moved) = 0 {{
                  THROW '{{\"code\":\"pos.stale\",\"field\":\"version\"}}'
              }};",
         ))
+        .bind("rung_in", now.row.session.clone())
         .bind("id", &reversing.id)
         .bind("version", reversing.version)
         .bind("reason", &reason)

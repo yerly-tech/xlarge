@@ -70,6 +70,16 @@ pub fn queued_receipt(sale: &QueuedSale, currency: &str) -> serde_json::Value {
     })
 }
 
+/// A queue key can name a sale even when it has no local code yet.
+/// Only that queue may resume it or give the key back after a refusal.
+pub(crate) async fn owns(ctx: &Ctx, id: &str) -> Result<bool> {
+    let found: Vec<String> = ctx.handle().conn()
+        .query("SELECT VALUE key FROM pos_offline_key WHERE sale = type::record('pos_sale', $id) LIMIT 1")
+        .bind(("id", id.to_string())).await.map_err(AppError::from)?
+        .take(0).map_err(AppError::from)?;
+    Ok(!found.is_empty())
+}
+
 /// Send the till's queued sales. A key already kept answers the sale it
 /// wrote, and writes nothing.
 pub async fn flush(ctx: &Ctx, queue: OfflineQueue) -> Result<Flushed> {
@@ -118,18 +128,17 @@ async fn flush_one(ctx: &Ctx, till: &str, item: QueuedSale) -> Result<FlushedSal
     // A sale that cannot be completed is neither rung up nor finished: it
     // stays in the till's queue, as it is.
     ctx.refuse_read_only("stock", "pos.complete")?;
-    match (kept.sale.as_deref(), kept.state.as_deref()) {
-        // An earlier version left this one, and its goods may be half out:
-        // a person looks at it.
-        (Some(_), Some("completing")) if !kept.named => return Err(in_flight()),
-        // It has its number, and nobody saw it end.
-        (Some(id), Some("completing")) => {
-            return match counter::finish(ctx, id).await {
-                Ok(sale) => Ok(rung_up(local, sale)),
-                Err(err) => Err(put_away(ctx, key, id, err).await),
-            };
+    if let (Some(id), Some("completing")) = (kept.sale.as_deref(), kept.state.as_deref()) {
+        let sale = counter::sale(ctx, id).await?;
+        // An earlier version named the sale on its key only once it was
+        // completed: its goods may be half out, and a person looks at it.
+        if !kept.named && sale.row.atomic_handover != Some(true) {
+            return Err(in_flight());
         }
-        _ => {}
+        return match counter::finish_sale(ctx, &sale).await {
+            Ok(sale) => Ok(rung_up(local, sale)),
+            Err(err) => Err(put_away(ctx, key, id, err).await),
+        };
     }
     let id = ids::new_id();
     let queued = Queued {

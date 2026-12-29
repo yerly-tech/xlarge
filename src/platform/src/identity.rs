@@ -196,7 +196,9 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// write and what the card its asker pressed had shown. All are optional.
 /// 114 keeps on an API key who else may hold it (`api_key.given`), and on a rule
 /// when it was made. Both are optional.
-pub const SCHEMA_VERSION: u32 = 114;
+/// 115 keeps an approver's answer on the retry key and identifies matching
+/// agent calls while their proposal waits.
+pub const SCHEMA_VERSION: u32 = 115;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

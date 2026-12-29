@@ -43,8 +43,8 @@ extends_sha256 = "5fce4215aa1d8a84a4b4241a7e9ab4b3b2a014114cba11fe1fb1c022d57b04
 
 [[module]]
 key = "campaigns"
-schema_version = 10
-schema_sha256 = "931d1a8840bfe0b3f4f6147844fea2fedc0f380735749cc1505c54cda838fc61"
+schema_version = 11
+schema_sha256 = "d10b51d1df5f5eec4fc16997faaf2e827291e49b0073289ead8f1ce9bf0ed76c"
 extends_sha256 = "93f6d9939ec5c3ad35d77d99de16c856290e7c3769eca16fc775bc5f92391018"
 
 [[module]]
@@ -73,8 +73,8 @@ extends_sha256 = "d1e86899b5a1059ea580563bd0e784e8276d29d45a2776415349f96cb42689
 
 [[module]]
 key = "crm"
-schema_version = 14
-schema_sha256 = "dbd60cbe407a7c93933de7601c26d07a8f8022f54f9ac76f0094115a09063b2d"
+schema_version = 15
+schema_sha256 = "555867e6b36ab12030ad90332a8cf71ff377010002257a223248c4f1f32e8868"
 extends_sha256 = "f617063292e62fe5f71860a3e378a3c534dc333bec4a82971ff30182a76567ce"
 
 [[module]]
@@ -169,8 +169,8 @@ extends_sha256 = "f5aa88f5bdfe6abe11fa6451fd5ed42cf836e09334d6d9ff955eb017933dab
 
 [[module]]
 key = "identity"
-schema_version = 114
-schema_sha256 = "a26122c1aa41564b6c13d6063eb6fa9c15e42892cd9122736260938f02b5989c"
+schema_version = 115
+schema_sha256 = "542abb05dbb18d8877f3f6089e082c351eb982c4784c7f299611d84496137a8f"
 
 [[module]]
 key = "inspection"
@@ -257,8 +257,8 @@ schema_sha256 = "47a99b0df1975c8b29a44905b01ebd17177bc121c9320c12d50b174f32f4685
 
 [[module]]
 key = "pos"
-schema_version = 15
-schema_sha256 = "f7b4e47a8db5cd35d9fc433e1e5069f74ff74597ca5d6ae64c6e9dc781e90bca"
+schema_version = 16
+schema_sha256 = "b35dc88ee49df5cf69d9c74b87521183fb4dd0c4271df82485335a26c4f4bf7f"
 extends_sha256 = "4f2a863a2d5a8c2468a4136f8c0e43112ef01595082264cf709a2bc01c1b690d"
 
 [[module]]
