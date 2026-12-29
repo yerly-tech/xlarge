@@ -130,8 +130,7 @@ async fn broken_at_each_write(stops: bool) -> Result<()> {
     let world = ready().await?;
     stock_up(&world, "1000").await?;
     let mut made = 0;
-    let mut nth = 1;
-    loop {
+    for nth in 1..=60 {
         let sale = queued(&format!("a{nth}"), "2");
         let shelf = on_the_shelf(&world.handle).await?;
         let (here, seen) = the(nth);
@@ -170,8 +169,8 @@ async fn broken_at_each_write(stops: bool) -> Result<()> {
             assert!(nth > 5, "a sale is more than {nth} writes");
             return Ok(());
         }
-        nth += 1;
     }
+    panic!("a sale is still writing after sixty writes");
 }
 
 #[tokio::test]
