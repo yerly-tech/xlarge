@@ -412,6 +412,46 @@ async fn a_gift_card_pays_a_till_sale_and_its_balance_falls() -> Result<()> {
     Ok(())
 }
 
+/// A till that is only open to read is not written through a card either: the
+/// sale keeps its price and the card its balance.
+#[tokio::test]
+async fn a_card_does_not_change_a_sale_of_a_read_only_till() -> Result<()> {
+    let world = ready().await?;
+    let made = actions::add_program(&world.handle, program("gift_card")).await?;
+    let card = NewCard {
+        code: "GIFT-2".into(),
+        program: made.id,
+        partner: Some(world.customer.clone()),
+        kind: Some("gift_card".into()),
+        points: None,
+        balance_kurus: Some(50_000),
+    };
+    let card = actions::issue_card(&world.handle, card, Some(&world.user)).await?;
+    let sale = till_sale(&world).await?;
+    let db = world.owner.db();
+    let till = ["pos".to_string()];
+    xlarge_platform::entitlement::mark_read_only(&db.platform().await?, "acme", &till).await?;
+    // A person who comes in now finds the till read-only.
+    let manager = person(db, &world.handle, "manager@example.com", Role::Manager).await?;
+    let refused = actions::apply(
+        &manager,
+        Apply {
+            code: "GIFT-2".into(),
+            document_kind: "sale".into(),
+            document: sale.row.id.clone(),
+            amount_kurus: Some(20_000),
+        },
+    )
+    .await
+    .expect_err("the till is read-only");
+    assert_eq!(refused.code, "entitlement.read_only");
+    let after = xlarge_module_pos::counter::sale(&manager, &sale.row.id).await?;
+    assert_eq!(after.gross, d("240.00"));
+    let after = actions::card(&world.handle, &card.id).await?;
+    assert_eq!(after.balance_kurus, 50_000);
+    Ok(())
+}
+
 #[tokio::test]
 async fn points_are_earned_from_what_kurus_were_spent() -> Result<()> {
     let world = ready().await?;

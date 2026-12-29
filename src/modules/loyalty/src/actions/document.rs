@@ -88,6 +88,10 @@ pub async fn apply(ctx: &Ctx, input: Apply) -> Result<Applied> {
     if !["quote", "order", "sale"].contains(&kind.as_str()) {
         return Err(AppError::new("loyalty.bad_document_kind").on_field("document_kind"));
     }
+    if kind == "sale" {
+        // The discount is written on the till's sale.
+        ctx.refuse_read_only("pos", "loyalty.apply")?;
+    }
     let company_id = document_company(ctx, &kind, &input.document)
         .await?
         .ok_or_else(|| AppError::not_found("loyalty.no_such_document").on_field("document"))?;

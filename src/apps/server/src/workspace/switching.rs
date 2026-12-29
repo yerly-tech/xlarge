@@ -17,12 +17,18 @@ pub(super) async fn switch_app(ctx: &Ctx, id: &str) -> Result<serde_json::Value>
     if key.is_empty() {
         return Err(AppError::new("sign_up.no_such_app").on_field("id"));
     }
-    let manifests = modules::manifests()?;
-    let target =
-        xlarge_catalog::apps::modules_of(&plan.plan, &[key.to_string()], &facts(&manifests))
-            .map_err(refused)?;
+    let target = Covered::by(|facts| {
+        xlarge_catalog::apps::modules_of(&plan.plan, &[key.to_string()], facts).map_err(refused)
+    })?;
     let handle = ctx.db().tenant_as_server(ctx.tenant()).await?;
-    turn_on_covered(&platform, &handle, ctx.tenant().as_str(), &target, "trial").await?;
+    turn_on_covered(
+        &platform,
+        &handle,
+        ctx.tenant().as_str(),
+        &target.now,
+        "trial",
+    )
+    .await?;
     Ok(serde_json::json!({ "id": key, "on": true }))
 }
 
@@ -39,15 +45,22 @@ pub(super) async fn keep_app(ctx: &Ctx, id: &str) -> Result<serde_json::Value> {
         return Err(AppError::forbidden("workspace.trial_over"));
     }
     let key = id.trim();
-    let manifests = modules::manifests()?;
-    let target = xlarge_catalog::apps::modules_for("ucretsiz", Some(key), &facts(&manifests))
-        .map_err(refused)?;
+    let target = Covered::by(|facts| {
+        xlarge_catalog::apps::modules_for("ucretsiz", Some(key), facts).map_err(refused)
+    })?;
     let handle = ctx.db().tenant_as_server(ctx.tenant()).await?;
-    turn_on_covered(&platform, &handle, ctx.tenant().as_str(), &target, "plan").await?;
+    turn_on_covered(
+        &platform,
+        &handle,
+        ctx.tenant().as_str(),
+        &target.now,
+        "plan",
+    )
+    .await?;
     let mut readonly = Vec::new();
     for row in entitlement::list_in(&platform, ctx.tenant().as_str()).await? {
         if row.is_live()
-            && !target.contains(&row.module)
+            && !target.whole.contains(&row.module)
             && xlarge_catalog::apps::app_of(&row.module).is_some()
         {
             readonly.push(row.module);
@@ -79,23 +92,15 @@ pub(super) async fn one(ctx: &Ctx, key: &str) -> Result<serde_json::Value> {
 
 /// Switch these on, with what they need: one transaction on the platform's
 /// side, then each module's tables and starting rows, as the server
-/// (`tenant_as_server`: a schema file may carry a `DEFINE SEQUENCE`). A
-/// module this server holds back is left out: the row it has, or none, waits
-/// with its terms for the day it is offered.
+/// (`tenant_as_server`: a schema file may carry a `DEFINE SEQUENCE`).
 async fn switched_on(ctx: &Ctx, keys: &[String]) -> Result<Vec<String>> {
     let platform = ctx.platform().await?;
-    let offered: Vec<String> = keys
-        .iter()
-        .filter(|key| !entitlement::is_held_back(key))
-        .cloned()
-        .collect();
-    let switched =
-        entitlement::switch_on_in(&platform, ctx.tenant().as_str(), &offered, NOTE).await?;
+    let switched = entitlement::switch_on_in(&platform, ctx.tenant().as_str(), keys, NOTE).await?;
     let handle = ctx.db().tenant_as_server(ctx.tenant()).await?;
-    for key in &switched {
+    for key in &switched.wrote {
         modules::switched_on(&handle, key).await?;
     }
-    Ok(switched)
+    Ok(switched.wrote)
 }
 
 /// Turn a module on because a manager granted an install request (spec 178).
@@ -107,10 +112,8 @@ pub async fn turn_on_asked(ctx: &Ctx, key: &str) -> Result<()> {
 }
 
 pub(super) async fn switch_on(ctx: &Ctx, key: &str) -> Result<serde_json::Value> {
+    entitlement::offered(key)?;
     when_a_plan_decides(ctx).await?;
-    if entitlement::is_held_back(key) {
-        return Err(AppError::forbidden(NOT_OFFERED));
-    }
     let keys = owner_modules(ctx.db(), &[key.to_owned()]).await?;
     let switched = switched_on(ctx, &keys).await?;
     Ok(serde_json::json!({ "id": key, "switched": switched }))
@@ -147,6 +150,7 @@ pub(crate) async fn add_to_demo(ctx: &Ctx, keys: &[String]) -> Result<()> {
 }
 
 pub(super) async fn switch_off(ctx: &Ctx, key: &str) -> Result<serde_json::Value> {
+    entitlement::offered(key)?;
     when_a_plan_decides(ctx).await?;
     let manifests = modules::manifests()?;
     let manifest = manifests

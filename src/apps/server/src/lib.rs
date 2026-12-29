@@ -1595,6 +1595,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
                     module,
                     note,
                 } => {
+                    entitlement::offered(&module)?;
                     if workspace::has_a_plan(&db, &tenant).await? {
                         return Err(AppError::forbidden("workspace.plan_decides"));
                     }
@@ -1640,6 +1641,7 @@ async fn dispatch(cli: Cli) -> Result<()> {
                     Ok(())
                 }
                 EntitlementCommand::Revoke { tenant, module } => {
+                    entitlement::offered(&module)?;
                     if workspace::has_a_plan(&db, &tenant).await? {
                         return Err(AppError::forbidden("workspace.plan_decides"));
                     }

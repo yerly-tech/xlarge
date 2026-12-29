@@ -41,7 +41,8 @@ pub(crate) async fn dependencies_are_granted(db: &Db, tenant: &str, module: &str
     };
     let live = entitlement::live(db, tenant).await?;
     for needed in &manifest.depends_on {
-        if !live.contains(needed) {
+        // One this server holds back is nobody's missing dependency.
+        if !live.contains(needed) && !entitlement::is_held_back(needed) {
             return Err(AppError::new("entitlement.needs_dependency")
                 .with("module", module)
                 .with("needs", needed));

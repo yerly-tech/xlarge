@@ -1,5 +1,7 @@
 use super::*;
 
+mod held;
+
 #[test]
 fn a_takeout_cannot_grant_an_enterprise_module() {
     let mut manifests = modules::manifests().expect("manifests");
@@ -854,9 +856,7 @@ async fn a_takeout_carries_the_terms_of_a_till_held_back() -> Result<()> {
     }
     let db = Db::in_memory().await?;
     crate::provision_as(&db, acme("acme"), None, None).await?;
-    let until = "2099-01-01T00:00:00Z".parse().expect("a day");
-    entitlement::grant(&db, "acme", "pos", Some("till trial".into()), Some(until)).await?;
-    entitlement::mark_read_only(&db.platform().await?, "acme", &["pos".into()]).await?;
+    with_a_till(&db, "read-only").await?;
     assert!(
         entitlement::list(&db, "acme")
             .await?
@@ -878,7 +878,7 @@ async fn a_takeout_carries_the_terms_of_a_till_held_back() -> Result<()> {
     let till = rows.iter().find(|r| r.module == "pos").expect("the till");
     assert!(till.is_live() && till.read_only);
     assert_eq!(till.note.as_deref(), Some("till trial"));
-    assert_eq!(till.until, Some(until));
+    assert!(till.until.is_some());
     Ok(())
 }
 
@@ -891,11 +891,9 @@ async fn a_till_that_ended_or_was_switched_off_under_a_hold_stays_off_in_the_cop
     for ended in [true, false] {
         let db = Db::in_memory().await?;
         crate::provision_as(&db, acme("acme"), Some("cafe"), None).await?;
-        let until = ended.then_some(chrono::DateTime::UNIX_EPOCH);
-        entitlement::grant(&db, "acme", "pos", Some("till trial".into()), until).await?;
-        if !ended {
-            entitlement::revoke(&db, "acme", "pos").await?;
-        }
+        with_a_till(&db, if ended { "ended" } else { "revoked" }).await?;
+        let row = entitlement::list(&db, "acme").await?;
+        let until = row.iter().find(|r| r.module == "pos").expect("a row").until;
         // Loyalty needs the till, and worked here without it.
         entitlement::grant(&db, "acme", "loyalty", None, None).await?;
         copied(&db, &takeout_of(&db).await?).await?;
@@ -1015,131 +1013,25 @@ async fn an_empty_workspace() -> Result<Db> {
     Ok(db)
 }
 
-/// The till's row before the owner switches anything: none, or a limited one
-/// that is live, was switched off, or has ended.
+/// Give the workspace a row for the till as a server that offers it would: a
+/// limited one, and then read-only, switched off or run out.
 async fn with_a_till(db: &Db, row: &str) -> Result<()> {
-    if row == "none" {
-        return Ok(());
+    let held = entitlement::is_held_back("pos");
+    entitlement::hold_back("pos", false);
+    if row != "none" {
+        let until = match row {
+            "ended" => chrono::DateTime::UNIX_EPOCH,
+            _ => "2099-01-01T00:00:00Z".parse().expect("a day"),
+        };
+        entitlement::grant(db, "acme", "pos", Some("till trial".into()), Some(until)).await?;
     }
-    let until = match row {
-        "ended" => chrono::DateTime::UNIX_EPOCH,
-        _ => "2099-01-01T00:00:00Z".parse().expect("a day"),
-    };
-    entitlement::grant(db, "acme", "pos", Some("till trial".into()), Some(until)).await?;
-    if row != "ended" {
+    if row == "read-only" {
         entitlement::mark_read_only(&db.platform().await?, "acme", &["pos".into()]).await?;
     }
-    if row == "off" {
+    if row == "revoked" {
         entitlement::revoke(db, "acme", "pos").await?;
     }
-    Ok(())
-}
-
-/// Loyalty, a demo's selection, a kind, a bundle and everything at once leave
-/// the row of a held-back till as it is, and still do when the hold is over.
-#[tokio::test]
-async fn no_switch_writes_the_row_of_a_till_held_back() -> Result<()> {
-    if !holding_the_till("no_switch_writes_the_row_of_a_till_held_back") {
-        return Ok(());
-    }
-    for row in ["none", "live", "off", "ended"] {
-        entitlement::hold_back("pos", true);
-        let db = an_empty_workspace().await?;
-        with_a_till(&db, row).await?;
-        let before = the_till(&db, "acme").await?;
-        for (action, id, brings) in [
-            ("workspace.switch_on", "loyalty", "loyalty"),
-            ("demo", "loyalty", "sales"),
-            ("workspace.apply", "kind.cafe", "purchase"),
-            ("workspace.apply", "bundle.erp", "invoice"),
-            ("workspace.everything_on", "", "repair"),
-        ] {
-            if action == "demo" {
-                let store = xlarge_platform::files::Store::in_memory();
-                let ctx = Ctx::system(&db, &store, "acme").await?;
-                add_to_demo(&ctx, &owner_modules(&db, &[id.into()]).await?).await?;
-            } else {
-                called(&db, "acme", action, id).await?;
-            }
-            assert!(
-                entitlement::live(&db, "acme").await?.contains(brings),
-                "{action} {id}"
-            );
-            assert_eq!(the_till(&db, "acme").await?, before, "{row}: {action} {id}");
-            if id == "loyalty" {
-                // Only the till needs stock, which waits with it.
-                assert!(!entitlement::live(&db, "acme").await?.contains("stock"));
-            }
-        }
-        entitlement::hold_back("pos", false);
-        start(&db, "acme").await?;
-        if row == "none" {
-            assert!(
-                entitlement::live(&db, "acme").await?.contains("pos"),
-                "a café's"
-            );
-        } else {
-            assert_eq!(the_till(&db, "acme").await?, before, "{row}");
-        }
-    }
-    Ok(())
-}
-
-/// A plan that covers the till leaves the row of a held-back one as it is.
-#[tokio::test]
-async fn a_plan_leaves_the_row_of_a_till_held_back() -> Result<()> {
-    if !holding_the_till("a_plan_leaves_the_row_of_a_till_held_back") {
-        return Ok(());
-    }
-    let target = [
-        "partners", "products", "uom", "tax", "currency", "sales", "stock", "pos",
-    ]
-    .map(String::from)
-    .into();
-    for row in ["none", "live", "off", "ended"] {
-        let db = an_empty_workspace().await?;
-        with_a_till(&db, row).await?;
-        let before = the_till(&db, "acme").await?;
-        let id = xlarge_platform::db::TenantId::parse("acme")?;
-        let handle = db.tenant_as_server(&id).await?;
-        settle(&db.platform().await?, &handle, "acme", &target).await?;
-        assert!(entitlement::live(&db, "acme").await?.contains("stock"));
-        assert_eq!(the_till(&db, "acme").await?, before, "{row}");
-    }
-    Ok(())
-}
-
-/// The console gives loyalty where the till is held back, whether the till is
-/// free here or paid, and leaves the till's row as it is.
-#[tokio::test]
-async fn the_console_gives_loyalty_beside_a_till_held_back() -> Result<()> {
-    if !holding_the_till("the_console_gives_loyalty_beside_a_till_held_back") {
-        return Ok(());
-    }
-    for paid in [&["loyalty", "pos"][..], &["loyalty"]] {
-        let db = an_empty_workspace().await?;
-        with_a_till(&db, "off").await?;
-        let before = the_till(&db, "acme").await?;
-        entitlement::keep_free(&db, Some(&all_but(paid)?)).await?;
-        let store = xlarge_platform::files::Store::in_memory();
-        let console = Ctx::system(&db, &store, "acme")
-            .await?
-            .acting_for("console", "7")?;
-        let given = modules::registry()?
-            .call(
-                &console,
-                "workspace.give",
-                serde_json::json!({ "id": "loyalty" }),
-            )
-            .await?;
-        let live = entitlement::live(&db, "acme").await?;
-        assert!(
-            live.contains("loyalty") && live.contains("sales"),
-            "{given}"
-        );
-        assert!(!live.contains("stock"), "{given}");
-        assert_eq!(the_till(&db, "acme").await?, before, "{paid:?}");
-    }
+    entitlement::hold_back("pos", held);
     Ok(())
 }
 

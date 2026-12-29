@@ -260,11 +260,20 @@ and logs the refusal. A restart leaves it off. A start gives a workspace of
 no kind nothing.
 
 A module the server does not offer stands in nobody's way: one that needs it
-works without it. Nothing is switched on in its place or written for it, not
-even what only it needs, and a row it already has keeps its terms. On the day
-the server offers it, a workspace whose kind or bundle needs it, and which has
-no row for it, gets it at that start, if what it needs is on. In every other
-workspace the owner switches it on from the Modules screen.
+works without it. Only a restore writes its row, and what only it needs waits
+with it. Whoever names the module itself, the owner, the console or
+`admin entitlement`, reads that this server does not offer it, and nothing
+changes. The lists of modules and apps say the same, and invite nobody to ask
+for it. A kind, a bundle, a trial, a plan or a billing that covers it goes on
+without it.
+
+On the day the server offers it, a workspace whose kind, bundle or plan covers
+it, and which has no row for it, gets it at that start, if what it needs is on.
+A row that waited stands as it was. Where the plan covers it no longer, that
+start switches it off, or leaves it to read while the owner still chooses what
+to keep after a trial; its note and its end date stay. In every other workspace
+the owner switches it on from the Modules screen. A plan is settled only if
+this version had started once with the module held back.
 
 A takeout made by an older build is brought up to this one as it is restored.
 It cannot say that a module was held back on the server it came from, so look

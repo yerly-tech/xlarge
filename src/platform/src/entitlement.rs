@@ -215,6 +215,91 @@ pub fn is_held_back(module: &str) -> bool {
         .contains(module)
 }
 
+fn held_now() -> BTreeSet<String> {
+    HELD_BACK
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone()
+}
+
+/// What somebody who names a module this server holds back is told.
+pub const NOT_OFFERED: &str = "workspace.not_offered";
+
+/// Refuse a module this server holds back to somebody who names it.
+pub fn offered(module: &str) -> Result<()> {
+    if is_held_back(module) {
+        return Err(AppError::forbidden(NOT_OFFERED).with("module", module));
+    }
+    Ok(())
+}
+
+/// What a write over several modules did.
+#[derive(Debug)]
+pub struct Written {
+    /// The modules it wrote.
+    pub wrote: Vec<String>,
+    /// Those it left alone, because this server holds them back.
+    pub left: Vec<String>,
+}
+
+/// The guard every write of a grant below passes, and only `restore` does not:
+/// a module this server holds back keeps the row it has, or none, with its
+/// terms. What was left alone is remembered for the workspace, so its plan is
+/// settled on the day the module is offered (`waited`).
+async fn leave_held(platform: &Handle, tenant: &str, modules: &[String]) -> Result<Written> {
+    let (left, wrote): (Vec<String>, Vec<String>) =
+        modules.iter().cloned().partition(|key| is_held_back(key));
+    if !left.is_empty() {
+        tracing::info!(tenant, ?left, "modules held back were left as they are");
+        platform
+            .guarded(
+                "UPSERT type::record('entitlement_free', string::concat('waits__', $tenant))
+                 SET modules = array::union(modules ?? [], $left);",
+            )
+            .bind("tenant", tenant)
+            .bind("left", &left)
+            .run()
+            .await?;
+    }
+    Ok(Written { wrote, left })
+}
+
+/// The modules that were held back when this workspace's grants were last
+/// decided, or at its last start. Kept beside the server's free list, in a row
+/// of the workspace's own.
+pub async fn waited(platform: &Handle, tenant: &str) -> Result<BTreeSet<String>> {
+    let mut response = platform
+        .conn()
+        .query(
+            "SELECT VALUE modules
+             FROM type::record('entitlement_free', string::concat('waits__', $tenant))",
+        )
+        .bind(("tenant", tenant.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<Vec<String>> = response.take(0).map_err(AppError::from)?;
+    Ok(rows.into_iter().flatten().collect())
+}
+
+/// What waited here is settled, or the workspace has just begun: from now on
+/// what this server holds back today waits, and nothing else.
+pub async fn settled(platform: &Handle, tenant: &str) -> Result<()> {
+    let held = held_now();
+    if waited(platform, tenant).await? == held {
+        return Ok(());
+    }
+    platform
+        .guarded(
+            "LET $row = type::record('entitlement_free', string::concat('waits__', $tenant));
+             IF array::len($modules) = 0 { DELETE $row } ELSE { UPSERT $row SET modules = $modules };",
+        )
+        .bind("tenant", tenant)
+        .bind("modules", held)
+        .run()
+        .await?;
+    Ok(())
+}
+
 /// Which modules a tenant may use right now: those granted and live, less
 /// any this server holds back.
 pub async fn live(db: &Db, tenant: &str) -> Result<BTreeSet<String>> {
@@ -257,7 +342,8 @@ pub async fn list_in(platform: &Handle, tenant: &str) -> Result<Vec<Entitlement>
     response.take(0).map_err(AppError::from)
 }
 
-/// Grant a module to a tenant, or change the grant it already has.
+/// Grant a module to a tenant, or change the grant it already has. Whoever
+/// grants one module names it, so one this server holds back is refused.
 pub async fn grant(
     db: &Db,
     tenant: &str,
@@ -277,6 +363,7 @@ pub async fn grant_in(
     note: Option<String>,
     until: Option<DateTime<Utc>>,
 ) -> Result<Entitlement> {
+    offered(module)?;
     let mut response = platform
         .conn()
         .query(format!(
@@ -298,26 +385,55 @@ pub async fn grant_in(
     Ok(row)
 }
 
-/// A restored preset needs a row even for a module that was never granted here.
-pub async fn restore_disabled(
+/// The restore's own door, and the one write a hold does not stop: the row as
+/// the takeout says it was, with its terms, on or off. One this server holds
+/// back is still not live here, and waits as the source's did.
+pub async fn restore(
     db: &Db,
     tenant: &str,
     module: &str,
-    saved: Option<&crate::tenant::GrantDetails>,
+    enabled: bool,
+    saved: crate::tenant::GrantDetails,
 ) -> Result<()> {
-    db.platform().await?
+    db.platform()
+        .await?
         .conn()
-        .query("UPSERT type::record('entitlement', $id) SET tenant = $tenant, module = $module, enabled = false, note = $note, until = $until, read_only = $read_only")
-        .bind(("note", saved.and_then(|g| g.note.clone())))
-        .bind(("until", saved.and_then(|g| g.until)))
-        .bind(("read_only", saved.is_some_and(|g| g.read_only)))
+        .query(
+            "UPSERT type::record('entitlement', $id) SET
+                 tenant = $tenant, module = $module, enabled = $enabled,
+                 read_only = $read_only, note = $note, until = $until",
+        )
         .bind(("id", key(tenant, module)))
         .bind(("tenant", tenant.to_string()))
         .bind(("module", module.to_string()))
+        .bind(("enabled", enabled))
+        .bind(("read_only", saved.read_only))
+        .bind(("note", saved.note))
+        .bind(("until", saved.until))
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
     Ok(())
+}
+
+/// A row for modules that could not be given, so a later start does not take
+/// one for a module that has just arrived.
+pub async fn keep_off(platform: &Handle, tenant: &str, modules: &[String]) -> Result<Written> {
+    let written = leave_held(platform, tenant, modules).await?;
+    platform
+        .conn()
+        .query(
+            "FOR $module IN $modules {
+                 UPSERT type::record('entitlement', string::concat($tenant, '__', $module)) SET
+                     tenant = $tenant, module = $module, enabled = false;
+             };",
+        )
+        .bind(("tenant", tenant.to_string()))
+        .bind(("modules", written.wrote.clone()))
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    Ok(written)
 }
 
 /// Switch a module off for a tenant. The row stays, holding the note and the
@@ -326,25 +442,44 @@ pub async fn revoke(db: &Db, tenant: &str, module: &str) -> Result<()> {
     revoke_in(&db.platform().await?, tenant, module).await
 }
 
-/// `revoke`, through a handle on the platform's database (spec 081).
+/// `revoke`, through a handle on the platform's database (spec 081). Whoever
+/// revokes one module names it.
 pub async fn revoke_in(platform: &Handle, tenant: &str, module: &str) -> Result<()> {
+    offered(module)?;
+    revoke_each_in(platform, tenant, &[module.to_string()]).await?;
+    Ok(())
+}
+
+/// Switch off every one of these: what a plan no longer covers.
+pub async fn revoke_each_in(
+    platform: &Handle,
+    tenant: &str,
+    modules: &[String],
+) -> Result<Written> {
+    let written = leave_held(platform, tenant, modules).await?;
     platform
         .conn()
-        .query("UPDATE type::record('entitlement', $id) SET enabled = false")
-        .bind(("id", key(tenant, module)))
+        .query(
+            "UPDATE entitlement SET enabled = false
+             WHERE tenant = $tenant AND module IN $modules",
+        )
+        .bind(("tenant", tenant.to_string()))
+        .bind(("modules", written.wrote.clone()))
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
-    tracing::warn!(tenant, module, "module revoked");
-    Ok(())
+    tracing::warn!(tenant, modules = ?written.wrote, "modules revoked");
+    Ok(written)
 }
 
 /// Leave these modules open to read and closed to every write. A module with
 /// no row is left alone: only one the workspace already has can be read-only.
-pub async fn mark_read_only(platform: &Handle, tenant: &str, modules: &[String]) -> Result<()> {
-    if modules.is_empty() {
-        return Ok(());
-    }
+pub async fn mark_read_only(
+    platform: &Handle,
+    tenant: &str,
+    modules: &[String],
+) -> Result<Written> {
+    let written = leave_held(platform, tenant, modules).await?;
     platform
         .conn()
         .query(
@@ -352,18 +487,20 @@ pub async fn mark_read_only(platform: &Handle, tenant: &str, modules: &[String])
              WHERE tenant = $tenant AND module IN $modules",
         )
         .bind(("tenant", tenant.to_string()))
-        .bind(("modules", modules.to_vec()))
+        .bind(("modules", written.wrote.clone()))
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
-    Ok(())
+    Ok(written)
 }
 
 /// A plan that grants these modules writes in them again.
-pub async fn clear_read_only_in(platform: &Handle, tenant: &str, modules: &[String]) -> Result<()> {
-    if modules.is_empty() {
-        return Ok(());
-    }
+pub async fn clear_read_only_in(
+    platform: &Handle,
+    tenant: &str,
+    modules: &[String],
+) -> Result<Written> {
+    let written = leave_held(platform, tenant, modules).await?;
     platform
         .conn()
         .query(
@@ -371,11 +508,11 @@ pub async fn clear_read_only_in(platform: &Handle, tenant: &str, modules: &[Stri
              WHERE tenant = $tenant AND module IN $modules",
         )
         .bind(("tenant", tenant.to_string()))
-        .bind(("modules", modules.to_vec()))
+        .bind(("modules", written.wrote.clone()))
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
-    Ok(())
+    Ok(written)
 }
 
 /// Keep the free list this server was started with (spec 084), or none: a
@@ -487,29 +624,33 @@ pub const GIVE: &str = concat!(
 );
 
 /// Give modules to a workspace in one transaction (spec 085): what the
-/// console asked for, which end at `until` when it is set, and the free
-/// modules they need, which do not. The caller worked out the list from the
-/// build; this writes it.
+/// console asked for (`named`), which end at `until` when it is set, and the
+/// free modules they need, which do not. The caller worked out the list from
+/// the build; this writes it, or nothing where one it names is held back.
 pub async fn give_in(
     platform: &Handle,
     tenant: &str,
     modules: &[String],
-    ending: &[String],
+    named: &[String],
     until: Option<DateTime<Utc>>,
     note: &str,
-) -> Result<Vec<String>> {
+) -> Result<Written> {
+    for module in named {
+        offered(module)?;
+    }
+    let written = leave_held(platform, tenant, modules).await?;
     let mut committed = platform
         .guarded(GIVE)
         .bind("tenant", tenant)
-        .bind("modules", modules)
-        .bind("ending", ending)
+        .bind("modules", &written.wrote)
+        .bind("ending", named)
         .bind("until", until)
         .bind("note", note)
         .run()
         .await?;
-    let given: Vec<String> = committed.answer()?;
-    tracing::info!(tenant, ?given, "modules given");
-    Ok(given)
+    let wrote: Vec<String> = committed.answer()?;
+    tracing::info!(tenant, given = ?wrote, "modules given");
+    Ok(Written { wrote, ..written })
 }
 
 /// Switch modules on for a workspace in one transaction (spec 081): a module
@@ -521,17 +662,18 @@ pub async fn switch_on_in(
     tenant: &str,
     modules: &[String],
     note: &str,
-) -> Result<Vec<String>> {
+) -> Result<Written> {
+    let written = leave_held(platform, tenant, modules).await?;
     let mut committed = platform
         .guarded(SWITCH_ON)
         .bind("tenant", tenant)
-        .bind("modules", modules)
+        .bind("modules", &written.wrote)
         .bind("note", note)
         .run()
         .await?;
-    let switched: Vec<String> = committed.answer()?;
-    tracing::info!(tenant, ?switched, "modules switched on");
-    Ok(switched)
+    let wrote: Vec<String> = committed.answer()?;
+    tracing::info!(tenant, switched = ?wrote, "modules switched on");
+    Ok(Written { wrote, ..written })
 }
 
 /// Switch one module off for a workspace, refused while a module that is on
@@ -544,6 +686,7 @@ pub async fn switch_off_in(
     module: &str,
     dependents: &[String],
 ) -> Result<()> {
+    offered(module)?;
     platform
         .guarded(SWITCH_OFF)
         .bind("tenant", tenant)

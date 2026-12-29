@@ -153,29 +153,23 @@ async fn fall(db: &Db, record: &Tenant, plan: &plan::WorkspacePlan) -> Result<()
         Some(kept) => Some(kept.to_string()),
         None => most_used(db, &record.key).await?,
     };
-    let manifests = modules::manifests()?;
-    let writable = xlarge_catalog::apps::modules_for(
-        "ucretsiz",
-        kept.as_deref(),
-        &workspace::facts(&manifests),
-    )
-    .map_err(|_| AppError::internal("plan.not_written"))?;
+    let covered = workspace::Covered::by(|facts| {
+        xlarge_catalog::apps::modules_for("ucretsiz", kept.as_deref(), facts)
+            .map_err(|_| AppError::internal("plan.not_written"))
+    })?;
     let platform = db.platform().await?;
     let rows = entitlement::list_in(&platform, &record.key).await?;
     let readonly: Vec<String> = rows
         .iter()
         .filter(|row| {
             row.is_live()
-                && !writable.contains(&row.module)
+                && !covered.whole.contains(&row.module)
                 && xlarge_catalog::apps::app_of(&row.module).is_some()
         })
         .map(|row| row.module.clone())
         .collect();
     entitlement::mark_read_only(&platform, &record.key, &readonly).await?;
-    let writable: Vec<String> = writable
-        .into_iter()
-        .filter(|key| !entitlement::is_held_back(key))
-        .collect();
+    let writable: Vec<String> = covered.now.into_iter().collect();
     entitlement::clear_read_only_in(&platform, &record.key, &writable).await?;
     let ends = plan
         .trial_ends
@@ -227,11 +221,12 @@ async fn most_used(db: &Db, tenant: &str) -> Result<Option<String>> {
 }
 
 async fn switch_off_readonly(platform: &xlarge_platform::db::Handle, tenant: &str) -> Result<()> {
-    let rows = entitlement::list_in(platform, tenant).await?;
-    for row in rows {
-        if row.is_live() && row.read_only {
-            entitlement::revoke_in(platform, tenant, &row.module).await?;
-        }
-    }
+    let over: Vec<String> = entitlement::list_in(platform, tenant)
+        .await?
+        .into_iter()
+        .filter(|row| row.is_live() && row.read_only)
+        .map(|row| row.module)
+        .collect();
+    entitlement::revoke_each_in(platform, tenant, &over).await?;
     Ok(())
 }

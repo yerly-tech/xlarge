@@ -509,7 +509,7 @@ async fn a_module_given_until_a_day_ends_then_and_what_it_needs_does_not() -> Re
         "order 7",
     )
     .await?;
-    assert_eq!(given, ["accounting", "bank"]);
+    assert_eq!(given.wrote, ["accounting", "bank"]);
     let rows = entitlement::list(&db, "acme").await?;
     let row = |module: &str| {
         rows.iter()
@@ -571,4 +571,105 @@ async fn a_module_the_server_holds_back_is_live_in_no_workspace_whatever_it_was_
             .contains("held_back_probe")
     );
     Ok(())
+}
+
+/// Whether this text writes the table: a statement on it by name or by record,
+/// a record id bound to a name first, or the driver's own calls.
+fn writes_the_table(text: &str) -> bool {
+    let one_line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let after = |word: &str| -> bool {
+        one_line.match_indices(word).any(|(at, _)| {
+            let rest =
+                one_line[at + word.len()..].trim_start_matches([' ', '(', '\'', '"', '⟨', '`']);
+            let rest = rest.strip_prefix("ONLY ").unwrap_or(rest);
+            let rest = rest.strip_prefix("INTO ").unwrap_or(rest);
+            let rest = ["type::record", "type::thing", "type::table"]
+                .iter()
+                .find_map(|call| rest.strip_prefix(call))
+                .unwrap_or(rest)
+                .trim_start_matches(['(', '\'', '"', '⟨', '`']);
+            rest.strip_prefix("entitlement").is_some_and(|end| {
+                !end.starts_with(|next: char| next.is_alphanumeric() || next == '_')
+                    && !end.starts_with("::")
+            })
+        })
+    };
+    [
+        "UPSERT", "UPDATE", "CREATE", "INSERT", "DELETE", "RELATE", "MERGE",
+    ]
+    .iter()
+    .any(|word| after(word))
+        || [
+            "= type::record(",
+            ".upsert",
+            ".update",
+            ".create",
+            ".insert",
+            ".delete",
+        ]
+        .iter()
+        .any(|word| after(word))
+}
+
+/// One door: every write of a workspace's grants is in `entitlement.rs`, where
+/// a module this server holds back is left alone, and there each function that
+/// writes asks the guard first. Only a restore writes past it.
+#[test]
+fn every_write_of_a_grant_goes_through_the_one_door() {
+    // Neither gives nor takes a module: a workspace that is gone takes its
+    // rows with it, a row moves whole to its module's new key, and a column is
+    // filled in where an older build left it out.
+    const ELSEWHERE: [&str; 3] = [
+        "platform/src/tenant.rs",
+        "platform/src/module_rename.rs",
+        "platform/schema/platform.surql",
+    ];
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut folders = vec![src.clone()];
+    let mut writers = Vec::new();
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).expect("a folder") {
+            let path = entry.expect("an entry").path();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
+            if path.is_dir() {
+                if !["tests", "node_modules", "dist", "target"].contains(&name)
+                    && !name.ends_with("_walks")
+                {
+                    folders.push(path);
+                }
+            } else if (name.ends_with(".rs") || name.ends_with(".surql"))
+                && !name.ends_with("tests.rs")
+                && !name.contains("_walks")
+            {
+                let text = std::fs::read_to_string(&path).expect("a source file");
+                // A file's own tests are at its end.
+                let text = text.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
+                if writes_the_table(text) {
+                    let path = path.strip_prefix(&src).expect("under src");
+                    writers.push(path.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    writers.sort();
+    let mut known: Vec<&str> = ELSEWHERE.to_vec();
+    known.push("platform/src/entitlement.rs");
+    known.sort();
+    assert_eq!(writers, known, "a grant is written outside its door");
+
+    let door = std::fs::read_to_string(src.join("platform/src/entitlement.rs")).expect("the door");
+    let door = door.split("#[cfg(test)]").next().unwrap_or_default();
+    let writing = ["SWITCH_ON)", "SWITCH_OFF)", "GIVE)"];
+    let past_the_guard: Vec<&str> = door
+        .split("pub async fn ")
+        .skip(1)
+        .filter_map(|rest| rest.split("\n}\n").next())
+        .filter(|body| writes_the_table(body) || writing.iter().any(|one| body.contains(one)))
+        .filter(|body| !body.contains("leave_held(") && !body.contains("offered("))
+        .filter_map(|body| body.split('(').next())
+        .collect();
+    assert_eq!(past_the_guard, ["restore"]);
 }

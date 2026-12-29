@@ -4,7 +4,7 @@ use super::*;
 
 /// What the screen says of a module this server holds back, and the refusal to
 /// switch it on.
-pub(super) const NOT_OFFERED: &str = "workspace.not_offered";
+pub(super) use entitlement::NOT_OFFERED;
 
 /// A module's own name (`<key>.module_name`), which every module carries in
 /// every language: the first entry it puts in the menu named sales "Quotes"
@@ -82,6 +82,7 @@ pub(super) fn row(
         .filter(|other| other != key && !ctx.workspace_has(other))
         .collect();
     let state = match (on, paid, community) {
+        _ if held => "not_offered",
         (true, true, _) => "on_paid",
         (true, false, _) => "on",
         (false, true, _) if waiting => "asked",
@@ -172,6 +173,8 @@ fn app_rows(
                 } else {
                     "not_in_this_edition"
                 }
+            } else if here.iter().any(|key| entitlement::is_held_back(key)) {
+                "not_offered"
             } else if here.iter().any(|key| ctx.is_read_only(key)) {
                 "read_only"
             } else if open_trial {
