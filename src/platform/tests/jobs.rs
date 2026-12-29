@@ -1,7 +1,8 @@
 //! Work that runs by itself, and the lock that stops it running twice.
 
+use xlarge_platform::clock::Clock;
 use xlarge_platform::context::Ctx;
-use xlarge_platform::db::{Db, TenantId};
+use xlarge_platform::db::{Db, TenantId, conflict_once};
 use xlarge_platform::error::Result;
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
@@ -493,6 +494,66 @@ async fn a_job_that_stops_being_manual_gets_a_time_to_run_at() -> Result<()> {
         scheduled.next_run_at.is_some(),
         "a job on a clock with no time on it never runs"
     );
+    Ok(())
+}
+
+/// The clock moves only when the first guarded write actually collides.
+#[tokio::test]
+async fn declaring_a_new_job_retries_a_collision() -> Result<()> {
+    let (db, ctx) = ready().await?;
+    let after = Clock::fixed("2026-12-29T12:00:00Z").unwrap();
+    let job = conflict_once(
+        &db,
+        "CREATE type::record('job'",
+        after.clone(),
+        jobs::ensure(ctx.handle(), every_minute(), "UTC"),
+    )
+    .await?;
+    assert_eq!(ctx.handle().now(), after.now(), "the CREATE collided");
+    assert_eq!(job.key, "notes.tidy");
+    assert!(job.next_run_at.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn declaring_a_changed_job_retries_a_collision() -> Result<()> {
+    let (db, ctx) = ready().await?;
+    let before = jobs::ensure(ctx.handle(), every_minute(), "UTC").await?;
+    let after = Clock::fixed("2026-12-29T12:00:00Z").unwrap();
+    let changed = NewJob {
+        every_seconds: Some(120),
+        input: None,
+        ..every_minute()
+    };
+    let job = conflict_once(
+        &db,
+        "UPDATE type::record('job'",
+        after.clone(),
+        jobs::ensure(ctx.handle(), changed, "UTC"),
+    )
+    .await?;
+    assert_eq!(ctx.handle().now(), after.now(), "the UPDATE collided");
+    assert_eq!(job.every_seconds, Some(120));
+    assert_eq!(job.input, None);
+    assert_eq!(job.next_run_at, before.next_run_at);
+    Ok(())
+}
+
+#[tokio::test]
+async fn declaring_a_refused_job_reports_the_reason() -> Result<()> {
+    let (_db, ctx) = ready().await?;
+    ctx.handle()
+        .conn()
+        .query(
+            r#"DEFINE EVENT refuse_job ON job WHEN $event = 'CREATE'
+               THEN { THROW '{"code":"notes.refused"}' };"#,
+        )
+        .await?
+        .check()?;
+    let error = jobs::ensure(ctx.handle(), every_minute(), "UTC")
+        .await
+        .expect_err("the database refused the job");
+    assert_eq!(error.code, "notes.refused");
     Ok(())
 }
 

@@ -117,11 +117,11 @@ Its files ship inside the image (`/usr/share/xlarge/meaning`,
 against those sums as the server starts; nothing is fetched while it runs. A
 copy of candle's ModernBERT file is kept, changed in three places (SiLU where
 upstream hard-codes GeGLU, the weights' names, the word table in f16). Every
-article is read as its title and first paragraph and as each of its two or
-three example questions (`asks`, written in each language by somebody who had
+article was originally read as its title and first paragraph and as each of
+its example questions (`asks`, written in each language by somebody who had
 not read the test's questions), one vector each; a query's nearness to an
 article is its nearest vector's cosine, compared in Rust: a few hundred vectors
-need no vector index. The list a person is shown merges the full-text list and
+need no vector index. The original list merged the full-text list and
 the meaning list by reciprocal rank fusion, `weight / (60 + rank)`, meaning
 weighted 1.5 and its first five counted; when the nearest article is below a
 cosine of 0.80 meaning adds nothing.
@@ -136,10 +136,10 @@ laptop, release build, four threads):
 | meaning alone, with them (MRR 0.26 → 0.51) | 12 | 16 |
 | full text alone, with them | 4 | 9 |
 | merged, equal weights (computed) | — | 17 |
-| **merged as shipped** (`just meaning-check`) | **12** | **18** |
+| **merged in October** (`just meaning-check`) | **12** | **18** |
 
 Sixteen of the thirty came to share a word with the example questions — people
-ask in the words other people use — so the criterion is the list shown, at
+ask in the words other people use — so the original criterion was the list shown, at
 least eighteen of thirty in its first three. The weights were
 chosen on these thirty questions, which is a fit to them: no setting tried
 reached nineteen. Every article turned into vectors at boot, in the
@@ -169,6 +169,53 @@ empty in-memory database.
 The 0.80 floor rests on three unrelated questions
 (nearest 0.838, 0.799, 0.766) against the thirty real ones (nearest 0.826 at
 least): it keeps every real one and some unrelated ones out, not all.
+
+**Help ranking, amended 2026-12-29 (issue 429).** The original thirty stay
+frozen. Three laboratory articles left with their vertical. The two checks
+exclude that vertical together and still fail on a missing local article.
+The original 60% target now requires **17 of 27** in the first three.
+Before trying changes we froze another thirty on different articles, ten
+each in Turkish, German and English, sharing no words even with their examples
+(`meaning-multilingual.toml` beside the original fixture). We require **15
+of 30** there. Both sets run through the same index in `just meaning-check`.
+
+On this build (Apple silicon, release, same model) the old list scored 9
+first and 15 in the first three, including `tax.rates`, which missed in the
+issue's 8 and 14. Eleven of the twelve local misses ranked below fifth by
+meaning. The long body never entered the vector. Two questions about
+certificates or official documents found the same general document articles,
+including one with just 91 words. A word match anywhere in the body could
+lift the fifth neighbour above the first.
+
+| First / first three | Original 27 | Other 30 |
+|---|---:|---:|
+| Words alone | 2 / 5 | 0 / 1 |
+| Meaning alone | 6 / 14 | 8 / 15 |
+| Previous merge | 9 / 15 | 1 / 12 |
+| Equal weights | 9 / 15 | 1 / 8 |
+| Subtract each language's mean vector | 9 / 15 | 1 / 14 |
+| Search all translations | 9 / 15 | 2 / 14 |
+| Title on every example | 8 / 13 | 4 / 15 |
+| Also index each step and point | 8 / 11 | 1 / 10 |
+| Title and examples together, plus individual examples, old merge | 10 / 15 | 1 / 12 |
+| **Same vectors with the new ranking** | **9 / 18** | **6 / 15** |
+
+We now embed the title with all examples in place of the opening paragraph
+(keep the paragraph when there are no examples). Each example still has its
+own vector. Above the same 0.80 floor, show titles matching every search
+term first. Next come articles whose examples match two whole terms or a
+term unique to that article's examples, then the nearest five by cosine,
+then remaining word matches. Each article appears once. On the second set,
+first-three counts moved from 1 to 2 in Turkish, 3 to 6 in German and 8 to
+7 in English. Across 138 existing keyword queries with the model on, 99
+became 131 in the first three.
+
+Two runs of each version in separate release processes, alternating order
+on the same busy machine, indexed 402 translations in 32.4–40.0 seconds
+before and 34.3–36.0 after. Median query times across the two sets were
+21–26 ms before and 17–20 ms after. Peak RSS was 778–779 MiB before and
+778–782 MiB after. Both stored 1,829 vectors (2.68 MiB of coordinates)
+and embedded each query once. Load varied too much to claim a speedup.
 
 ## Consequences
 

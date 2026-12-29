@@ -1,0 +1,1 @@
+- A workspace retries a scheduled job declaration when another write collides with it during startup. If the database refuses the job, startup reports the reason.

@@ -126,35 +126,53 @@ fn every_help_page_on_disk_is_compiled_in() {
     );
 }
 
-/// The questions search by meaning is measured on (spec 036, task 9),
-/// frozen before any article had example questions.
-fn meaning_pairs() -> Vec<(String, String)> {
-    #[derive(serde::Deserialize)]
-    struct Pair {
-        article: String,
-        query: String,
+#[derive(serde::Deserialize)]
+struct Question {
+    article: String,
+    query: String,
+    lang: Option<String>,
+}
+
+impl Question {
+    fn language(&self) -> &str {
+        self.lang.as_deref().unwrap_or("tr")
     }
+}
+
+fn questions(text: &str) -> Vec<Question> {
     #[derive(serde::Deserialize)]
     struct Pairs {
-        pairs: Vec<Pair>,
+        pairs: Vec<Question>,
     }
-    let text = include_str!("../../../tests/fixtures/meaning-pairs.toml");
-    let read: Pairs = toml::from_str(text).expect("the frozen pairs");
-    read.pairs
-        .into_iter()
-        .map(|pair| (pair.query, pair.article))
-        .collect()
+    toml::from_str::<Pairs>(text)
+        .expect("the frozen pairs")
+        .pairs
+}
+
+/// Keep the original fixture intact. Only the vertical's questions go
+/// with it (spec 207). A missing article of a built module still fails.
+fn meaning_pairs() -> Vec<Question> {
+    let verticals = super::not_carried_but_used();
+    let mut pairs = questions(include_str!("../../../tests/fixtures/meaning-pairs.toml"));
+    pairs.retain(|pair| !verticals.contains(pair.article.split('.').next().unwrap_or_default()));
+    pairs
+}
+
+fn multilingual_pairs() -> Vec<Question> {
+    questions(include_str!(
+        "../../../tests/fixtures/meaning-multilingual.toml"
+    ))
 }
 
 // turkish-on-purpose: Turkish words are folded and stopped as the measure was written
-/// A word's stem for the rule below: lowered the Turkish way, in plain
-/// letters, its first five. Two words share a stem when these are equal.
-fn stems_of(text: &str) -> std::collections::BTreeSet<String> {
+/// Compare the first five letters, lowercased in the article's language
+/// and folded as in the original Turkish measurement.
+fn stems_of(lang: &str, text: &str) -> std::collections::BTreeSet<String> {
     const STOP: [&str; 14] = [
         "ve", "ile", "bir", "bu", "su", "icin", "gibi", "da", "de", "ya", "mi", "ne", "nasil",
         "nereye",
     ];
-    let lowered = xlarge_platform::help::lowered("tr", text);
+    let lowered = xlarge_platform::help::lowered(lang, text);
     lowered
         .split(|c: char| !c.is_alphanumeric())
         .map(|word| {
@@ -171,16 +189,14 @@ fn stems_of(text: &str) -> std::collections::BTreeSet<String> {
                 })
                 .collect::<String>()
         })
-        .filter(|word| word.chars().count() >= 3 && !STOP.contains(&word.as_str()))
+        .filter(|word| {
+            word.chars().count() >= 3 && (lang != "tr" || !STOP.contains(&word.as_str()))
+        })
         .map(|word| word.chars().take(5).collect())
         .collect()
 }
 
-/// **The thirty frozen questions, in the list a person is shown** (spec
-/// 036, task 9): full text and meaning merged, at least eighteen of the
-/// thirty with their article in the first three. Needs
-/// the model, and a release build to finish in seconds: `just
-/// meaning-check`, whose numbers go into ADR 0034.
+/// Measure the list a person sees on both sets with one index (ADR 0034).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs the model: just meaning-check"]
 async fn the_frozen_questions_find_their_article_in_the_list_shown() {
@@ -193,21 +209,41 @@ async fn the_frozen_questions_find_their_article_in_the_list_shown() {
     )
     .await
     .expect("the library");
-    let indexed = started.elapsed();
+    println!("MEANING indexed_ms={}", started.elapsed().as_millis());
+    let frozen = measure(&library, "frozen", &meaning_pairs()).await;
+    let multilingual = measure(&library, "multilingual", &multilingual_pairs()).await;
+    // Keep the original 60% target on the 27 articles still here.
+    assert!(
+        frozen >= 17,
+        "{frozen} of 27 frozen questions in the first three"
+    );
+    assert!(
+        multilingual >= 15,
+        "{multilingual} of 30 multilingual questions in the first three"
+    );
+}
+
+async fn measure(
+    library: &xlarge_platform::help::Library,
+    name: &str,
+    pairs: &[Question],
+) -> usize {
     let (mut first, mut three, mut missed) = (0, 0, Vec::new());
     let mut times = Vec::new();
-    for (query, wanted) in meaning_pairs() {
+    for pair in pairs {
+        let query = &pair.query;
+        let wanted = &pair.article;
         let asked = std::time::Instant::now();
-        let found: Vec<String> = library
-            .search(&query, "tr")
+        let found: Vec<_> = library
+            .search(query, pair.language())
             .await
             .expect("a search")
             .into_iter()
             .take(3)
-            .map(|article| article.id.clone())
+            .map(|article| &article.id)
             .collect();
         times.push(asked.elapsed());
-        match found.iter().position(|id| id == &wanted) {
+        match found.iter().position(|&id| id == wanted) {
             Some(0) => {
                 first += 1;
                 three += 1;
@@ -218,23 +254,16 @@ async fn the_frozen_questions_find_their_article_in_the_list_shown() {
     }
     times.sort();
     println!(
-        "MEANING first={first} three={three} of {} indexed_ms={} query_ms_median={} query_ms_max={}",
-        meaning_pairs().len(),
-        indexed.as_millis(),
+        "MEANING {name} first={first} three={three} of {} query_ms_median={} query_ms_max={} missed={missed:#?}",
+        pairs.len(),
         times[times.len() / 2].as_millis(),
         times[times.len() - 1].as_millis(),
     );
-    assert!(
-        three >= 18,
-        "{three} of thirty in the first three; missed: {missed:#?}"
-    );
+    three
 }
 
-/// Every frozen question shared no word with its article when it was
-/// frozen: not with its title or its text. The example questions written
-/// after it, by somebody who had not read the list, are left out: people
-/// ask in the words other people use, and sixteen of the thirty came to
-/// share one with them, which is the product working (spec 036, task 9).
+/// The two sets cover different articles. The original questions predate
+/// the examples, so only the second set checks those too (ADR 0034).
 #[tokio::test]
 async fn the_meaning_pairs_share_no_word_with_their_article() {
     use xlarge_platform::help::Block;
@@ -242,20 +271,34 @@ async fn the_meaning_pairs_share_no_word_with_their_article() {
         .await
         .expect("the library");
     let pairs = meaning_pairs();
-    assert!(pairs.len() >= 15, "{}", pairs.len());
-    // The file stays frozen. Three of its articles are the laboratory's,
-    // which left the build (spec 207 step 2.5): their pairs are the
-    // vertical's to read, and here count only as answers this build lacks.
-    let verticals = super::not_carried_but_used();
+    assert_eq!(pairs.len(), 27, "only the three laboratory pairs left");
+    let other = multilingual_pairs();
+    assert_eq!(other.len(), 30);
+    for lang in ["tr", "de", "en"] {
+        assert_eq!(
+            other
+                .iter()
+                .filter(|q| q.lang.as_deref() == Some(lang))
+                .count(),
+            10
+        );
+    }
+    let mut articles = std::collections::BTreeSet::new();
     let mut sharing = Vec::new();
-    for (query, id) in &pairs {
-        if verticals.contains(id.split('.').next().unwrap_or_default()) {
-            continue;
-        }
+    for pair in pairs.iter().chain(&other) {
+        let id = &pair.article;
+        let query = &pair.query;
+        assert!(articles.insert(id), "repeated target {id}");
+        let lang = pair.language();
         let article = library
-            .article(id, "tr")
-            .unwrap_or_else(|| panic!("{id} has no Turkish article"));
+            .article(id, lang)
+            .unwrap_or_else(|| panic!("{id} has no article"));
+        assert_eq!(article.lang, lang, "{id}");
         let mut words = article.title.clone();
+        if pair.lang.is_some() {
+            words.push(' ');
+            words.push_str(&article.asks.join(" "));
+        }
         for block in &article.blocks {
             let spans: Vec<&xlarge_platform::help::Span> = match block {
                 Block::Heading { text } => {
@@ -273,8 +316,8 @@ async fn the_meaning_pairs_share_no_word_with_their_article() {
                 words.push_str(&span.text);
             }
         }
-        let shared: Vec<String> = stems_of(query)
-            .intersection(&stems_of(&words))
+        let shared: Vec<String> = stems_of(lang, query)
+            .intersection(&stems_of(lang, &words))
             .cloned()
             .collect();
         if !shared.is_empty() {

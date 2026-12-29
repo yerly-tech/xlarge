@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
 use crate::context::Ctx;
-use crate::db::Handle;
+use crate::db::{Guarded, Handle, again_on_conflict};
 use crate::error::{AppError, Result};
 use crate::registry::Registry;
 
@@ -163,8 +163,7 @@ const FIELDS: &str = "key, action, input, enabled, schedule, every_seconds, at_h
 /// lease a runner is holding. A person who disabled a job disabled it on
 /// purpose, and a restart must not make every job run at once.
 pub async fn ensure(handle: &Handle, input: NewJob, timezone: &str) -> Result<Job> {
-    let key = input.key.clone();
-    if let Some(existing) = get(handle, &input.key).await? {
+    if let Some(existing) = again_on_conflict(|| get(handle, &input.key)).await? {
         return reconcile(handle, existing, input, timezone).await;
     }
     let draft = Job {
@@ -186,34 +185,45 @@ pub async fn ensure(handle: &Handle, input: NewJob, timezone: &str) -> Result<Jo
     };
     let next_run_at = draft.after(Utc::now(), timezone);
 
-    let mut response = handle
-        .conn()
-        .query(format!(
-            "CREATE type::record('job', $key) SET
-                 key = $key, action = $action, input = $input, enabled = true,
-                 schedule = $schedule, every_seconds = $every, at_hour = $hour,
-                 at_minute = $minute, next_run_at = $next
-             RETURN {FIELDS}"
-        ))
-        .bind(("key", input.key))
-        .bind(("action", input.action))
-        .bind(("input", input.input))
-        .bind(("schedule", input.schedule.as_str().to_string()))
-        .bind(("every", input.every_seconds))
-        .bind(("hour", input.at_hour))
-        .bind(("minute", input.at_minute))
-        .bind(("next", next_run_at))
-        .await
-        .map_err(AppError::from)?;
-    match response.take::<Option<Job>>(0).map_err(AppError::from) {
-        Ok(Some(row)) => Ok(row),
-        // Somebody else declared it between the look and the write: two
-        // grants at once both run a seed (`seed.rs`), and both reach here.
-        // Theirs is the job; finding it is the same answer as having made it.
-        Ok(None) | Err(_) => get(handle, &key)
+    let create = handle.guarded(format!(
+        "CREATE type::record('job', $key) SET key = $key, enabled = true,
+             next_run_at = {NEXT}, {DECLARATION}
+         RETURN {FIELDS}"
+    ));
+    match write_declaration(create, &input, next_run_at).await {
+        Ok(row) => Ok(row),
+        // Two grants at once can both run the seed. Accept the job the
+        // other writer made, but keep the cause if nobody made it.
+        Err(error) => again_on_conflict(|| get(handle, &input.key))
             .await?
-            .ok_or_else(|| AppError::internal("jobs.not_created")),
+            .ok_or(error),
     }
+}
+
+// Guarded binds JSON, so restore the optional fields and the timestamp.
+const NEXT: &str = "IF $next THEN <datetime>$next ELSE NONE END";
+const DECLARATION: &str = "action = $action, input = $input ?? NONE, schedule = $schedule,
+                           every_seconds = $every ?? NONE, at_hour = $hour ?? NONE,
+                           at_minute = $minute ?? NONE";
+
+async fn write_declaration(
+    write: Guarded<'_>,
+    input: &NewJob,
+    next_run_at: Option<DateTime<Utc>>,
+) -> Result<Job> {
+    let row: Option<Job> = write
+        .bind("key", &input.key)
+        .bind("action", &input.action)
+        .bind("input", &input.input)
+        .bind("schedule", input.schedule.as_str())
+        .bind("every", input.every_seconds)
+        .bind("hour", input.at_hour)
+        .bind("minute", input.at_minute)
+        .bind("next", next_run_at)
+        .run()
+        .await?
+        .answer()?;
+    row.ok_or_else(|| AppError::internal("jobs.not_created"))
 }
 
 /// Whether the row already says exactly what this build declares.
@@ -246,11 +256,15 @@ async fn reconcile(handle: &Handle, existing: Job, input: NewJob, timezone: &str
     // and would never run again. A longer or shorter interval is not that: the
     // new one takes over from the next run, so a deploy does not make every job
     // on every workspace run at once.
-    let next_run_at = if existing.schedule == draft.schedule {
-        existing.next_run_at
-    } else {
-        draft.after(Utc::now(), timezone)
-    };
+    // Compare the schedule inside the write so a retry keeps any time
+    // a runner has just set. Read the old kind before setting the new one.
+    let update = handle.guarded(format!(
+        "UPDATE type::record('job', $key) SET
+             next_run_at = IF schedule = $schedule THEN next_run_at ELSE ({NEXT}) END,
+             {DECLARATION}
+         RETURN {FIELDS}"
+    ));
+    let row = write_declaration(update, &input, draft.after(Utc::now(), timezone)).await?;
 
     tracing::info!(
         job = existing.key,
@@ -261,27 +275,7 @@ async fn reconcile(handle: &Handle, existing: Job, input: NewJob, timezone: &str
         "a job this build declares differently was brought up to date"
     );
 
-    let mut response = handle
-        .conn()
-        .query(format!(
-            "UPDATE type::record('job', $key) SET
-                 action = $action, input = $input, schedule = $schedule,
-                 every_seconds = $every, at_hour = $hour, at_minute = $minute,
-                 next_run_at = $next
-             RETURN {FIELDS}"
-        ))
-        .bind(("key", existing.key.clone()))
-        .bind(("action", input.action))
-        .bind(("input", input.input))
-        .bind(("schedule", draft.schedule.clone()))
-        .bind(("every", input.every_seconds))
-        .bind(("hour", input.at_hour))
-        .bind(("minute", input.at_minute))
-        .bind(("next", next_run_at))
-        .await
-        .map_err(AppError::from)?;
-    let row: Option<Job> = response.take(0).map_err(AppError::from)?;
-    row.ok_or_else(|| AppError::internal("jobs.not_created"))
+    Ok(row)
 }
 
 pub async fn get(handle: &Handle, key: &str) -> Result<Option<Job>> {
