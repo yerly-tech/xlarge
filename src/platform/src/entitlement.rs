@@ -316,9 +316,23 @@ pub async fn settled(platform: &Handle, tenant: &str) -> Result<()> {
 /// only it needs. Loyalty names the till among its needs and serves orders,
 /// quotes and the shop where the server has no till.
 pub async fn live(db: &Db, tenant: &str) -> Result<BTreeSet<String>> {
+    live_beside(db, tenant, &held_now()).await
+}
+
+/// What was live until this start, the first that offers `offered`.
+pub async fn live_before(
+    db: &Db,
+    tenant: &str,
+    offered: &BTreeSet<String>,
+) -> Result<BTreeSet<String>> {
+    let mut held = held_now();
+    held.extend(offered.iter().cloned());
+    live_beside(db, tenant, &held).await
+}
+
+async fn live_beside(db: &Db, tenant: &str, held: &BTreeSet<String>) -> Result<BTreeSet<String>> {
     let rows = list(db, tenant).await?;
-    let held = held_now();
-    let mut live = build::with_all_they_need(granted(&rows), &held)?;
+    let mut live = build::with_all_they_need(granted(&rows), held)?;
     live.retain(|module| !held.contains(module));
     Ok(live)
 }

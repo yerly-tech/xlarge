@@ -808,6 +808,8 @@ async fn terms(db: &Db, key: &str) -> Result<Vec<serde_json::Value>> {
 }
 
 async fn start(db: &Db, key: &str) -> Result<()> {
+    // As `serve_with` does before any command.
+    crate::modules::install();
     crate::schema_command(db, Some(key.into()), false).await?;
     Ok(())
 }
@@ -967,18 +969,23 @@ async fn called(db: &Db, key: &str, action: &str, id: &str) -> Result<serde_json
     modules::registry()?.call(&ctx, action, input).await
 }
 
-/// Loyalty with what sales needs and neither the till nor stock: no start
-/// adds a row, whatever the server offers and whatever is missing.
+/// Loyalty with neither the till nor stock. While the till is held back no
+/// start adds a row. The first start that offers it brings it, with all it
+/// needs, to loyalty that was in use; without the units and taxes it needs
+/// loyalty was closed already, and nothing is added for it.
 #[tokio::test]
-async fn a_workspace_of_no_kind_is_given_nothing_at_a_start() -> Result<()> {
-    if !holding_the_till("a_workspace_of_no_kind_is_given_nothing_at_a_start") {
+async fn a_workspace_of_no_kind_is_given_only_what_its_loyalty_would_close_without() -> Result<()> {
+    if !holding_the_till(
+        "a_workspace_of_no_kind_is_given_only_what_its_loyalty_would_close_without",
+    ) {
         return Ok(());
     }
     let db = Db::in_memory().await?;
     crate::provision_as(&db, acme("acme"), None, None).await?;
     let sells = ["partners", "products", "sales", "loyalty"];
     let settles = ["uom", "tax", "currency"];
-    for kept in [[&sells[..], &settles[..]].concat(), sells.to_vec()] {
+    let all = [&sells[..], &settles[..]].concat();
+    for (kept, comes) in [(all, vec!["pos", "stock"]), (sells.to_vec(), vec![])] {
         entitlement::hold_back("pos", true);
         db.platform()
             .await?
@@ -995,7 +1002,20 @@ async fn a_workspace_of_no_kind_is_given_nothing_at_a_start() -> Result<()> {
         for held in [true, true, false] {
             entitlement::hold_back("pos", held);
             start(&db, "acme").await?;
-            assert_eq!(terms(&db, "acme").await?, before, "held: {held}");
+            let (stood, came): (Vec<_>, Vec<_>) = terms(&db, "acme")
+                .await?
+                .into_iter()
+                .partition(|row| kept.iter().any(|module| row[0] == *module));
+            assert_eq!(stood, before, "{kept:?}, held: {held}");
+            let came: Vec<_> = came.iter().filter_map(|row| row[0].as_str()).collect();
+            let expected = if held { &[][..] } else { &comes[..] };
+            assert_eq!(came, expected, "{kept:?}, held: {held}");
+            let live = entitlement::live(&db, "acme").await?;
+            assert_eq!(
+                live.contains("loyalty"),
+                !comes.is_empty(),
+                "held: {held}: {live:?}"
+            );
         }
     }
     Ok(())

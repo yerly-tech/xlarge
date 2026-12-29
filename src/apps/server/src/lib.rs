@@ -761,6 +761,9 @@ enum Admin {
 /// `OnceLock` taken on the first request already includes them.
 pub fn serve_with(extra: &'static [&'static dyn extras::ExtraModule]) -> std::process::ExitCode {
     extras::install(extra);
+    // Every command, not only the one that opens the door: a start that brings
+    // a module in asks which module needs which.
+    modules::install();
     enter()
 }
 

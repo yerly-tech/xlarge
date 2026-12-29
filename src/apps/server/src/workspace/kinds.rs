@@ -609,7 +609,8 @@ async fn arrived(
     if !offered.is_empty() {
         // Until now it was nobody's missing need. From here on a module in use
         // would be closed without it.
-        let used: Vec<String> = entitlement::granted(&entitlement::list(db, tenant).await?)
+        let used: Vec<String> = entitlement::live_before(db, tenant, offered)
+            .await?
             .into_iter()
             .collect();
         let needed = dependencies(&manifests, &used, |_| true);
