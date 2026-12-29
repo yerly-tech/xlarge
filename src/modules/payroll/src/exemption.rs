@@ -35,7 +35,6 @@ pub struct CarriedWeek {
 pub struct ClosedLine {
     pub id: String,
     pub carried_weeks: Vec<CarriedWeek>,
-    pub unallocated_minutes: Option<i64>,
     pub employee: String,
     pub company: String,
     pub month: String,
@@ -61,7 +60,6 @@ pub async fn closed_lines(
         .query(
             "SELECT record::id(id) AS id, record::id(employee) AS employee,
                     (carried_weeks ?? []) AS carried_weeks,
-                    (IF carried_weeks = NONE { overtime_week.carried_minutes }) AS unallocated_minutes,
                     record::id(run.company ?? type::record('company', 'the')) AS company,
                     run.month AS month, tax_base, income_tax_worked, min_wage_tax_exemption,
                     overtime_hours, overtime_week.paid_minutes AS paid_minutes, run.worked_at AS worked_at

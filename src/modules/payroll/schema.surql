@@ -193,11 +193,11 @@ DEFINE FIELD OVERWRITE carried_weeks ON payroll_line TYPE option<array<object>> 
 DEFINE FIELD OVERWRITE carried_weeks.*.sunday ON payroll_line TYPE string;
 DEFINE FIELD OVERWRITE carried_weeks.*.minutes ON payroll_line TYPE int ASSERT $value >= 0;
 -- The minutes paid for the week this month end divides, and those brought
--- forward. A Monday identifies a week whose old payment needs checking.
+-- forward. Mondays identify the weeks whose old payment needs checking.
 DEFINE FIELD OVERWRITE overtime_week ON payroll_line TYPE option<object>;
 DEFINE FIELD OVERWRITE overtime_week.paid_minutes ON payroll_line TYPE int ASSERT $value >= 0;
 DEFINE FIELD OVERWRITE overtime_week.carried_minutes ON payroll_line TYPE int ASSERT $value >= 0;
-DEFINE FIELD OVERWRITE overtime_week.check_from ON payroll_line TYPE option<string>;
+DEFINE FIELD OVERWRITE overtime_week.check_from ON payroll_line TYPE option<array<string>>;
 DEFINE FIELD OVERWRITE gross ON payroll_line TYPE decimal DEFAULT 0dec;
 DEFINE FIELD OVERWRITE meal_cash ON payroll_line TYPE decimal DEFAULT 0dec;
 DEFINE FIELD OVERWRITE travel_cash ON payroll_line TYPE decimal DEFAULT 0dec;

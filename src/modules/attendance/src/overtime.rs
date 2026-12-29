@@ -82,7 +82,7 @@ pub struct Overtime {
     #[serde(skip)]
     pub carried_weeks: Vec<(NaiveDate, i64)>,
     #[serde(skip)]
-    pub check_week: Option<NaiveDate>,
+    pub check_weeks: Vec<NaiveDate>,
     pub hours: Decimal,
     pub multiplier: Decimal,
 }
@@ -284,7 +284,7 @@ fn empty(rule: &Rule) -> Overtime {
         last_week_minutes: 0,
         carried_minutes: 0,
         carried_weeks: Vec::new(),
-        check_week: None,
+        check_weeks: Vec::new(),
         hours: Decimal::ZERO,
         multiplier: rule.multiplier,
     }
@@ -387,7 +387,7 @@ fn weekly_due(
             .or_else(|| prior.replay(rows, rule, timezone))
             .unwrap_or_else(|| {
                 // Any of the old overtime could have been in this week.
-                extra.check_week = Some(monday(sunday));
+                extra.check_weeks.push(monday(sunday));
                 prior.month_minutes
             });
         due = (due - paid).max(0);

@@ -161,8 +161,8 @@ fn shown(ctx: &Ctx, row: RunRow, lines: Vec<LineRow>) -> Run {
     let checks: Vec<_> = lines
         .iter()
         .filter_map(|line| {
-            let monday = line.overtime_week.as_ref()?.check_from.as_ref()?;
-            Some(format!("{} ({monday})", line.employee_name))
+            let mondays = line.overtime_week.as_ref()?.check_from.as_ref()?;
+            Some(format!("{} ({})", line.employee_name, mondays.join(", ")))
         })
         .collect();
     Run {
@@ -446,12 +446,6 @@ fn previous_weeks(
         let early = end.format("%Y-%m").to_string();
         let later = sunday.format("%Y-%m").to_string();
         let date = day_text(sunday);
-        // A line with only a carried total could pay the Sunday in its
-        // month, or bring it across a gap from the last closed month.
-        let after_gap = lines
-            .windows(2)
-            .find(|pair| pair[0].month == early && pair[1].month > later)
-            .map(|pair| &pair[1].month);
         for line in lines {
             let paid_minutes = if line.month == early {
                 line.paid_minutes
@@ -460,10 +454,6 @@ fn previous_weeks(
                 None
             } else if let Some(week) = line.carried_weeks.iter().find(|w| w.sunday == date) {
                 Some(week.minutes)
-            } else if let Some(total) = line.unallocated_minutes
-                && (line.month == later || Some(&line.month) == after_gap)
-            {
-                Some(total)
             } else {
                 continue;
             };
@@ -659,7 +649,8 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
             .map(|h| OvertimeWeek {
                 paid_minutes: h.last_week_minutes,
                 carried_minutes: h.carried_minutes,
-                check_from: h.check_week.map(day_text),
+                check_from: (!h.check_weeks.is_empty())
+                    .then(|| h.check_weeks.iter().copied().map(day_text).collect()),
             })
             .unwrap_or_default();
         let extra = typed_extra + overtime_pay;

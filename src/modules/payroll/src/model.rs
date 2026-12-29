@@ -260,7 +260,7 @@ pub struct OvertimeWeek {
     pub paid_minutes: i64,
     pub carried_minutes: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub check_from: Option<String>,
+    pub check_from: Option<Vec<String>>,
 }
 
 /// A closed month whose income tax was too low, and by how much.

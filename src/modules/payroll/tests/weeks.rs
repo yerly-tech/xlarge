@@ -400,28 +400,6 @@ async fn november_closed_first_leaves_only_the_balance_for_october() -> Result<(
 }
 
 #[tokio::test]
-async fn a_later_line_with_only_the_carried_total_still_counts() -> Result<()> {
-    let (db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
-    let (person, card) = employee(&owner).await?;
-    let south = company(&db, &owner, "south").await?;
-    eight_hours_from(&handle, &person, "2026-10-26", 6).await?;
-    let november = worked(&south, &a_run(&south, "2026-11").await?).await?;
-    assert_eq!(paid(&november).1, d("450"));
-    handle
-        .conn()
-        .query("UPDATE payroll_line SET carried_weeks = NONE;")
-        .await
-        .map_err(AppError::from)?
-        .check()
-        .map_err(AppError::from)?;
-    let november = runs::review(&south, at_version(&november)).await?;
-    runs::close(&south, at_version(&november)).await?;
-    contract(&owner, &card, "2026-01-01", Some("2026-10-31")).await?;
-    assert_eq!(paid(&closed(&owner, "2026-10").await?).1, d("0"));
-    Ok(())
-}
-
-#[tokio::test]
 async fn companies_closing_together_cannot_both_pay_the_week() -> Result<()> {
     let (db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
     let (person, card) = employee(&owner).await?;
@@ -740,6 +718,39 @@ async fn an_unverifiable_week_is_named_before_closing() -> Result<()> {
     let reviewed = runs::review(&owner, at_version(&november)).await?;
     assert_eq!(reviewed.weeks_to_check.as_deref(), Some("Ben (2026-10-26)"));
     assert_eq!(paid(&reviewed).0, d("8"));
+    Ok(())
+}
+
+/// A leaver's last month can meet two of them, one on each side.
+#[tokio::test]
+async fn every_unverifiable_week_is_named() -> Result<()> {
+    let (db, handle, owner) = setup("UTC", "2026-12-02T09:00:00Z").await?;
+    let (person, card) = employee(&owner).await?;
+    let south = company(&db, &owner, "south").await?;
+    eight_hours_from(&handle, &person, "2026-09-28", 6).await?;
+    eight_hours_from(&handle, &person, "2026-10-26", 6).await?;
+    for (at, month) in [(&owner, "2026-09"), (&south, "2026-11")] {
+        let run = worked(at, &a_run(at, month).await?).await?;
+        as_version_8_worked_it_out(&handle, line(&run, "Ben"), "3").await?;
+        runs::review(at, at_version(&run)).await?;
+        handle
+            .conn()
+            .query(
+                "UPDATE payroll_run SET state='closed', worked_at=NONE, version+=1
+                     WHERE state = 'reviewed';",
+            )
+            .await
+            .unwrap()
+            .check()
+            .unwrap();
+    }
+    contract(&owner, &card, "2026-01-01", Some("2026-10-31")).await?;
+    let october = worked(&owner, &a_run(&owner, "2026-10").await?).await?;
+    assert_eq!(paid(&october).0, d("0"));
+    assert_eq!(
+        october.weeks_to_check.as_deref(),
+        Some("Ben (2026-09-28, 2026-10-26)")
+    );
     Ok(())
 }
 
