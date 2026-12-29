@@ -57,14 +57,16 @@ impl OnlinePay for Door {
     fn open<'a>(
         &'a self,
         ctx: &'a Ctx,
+        company: &'a str,
         sale: &'a str,
         amount_kurus: i64,
         currency: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<PayAnswer>> + Send + 'a>> {
         Box::pin(async move {
             let kind = provider_on(ctx).await?;
-            let begun = published::begin(
+            let begun = published::begin_in(
                 ctx,
+                company,
                 kind,
                 pay::PAYMENT_KIND,
                 &pay::document_ref(sale),
@@ -77,8 +79,9 @@ impl OnlinePay for Door {
                 // A failed cart can be dropped. Ignoring the error leaves the
                 // failed attempt in place, and the till reports it cancelled.
                 let _ = published::release_failed(ctx, &seen.id).await;
-                let begun = published::begin(
+                let begun = published::begin_in(
                     ctx,
+                    company,
                     kind,
                     pay::PAYMENT_KIND,
                     &pay::document_ref(sale),

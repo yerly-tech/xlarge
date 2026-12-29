@@ -41,8 +41,8 @@ What the laboratory buys, and what people ask for (spec 019).
   posts the VAT, and only a net that differs from that fee. Withholding
   (tevkifat) is not posted until the accountant names the account.
   An approved order, and an open request for quotation, can be e-mailed to
-  a supplier as a PDF through the platform's outbox (`purchase_sent`). The
-  same document to the same address is queued once. A supplier with no
+  a supplier as a PDF through the platform's outbox (`purchase_sent`), and
+  the mark is the document's company's. The same document to the same address is queued once. A supplier with no
   e-mail is refused, and so is a draft, a waiting or a cancelled order, and
   a request that is not open.
   Scoring a supplier for a quarter also writes the on-time percent of that

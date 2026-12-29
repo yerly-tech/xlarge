@@ -46,6 +46,7 @@ xlarge-module-uom = { path = "../uom" }
 xlarge-module-tax = { path = "../tax" }
 xlarge-module-products = { path = "../products" }
 xlarge-module-sales = { path = "../sales" }
+xlarge-module-payment = { path = "../payment" }
 
 [lints]
 workspace = true
@@ -53,3 +54,8 @@ workspace = true
 [[test]]
 name = "it"
 path = "tests/it.rs"
+
+# Its own binary: it wires its own network and card provider, once a process.
+[[test]]
+name = "review_places"
+path = "tests/review_places.rs"

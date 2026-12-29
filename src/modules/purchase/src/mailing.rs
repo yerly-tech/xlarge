@@ -11,7 +11,7 @@ use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
-use xlarge_platform::company::READ_IN;
+use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -208,6 +208,13 @@ async fn hand(
         },
     )
     .await?;
+    let company = match kind {
+        "order" => {
+            crate::wall::company_of(handle, "purchase_order", document, "purchase.no_such_order")
+                .await?
+        }
+        _ => crate::wall::company_of(handle, "rfq", document, "purchase.no_such_rfq").await?,
+    };
     let mail = match queued {
         Some(mail) => mail.id,
         None => {
@@ -227,7 +234,7 @@ async fn hand(
                 .ok_or_else(|| AppError::internal("purchase.mail_not_queued"))?
         }
     };
-    write_mark(handle, kind, document, partner, address, &mail).await
+    write_mark(handle, &company, kind, document, partner, address, &mail).await
 }
 
 fn order_page(ctx: &Ctx, order: &Order) -> Table {
@@ -298,13 +305,17 @@ async fn marked(
     document: &str,
     address: &str,
 ) -> Result<Option<Sent>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
         .query(format!(
             "SELECT {FIELDS} FROM purchase_sent
-             WHERE kind = $kind AND document = $document AND address = $address
+             WHERE kind = $kind AND document = $document AND address = $address{READ_AND}
              LIMIT 1"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("kind", kind.to_string()))
         .bind(("document", document.to_string()))
         .bind(("address", address.to_string()))
@@ -314,24 +325,29 @@ async fn marked(
     Ok(rows.into_iter().next())
 }
 
+/// The mark is its document's company's.
 async fn write_mark(
     handle: &Handle,
+    company: &str,
     kind: &str,
     document: &str,
     partner: &str,
     address: &str,
     mail: &str,
 ) -> Result<Sent> {
+    let company = company::write_company(handle, Some(company))?;
     let id = xlarge_platform::ids::new_id();
     let mut response = handle
         .guarded(format!(
             "CREATE type::record('purchase_sent', $id) SET
+                 company = type::record('company', $company),
                  kind = $kind, document = $document,
                  partner = type::record('partner', $partner),
                  address = $address, mail = $mail
              RETURN {FIELDS}"
         ))
         .bind("id", id)
+        .bind("company", company)
         .bind("kind", kind.to_string())
         .bind("document", document.to_string())
         .bind("partner", partner.to_string())

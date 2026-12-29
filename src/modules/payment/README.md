@@ -8,7 +8,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 | Group | commercial |
 | Depends on | bank, invoice, sales, partners |
 | Uses | accounting |
-| Schema version | 15 |
+| Schema version | 16 |
 
 ## The rules the database keeps
 
@@ -17,6 +17,9 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - PayTR's key and salt sit there the same way. Its store number is on `payment_provider` and is shown; a row from before schema version 13 has none.
 - One transfer IBAN per company and currency, a live bank account of that company; a person reads and names only those of their companies.
 - The first IBAN a company names for a currency is taken at once. A change of one already named waits for somebody else's yes (`payment.iban`, a manager unless the workspace has said otherwise).
+- A payment belongs to the company of what it pays: the quote's, the invoice's, the order's, the till's. A shop cart, a course, an event, a booth and a purchase of credits are every company's, and their payment belongs to the company the request worked in. The company is stored when the payment is opened (`payment_transaction.company`), because what it pays is named by text and may be gone later. A PayTR order is reached through its payment. A payment from before schema version 16 is given its document's company once, and the workspace's first company where the row does not say.
+- A charge on a stored card names no document. It belongs to the company it was made in.
+- The providers and their keys are the workspace's: one row for each kind, switched on for every company. So are the stored cards.
 - A transfer keeps the IBAN it was prepared with; an IBAN named later reaches only the transfers prepared after it.
 - A transaction's amount, fee and refund are whole minor units of its currency, at the places that currency has. The fee is its own column.
 - A refund cannot exceed the amount, and the state has to agree with what was given back.
@@ -39,6 +42,8 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 
 ## The rules the code keeps
 
+- A person reads, confirms, gives back and deals with the payments of their own companies. Another company's payment is answered as one that is not there (`payment.cannot_move`, `payment.nothing_to_deal_with`), by its id, its document, its link or PayTR's order number. The payer's page, a provider's notice and the server's jobs carry no person and find every payment. A charge under a key another company used is refused as a repeat and is not shown.
+- A shop cart, a course, a booth and a till ask how their own payment stands by the id they keep (`published::opened`), whatever its company: what frees unpaid seats must find a paid one.
 - A card provider is asked for an amount in the unit its own document names, which is not always the currency's own: Stripe and Adyen count an Icelandic króna times a hundred, PayPal counts whole forints. The table of each is in `src/units.rs`. An amount in an answer or a notice is read back at the same unit.
 - PayTR is turned on only with its store number, its key and its salt, and the refusal names the one missing. A key kept before the other two were asked for stays, and the settings screen says what to add.
 - A PayTR refund names the order's own number and is signed over the store's number, that order, the amount and the store's salt, as PayTR's refund page says. The salt is never sent, and without the two store values no refund is sent. A payment an older build started may hold the page's token instead of the order's number; PayTR knows no order by it, and the refund is refused as `payment.paytr_no_such_order`.

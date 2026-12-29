@@ -271,6 +271,18 @@ pub async fn company_of(handle: &Handle, company: &str) -> Result<Company> {
     found.ok_or_else(|| AppError::not_found("identity.no_such_company").with("company", company))
 }
 
+/// Every company of this workspace with what it keeps of itself, by id: whom a
+/// file that names its reader by a tax number may be for (spec 189). Its
+/// partner's number is the partner module's to say.
+pub async fn every_company(handle: &Handle) -> Result<Vec<Company>> {
+    let mut response = handle
+        .conn()
+        .query(format!("SELECT {COMPANY_FIELDS} FROM company ORDER BY id"))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
+}
+
 /// Companies that have no partner yet (spec 189). A database whose companies
 /// are not there answers none, so a module can be brought up before them.
 pub async fn companies_without_partner(handle: &Handle) -> Result<Vec<(String, String)>> {

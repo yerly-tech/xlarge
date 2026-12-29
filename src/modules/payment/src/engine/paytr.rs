@@ -9,6 +9,7 @@ use chrono::{DateTime, Duration, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company::{READ_AND, bound};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -16,10 +17,9 @@ use xlarge_platform::ids;
 
 use crate::providers::{self, Hosted, Order, PayTr, PayTrTold};
 
-use super::rows::{enabled, settled};
+use super::rows::{THROUGH_PAYMENT, enabled, settled};
 use super::{
-    Attempt, CAN_FINISH, can_be_recorded, decimal_of, document_company, finish,
-    invoice_payment_for, load, overlap,
+    Attempt, CAN_FINISH, can_be_recorded, decimal_of, finish, invoice_payment_for, load, overlap,
 };
 
 /// How long PayTR's page stays open: `timeout_limit`, thirty minutes when it is
@@ -100,12 +100,16 @@ const TRY_FIELDS: &str = "record::id(id) AS order, record::id(payment) AS paymen
      test, page, created_at, closes_at, asks, returned_at != NONE AS returned";
 
 async fn try_of(handle: &Handle, order: &str) -> Result<Option<Try>> {
+    let (open, companies) = bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {TRY_FIELDS} FROM ONLY type::record('payment_try', $order)"
+            "SELECT {TRY_FIELDS} FROM type::record('payment_try', $order)
+             WHERE {THROUGH_PAYMENT}"
         ))
         .bind(("order", order.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     response.take(0).map_err(AppError::from)
@@ -113,14 +117,18 @@ async fn try_of(handle: &Handle, order: &str) -> Result<Option<Try>> {
 
 /// The payment's newest order. An order number sorts by when it was made.
 async fn newest_try(handle: &Handle, payment: &str) -> Result<Option<Try>> {
+    let (open, companies) = bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
             "SELECT {TRY_FIELDS}, id FROM payment_try
              WHERE payment = type::record('payment_transaction', $payment)
+                   AND {THROUGH_PAYMENT}
              ORDER BY id DESC LIMIT 1"
         ))
         .bind(("payment", payment.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let found: Vec<Try> = response.take(0).map_err(AppError::from)?;
@@ -177,7 +185,7 @@ pub struct PayPage {
     pub test: bool,
     /// PayTR's page, while the one already opened may still be used.
     pub page: Option<String>,
-    /// The company the document is of. None when it has no name.
+    /// The company the payment is made to. None when it has no name.
     pub seller: Option<String>,
 }
 
@@ -200,20 +208,27 @@ struct Linked {
     currency: String,
     document_kind: String,
     document_id: String,
+    company: String,
     test: Option<bool>,
 }
 
 /// The PayTR payment a link names. Another provider's link is not found: its
 /// payment has no page here.
 async fn linked(handle: &Handle, link: &str) -> Result<Linked> {
+    let (open, companies) = bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(id) AS id, state, amount_kurus, currency, document_kind,
-                    document_id, test
-             FROM payment_transaction WHERE link = $link AND provider = 'paytr' LIMIT 1",
-        )
+                    document_id, test,
+                    record::id(company ?? type::record('company', 'the')) AS company
+             FROM payment_transaction
+             WHERE link = $link AND provider = 'paytr'{READ_AND} LIMIT 1"
+        ))
         .bind(("link", link.trim().to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let found: Vec<Linked> = response.take(0).map_err(AppError::from)?;
@@ -325,8 +340,7 @@ pub async fn pay_page(ctx: &Ctx, link: &str) -> Result<PayPage> {
         _ => None,
     };
     let places = xlarge_module_sales::published::places_of(ctx.handle(), &row.currency).await?;
-    let company = document_company(ctx, &row.document_kind, &row.document_id).await?;
-    let seller = match xlarge_platform::identity::company_of(ctx.handle(), &company).await {
+    let seller = match xlarge_platform::identity::company_of(ctx.handle(), &row.company).await {
         Ok(company) => Some(company.name).filter(|name| !name.trim().is_empty()),
         Err(err) if err.status == 404 => None,
         Err(err) => return Err(err),
@@ -706,14 +720,18 @@ async fn returned(ctx: &Ctx, order: &str, what: Option<&String>) -> Result<()> {
 /// Whether PayTR gave back money of one of this payment's orders and nobody
 /// has seen to it: its payer is not sent to pay again meanwhile.
 async fn waits_for_a_person(handle: &Handle, payment: &str) -> Result<bool> {
+    let (open, companies) = bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT VALUE record::id(id) FROM payment_try
              WHERE payment = type::record('payment_transaction', $payment)
-                   AND returned_at != NONE AND dealt_at = NONE LIMIT 1",
-        )
+                   AND returned_at != NONE AND dealt_at = NONE
+                   AND {THROUGH_PAYMENT} LIMIT 1"
+        ))
         .bind(("payment", payment.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let found: Vec<String> = response.take(0).map_err(AppError::from)?;
@@ -921,7 +939,7 @@ impl AskedAbout {
 
 /// Ask PayTR's status page about the orders whose notice has not come. The job
 /// asks about those whose turn it is; a person who asks is answered about
-/// every open one. An order PayTR does not answer for clearly stays open, with
+/// every open one of their companies. An order PayTR does not answer for clearly stays open, with
 /// what went wrong, and once the last ask is spent it waits for a person.
 ///
 /// Before that, what is done and unfinished is finished: a payment with
@@ -1006,12 +1024,15 @@ pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
 
 /// The credit purchases whose payment is done and whose credits are not given.
 async fn credits_not_given(handle: &Handle) -> Result<Vec<String>> {
+    let (open, companies) = bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
             "SELECT VALUE document_id FROM payment_transaction
-             WHERE document_kind = 'credit' AND {CAN_FINISH} AND unrecorded = NONE"
+             WHERE document_kind = 'credit' AND {CAN_FINISH} AND unrecorded = NONE {READ_AND}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let paid: Vec<String> = response.take(0).map_err(AppError::from)?;
@@ -1027,16 +1048,19 @@ async fn credits_not_given(handle: &Handle) -> Result<Vec<String>> {
 /// cleared here, without waiting for a turn in the bounded queue.
 async fn orders_not_confirmed(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<Vec<String>> {
     let handle = ctx.handle();
+    let (open, companies) = bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
             "SELECT VALUE document_id FROM payment_transaction
              WHERE document_kind = 'order' AND advance_due = NONE
-                   AND (invoice_payment ?? '') = '' AND {CAN_FINISH};
+                   AND (invoice_payment ?? '') = '' AND {CAN_FINISH} {READ_AND};
              SELECT VALUE document_id FROM payment_transaction
              WHERE document_kind = 'order' AND advance_due = NONE
-                   AND unrecorded != NONE AND {CAN_FINISH}"
+                   AND unrecorded != NONE AND {CAN_FINISH} {READ_AND}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies.clone()))
         .await
         .map_err(AppError::from)?;
     let paid: Vec<String> = response.take(0).map_err(AppError::from)?;
@@ -1048,9 +1072,11 @@ async fn orders_not_confirmed(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<Vec
                 .guarded(format!(
                     "UPDATE payment_transaction SET unrecorded = NONE, version += 1
                      WHERE document_kind = 'order' AND document_id IN $received
-                       AND advance_due = NONE AND unrecorded != NONE AND {CAN_FINISH}
+                       AND advance_due = NONE AND unrecorded != NONE AND {CAN_FINISH} {READ_AND}
                      RETURN VALUE record::id(id)"
                 ))
+                .bind("xl_open", open)
+                .bind("xl_companies", companies)
                 .bind("received", received)
                 .run()
                 .await?;
@@ -1081,6 +1107,7 @@ async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> 
     };
     let unconfirmed = orders_not_confirmed(ctx, came_to).await?;
     let orders = !ctx.is_read_only("invoice") && !ctx.is_read_only("sales");
+    let (open, companies) = bound(ctx.handle());
     let mut response = ctx
         .handle()
         .conn()
@@ -1095,9 +1122,11 @@ async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> 
                             AND (invoice_payment != NONE OR advance_due = false))
                         OR (document_kind = 'credit' AND document_id IN $credits)
                         OR (document_kind = 'order' AND $orders AND (invoice_payment ?? '') = ''
-                            AND (advance_due = true OR (advance_due = NONE AND document_id IN $unconfirmed))))
+                            AND (advance_due = true OR (advance_due = NONE AND document_id IN $unconfirmed)))) {READ_AND}
              ORDER BY RAND() LIMIT {MOST_LEFT}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("fees", ctx.workspace_has("accounting") && !ctx.is_read_only("accounting")))
         .bind(("fees_since", (ctx.today().date - chrono::Days::new(FEE_DAYS)).to_string()))
         .bind(("orders", orders))
@@ -1137,6 +1166,7 @@ impl Try {
 /// another return: neither the person who closed the return nor a notice ends
 /// that. With no turn left it is asked about no more.
 async fn open_tries(handle: &Handle, due: Option<DateTime<Utc>>) -> Result<Vec<Try>> {
+    let (open, companies) = bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
@@ -1145,8 +1175,11 @@ async fn open_tries(handle: &Handle, due: Option<DateTime<Utc>>) -> Result<Vec<T
                     OR (returned_at != NONE AND next_ask_at != NONE))
                    AND ($due = NONE OR next_ask_at <= $due)
                    AND ($due = NONE OR next_ask_at != NONE)
+                   AND {THROUGH_PAYMENT}
              ORDER BY id LIMIT {MOST_AT_ONCE}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("due", due))
         .await
         .map_err(AppError::from)?;
@@ -1247,7 +1280,7 @@ const CREDITS_NOT_GIVEN: &str = "payment.credits_not_given";
 /// most: money it collected that is on no payment, whose invoice did not take
 /// the payment or whose credits were not given, notices it signed that were not
 /// believed, orders PayTR gave money of back, and orders whose page is closed
-/// with nothing said.
+/// with nothing said. Those of the reader's companies.
 pub async fn look_at(ctx: &Ctx) -> Result<Vec<LookAt>> {
     Ok(newest_to_look_at(ctx).await?.0)
 }
@@ -1279,6 +1312,7 @@ pub(crate) async fn may_be_dealt_with(ctx: &Ctx, typed: &str, most: usize) -> Re
 
 async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<Vec<LookAt>> {
     let credits = credits_not_given(ctx.handle()).await?;
+    let (open, companies) = bound(ctx.handle());
     let mut response = ctx
         .handle()
         .conn()
@@ -1288,7 +1322,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
                     {RETURNED} AS returned,
                     state != 'open' OR returned_at != NONE AS over, created_at, id
              FROM payment_try
-             WHERE payment.amount_kurus != NONE AND dealt_at = NONE
+             WHERE payment.amount_kurus != NONE AND dealt_at = NONE AND {THROUGH_PAYMENT}
                    AND string::contains(string::uppercase(record::id(id)), $typed)
                    AND (!$closable OR state != 'open' OR returned_at != NONE)
                    AND (({RETURNED}) != NONE OR unplaced != NONE OR refused_notice != NONE
@@ -1298,7 +1332,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
                     test ?? false AS test, unrecorded ?? $not_yet AS unrecorded,
                     unrecorded != NONE AS over, created_at
              FROM payment_transaction
-             WHERE provider = 'paytr' AND dealt_at = NONE
+             WHERE provider = 'paytr' AND dealt_at = NONE {READ_AND}
                    AND string::contains(string::uppercase(provider_ref ?? record::id(id)), $typed)
                    AND (!$closable OR unrecorded != NONE)
                    AND (unrecorded != NONE
@@ -1308,12 +1342,14 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
              SELECT provider_ref ?? record::id(id) AS order, amount_kurus, currency,
                     test ?? false AS test, $not_given AS unrecorded, false AS over, created_at
              FROM payment_transaction
-             WHERE provider = 'paytr' AND state = 'done' AND document_kind = 'credit'
+             WHERE provider = 'paytr' AND state = 'done' AND document_kind = 'credit'{READ_AND}
                    AND string::contains(string::uppercase(provider_ref ?? record::id(id)), $typed)
                    AND !$closable
                    AND document_id IN $credits
              ORDER BY created_at DESC, `order` DESC LIMIT $most"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("now", ctx.now()))
         .bind(("typed", typed.to_uppercase()))
         .bind(("closable", closable))
@@ -1360,8 +1396,9 @@ pub struct Dealt {
     pub dealt_at: Option<DateTime<Utc>>,
 }
 
-/// What was dealt with last, newest first.
+/// What was dealt with last, newest first, of the reader's companies.
 pub async fn dealt(ctx: &Ctx) -> Result<Vec<Dealt>> {
+    let (open, companies) = bound(ctx.handle());
     let mut response = ctx
         .handle()
         .conn()
@@ -1370,15 +1407,17 @@ pub async fn dealt(ctx: &Ctx) -> Result<Vec<Dealt>> {
                     payment.currency ?? 'TRY' AS currency, test, unplaced, refused_notice,
                     {RETURNED} AS returned, true AS over, created_at, fn::named(dealt_by) AS dealt_by, dealt_at
              FROM payment_try
-             WHERE dealt_at != NONE
+             WHERE dealt_at != NONE AND {THROUGH_PAYMENT}
                    AND (({RETURNED}) != NONE OR unplaced != NONE OR refused_notice != NONE)
              ORDER BY dealt_at DESC LIMIT {MOST_LISTED};
              SELECT provider_ref ?? record::id(id) AS order, amount_kurus, currency,
                     test ?? false AS test, unrecorded, true AS over, created_at,
                     fn::named(dealt_by) AS dealt_by, dealt_at
-             FROM payment_transaction WHERE dealt_at != NONE
+             FROM payment_transaction WHERE dealt_at != NONE {READ_AND}
              ORDER BY dealt_at DESC LIMIT {MOST_LISTED}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let mut rows: Vec<LookRow> = response.take(0).map_err(AppError::from)?;
@@ -1402,21 +1441,25 @@ pub async fn dealt(ctx: &Ctx) -> Result<Vec<Dealt>> {
 }
 
 /// The company of what an order was to pay for, by the order's number: whose
-/// managers a gated [`dealt_with`] asks. A number nothing goes by is refused
-/// in the same words. None in a workspace with one company.
+/// managers a gated [`dealt_with`] asks. A number nothing goes by, and one of
+/// a company the asker is not in, is refused in the same words. None in a workspace with one company.
 pub(crate) async fn order_company(ctx: &Ctx, order: &str) -> Result<Option<String>> {
     if !xlarge_platform::registry::tells_companies_apart(ctx.handle()).await? {
         return Ok(None);
     }
+    let (open, companies) = bound(ctx.handle());
     let mut response = ctx
         .handle()
         .conn()
-        .query(
-            "SELECT VALUE record::id(payment) FROM type::record('payment_try', $order);
+        .query(format!(
+            "SELECT VALUE record::id(payment) FROM type::record('payment_try', $order)
+             WHERE {THROUGH_PAYMENT};
              SELECT VALUE record::id(id) FROM payment_transaction
-             WHERE provider = 'paytr' AND (provider_ref ?? record::id(id)) = $order;",
-        )
+             WHERE provider = 'paytr' AND (provider_ref ?? record::id(id)) = $order {READ_AND};"
+        ))
         .bind(("order", order.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let mut payments: Vec<String> = response.take(0).map_err(AppError::from)?;
@@ -1437,12 +1480,13 @@ pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
     if ctx.principal().is_system() {
         return Err(AppError::new("payment.needs_a_person"));
     }
+    let (open, companies) = bound(ctx.handle());
     let write = ctx
         .handle()
-        .guarded(
+        .guarded(format!(
             "LET $orders = (UPDATE type::record('payment_try', $order) SET
                  dealt_at = <datetime>$now, dealt_by = type::record('app_user', $by)
-             WHERE dealt_at = NONE
+             WHERE dealt_at = NONE AND {THROUGH_PAYMENT}
                    AND (returned_at != NONE
                         OR (state != 'open' AND (unplaced != NONE OR refused_notice != NONE)))
              RETURN VALUE id);
@@ -1454,11 +1498,13 @@ pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
                  version = version + 1
              WHERE provider = 'paytr' AND dealt_at = NONE AND unrecorded != NONE
                    AND (invoice_payment ?? '') = ''
-                   AND (provider_ref ?? record::id(id)) = $order RETURN VALUE id);
-             IF array::len($orders) + array::len($payments) = 0 {
-                 THROW '{\"code\":\"payment.nothing_to_deal_with\",\"field\":\"order\"}'
-             };",
-        )
+                   AND (provider_ref ?? record::id(id)) = $order {READ_AND} RETURN VALUE id);
+             IF array::len($orders) + array::len($payments) = 0 {{
+                 THROW '{{\"code\":\"payment.nothing_to_deal_with\",\"field\":\"order\"}}'
+             }};"
+        ))
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
         .bind("order", order.trim().to_string())
         .bind("now", ctx.now().to_rfc3339())
         .bind("by", ctx.principal().user.clone());
@@ -1470,15 +1516,19 @@ pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
 pub(super) async fn of_document(ctx: &Ctx, link: &str) -> Result<(PayPage, Option<String>)> {
     let page = pay_page(ctx, link).await?;
     let row = linked(ctx.handle(), link).await?;
+    let (open, companies) = bound(ctx.handle());
     let mut response = ctx
         .handle()
         .conn()
-        .query(
-            "SELECT VALUE IF returned_at != NONE { $given_back } ELSE { unplaced }
+        .query(format!(
+            "SELECT VALUE IF returned_at != NONE {{ $given_back }} ELSE {{ unplaced }}
              FROM payment_try
              WHERE payment = type::record('payment_transaction', $payment)
-                   AND (unplaced != NONE OR returned_at != NONE) AND dealt_at = NONE LIMIT 1",
-        )
+                   AND (unplaced != NONE OR returned_at != NONE) AND dealt_at = NONE
+                   AND {THROUGH_PAYMENT} LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("given_back", GIVEN_BACK))
         .bind(("payment", row.id))
         .await

@@ -52,8 +52,19 @@ use crate::identity::DEFAULT_COMPANY;
 /// of the person it was drawn for. An import's dry run, the files its screen
 /// keeps and the rows it lists belong to the company it was made in. An
 /// outgoing mail belongs to the company of the record it is about, or
-/// else to the company its sender was working in. The
-/// guard reads this same list.
+/// else to the company its sender was working in. A payment belongs to the
+/// company of what it pays, and a charge on a stored card, which names no
+/// document, to the company it was made in. A sent e-document belongs to its
+/// invoice's company, and a received one to the company it is addressed to;
+/// a despatch file is reached through its delivery. A team named on a quote,
+/// an order, a lead or a deal, the mark of a purchase document sent to its
+/// supplier and the analytic split of a document's line each belong to the
+/// company of the document they name by text ([`kept_in`]). A sales target
+/// belongs to the company it was set in, whose orders it is weighed against.
+/// A signature belongs to the company of the record it is on. A repair and an
+/// order to a subcontractor belong to the company of the shelf their goods
+/// leave; what hangs from either is reached through it.
+/// The guard reads this same list.
 pub const TAGGED: &[&str] = &[
     "journal_entry",
     "invoice",
@@ -68,8 +79,11 @@ pub const TAGGED: &[&str] = &[
     "quote",
     "sales_order",
     "sales_subscription",
+    "sales_target",
+    "sales_team_on",
     "purchase_order",
     "purchase_blanket",
+    "purchase_sent",
     "rfq",
     "purchase_invoice",
     "intercompany_bill",
@@ -81,6 +95,10 @@ pub const TAGGED: &[&str] = &[
     "bank_reconcile_rule",
     "bank_reconciliation",
     "payment_iban",
+    "payment_transaction",
+    "card_charge",
+    "edocument_draft",
+    "account_peppol",
     "erp_import_preview",
     "erp_import_screen",
     "erp_import_report",
@@ -101,6 +119,8 @@ pub const TAGGED: &[&str] = &[
     "pos_session",
     "pos_sale",
     "service_job",
+    "repair_order",
+    "subcontract_order",
     "objective",
     "key_result",
     "menu_day",
@@ -110,6 +130,8 @@ pub const TAGGED: &[&str] = &[
     "cleaning_task",
     "journal_draft",
     "deferral",
+    "analytic_distribution",
+    "signature",
     "loyalty_program",
     "loyalty_rule",
     "loyalty_reward",
@@ -320,11 +342,14 @@ const THROUGH: &[(&str, &str)] = &[
     ("company", "id"),
     ("calibration", "equipment.company"),
     ("calibration_record", "calibration.equipment.company"),
+    ("edocument_draft_line", "draft.company"),
     ("invoice_payment", "invoice.company"),
     ("invoice_refund", "invoice.company"),
     ("pos_table", "till.company"),
     ("purchase_invoice_term", "invoice.company"),
     ("quote_extra_page", "quote.company"),
+    ("repair_quote", "repair_order.company"),
+    ("repair_removed", "repair_order.company"),
     ("stock_location", "warehouse.company"),
     ("stock_on_hand", "location.warehouse.company"),
     ("stock_operation_type", "warehouse.company"),
@@ -404,6 +429,16 @@ pub fn write_company(handle: &Handle, asked: Option<&str>) -> Result<String> {
     Ok(chosen)
 }
 
+/// The company of a row that hangs from a record it names by text: the
+/// record's, where this request may read it. A record that is not there and
+/// one of another company both leave the row in the company it is written in,
+/// so what is written does not tell them apart.
+pub fn kept_in(handle: &Handle, record: Option<String>) -> Result<String> {
+    let (open, mine) = bound(handle);
+    let readable = record.filter(|company| open || mine.contains(company));
+    write_company(handle, readable.as_deref())
+}
+
 /// Lines a person reaches only through a company-tagged record, as the module
 /// that owns them reads them: the line's table, its link, and where that points.
 /// The parent is tagged, or reached through in turn: the walk climbs as many
@@ -416,6 +451,7 @@ pub fn write_company(handle: &Handle, asked: Option<&str>) -> Result<String> {
 /// what the workspace shares; its walk refuses one that is in none
 /// (`company_reads_walks.rs`).
 const REACHED_THROUGH: &[(&str, &str, &str)] = &[
+    ("account_peppol_response", "document", "account_peppol"),
     ("accrual", "company", "company"),
     ("accrual_line", "company", "company"),
     ("approval_request", "company", "company"),
@@ -428,6 +464,8 @@ const REACHED_THROUGH: &[(&str, &str, &str)] = &[
     ("cleaning_done", "task", "cleaning_task"),
     ("complaint_message", "complaint", "complaint"),
     ("deferral_slice", "deferral", "deferral"),
+    ("edocument_despatch", "stock_delivery", "stock_delivery"),
+    ("edocument_draft_line", "draft", "edocument_draft"),
     ("expense_advance_use", "advance", "expense_advance"),
     ("expense_line", "claim", "expense_claim"),
     ("expense_reinvoice", "claim", "expense_claim"),
@@ -450,6 +488,7 @@ const REACHED_THROUGH: &[(&str, &str, &str)] = &[
     ("iys_evidence", "company", "company"),
     ("key_result_value", "key_result", "key_result"),
     ("meal_mark", "menu", "menu_day"),
+    ("payment_try", "payment", "payment_transaction"),
     ("payroll_line", "run", "payroll_run"),
     ("payroll_month", "company", "company"),
     ("portal_code", "link", "portal_link"),
@@ -496,6 +535,9 @@ const REACHED_THROUGH: &[(&str, &str, &str)] = &[
     ("stock_location", "warehouse", "stock_warehouse"),
     ("stock_on_hand", "location", "stock_location"),
     ("stock_operation_type", "warehouse", "stock_warehouse"),
+    ("repair_goods", "repair_order", "repair_order"),
+    ("repair_quote", "repair_order", "repair_order"),
+    ("repair_removed", "repair_order", "repair_order"),
     ("stock_order_shipping", "sales_order", "sales_order"),
     ("stock_package", "location", "stock_location"),
     ("stock_package_line", "package", "stock_package"),
@@ -507,6 +549,7 @@ const REACHED_THROUGH: &[(&str, &str, &str)] = &[
     ("stock_route", "warehouse", "stock_warehouse"),
     ("stock_rule", "route", "stock_route"),
     ("stock_transfer_line", "transfer", "stock_transfer"),
+    ("subcontract_return", "order", "subcontract_order"),
     ("supplier_bill_draft", "company", "company"),
     ("tax_tag_pending", "company", "company"),
     ("tax_tag_rewrite", "company", "company"),
@@ -600,6 +643,47 @@ pub async fn reads_record(handle: &Handle, kind: &str, id: &str) -> Result<Optio
         return Ok(None);
     }
     Ok(Some(of_record(handle, table_of(kind), id).await?))
+}
+
+/// The company of each of these records of one tagged kind, read at once, for
+/// an upgrade that gives rows the company of what they name by text. A record
+/// that is gone, or whose table this workspace does not have, is not in the
+/// answer.
+pub async fn of_records(
+    handle: &Handle,
+    kind: &str,
+    ids: Vec<String>,
+) -> Result<Vec<(String, String)>> {
+    let table = table_of(kind);
+    if ids.is_empty() || !TAGGED.contains(&table) || table.starts_with("crm_") {
+        return Ok(Vec::new());
+    }
+    let found: surrealdb::Result<Vec<Value>> = handle
+        .conn()
+        .query(
+            "LET $rows = array::map($ids, |$id| type::record($table, $id));
+             SELECT record::id(id) AS id,
+                    record::id(company ?? type::record('company', 'the')) AS company
+             FROM $rows;",
+        )
+        .bind(("table", table.to_string()))
+        .bind(("ids", ids))
+        .await
+        .and_then(|mut response| response.take(1));
+    let rows = match found {
+        Ok(rows) => rows,
+        Err(err) if crate::activities::missing_table(&err.to_string()) => Vec::new(),
+        Err(err) => return Err(AppError::from(err)),
+    };
+    Ok(rows
+        .iter()
+        .filter_map(|row| {
+            Some((
+                row["id"].as_str()?.to_string(),
+                row["company"].as_str()?.to_string(),
+            ))
+        })
+        .collect())
 }
 
 /// Whether the wall says whose a record of this kind is: its table is

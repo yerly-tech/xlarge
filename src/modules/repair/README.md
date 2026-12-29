@@ -11,7 +11,7 @@ open, repaired once with the books told and invoiced once.
 | Group | commercial |
 | Depends on | partners, products, tax, currency, stock; uses sales and invoice |
 | Adds to | `product`: `repair_warranty_months` |
-| Schema version | 2 |
+| Schema version | 3 |
 
 ## The rules the database keeps
 
@@ -21,6 +21,8 @@ open, repaired once with the books told and invoiced once.
 - Its lines change while it is open; repaired or cancelled, nothing changes
   but the invoice it is given once; it is never deleted.
 - A product's warranty months are 0 to 120.
+- An order belongs to the company of the shelf its parts come from (spec 189);
+  its quote, its removed parts and its product's trip are read through it.
 - Every write names the version it read.
 
 ## The rules in Rust

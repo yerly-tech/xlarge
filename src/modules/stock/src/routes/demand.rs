@@ -331,19 +331,8 @@ async fn dropship_traced(handle: &Handle, code: &str) -> Result<bool> {
 }
 
 async fn place_coded(handle: &Handle, kind: &str, missing: &'static str) -> Result<String> {
-    let mut response = handle
-        .conn()
-        .query(
-            "SELECT VALUE code FROM stock_location
-             WHERE kind = $kind AND archived = false ORDER BY code LIMIT 1",
-        )
-        .bind(("kind", kind.to_string()))
-        .await
-        .map_err(AppError::from)?;
-    let found: Vec<String> = response.take(0).map_err(AppError::from)?;
-    found
-        .into_iter()
-        .next()
+    crate::actions::first_outside(handle, kind)
+        .await?
         .ok_or_else(|| AppError::new(missing))
 }
 

@@ -183,8 +183,22 @@ async fn loyalty_minor_units(handle: &Handle, row: &OldLoyaltyDiscount) -> Resul
 /// Bring one tenant's database up to this module's schema version.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
-    let applied = schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await?;
-    schema::backfill(handle, &manifest, 1, convert_discounts(handle)).await?;
+    // The company of a team or a target from before is what it names: the
+    // default fill would send every one to `company:the`.
+    let applied = schema::apply_leaving(
+        handle,
+        &manifest.key,
+        manifest.schema_version,
+        SCHEMA,
+        &[("sales_team_on", "company"), ("sales_target", "company")],
+    )
+    .await?;
+    schema::backfill(handle, &manifest, 1, async {
+        convert_discounts(handle).await?;
+        teams::give_old_teams_a_company(handle).await?;
+        targets::give_old_targets_a_company(handle).await
+    })
+    .await?;
     Ok(applied)
 }
 

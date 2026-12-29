@@ -18,6 +18,8 @@
 "edocument.bad_money" = "Prüfen Sie, ob jeder Betrag eine gültige, nicht negative Zahl ist."
 "edocument.name_the_order" = "Nennen Sie die Bestellung, bevor Sie diesen Entwurf bestätigen."
 "edocument.already_confirmed" = "Dieser Entwurf ist bereits eine Lieferantenrechnung."
+"edocument.already_there" = "Das Unternehmen dieser Bestellung hat bereits einen Entwurf dieser Datei. Bestätigen Sie stattdessen jenen Entwurf."
+"edocument.entered_once" = "Die Lieferantenrechnung zu dieser Datei wurde in diesem Arbeitsbereich bereits erfasst und wird nicht noch einmal erfasst. Sie können diesen Entwurf archivieren."
 "edocument.not_wired" = "Diese Fassung hat keine E-Dokument-Verbindung, daher wird nichts gesendet."
 "audit.action.edocument.receive" = "Eingehendes E-Dokument gelesen"
 "audit.action.edocument.confirm" = "E-Dokument auf eine Bestellung bestätigt"

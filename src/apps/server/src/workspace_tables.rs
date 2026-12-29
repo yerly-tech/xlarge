@@ -31,6 +31,11 @@ pub(crate) const WORKSPACE: &[(&str, &str)] = &[
          mail_count meaning_vector number_series retry_key script_claim",
     ),
     (
+        "A row two writes meet on, so that one waits for the other. Its id says what they \
+         meet on, a company's year or journal among them, and no person reads it.",
+        "journal_watermark loyalty_present_gate payroll_year",
+    ),
+    (
         "The workspace's own settings, menus and words, the same for every company.",
         "activity_plan activity_plan_line activity_type approval_delegation \
          approval_policy branding chat_rule connector connector_setting custom_field \
@@ -67,14 +72,19 @@ pub(crate) const WORKSPACE: &[(&str, &str)] = &[
     (
         "The assistant's settings, and each person's own conversations with it.",
         "agent_conversation agent_incident agent_instructions agent_keeping agent_key \
-         agent_memory agent_model agent_turn company_model_usage proposal",
+         agent_memory agent_model agent_turn company_model_usage",
+    ),
+    (
+        "What the assistant asks a person to allow. It keeps the company it was asked in, \
+         and the platform shows and settles it by that company's people.",
+        "proposal",
     ),
     (
         "One chart of accounts, one calendar of periods and one set of budgets for the \
          workspace. An entry in them is its company's.",
-        "account analytic_account analytic_distribution analytic_model analytic_plan \
-         budget budget_key budget_line fiscal_period fiscal_period_key journal_watermark \
-         kpi kpi_month ledger_backfill_active period_exception posting_profile",
+        "account analytic_account analytic_model analytic_plan \
+         budget budget_key budget_line fiscal_period fiscal_period_key \
+         kpi kpi_month period_exception posting_profile",
     ),
     (
         "Tax, price and payment definitions every company's documents copy from.",
@@ -88,13 +98,13 @@ pub(crate) const WORKSPACE: &[(&str, &str)] = &[
     (
         "An upgrade's own mark of how far it came.",
         "invoice_figures_backfill invoice_payee_backfill invoice_tag_backfill \
-         stock_rebuild",
+         ledger_backfill_active stock_rebuild",
     ),
     (
         "A partner is known to every company of the workspace.",
         "credit_entry credit_purchase credit_wallet invoice_partner logged_mail partner \
          partner_bank partner_merge partner_tag partner_tag_link portal_consent \
-         portal_sign_up portal_sign_up_use purchase_sent supplier_evaluation",
+         portal_sign_up portal_sign_up_use supplier_evaluation",
     ),
     (
         "A product and its units are every company's. What one company has of it is on \
@@ -114,7 +124,7 @@ pub(crate) const WORKSPACE: &[(&str, &str)] = &[
          employment_contract_lock expense_card expense_category handover kiosk_badge \
          leave_accrual leave_accrual_correction leave_allocation leave_balance \
          leave_request leave_type leaving_reason overtime_rule payroll_card payroll_key \
-         payroll_parameter payroll_settings payroll_year personnel_card personnel_school \
+         payroll_parameter payroll_settings personnel_card personnel_school \
          position_skill positions resource_calendar resource_calendar_span resource_leave \
          roster shift skill skill_type team work_entry work_location work_location_rule \
          workplace",
@@ -139,30 +149,44 @@ pub(crate) const WORKSPACE: &[(&str, &str)] = &[
          website_partner wish",
     ),
     (
+        "The workspace signs with one key. Who may sign which kind with which meaning, and \
+         a person's lock after wrong passwords, name no record. A signature is its \
+         record's company's.",
+        "signing_key signing_lock signing_right",
+    ),
+    (
         "One register for the workspace: every company works in it together.",
-        "account_peppol account_peppol_response announcement announcement_read \
+        "announcement announcement_read \
          appointment appointment_settings appointment_slot appointment_taker_day \
-         appointment_type calendar_event calendar_invite card_charge contract \
+         appointment_type calendar_event calendar_invite contract \
          contract_amendment dealer dealer_brand dealer_business dealer_code dealer_key \
          dealer_lead dealer_link dealer_order dealer_price dealer_tier dealer_turn \
          dispatch document document_folder document_folder_lock document_in_folder \
-         document_reading document_revision edocument_despatch edocument_draft \
-         edocument_draft_line erp_import_link event event_answer event_booth \
+         document_reading document_revision erp_import_link event event_answer event_booth \
          event_booth_booking event_booth_hold event_booth_type event_mail event_mail_sent \
          event_pass event_question event_question_answer event_registration event_session \
          event_session_attendance event_speaker event_sponsor event_ticket_key \
          event_ticket_type event_type event_type_mail event_type_question \
-         event_type_ticket feedback_settings loyalty_present_gate lunch_credit lunch_item \
+         event_type_ticket feedback_settings lunch_credit lunch_item \
          lunch_line lunch_menu lunch_order lunch_purse lunch_setting lunch_supplier \
-         meeting meeting_action open_answer open_survey open_survey_day payment_provider \
-         payment_secret payment_transaction payment_try procedure procedure_execution \
-         procedure_execution_step procedure_step repair_goods repair_order repair_quote \
-         repair_removed sales_target sales_team sales_team_member sales_team_on signature \
-         signature_request signing_key signing_lock signing_right sms_message sms_opt_out \
-         sms_secret sms_settings stored_card subcontract_order subcontract_return \
+         meeting meeting_action open_answer open_survey open_survey_day procedure procedure_execution \
+         procedure_execution_step procedure_step sales_team sales_team_member \
+         signature_request sms_message sms_opt_out \
+         sms_secret sms_settings \
          subcontractor subcontractor_link suggestion survey survey_answer survey_answered \
          vehicle vehicle_contract vehicle_driver vehicle_log vehicle_model \
          vehicle_service_type visit visitors_settings",
+    ),
+    (
+        "One set of payment providers for the workspace: one row a provider, switched on \
+         for every company, with one key sealed for all of them. A payment taken through \
+         one is its company's.",
+        "payment_provider payment_secret",
+    ),
+    (
+        "A card kept for the workspace: its token, which any company may charge. The \
+         charge is its company's.",
+        "stored_card",
     ),
     (
         "One management system for the workspace: its audits, risks, incidents, \

@@ -15,11 +15,11 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::page::Page;
 use xlarge_platform::tenant;
 
-struct World {
-    db: Db,
-    handle: Handle,
+pub(crate) struct World {
+    pub(crate) db: Db,
+    pub(crate) handle: Handle,
     owner: Ctx,
-    partner: String,
+    pub(crate) partner: String,
 }
 
 fn d(text: &str) -> Decimal {
@@ -118,7 +118,7 @@ async fn receive(handle: &Handle, by: &str, sku: &str, qty: &str, value: &str) -
 
 /// A pump kept by serial, SN-1 delivered to the customer on 2026-05-13; two
 /// spare parts on the shelf, a seal at 10.00 and a filter at 30.00.
-async fn ready() -> Result<World> {
+pub(crate) async fn ready() -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-13T09:00:00Z").expect("an instant"));

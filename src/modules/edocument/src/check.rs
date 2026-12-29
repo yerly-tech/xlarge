@@ -15,6 +15,8 @@ use std::str::FromStr;
 
 use xlarge_platform::error::{AppError, Result};
 
+use crate::company::TaxNumber;
+
 /// Profiles the invoice file writes.
 const PROFILES: [&str; 5] = [
     "TEMELFATURA",
@@ -133,6 +135,42 @@ pub fn read_incoming(xml: &str, today: NaiveDate) -> Result<Incoming> {
         vat_kurus,
         lines,
     })
+}
+
+/// The numbers a file gives for its buyer: a tax or an identity number, a
+/// VAT number, an electronic address. Each is of the country the buyer's
+/// address names, where it names one.
+pub(crate) fn buyer_numbers(xml: &str) -> Vec<TaxNumber> {
+    let Some(buyer) = between(
+        xml,
+        "<cac:AccountingCustomerParty>",
+        "</cac:AccountingCustomerParty>",
+    ) else {
+        return Vec::new();
+    };
+    let country = between(buyer, "<cac:Country>", "</cac:Country>")
+        .and_then(|country| first_text(country, "IdentificationCode"));
+    let mut numbers = Vec::new();
+    for tag in ["<cbc:ID", "<cbc:CompanyID", "<cbc:EndpointID"] {
+        for rest in buyer.split(tag).skip(1) {
+            if let Some((_, text)) = rest.split_once('>')
+                && rest.starts_with(['>', ' '])
+            {
+                let (tag, _) = rest.split_once('>').unwrap_or_default();
+                // The tax authority's two kinds of number say their own country.
+                let turkish = tag.contains("\"VKN\"") || tag.contains("\"TCKN\"");
+                numbers.push(TaxNumber::new(
+                    text.split('<').next().unwrap_or(""),
+                    if turkish {
+                        Some("TR")
+                    } else {
+                        country.as_deref()
+                    },
+                ));
+            }
+        }
+    }
+    numbers
 }
 
 fn header(xml: &str) -> Result<Checked> {

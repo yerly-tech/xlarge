@@ -3,7 +3,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 
 use xlarge_module_edocument::network::{self, Answering};
 use xlarge_module_edocument::peppol::{
@@ -40,6 +40,13 @@ impl AccessPoint for Fake {
         receiver: &'a Participant,
     ) -> Pin<Box<dyn Future<Output = Result<Vec<Received>>> + Send + 'a>> {
         Box::pin(async move {
+            if receiver.id == TWO_COMPANIES {
+                return Ok(vec![
+                    addressed("T-FIRST", crate::company::FIRST_NUMBER, receiver),
+                    addressed("T-SOUTH", crate::company::SOUTH_NUMBER, receiver),
+                    addressed("T-NOBODY", "9999999999", receiver),
+                ]);
+            }
             Ok(vec![Received {
                 id: "R-1".into(),
                 sender: Participant {
@@ -60,6 +67,7 @@ impl AccessPoint for Fake {
         response: &'a Response,
     ) -> Pin<Box<dyn Future<Output = Result<ResponseMessage>> + Send + 'a>> {
         Box::pin(async move {
+            ANSWERED.lock().expect("answers").push(document.to_string());
             Ok(ResponseMessage {
                 document: document.to_string(),
                 status: response.status().to_string(),
@@ -85,6 +93,47 @@ impl AccessPoint for Fake {
 }
 
 static WIRED: LazyLock<()> = LazyLock::new(|| peppol::wire(&FAKE));
+
+/// The one fake of this binary, for its other tests.
+pub(crate) fn wired() {
+    LazyLock::force(&WIRED);
+}
+
+/// The participant whose documents are addressed to two companies.
+pub(crate) const TWO_COMPANIES: &str = "two-companies";
+
+static ANSWERED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Whether the network was told anything about this document.
+pub(crate) fn answered(document: &str) -> bool {
+    ANSWERED
+        .lock()
+        .expect("answers")
+        .iter()
+        .any(|told| told == document)
+}
+
+/// `INVOICE` under this id, addressed to the buyer with this tax number.
+fn addressed(id: &str, buyer: &str, receiver: &Participant) -> Received {
+    let party = format!(
+        "<cac:AccountingCustomerParty><cac:PartyTaxScheme><cbc:CompanyID>{buyer}</cbc:CompanyID></cac:PartyTaxScheme></cac:AccountingCustomerParty><cac:InvoiceLine>"
+    );
+    Received {
+        id: id.into(),
+        sender: Participant {
+            scheme: "0088".into(),
+            id: "8690000000017".into(),
+        },
+        receiver: receiver.clone(),
+        document_type: "invoice".into(),
+        payload: INVOICE
+            .replace("uuid-pp-1", id)
+            .replace("PP-1", id)
+            .replace("<cac:InvoiceLine>", &party)
+            .into_bytes(),
+        received_at: "2026-11-17T08:00:00Z".into(),
+    }
+}
 
 async fn ready() -> Result<xlarge_platform::db::Handle> {
     let db = Db::in_memory().await?;

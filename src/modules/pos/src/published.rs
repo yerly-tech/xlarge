@@ -222,7 +222,7 @@ pub async fn kiosk_order(ctx: &Ctx, token: &str, input: KioskAsk) -> Result<Kios
         let sold: Vec<Line> = lines.iter().map(as_sold).collect();
         let (_, net, vat) = counter::totals_of(&sold, Decimal::ZERO, places);
         let amount = crate::pay::minor_units(net + vat, places)?;
-        let opened = crate::pay::open_amount(ctx, &id, amount).await?;
+        let opened = crate::pay::open_amount(ctx, &till, &id, amount).await?;
         (opened.payment, opened.link, amount)
     } else {
         (String::new(), String::new(), 0)

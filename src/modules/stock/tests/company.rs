@@ -912,7 +912,7 @@ async fn a_transfer_stays_with_its_shelves_company() -> Result<()> {
         )
         .await
         .expect_err("a transfer between another company's shelves");
-    assert_eq!(started.code, "identity.not_in_company");
+    assert_eq!(started.code, "stock.no_such_location");
     let reading = only_the.handle().company_read();
     let seen: Vec<String> = reading
         .conn()
@@ -1408,7 +1408,12 @@ async fn a_stocktake_stays_with_its_shelfs_company() -> Result<()> {
             .call(&only_the, action, input.clone())
             .await
             .expect_err(action);
-        assert_eq!(refused.code, "stock.no_such_count", "{action} {input}");
+        // A shelf that is named is looked for before the stocktake.
+        let missing = match input.get("place") {
+            Some(_) => "stock.no_such_location",
+            None => "stock.no_such_count",
+        };
+        assert_eq!(refused.code, missing, "{action} {input}");
     }
     let opened = registry
         .call(
@@ -1418,7 +1423,7 @@ async fn a_stocktake_stays_with_its_shelfs_company() -> Result<()> {
         )
         .await
         .expect_err("a stocktake of another company's shelf");
-    assert_eq!(opened.code, "identity.not_in_company");
+    assert_eq!(opened.code, "stock.no_such_location");
     let own = registry
         .call(&only_the, "stock.open_count", json!({ "place": "STOCK" }))
         .await?;
@@ -2739,7 +2744,7 @@ async fn a_new_shelf_belongs_to_its_parents_or_its_makers_company() -> Result<()
         )
         .await
         .expect_err("a shelf of the other company");
-    assert_eq!(refused.code, "identity.not_in_company");
+    assert_eq!(refused.code, "stock.no_such_location");
     let product = xlarge_module_products::published::by_sku(&handle, "ACID-1")
         .await?
         .expect("a product")
@@ -2776,7 +2781,7 @@ async fn a_new_shelf_belongs_to_its_parents_or_its_makers_company() -> Result<()
         )
         .await
         .expect_err("a shelf under another company's");
-    assert_eq!(sneaked.code, "identity.not_in_company");
+    assert_eq!(sneaked.code, "stock.no_such_location");
     let made: Vec<String> = handle
         .conn()
         .query("SELECT VALUE code FROM stock_location WHERE code = 'SNEAK'")
@@ -2792,7 +2797,7 @@ async fn a_new_shelf_belongs_to_its_parents_or_its_makers_company() -> Result<()
         .call(&only_south, "stock.update_location", change.clone())
         .await
         .expect_err("a southern shelf under the first company's");
-    assert_eq!(moved.code, "identity.not_in_company");
+    assert_eq!(moved.code, "stock.no_such_location");
     let moved = registry
         .call(&south, "stock.update_location", change)
         .await
@@ -2812,7 +2817,7 @@ async fn a_new_shelf_belongs_to_its_parents_or_its_makers_company() -> Result<()
         )
         .await
         .expect_err("a first-company shelf under a southern one");
-    assert_eq!(under_the.code, "identity.not_in_company");
+    assert_eq!(under_the.code, "stock.no_such_location");
 
     // A company with no warehouse has nowhere to put a shelf.
     identity::add_company(
@@ -3070,7 +3075,7 @@ async fn routing_transfer_counts_only_internal_shelves() -> Result<()> {
             .call(&south, action, json!({"from":"SOUTH-STOCK","to":"STOCK"}))
             .await
             .expect_err("two companies");
-        assert_eq!(refused.code, "stock.other_company");
+        assert_eq!(refused.code, "stock.no_such_location");
         let rows = approval::waiting_under_with_company(&handle, &subject).await?;
         assert_eq!(rows.len(), if action == "stock.transfer" { 6 } else { 0 });
         assert!(rows.iter().all(|row| row.company == "south"));
@@ -3435,6 +3440,454 @@ async fn a_shelf_and_what_is_on_it_are_not_there_for_the_other_company() -> Resu
         ] {
             registry.call(who, action, asked).await?;
         }
+    }
+    Ok(())
+}
+
+/// A place, a warehouse's routes and its kinds of work, asked by a person of
+/// one company about the other's.
+#[tokio::test]
+async fn a_place_and_a_warehouse_s_routes_are_not_there_for_the_other_company() -> Result<()> {
+    let (db, handle, _owner) = workspace().await?;
+    let mut registry = Registry::new();
+    registry.add(actions::definitions())?;
+    handle
+        .conn()
+        .query("CREATE type::record('company', 'south') SET name = 'South'")
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let first = person_of(&db, &handle, &["the"]).await?;
+    let south = person_of(&db, &handle, &["south"]).await?;
+    registry
+        .call(
+            &south,
+            "stock.add_warehouse",
+            json!({ "code": "SOUTH", "name": "South depot" }),
+        )
+        .await?;
+    for (who, code) in [(&first, "ANA"), (&south, "SOUTH")] {
+        let asked = json!({ "code": code, "receiptSteps": 2, "deliverySteps": 2 });
+        registry
+            .call(who, "stock.set_warehouse_flow", asked)
+            .await?;
+    }
+    let place = async |code: &str| -> Result<(String, i64)> {
+        let mut found = handle
+            .conn()
+            .query(
+                "SELECT VALUE record::id(id) FROM stock_location WHERE code = $code;
+                 SELECT VALUE version FROM stock_location WHERE code = $code;",
+            )
+            .bind(("code", code.to_string()))
+            .await
+            .map_err(AppError::from)?;
+        let ids: Vec<String> = found.take(0).map_err(AppError::from)?;
+        let versions: Vec<i64> = found.take(1).map_err(AppError::from)?;
+        Ok((ids[0].clone(), versions[0]))
+    };
+    let mut wrong = Vec::new();
+    for (who, warehouse, shelf) in [(&first, "SOUTH", "SOUTH-STOCK"), (&south, "ANA", "STOCK")] {
+        let (id, version) = place(shelf).await?;
+        for row in [
+            (
+                "stock.location",
+                json!({ "id": "THEIRS" }),
+                id.as_str(),
+                "stock.no_such_location",
+            ),
+            (
+                "stock.update_location",
+                json!({ "id": "THEIRS", "version": version, "name": "Renamed" }),
+                id.as_str(),
+                "stock.no_such_location",
+            ),
+        ] {
+            wrong.extend(wrongly_refused(&registry, who, row).await);
+        }
+        for (action, asked) in [
+            ("stock.locations", json!({})),
+            ("stock.shelves", json!({})),
+            ("stock.move_locations", json!({})),
+        ] {
+            let told = registry.call(who, action, asked).await?.to_string();
+            if told.contains(&id) {
+                wrong.push(format!("{action} shows {shelf}"));
+            }
+        }
+        for action in ["stock.routes", "stock.operation_types"] {
+            let asked = json!({ "warehouse": warehouse });
+            let told = registry.call(who, action, asked).await?;
+            let rows = told.as_array().or_else(|| told["rows"].as_array());
+            let rows = rows.map_or(0, Vec::len);
+            if rows > 0 {
+                wrong.push(format!("{action} shows {rows} rows of {warehouse}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// A workspace of schema version 54: a place outside the stock stands on no
+/// warehouse, or on the first company's, whoever made it. The upgrade gives it
+/// to the one company whose moves, transfers in steps or kinds of work name it,
+/// once.
+#[tokio::test]
+async fn an_outside_place_from_before_is_the_company_s_that_uses_it() -> Result<()> {
+    let (db, handle, _owner) = workspace().await?;
+    let mut registry = Registry::new();
+    registry.add(actions::definitions())?;
+    let run = async |sql: &str| -> Result<()> {
+        handle
+            .conn()
+            .query(sql.to_string())
+            .await
+            .and_then(|response| response.check())
+            .map(|_| ())
+            .map_err(AppError::from)
+    };
+    run("CREATE type::record('company', 'south') SET name = 'South'").await?;
+    let first = person_of(&db, &handle, &["the"]).await?;
+    let south = person_of(&db, &handle, &["south"]).await?;
+    registry
+        .call(
+            &south,
+            "stock.add_warehouse",
+            json!({ "code": "SOUTH", "name": "South depot" }),
+        )
+        .await?;
+    run(
+        "FOR $one IN [['S-USED', 'supplier'], ['S-HOUSED', 'supplier'], ['S-WORK', 'customer'],
+                     ['S-PICK', 'supplier'], ['F-USED', 'supplier'], ['BOTH', 'supplier'],
+                     ['BOTH-PICK', 'supplier'], ['UNUSED', 'supplier']] {
+             CREATE stock_location SET code = $one[0], name = $one[0], kind = $one[1],
+                 issues_to_work = $one[1] = 'customer';
+         };
+         UPDATE stock_location SET warehouse = stock_warehouse:ana, version += 1
+             WHERE code = 'S-HOUSED';
+         UPDATE stock_operation_type SET
+                 destination = (SELECT VALUE id FROM stock_location WHERE code = 'S-WORK')[0]
+             WHERE warehouse.code = 'SOUTH' AND code = 'OUT';
+         FOR $one IN [['S-PICK', 'south'], ['BOTH-PICK', 'south'], ['BOTH-PICK', 'the']] {
+             CREATE stock_picking SET code = string::concat($one[0], $one[1]), origin = 'R-1',
+                 operation = 'receipt', source = $one[0], destination = 'SOUTH-STOCK',
+                 company = type::record('company', $one[1]);
+         };",
+    )
+    .await?;
+    for (from, to) in [
+        ("S-USED", "SOUTH-STOCK"),
+        ("S-HOUSED", "SOUTH-STOCK"),
+        ("SUPPLIER", "SOUTH-STOCK"),
+        ("F-USED", "STOCK"),
+        ("BOTH", "STOCK"),
+        ("BOTH", "SOUTH-STOCK"),
+    ] {
+        let who = if to == "STOCK" { &first } else { &south };
+        actions::move_stock(
+            &handle,
+            who.actor(),
+            "receipt",
+            serde_json::from_value(json!({ "sku": "ACID-1", "from": from, "to": to, "qty": "1" }))
+                .expect("a move"),
+            "2026-12-01",
+        )
+        .await?;
+    }
+    let placed = async || -> Result<Vec<String>> {
+        let mut response = handle
+            .conn()
+            .query(
+                "SELECT VALUE string::concat(code, ' ', warehouse.code ?? '-', ' ', <string> version)
+                 FROM stock_location WHERE kind != 'internal'",
+            )
+            .await
+            .map_err(AppError::from)?;
+        let mut found: Vec<String> = response.take(0).map_err(AppError::from)?;
+        found.sort();
+        Ok(found)
+    };
+    // The same file again gives nobody anything: the pass is the upgrade's.
+    run("UPDATE _schema_version:stock SET version = 54, fingerprint = NONE").await?;
+    xlarge_module_stock::migrate(&handle).await?;
+    let given = placed().await?;
+    for (code, warehouse) in [
+        ("S-USED", "SOUTH"),
+        ("S-HOUSED", "SOUTH"),
+        ("S-WORK", "SOUTH"),
+        ("S-PICK", "SOUTH"),
+        ("F-USED", "ANA"),
+        ("BOTH", "ANA"),
+        ("BOTH-PICK", "ANA"),
+        ("UNUSED", "ANA"),
+        ("SUPPLIER", "ANA"),
+        ("CUSTOMER", "ANA"),
+        ("PRODUCTION", "ANA"),
+        ("COUNT", "ANA"),
+        ("SCRAP", "ANA"),
+    ] {
+        let there = format!("{code} {warehouse} ");
+        assert!(
+            given.iter().any(|row| row.starts_with(&there)),
+            "{there}: {given:?}"
+        );
+    }
+    run("UPDATE _schema_version:stock SET fingerprint = NONE").await?;
+    xlarge_module_stock::migrate(&handle).await?;
+    assert_eq!(placed().await?, given);
+    // South receives from its own, and the first company is not shown it.
+    let receive =
+        |from: &str, to: &str| json!({ "sku": "ACID-1", "from": from, "to": to, "qty": "1" });
+    registry
+        .call(&south, "stock.receive", receive("S-USED", "SOUTH-STOCK"))
+        .await?;
+    let refused = registry
+        .call(&first, "stock.receive", receive("S-USED", "STOCK"))
+        .await
+        .expect_err("South's");
+    assert_eq!(refused.code, "stock.no_such_location");
+    Ok(())
+}
+
+/// Every action that takes a place by its code or its id, asked about the other
+/// company's: answered as for a place that is not there, and nothing written.
+/// The places every company uses stay in reach, told without the warehouse
+/// they stand on, and are changed by the company they stand in alone. Somebody
+/// of both and the server's own handle lose nothing.
+#[tokio::test]
+async fn a_place_is_asked_for_in_its_warehouse_s_company() -> Result<()> {
+    let (db, handle, _owner) = workspace().await?;
+    transfers::ensure_transit_place(&handle).await?;
+    let mut registry = Registry::new();
+    registry.add(actions::definitions())?;
+    handle
+        .conn()
+        .query("CREATE type::record('company', 'south') SET name = 'South'")
+        .await
+        .and_then(|response| response.check())
+        .map_err(AppError::from)?;
+    let first = person_of(&db, &handle, &["the"]).await?;
+    let south = person_of(&db, &handle, &["south"]).await?;
+    let both = person_of(&db, &handle, &["the", "south"]).await?;
+    registry
+        .call(
+            &south,
+            "stock.add_warehouse",
+            json!({ "code": "SOUTH", "name": "South depot" }),
+        )
+        .await?;
+    for (who, code) in [(&first, "ANA"), (&south, "SOUTH")] {
+        let asked = json!({ "code": code, "receiptSteps": 1, "deliverySteps": 1 });
+        registry
+            .call(who, "stock.set_warehouse_flow", asked)
+            .await?;
+    }
+    let all = async || -> Result<Option<String>> {
+        let mut response = handle
+            .conn()
+            .query(
+                "RETURN <string>[(SELECT * FROM stock_location ORDER BY id),
+                    (SELECT * FROM stock_move ORDER BY id), (SELECT * FROM stock_count ORDER BY id),
+                    (SELECT * FROM stock_count_line ORDER BY id), (SELECT * FROM stock_transfer ORDER BY id)]",
+            )
+            .await
+            .map_err(AppError::from)?;
+        response.take(0).map_err(AppError::from)
+    };
+
+    // Each company's own goods, received from the suppliers' place and given
+    // out to production.
+    let mut counts_of = Vec::new();
+    for (who, own) in [(&first, "STOCK"), (&south, "SOUTH-STOCK")] {
+        for (action, asked) in [
+            (
+                "stock.receive",
+                json!({ "sku": "ACID-1", "from": "SUPPLIER", "to": own, "qty": "5", "value": "10" }),
+            ),
+            (
+                "stock.issue",
+                json!({ "sku": "ACID-1", "from": own, "to": "PRODUCTION", "qty": "1" }),
+            ),
+        ] {
+            registry.call(who, action, asked).await?;
+        }
+        let count = registry
+            .call(who, "stock.open_count", json!({ "place": own }))
+            .await?;
+        counts_of.push(count["id"].clone());
+    }
+
+    let before = all().await?;
+    let mut wrong = Vec::new();
+    for (who, own, theirs, count) in [
+        (&first, "STOCK", "SOUTH-STOCK", &counts_of[0]),
+        (&south, "SOUTH-STOCK", "STOCK", &counts_of[1]),
+    ] {
+        let goods =
+            |from: &str, to: &str| json!({ "sku": "ACID-1", "from": from, "to": to, "qty": "1" });
+        for (action, asked) in [
+            ("stock.receive", goods("SUPPLIER", "THEIRS")),
+            ("stock.issue", goods("THEIRS", "PRODUCTION")),
+            ("stock.scrap", goods("THEIRS", "SCRAP")),
+            ("stock.transfer", goods("THEIRS", own)),
+            ("stock.transfer", goods(own, "THEIRS")),
+            ("stock.ask_to_adjust", goods("COUNT", "THEIRS")),
+            ("stock.ask_to_adjust", goods("THEIRS", "COUNT")),
+            ("stock.new_transfer", json!({ "from": own, "to": "THEIRS" })),
+            ("stock.new_transfer", json!({ "from": "THEIRS", "to": own })),
+            ("stock.open_count", json!({ "place": "THEIRS" })),
+            (
+                "stock.count_line",
+                json!({ "id": count, "sku": "ACID-1", "place": "THEIRS", "counted": "1" }),
+            ),
+            (
+                "stock.add_location",
+                json!({ "code": "UNDER", "name": "Under", "kind": "internal", "parent": "THEIRS" }),
+            ),
+        ] {
+            let row = (action, asked, theirs, "stock.no_such_location");
+            wrong.extend(wrongly_refused(&registry, who, row).await);
+        }
+        for named in [json!({}), json!({ "query": "STOCK" })] {
+            for (action, reaches) in [
+                ("stock.locations", 6),
+                ("stock.move_locations", 4),
+                ("stock.shelves", 0),
+            ] {
+                let told = registry.call(who, action, named.clone()).await?;
+                let rows = told["rows"].as_array().cloned().unwrap_or_default();
+                let codes: Vec<&str> = rows.iter().filter_map(|row| row["code"].as_str()).collect();
+                assert!(codes.contains(&own), "{action}: {codes:?}");
+                if codes.contains(&theirs) {
+                    wrong.push(format!("{action} shows {theirs}"));
+                }
+                let outside = rows.iter().filter(|row| row["kind"] != "internal").count();
+                if named == json!({}) && outside != reaches {
+                    wrong.push(format!(
+                        "{action} reaches {outside} places outside: {codes:?}"
+                    ));
+                }
+            }
+        }
+        // Nobody named a warehouse: one's own.
+        let routes = registry.call(who, "stock.routes", json!({})).await?;
+        assert!(
+            routes.as_array().is_some_and(|rows| !rows.is_empty()),
+            "{routes}"
+        );
+        assert!(
+            !routes.to_string().contains(&format!("\"{theirs}\"")),
+            "{routes}"
+        );
+        let types = registry
+            .call(who, "stock.operation_types", json!({}))
+            .await?;
+        assert_eq!(types["rows"].as_array().map(Vec::len), Some(4), "{types}");
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert_eq!(all().await?, before, "a refused write wrote");
+
+    // The suppliers' place: South reads it, not where it stands, and does not
+    // rename it. The first company does.
+    let supplier = actions::locations(&handle, page())
+        .await?
+        .rows
+        .into_iter()
+        .find(|row| row.code == "SUPPLIER")
+        .expect("the suppliers' place");
+    assert_eq!(supplier.warehouse.as_deref(), Some("ANA"));
+    let seen = actions::location(south.handle(), &supplier.id).await?;
+    assert_eq!((seen.warehouse, seen.path.as_str()), (None, "SUPPLIER"));
+    let seen = actions::location(first.handle(), &supplier.id).await?;
+    assert_eq!(seen.warehouse.as_deref(), Some("ANA"));
+    let rename = json!({ "id": supplier.id, "version": supplier.version, "name": "Sources" });
+    let refused = registry
+        .call(&south, "stock.update_location", rename.clone())
+        .await
+        .expect_err("a place that stands in the first company");
+    assert_eq!(refused.code, "stock.place_is_shared");
+    registry
+        .call(&first, "stock.update_location", rename)
+        .await?;
+
+    // A place of South's outside the stock is South's, and goods come from it.
+    let made = registry
+        .call(
+            &south,
+            "stock.add_location",
+            json!({ "code": "AAA", "name": "A supplier", "kind": "supplier" }),
+        )
+        .await?;
+    assert_eq!(made["warehouse"], json!("SOUTH"), "{made}");
+    for (who, there) in [(&south, true), (&both, true), (&first, false)] {
+        let id = made["id"].as_str().expect("an id");
+        assert_eq!(actions::location(who.handle(), id).await.is_ok(), there);
+    }
+    // It is the first by code, and not where the first company's goods come from.
+    for (who, own) in [(&first, "STOCK"), (&south, "SOUTH-STOCK")] {
+        published::receive(
+            who.handle(),
+            who.actor(),
+            xlarge_module_stock::published::Receiving {
+                sku: "ACID-1".into(),
+                lot: None,
+                produced_on: None,
+                expires_on: None,
+                to: own.into(),
+                qty: d("1"),
+                unit: None,
+                value: d("2"),
+                reference: "R".into(),
+                rate: None,
+                variant: None,
+            },
+            "2026-12-01",
+        )
+        .await?;
+    }
+
+    // Somebody of both and the server have every place, route and kind of work.
+    for who in [both.handle(), &handle] {
+        let codes: Vec<String> = actions::locations(who, page())
+            .await?
+            .rows
+            .into_iter()
+            .map(|row| row.code)
+            .collect();
+        for code in ["STOCK", "SOUTH-STOCK", "SUPPLIER", "TRANSIT", "AAA"] {
+            assert!(codes.iter().any(|have| have == code), "{code}: {codes:?}");
+        }
+        for code in ["ANA", "SOUTH"] {
+            assert!(!routes::rules_of(who, code).await?.is_empty());
+            let types = warehouses::operation_types(who, page(), Some(code)).await?;
+            assert_eq!(types.rows.len(), 4);
+        }
+        assert_eq!(
+            warehouses::operation_types(who, page(), None)
+                .await?
+                .rows
+                .len(),
+            8
+        );
+    }
+    // And between the two companies' shelves they are told why goods do not
+    // move, by both doors, as before.
+    for (action, asked) in [
+        (
+            "stock.transfer",
+            json!({ "sku": "ACID-1", "from": "STOCK", "to": "SOUTH-STOCK", "qty": "1" }),
+        ),
+        (
+            "stock.new_transfer",
+            json!({ "from": "STOCK", "to": "SOUTH-STOCK" }),
+        ),
+    ] {
+        let refused = registry
+            .call(&both, action, asked)
+            .await
+            .expect_err("two companies");
+        assert_eq!(refused.code, "stock.other_company", "{action}");
     }
     Ok(())
 }

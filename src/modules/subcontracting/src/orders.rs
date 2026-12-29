@@ -11,8 +11,11 @@
 //! the fee in the order's last write (`subcontract.fee`: 153 against 320 for
 //! the subcontractor). Received once.
 
+use std::collections::BTreeMap;
+
 use rust_decimal::{Decimal, RoundingStrategy};
 use xlarge_platform::books;
+use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -266,12 +269,17 @@ pub async fn revise(ctx: &Ctx, change: SubcontractorChange) -> Result<Subcontrac
 
 // ──────────────────────────────── orders ────────────────────────────────
 
+/// An order of the reader's companies: its shelf's company is its own.
 pub async fn row(handle: &Handle, id: &str) -> Result<OrderRow> {
+    let (open, companies) = company::bound(handle);
     let mut found = handle
+        .company_read()
         .conn()
         .query(format!(
-            "SELECT {FIELDS} FROM type::record('subcontract_order', $id)"
+            "SELECT {FIELDS} FROM type::record('subcontract_order', $id) WHERE {READ_IN}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("id", id.trim().to_string()))
         .await
         .map_err(AppError::from)?;
@@ -339,8 +347,9 @@ pub async fn list(ctx: &Ctx, filter: OrderFilter) -> Result<Listing<OrderRow>> {
         limit: filter.limit.and_then(|limit| u32::try_from(limit).ok()),
         query: filter.query.clone(),
     };
-    let mut conditions: Vec<&'static str> = Vec::new();
+    let mut conditions: Vec<&'static str> = vec![READ_IN];
     let mut binds = page.query_binds();
+    company::extend_binds(ctx.handle(), &mut binds);
     if let Some(state) = tidy(filter.state).filter(|state| state != "all") {
         conditions.push("state = $state");
         binds.push(("state", serde_json::json!(state)));
@@ -367,6 +376,42 @@ pub async fn list(ctx: &Ctx, filter: OrderFilter) -> Result<Listing<OrderRow>> {
     .await
 }
 
+/// The company of the orders from before they kept one, given once: their
+/// shelf's, or the first where the shelf is gone.
+pub(crate) async fn give_old_orders_a_company(handle: &Handle) -> Result<()> {
+    let mut response = handle
+        .conn()
+        .query(
+            "RETURN array::distinct(
+                     (SELECT VALUE shelf FROM subcontract_order WHERE company = NONE))",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let shelves: Vec<String> = response.take(0).map_err(AppError::from)?;
+    if shelves.is_empty() {
+        return Ok(());
+    }
+    let mut given: BTreeMap<String, String> = BTreeMap::new();
+    if xlarge_platform::registry::tells_companies_apart(handle).await? {
+        for shelf in shelves {
+            let company = xlarge_module_stock::published::company_of_shelf(handle, &shelf).await?;
+            if let Some(company) = company {
+                given.insert(shelf, company);
+            }
+        }
+    }
+    handle
+        .guarded(
+            "UPDATE subcontract_order SET
+                 company = type::record('company', $given[shelf] ?? 'the'), version = version + 1
+                 WHERE company = NONE;",
+        )
+        .bind("given", given)
+        .run()
+        .await?;
+    Ok(())
+}
+
 async fn the_series(handle: &Handle) -> Result<()> {
     series::ensure(
         handle,
@@ -382,7 +427,8 @@ async fn the_series(handle: &Handle) -> Result<()> {
     .map(|_| ())
 }
 
-/// A new order, a draft, numbered, to a subcontractor in use.
+/// A new order, a draft, numbered, to a subcontractor in use. It belongs to
+/// the company of the shelf the components leave.
 pub async fn create(ctx: &Ctx, input: NewOrder) -> Result<Order> {
     let handle = ctx.handle();
     let sub = subcontractor(handle, &input.subcontractor).await?;
@@ -409,6 +455,15 @@ pub async fn create(ctx: &Ctx, input: NewOrder) -> Result<Order> {
             .await?
             .ok_or_else(|| AppError::new("subcontracting.no_shelf").on_field("shelf"))?,
     };
+    let company = xlarge_module_stock::published::company_of_shelf(handle, &shelf).await?;
+    let company = company::write_company(handle, company.as_deref())?;
+    // The order's company opens it with the bill it is made by.
+    let bill_of = company::reads_record(handle, "mfg_bill", &bill.id)
+        .await?
+        .flatten();
+    if bill_of.is_some_and(|of| of != company) {
+        return Err(AppError::new("subcontracting.bill_of_another_company").on_field("bill"));
+    }
     the_series(handle).await?;
     let period = series::period_now(handle, SERIES, ctx.timezone()).await?;
     let take = series::taking(SERIES, &period, "code")?;
@@ -418,11 +473,13 @@ pub async fn create(ctx: &Ctx, input: NewOrder) -> Result<Order> {
         .guarded(format!(
             "{take}
              CREATE type::record('subcontract_order', $id) SET code = $code,
+                 company = type::record('company', $company),
                  subcontractor = type::record('subcontractor', $sub), bill = $bill, sku = $sku,
                  qty = <decimal> $qty, fee = <decimal> $fee, shelf = $shelf, note = $note ?? NONE,
                  created_by = type::record('app_user', $me);"
         ))
         .bind("id", &id)
+        .bind("company", company)
         .bind("sub", &sub.id)
         .bind("bill", &bill.id)
         .bind("sku", &bill.sku)
@@ -807,6 +864,10 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
         return Err(err);
     }
     let entry = books::statement();
+    let company = company::reads_record(handle, "subcontract_order", &was.id)
+        .await?
+        .flatten();
+    let company = company::write_company(handle, company.as_deref())?;
     handle
         .guarded(format!(
             "LET $moved = (UPDATE type::record('subcontract_order', $id) SET state = 'received',
@@ -824,6 +885,7 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
         .bind("lot", lot)
         .bind("fee", fee.to_string())
         .bind("books_document", format!("subcontract_order:{}", was.id))
+        .bind("books_company", company)
         .bind("books_kind", books::kind::SUBCONTRACT_FEE)
         .bind("books_day", &day)
         .bind("books_reference", &was.code)

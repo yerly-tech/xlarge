@@ -125,6 +125,51 @@ pub async fn fiscal_of(handle: &Handle, id: &str) -> Result<Option<Fiscal>> {
     Ok(found)
 }
 
+/// A partner's tax number, and the country it is of where the partner says one.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, SurrealValue)]
+pub struct TaxNumber {
+    pub tax_number: String,
+    pub country: Option<String>,
+}
+
+/// The tax number filled in on this partner's screen; of a partner joined to
+/// another, on the screen of the one that was kept. None when there is none, no
+/// such partner, or no partner table in this database yet.
+pub async fn tax_number_of(handle: &Handle, id: &str) -> Result<Option<TaxNumber>> {
+    if !tables_ready(handle).await? {
+        return Ok(None);
+    }
+    let mut id = id.trim().to_string();
+    // Joined to one that was joined in turn: each step is an older partner.
+    let mut seen = std::collections::BTreeSet::new();
+    while seen.insert(id.clone()) {
+        let mut response = handle
+            .conn()
+            .query(
+                "SELECT VALUE record::id(merged_into) FROM type::record('partner', $id)
+                 WHERE merged_into != NONE",
+            )
+            .bind(("id", id.clone()))
+            .await
+            .map_err(AppError::from)?;
+        let kept: Option<String> = response.take(0).map_err(AppError::from)?;
+        match kept {
+            Some(kept) => id = kept,
+            None => break,
+        }
+    }
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT tax_number, country FROM type::record('partner', $id)
+             WHERE tax_number != NONE",
+        )
+        .bind(("id", id))
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
+}
+
 fn one_gln(found: Vec<Option<String>>) -> Option<String> {
     found
         .into_iter()

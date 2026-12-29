@@ -4,8 +4,13 @@
 use super::CAN_FINISH;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company::{READ_IN, bound};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
+
+/// The company wall of an order of PayTR's: its payment's company. Read it on
+/// the editor connection, as no company session opens `payment_try`.
+pub(super) const THROUGH_PAYMENT: &str = "($xl_open = true OR record::id(payment.company ?? type::record('company', 'the')) IN $xl_companies)";
 
 #[derive(Debug, Deserialize, SurrealValue)]
 pub(super) struct Held {
@@ -17,13 +22,17 @@ pub(super) struct Held {
 }
 
 pub(super) async fn held(handle: &Handle, id: &str) -> Result<Held> {
+    let (open, companies) = bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(id) AS id, state, amount_kurus, provider, provider_ref
-             FROM ONLY type::record('payment_transaction', $id)",
-        )
+             FROM type::record('payment_transaction', $id) WHERE {READ_IN}"
+        ))
         .bind(("id", id.trim().to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let found: Option<Held> = response.take(0).map_err(AppError::from)?;
@@ -65,36 +74,42 @@ pub(super) struct Settled {
     pub(super) can_finish: bool,
 }
 
+/// Read on the editor connection: whether it can be finished asks its order
+/// (`payment_try`), which no company session opens.
 pub(super) async fn settled(handle: &Handle, id: &str) -> Result<Settled> {
+    let (open, companies) = bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, state, amount_kurus, currency, fee_kurus, provider,
                     document_kind, document_id, advance_due, invoice_payment, fee_profile, fee_posted,
                     done_on, test, version, ({CAN_FINISH}) AS can_finish
-             FROM ONLY type::record('payment_transaction', $id)"
+             FROM type::record('payment_transaction', $id) WHERE {READ_IN}"
         ))
         .bind(("id", id.trim().to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let found: Option<Settled> = response.take(0).map_err(AppError::from)?;
     found.ok_or_else(|| AppError::not_found("payment.cannot_move").on_field("id"))
 }
 
-/// The kind and the id of the document this transaction is for.
-pub(super) async fn document_of(handle: &Handle, id: &str) -> Result<(String, String)> {
+/// The company this payment is made to.
+pub(super) async fn company_of(handle: &Handle, id: &str) -> Result<String> {
+    let (open, companies) = bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
-        .query(
-            "SELECT VALUE [document_kind, document_id]
-             FROM type::record('payment_transaction', $id)",
-        )
+        .query(format!(
+            "SELECT VALUE record::id(company ?? type::record('company', 'the'))
+             FROM type::record('payment_transaction', $id) WHERE {READ_IN}"
+        ))
         .bind(("id", id.trim().to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let found: Vec<Vec<String>> = response.take(0).map_err(AppError::from)?;
-    match found.first().map(Vec::as_slice) {
-        Some([kind, id]) => Ok((kind.clone(), id.clone())),
-        _ => Err(AppError::not_found("payment.cannot_move").on_field("id")),
-    }
+    let found: Option<String> = response.take(0).map_err(AppError::from)?;
+    found.ok_or_else(|| AppError::not_found("payment.cannot_move").on_field("id"))
 }

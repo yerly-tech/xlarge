@@ -26,6 +26,7 @@ pub async fn invoiced_month(ctx: &Ctx, month: Option<&str>) -> Result<InvoicedMo
         places: i64,
         rate: Option<Decimal>,
         person: String,
+        company: String,
     }
     #[derive(Deserialize, SurrealValue)]
     struct Charge {
@@ -55,7 +56,8 @@ pub async fn invoiced_month(ctx: &Ctx, month: Option<&str>) -> Result<InvoicedMo
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, currency, base_currency, places, rate,
-                    record::id(salesperson ?? created_by) AS person
+                    record::id(salesperson ?? created_by) AS person,
+                    record::id(company ?? type::record('company', 'the')) AS company
                  FROM invoice
                  WHERE state = 'issued' AND kind != 'return'
                    AND string::starts_with(issued_on ?? '', $month){READ_AND};
@@ -95,6 +97,7 @@ pub async fn invoiced_month(ctx: &Ctx, month: Option<&str>) -> Result<InvoicedMo
         .base_currency;
     let base_places = crate::invoices::places_of(handle, &base).await?;
     let mut rows: BTreeMap<String, Invoiced> = BTreeMap::new();
+    let mut made: BTreeMap<String, BTreeMap<String, Decimal>> = BTreeMap::new();
     let blank = |person: &str| Invoiced {
         person: person.to_string(),
         name: String::new(),
@@ -140,13 +143,16 @@ pub async fn invoiced_month(ctx: &Ctx, month: Option<&str>) -> Result<InvoicedMo
             .or_insert_with(|| blank(&head.person));
         row.invoices += 1;
         row.invoiced += net;
+        *made
+            .entry(head.person.clone())
+            .or_default()
+            .entry(head.company.clone())
+            .or_default() += net;
     }
-    for target in xlarge_module_sales::published::targets_of_month(handle, &month).await? {
-        let row = rows
-            .entry(target.person.clone())
+    let targets = xlarge_module_sales::published::targets_of_month(handle, &month).await?;
+    for target in &targets {
+        rows.entry(target.person.clone())
             .or_insert_with(|| blank(&target.person));
-        row.target = Some(target.amount);
-        row.commission_rate = target.commission_rate;
     }
     for row in rows.values_mut() {
         if let Ok(user) = xlarge_platform::identity::get_user(handle, &row.person).await {
@@ -155,16 +161,13 @@ pub async fn invoiced_month(ctx: &Ctx, month: Option<&str>) -> Result<InvoicedMo
         let mut invoiced = Rounding::HalfUp.apply(row.invoiced, base_places);
         invoiced.rescale(base_places);
         row.invoiced = invoiced;
-        row.reached = row
-            .target
-            .filter(|target| !target.is_zero())
-            .map(|target| Rounding::HalfUp.apply(invoiced * Decimal::ONE_HUNDRED / target, 1));
-        row.commission = row.commission_rate.map(|rate| {
-            let mut paid =
-                Rounding::HalfUp.apply(invoiced * rate / Decimal::ONE_HUNDRED, base_places);
-            paid.rescale(base_places);
-            paid
-        });
+        let made = made.get(&row.person).cloned().unwrap_or_default();
+        let against =
+            xlarge_module_sales::published::against(&row.person, &targets, &made, base_places);
+        row.target = against.target;
+        row.reached = against.reached;
+        row.commission_rate = against.commission_rate;
+        row.commission = against.commission;
     }
     Ok(InvoicedMonth {
         month,

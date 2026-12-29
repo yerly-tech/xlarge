@@ -2,6 +2,7 @@
 
 mod check;
 mod combinations;
+mod company;
 mod confirm;
 mod despatch;
 mod gib;

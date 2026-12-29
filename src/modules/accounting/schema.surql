@@ -1,3 +1,6 @@
+-- accounting, schema version 42 (spec 189): an analytic distribution belongs to
+-- the company of the document it splits. One from before is given it.
+--
 -- accounting, schema version 41: index the budget check made for each journal line.
 --
 -- The ledger (spec 027): accounts, the journal, periods and posting profiles.
@@ -611,7 +614,10 @@ DEFINE EVENT OVERWRITE analytic_account_is_kept ON TABLE analytic_account
     WHEN $event = "DELETE"
     THEN { THROW '{"code":"accounting.analytic_is_kept"}' };
 
-DEFINE TABLE OVERWRITE analytic_distribution SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE analytic_distribution SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+DEFINE FIELD OVERWRITE company ON analytic_distribution TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
 DEFINE FIELD OVERWRITE document ON analytic_distribution TYPE string
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE FIELD OVERWRITE line ON analytic_distribution TYPE string
@@ -624,7 +630,9 @@ DEFINE FIELD OVERWRITE shares.*.account ON analytic_distribution TYPE record<ana
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE shares.*.percent ON analytic_distribution TYPE decimal
     ASSERT $value > 0dec AND $value <= 100dec;
-DEFINE INDEX OVERWRITE analytic_distribution_line ON analytic_distribution FIELDS document, line UNIQUE;
+-- A row from before version 42 is given its document's by `analytic.rs`.
+DEFINE INDEX OVERWRITE analytic_distribution_line ON analytic_distribution
+    FIELDS company, document, line UNIQUE;
 DEFINE EVENT OVERWRITE analytic_distribution_adds_to_100 ON TABLE analytic_distribution
     WHEN $event = "CREATE" OR $event = "UPDATE"
     THEN {

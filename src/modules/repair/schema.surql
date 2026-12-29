@@ -1,3 +1,7 @@
+-- repair, schema version 3 (spec 189): an order belongs to the company of the
+-- shelf its parts come from. Its quote, its removed parts and its product's trip
+-- are reached through it.
+--
 -- repair, schema version 2 (spec 094; spec 178 C36): repairs of a product brought
 -- in, and
 -- of one unit of it by its batch or serial, with their spare parts and
@@ -11,7 +15,10 @@
 -- repaired with the books told what the parts cost. A part the shelf has not
 -- got puts back the parts before it and the order back under repair.
 
-DEFINE TABLE OVERWRITE repair_order SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE repair_order SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+DEFINE FIELD OVERWRITE company ON repair_order TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
 DEFINE FIELD OVERWRITE code ON repair_order TYPE string READONLY;
 DEFINE INDEX OVERWRITE repair_order_code ON repair_order FIELDS code UNIQUE;
 DEFINE FIELD OVERWRITE product ON repair_order TYPE record<product> READONLY
@@ -59,6 +66,7 @@ DEFINE FIELD OVERWRITE opened_by ON repair_order TYPE option<record<app_user>> R
     ASSERT $value = NONE OR record::exists($value);
 DEFINE FIELD OVERWRITE version ON repair_order TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE repair_order_lot ON repair_order FIELDS sku, lot;
+-- An order from before version 3 is given its shelf's company by `orders.rs`.
 DEFINE EVENT OVERWRITE repair_order_a_move_is_one_of_its_ways ON TABLE repair_order
     WHEN $event = "UPDATE" AND $before.state != $after.state
          AND [$before.state, $after.state] NOTINSIDE [
@@ -95,6 +103,12 @@ DEFINE FIELD OVERWRITE quote ON repair_quote TYPE string
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE FIELD OVERWRITE accepted ON repair_quote TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE version ON repair_quote TYPE int DEFAULT 1;
+-- The order it is reached through (spec 189). A row from before version 3
+-- names it by its text only.
+DEFINE FIELD OVERWRITE repair_order ON repair_quote TYPE option<record<repair_order>>
+    VALUE type::record('repair_order', $this.order);
+UPDATE repair_quote SET repair_order = type::record('repair_order', order), version = version + 1
+    WHERE repair_order = NONE;
 DEFINE INDEX OVERWRITE repair_quote_order ON repair_quote FIELDS order UNIQUE;
 DEFINE EVENT OVERWRITE repair_quote_version_moves ON TABLE repair_quote
     WHEN $event = "UPDATE" AND $after.version != $before.version + 1
@@ -116,6 +130,12 @@ DEFINE FIELD OVERWRITE shelf ON repair_removed TYPE string
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE FIELD OVERWRITE posted ON repair_removed TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE version ON repair_removed TYPE int DEFAULT 1;
+-- The order it is reached through (spec 189). A row from before version 3
+-- names it by its text only.
+DEFINE FIELD OVERWRITE repair_order ON repair_removed TYPE option<record<repair_order>>
+    VALUE type::record('repair_order', $this.order);
+UPDATE repair_removed SET repair_order = type::record('repair_order', order), version = version + 1
+    WHERE repair_order = NONE;
 DEFINE INDEX OVERWRITE repair_removed_order ON repair_removed FIELDS order;
 
 -- The product received onto the order's shelf, and sent back to the customer,
@@ -126,6 +146,12 @@ DEFINE FIELD OVERWRITE order ON repair_goods TYPE string
 DEFINE FIELD OVERWRITE received ON repair_goods TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE returned ON repair_goods TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE version ON repair_goods TYPE int DEFAULT 1;
+-- The order it is reached through (spec 189). A row from before version 3
+-- names it by its text only.
+DEFINE FIELD OVERWRITE repair_order ON repair_goods TYPE option<record<repair_order>>
+    VALUE type::record('repair_order', $this.order);
+UPDATE repair_goods SET repair_order = type::record('repair_order', order), version = version + 1
+    WHERE repair_order = NONE;
 DEFINE INDEX OVERWRITE repair_goods_order ON repair_goods FIELDS order UNIQUE;
 DEFINE EVENT OVERWRITE repair_goods_version_moves ON TABLE repair_goods
     WHEN $event = "UPDATE" AND $after.version != $before.version + 1

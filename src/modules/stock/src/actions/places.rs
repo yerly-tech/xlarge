@@ -5,6 +5,7 @@ use xlarge_platform::page::{Cursor, Listing, Page, SortKey, Source};
 use xlarge_platform::wire::tidy;
 
 use crate::model::{Location, LocationChange, NewLocation};
+use crate::{PLACE_AND, PLACE_PAGE, WAREHOUSE_AND, is_every_companys};
 
 /// One place. `parent` is the code of the place it is inside.
 const LOCATION_FIELDS: &str = "record::id(id) AS id, code, code_key, name, kind, \
@@ -107,10 +108,12 @@ fn usage_of(kind: &str) -> &'static str {
 /// warehouse has nowhere to put one (`stock.company_has_no_warehouse`); the
 /// first company is the exception, so that seeding before Ana depo exists
 /// still works and the upgrade fill attaches the shelf to it. A place outside
-/// the stock (a supplier, a customer, transit) stays on no warehouse.
+/// the stock (a supplier, a customer, transit) made in the first company stays
+/// on no warehouse, which reads as its own; made in another it joins that
+/// company's warehouse as a shelf does, or its maker would not see it.
 pub async fn add_location(handle: &Handle, input: NewLocation) -> Result<Location> {
     let parent = match tidy(input.parent.clone()) {
-        Some(code) => Some(location_by_code(handle, &code, "parent").await?),
+        Some(code) => Some(own_by_code(handle, &code, "parent").await?),
         None => None,
     };
     let internal = usage_of(&input.kind) == "internal";
@@ -124,11 +127,14 @@ pub async fn add_location(handle: &Handle, input: NewLocation) -> Result<Locatio
                 None => None,
             }
         }
-        None if internal => {
+        None => {
             let company = company::write_company(handle, None)?;
-            company_warehouse(handle, &company).await?
+            if internal || company != xlarge_platform::identity::DEFAULT_COMPANY {
+                company_warehouse(handle, &company).await?
+            } else {
+                None
+            }
         }
-        None => None,
     };
     create_location(handle, input, parent, warehouse).await
 }
@@ -241,38 +247,163 @@ async fn create_location(
     row.ok_or_else(|| AppError::internal("stock.location_not_created"))
 }
 
-/// One place, by id.
+/// One place, by id, when it is one this request sees (`PLACE_AND`).
 pub async fn location(handle: &Handle, id: &str) -> Result<Location> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {LOCATION_FIELDS} FROM type::record('stock_location', $id)"
+            "SELECT {LOCATION_FIELDS} FROM type::record('stock_location', $id)
+             WHERE true{PLACE_AND}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("id", id.to_string()))
         .await
         .map_err(AppError::from)?;
     let row: Option<Location> = response.take(0).map_err(AppError::from)?;
-    row.ok_or_else(|| AppError::not_found("stock.no_such_location"))
+    let mut row = row.ok_or_else(|| AppError::not_found("stock.no_such_location"))?;
+    without_its_warehouse(handle, std::slice::from_mut(&mut row)).await?;
+    Ok(row)
+}
+
+/// Give each place outside the stock from before schema version 55 the company
+/// that uses it: a warehouse of the one other company whose moves, transfers in
+/// steps, routes or kinds of work name it, and the first company's where several
+/// do, or none. Until then such a place was made on no warehouse, or was given
+/// the first company's by an upgrade, whoever made it. The places every company
+/// uses stay where they are.
+///
+/// Asked before the new schema is applied, so an upgrade that stops half way
+/// asks again; a place already given is no longer the first company's.
+pub(crate) async fn give_old_outside_places_a_company(handle: &Handle) -> Result<()> {
+    let mut response = handle
+        .conn()
+        .query(
+            "LET $outside = (SELECT VALUE code FROM stock_location
+                 WHERE kind != 'internal'
+                   AND code NOT IN ['SUPPLIER', 'CUSTOMER', 'PRODUCTION', 'COUNT', 'SCRAP', 'TRANSIT']
+                   AND (warehouse.company ?? type::record('company', 'the'))
+                       = type::record('company', 'the'));
+             IF array::len($outside) = 0 { RETURN [] } ELSE { RETURN array::distinct(array::concat(
+                 (SELECT VALUE [location.code, record::id(company ?? type::record('company', 'the'))]
+                      FROM stock_move WHERE location.code IN $outside),
+                 (SELECT VALUE [source, record::id(company ?? type::record('company', 'the'))]
+                      FROM stock_picking WHERE source IN $outside),
+                 (SELECT VALUE [destination, record::id(company ?? type::record('company', 'the'))]
+                      FROM stock_picking WHERE destination IN $outside),
+                 (SELECT VALUE [source,
+                      record::id(route.warehouse.company ?? type::record('company', 'the'))]
+                      FROM stock_rule WHERE source IN $outside),
+                 (SELECT VALUE [destination,
+                      record::id(route.warehouse.company ?? type::record('company', 'the'))]
+                      FROM stock_rule WHERE destination IN $outside),
+                 (SELECT VALUE [source.code,
+                      record::id(warehouse.company ?? type::record('company', 'the'))]
+                      FROM stock_operation_type WHERE source.code IN $outside),
+                 (SELECT VALUE [destination.code,
+                      record::id(warehouse.company ?? type::record('company', 'the'))]
+                      FROM stock_operation_type WHERE destination.code IN $outside))) };",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let uses: Vec<Vec<String>> = response.take(1).map_err(AppError::from)?;
+    let mut used_by = std::collections::BTreeMap::<String, Vec<String>>::new();
+    for pair in uses {
+        if let [code, company] = pair.as_slice() {
+            used_by
+                .entry(code.clone())
+                .or_default()
+                .push(company.clone());
+        }
+    }
+    let mut given = std::collections::BTreeMap::new();
+    for (code, companies) in used_by {
+        let [company] = companies.as_slice() else {
+            continue;
+        };
+        if company == xlarge_platform::identity::DEFAULT_COMPANY {
+            continue;
+        }
+        match company_warehouse(handle, company).await {
+            Ok(Some(warehouse)) => {
+                given.insert(code, warehouse);
+            }
+            Ok(None) => {}
+            // With no warehouse it has no shelf to use the place from.
+            Err(err) if err.code == "stock.company_has_no_warehouse" => {}
+            Err(err) => return Err(err),
+        }
+    }
+    if given.is_empty() {
+        return Ok(());
+    }
+    // The flag beside it is what the event on these kinds asks of any write.
+    handle
+        .guarded(
+            "UPDATE stock_location SET
+                 warehouse = type::record('stock_warehouse', $given[code]),
+                 issues_to_work = IF kind IN ['customer', 'production'] THEN true
+                                  ELSE issues_to_work ?? false END,
+                 version = version + 1
+             WHERE code IN object::keys($given);",
+        )
+        .bind("given", serde_json::json!(given))
+        .run()
+        .await?;
+    Ok(())
+}
+
+/// A place every company uses, told without the warehouse it stands on and
+/// what it is inside where those are another company's.
+async fn without_its_warehouse(handle: &Handle, rows: &mut [Location]) -> Result<()> {
+    if company::bound(handle).0 {
+        return Ok(());
+    }
+    let mut mine = std::collections::BTreeMap::new();
+    for row in rows {
+        let Some(code) = row
+            .warehouse
+            .clone()
+            .filter(|_| is_every_companys(&row.code, &row.kind))
+        else {
+            continue;
+        };
+        let own = match mine.get(&code) {
+            Some(own) => *own,
+            None => {
+                let own = crate::warehouses::by_code(handle, &code).await?.is_some();
+                mine.insert(code, own);
+                own
+            }
+        };
+        if !own {
+            row.warehouse = None;
+            row.parent = None;
+            row.path.clone_from(&row.code);
+        }
+    }
+    Ok(())
 }
 
 /// Rename a place or put it inside another (spec 016), at the version read.
 ///
-/// The new parent is a place of the same company, and the person is in it
+/// The place and its new parent are the person's, and of one company
 /// (spec 189): a shelf does not cross into another
 /// company's warehouse by being moved under one of its shelves.
 pub async fn update_location(handle: &Handle, change: LocationChange) -> Result<Location> {
+    let own = changed_company(handle, &change.id).await?;
     let parent = match &change.parent {
         Some(Some(code)) if !code.trim().is_empty() => {
-            Some(Some(location_by_code(handle, code, "parent").await?))
+            Some(Some(own_by_code(handle, code, "parent").await?))
         }
         Some(_) => Some(None),
         None => None,
     };
     if let Some(Some(new_parent)) = &parent {
-        let own = crate::transfers::shelf_company(handle, &change.id, "id").await?;
-        company::write_company(handle, Some(&own))?;
-        let theirs = crate::transfers::shelf_company(handle, new_parent, "parent").await?;
-        company::write_company(handle, Some(&theirs))?;
+        let theirs = own_company(handle, new_parent, "parent").await?;
         if own != theirs {
             return Err(AppError::conflict("stock.parent_other_company").on_field("parent"));
         }
@@ -281,18 +412,21 @@ pub async fn update_location(handle: &Handle, change: LocationChange) -> Result<
         Some("") => return Err(AppError::new("field.required").on_field("name")),
         other => other.map(str::to_string),
     };
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "UPDATE type::record('stock_location', $id) SET
                  name = $name ?? name,
                  parent = IF $set_parent THEN
                      (IF $parent = NONE THEN NONE ELSE type::record('stock_location', $parent) END)
                      ELSE parent END,
                  version = version + 1
-             WHERE version = $version
-             RETURN VALUE record::id(id)",
-        )
+             WHERE version = $version{WAREHOUSE_AND}
+             RETURN VALUE record::id(id)"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("id", change.id.clone()))
         .bind(("version", change.version))
         .bind(("name", name))
@@ -315,6 +449,15 @@ const DEFAULTS: [(&str, &str, &str, bool); 6] = [
     ("COUNT", "Stocktake", "inventory", false),
     ("SCRAP", "Scrap", "scrap", false),
 ];
+
+/// The places a workspace is sown with, transit among them: code and kind.
+#[cfg(test)]
+pub(crate) fn sown_places() -> impl Iterator<Item = (&'static str, &'static str)> {
+    DEFAULTS
+        .iter()
+        .map(|(code, _, kind, _)| (*code, *kind))
+        .chain([(crate::transfers::TRANSIT, "transit")])
+}
 
 /// The six places every warehouse needs, made once.
 ///
@@ -476,7 +619,12 @@ async fn places(
     only: &'static [&'static str],
     fields: &'static str,
 ) -> Result<Listing<Location>> {
+    // The page names `$stock_open`, not `$xl_open`, so it stays on the editor
+    // (`SHELF_PAGE` says why).
     let mut filter: Vec<&str> = only.to_vec();
+    filter.push(PLACE_PAGE);
+    let mut binds = page.query_binds();
+    binds.extend(crate::page_company_binds(handle));
     // A picker over this list can be typed into (`docs/module-contract.md`):
     // by code or by name, in whatever case either was typed.
     if page.searched().is_some() {
@@ -485,7 +633,7 @@ async fn places(
               OR fn::fold_key(name) CONTAINS fn::fold_key($query))",
         );
     }
-    xlarge_platform::page::read(
+    let mut listed = xlarge_platform::page::read(
         handle,
         Source {
             table: "stock_location",
@@ -496,23 +644,31 @@ async fn places(
             filter: &filter,
         },
         &page,
-        page.query_binds(),
+        binds,
         |row: &Location| Cursor::at(row.code_key.clone(), row.id.clone()),
     )
-    .await
+    .await?;
+    without_its_warehouse(handle, &mut listed.rows).await?;
+    Ok(listed)
 }
 
+/// A place this request sees (`PLACE_AND`), by its code, as goods are moved
+/// into or out of it: its id. Another company's is
+/// `stock.no_such_location` on `field`, as one that is not there is.
 pub(crate) async fn location_by_code(
     handle: &Handle,
     code: &str,
     field: &'static str,
 ) -> Result<String> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT VALUE record::id(id) FROM stock_location
-             WHERE code_key = fn::fold_key($code) LIMIT 1",
-        )
+             WHERE code_key = fn::fold_key($code){PLACE_AND} LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("code", code.trim().to_string()))
         .await
         .map_err(AppError::from)?;
@@ -520,6 +676,65 @@ pub(crate) async fn location_by_code(
     rows.into_iter()
         .next()
         .ok_or_else(|| AppError::not_found("stock.no_such_location").on_field(field))
+}
+
+/// The company of a place that is changed, counted or built on, which has to
+/// be one of the person's. The places every company uses are the first
+/// company's here. Another company's place is answered as one that is not
+/// there.
+pub(super) async fn own_company(handle: &Handle, place: &str, field: &str) -> Result<String> {
+    let company = crate::transfers::shelf_company(handle, place, field).await?;
+    let (open, mine) = company::bound(handle);
+    if open || mine.contains(&company) {
+        Ok(company)
+    } else {
+        Err(AppError::not_found("stock.no_such_location").on_field(field))
+    }
+}
+
+/// [`own_company`] of a place that is changed. One of the six every company
+/// uses is there for the person, so they are told whose it is to change.
+pub(super) async fn changed_company(handle: &Handle, place: &str) -> Result<String> {
+    match own_company(handle, place, "id").await {
+        Err(err) if err.code == "stock.no_such_location" => {
+            // Seen, and not the person's own: only one of the six is.
+            match location(handle, place).await {
+                Ok(_) => Err(AppError::conflict("stock.place_is_shared").on_field("id")),
+                Err(_) => Err(err),
+            }
+        }
+        answer => answer,
+    }
+}
+
+/// [`location_by_code`] for a place [`own_company`] lets through.
+pub(crate) async fn own_by_code(
+    handle: &Handle,
+    code: &str,
+    field: &'static str,
+) -> Result<String> {
+    let place = location_by_code(handle, code, field).await?;
+    own_company(handle, &place, field).await?;
+    Ok(place)
+}
+
+/// The first place of a kind outside the stock, by code, that this request
+/// sees: where goods come from or go to when nobody names it.
+pub(crate) async fn first_outside(handle: &Handle, kind: &str) -> Result<Option<String>> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .conn()
+        .query(format!(
+            "SELECT VALUE code FROM stock_location
+             WHERE kind = $kind AND archived = false{PLACE_AND} ORDER BY code LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .bind(("kind", kind.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let found: Vec<String> = response.take(0).map_err(AppError::from)?;
+    Ok(found.into_iter().next())
 }
 
 /// The seed predates translated names. Match its original name too so a

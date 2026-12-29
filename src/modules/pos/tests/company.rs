@@ -894,11 +894,28 @@ async fn a_till_and_what_hangs_from_it_are_not_there_for_the_other_company() -> 
     let [first, south, both] = &people[..] else {
         panic!("three people");
     };
-    let south_till = registry
+    let theirs = registry
         .call(
             south,
             "pos.add_till",
             json!({ "name": "South counter", "shelf": "STOCK" }),
+        )
+        .await;
+    assert_eq!(
+        theirs.expect_err("another company's shelf").code,
+        "pos.no_such_shelf"
+    );
+    xlarge_module_stock::warehouses::add_warehouse(
+        south.handle(),
+        serde_json::from_value(json!({ "code": "SOUTH", "name": "South depot" }))
+            .expect("a warehouse"),
+    )
+    .await?;
+    let south_till = registry
+        .call(
+            south,
+            "pos.add_till",
+            json!({ "name": "South counter", "shelf": "SOUTH-STOCK" }),
         )
         .await?;
     let south_till = text(&south_till["id"]);

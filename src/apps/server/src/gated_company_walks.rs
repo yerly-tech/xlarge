@@ -60,7 +60,7 @@ const OF_NO_COMPANY: &[(&str, &str)] = &[
     ("accounting", "load_chart template, update_profile id"),
     ("activities", "add_line id, launch id"),
     ("appointment", "set_settings id"),
-    ("attendance", "acknowledge id, save_calendar centre"),
+    ("attendance", "acknowledge id"),
     ("automation", "remove id, set id"),
     ("branding", "write_words id, write_words opening"),
     ("campaigns", "set_settings id"),
@@ -99,8 +99,7 @@ const OF_NO_COMPANY: &[(&str, &str)] = &[
     ),
     (
         "mail",
-        "decide_group id, post_group id, remove_group id, save_group id, \
-         set_alias record",
+        "decide_group id, post_group id, remove_group id, save_group id",
     ),
     ("manufacturing", "set_plan id, start_run id"),
     ("partners", "fill_from_company id, geocode id"),
@@ -139,8 +138,7 @@ const OF_NO_COMPANY: &[(&str, &str)] = &[
     ("visitors", "set_settings id"),
     (
         "website",
-        "choose_collect order, create_posting opening, save_partner id, \
-         save_reference id",
+        "choose_collect order, save_partner id, save_reference id",
     ),
     ("workplace", "create_menu day"),
     ("workspace", "group_withdraw id"),
@@ -569,6 +567,8 @@ async fn a_request_waits_in_its_records_company_by_every_name() {
         "bank",
         "accounting",
         "payment",
+        "attendance",
+        "website",
     ])
     .await;
     two.works_in("south").await;
@@ -602,6 +602,8 @@ async fn a_request_waits_in_its_records_company_by_every_name() {
     let campaign = json!({ "title": "Spring", "subject": "Spring", "body": "Hello",
                            "purpose": "News", "retentionUntil": "2099-01-01T00:00" });
     let campaign = id("campaigns.create", campaign).await;
+    let centre = json!({ "code": "FILL", "name": "Filling", "rate": "120" });
+    let centre = id("manufacturing.add_centre", centre).await;
     let bill = json!({ "product": "PAPER", "name": "Paper" });
     let bill = id("manufacturing.add_bill", bill).await;
     let given = json!({ "person": "asker@example.com", "amount": "100" });
@@ -618,7 +620,8 @@ async fn a_request_waits_in_its_records_company_by_every_name() {
     // PayTR is not called here: the row is as its notice leaves it.
     let paid = format!(
         "CREATE payment_transaction:twice SET provider = 'paytr', document_kind = 'invoice',
-             document_id = {invoice}, amount_kurus = 1200, currency = 'TRY', link = 'paid-twice';
+             document_id = {invoice}, amount_kurus = 1200, currency = 'TRY', link = 'paid-twice',
+             company = company:south;
          CREATE payment_try:ORDER1 SET payment = payment_transaction:twice, state = 'paid',
              unplaced = 'payment.paytr_paid_twice';"
     );
@@ -649,6 +652,24 @@ async fn a_request_waits_in_its_records_company_by_every_name() {
         ("invoice.debit_note", json!({ "invoice": invoice })),
         ("payment.dealt_with", json!({ "order": "ORDER1" })),
         ("payment.dealt_with", json!({ "order": "twice" })),
+        ("payment.confirm", json!({ "id": "twice" })),
+        (
+            "payment.refund",
+            json!({ "id": "twice", "amountKurus": 100 }),
+        ),
+        ("payment.open_paytr_link", json!({ "id": invoice })),
+        (
+            "attendance.save_calendar",
+            json!({ "name": "Filling", "centre": centre, "spans": [] }),
+        ),
+        (
+            "mail.set_alias",
+            json!({ "local": "jobs", "target": "opening", "record": opening }),
+        ),
+        (
+            "website.create_posting",
+            json!({ "position": "Analyst", "slug": "analyst", "opening": opening }),
+        ),
         ("imports.commit", json!({ "id": job })),
         ("imports.cancel", json!({ "id": job })),
         (

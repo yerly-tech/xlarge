@@ -6,8 +6,11 @@
 //! and the order show the team's name from this row; an order written from a
 //! quote copies it.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::page::{Cursor, Listing, Page};
@@ -324,7 +327,10 @@ pub async fn set_members(handle: &Handle, input: TeamMembers) -> Result<Team> {
     one(handle, &input.id).await
 }
 
-async fn document(handle: &Handle, kind: &str, id: &str) -> Result<()> {
+/// The document must be one this request reads, and the answer is the company
+/// its team is kept in. A lead or a deal is crm's own: one that is not there,
+/// or is another company's, names the company the request works in.
+async fn document(handle: &Handle, kind: &str, id: &str) -> Result<String> {
     if id.trim().is_empty() {
         return Err(AppError::new("field.required").on_field("id"));
     }
@@ -337,23 +343,31 @@ async fn document(handle: &Handle, kind: &str, id: &str) -> Result<()> {
         }
         _ => {}
     }
-    Ok(())
+    let record = company::reads_record(handle, table_of(kind)?, id.trim()).await?;
+    company::kept_in(handle, record.flatten())
 }
 
 pub async fn of(handle: &Handle, kind: &str, id: &str) -> Result<Placement> {
     let kind = kind_of(kind)?;
-    document(handle, kind, id).await?;
+    let company = document(handle, kind, id).await?;
     #[derive(Deserialize, SurrealValue)]
     struct Row {
         team: String,
         team_name: String,
     }
+    let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(team) AS team, team.name AS team_name
-             FROM sales_team_on WHERE kind = $kind AND document = $document LIMIT 1",
-        )
+             FROM sales_team_on
+             WHERE company = type::record('company', $company)
+               AND kind = $kind AND document = $document{READ_AND} LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .bind(("company", company))
         .bind(("kind", kind.to_string()))
         .bind(("document", id.trim().to_string()))
         .await
@@ -370,7 +384,8 @@ pub async fn of(handle: &Handle, kind: &str, id: &str) -> Result<Placement> {
 pub async fn assign(handle: &Handle, input: AssignTeam) -> Result<Placement> {
     let kind = kind_of(&input.kind)?;
     let id = input.id.trim();
-    document(handle, kind, id).await?;
+    let company = document(handle, kind, id).await?;
+    let company = company::write_company(handle, Some(&company))?;
     let team = input
         .team
         .ok_or_else(|| AppError::new("field.required").on_field("team"))?;
@@ -381,7 +396,12 @@ pub async fn assign(handle: &Handle, input: AssignTeam) -> Result<Placement> {
     {
         None => {
             handle
-                .guarded("DELETE type::record('sales_team_on', [$kind, $document]);")
+                .guarded(
+                    "DELETE sales_team_on
+                         WHERE company = type::record('company', $company)
+                           AND kind = $kind AND document = $document;",
+                )
+                .bind("company", company)
                 .bind("kind", kind.to_string())
                 .bind("document", id.to_string())
                 .run()
@@ -391,10 +411,16 @@ pub async fn assign(handle: &Handle, input: AssignTeam) -> Result<Placement> {
             live(handle, team).await?;
             handle
                 .guarded(
-                    "UPSERT type::record('sales_team_on', [$kind, $document]) SET
+                    "LET $kept = (SELECT VALUE record::id(id) FROM sales_team_on
+                         WHERE company = type::record('company', $company)
+                           AND kind = $kind AND document = $document)[0]
+                         ?? [$kind, $document, $company];
+                     UPSERT type::record('sales_team_on', $kept) SET
+                         company = type::record('company', $company),
                          kind = $kind, document = $document,
                          team = type::record('sales_team', $team);",
                 )
+                .bind("company", company)
                 .bind("kind", kind.to_string())
                 .bind("document", id.to_string())
                 .bind("team", team.to_string())
@@ -403,6 +429,44 @@ pub async fn assign(handle: &Handle, input: AssignTeam) -> Result<Placement> {
         }
     }
     of(handle, kind, id).await
+}
+
+/// The company of the teams named on a record from before they kept one, given
+/// once: the record's, or the first where it is gone.
+pub(crate) async fn give_old_teams_a_company(handle: &Handle) -> Result<()> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Old {
+        kind: String,
+        document: String,
+    }
+    let mut response = handle
+        .conn()
+        .query("SELECT kind, document FROM sales_team_on WHERE company = NONE")
+        .await
+        .map_err(AppError::from)?;
+    let old: Vec<Old> = response.take(0).map_err(AppError::from)?;
+    if old.is_empty() {
+        return Ok(());
+    }
+    let mut given: BTreeMap<String, String> = BTreeMap::new();
+    if xlarge_platform::registry::tells_companies_apart(handle).await? {
+        for Old { kind, document } in old {
+            let found = company::reads_record(handle, table_of(&kind)?, &document).await?;
+            if let Some(company) = found.flatten() {
+                given.insert(format!("{kind}:{document}"), company);
+            }
+        }
+    }
+    handle
+        .guarded(
+            "UPDATE sales_team_on SET company = type::record('company',
+                     $given[string::concat(kind, ':', document)] ?? 'the')
+                 WHERE company = NONE;",
+        )
+        .bind("given", given)
+        .run()
+        .await?;
+    Ok(())
 }
 
 pub fn definitions() -> Vec<ActionDef> {

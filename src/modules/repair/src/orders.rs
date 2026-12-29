@@ -13,8 +13,11 @@
 //! out of 153 (417). A part short puts back the parts before it and the order
 //! back under repair.
 
+use std::collections::BTreeMap;
+
 use rust_decimal::{Decimal, RoundingStrategy};
 use xlarge_platform::books;
+use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -73,13 +76,25 @@ fn still_open(order: &OrderRow) -> Result<()> {
     }
 }
 
+/// The company of an order this request has read: its shelf's.
+pub(crate) async fn company_of(handle: &Handle, id: &str) -> Result<String> {
+    let kept = company::reads_record(handle, "repair_order", id)
+        .await?
+        .flatten();
+    company::write_company(handle, kept.as_deref())
+}
+
 pub async fn order_row(ctx: &Ctx, id: &str) -> Result<OrderRow> {
+    let (open, companies) = company::bound(ctx.handle());
     let mut response = ctx
         .handle()
+        .company_read()
         .conn()
         .query(format!(
-            "SELECT {ORDER_FIELDS} FROM type::record('repair_order', $id)"
+            "SELECT {ORDER_FIELDS} FROM type::record('repair_order', $id) WHERE {READ_IN}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("id", id.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -215,8 +230,9 @@ pub async fn order(ctx: &Ctx, id: &str) -> Result<Order> {
 }
 
 pub async fn orders(ctx: &Ctx, page: Page, filter: OrderFilter) -> Result<Listing<ListedOrder>> {
-    let mut conditions: Vec<&'static str> = Vec::new();
+    let mut conditions: Vec<&'static str> = vec![READ_IN];
     let mut binds = page.query_binds();
+    company::extend_binds(ctx.handle(), &mut binds);
     if let Some(state) = tidy(filter.state) {
         conditions.push("state = $state");
         binds.push(("state", serde_json::json!(state)));
@@ -278,6 +294,7 @@ pub async fn of_lot(handle: &Handle, lot: &str, page: Page) -> Result<serde_json
         return Ok(serde_json::json!({ "any": false, "items": [] }));
     };
     let mut binds = page.query_binds();
+    company::extend_binds(handle, &mut binds);
     binds.push(("sku", serde_json::json!(named.sku)));
     binds.push(("lot", serde_json::json!(named.code)));
     let found = xlarge_platform::page::read(
@@ -288,7 +305,7 @@ pub async fn of_lot(handle: &Handle, lot: &str, page: Page) -> Result<serde_json
             order_by: "id",
             sort_key: xlarge_platform::page::SortKey::Id,
             newest_first: true,
-            filter: &["sku = $sku", "lot = $lot"],
+            filter: &["sku = $sku", "lot = $lot", READ_IN],
         },
         &page,
         binds,
@@ -303,6 +320,42 @@ pub async fn of_lot(handle: &Handle, lot: &str, page: Page) -> Result<serde_json
         value["nextCursor"] = serde_json::json!(cursor);
     }
     Ok(value)
+}
+
+/// The company of the orders from before they kept one, given once: their
+/// shelf's, or the first where the shelf is gone.
+pub(crate) async fn give_old_orders_a_company(handle: &Handle) -> Result<()> {
+    let mut response = handle
+        .conn()
+        .query(
+            "RETURN array::distinct(
+                     (SELECT VALUE shelf FROM repair_order WHERE company = NONE))",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let shelves: Vec<String> = response.take(0).map_err(AppError::from)?;
+    if shelves.is_empty() {
+        return Ok(());
+    }
+    let mut given: BTreeMap<String, String> = BTreeMap::new();
+    if xlarge_platform::registry::tells_companies_apart(handle).await? {
+        for shelf in shelves {
+            let company = xlarge_module_stock::published::company_of_shelf(handle, &shelf).await?;
+            if let Some(company) = company {
+                given.insert(shelf, company);
+            }
+        }
+    }
+    handle
+        .guarded(
+            "UPDATE repair_order SET
+                 company = type::record('company', $given[shelf] ?? 'the'), version = version + 1
+                 WHERE company = NONE;",
+        )
+        .bind("given", given)
+        .run()
+        .await?;
+    Ok(())
 }
 
 async fn the_series(handle: &Handle) -> Result<()> {
@@ -336,7 +389,8 @@ async fn a_unit(handle: &Handle, sku: &str, lot: Option<String>) -> Result<Optio
 }
 
 /// A repair order for a product brought in, a draft (1095), numbered.
-/// Who opened it is kept on the row.
+/// Who opened it is kept on the row, and the company of the shelf its parts
+/// come from.
 pub async fn open(ctx: &Ctx, input: NewOrder) -> Result<OrderRow> {
     let handle = ctx.handle();
     let product = xlarge_module_products::published::by_sku(handle, input.product.trim())
@@ -369,6 +423,8 @@ pub async fn open(ctx: &Ctx, input: NewOrder) -> Result<OrderRow> {
             .await?
             .ok_or_else(|| AppError::new("repair.no_shelf").on_field("shelf"))?,
     };
+    let company = xlarge_module_stock::published::company_of_shelf(handle, &shelf).await?;
+    let company = company::write_company(handle, company.as_deref())?;
     the_series(handle).await?;
     let period = series::period_now(handle, SERIES, ctx.timezone()).await?;
     let take = series::taking(SERIES, &period, "code")?;
@@ -378,6 +434,7 @@ pub async fn open(ctx: &Ctx, input: NewOrder) -> Result<OrderRow> {
         .guarded(format!(
             "{take}
              CREATE type::record('repair_order', $id) SET code = $code,
+                 company = type::record('company', $company),
                  product = type::record('product', $product), sku = $sku, lot = $lot ?? NONE,
                  partner = IF $partner THEN type::record('partner', $partner) ELSE NONE END,
                  priority = $priority, reference = $reference ?? NONE,
@@ -386,6 +443,7 @@ pub async fn open(ctx: &Ctx, input: NewOrder) -> Result<OrderRow> {
                  shelf = $shelf, opened_by = type::record('app_user', $by);"
         ))
         .bind("id", &id)
+        .bind("company", company)
         .bind("product", &product.id)
         .bind("sku", &product.sku)
         .bind("lot", lot)
@@ -722,6 +780,7 @@ pub async fn repair(ctx: &Ctx, at: At) -> Result<Order> {
         .map(|(_, cost, _)| *cost)
         .sum();
     let (charged_books, free_books) = (the_books("$charged_"), the_books("$free_"));
+    let company = company_of(handle, &at.id).await?;
     handle
         .guarded(format!(
             "UPDATE type::record('repair_order', $id) SET state = 'repaired',
@@ -737,6 +796,8 @@ pub async fn repair(ctx: &Ctx, at: At) -> Result<Order> {
             "charged_document",
             format!("repair_order:{}:charged", at.id),
         )
+        .bind("charged_company", &company)
+        .bind("free_company", &company)
         .bind("charged_kind", books::kind::REPAIR_COST)
         .bind("charged_day", &day)
         .bind("charged_reference", &order.code)

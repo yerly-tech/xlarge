@@ -263,16 +263,27 @@ async fn chart_if_the_country_has_not_chosen(handle: &Handle) -> Result<usize> {
 /// Bring one tenant's database up to this module's schema version.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
-    let applied = schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA)
-        .await
-        .map_err(|err| err.with("migration", "accounting schema"))?;
+    // The company of a distribution from before is its document's: the default
+    // fill would send every one to `company:the`.
+    let applied = schema::apply_leaving(
+        handle,
+        &manifest.key,
+        manifest.schema_version,
+        SCHEMA,
+        &[("analytic_distribution", "company")],
+    )
+    .await
+    .map_err(|err| err.with("migration", "accounting schema"))?;
     schema::backfill_checked(
         handle,
         &manifest,
         1,
         BACKFILL_INDEXES,
         ledger::paired(handle),
-        ledger::backfill_ledgers(handle),
+        async {
+            ledger::backfill_ledgers(handle).await?;
+            analytic::give_old_distributions_a_company(handle).await
+        },
     )
     .await
     .map_err(|err| err.with("migration", "ledger backfill"))?;

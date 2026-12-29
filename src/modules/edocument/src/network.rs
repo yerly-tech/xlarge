@@ -15,6 +15,7 @@ use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 use xlarge_platform::registry;
 
+use crate::company::{READ_AND, READ_IN, THROUGH_DOCUMENT, bound, write_company};
 use crate::peppol::{self, Document, Participant, Received, Response};
 
 const FIELDS: &str = "record::id(id) AS id, direction, document_id, sender_scheme, sender_id, \
@@ -91,6 +92,7 @@ pub struct OfDocument {
 #[derive(Debug, Deserialize, SurrealValue)]
 struct FoundDocument {
     document: String,
+    company: String,
 }
 
 /// This workspace's own participant, as the account screen set it:
@@ -168,6 +170,8 @@ pub async fn send_invoice(ctx: &Ctx, invoice: &str) -> Result<Row> {
         .and_then(|printed| printed.get("xml"))
         .and_then(|value| value.as_str())
         .ok_or_else(|| AppError::new("edocument.peppol_bad_file").on_field("invoice"))?;
+    let company = xlarge_module_invoice::published::company_of(ctx.handle(), invoice).await?;
+    let company = write_company(ctx.handle(), Some(&company))?;
     let receiver = participant_of(ctx, partner).await?;
     let sender = our_participant()?;
     let reserved = match sent_invoice(ctx.handle(), invoice).await? {
@@ -183,6 +187,7 @@ pub async fn send_invoice(ctx: &Ctx, invoice: &str) -> Result<Row> {
                 Some(invoice),
                 None,
                 Some(&format!("invoice-{invoice}")),
+                &company,
             )
             .await
             {
@@ -232,13 +237,17 @@ pub async fn send_invoice(ctx: &Ctx, invoice: &str) -> Result<Row> {
 /// A send already stored for this invoice, including one reserved and not
 /// finished.
 async fn sent_invoice(handle: &Handle, invoice: &str) -> Result<Option<Row>> {
+    let (open, companies) = bound(handle);
     let row: Option<Row> = handle
+        .company_read()
         .conn()
         .query(format!(
             "SELECT {FIELDS} FROM account_peppol
-             WHERE direction = 'sent' AND invoice = $invoice ORDER BY id LIMIT 1"
+             WHERE direction = 'sent' AND invoice = $invoice {READ_AND} ORDER BY id LIMIT 1"
         ))
         .bind(("invoice", invoice.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?
         .take(0)
@@ -257,12 +266,14 @@ async fn record(
     invoice: Option<&str>,
     draft: Option<&str>,
     document_id: Option<&str>,
+    company: &str,
 ) -> Result<Row> {
     let id = ids::new_id();
     let row: Option<Row> = handle
         .conn()
         .query(format!(
             "CREATE type::record('account_peppol', $id) SET
+                 company = type::record('company', $company),
                  direction = $direction, document_id = $document_id,
                  sender_scheme = $sender_scheme, sender_id = $sender_id,
                  receiver_scheme = $receiver_scheme, receiver_id = $receiver_id,
@@ -271,6 +282,7 @@ async fn record(
              RETURN {FIELDS}"
         ))
         .bind(("id", id))
+        .bind(("company", company.to_string()))
         .bind(("direction", direction.to_string()))
         .bind((
             "document_id",
@@ -303,7 +315,11 @@ pub async fn receive_invoices(ctx: &Ctx) -> Result<Vec<Row>> {
 
 /// The same receive, with the participant a caller already knows: the test
 /// holds one without an environment variable, and the screen uses
-/// `receive_invoices`.
+/// `receive_invoices`. The network hands over what is addressed to the whole
+/// workspace, so each document is kept in the company it is addressed to,
+/// whoever asked: the one whose tax number the file gives for its buyer, or
+/// the workspace's first where it says no company. The answer holds the ones
+/// of this request's companies.
 pub async fn receive_from(handle: &Handle, receiver: &Participant) -> Result<Vec<Row>> {
     let documents = peppol::access_point().receive(receiver).await?;
     let mut rows = Vec::with_capacity(documents.len());
@@ -314,9 +330,10 @@ pub async fn receive_from(handle: &Handle, receiver: &Participant) -> Result<Vec
             rows.push(kept);
             continue;
         }
-        let draft = match received_draft(handle, &one).await {
+        let company = addressed_to(handle, &one).await?;
+        let draft = match received_draft(handle, &one, &company).await {
             Ok(id) => Some(id),
-            Err(err) if err.code == "db.duplicate" => draft_id(handle, &one).await?,
+            Err(err) if err.code == "db.duplicate" => kept_draft(handle, &one, &company).await?,
             Err(_) => None,
         };
         match record(
@@ -329,6 +346,7 @@ pub async fn receive_from(handle: &Handle, receiver: &Participant) -> Result<Vec
             None,
             draft.as_deref(),
             Some(&one.id),
+            &company,
         )
         .await
         {
@@ -343,7 +361,59 @@ pub async fn receive_from(handle: &Handle, receiver: &Participant) -> Result<Vec
             Err(err) => return Err(err),
         }
     }
-    Ok(rows)
+    shown(handle, rows).await
+}
+
+/// Of these rows, the ones in a company of this request's, in their order.
+async fn shown(handle: &Handle, rows: Vec<Row>) -> Result<Vec<Row>> {
+    let (open, companies) = bound(handle);
+    let documents: Vec<String> = rows.iter().map(|row| row.document_id.clone()).collect();
+    let seen: Vec<String> = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(id) FROM account_peppol
+             WHERE document_id IN $documents AND direction = 'received' {READ_AND}"
+        ))
+        .bind(("documents", documents))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    Ok(rows
+        .into_iter()
+        .filter(|row| seen.contains(&row.id))
+        .collect())
+}
+
+/// The company a received file is kept in.
+async fn addressed_to(handle: &Handle, received: &Received) -> Result<String> {
+    let xml = std::str::from_utf8(&received.payload).unwrap_or_default();
+    // Whoever fetches the documents does not choose whose they are.
+    Ok(crate::company::addressed(handle, xml, None)
+        .await?
+        .unwrap_or_else(|| xlarge_platform::identity::DEFAULT_COMPANY.to_string()))
+}
+
+/// A confirmed draft went to its supplier invoice's company. The Peppol
+/// document it was read from goes with it.
+pub(crate) async fn follow_draft(handle: &Handle, draft: &str, company: &str) -> Result<()> {
+    handle
+        .conn()
+        .query(
+            "UPDATE account_peppol SET
+                 company = type::record('company', $company), version = version + 1
+             WHERE draft = $draft AND company != type::record('company', $company)",
+        )
+        .bind(("draft", draft.to_string()))
+        .bind(("company", company.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    Ok(())
 }
 
 async fn find_row(handle: &Handle, document: &str, direction: &str) -> Result<Option<Row>> {
@@ -362,27 +432,19 @@ async fn find_row(handle: &Handle, document: &str, direction: &str) -> Result<Op
     Ok(row)
 }
 
-/// The draft a second copy of the same file already became, if its UUID is
-/// already stored.
-async fn draft_id(handle: &Handle, received: &Received) -> Result<Option<String>> {
+/// The draft another copy of the same file already became in the company this
+/// one is addressed to, by id. A copy in another company says nothing here.
+async fn kept_draft(handle: &Handle, received: &Received, company: &str) -> Result<Option<String>> {
     let Ok(xml) = std::str::from_utf8(&received.payload) else {
         return Ok(None);
     };
     let Ok(drafted) = peppol::draft(xml) else {
         return Ok(None);
     };
-    let id: Option<String> = handle
-        .conn()
-        .query("SELECT VALUE record::id(id) FROM edocument_draft WHERE uuid = $uuid LIMIT 1")
-        .bind(("uuid", drafted.uuid))
-        .await
-        .map_err(AppError::from)?
-        .take(0)
-        .map_err(AppError::from)?;
-    Ok(id)
+    crate::actions::by_uuid(handle, company, &drafted.uuid).await
 }
 
-async fn received_draft(handle: &Handle, received: &Received) -> Result<String> {
+async fn received_draft(handle: &Handle, received: &Received, company: &str) -> Result<String> {
     let xml = std::str::from_utf8(&received.payload)
         .map_err(|_| AppError::new("edocument.peppol_bad_file"))?;
     let drafted = peppol::draft(xml)?;
@@ -403,6 +465,7 @@ async fn received_draft(handle: &Handle, received: &Received) -> Result<String> 
     handle
         .guarded(
             "CREATE type::record('edocument_draft', $id) SET
+                 company = type::record('company', $company),
                  supplier_name = $supplier_name,
                  supplier_tax = IF $set_tax THEN $supplier_tax ELSE NONE END,
                  number = $number, day = $day, currency = $currency,
@@ -417,6 +480,7 @@ async fn received_draft(handle: &Handle, received: &Received) -> Result<String> 
              };",
         )
         .bind("id", id.clone())
+        .bind("company", company.to_string())
         .bind("supplier_name", drafted.supplier_name)
         .bind("set_tax", drafted.supplier_tax.is_some())
         .bind("supplier_tax", drafted.supplier_tax.unwrap_or_default())
@@ -446,10 +510,12 @@ pub async fn respond(ctx: &Ctx, input: Answering) -> Result<Answer> {
         }
         _ => return Err(AppError::new("edocument.peppol_bad_status").on_field("status")),
     };
+    // Before the network is asked: nobody answers a document that is not theirs,
+    // or one they sent.
+    let local = received_document(ctx.handle(), &input.document).await?;
     let message = peppol::access_point()
         .respond(&input.document, &response)
         .await?;
-    let local = find_document(ctx.handle(), &input.document).await?;
     let answer = write_response(
         ctx.handle(),
         &local.document,
@@ -492,14 +558,49 @@ pub async fn receive_responses(handle: &Handle, document: &str) -> Result<Vec<An
     Ok(out)
 }
 
-async fn find_document(handle: &Handle, document: &str) -> Result<FoundDocument> {
+/// The company of the received document with this network id, as a gated answer
+/// to it asks.
+pub(crate) async fn document_company(handle: &Handle, document: &str) -> Result<String> {
+    Ok(received_document(handle, document).await?.company)
+}
+
+/// The document with this network id that was received. One that was sent is
+/// not there to be answered.
+async fn received_document(handle: &Handle, document: &str) -> Result<FoundDocument> {
+    let (open, companies) = bound(handle);
     let row: Option<FoundDocument> = handle
+        .company_read()
         .conn()
-        .query(
-            "SELECT record::id(id) AS document FROM account_peppol \
-             WHERE document_id = $id ORDER BY created_at DESC LIMIT 1",
-        )
+        .query(format!(
+            "SELECT record::id(id) AS document,
+                    record::id(company ?? type::record('company', 'the')) AS company
+             FROM account_peppol
+             WHERE document_id = $id AND direction = 'received' {READ_AND} LIMIT 1"
+        ))
         .bind(("id", document.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    row.ok_or_else(|| AppError::not_found("edocument.peppol_no_document"))
+}
+
+async fn find_document(handle: &Handle, document: &str) -> Result<FoundDocument> {
+    let (open, companies) = bound(handle);
+    let row: Option<FoundDocument> = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT record::id(id) AS document, created_at,
+                    record::id(company ?? type::record('company', 'the')) AS company
+             FROM account_peppol
+             WHERE document_id = $id {READ_AND} ORDER BY created_at DESC LIMIT 1"
+        ))
+        .bind(("id", document.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?
         .take(0)
@@ -537,11 +638,15 @@ async fn write_response(
 
 /// The screen: the latest documents and their messages.
 pub async fn screen(handle: &Handle) -> Result<Screen> {
+    let (open, companies) = bound(handle);
     let mut documents = handle
+        .company_read()
         .conn()
         .query(format!(
-            "SELECT {FIELDS} FROM account_peppol ORDER BY created_at DESC LIMIT 50"
+            "SELECT {FIELDS} FROM account_peppol WHERE {READ_IN} ORDER BY created_at DESC LIMIT 50"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies.clone()))
         .await
         .map_err(AppError::from)?;
     let documents: Vec<Row> = documents.take(0).map_err(AppError::from)?;
@@ -549,8 +654,10 @@ pub async fn screen(handle: &Handle) -> Result<Screen> {
         .conn()
         .query(format!(
             "SELECT {RESPONSE_FIELDS} FROM account_peppol_response \
-             ORDER BY created_at DESC LIMIT 50"
+             WHERE {THROUGH_DOCUMENT} ORDER BY created_at DESC LIMIT 50"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let responses: Vec<Answer> = responses.take(0).map_err(AppError::from)?;

@@ -25,6 +25,22 @@ const WRITE_COMPANIES: &[WriteCompany] = &[
             })
         },
     },
+    // An alias for an opening's applicants is asked of the opening's company.
+    // A channel is every company's.
+    WriteCompany {
+        action: "mail.set_alias",
+        fields: &["target", "record"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                match (input["target"].as_str(), input["record"].as_str()) {
+                    (Some("opening"), Some(opening)) if !opening.trim().is_empty() => {
+                        record_company(ctx.handle(), "job_opening", opening, "record").await
+                    }
+                    _ => Ok(None),
+                }
+            })
+        },
+    },
     of_the_job("imports.cancel"),
     of_the_job("imports.commit"),
 ];
@@ -129,7 +145,6 @@ pub const COMPANIES: WriteCompanies = WriteCompanies {
         "mail.remove_group",
         "mail.remove_server",
         "mail.save_group",
-        "mail.set_alias",
         "mail.set_box",
         "mail.set_server",
         "mail.try_server",

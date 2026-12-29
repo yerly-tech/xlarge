@@ -4,6 +4,7 @@
 
 mod books;
 mod cards;
+mod company;
 mod credits;
 mod demo;
 mod formula;

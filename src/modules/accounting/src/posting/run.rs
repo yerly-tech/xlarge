@@ -194,7 +194,15 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
                 continue;
             }
         };
-        crate::analytic::carry(handle, &document.document, places, &sides, &mut lines).await?;
+        crate::analytic::carry(
+            handle,
+            &document.document,
+            document.company.as_deref(),
+            places,
+            &sides,
+            &mut lines,
+        )
+        .await?;
         let draft = Draft {
             day,
             // The document's own reference. The profile id (`sale.home`) is

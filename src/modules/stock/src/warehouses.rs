@@ -14,6 +14,8 @@ use xlarge_platform::page::{Cursor, Listing, Page, SortKey, Source};
 use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::wire::read;
 
+use crate::WAREHOUSE_PAGE;
+
 /// Ana depo's id, opened when the workspace has none yet: a place is made on
 /// it before the seed has run. Read on the editor connection, which sees every
 /// company's warehouse.
@@ -155,7 +157,10 @@ const OPERATION_FIELDS: &str = "record::id(id) AS id, code, name, kind, sequence
      IF source = NONE THEN NONE ELSE source.code END AS source, \
      IF destination = NONE THEN NONE ELSE destination.code END AS destination";
 
-const OPERATION_OF_WAREHOUSE: &[&str] = &["warehouse.code = $warehouse"];
+// An operation type is its warehouse's company. The page stays on the editor
+// (`SHELF_PAGE` says why).
+const OPERATIONS: &[&str] = &[WAREHOUSE_PAGE];
+const OPERATIONS_OF_WAREHOUSE: &[&str] = &["warehouse.code = $warehouse", WAREHOUSE_PAGE];
 
 /// A page of warehouses.
 pub async fn warehouses(handle: &Handle, page: Page) -> Result<Listing<Warehouse>> {
@@ -288,6 +293,21 @@ pub(crate) async fn by_code(handle: &Handle, code: &str) -> Result<Option<Wareho
     response.take(0).map_err(AppError::from)
 }
 
+/// The warehouse whose routes are shown when nobody names one, by code: Ana
+/// depo, or this request's first where Ana depo is another company's.
+pub(crate) async fn usual(handle: &Handle) -> Result<String> {
+    const ANA: &str = "ANA";
+    if by_code(handle, ANA).await?.is_some() {
+        return Ok(ANA.to_string());
+    }
+    Ok(warehouses(handle, Page::default())
+        .await?
+        .rows
+        .into_iter()
+        .next()
+        .map_or_else(|| ANA.to_string(), |first| first.code))
+}
+
 async fn warehouse_by_code(handle: &Handle, code: &str) -> Result<Warehouse> {
     by_code(handle, code)
         .await?
@@ -308,14 +328,14 @@ pub async fn operation_types(
 ) -> Result<Listing<OperationType>> {
     let code = warehouse.map(str::trim).filter(|code| !code.is_empty());
     let filter: &[&str] = if code.is_some() {
-        OPERATION_OF_WAREHOUSE
+        OPERATIONS_OF_WAREHOUSE
     } else {
-        &[]
+        OPERATIONS
     };
-    let binds = match code {
-        Some(code) => vec![("warehouse", serde_json::Value::String(code.to_string()))],
-        None => Vec::new(),
-    };
+    let mut binds = crate::page_company_binds(handle);
+    if let Some(code) = code {
+        binds.push(("warehouse", serde_json::Value::String(code.to_string())));
+    }
     xlarge_platform::page::read(
         handle,
         Source {

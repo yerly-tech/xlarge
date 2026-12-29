@@ -19,7 +19,7 @@ use xlarge_platform::wire::tidy;
 use crate::model::{
     ForSubcontractor, IssuedLink, Opened, Opening, OrderRow, PortalOrder, RecordingReturn, Returned,
 };
-use crate::orders;
+use crate::orders::{self, FIELDS};
 
 /// How long a subcontractor's link lives before the workshop issues another.
 pub const LINK_DAYS: i64 = 90;
@@ -56,6 +56,23 @@ async fn fetch(handle: &Handle, id: &str) -> Result<Option<Returned>> {
         .await
         .map_err(AppError::from)?;
     found.take(0).map_err(AppError::from)
+}
+
+/// An order sent to this subcontractor, whichever company of the workspace
+/// sent it: their own link is what lets them read it.
+async fn sent_to(handle: &Handle, subcontractor: &str, id: &str) -> Result<OrderRow> {
+    let mut found = handle
+        .conn()
+        .query(format!(
+            "SELECT {FIELDS} FROM type::record('subcontract_order', $id)
+             WHERE subcontractor = type::record('subcontractor', $subcontractor)"
+        ))
+        .bind(("id", id.trim().to_string()))
+        .bind(("subcontractor", subcontractor.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let row: Option<OrderRow> = found.take(0).map_err(AppError::from)?;
+    row.ok_or_else(|| AppError::not_found("subcontracting.no_such_order").with("id", id))
 }
 
 /// Issue a subcontractor's link, replacing the one before it and ending every
@@ -157,7 +174,7 @@ pub async fn open(handle: &Handle, input: Opening) -> Result<Opened> {
     })
 }
 
-/// The orders sent to this subcontractor, newest first, each with what they
+/// The orders sent to this subcontractor by any company, newest first, each with what they
 /// said came back.
 pub async fn orders_for(ctx: &Ctx, page: Page) -> Result<Listing<PortalOrder>> {
     let partner = mine(ctx)?;
@@ -190,10 +207,7 @@ pub async fn orders_for(ctx: &Ctx, page: Page) -> Result<Listing<PortalOrder>> {
 /// One order sent to this subcontractor. Another's is not found.
 pub async fn order_for(ctx: &Ctx, id: &str) -> Result<PortalOrder> {
     let partner = mine(ctx)?;
-    let row = orders::row(ctx.handle(), id).await?;
-    if row.subcontractor != partner {
-        return Err(AppError::not_found("subcontracting.no_such_order"));
-    }
+    let row = sent_to(ctx.handle(), &partner, id).await?;
     let returned = fetch(ctx.handle(), &row.id).await?;
     Ok(PortalOrder { row, returned })
 }
@@ -203,10 +217,7 @@ pub async fn order_for(ctx: &Ctx, id: &str) -> Result<PortalOrder> {
 /// still at the subcontractor.
 pub async fn record_return(ctx: &Ctx, input: RecordingReturn) -> Result<Returned> {
     let partner = mine(ctx)?;
-    let row = orders::row(ctx.handle(), input.id.trim()).await?;
-    if row.subcontractor != partner {
-        return Err(AppError::not_found("subcontracting.no_such_order"));
-    }
+    let row = sent_to(ctx.handle(), &partner, &input.id).await?;
     if row.state != "sent" {
         return Err(AppError::new("subcontracting.return_not_open").on_field("state"));
     }

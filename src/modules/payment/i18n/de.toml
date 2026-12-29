@@ -71,6 +71,7 @@
 "payment.state.partly_refunded" = "Teilweise erstattet"
 "payment.state.refunded" = "Erstattet"
 "payment.nothing_due" = "Auf diesem Beleg ist nichts zu zahlen."
+"payment.already_started" = "Hierfür wurde in diesem Arbeitsbereich bereits eine Zahlung begonnen, daher wird keine zweite begonnen."
 "payment.amount_places" = "Dieser Betrag passt nicht zu den Stellen der Währung."
 
 # Gespeicherte Karten und Terminal (Spezifikation 192, Gruppe F).

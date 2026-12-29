@@ -1,3 +1,7 @@
+-- stock, schema version 55: a place outside the stock from before is given the
+-- company that uses it, once, by `give_old_outside_places_a_company` before this
+-- file is applied. Versions 1 to 54 stay.
+--
 -- stock, schema version 54: bind the product and move before looking up ledger rows.
 --
 -- stock, schema version 53: remember the scale of each new landed posting.

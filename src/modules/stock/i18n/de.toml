@@ -310,6 +310,7 @@
 "stock.transfer_between_shelves" = "Eine Umlagerung geht von einem Ihrer Regale zu einem anderen."
 "stock.other_company" = "Diese Lager gehören zwei Unternehmen. Verkaufen Sie von einem Unternehmen an das andere."
 "stock.parent_other_company" = "Dieser Ort gehört einem anderen Unternehmen. Ein Ort kommt nur in einen Ort seines eigenen Unternehmens."
+"stock.place_is_shared" = "Diesen Ort teilen sich alle Unternehmen des Arbeitsbereichs. Nur das erste Unternehmen des Arbeitsbereichs kann ihn umbenennen oder verschieben."
 "stock.company_has_no_warehouse" = "Dieses Unternehmen hat noch kein Lager. Eröffnen Sie zuerst ein Lager dafür und fügen Sie dann den Ort hinzu."
 "stock.landed_other_company" = "Diese Zugänge gehören zwei Unternehmen. Verteilen Sie die Kosten auf die Zugänge eines Unternehmens."
 "stock.batch_other_company" = "Diese Umlagerungen gehören zwei Unternehmen. Kommissionieren Sie die Umlagerungen eines Unternehmens zusammen."

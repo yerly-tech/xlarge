@@ -1,3 +1,7 @@
+-- sales, schema version 22 (spec 189): a team named on a record belongs to the
+-- record's company, and a target to the company it was set in. A row from
+-- before is given its company once.
+--
 -- sales, schema version 21 (comments only): a price rule's minimum margin is
 -- hundredths of the major unit in every currency.
 --
@@ -460,8 +464,12 @@ DEFINE FIELD OVERWRITE salesperson ON sales_order TYPE option<record<app_user>>;
 DEFINE INDEX OVERWRITE sales_order_salesperson ON sales_order FIELDS salesperson, confirmed_on;
 
 -- A salesperson's target for a month, YYYY-MM, in the workspace's currency,
--- with the commission paid on what they sell. One per person and month.
-DEFINE TABLE OVERWRITE sales_target SCHEMAFULL PERMISSIONS FOR select FULL;
+-- with the commission paid on what they sell. One per person, month and
+-- company: it is weighed against that company's orders.
+DEFINE TABLE OVERWRITE sales_target SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+DEFINE FIELD OVERWRITE company ON sales_target TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
 DEFINE FIELD OVERWRITE person ON sales_target TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE month ON sales_target TYPE string READONLY
     ASSERT string::matches($value, '^[0-9]{4}-(0[1-9]|1[0-2])$');
@@ -469,7 +477,8 @@ DEFINE FIELD OVERWRITE amount ON sales_target TYPE decimal ASSERT $value >= 0dec
 DEFINE FIELD OVERWRITE commission_rate ON sales_target TYPE option<decimal>
     ASSERT $value = NONE OR ($value >= 0dec AND $value <= 100dec);
 DEFINE FIELD OVERWRITE version ON sales_target TYPE int DEFAULT 1;
-DEFINE INDEX OVERWRITE sales_target_one ON sales_target FIELDS person, month UNIQUE;
+-- A target from before version 22 is given it by `targets.rs`.
+DEFINE INDEX OVERWRITE sales_target_one ON sales_target FIELDS person, month, company UNIQUE;
 
 -- sales, schema version 4: a sales team (spec 178). A name, a leader and its
 -- members. Which quote, order, lead or deal it is on is this module's own
@@ -501,15 +510,19 @@ DEFINE EVENT OVERWRITE sales_team_member_stays ON TABLE sales_team_member
     WHEN $event = "UPDATE"
     THEN { THROW '{"code":"sales.team_member_stays"}' };
 
--- One team on one document. The id is the pair, so naming it twice is one row.
-DEFINE TABLE OVERWRITE sales_team_on SCHEMAFULL PERMISSIONS FOR select FULL;
+-- One team on one document, in the document's company.
+DEFINE TABLE OVERWRITE sales_team_on SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+DEFINE FIELD OVERWRITE company ON sales_team_on TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
 DEFINE FIELD OVERWRITE kind ON sales_team_on TYPE string
     ASSERT $value IN ['quote', 'order', 'lead', 'deal'];
 DEFINE FIELD OVERWRITE document ON sales_team_on TYPE string
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE FIELD OVERWRITE team ON sales_team_on TYPE record<sales_team>
     ASSERT record::exists($value);
-DEFINE INDEX OVERWRITE sales_team_on_one ON sales_team_on FIELDS kind, document UNIQUE;
+-- A row from before version 22 is given its document's by `teams.rs`.
+DEFINE INDEX OVERWRITE sales_team_on_one ON sales_team_on FIELDS company, kind, document UNIQUE;
 
 -- sales, schema version 7: quote templates and optional lines (spec 178, A30).
 --

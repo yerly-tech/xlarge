@@ -254,6 +254,12 @@ struct OpenInvoice {
     open: Decimal,
 }
 
+/// The company this purchase order is written in. A company this request cannot
+/// see is the same as no order.
+pub async fn order_company(handle: &Handle, id: &str) -> Result<String> {
+    crate::wall::company_of(handle, "purchase_order", id, "purchase.no_such_order").await
+}
+
 /// The company stored on this supplier invoice. A row from before the field
 /// is `company:the`. A company this request cannot see is the same as no invoice.
 pub async fn invoice_company(handle: &Handle, id: &str) -> Result<String> {

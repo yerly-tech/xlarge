@@ -78,14 +78,16 @@ impl OnlinePay for DemoLink {
     fn open<'a>(
         &'a self,
         ctx: &'a Ctx,
+        company: &'a str,
         sale: &'a str,
         amount_kurus: i64,
         currency: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<PayAnswer>> + Send + 'a>> {
         Box::pin(async move {
             let kind = provider_on(ctx).await?;
-            let begun = published::begin(
+            let begun = published::begin_in(
                 ctx,
+                company,
                 kind,
                 pay::PAYMENT_KIND,
                 &pay::document_ref(sale),
@@ -96,8 +98,9 @@ impl OnlinePay for DemoLink {
             let mut seen = published::opened(ctx, &begun.id).await?;
             if seen.state == "failed" {
                 let _ = published::release_failed(ctx, &seen.id).await;
-                let begun = published::begin(
+                let begun = published::begin_in(
                     ctx,
+                    company,
                     kind,
                     pay::PAYMENT_KIND,
                     &pay::document_ref(sale),
@@ -197,6 +200,51 @@ async fn owner(world: &World) -> Result<Ctx> {
     let grant =
         identity::sign_in(&world.handle, "owner@example.com", "a long enough password").await?;
     Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token).await
+}
+
+/// The payment is the till's company's, whichever one the clerk works in.
+#[test]
+fn a_pay_link_is_in_the_sale_s_company() -> Result<()> {
+    one_script_at_a_time(async {
+        let world = ready().await?;
+        let forever = Some("for a test".into());
+        xlarge_platform::entitlement::grant(&world.db, "acme", "payment", forever, None).await?;
+        xlarge_module_payment::migrate(&world.handle).await?;
+        plan::keep(&world.db, "acme", trial()).await?;
+        let on = serde_json::json!({ "kind": "demo", "enabled": true, "version": 0 });
+        let on = serde_json::from_value(on).expect("a provider");
+        settings::save(&owner(&world).await?, on).await?;
+        pay::wire(&DEMO);
+        let draft = a_sale_of(&world, "1").await?;
+        let sale = draft.row.id.clone();
+        world
+            .handle
+            .conn()
+            .query(
+                "CREATE company:south SET name = 'South';
+                 UPDATE type::record('pos_sale', $sale) SET
+                     company = company:south, version = version + 1;",
+            )
+            .bind(("sale", sale.clone()))
+            .await
+            .map_err(AppError::from)?
+            .check()
+            .map_err(AppError::from)?;
+        let user = identity::get_user(&world.handle, "clerk@example.com").await?;
+        for company in ["the", "south"] {
+            identity::add_company_member(&world.handle, company, &user.id).await?;
+        }
+        pay::open(&clerk(&world).await?, &sale).await?;
+        let mut response = world
+            .handle
+            .conn()
+            .query("SELECT VALUE record::id(company) FROM payment_transaction")
+            .await
+            .map_err(AppError::from)?;
+        let companies: Vec<String> = response.take(0).map_err(AppError::from)?;
+        assert_eq!(companies, ["south"]);
+        Ok(())
+    })
 }
 
 #[test]

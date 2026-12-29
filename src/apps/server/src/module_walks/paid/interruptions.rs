@@ -272,7 +272,9 @@ async fn stopping_a_payment_keeps_the_draft_in_another_company() {
     )
     .await;
     let north = crate::company_reads_walks::only_in(&s, "north").await;
-    engine::dealt_with(&north, "ORDER1").await.unwrap();
+    // The payment is its order's company's: nobody of another one closes it.
+    let refused = engine::dealt_with(&north, "ORDER1").await.unwrap_err();
+    assert_eq!(refused.code, "payment.nothing_to_deal_with");
     for table in ["invoice", "invoice_line", "invoice_down_payment"] {
         assert_eq!(counted(&s, &format!("SELECT id FROM {table}")).await, 1);
     }

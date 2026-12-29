@@ -122,7 +122,19 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
 /// Bring one tenant's database up to this module's schema version.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
-    schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await
+    // The company of an order from before is its shelf's: the default fill
+    // would send every one to `company:the`.
+    let applied = schema::apply_leaving(
+        handle,
+        &manifest.key,
+        manifest.schema_version,
+        SCHEMA,
+        &[("subcontract_order", "company")],
+    )
+    .await?;
+    let give = orders::give_old_orders_a_company(handle);
+    schema::backfill(handle, &manifest, 1, give).await?;
+    Ok(applied)
 }
 
 /// Apply what this module adds to other modules' tables.

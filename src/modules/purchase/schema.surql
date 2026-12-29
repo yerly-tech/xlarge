@@ -1,3 +1,6 @@
+-- purchase, schema version 31 (spec 189): the mark of a document sent to its
+-- supplier belongs to the document's company. A mark from before is given it.
+--
 -- purchase, schema version 30: check receipt and return totals by their indexed keys.
 --
 -- purchase, schema version 29: an intercompany bill that is not posted may be
@@ -676,7 +679,10 @@ DEFINE EVENT OVERWRITE supplier_price_is_kept ON TABLE supplier_price
 -- purchase, schema version 10 (spec 178): an order or a request for quotation
 -- handed to the outbox, once per address. The PDF lives with the mail. The
 -- mark is what a second ask of the same address gets back.
-DEFINE TABLE OVERWRITE purchase_sent SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE purchase_sent SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+DEFINE FIELD OVERWRITE company ON purchase_sent TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
 DEFINE FIELD OVERWRITE kind ON purchase_sent TYPE string READONLY
     ASSERT $value IN ['order', 'rfq'];
 DEFINE FIELD OVERWRITE document ON purchase_sent TYPE string READONLY
@@ -688,6 +694,10 @@ DEFINE FIELD OVERWRITE address ON purchase_sent TYPE string READONLY
 DEFINE FIELD OVERWRITE sent_at ON purchase_sent TYPE datetime DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE mail ON purchase_sent TYPE string READONLY
     ASSERT string::len(string::trim($value)) > 0;
+UPDATE purchase_sent SET company = (
+    IF kind = 'order' THEN type::record('purchase_order', document).company
+    ELSE type::record('rfq', document).company END) ?? type::record('company', 'the')
+    WHERE company = NONE;
 DEFINE INDEX OVERWRITE purchase_sent_once ON purchase_sent FIELDS kind, document, address UNIQUE;
 
 -- purchase, schema version 12 (spec 178): a blanket order. A period, a

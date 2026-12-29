@@ -23,11 +23,11 @@ use crate::books;
 
 const PASSWORD: &str = "a long enough password";
 /// The first company's lira account, named first.
-const MAIN: &str = "TR330006100519786457841326";
+pub(crate) const MAIN: &str = "TR330006100519786457841326";
 /// A second lira account of the first company.
 const SECOND: &str = "TR320010009999901234567890";
 /// The lira account of the second company.
-const SOUTH: &str = "TR290006400000112345678901";
+pub(crate) const SOUTH: &str = "TR290006400000112345678901";
 
 struct Workspace {
     db: Db,
@@ -101,7 +101,7 @@ async fn signed_in(space: &Workspace, name: &str, role: Role) -> Result<String> 
     Ok(grant.token)
 }
 
-async fn account(handle: &Handle, company: &str, iban: &str) -> Result<()> {
+pub(crate) async fn account(handle: &Handle, company: &str, iban: &str) -> Result<()> {
     handle
         .conn()
         .query(
@@ -181,7 +181,7 @@ async fn open_transfer(registry: &Registry, ctx: &Ctx, invoice: &str) -> Result<
 
 /// One more issued invoice to the customer `books::one_invoice` wrote, in the
 /// company `ctx` is working in.
-async fn issue(ctx: &Ctx, handle: &Handle) -> Result<String> {
+pub(crate) async fn issue(ctx: &Ctx, handle: &Handle) -> Result<String> {
     let mut response = handle
         .conn()
         .query(
@@ -480,7 +480,7 @@ async fn each_company_names_its_own_transfer_iban() -> Result<()> {
             )
             .await
             .expect_err("refused");
-        assert_eq!(err.code, "invoice.no_such_invoice");
+        assert_eq!(err.code, "payment.cannot_move");
     }
     assert_eq!(
         engine::refund(&south, &south_transfer, 1700)

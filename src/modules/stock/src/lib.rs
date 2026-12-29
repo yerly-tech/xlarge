@@ -48,6 +48,24 @@ pub const SHELF_AND: &str = " AND ($xl_open = true OR record::id(location.wareho
 /// that already says `WHERE`, on the editor connection.
 pub const WAREHOUSE_AND: &str = " AND ($xl_open = true OR record::id(warehouse.company ?? type::record('company', 'the')) IN $xl_companies)";
 
+/// [`WAREHOUSE_AND`] for a read of `stock_location` that takes the places
+/// outside the stock too. The six a workspace is sown with (suppliers,
+/// customers, production, the count, scrap, transit) stand on its first
+/// warehouse and are every company's: goods reach any company's shelf from
+/// them and leave it for them. Every other place is its warehouse's company.
+/// They are read here and never changed: a write asks for the place's own
+/// company.
+pub const PLACE_AND: &str = " AND ($xl_open = true OR record::id(warehouse.company ?? type::record('company', 'the')) IN $xl_companies OR (kind != 'internal' AND code IN ['SUPPLIER', 'CUSTOMER', 'PRODUCTION', 'COUNT', 'SCRAP', 'TRANSIT']))";
+
+/// Whether a place is one of the six of [`PLACE_AND`].
+pub(crate) fn is_every_companys(code: &str, kind: &str) -> bool {
+    kind != "internal"
+        && matches!(
+            code,
+            "SUPPLIER" | "CUSTOMER" | "PRODUCTION" | "COUNT" | "SCRAP" | "TRANSIT"
+        )
+}
+
 /// A delivery or a reservation is the sales order's company (spec 189).
 pub const ORDER_IN: &str = "($xl_open = true OR record::id(sales_order.company ?? type::record('company', 'the')) IN $xl_companies)";
 
@@ -63,12 +81,18 @@ pub const ORDER_AND: &str = " AND ($xl_open = true OR record::id(sales_order.com
 /// for a child row. Bind [`page_company_binds`].
 pub const SHELF_PAGE: &str = "($stock_open = true OR record::id(location.warehouse.company ?? type::record('company', 'the')) IN $stock_companies)";
 
+/// [`WAREHOUSE_AND`] for a paged list. Same reason as [`SHELF_PAGE`].
+pub const WAREHOUSE_PAGE: &str = "($stock_open = true OR record::id(warehouse.company ?? type::record('company', 'the')) IN $stock_companies)";
+
+/// [`PLACE_AND`] for a paged list. Same reason as [`SHELF_PAGE`].
+pub const PLACE_PAGE: &str = "($stock_open = true OR record::id(warehouse.company ?? type::record('company', 'the')) IN $stock_companies OR (kind != 'internal' AND code IN ['SUPPLIER', 'CUSTOMER', 'PRODUCTION', 'COUNT', 'SCRAP', 'TRANSIT']))";
+
 /// [`ORDER_IN`] for a paged list. Same reason as [`SHELF_PAGE`]: a note is
 /// reached through its order, and the company session cannot see the other
 /// company's order.
 pub const ORDER_PAGE: &str = "($stock_open = true OR record::id(sales_order.company ?? type::record('company', 'the')) IN $stock_companies)";
 
-/// `$stock_open` and `$stock_companies` for [`SHELF_PAGE`] and [`ORDER_PAGE`].
+/// `$stock_open` and `$stock_companies` for the `_PAGE` predicates.
 pub fn page_company_binds(
     handle: &xlarge_platform::db::Handle,
 ) -> Vec<(&'static str, serde_json::Value)> {
@@ -249,6 +273,11 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
 /// Bring one tenant's database up to this module's schema version.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
+    // A warehouse has a company since schema version 31.
+    let before = schema::migration_version(handle, &manifest.key, manifest.schema_version).await?;
+    if before.is_some_and(|before| (31..55).contains(&before)) {
+        actions::give_old_outside_places_a_company(handle).await?;
+    }
     schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await
 }
 
@@ -285,6 +314,25 @@ mod tests {
                 page.lines().nth(3).unwrap()
             );
         }
+    }
+
+    /// The two predicates and `is_every_companys` name the same six places,
+    /// and they are the outside places a workspace is sown with.
+    #[test]
+    fn the_places_every_company_uses_are_the_ones_sown() {
+        for (code, kind) in actions::sown_places() {
+            assert_eq!(is_every_companys(code, kind), kind != "internal", "{code}");
+            for wall in [PLACE_AND, PLACE_PAGE] {
+                let named = wall.contains(&format!("'{code}'"));
+                assert_eq!(named, kind != "internal", "{code} in {wall}");
+            }
+        }
+        assert_eq!(
+            PLACE_AND.matches("', '").count(),
+            PLACE_PAGE.matches("', '").count()
+        );
+        assert!(!is_every_companys("SCRAP", "internal"));
+        assert!(!is_every_companys("SOUTH-SUPPLIER", "supplier"));
     }
 
     #[test]

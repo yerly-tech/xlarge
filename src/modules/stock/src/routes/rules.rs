@@ -6,6 +6,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 use super::{Action, Procure, Rule};
+use crate::warehouses;
 
 /// A rule as it is stored, with the route's code.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -24,8 +25,16 @@ pub struct StoredRule {
 const RULE_FIELDS: &str = "record::id(id) AS id, route.code AS route, sequence, action, procure, \
      operation, source, destination";
 
-/// The rules of one warehouse, delivery first, then each route in order.
+/// The rules of one warehouse, delivery first, then each route in order. A
+/// warehouse of a company this request is not in has none, as one that is not
+/// there has.
 pub async fn rules_of(handle: &Handle, warehouse: &str) -> Result<Vec<StoredRule>> {
+    if warehouses::by_code(handle, warehouse.trim())
+        .await?
+        .is_none()
+    {
+        return Ok(Vec::new());
+    }
     let mut response = handle
         .conn()
         .query(format!(

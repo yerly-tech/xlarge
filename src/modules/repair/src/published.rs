@@ -4,6 +4,7 @@
 //! of the same product. The item is the product's code or its name, not the
 //! fault. Absent is `false`.
 
+use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
@@ -16,18 +17,22 @@ pub async fn named_on_item(handle: &Handle, user: &str, item: &str) -> Result<bo
     if item.is_empty() || user.is_empty() {
         return Ok(false);
     }
+    let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
-        .query(
+        .query(format!(
             "SELECT VALUE record::id(id) FROM repair_order
              WHERE state != 'cancelled'
                AND opened_by = type::record('app_user', $user)
                AND (
                  fn::fold_key(sku) = fn::fold_key($item)
                  OR fn::fold_key(product.name) = fn::fold_key($item)
-               )
-             ORDER BY id LIMIT 1",
-        )
+               ){READ_AND}
+             ORDER BY id LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("user", user.to_string()))
         .bind(("item", item.to_string()))
         .await

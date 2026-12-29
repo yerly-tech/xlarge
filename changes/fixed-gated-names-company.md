@@ -1,0 +1,1 @@
+- Approval of a work centre's calendar, of a mail alias for a job opening and of a job posting is asked of the company the centre or the opening belongs to, whichever company the person asking works in.

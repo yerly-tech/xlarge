@@ -93,7 +93,10 @@ pub fn definitions() -> Vec<ActionDef> {
 pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
     xlarge_platform::registry::WriteCompanies {
         lookups: &[],
-        records: &[],
+        records: &[
+            // The opening its applicants go to is one company's.
+            ("website.create_posting", "opening", "job_opening"),
+        ],
         current: &[
             // A record named here is one every company shares.
             "website.add_redirect",
@@ -108,7 +111,6 @@ pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
             "website.create_mail_template",
             "website.create_pickup",
             "website.create_post",
-            "website.create_posting",
             "website.create_tag",
             "website.moderate_answer",
             "website.moderate_comment",

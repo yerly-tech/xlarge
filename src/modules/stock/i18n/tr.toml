@@ -302,6 +302,7 @@
 "stock.transfer_between_shelves" = "Transfer kendi raflarınızdan birinden başka birine gider."
 "stock.other_company" = "Bu depolar iki şirkete ait. Bir şirketten diğerine satış yapın."
 "stock.parent_other_company" = "O yer başka bir şirkete ait. Bir yer yalnızca kendi şirketinin bir yerinin içine konur."
+"stock.place_is_shared" = "Burası çalışma alanındaki bütün şirketlerin ortak yeri. Adını ve yerini yalnızca çalışma alanının ilk şirketi değiştirebilir."
 "stock.company_has_no_warehouse" = "Bu şirketin henüz deposu yok. Önce ona bir depo açın, sonra yeri ekleyin."
 "stock.landed_other_company" = "Bu girişler iki şirkete ait. Maliyeti bir şirketin girişlerine yayın."
 "stock.batch_other_company" = "Bu transferler iki şirkete ait. Bir şirketin transferlerini birlikte toplayın."

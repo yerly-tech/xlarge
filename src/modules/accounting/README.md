@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 41 |
+| Schema version | 42 |
 
 ## What it holds
 
@@ -69,7 +69,8 @@ the ledger's card on the management overview.
   output is always VUK, even when a shared report query asks for TFRS/IFRS.
 - **Analytic accounting** (`analytic_plan`, `analytic_account`,
   `analytic_distribution`, `analytic_model`): plans and accounts, and a
-  distribution on an invoice, bill or expense line whose shares add to 100.
+  distribution on an invoice, bill or expense line whose shares add to 100,
+  kept in the document's company and carried by that company's posting only.
   A model names the same shares for one ledger account, or for every line
   when it names none. The posting run carries a stored distribution when the
   document has one, and otherwise the model. A model that names the line's

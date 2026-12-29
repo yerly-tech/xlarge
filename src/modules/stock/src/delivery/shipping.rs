@@ -1,6 +1,7 @@
 //! Writing a delivery note, reading it back, and the actions that reach them.
 
 use super::*;
+use crate::PLACE_AND;
 
 /// The series, made the first time a note is written.
 async fn the_series(handle: &Handle) -> Result<()> {
@@ -147,7 +148,8 @@ async fn ship(
     handle
         .guarded(format!(
             "LET $to = (SELECT VALUE id FROM stock_location
-                        WHERE kind = 'customer' AND archived = false ORDER BY code LIMIT 1)[0];
+                        WHERE kind = 'customer' AND archived = false{PLACE_AND}
+                        ORDER BY code LIMIT 1)[0];
              IF $to = NONE {{ THROW '{{\"code\":\"stock.no_customer_place\"}}' }};
              -- Cancelled since it was read: no note, and no number.
              {ORDER_CONFIRMED}

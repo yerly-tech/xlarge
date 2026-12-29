@@ -48,6 +48,7 @@
 "subcontracting.no_such_order" = "Diesen Auftrag gibt es nicht."
 "subcontracting.no_such_bill" = "Diese Stückliste gibt es nicht."
 "subcontracting.bill_inactive" = "Diese Stückliste ist nicht in Gebrauch."
+"subcontracting.bill_of_another_company" = "Diese Stückliste gehört nicht dem Unternehmen des Lagerorts. Wählen Sie beide aus demselben Unternehmen."
 "subcontracting.no_such_shelf" = "Diesen Lagerort gibt es nicht."
 "subcontracting.no_shelf" = "Es gibt keinen Lagerort zum Senden."
 "subcontracting.qty_positive" = "Die Menge ist mehr als nichts."

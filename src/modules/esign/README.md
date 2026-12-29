@@ -3,13 +3,17 @@
 A workspace's signing key and the signatures on its documents (spec 098).
 The private half is sealed with the server's sealing key. A signature records
 the digest, the signer, the meaning and the chain entry, and is never changed.
+It belongs to the company of the record it is on (spec 189), found by the
+record's id alone; one on a document that is no record yet belongs to the
+company it was signed in. The key, who may sign and a person's lock after wrong
+passwords are the workspace's.
 
 | | |
 |---|---|
 | Edition | community (the core's since spec 207 step 3.B) |
 | Group | quality |
 | Depends on | nothing |
-| Schema version | 4 |
+| Schema version | 5 |
 
 It came from the old commercial tier with amendment 1 of spec 207 ("what two
 or more verticals can use belongs to the core"): any vertical signs. An

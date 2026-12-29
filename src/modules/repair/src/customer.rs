@@ -5,7 +5,9 @@
 //! order is frozen, and a quote, a removed part, or a receive would have to
 //! punch a hole in that freeze to live on it. Each is its own row. The quote
 //! itself belongs to sales; this module keeps which one, and whether the
-//! customer accepted it. Money stays the line's decimal price.
+//! customer accepted it. Money stays the line's decimal price. Each is
+//! reached through its order, which `order_row` read in the reader's
+//! companies first.
 
 use rust_decimal::Decimal;
 use serde::Serialize;
@@ -17,7 +19,7 @@ use xlarge_platform::ids;
 use xlarge_platform::wire::tidy;
 
 use crate::model::{At, CustomerQuote, Goods, RemovePart, Removed, Used};
-use crate::orders::order_row;
+use crate::orders::{company_of, order_row};
 
 const QUOTE_FIELDS: &str = "record::id(id) AS id, order, quote, accepted, version";
 const GOODS_FIELDS: &str = "record::id(id) AS id, order, received, returned, version";
@@ -211,8 +213,9 @@ pub async fn accept_quote(ctx: &Ctx, at: At) -> Result<CustomerQuote> {
     shown(handle, kept).await
 }
 
-async fn shelf_named(handle: &Handle, code: &str) -> Result<String> {
-    xlarge_module_stock::published::shelf(handle, code)
+/// A shelf of the order's own company.
+async fn shelf_named(handle: &Handle, code: &str, company: &str) -> Result<String> {
+    xlarge_module_stock::published::shelf_in_company(handle, code, company)
         .await?
         .ok_or_else(|| AppError::not_found("repair.no_such_shelf").on_field("shelf"))
 }
@@ -239,9 +242,10 @@ pub async fn remove_part(ctx: &Ctx, input: RemovePart) -> Result<Removed> {
         .into_iter()
         .next()
         .ok_or_else(|| AppError::not_found("repair.no_such_product").on_field("product"))?;
+    let company = company_of(handle, &order.id).await?;
     let shelf = match tidy(input.shelf) {
-        Some(code) => shelf_named(handle, &code).await?,
-        None => shelf_named(handle, &order.shelf).await?,
+        Some(code) => shelf_named(handle, &code, &company).await?,
+        None => shelf_named(handle, &order.shelf, &company).await?,
     };
     let lot = tidy(input.lot);
     let by = ctx.principal().user.clone();

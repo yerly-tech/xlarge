@@ -11978,6 +11978,7 @@ dependencies = [
  "xlarge-module-currency",
  "xlarge-module-invoice",
  "xlarge-module-partners",
+ "xlarge-module-payment",
  "xlarge-module-products",
  "xlarge-module-purchase",
  "xlarge-module-sales",

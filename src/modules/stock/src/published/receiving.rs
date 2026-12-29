@@ -241,18 +241,8 @@ async fn receipt_moving(
         ),
         None => None,
     };
-    let mut response = handle
-        .conn()
-        .query(
-            "SELECT VALUE code FROM stock_location
-             WHERE kind = 'supplier' AND archived = false ORDER BY code LIMIT 1",
-        )
-        .await
-        .map_err(AppError::from)?;
-    let from: Vec<String> = response.take(0).map_err(AppError::from)?;
-    let from = from
-        .into_iter()
-        .next()
+    let from = crate::actions::first_outside(handle, "supplier")
+        .await?
         .ok_or_else(|| AppError::new("stock.no_supplier_place"))?;
     Ok(crate::model::Moving {
         sku: receiving.sku,
@@ -293,18 +283,8 @@ pub async fn return_move(
     sending: crate::model::SendingBack,
     on_day: &str,
 ) -> Result<ReturnMove> {
-    let mut response = handle
-        .conn()
-        .query(
-            "SELECT VALUE code FROM stock_location
-             WHERE kind = 'supplier' AND archived = false ORDER BY code LIMIT 1",
-        )
-        .await
-        .map_err(AppError::from)?;
-    let to: Vec<String> = response.take(0).map_err(AppError::from)?;
-    let to = to
-        .into_iter()
-        .next()
+    let to = crate::actions::first_outside(handle, "supplier")
+        .await?
         .ok_or_else(|| AppError::new("stock.no_supplier_place"))?;
     // The shelf the receipt put them on: a size, or the product's own.
     let variant = match sending.variant.as_deref() {
@@ -343,18 +323,8 @@ pub async fn return_move(
 
 /// The first customer place, which goods sold go to and come back from.
 async fn customer_place(handle: &Handle) -> Result<String> {
-    let mut response = handle
-        .conn()
-        .query(
-            "SELECT VALUE code FROM stock_location
-             WHERE kind = 'customer' AND archived = false ORDER BY code LIMIT 1",
-        )
-        .await
-        .map_err(AppError::from)?;
-    let found: Vec<String> = response.take(0).map_err(AppError::from)?;
-    found
-        .into_iter()
-        .next()
+    crate::actions::first_outside(handle, "customer")
+        .await?
         .ok_or_else(|| AppError::new("stock.no_customer_place"))
 }
 

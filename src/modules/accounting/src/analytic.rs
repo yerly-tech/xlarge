@@ -1,6 +1,6 @@
 //! Analytic plans, accounts, distributions and models (spec 178).
 //!
-//! A distribution belongs to one document line. Its shares add to 100, and
+//! A distribution belongs to one document line, and to the document's company. Its shares add to 100, and
 //! its base is whole minor units so the posting run does not read another module's
 //! line. A model names the same kind of shares for one ledger account, or
 //! for every line when it names none. The run carries a stored distribution
@@ -379,8 +379,69 @@ async fn account_by_code(
     Ok(found.into_iter().next())
 }
 
-/// Store the distribution. A later call for the same document and line
-/// replaces it. The shares add to 100, and each analytic account exists.
+/// The company of the document a distribution names: `invoice:<id>` as the
+/// books name it, with what part of it is meant after that
+/// (`supplier_invoice:<id>:cost`), or the bare id. None when no such record is
+/// there.
+pub(crate) async fn document_company(handle: &Handle, document: &str) -> Result<Option<String>> {
+    let id = document.split(':').nth(1).unwrap_or(document);
+    company::of_bare_id(handle, id.trim()).await
+}
+
+/// The company of the distributions from before they kept one, given once: the
+/// one their document was posted in, else the document's own, else the first.
+pub(crate) async fn give_old_distributions_a_company(handle: &Handle) -> Result<()> {
+    let mut response = handle
+        .conn()
+        .query(
+            "RETURN array::distinct(
+                     (SELECT VALUE document FROM analytic_distribution WHERE company = NONE))",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let documents: Vec<String> = response.take(0).map_err(AppError::from)?;
+    if documents.is_empty() {
+        return Ok(());
+    }
+    let mut given: BTreeMap<String, String> = BTreeMap::new();
+    if xlarge_platform::registry::tells_companies_apart(handle).await? {
+        for document in documents {
+            let mut response = handle
+                .conn()
+                .query(
+                    "RETURN array::concat(
+                         (SELECT VALUE record::id(company) FROM posting_intake
+                             WHERE document = $document AND company != NONE LIMIT 1),
+                         (SELECT VALUE record::id(company) FROM journal_entry
+                             WHERE document = $document AND company != NONE LIMIT 1))",
+                )
+                .bind(("document", document.clone()))
+                .await
+                .map_err(AppError::from)?;
+            let posted: Vec<String> = response.take(0).map_err(AppError::from)?;
+            let company = match posted.into_iter().next() {
+                Some(company) => Some(company),
+                None => document_company(handle, &document).await?,
+            };
+            if let Some(company) = company {
+                given.insert(document, company);
+            }
+        }
+    }
+    handle
+        .guarded(
+            "UPDATE analytic_distribution SET
+                 company = type::record('company', $given[document] ?? 'the')
+                 WHERE company = NONE;",
+        )
+        .bind("given", given)
+        .run()
+        .await?;
+    Ok(())
+}
+
+/// Store the distribution. A later call for the same document and line of
+/// the same company replaces it. The shares add to 100, and each analytic account exists.
 pub async fn set_distribution(ctx: &Ctx, input: NewDistribution) -> Result<Distribution> {
     let handle = ctx.handle();
     let document = text_of(&input.document, "document")?;
@@ -411,12 +472,20 @@ pub async fn set_distribution(ctx: &Ctx, input: NewDistribution) -> Result<Distr
     if sum != Decimal::from(100) {
         return Err(AppError::new("accounting.analytic_percent").on_field("shares"));
     }
+    let company = company::kept_in(handle, document_company(handle, &document).await?)?;
+    let company = company::write_company(handle, Some(&company))?;
+    let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
-        .query(
+        .query(format!(
             "SELECT VALUE record::id(id) FROM analytic_distribution
-             WHERE document = $document AND line = $line LIMIT 1",
-        )
+             WHERE company = type::record('company', $company)
+               AND document = $document AND line = $line{READ_AND} LIMIT 1"
+        ))
+        .bind(("company", company.clone()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("document", document.clone()))
         .bind(("line", line.clone()))
         .await
@@ -453,6 +522,7 @@ pub async fn set_distribution(ctx: &Ctx, input: NewDistribution) -> Result<Distr
         handle
             .guarded(
                 "CREATE type::record('analytic_distribution', $id) SET
+                     company = type::record('company', $company),
                      document = $document, line = $line, base_kurus = <int> $base,
                      shares = array::map($shares, |$share| {
                          account: type::record('analytic_account', $share.account),
@@ -460,6 +530,7 @@ pub async fn set_distribution(ctx: &Ctx, input: NewDistribution) -> Result<Distr
                      });",
             )
             .bind("id", id.clone())
+            .bind("company", company)
             .bind("document", document.clone())
             .bind("line", line.clone())
             .bind("base", input.base_kurus)
@@ -588,17 +659,30 @@ struct StoredDistribution {
     shares: Vec<StoredShare>,
 }
 
-/// The portions to spread, analytic account id to its weight in minor units.
-async fn weights(handle: &Handle, document: &str) -> Result<Vec<(String, i64)>> {
+/// The portions to spread, analytic account id to its weight in minor units:
+/// what the posting's own company wrote for the document.
+async fn weights(
+    handle: &Handle,
+    document: &str,
+    company: Option<&str>,
+) -> Result<Vec<(String, i64)>> {
+    let company = company::write_company(handle, company)?;
+    let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
-        .query(
+        .query(format!(
             "SELECT base_kurus,
-                 array::map(shares, |$share| {
+                 array::map(shares, |$share| {{
                      account: record::id($share.account), percent: $share.percent
-                 }) AS shares
-             FROM analytic_distribution WHERE document = $document",
-        )
+                 }}) AS shares
+             FROM analytic_distribution
+             WHERE company = type::record('company', $company)
+               AND document = $document{READ_AND}"
+        ))
+        .bind(("company", company))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("document", document.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -760,11 +844,12 @@ pub(crate) fn target_lines(lines: &[DraftLine], accounts: &[LedgerSide]) -> Vec<
 pub(crate) async fn carry(
     handle: &Handle,
     document: &str,
+    company: Option<&str>,
     places: u32,
     accounts: &[LedgerSide],
     lines: &mut [DraftLine],
 ) -> Result<()> {
-    let stored = weights(handle, document).await?;
+    let stored = weights(handle, document, company).await?;
     let models = if stored.is_empty() {
         load_models(handle).await?
     } else {

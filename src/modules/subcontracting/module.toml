@@ -3,7 +3,7 @@ name = "Subcontracting"
 # The area it belongs to (docs/module-contract.md, "What the folder holds").
 group = "daily_work"
 edition = "community"
-schema_version = 4
+schema_version = 5
 # A subcontractor is a supplier, its place and the goods are stock's, and an
 # order is made by a bill of manufacturing's. Sending raises a purchase
 # order for the seeded service (spec 178, C27): products owns that service,

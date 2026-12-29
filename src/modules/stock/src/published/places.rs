@@ -5,6 +5,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 use crate::model::Selling;
+use crate::{PLACE_AND, WAREHOUSE_AND};
 
 /// The shelf a job draws from when nobody names one (spec 090).
 ///
@@ -79,16 +80,20 @@ async fn shelf_named(handle: &Handle, company: Option<&str>) -> Result<Option<St
     Ok(found.into_iter().next())
 }
 
-/// An internal place by its code, as it is kept, where it is one and in use:
-/// a till sells from a shelf (spec 088).
+/// An internal place by its code, as it is kept, where it is one, in use and
+/// of a company this request sees: a till sells from a shelf (spec 088).
 pub async fn shelf(handle: &Handle, code: &str) -> Result<Option<String>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT VALUE code FROM stock_location
              WHERE code_key = fn::fold_key($code) AND kind = 'internal' AND archived = false
-             LIMIT 1",
-        )
+               {WAREHOUSE_AND}
+             LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("code", code.trim().to_string()))
         .await
         .map_err(AppError::from)?;
@@ -118,17 +123,37 @@ pub async fn shelf_in_company(
     Ok(found.into_iter().next())
 }
 
-/// The first production place, which components are used up into and
-/// finished goods come out of (spec 092).
-async fn production_place(handle: &Handle, company: Option<&str>) -> Result<String> {
+/// The company a shelf stands in: its warehouse's. A record that moves goods
+/// off a shelf belongs to it.
+pub async fn company_of_shelf(handle: &Handle, code: &str) -> Result<Option<String>> {
     let mut response = handle
         .conn()
         .query(
+            "SELECT VALUE record::id(warehouse.company ?? type::record('company', 'the'))
+             FROM stock_location WHERE code_key = fn::fold_key($code) LIMIT 1",
+        )
+        .bind(("code", code.trim().to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let found: Vec<String> = response.take(0).map_err(AppError::from)?;
+    Ok(found.into_iter().next())
+}
+
+/// The first production place, which components are used up into and
+/// finished goods come out of (spec 092).
+async fn production_place(handle: &Handle, company: Option<&str>) -> Result<String> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .conn()
+        .query(format!(
             "SELECT VALUE code FROM stock_location
              WHERE kind = 'production' AND archived = false
                AND ($company = NONE OR record::id(warehouse.company ?? type::record('company', 'the')) = $company)
-             ORDER BY code LIMIT 1",
-        )
+               {PLACE_AND}
+             ORDER BY code LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("company", company.map(str::to_string)))
         .await
         .map_err(AppError::from)?;

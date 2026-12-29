@@ -102,6 +102,11 @@ impl cards::Cards for Fake {
 
 static WIRED: LazyLock<()> = LazyLock::new(|| cards::wire(&FAKE));
 
+/// Every charge of this process goes to the fake provider.
+pub(crate) fn wired() {
+    LazyLock::force(&WIRED);
+}
+
 async fn ready() -> Result<(Handle, Ctx)> {
     ready_in("TRY").await
 }

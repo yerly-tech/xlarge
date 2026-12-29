@@ -842,28 +842,47 @@ async fn what_hangs_from_an_invoice_is_not_there_for_the_other_company() -> Resu
         ] {
             wrong.extend(wrongly_refused(&registry, who, row).await);
         }
-        // Refused too, in the words of an invoice that is not there.
-        for (action, asked) in [
-            ("invoice.payment", json!({ "id": payment })),
+        // A payment and a return are refused, and in the words of one that is
+        // not there.
+        for row in [
+            (
+                "invoice.payment",
+                json!({ "id": "THEIRS" }),
+                payment,
+                "invoice.no_such_payment",
+            ),
             (
                 "invoice.void_payment",
-                json!({ "id": payment, "version": 1, "voidReason": "not theirs" }),
+                json!({ "id": "THEIRS", "version": 1, "voidReason": "not theirs" }),
+                payment,
+                "invoice.no_such_payment",
             ),
-            ("invoice.return", json!({ "id": other.back })),
-            ("invoice.return_sheet", json!({ "id": other.back })),
+            (
+                "invoice.return",
+                json!({ "id": "THEIRS" }),
+                other.back.as_str(),
+                "invoice.no_such_return",
+            ),
+            (
+                "invoice.return_sheet",
+                json!({ "id": "THEIRS" }),
+                other.back.as_str(),
+                "invoice.no_such_return",
+            ),
             (
                 "invoice.add_return_line",
-                json!({ "id": other.back, "position": 1, "qty": "0.1" }),
+                json!({ "id": "THEIRS", "position": 1, "qty": "0.1" }),
+                other.back.as_str(),
+                "invoice.no_such_return",
             ),
             (
                 "invoice.void_return",
-                json!({ "id": other.back, "version": 1, "voidReason": "not theirs" }),
+                json!({ "id": "THEIRS", "version": 1, "voidReason": "not theirs" }),
+                other.back.as_str(),
+                "invoice.no_such_return",
             ),
         ] {
-            match registry.call(who, action, asked).await {
-                Err(err) if err.status == 404 => {}
-                other => wrong.push(format!("{action}: {other:?}")),
-            }
+            wrong.extend(wrongly_refused(&registry, who, row).await);
         }
         for (action, asked) in [
             ("invoice.invoices", json!({})),

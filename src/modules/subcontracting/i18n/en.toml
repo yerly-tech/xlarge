@@ -48,6 +48,7 @@
 "subcontracting.no_such_order" = "There is no such order."
 "subcontracting.no_such_bill" = "There is no such bill of materials."
 "subcontracting.bill_inactive" = "That bill of materials is not in use."
+"subcontracting.bill_of_another_company" = "This bill of materials does not belong to the company of the place of stock. Choose both from one company."
 "subcontracting.no_such_shelf" = "There is no such place of stock."
 "subcontracting.no_shelf" = "There is no place of stock to send from."
 "subcontracting.qty_positive" = "How many is more than nothing."

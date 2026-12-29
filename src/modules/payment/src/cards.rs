@@ -16,6 +16,7 @@ use std::sync::OnceLock;
 
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::egress::{self, Egress};
 use xlarge_platform::error::{AppError, Result};
 
@@ -705,13 +706,17 @@ async fn charge_by_key(
     handle: &xlarge_platform::db::Handle,
     key: &str,
 ) -> Result<Option<KeptCharge>> {
+    let (open, companies) = company::bound(handle);
     let mut found = handle
+        .company_read()
         .conn()
-        .query(
+        .query(format!(
             "SELECT reference, state, amount_kurus FROM card_charge
-             WHERE idempotency_key = $key LIMIT 1",
-        )
+             WHERE idempotency_key = $key {READ_AND} LIMIT 1"
+        ))
         .bind(("key", key.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     found.take(0).map_err(AppError::from)
@@ -728,7 +733,8 @@ fn answered(row: KeptCharge) -> Result<Charged> {
     })
 }
 
-/// Charge one stored card and keep what the provider answered.
+/// Charge one stored card and keep what the provider answered. The charge
+/// belongs to the company it was made in: it names no document.
 ///
 /// A key claims the row before the provider is asked. A second click with
 /// that key returns the first charge and does not ask again. The claim stays
@@ -740,6 +746,7 @@ pub async fn charge(ctx: &xlarge_platform::context::Ctx, asking: Charging) -> Re
     if asking.amount_kurus <= 0 {
         return Err(AppError::new("payment.card_bad_amount").on_field("amountKurus"));
     }
+    let made_in = company::write_company(ctx.handle(), None)?;
     let once = charge_key(asking.idempotency_key)?;
     if let Some(key) = once.as_deref()
         && let Some(row) = charge_by_key(ctx.handle(), key).await?
@@ -773,7 +780,7 @@ pub async fn charge(ctx: &xlarge_platform::context::Ctx, asking: Charging) -> Re
         idempotency_key: None,
     };
     let claimed = if let Some(idem) = once.clone() {
-        Some(claim(ctx, &card, &charge, &idem).await?)
+        Some(claim(ctx, &made_in, &card, &charge, &idem).await?)
     } else {
         None
     };
@@ -822,12 +829,14 @@ pub async fn charge(ctx: &xlarge_platform::context::Ctx, asking: Charging) -> Re
         .conn()
         .query(
             "CREATE type::record('card_charge', $id) SET
+                 company = type::record('company', $company),
                  card = type::record('stored_card', $card), provider = $provider,
                  reference = $reference, state = $state,
                  amount_kurus = $amount, currency = $currency,
                  created_by = type::record('app_user', $by)",
         )
         .bind(("id", id))
+        .bind(("company", made_in))
         .bind(("card", card.id))
         .bind(("provider", card.provider))
         .bind(("reference", charged.reference.clone()))
@@ -852,6 +861,7 @@ struct Claim {
 /// that won, or a charge still in flight.
 async fn claim(
     ctx: &xlarge_platform::context::Ctx,
+    made_in: &str,
     card: &StoredCard,
     charge: &Charge,
     key: &str,
@@ -861,12 +871,14 @@ async fn claim(
         .handle()
         .guarded(
             "CREATE type::record('card_charge', $id) SET
+                 company = type::record('company', $company),
                  card = type::record('stored_card', $card), provider = $provider,
                  reference = '', state = 'held', idempotency_key = $key,
                  amount_kurus = $amount, currency = $currency,
                  created_by = type::record('app_user', $by)",
         )
         .bind("id", id.clone())
+        .bind("company", made_in)
         .bind("card", card.id.clone())
         .bind("provider", card.provider.clone())
         .bind("key", key.to_string())

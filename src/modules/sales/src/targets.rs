@@ -1,7 +1,8 @@
 //! Sales targets and a salesperson's month (spec 018).
 //!
-//! A target is a person's amount for a month (`YYYY-MM`), in the workspace's
-//! currency, with the commission rate paid on what they sell. Their month is
+//! A target is a person's amount for a month (`YYYY-MM`) in one company, in the
+//! workspace's currency, with the commission rate paid on what they sell for
+//! it. Their month is
 //! the orders confirmed in it under their name — net, without VAT, each at
 //! the rate of the day it was confirmed — until invoices exist (spec 020),
 //! when it becomes what was invoiced. Commission is shown, never booked: the
@@ -12,7 +13,7 @@ use std::collections::BTreeMap;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
-use xlarge_platform::company::{self, READ_IN};
+use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -131,7 +132,8 @@ fn month_of(ctx: &Ctx, given: Option<&str>) -> Result<String> {
     }
 }
 
-/// Set a person's target for a month: written, or written over.
+/// Set a person's target for a month in the company this request works in:
+/// written, or written over.
 pub async fn set_target(ctx: &Ctx, input: NewTarget) -> Result<Target> {
     let handle = ctx.handle();
     let month = a_month(&input.month)?;
@@ -151,9 +153,15 @@ pub async fn set_target(ctx: &Ctx, input: NewTarget) -> Result<Target> {
                 .with("email", input.person.trim())
                 .on_field("person")
         })?;
+    let company = company::write_company(handle, None)?;
     handle
         .guarded(
-            "UPSERT type::record('sales_target', [$person, $month]) SET
+            "LET $kept = (SELECT VALUE record::id(id) FROM sales_target
+                 WHERE person = type::record('app_user', $person) AND month = $month
+                   AND company = type::record('company', $company))[0]
+                 ?? [$person, $month, $company];
+             UPSERT type::record('sales_target', $kept) SET
+                 company = type::record('company', $company),
                  person = type::record('app_user', $person), month = $month,
                  amount = type::decimal($amount),
                  commission_rate = IF ($rate ?? NONE) = NONE THEN NONE
@@ -161,6 +169,7 @@ pub async fn set_target(ctx: &Ctx, input: NewTarget) -> Result<Target> {
                  version = (version ?? 0) + 1;",
         )
         .bind("person", person.id.clone())
+        .bind("company", company)
         .bind("month", month.clone())
         .bind("amount", input.amount.to_string())
         .bind("rate", input.commission_rate.map(|rate| rate.to_string()))
@@ -175,17 +184,156 @@ pub async fn set_target(ctx: &Ctx, input: NewTarget) -> Result<Target> {
     })
 }
 
-pub(crate) async fn targets_of(handle: &Handle, month: &str) -> Result<Vec<Target>> {
+/// The company of the targets from before they kept one, given once: the one
+/// company its person's orders of the month were confirmed in, else the one
+/// company they are in, else the first.
+pub(crate) async fn give_old_targets_a_company(handle: &Handle) -> Result<()> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Old {
+        person: String,
+        month: String,
+    }
     let mut response = handle
         .conn()
         .query(
-            "SELECT person.email AS person, '' AS name, month, amount, commission_rate
-             FROM sales_target WHERE month = $month ORDER BY person",
+            "SELECT record::id(person) AS person, month FROM sales_target
+                     WHERE company = NONE",
         )
-        .bind(("month", month.to_string()))
         .await
         .map_err(AppError::from)?;
-    response.take(0).map_err(AppError::from)
+    let old: Vec<Old> = response.take(0).map_err(AppError::from)?;
+    if old.is_empty() {
+        return Ok(());
+    }
+    let mut given: BTreeMap<String, String> = BTreeMap::new();
+    if xlarge_platform::registry::tells_companies_apart(handle).await? {
+        for Old { person, month } in old {
+            let mut response = handle
+                .conn()
+                .query(
+                    "RETURN array::distinct(SELECT VALUE
+                             record::id(company ?? type::record('company', 'the'))
+                         FROM sales_order
+                         WHERE state = 'confirmed' AND confirmed_on != NONE
+                           AND string::starts_with(confirmed_on, $month)
+                           AND (salesperson ?? created_by) = type::record('app_user', $person))",
+                )
+                .bind(("month", month.clone()))
+                .bind(("person", person.clone()))
+                .await
+                .map_err(AppError::from)?;
+            let mut of: Vec<String> = response.take(0).map_err(AppError::from)?;
+            if of.is_empty() {
+                of = xlarge_platform::identity::companies_of(handle, &person).await?;
+            }
+            if let [only] = of.as_slice() {
+                given.insert(format!("{person}:{month}"), only.clone());
+            }
+        }
+    }
+    handle
+        .guarded(
+            "UPDATE sales_target SET company = type::record('company',
+                     $given[string::concat(record::id(person), ':', month)] ?? 'the')
+                 WHERE company = NONE;",
+        )
+        .bind("given", given)
+        .run()
+        .await?;
+    Ok(())
+}
+
+/// What one company set for a person and a month.
+#[derive(Debug, Clone, Deserialize, SurrealValue)]
+pub struct CompanyTarget {
+    /// The person's address.
+    pub person: String,
+    pub company: String,
+    pub amount: Decimal,
+    pub commission_rate: Option<Decimal>,
+}
+
+/// The targets of a month in the companies this request reads: one a person
+/// and company.
+pub(crate) async fn targets_of(handle: &Handle, month: &str) -> Result<Vec<CompanyTarget>> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT record::id(person) AS person,
+                    record::id(company ?? type::record('company', 'the')) AS company,
+                    amount, commission_rate
+             FROM sales_target WHERE month = $month{READ_AND}"
+        ))
+        .bind(("month", month.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?;
+    let mut targets: Vec<CompanyTarget> = response.take(0).map_err(AppError::from)?;
+    for target in &mut targets {
+        target.person = crate::wall::address(handle, &target.person).await;
+    }
+    Ok(targets)
+}
+
+/// A person's month against what their companies set for it.
+#[derive(Debug, Clone, Default)]
+pub struct Against {
+    pub target: Option<Decimal>,
+    /// The share of the target reached, per cent, when there is one to reach.
+    pub reached: Option<Decimal>,
+    /// The rate, where every company of the month pays the same one.
+    pub commission_rate: Option<Decimal>,
+    pub commission: Option<Decimal>,
+}
+
+/// Weigh what one person made in each company against that company's target:
+/// what they made in a company that set none counts towards nobody's.
+pub fn against(
+    person: &str,
+    targets: &[CompanyTarget],
+    made: &BTreeMap<String, Decimal>,
+    places: u32,
+) -> Against {
+    let whole = |amount: Decimal| {
+        let mut amount = Rounding::HalfUp.apply(amount, places);
+        amount.rescale(places);
+        amount
+    };
+    let mine: Vec<(&CompanyTarget, Decimal)> = targets
+        .iter()
+        .filter(|target| target.person == person)
+        .map(|target| {
+            (
+                target,
+                made.get(&target.company).copied().unwrap_or_default(),
+            )
+        })
+        .collect();
+    let Some((first, _)) = mine.first() else {
+        return Against::default();
+    };
+    let target: Decimal = mine.iter().map(|(target, _)| target.amount).sum();
+    let counted = whole(mine.iter().map(|(_, made)| *made).sum());
+    let paid: Vec<Decimal> = mine
+        .iter()
+        .filter_map(|(target, made)| {
+            let rate = target.commission_rate?;
+            Some(whole(whole(*made) * rate / Decimal::ONE_HUNDRED))
+        })
+        .collect();
+    Against {
+        target: Some(target),
+        reached: (!target.is_zero())
+            .then(|| Rounding::HalfUp.apply(counted * Decimal::ONE_HUNDRED / target, 1)),
+        commission_rate: first.commission_rate.filter(|_| {
+            mine.iter()
+                .all(|(target, _)| target.commission_rate == first.commission_rate)
+        }),
+        commission: (!paid.is_empty()).then(|| paid.into_iter().sum()),
+    }
 }
 
 /// Each salesperson's month: their confirmed orders, the net in the
@@ -199,6 +347,7 @@ pub async fn month(ctx: &Ctx, of: OfMonth) -> Result<Month> {
         confirmed_on: String,
         person: String,
         name: String,
+        company: String,
         loyalty_discount: i64,
     }
     let handle = ctx.handle();
@@ -210,6 +359,7 @@ pub async fn month(ctx: &Ctx, of: OfMonth) -> Result<Month> {
         .query(format!(
             "SELECT record::id(id) AS id, currency, confirmed_on,
                     record::id(salesperson ?? created_by) AS person, '' AS name,
+                    record::id(company ?? type::record('company', 'the')) AS company,
                     loyalty_discount ?? 0 AS loyalty_discount
              FROM sales_order
              WHERE state = 'confirmed' AND confirmed_on != NONE
@@ -229,6 +379,7 @@ pub async fn month(ctx: &Ctx, of: OfMonth) -> Result<Month> {
     let base = base_of(ctx).await?;
     let base_places = places_of(handle, &base).await?;
     let mut rows: BTreeMap<String, Performance> = BTreeMap::new();
+    let mut sold: BTreeMap<String, BTreeMap<String, Decimal>> = BTreeMap::new();
     let mut unrated = 0;
     for order in confirmed {
         let places = places_of(handle, &order.currency).await?;
@@ -264,13 +415,18 @@ pub async fn month(ctx: &Ctx, of: OfMonth) -> Result<Month> {
             });
         row.orders += 1;
         row.revenue += net;
+        *sold
+            .entry(order.person)
+            .or_default()
+            .entry(order.company)
+            .or_default() += net;
     }
-    for target in targets_of(handle, &month).await? {
-        let row = rows
-            .entry(target.person.clone())
+    let targets = targets_of(handle, &month).await?;
+    for target in &targets {
+        rows.entry(target.person.clone())
             .or_insert_with(|| Performance {
                 person: target.person.clone(),
-                name: target.name.clone(),
+                name: String::new(),
                 orders: 0,
                 revenue: Decimal::ZERO,
                 target: None,
@@ -278,8 +434,6 @@ pub async fn month(ctx: &Ctx, of: OfMonth) -> Result<Month> {
                 commission_rate: None,
                 commission: None,
             });
-        row.target = Some(target.amount);
-        row.commission_rate = target.commission_rate;
     }
     // A person's name as the platform keeps it: the address is what a link
     // may read, and the name is asked of the platform once per person.
@@ -288,24 +442,21 @@ pub async fn month(ctx: &Ctx, of: OfMonth) -> Result<Month> {
             row.name = user.name;
         }
     }
-    let rows =
-        rows.into_values()
-            .map(|mut row| {
-                let mut revenue = Rounding::HalfUp.apply(row.revenue, base_places);
-                revenue.rescale(base_places);
-                row.revenue = revenue;
-                row.reached = row.target.filter(|target| !target.is_zero()).map(|target| {
-                    Rounding::HalfUp.apply(revenue * Decimal::ONE_HUNDRED / target, 1)
-                });
-                row.commission = row.commission_rate.map(|rate| {
-                    let mut paid =
-                        Rounding::HalfUp.apply(revenue * rate / Decimal::ONE_HUNDRED, base_places);
-                    paid.rescale(base_places);
-                    paid
-                });
-                row
-            })
-            .collect();
+    let rows = rows
+        .into_values()
+        .map(|mut row| {
+            let mut revenue = Rounding::HalfUp.apply(row.revenue, base_places);
+            revenue.rescale(base_places);
+            row.revenue = revenue;
+            let made = sold.get(&row.person).cloned().unwrap_or_default();
+            let against = against(&row.person, &targets, &made, base_places);
+            row.target = against.target;
+            row.reached = against.reached;
+            row.commission_rate = against.commission_rate;
+            row.commission = against.commission;
+            row
+        })
+        .collect();
     Ok(Month {
         month,
         currency: base,

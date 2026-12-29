@@ -21,14 +21,15 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
-struct World {
-    handle: Handle,
-    ctx: Ctx,
-    customer: String,
+pub(crate) struct World {
+    pub(crate) db: Db,
+    pub(crate) handle: Handle,
+    pub(crate) ctx: Ctx,
+    pub(crate) customer: String,
     supplier: String,
 }
 
-async fn ready() -> Result<World> {
+pub(crate) async fn ready() -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
@@ -96,6 +97,7 @@ async fn ready() -> Result<World> {
     .await?;
     let supplier = partner(json!({ "name": "Reagent Co", "kind": "supplier" })).await?;
     Ok(World {
+        db,
         handle,
         ctx,
         customer,
@@ -111,18 +113,18 @@ fn share(account: &str, percent: i64) -> ShareInput {
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
-struct Bit {
+pub(crate) struct Bit {
     account: String,
     kurus: i64,
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
-struct Seen {
+pub(crate) struct Seen {
     code: String,
     analytic: Vec<Bit>,
 }
 
-async fn portions(handle: &Handle, document: &str) -> Result<Vec<Seen>> {
+pub(crate) async fn portions(handle: &Handle, document: &str) -> Result<Vec<Seen>> {
     let mut response = handle
         .conn()
         .query(
@@ -139,7 +141,7 @@ async fn portions(handle: &Handle, document: &str) -> Result<Vec<Seen>> {
     Ok(rows.unwrap_or_default())
 }
 
-fn of<'a>(rows: &'a [Seen], code: &str) -> &'a [Bit] {
+pub(crate) fn of<'a>(rows: &'a [Seen], code: &str) -> &'a [Bit] {
     &rows
         .iter()
         .find(|row| row.code == code)
@@ -147,7 +149,7 @@ fn of<'a>(rows: &'a [Seen], code: &str) -> &'a [Bit] {
         .analytic
 }
 
-fn has(bits: &[Bit], account: &str, kurus: i64) -> bool {
+pub(crate) fn has(bits: &[Bit], account: &str, kurus: i64) -> bool {
     bits.iter()
         .any(|bit| bit.account == account && bit.kurus == kurus)
 }

@@ -1,3 +1,6 @@
+-- esign, schema version 5 (spec 189): a signature belongs to the company of the
+-- record it is on. One from before is given it by `src/company.rs`.
+--
 -- esign, schema version 1 (spec 098): one signing key for the workspace,
 -- and a signature that is never changed or deleted. The private half is
 -- sealed; this table holds the ciphertext. `kind = 'qualified'` is reserved
@@ -20,7 +23,10 @@ DEFINE EVENT OVERWRITE signing_key_is_not_removed ON TABLE signing_key
     WHEN $event = "DELETE"
     THEN { THROW '{"code":"esign.kept"}' };
 
-DEFINE TABLE OVERWRITE signature SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE signature SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+DEFINE FIELD OVERWRITE company ON signature TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
 DEFINE FIELD OVERWRITE document_kind ON signature TYPE string
     ASSERT $value INSIDE ['report', 'certificate', 'review', 'validation', 'calibration', 'notebook'];
 DEFINE FIELD OVERWRITE document_id ON signature TYPE string
@@ -44,8 +50,10 @@ DEFINE FIELD OVERWRITE chain ON signature TYPE string
 DEFINE FIELD OVERWRITE kind ON signature TYPE string DEFAULT 'ordinary'
     ASSERT $value INSIDE ['ordinary', 'qualified'];
 DEFINE INDEX OVERWRITE signature_document ON signature FIELDS document_kind, document_id;
+-- Only the company of a signature from before version 5 is filled in, once.
 DEFINE EVENT OVERWRITE signature_is_not_rewritten ON TABLE signature
-    WHEN $event = "UPDATE"
+    WHEN $event = "UPDATE" AND NOT ($before.company = NONE
+        AND object::remove($before, 'company') = object::remove($after, 'company'))
     THEN { THROW '{"code":"esign.kept"}' };
 DEFINE EVENT OVERWRITE signature_is_not_removed ON TABLE signature
     WHEN $event = "DELETE"

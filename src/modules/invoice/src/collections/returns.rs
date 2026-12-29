@@ -32,12 +32,18 @@ fn series_of(kind: &str) -> Option<(&'static str, &'static str)> {
 
 // ─────────────────────────── returns ───────────────────────────
 
+/// A return's head, when its invoice is one of this request's companies'.
+/// Another company's is answered as one that is not there.
 async fn return_row(handle: &Handle, id: &str) -> Result<ReturnRow> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {RETURN_FIELDS} FROM type::record('invoice_return', $id)"
+            "SELECT {RETURN_FIELDS} FROM type::record('invoice_return', $id)
+             WHERE {THROUGH_INVOICE}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("id", id.trim().to_string()))
         .await
         .map_err(AppError::from)?;
@@ -382,7 +388,7 @@ pub async fn add_return_line(ctx: &Ctx, input: NewReturnLine) -> Result<ReturnLi
 pub async fn void_return(ctx: &Ctx, input: Voiding) -> Result<Return> {
     let handle = ctx.handle();
     let found = return_row(handle, &input.id).await?;
-    // Same wall as a payment: the invoice read refuses before the write. The
+    // Same wall as a payment: the read above refuses before the write. The
     // statement below is the second wall, so a void that cannot see the
     // invoice fails on its first line and commits nothing.
     let invoice = crate::invoices::get(handle, &found.invoice).await?;

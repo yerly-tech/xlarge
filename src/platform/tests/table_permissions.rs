@@ -15,8 +15,9 @@ use xlarge_platform::company::{self, TAGGED};
 use xlarge_platform::surql::PRIVATE;
 
 /// Company-tagged tables a company session reads and never writes. A payroll
-/// run closes only with its entry for the books, in one transaction.
-const READ_ONLY: &[&str] = &["payroll_run"];
+/// run closes only with its entry for the books, in one transaction. A payment
+/// moves only as its provider or the engine says, with its invoice's payment.
+const READ_ONLY: &[&str] = &["payroll_run", "payment_transaction", "card_charge"];
 
 #[test]
 fn every_workspace_table_is_select_full_or_none_and_a_secret_field_is_named() {

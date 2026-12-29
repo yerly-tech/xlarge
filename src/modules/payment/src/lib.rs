@@ -7,6 +7,7 @@
 pub mod actions;
 pub mod approvals;
 pub mod cards;
+mod companies;
 pub mod credits;
 pub mod engine;
 pub mod events;
@@ -144,7 +145,19 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
 /// Bring one tenant's database up to this module's schema version.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
-    schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await
+    // The company of a payment from before is `companies`' to write, from what
+    // was paid: the default fill would send every one to `company:the`.
+    let applied = schema::apply_leaving(
+        handle,
+        &manifest.key,
+        manifest.schema_version,
+        SCHEMA,
+        &[("payment_transaction", "company")],
+    )
+    .await?;
+    let give = companies::give_old_payments_a_company(handle);
+    schema::backfill(handle, &manifest, 1, give).await?;
+    Ok(applied)
 }
 
 /// Apply what this module adds to other modules' tables.

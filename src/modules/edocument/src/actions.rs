@@ -8,8 +8,9 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 use xlarge_platform::page::{Cursor, Listing, Page};
-use xlarge_platform::registry::{ActionDef, ActionKind, SubjectDef};
+use xlarge_platform::registry::{ActionDef, ActionKind, SubjectDef, WriteCompany};
 
+use crate::company::{READ_IN, THROUGH_DRAFT, bound, write_company};
 use crate::model::{At, ById, ConfirmIn, Draft, DraftLine, FileIn, Filter};
 use crate::provider::{self, Document, Kind};
 
@@ -19,10 +20,14 @@ const FIELDS: &str = "record::id(id) AS id, supplier_name, supplier_tax, number,
 
 const LINE_FIELDS: &str = "record::id(id) AS id, position, name, qty, net_kurus, vat_kurus";
 
-/// Read an incoming file into a draft. The same UUID twice is the same draft.
-/// Nothing is written into `purchase_invoice`.
+/// Read an incoming file into a draft. The same UUID twice in one company is
+/// the same draft; another company's draft of it is not looked at. Nothing is written into `purchase_invoice`. The draft is the company's the
+/// file is addressed to, or else the one this request works in.
 pub async fn receive(handle: &Handle, file: &str, today: NaiveDate) -> Result<Draft> {
     let incoming = crate::check::read_incoming(file, today)?;
+    let here = crate::company::reader_works_in(handle);
+    let addressed = crate::company::addressed(handle, file, here.as_deref()).await?;
+    let company = write_company(handle, addressed.as_deref())?;
     let id = ids::new_id();
     let lines: Vec<serde_json::Value> = incoming
         .lines
@@ -40,6 +45,7 @@ pub async fn receive(handle: &Handle, file: &str, today: NaiveDate) -> Result<Dr
     let written = handle
         .guarded(
             "CREATE type::record('edocument_draft', $id) SET
+                 company = type::record('company', $company),
                  supplier_name = $supplier_name,
                  supplier_tax = IF $set_tax THEN $supplier_tax ELSE NONE END,
                  number = $number,
@@ -62,6 +68,7 @@ pub async fn receive(handle: &Handle, file: &str, today: NaiveDate) -> Result<Dr
              };",
         )
         .bind("id", id.clone())
+        .bind("company", company.clone())
         .bind("supplier_name", incoming.supplier_name.clone())
         .bind("set_tax", incoming.supplier_tax.is_some())
         .bind(
@@ -81,23 +88,28 @@ pub async fn receive(handle: &Handle, file: &str, today: NaiveDate) -> Result<Dr
     match written {
         Ok(_) => get(handle, &id).await,
         Err(err) if err.code == "db.duplicate" => {
-            match by_uuid(handle, &incoming.header.uuid).await {
-                Ok(row) => Ok(row),
-                Err(_) => Err(err),
+            match by_uuid(handle, &company, &incoming.header.uuid).await? {
+                Some(id) => get(handle, &id).await,
+                None => Err(err),
             }
         }
         Err(err) => Err(err),
     }
 }
 
-/// One draft by id, or `edocument.not_found`.
+/// One draft by id, or `edocument.not_found`, which is also what another
+/// company's draft is.
 pub async fn get(handle: &Handle, id: &str) -> Result<Draft> {
+    let (open, companies) = bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
         .query(format!(
-            "SELECT {FIELDS} FROM type::record('edocument_draft', $id)"
+            "SELECT {FIELDS} FROM type::record('edocument_draft', $id) WHERE {READ_IN}"
         ))
         .bind(("id", id.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let row: Option<Draft> = response.take(0).map_err(AppError::from)?;
@@ -106,32 +118,52 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Draft> {
 
 /// The lines of one draft, in position order.
 pub async fn lines(handle: &Handle, id: &str) -> Result<Vec<DraftLine>> {
+    let (open, companies) = bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
             "SELECT {LINE_FIELDS} FROM edocument_draft_line
-             WHERE draft = type::record('edocument_draft', $id)
+             WHERE draft = type::record('edocument_draft', $id) AND {THROUGH_DRAFT}
              ORDER BY position"
         ))
         .bind(("id", id.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     response.take(0).map_err(AppError::from)
 }
 
-async fn by_uuid(handle: &Handle, uuid: &str) -> Result<Draft> {
+/// The draft this company has of the file with this UUID, by id. The caller
+/// has read or written in the company.
+pub(crate) async fn by_uuid(handle: &Handle, company: &str, uuid: &str) -> Result<Option<String>> {
     let mut response = handle
         .conn()
-        .query(format!(
-            "SELECT {FIELDS} FROM edocument_draft WHERE uuid = $uuid LIMIT 1"
-        ))
+        .query(
+            "SELECT VALUE record::id(id) FROM edocument_draft
+             WHERE company = type::record('company', $company) AND uuid = $uuid LIMIT 1",
+        )
+        .bind(("company", company.to_string()))
         .bind(("uuid", uuid.to_string()))
         .await
         .map_err(AppError::from)?;
-    let rows: Vec<Draft> = response.take(0).map_err(AppError::from)?;
-    rows.into_iter()
-        .next()
-        .ok_or_else(|| AppError::not_found("edocument.not_found"))
+    response.take(0).map_err(AppError::from)
+}
+
+/// Whether a supplier invoice was already entered from a copy of this file, in
+/// any company. The answer names none.
+async fn entered_from(handle: &Handle, uuid: &str) -> Result<bool> {
+    let mut response = handle
+        .conn()
+        .query(
+            "RETURN array::len((SELECT VALUE id FROM edocument_draft
+                 WHERE uuid = $uuid AND confirmed = true LIMIT 1)) > 0",
+        )
+        .bind(("uuid", uuid.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let entered: Option<bool> = response.take(0).map_err(AppError::from)?;
+    Ok(entered == Some(true))
 }
 
 /// Confirm a draft through purchase, and only when an order is named.
@@ -159,6 +191,19 @@ pub async fn confirm(ctx: &Ctx, id: &str, version: i64, order_id: Option<&str>) 
     let Some(order) = named else {
         return Err(AppError::new("edocument.name_the_order").on_field("orderId"));
     };
+    // One file is one supplier invoice in the whole workspace.
+    if entered_from(ctx.handle(), &draft.uuid).await? {
+        return Err(AppError::conflict("edocument.entered_once"));
+    }
+    // The draft goes to the order's company, which may have read the same file
+    // already. Asked before the supplier invoice is entered.
+    let goes_to = xlarge_module_purchase::published::order_company(ctx.handle(), &order).await?;
+    if by_uuid(ctx.handle(), &goes_to, &draft.uuid)
+        .await?
+        .is_some_and(|there| there != draft.id)
+    {
+        return Err(AppError::conflict("edocument.already_there").on_field("orderId"));
+    }
     let entered = xlarge_module_purchase::published::enter_supplier_invoice(
         ctx,
         &order,
@@ -191,12 +236,17 @@ pub async fn confirm(ctx: &Ctx, id: &str, version: i64, order_id: Option<&str>) 
         }
         Err(err) => return Err(err),
     };
+    // The invoice may be on another company's order than the one the file was
+    // read in. The draft goes where its invoice is.
+    let company =
+        xlarge_module_purchase::published::invoice_company(ctx.handle(), &invoice).await?;
     let mut response = ctx
         .handle()
         .conn()
         .query(format!(
             "UPDATE type::record('edocument_draft', $id)
              SET confirmed = true,
+                 company = type::record('company', $company),
                  purchase_invoice = $purchase_invoice,
                  order_id = $order_id,
                  version = version + 1
@@ -205,12 +255,14 @@ pub async fn confirm(ctx: &Ctx, id: &str, version: i64, order_id: Option<&str>) 
         ))
         .bind(("id", id.to_string()))
         .bind(("version", version))
+        .bind(("company", company.clone()))
         .bind(("purchase_invoice", invoice.clone()))
         .bind(("order_id", order.clone()))
         .await
         .map_err(AppError::from)?;
     let rows: Vec<Draft> = response.take(0).map_err(AppError::from)?;
     if let Some(draft) = rows.into_iter().next() {
+        crate::network::follow_draft(ctx.handle(), id, &company).await?;
         return Ok(draft);
     }
     // The version moved after the invoice existed (an archive, a second
@@ -221,6 +273,7 @@ pub async fn confirm(ctx: &Ctx, id: &str, version: i64, order_id: Option<&str>) 
         .query(format!(
             "UPDATE type::record('edocument_draft', $id)
              SET confirmed = true,
+                 company = type::record('company', $company),
                  purchase_invoice = $purchase_invoice,
                  order_id = $order_id,
                  version = version + 1
@@ -228,12 +281,14 @@ pub async fn confirm(ctx: &Ctx, id: &str, version: i64, order_id: Option<&str>) 
              RETURN {FIELDS}"
         ))
         .bind(("id", id.to_string()))
+        .bind(("company", company.clone()))
         .bind(("purchase_invoice", invoice))
         .bind(("order_id", order))
         .await
         .map_err(AppError::from)?;
     let rows: Vec<Draft> = response.take(0).map_err(AppError::from)?;
     if let Some(draft) = rows.into_iter().next() {
+        crate::network::follow_draft(ctx.handle(), id, &company).await?;
         return Ok(draft);
     }
     let current = get(ctx.handle(), id).await?;
@@ -279,7 +334,9 @@ fn stale(id: &str) -> AppError {
 
 /// Every list pages, sorted by the document number.
 pub async fn list(handle: &Handle, page: Page, include_archived: bool) -> Result<Listing<Draft>> {
-    let mut filter: Vec<&'static str> = Vec::new();
+    let mut filter: Vec<&'static str> = vec![READ_IN];
+    let mut binds = page.query_binds();
+    xlarge_platform::company::extend_binds(handle, &mut binds);
     if !include_archived {
         filter.push("archived = false");
     }
@@ -300,7 +357,7 @@ pub async fn list(handle: &Handle, page: Page, include_archived: bool) -> Result
             filter: &filter,
         },
         &page,
-        page.query_binds(),
+        binds,
         |row: &Draft| Cursor::at(row.number.clone(), row.id.clone()),
     )
     .await
@@ -727,11 +784,42 @@ impl SendOut {
 /// Whose managers a gated write asks (`registry::WriteCompanies`).
 pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
     xlarge_platform::registry::WriteCompanies {
-        lookups: &[],
+        lookups: &[
+            // The file's own text says whom it is addressed to.
+            WriteCompany {
+                action: "edocument.receive",
+                fields: &["file"],
+                resolve: |ctx, input| {
+                    Box::pin(async move {
+                        let file: FileIn = xlarge_platform::wire::read(input)?;
+                        {
+                            let here = crate::company::reader_works_in(ctx.handle());
+                            crate::company::addressed(ctx.handle(), &file.file, here.as_deref())
+                                .await
+                        }
+                    })
+                },
+            },
+            // The document is named by the network's id for it.
+            WriteCompany {
+                action: "edocument.peppol_respond",
+                fields: &["document"],
+                resolve: |ctx, input| {
+                    Box::pin(async move {
+                        let document = input["document"].as_str().unwrap_or_default();
+                        crate::network::document_company(ctx.handle(), document)
+                            .await
+                            .map(Some)
+                    })
+                },
+            },
+        ],
         records: &[
+            // The file's id is its delivery's, and there is no file before the
+            // first download.
+            ("edocument.download_despatch", "id", "stock_delivery"),
             ("edocument.peppol_send", "invoice", "invoice"),
-            ("edocument.receive", "file", "attachment"),
             ("edocument.send", "file", "attachment"),
         ],
-        current: &["edocument.peppol_receive", "edocument.peppol_respond"],
+        current: &["edocument.peppol_receive"],
     };

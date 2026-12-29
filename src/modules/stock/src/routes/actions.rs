@@ -47,7 +47,10 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let input: OfWarehouse = read(input).unwrap_or(OfWarehouse { warehouse: None });
-                    let code = input.warehouse.unwrap_or_else(|| "ANA".to_string());
+                    let code = match input.warehouse {
+                        Some(code) => code,
+                        None => crate::warehouses::usual(ctx.handle()).await?,
+                    };
                     out(&rules_of(ctx.handle(), &code).await?)
                 })
             },

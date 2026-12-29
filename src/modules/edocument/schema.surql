@@ -1,3 +1,16 @@
+-- edocument, schema version 10: the UUID of a draft is unique in its company, not
+-- in the workspace: the index holds both. Every row from before keeps its place,
+-- since no two of them have one UUID.
+-- Versions 1 to 9 stay.
+--
+-- edocument, schema version 9: a draft and a Peppol document keep their company
+-- (`company`), and a despatch file the delivery it is of (`stock_delivery`), whose
+-- company it is. What is received belongs to the company whose tax number the
+-- file is addressed to, and a sent document to its invoice's. A row from before
+-- is given its supplier invoice's, its purchase order's or its invoice's
+-- company once, or the first company where the row does not say.
+-- Versions 1 to 8 stay.
+--
 -- edocument, schema version 8: the despatch file as it was first written
 -- (`xml`). Only a field is added; a row from before is given it by its next
 -- download.
@@ -27,7 +40,12 @@
 -- An incoming UBL is a draft this module owns. It is not a purchase invoice
 -- until a person confirms it onto an order. The file itself is not stored.
 
-DEFINE TABLE OVERWRITE edocument_draft SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE edocument_draft SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+-- None only between this file and the pass that gives a row from before
+-- version 9 its company (`src/company.rs`).
+DEFINE FIELD OVERWRITE company ON edocument_draft TYPE option<record<company>>
+    DEFAULT type::record('company', 'the')
+    VALUE $value ?? $before.company;
 DEFINE FIELD OVERWRITE supplier_name ON edocument_draft TYPE string
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE FIELD OVERWRITE supplier_tax ON edocument_draft TYPE option<string>;
@@ -52,7 +70,9 @@ DEFINE FIELD OVERWRITE updated_at ON edocument_draft TYPE datetime
 DEFINE FIELD OVERWRITE archived ON edocument_draft TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE version ON edocument_draft TYPE int DEFAULT 1;
 
-DEFINE INDEX OVERWRITE edocument_draft_uuid ON edocument_draft FIELDS uuid UNIQUE;
+-- One file, one time in each company: a copy one company read says nothing about
+-- the other's.
+DEFINE INDEX OVERWRITE edocument_draft_uuid ON edocument_draft FIELDS company, uuid UNIQUE;
 
 DEFINE EVENT OVERWRITE edocument_draft_version_moves ON TABLE edocument_draft
     WHEN $event = "UPDATE" AND $after.version != $before.version + 1
@@ -73,6 +93,10 @@ DEFINE INDEX OVERWRITE edocument_draft_line_of ON edocument_draft_line FIELDS dr
 -- is the record id, so a second download keeps the number and the plate.
 -- No amounts are stored. Sending the file stays enterprise.
 DEFINE TABLE OVERWRITE edocument_despatch SCHEMAFULL PERMISSIONS FOR select FULL;
+-- The delivery its id says, as a link: the file is read in the delivery's
+-- company, which is its order's.
+DEFINE FIELD OVERWRITE stock_delivery ON edocument_despatch TYPE record<stock_delivery>
+    VALUE type::record('stock_delivery', record::id($this.id));
 DEFINE FIELD OVERWRITE number ON edocument_despatch TYPE string
     ASSERT string::matches($value, '^[A-Z]{3}[0-9]{13}$');
 DEFINE FIELD OVERWRITE plate ON edocument_despatch TYPE option<string>
@@ -100,6 +124,8 @@ DEFINE FIELD OVERWRITE foreign_plate ON edocument_despatch TYPE option<bool>;
 DEFINE FIELD OVERWRITE xml ON edocument_despatch TYPE option<string>
     ASSERT $value = NONE OR string::len($value) > 0;
 DEFINE FIELD OVERWRITE written_at ON edocument_despatch TYPE option<datetime>;
+UPDATE edocument_despatch SET stock_delivery = type::record('stock_delivery', record::id(id))
+    WHERE stock_delivery = NONE;
 
 -- ─────────────────────── Peppol documents ───────────────────────
 --
@@ -107,7 +133,12 @@ DEFINE FIELD OVERWRITE written_at ON edocument_despatch TYPE option<datetime>;
 -- (spec 192, group G). A sent row names the invoice it came from; a received
 -- row names the supplier invoice draft it became. The participant ids are the
 -- partner's electronic address (spec 191), scheme and id kept apart.
-DEFINE TABLE OVERWRITE account_peppol SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE account_peppol SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+-- None only between this file and the pass that gives a row from before
+-- version 9 its company (`src/company.rs`).
+DEFINE FIELD OVERWRITE company ON account_peppol TYPE option<record<company>>
+    DEFAULT type::record('company', 'the')
+    VALUE $value ?? $before.company;
 DEFINE FIELD OVERWRITE direction ON account_peppol TYPE string
     ASSERT $value IN ['sent', 'received'];
 DEFINE FIELD OVERWRITE document_id ON account_peppol TYPE string

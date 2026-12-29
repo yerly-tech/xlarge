@@ -17,7 +17,9 @@ pub use crate::orders::settle_prepayment_checked;
 pub use crate::prepay::{
     Head as OrderPrepay, checked, minor_of, money_of, prepaid_minor, split_gross,
 };
-pub use crate::targets::Target;
+/// What a company set for a person and a month, and that month weighed
+/// against it.
+pub use crate::targets::{Against, CompanyTarget, against};
 /// What a line comes to, as sales works it out, for a module that charges the
 /// same lines (spec 020): net and VAT, each rounded half up to `places`.
 pub use crate::totals::line_amounts;
@@ -272,10 +274,10 @@ pub async fn confirmed_orders_named(handle: &Handle) -> Result<Vec<ConfirmedOrde
     response.take(0).map_err(AppError::from)
 }
 
-/// The targets set for a month (`YYYY-MM`), one per person, by the address
-/// they sign in with: what invoice weighs a salesperson's invoiced month
+/// The targets set for a month (`YYYY-MM`) in the companies this request
+/// reads, one per person and company, by the address they sign in with: what invoice weighs a salesperson's invoiced month
 /// against (spec 026).
-pub async fn targets_of_month(handle: &Handle, month: &str) -> Result<Vec<Target>> {
+pub async fn targets_of_month(handle: &Handle, month: &str) -> Result<Vec<CompanyTarget>> {
     crate::targets::targets_of(handle, month).await
 }
 

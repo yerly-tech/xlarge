@@ -310,6 +310,7 @@
 "stock.transfer_between_shelves" = "A transfer goes from one of your shelves to another, different one."
 "stock.other_company" = "Those warehouses belong to two companies. Sell from one company to the other."
 "stock.parent_other_company" = "That place belongs to another company. A place goes only inside a place of its own company."
+"stock.place_is_shared" = "This place is shared by every company in the workspace. Only the workspace's first company can rename it or move it."
 "stock.company_has_no_warehouse" = "This company has no warehouse yet. Open a warehouse for it first, then add the place."
 "stock.landed_other_company" = "Those receipts belong to two companies. Spread the cost over one company's receipts."
 "stock.batch_other_company" = "Those transfers belong to two companies. Pick one company's transfers together."

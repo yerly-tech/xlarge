@@ -3,6 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company::{READ_IN, bound};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::{AppError, Result};
 
@@ -32,14 +33,18 @@ struct NoticeRow {
 /// was prepared, whatever has been named since. A
 /// transfer with no copy is `payment.iban_currency`.
 pub async fn notice(ctx: &Ctx, id: &str) -> Result<Notice> {
+    let (open, companies) = bound(ctx.handle());
     let mut response = ctx
         .handle()
+        .company_read()
         .conn()
-        .query(
+        .query(format!(
             "SELECT state, provider, currency, amount_kurus, reference, iban
-             FROM ONLY type::record('payment_transaction', $id)",
-        )
+             FROM type::record('payment_transaction', $id) WHERE {READ_IN}"
+        ))
         .bind(("id", id.trim().to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let found: Option<NoticeRow> = response.take(0).map_err(AppError::from)?;

@@ -119,6 +119,7 @@ pub(crate) async fn write_from_quote(ctx: &Ctx, quote_id: &str, by: &str) -> Res
              LET $placed = (SELECT VALUE team FROM sales_team_on WHERE kind = 'quote' AND document = $from);
              IF array::len($placed) > 0 {{
                  UPSERT type::record('sales_team_on', ['order', $id]) SET
+                     company = type::record('company', $company),
                      kind = 'order', document = $id, team = $placed[0];
              }};
              LET $added = SELECT VALUE record::id(line) FROM quote_line_choice WHERE quote = $quote;

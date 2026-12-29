@@ -5,6 +5,7 @@
 
 mod blankets;
 mod company;
+mod company_links;
 mod intercompany;
 mod intercompany_figures;
 mod intercompany_issued;

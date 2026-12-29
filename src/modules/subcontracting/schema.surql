@@ -1,3 +1,6 @@
+-- subcontracting, schema version 5 (spec 189): an order belongs to the company
+-- of the shelf its components leave, and what came back is reached through it.
+--
 -- subcontracting, schema version 1 (spec 117): subcontractors, each a
 -- supplier with a place of stock's it holds, and the orders sent to them:
 -- components out to their place, the goods made of them back onto a shelf
@@ -31,7 +34,10 @@ DEFINE EVENT OVERWRITE subcontractor_is_kept ON TABLE subcontractor
 -- unit. Draft → sending → sent → receiving → received, or cancelled as a
 -- draft; sending and receiving are the guard moves, made at the version read
 -- before a component moves, so two at once leave one.
-DEFINE TABLE OVERWRITE subcontract_order SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE subcontract_order SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+DEFINE FIELD OVERWRITE company ON subcontract_order TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
 DEFINE FIELD OVERWRITE code ON subcontract_order TYPE string READONLY;
 DEFINE INDEX OVERWRITE subcontract_order_code ON subcontract_order FIELDS code UNIQUE;
 DEFINE FIELD OVERWRITE subcontractor ON subcontract_order TYPE record<subcontractor> READONLY;
@@ -65,6 +71,7 @@ DEFINE FIELD OVERWRITE created_by ON subcontract_order TYPE record<app_user> REA
 DEFINE FIELD OVERWRITE created_at ON subcontract_order TYPE datetime DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON subcontract_order TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE subcontract_order_state ON subcontract_order FIELDS state;
+-- An order from before version 5 is given its shelf's company by `orders.rs`.
 DEFINE EVENT OVERWRITE subcontract_order_a_move_is_one_of_its_ways ON TABLE subcontract_order
     WHEN $event = "UPDATE" AND $before.state != $after.state
          AND [$before.state, $after.state] NOTINSIDE [
@@ -72,9 +79,11 @@ DEFINE EVENT OVERWRITE subcontract_order_a_move_is_one_of_its_ways ON TABLE subc
              ['sent', 'receiving'], ['receiving', 'received'], ['receiving', 'sent'],
              ['draft', 'cancelled']]
     THEN { THROW '{"code":"subcontracting.not_now","field":"state"}' };
--- Received or cancelled, an order is what it was: received once.
+-- Received or cancelled, an order is what it was: received once. One from
+-- before version 5 takes its company, once.
 DEFINE EVENT OVERWRITE subcontract_order_done_is_final ON TABLE subcontract_order
     WHEN $event = "UPDATE" AND $before.state IN ['received', 'cancelled']
+         AND ($before.company != NONE OR $after.state != $before.state)
     THEN { THROW '{"code":"subcontracting.final","field":"state"}' };
 DEFINE EVENT OVERWRITE subcontract_order_version_moves ON TABLE subcontract_order
     WHEN $event = "UPDATE" AND $after.version != $before.version + 1

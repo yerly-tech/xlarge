@@ -47,8 +47,8 @@ pub struct PayAnswer {
 /// The payment module, as the till asks it (ADR 0050).
 ///
 /// `open` returns the attempt for this sale, including one that already
-/// exists. `read` does not ask the provider. `pull` asks, and a paid attempt
-/// stays paid.
+/// exists; the money is for `company`, the till's. `read` does not ask the
+/// provider. `pull` asks, and a paid attempt stays paid.
 pub trait OnlinePay: Send + Sync {
     /// Recheck the payment when the goods leave the shelf.
     fn require_payment<'a>(&self, write: Guarded<'a>, payment: &str) -> Guarded<'a>;
@@ -56,6 +56,7 @@ pub trait OnlinePay: Send + Sync {
     fn open<'a>(
         &'a self,
         ctx: &'a Ctx,
+        company: &'a str,
         sale: &'a str,
         amount_kurus: i64,
         currency: &'a str,
@@ -114,14 +115,22 @@ pub(crate) fn minor_units(amount: Decimal, places: u32) -> Result<i64> {
 
 /// Open a pay link for an amount that is not a draft sale yet: a kiosk order
 /// the guest pays before staff confirm it. The document id is the order's.
-pub(crate) async fn open_amount(ctx: &Ctx, document: &str, amount_kurus: i64) -> Result<PayAnswer> {
+pub(crate) async fn open_amount(
+    ctx: &Ctx,
+    till: &str,
+    document: &str,
+    amount_kurus: i64,
+) -> Result<PayAnswer> {
     payable(ctx)?;
     may_ask_for_money(ctx)?;
     if amount_kurus <= 0 {
         return Err(AppError::new("pos.pay_amount"));
     }
     let (currency, _) = counter::currency(ctx).await?;
-    let answer = port()?.open(ctx, document, amount_kurus, &currency).await?;
+    let company = counter::till_company(ctx.handle(), till).await?;
+    let answer = port()?
+        .open(ctx, &company, document, amount_kurus, &currency)
+        .await?;
     if answer.state == "failed" {
         return Err(AppError::new("pos.pay_cancelled"));
     }
@@ -276,7 +285,12 @@ pub async fn open(ctx: &Ctx, id: &str) -> Result<Sale> {
     may_ask_for_money(ctx)?;
     let (currency, places) = counter::currency(ctx).await?;
     let due = kurus(sale.due, places)?;
-    let answer = port()?.open(ctx, &sale.row.id, due, &currency).await?;
+    let company =
+        counter::document_company(ctx.handle(), "pos_sale", &sale.row.id, "pos.no_such_sale")
+            .await?;
+    let answer = port()?
+        .open(ctx, &company, &sale.row.id, due, &currency)
+        .await?;
     if answer.state != "failed" && answer.amount_kurus != due {
         return Err(AppError::new("pos.pay_amount"));
     }

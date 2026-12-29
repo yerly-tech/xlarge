@@ -10,28 +10,29 @@ use xlarge_platform::ids;
 use crate::invoices::tidy;
 use crate::model::{NewPayment, Payment, Voiding};
 
-use super::{PAYMENT_FIELDS, day};
+use super::{PAYMENT_FIELDS, THROUGH_INVOICE, day};
 
 const METHODS: [&str; 5] = ["cash", "transfer", "card", "cheque", "other"];
 
 // ─────────────────────────── payments ───────────────────────────
 
+/// A payment, when its invoice is one of this request's companies'. Another
+/// company's is answered as one that is not there.
 pub async fn payment(handle: &Handle, id: &str) -> Result<Payment> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {PAYMENT_FIELDS} FROM type::record('invoice_payment', $id)"
+            "SELECT {PAYMENT_FIELDS} FROM type::record('invoice_payment', $id)
+             WHERE {THROUGH_INVOICE}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("id", id.trim().to_string()))
         .await
         .map_err(AppError::from)?;
     let found: Option<Payment> = response.take(0).map_err(AppError::from)?;
-    let found =
-        found.ok_or_else(|| AppError::not_found("invoice.no_such_payment").on_field("id"))?;
-    // The editor connection can see every company. The invoice read is the
-    // wall: a payment whose invoice this request cannot see is not here.
-    crate::invoices::get(handle, &found.invoice).await?;
-    Ok(found)
+    found.ok_or_else(|| AppError::not_found("invoice.no_such_payment").on_field("id"))
 }
 
 /// Money received against an issued invoice, never more than is open.
@@ -295,7 +296,6 @@ struct PreviousRefund {
 
 async fn refundable(handle: &Handle, id: &str) -> Result<Refundable> {
     let (open, companies) = company::bound(handle);
-    use super::THROUGH_INVOICE;
     let mut response = handle
         .conn()
         .query(format!(

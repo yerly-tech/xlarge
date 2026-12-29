@@ -25,7 +25,7 @@ use xlarge_platform::tenant;
 const PASSWORD: &str = "a long enough password";
 
 /// The one report the fake source has.
-const REPORT: &str = "well-water";
+pub(crate) const REPORT: &str = "well-water";
 /// A subject whose source is down: not a missing report.
 const DOWN: &str = "source-down";
 
@@ -92,9 +92,9 @@ fn arm() {
     });
 }
 
-struct Desk {
-    db: Db,
-    handle: Handle,
+pub(crate) struct Desk {
+    pub(crate) db: Db,
+    pub(crate) handle: Handle,
     report: String,
 }
 
@@ -137,7 +137,7 @@ async fn signed_in(db: &Db, email: &str) -> Result<Ctx> {
 
 /// One workspace, one manager with the right to sign a report as reviewed,
 /// and the fake source's one report.
-async fn ready() -> Result<Desk> {
+pub(crate) async fn ready() -> Result<Desk> {
     arm();
     let db = Db::in_memory().await?;
     tenant::create(
@@ -165,7 +165,7 @@ async fn ready() -> Result<Desk> {
     })
 }
 
-fn as_reviewed(report: &str, password: Option<&str>, code: Option<&str>) -> Sign {
+pub(crate) fn as_reviewed(report: &str, password: Option<&str>, code: Option<&str>) -> Sign {
     Sign {
         document_kind: "report".into(),
         document_id: report.into(),

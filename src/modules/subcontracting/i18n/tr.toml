@@ -48,6 +48,7 @@
 "subcontracting.no_such_order" = "Böyle bir emir yok."
 "subcontracting.no_such_bill" = "Böyle bir ürün ağacı yok."
 "subcontracting.bill_inactive" = "O ürün ağacı kullanımda değil."
+"subcontracting.bill_of_another_company" = "Bu ürün ağacı, malzemenin çıkacağı stok yerinin şirketine ait değil. İkisini aynı şirketten seçin."
 "subcontracting.no_such_shelf" = "Böyle bir stok yeri yok."
 "subcontracting.no_shelf" = "Gönderilecek bir stok yeri yok."
 "subcontracting.qty_positive" = "Miktar sıfırdan büyük olmalı."

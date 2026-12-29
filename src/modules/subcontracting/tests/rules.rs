@@ -79,17 +79,17 @@ async fn person(db: &Db, tenant: &str, email: &str, role: Role) -> Result<Ctx> {
     Ctx::open(db, &Store::in_memory(), tenant, &grant.token).await
 }
 
-struct Shop {
-    db: Db,
-    handle: Handle,
+pub(crate) struct Shop {
+    pub(crate) db: Db,
+    pub(crate) handle: Handle,
     owner: Ctx,
-    painter: String,
-    bill: String,
+    pub(crate) painter: String,
+    pub(crate) bill: String,
 }
 
 /// A painter who is a supplier; 20 of A on the shelf at 10.00 each; a bill
 /// making one KIT from 2 of A.
-async fn shop() -> Result<Shop> {
+pub(crate) async fn shop() -> Result<Shop> {
     shop_in("TRY").await
 }
 

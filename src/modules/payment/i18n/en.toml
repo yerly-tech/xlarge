@@ -71,6 +71,7 @@
 "payment.state.partly_refunded" = "Partly refunded"
 "payment.state.refunded" = "Refunded"
 "payment.nothing_due" = "There is nothing to pay on that document."
+"payment.already_started" = "A payment for this has already been started in this workspace, so a second one is not started."
 "payment.amount_places" = "That amount does not fit the currency's places."
 
 # Stored cards and the terminal (spec 192, group F).

@@ -180,7 +180,7 @@ async fn a_signed_notice_finishes_one_payment_and_another_workspace_cannot_use_t
     }));
     xlarge_module_payment::port::wire(door);
 
-    let other = engine::begin(&b, "iyzico", "invoice", "inv-b", 1500, "TRY").await?;
+    let other = engine::begin(&b, "iyzico", "cart", "cart-b", 1500, "TRY").await?;
     let refused = engine::checkout(&b, &other.id, buyer.clone(), CALLBACK)
         .await
         .expect_err("beta's key is not the one the fake accepts");

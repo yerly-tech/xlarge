@@ -13,7 +13,7 @@ the supplier's invoice. Withholding on that bill is not posted yet.
 | Edition | community |
 | Group | daily work |
 | Depends on | partners, products, stock, manufacturing, purchase |
-| Schema version | 4 |
+| Schema version | 5 |
 
 ## The rules the database keeps
 
@@ -21,6 +21,8 @@ the supplier's invoice. Withholding on that bill is not posted yet.
 - An order moves draft → sending → sent → receiving → received, or draft →
   cancelled, nothing else; received or cancelled, it is kept as it was and
   never deleted.
+- An order belongs to the company of the shelf its components leave (spec 189).
+  The subcontractor's own link shows every company's orders to them.
 - Every write names the version it read.
 - Schema version 3 is the subcontractor's portal: one link, its secret shown
   once, and what they say came back while the order is still sent.

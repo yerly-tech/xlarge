@@ -10,6 +10,7 @@ use base64::Engine;
 use sha2::{Digest, Sha256};
 use surrealdb::types::SurrealValue;
 use xlarge_platform::audit::{self, Record, Subject};
+use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -294,6 +295,12 @@ pub async fn sign(ctx: &Ctx, input: Sign) -> Result<Signature> {
     if !crate::matrix::permits(ctx, kind, meaning).await? {
         return Err(AppError::forbidden("esign.not_allowed"));
     }
+    // Another company's record is no document of this person's to sign.
+    let (open, mine) = company::bound(ctx.handle());
+    let whose = company::of_bare_id(ctx.handle(), &document_id).await?;
+    if whose.is_some_and(|company| !open && !mine.contains(&company)) {
+        return Err(AppError::not_found("esign.no_such_document"));
+    }
     let bytes = document(ctx.handle(), kind, &document_id).await?;
     if sealed_key(ctx.handle()).await?.is_none() {
         return Err(AppError::new("esign.no_key"));
@@ -340,6 +347,11 @@ async fn write_signature(
     if name.trim().is_empty() {
         return Err(AppError::internal("esign.not_signed"));
     }
+    // The record's company. Bytes signed before their record is written, as an
+    // annual report's, are the company's they are signed in.
+    let company = company::of_bare_id(ctx.handle(), document_id).await?;
+    let company = company::kept_in(ctx.handle(), company)?;
+    let company = company::write_company(ctx.handle(), Some(&company))?;
     let id = xlarge_platform::ids::new_id();
     let entry = audit::write(
         ctx.handle(),
@@ -364,12 +376,14 @@ async fn write_signature(
     ctx.handle()
         .guarded(
             "CREATE type::record('signature', $id) SET
+                 company = type::record('company', $company),
                  document_kind = $kind, document_id = $document,
                  company_name = $company_name ?? NONE, digest = $digest, sig = $sig,
                  signer = type::record('app_user', $signer), signer_name = $name,
                  meaning = $meaning, at = <datetime>$at, chain = $chain, kind = 'ordinary';",
         )
         .bind("id", &id)
+        .bind("company", company)
         .bind("kind", kind)
         .bind("document", document_id)
         .bind("company_name", company_name)
@@ -386,12 +400,16 @@ async fn write_signature(
 }
 
 pub async fn get(ctx: &Ctx, id: &str) -> Result<Signature> {
+    let (open, companies) = company::bound(ctx.handle());
     let mut found = ctx
         .handle()
+        .company_read()
         .conn()
         .query(format!(
-            "SELECT {FIELDS} FROM type::record('signature', $id)"
+            "SELECT {FIELDS} FROM type::record('signature', $id) WHERE {READ_IN}"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("id", id.trim().to_string()))
         .await
         .map_err(AppError::from)?;
@@ -405,8 +423,9 @@ pub async fn list(ctx: &Ctx, filter: Filter) -> Result<Listing<Signature>> {
         limit: filter.limit.and_then(|limit| u32::try_from(limit).ok()),
         query: filter.query,
     };
-    let binds = page.query_binds();
-    let mut conditions: Vec<&str> = Vec::new();
+    let mut binds = page.query_binds();
+    company::extend_binds(ctx.handle(), &mut binds);
+    let mut conditions: Vec<&str> = vec![READ_IN];
     if page.searched().is_some() {
         conditions.push(
             "(fn::fold_key(signer_name) CONTAINS fn::fold_key($query) \

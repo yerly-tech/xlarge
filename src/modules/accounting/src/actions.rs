@@ -60,7 +60,7 @@ const WRITE_COMPANIES: &[xlarge_platform::registry::WriteCompany] =
         resolve: |ctx, input| {
             Box::pin(async move {
                 match input["document"].as_str().or(input["id"].as_str()) {
-                    Some(id) => xlarge_platform::company::of_bare_id(ctx.handle(), id.trim()).await,
+                    Some(id) => crate::analytic::document_company(ctx.handle(), id.trim()).await,
                     None => Ok(None),
                 }
             })

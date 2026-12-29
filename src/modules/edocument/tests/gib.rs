@@ -60,6 +60,10 @@ pub(super) fn d(text: &str) -> Decimal {
 }
 
 pub(super) async fn ready() -> Result<World> {
+    Ok(ready_with_db().await?.1)
+}
+
+pub(super) async fn ready_with_db() -> Result<(Db, World)> {
     xlarge_module_invoice::payee::wire(&Account);
     let db = Db::in_memory()
         .await?
@@ -145,7 +149,7 @@ pub(super) async fn ready() -> Result<World> {
         "2026-08-01",
     )
     .await?;
-    Ok(World { handle, ctx })
+    Ok((db, World { handle, ctx }))
 }
 
 async fn seller(world: &World, change: serde_json::Value) -> Result<()> {

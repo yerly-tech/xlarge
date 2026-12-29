@@ -18,6 +18,8 @@
 "edocument.bad_money" = "Her tutarın geçerli ve sıfırdan küçük olmayan bir sayı olduğunu kontrol edin."
 "edocument.name_the_order" = "Bu taslağı onaylamadan önce satınalma siparişini adlandırın."
 "edocument.already_confirmed" = "Bu taslak zaten bir alış faturası."
+"edocument.already_there" = "O siparişin şirketinde bu dosyanın bir taslağı zaten var. Onun yerine o taslağı onaylayın."
+"edocument.entered_once" = "Bu dosyanın alış faturası bu çalışma alanında zaten girilmiş, yeniden girilmez. Bu taslağı arşivleyebilirsiniz."
 "edocument.not_wired" = "Bu kurulumda e-belge bağlantısı yok, bu yüzden gönderilmez."
 "audit.action.edocument.receive" = "Gelen e-belge okundu"
 "audit.action.edocument.confirm" = "E-belge bir siparişe onaylandı"

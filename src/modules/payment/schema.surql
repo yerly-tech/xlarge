@@ -1,3 +1,11 @@
+-- payment, schema version 16: a payment and a charge on a stored card keep their
+-- company (`company`). A payment's is the company of what it pays: the quote's,
+-- the invoice's, the order's, the till's. A shop cart, a course, an event, a
+-- booth and a purchase of credits are every company's, and are paid to the one
+-- the request worked in. An order of PayTR's has its payment's. A row from
+-- before is given its document's company once, or the first company where the
+-- row does not say. Versions 1 to 15 stay.
+--
 -- payment, schema version 15: advance_due marks an order payment from
 -- settlement until its invoice has been paid or a person has recorded it.
 -- Earlier settlements have no mark.
@@ -94,7 +102,12 @@ DEFINE INDEX OVERWRITE payment_iban_currency ON payment_iban
     FIELDS company, currency UNIQUE;
 
 -- One attempt to take money for one quote, invoice, shop cart or course.
-DEFINE TABLE OVERWRITE payment_transaction SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE TABLE OVERWRITE payment_transaction SCHEMAFULL PERMISSIONS FOR select WHERE (company ?? type::record('company', 'the')) IN $auth.companies, FOR create, update, delete NONE;
+-- None only between this file and the pass that gives a payment from before
+-- version 15 its document's company (`companies.rs`).
+DEFINE FIELD OVERWRITE company ON payment_transaction TYPE option<record<company>>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value;
 DEFINE FIELD OVERWRITE state ON payment_transaction TYPE string DEFAULT 'pending'
     ASSERT $value IN ['pending', 'done', 'failed', 'partly_refunded', 'refunded'];
 DEFINE FIELD OVERWRITE amount_kurus ON payment_transaction TYPE int
@@ -293,8 +306,13 @@ DEFINE FIELD OVERWRITE created_by ON stored_card TYPE record<app_user>;
 DEFINE FIELD OVERWRITE version ON stored_card TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE stored_card_token ON stored_card FIELDS card_token UNIQUE;
 
--- One charge on a stored card, in whole minor units.
-DEFINE TABLE OVERWRITE card_charge SCHEMAFULL PERMISSIONS FOR select FULL;
+-- One charge on a stored card, in whole minor units. It names no document, so
+-- its company is the one it was made in.
+DEFINE TABLE OVERWRITE card_charge SCHEMAFULL PERMISSIONS FOR select WHERE (company ?? type::record('company', 'the')) IN $auth.companies, FOR create, update, delete NONE;
+DEFINE FIELD OVERWRITE company ON card_charge TYPE record<company>
+    DEFAULT type::record('company', 'the')
+    VALUE $before.company ?? $value ?? type::record('company', 'the');
+UPDATE card_charge SET company = type::record('company', 'the') WHERE company = NONE;
 DEFINE FIELD OVERWRITE card ON card_charge TYPE record<stored_card>;
 DEFINE FIELD OVERWRITE provider ON card_charge TYPE string;
 DEFINE FIELD OVERWRITE reference ON card_charge TYPE string;

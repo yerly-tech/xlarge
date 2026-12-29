@@ -18,6 +18,7 @@ mod rows;
 mod script;
 
 pub use checkout::{Page, Payer, checkout, webhook};
+pub(crate) use links::kind_on_screen;
 pub use links::{LinkView, Offers, for_document, offers, open_link, open_paytr_link};
 pub use money::{decimal_of, minor_of};
 pub use notice::{Notice, notice};
@@ -34,6 +35,7 @@ pub use script::{
 
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company::{READ_AND, READ_IN, bound};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Guarded, Handle};
 use xlarge_platform::error::{AppError, Result};
@@ -102,16 +104,26 @@ pub async fn begin(
     amount_kurus: i64,
     currency: &str,
 ) -> Result<Attempt> {
-    begin_with_key(
-        ctx,
-        provider,
-        document_kind,
-        document_id,
-        amount_kurus,
-        currency,
-        None,
-    )
-    .await
+    let document = Document::of(document_kind, document_id);
+    begin_with_key(ctx, provider, document, amount_kurus, currency, None).await
+}
+
+/// [`begin`] for a document whose company the caller has read, as a till's
+/// sale: the payment is made to `company`.
+pub async fn begin_in(
+    ctx: &Ctx,
+    company: &str,
+    provider: &str,
+    document_kind: &str,
+    document_id: &str,
+    amount_kurus: i64,
+    currency: &str,
+) -> Result<Attempt> {
+    let document = Document {
+        company: Some(company),
+        ..Document::of(document_kind, document_id)
+    };
+    begin_with_key(ctx, provider, document, amount_kurus, currency, None).await
 }
 
 /// Open a pending attempt under a caller's stable idempotency key.
@@ -124,28 +136,38 @@ pub async fn begin_keyed(
     currency: &str,
     key: &str,
 ) -> Result<Attempt> {
-    begin_with_key(
-        ctx,
-        provider,
-        document_kind,
-        document_id,
-        amount_kurus,
-        currency,
-        Some(key),
-    )
-    .await
+    let document = Document::of(document_kind, document_id);
+    begin_with_key(ctx, provider, document, amount_kurus, currency, Some(key)).await
+}
+
+/// What a payment is for.
+struct Document<'a> {
+    kind: &'a str,
+    id: &'a str,
+    /// The company it is paid to, where the caller has read it. None asks
+    /// [`document_company`].
+    company: Option<&'a str>,
+}
+
+impl<'a> Document<'a> {
+    fn of(kind: &'a str, id: &'a str) -> Self {
+        Self {
+            kind,
+            id,
+            company: None,
+        }
+    }
 }
 
 async fn begin_with_key(
     ctx: &Ctx,
     provider: &str,
-    document_kind: &str,
-    document_id: &str,
+    document: Document<'_>,
     amount_kurus: i64,
     currency: &str,
     key: Option<&str>,
 ) -> Result<Attempt> {
-    let document_id = document_id.trim();
+    let (document_kind, document_id) = (document.kind, document.id.trim());
     if key.is_some_and(|key| key.trim().is_empty() || key.chars().count() > 128) {
         return Err(AppError::new("payment.bad_idempotency_key").on_field("idempotencyKey"));
     }
@@ -184,8 +206,12 @@ async fn begin_with_key(
     // account IBAN for this currency. That IBAN is copied onto the transfer,
     // so one named later does not change what it shows. The reference is the
     // tail of our id.
+    let company = match document.company {
+        Some(company) => company.to_string(),
+        None => document_company(ctx, document_kind, document_id).await?,
+    };
+    let company = xlarge_platform::company::write_company(ctx.handle(), Some(&company))?;
     let (reference, iban) = if kind == "transfer" {
-        let company = document_company(ctx, document_kind, document_id).await?;
         let iban = crate::settings::iban_for(ctx.handle(), &company, &currency).await?;
         (short_reference(&id), iban)
     } else {
@@ -202,7 +228,7 @@ async fn begin_with_key(
                  state = 'pending', amount_kurus = $amount, fee_kurus = 0,
                  refunded_kurus = 0, currency = $currency, provider = $provider,
                  document_kind = $document_kind, document_id = $document_id,
-                 link = $link,
+                 company = type::record('company', $company), link = $link,
                  fee_profile = IF $fee_profile = '' THEN NONE ELSE $fee_profile END,
                  reference = IF $reference = '' THEN NONE ELSE $reference END,
                  iban = IF $iban = '' THEN NONE ELSE $iban END",
@@ -213,6 +239,7 @@ async fn begin_with_key(
         .bind("provider", kind)
         .bind("document_kind", document_kind)
         .bind("document_id", document_id.to_string())
+        .bind("company", company)
         .bind("link", link)
         .bind("fee_profile", fee_profile)
         .bind("reference", reference)
@@ -221,13 +248,18 @@ async fn begin_with_key(
         .await;
     if let Err(err) = inserted {
         // The other begin wrote the document's one row. Return that row
-        // instead of the index error. A duplicate link with no document
-        // row is still the database error.
-        if err.code == "db.duplicate"
-            && let Some(existing) =
+        // instead of the index error. A row this request does not see is
+        // another company's, and is said to be there without its company. A
+        // duplicate link is still the database error.
+        if err.code == "db.duplicate" {
+            if let Some(existing) =
                 existing_document(ctx.handle(), document_kind, document_id).await?
-        {
-            return load(ctx.handle(), &existing).await;
+            {
+                return load(ctx.handle(), &existing).await;
+            }
+            if err.params.get("index").map(String::as_str) == Some("payment_transaction_document") {
+                return Err(AppError::conflict("payment.already_started"));
+            }
         }
         return Err(err);
     }
@@ -321,11 +353,10 @@ pub(crate) async fn document_company(ctx: &Ctx, kind: &str, id: &str) -> Result<
     }
 }
 
-/// [`document_company`] of the document a transaction is for: money follows
-/// what it was asked for.
+/// The company a payment was opened for ([`document_company`]): money follows
+/// what it was asked for. Another company's payment is not there.
 pub(crate) async fn transaction_company(ctx: &Ctx, id: &str) -> Result<String> {
-    let (kind, document) = rows::document_of(ctx.handle(), id).await?;
-    document_company(ctx, &kind, &document).await
+    rows::company_of(ctx.handle(), id).await
 }
 
 fn short_reference(id: &str) -> String {
@@ -1002,14 +1033,18 @@ pub(super) async fn existing_document(
     kind: &str,
     id: &str,
 ) -> Result<Option<String>> {
+    let (open, companies) = bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
-        .query(
+        .query(format!(
             "SELECT VALUE record::id(id) FROM payment_transaction
-             WHERE document_kind = $kind AND document_id = $id ORDER BY id LIMIT 1",
-        )
+             WHERE document_kind = $kind AND document_id = $id {READ_AND} ORDER BY id LIMIT 1"
+        ))
         .bind(("kind", kind.to_string()))
         .bind(("id", id.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let found: Vec<String> = response.take(0).map_err(AppError::from)?;
@@ -1040,12 +1075,17 @@ fn payable_document(kind: &str) -> bool {
 }
 
 pub(super) async fn load(handle: &Handle, id: &str) -> Result<Attempt> {
+    let (open, companies) = bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
         .query(format!(
-            "SELECT {ATTEMPT_FIELDS} FROM ONLY type::record('payment_transaction', $id)"
+            "SELECT {ATTEMPT_FIELDS} FROM type::record('payment_transaction', $id)
+             WHERE {READ_IN}"
         ))
         .bind(("id", id.trim().to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let found: Option<Attempt> = response.take(0).map_err(AppError::from)?;

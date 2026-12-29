@@ -3,6 +3,7 @@
 
 pub mod actions;
 pub mod approvals;
+mod company;
 pub mod events;
 pub mod hooks;
 pub mod matrix;
@@ -59,7 +60,19 @@ pub async fn seed(_handle: &Handle) -> Result<()> {
 /// Bring one tenant's database up to this module's schema version.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
-    schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await
+    // The company of a signature from before is its record's: the default fill
+    // would send every one to `company:the`.
+    let applied = schema::apply_leaving(
+        handle,
+        &manifest.key,
+        manifest.schema_version,
+        SCHEMA,
+        &[("signature", "company")],
+    )
+    .await?;
+    let give = company::give_old_signatures_a_company(handle);
+    schema::backfill(handle, &manifest, 1, give).await?;
+    Ok(applied)
 }
 
 /// Apply what this module adds to other modules' tables.

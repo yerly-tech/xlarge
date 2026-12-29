@@ -24,7 +24,8 @@ use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::{ids, series};
 
 use crate::actions::{
-    Difference, difference, location_by_code, lot_by_code, product_named, return_variant,
+    Difference, difference, location_by_code, lot_by_code, own_by_code, product_named,
+    return_variant,
 };
 use crate::model::Moving;
 use crate::transfers::shelf_company;
@@ -213,7 +214,7 @@ async fn on_the_shelf(handle: &Handle, place: &str) -> Result<Vec<serde_json::Va
 /// of the person's.
 pub async fn open_count(ctx: &Ctx, input: Opening) -> Result<Count> {
     let handle = ctx.handle();
-    let place = location_by_code(handle, &input.place, "place").await?;
+    let place = own_by_code(handle, &input.place, "place").await?;
     let shelf_company = shelf_company(handle, &place, "place").await?;
     let company = company::write_company(handle, Some(&shelf_company))?;
     let lines = on_the_shelf(handle, &place).await?;
@@ -490,18 +491,8 @@ fn stepping<'a>(handle: &'a Handle, id: &str, state: &str, on: Option<String>) -
 
 /// The counting place's code: the other side of every stocktake difference.
 async fn counting_place(handle: &Handle) -> Result<String> {
-    let mut response = handle
-        .conn()
-        .query(
-            "SELECT VALUE code FROM stock_location
-             WHERE kind = 'inventory' AND archived = false ORDER BY code LIMIT 1",
-        )
-        .await
-        .map_err(AppError::from)?;
-    let codes: Vec<String> = response.take(0).map_err(AppError::from)?;
-    codes
-        .into_iter()
-        .next()
+    crate::actions::first_outside(handle, "inventory")
+        .await?
         .ok_or_else(|| AppError::new("stock.no_counting_place"))
 }
 

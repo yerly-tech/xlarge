@@ -35,7 +35,12 @@ pub use publishing::{SUBJECTS, definitions};
 pub(crate) use lots::{lot_by_code, product_named, receipt_variant, return_variant};
 pub(crate) use moving::move_stock_booked;
 pub(crate) use moving::{move_binds, moves_statement, prepared, return_moves_statement};
-pub(crate) use places::{add_location_in, location_by_code, place_warehouse};
+#[cfg(test)]
+pub(crate) use places::sown_places;
+pub(crate) use places::{
+    add_location_in, first_outside, give_old_outside_places_a_company, location_by_code,
+    own_by_code, place_warehouse,
+};
 
 /// What a lot is, right now: the published question, answered here for this
 /// module's own action.
@@ -59,6 +64,16 @@ pub const WRITE_COMPANIES: &[WriteCompany] = &[
     at_shelf("stock.set_removal", &["location"]),
     of_package("stock.move_package"),
     of_package("stock.nest"),
+    WriteCompany {
+        action: "stock.update_location",
+        fields: &["id"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let id: String = read(input["id"].clone())?;
+                places::changed_company(ctx.handle(), &id).await.map(Some)
+            })
+        },
+    },
     WriteCompany {
         action: "stock.set_warehouse_flow",
         fields: &["code"],
@@ -129,7 +144,13 @@ const fn at_shelf(action: &'static str, fields: &'static [&'static str]) -> Writ
                     return Ok(None);
                 }
                 let code: String = read(input[field].clone())?;
-                let place = location_by_code(handle, &code, field).await?;
+                // Goods may come from or go to a place every company uses; a
+                // place that is counted or built on is the person's.
+                let place = if matches!(field, "from" | "to") {
+                    location_by_code(handle, &code, field).await?
+                } else {
+                    own_by_code(handle, &code, field).await?
+                };
                 crate::transfers::shelf_company(handle, &place, field)
                     .await
                     .map(Some)
@@ -225,7 +246,6 @@ pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
             ("stock.scan_pick", "id", "stock_pick_batch"),
             ("stock.ship_line", "line", "sales_order_line"),
             ("stock.ship_order", "order|id", "sales_order"),
-            ("stock.update_location", "id", "stock_location"),
             ("stock.validate_picking", "id", "stock_picking"),
         ],
         current: &[

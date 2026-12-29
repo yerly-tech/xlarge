@@ -1327,7 +1327,7 @@ async fn another_companys_payment_and_return_are_not_ours_to_void() -> Result<()
     let read = collections::payment(world.ctx.handle(), &paid.id)
         .await
         .expect_err("the payment is south's");
-    assert_eq!(read.code, "invoice.no_such_invoice");
+    assert_eq!(read.code, "invoice.no_such_payment");
 
     let voided = collections::void_payment(
         &world.ctx,
@@ -1339,7 +1339,7 @@ async fn another_companys_payment_and_return_are_not_ours_to_void() -> Result<()
     )
     .await
     .expect_err("the void is refused");
-    assert_eq!(voided.code, "invoice.no_such_invoice");
+    assert_eq!(voided.code, "invoice.no_such_payment");
     assert!(
         still_counting(&world.handle, "invoice_payment", &paid.id).await?,
         "south's payment still counts"
@@ -1355,7 +1355,7 @@ async fn another_companys_payment_and_return_are_not_ours_to_void() -> Result<()
     )
     .await
     .expect_err("the return void is refused");
-    assert_eq!(returned.code, "invoice.no_such_invoice");
+    assert_eq!(returned.code, "invoice.no_such_return");
     assert!(
         still_counting(&world.handle, "invoice_return", &back.row.id).await?,
         "south's return still counts"

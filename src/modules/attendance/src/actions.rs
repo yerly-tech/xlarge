@@ -808,7 +808,28 @@ pub fn definitions() -> Vec<ActionDef> {
 /// Whose managers a gated write asks (`registry::WriteCompanies`).
 pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
     xlarge_platform::registry::WriteCompanies {
-        lookups: &[],
+        lookups: &[
+            // A work centre is one company's. Its calendar may also be kept
+            // under the centre's code, which names no one company.
+            xlarge_platform::registry::WriteCompany {
+                action: "attendance.save_calendar",
+                fields: &["centre"],
+                resolve: |ctx, input| {
+                    Box::pin(async move {
+                        let Some(centre) = input["centre"].as_str().map(str::trim) else {
+                            return Ok(None);
+                        };
+                        let kind = "mfg_centre";
+                        match xlarge_platform::company::reads_record(ctx.handle(), kind, centre)
+                            .await?
+                        {
+                            Some(company) => Ok(company),
+                            None => Ok(None),
+                        }
+                    })
+                },
+            },
+        ],
         records: &[],
         current: &[
             "attendance.acknowledge",
@@ -824,7 +845,6 @@ pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
             "attendance.kiosk",
             "attendance.put_on",
             "attendance.refresh_work",
-            "attendance.save_calendar",
             "attendance.save_leave_type",
             "attendance.set_badge",
             "attendance.set_balance",

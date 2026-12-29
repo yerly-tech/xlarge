@@ -75,7 +75,20 @@ pub const WRITE_COMPANIES: &[WriteCompany] = &[
     },
     of_transaction("payment.confirm", &["id"]),
     of_transaction("payment.refund", &["id"]),
-    of_transaction("payment.open_paytr_link", &["id"]),
+    // The quote or the invoice whose screen it is, not a payment.
+    WriteCompany {
+        action: "payment.open_paytr_link",
+        fields: &["id"],
+        resolve: |ctx, input| {
+            Box::pin(async move {
+                let id: String = read(input["id"].clone())?;
+                let kind = engine::kind_on_screen(ctx, id.trim()).await?;
+                engine::document_company(ctx, kind, id.trim())
+                    .await
+                    .map(Some)
+            })
+        },
+    },
     of_transaction("payment.iyzico_webhook", &["conversationId"]),
     // The order's number, as PayTR and the list say it.
     WriteCompany {

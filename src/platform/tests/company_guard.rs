@@ -21,6 +21,146 @@ struct Exception {
 /// Reviewed, and left as they are.
 const EXCEPTIONS: &[Exception] = &[
     Exception {
+        file: "payment/src/engine/orders.rs",
+        item: "opened",
+        reason: "a shop cart, a course, an event and a till ask by the id their own record keeps, and that record was read where it belongs; the pass that frees unpaid booths and seats has to find a paid one whatever its company",
+    },
+    Exception {
+        file: "payment/src/engine/orders.rs",
+        item: "release_failed",
+        reason: "the module that opened the payment drops it by the id its own record keeps, after opened said that it failed",
+    },
+    Exception {
+        file: "sales/src/teams.rs",
+        item: "give_old_teams_a_company",
+        reason: "the upgrade gives every team named on a record that has no company its own; no person asks",
+    },
+    Exception {
+        file: "sales/src/targets.rs",
+        item: "give_old_targets_a_company",
+        reason: "the upgrade gives every target that has no company its own; no person asks",
+    },
+    Exception {
+        file: "accounting/src/analytic.rs",
+        item: "give_old_distributions_a_company",
+        reason: "the upgrade gives every distribution that has no company its own; no person asks",
+    },
+    Exception {
+        file: "repair/src/orders.rs",
+        item: "give_old_orders_a_company",
+        reason: "the upgrade gives every order that has no company its own; no person asks",
+    },
+    Exception {
+        file: "subcontracting/src/orders.rs",
+        item: "give_old_orders_a_company",
+        reason: "the upgrade gives every order that has no company its own; no person asks",
+    },
+    Exception {
+        file: "esign/src/company.rs",
+        item: "give_old_signatures_a_company",
+        reason: "the upgrade gives every signature that has no company its record's; no person asks",
+    },
+    Exception {
+        file: "subcontracting/src/portal.rs",
+        item: "orders_for",
+        reason: "the subcontractor's own link has no person and no company; the subcontractor it opened is the wall, and every company's order to them is theirs to read",
+    },
+    Exception {
+        file: "subcontracting/src/portal.rs",
+        item: "sent_to",
+        reason: "the subcontractor's own link has no person and no company; the subcontractor it opened is the wall, and every company's order to them is theirs to read",
+    },
+    Exception {
+        file: "subcontracting/src/portal.rs",
+        item: "record_return",
+        reason: "sent_to read the order as one sent to this subcontractor just before; the answer hangs from it",
+    },
+    Exception {
+        file: "edocument/src/company.rs",
+        item: "give_old_documents_a_company",
+        reason: "the upgrade gives every row that has no company its document's; no person asks",
+    },
+    Exception {
+        file: "edocument/src/network.rs",
+        item: "record",
+        reason: "send_invoice asks write_company for the invoice's company, and receive_from reads it off the file; both hand it to this insert",
+    },
+    Exception {
+        file: "edocument/src/network.rs",
+        item: "find_row",
+        reason: "the network hands over the whole workspace's documents, and one kept in any company is not kept twice; receive_from answers only the asker's companies' rows",
+    },
+    Exception {
+        file: "edocument/src/actions.rs",
+        item: "entered_from",
+        reason: "one file is one supplier invoice in the whole workspace; the answer is yes or no and names no company",
+    },
+    Exception {
+        file: "edocument/src/actions.rs",
+        item: "by_uuid",
+        reason: "it looks in one company, which its callers have from write_company, from an order read in the asker's companies, or off a file the network handed over; receive_from answers only the asker's companies' rows",
+    },
+    Exception {
+        file: "edocument/src/network.rs",
+        item: "received_draft",
+        reason: "receive_from reads the company off the file and hands it to this insert",
+    },
+    Exception {
+        file: "edocument/src/network.rs",
+        item: "follow_draft",
+        reason: "confirm read the draft and its supplier invoice in the asker's companies; the document moves with the draft",
+    },
+    Exception {
+        file: "payment/src/cards.rs",
+        item: "claim",
+        reason: "charge asks write_company for the company it is made in and hands it to this insert",
+    },
+    Exception {
+        file: "payment/src/companies.rs",
+        item: "give_old_payments_a_company",
+        reason: "the upgrade gives every payment that has no company its document's; no person asks",
+    },
+    Exception {
+        file: "payment/src/engine.rs",
+        item: "write_the_refund",
+        reason: "refund read the payment in the reader's companies and this write keeps the version it read; the company binds are the invoice's own statement's",
+    },
+    Exception {
+        file: "payment/src/engine.rs",
+        item: "require_payment",
+        reason: "the shop, the course and the order name the payment their own record keeps, and that record was read where it belongs; the check runs inside that record's write",
+    },
+    Exception {
+        file: "payment/src/engine/rows.rs",
+        item: "settled",
+        reason: "whether it can be finished asks payment_try, which is PERMISSIONS NONE and would answer a company session as an order nothing was given back of; READ_IN and its binds keep the wall on the editor connection",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "credits_not_given",
+        reason: "whether it can be finished asks payment_try, which is PERMISSIONS NONE and would answer a company session as an order nothing was given back of; READ_AND and its binds keep the wall on the editor connection",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "finish_what_is_left",
+        reason: "whether it can be finished asks payment_try, which is PERMISSIONS NONE and would answer a company session as an order nothing was given back of; READ_AND and its binds keep the wall on the editor connection",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "listed",
+        reason: "payment_try is PERMISSIONS NONE and shares the query; the editor list applies THROUGH_PAYMENT to it and READ_AND to the payments",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "dealt",
+        reason: "payment_try is PERMISSIONS NONE and the response joins app_user for who dealt with it; the editor list applies THROUGH_PAYMENT and READ_AND",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "order_company",
+        reason: "payment_try is PERMISSIONS NONE and shares the query; the editor lookup applies THROUGH_PAYMENT and READ_AND",
+    },
+    Exception {
         file: "project/src/work/projects.rs",
         item: "project_row",
         reason: "the response joins app_user for the manager; READ_IN and its binds keep the wall on the editor connection",
@@ -557,6 +697,11 @@ const EXCEPTIONS: &[Exception] = &[
                  refused from every move. The editor connection sees every company",
     },
     Exception {
+        file: "stock/src/actions/places.rs",
+        item: "give_old_outside_places_a_company",
+        reason: "the upgrade reads every company's use of a place to say whose it is; no person asks",
+    },
+    Exception {
         file: "stock/src/actions/moving.rs",
         item: "move_body",
         reason: "the statements of one move, run only inside move_stock_booked and moves_statement's caller, both of which take write_company first and bind its $writer and $restricted, which the statements check on the shelves' company",
@@ -649,6 +794,23 @@ const FILTERED_FIRST_REASON: &str = "the id was read through a company-filtered 
      this statement; the statement keeps that id and does not change its company";
 const FILTERED_FIRST: &[(&str, &[&str])] = &[
     (
+        "payment/src/engine.rs",
+        &[
+            "collect",
+            "confirm",
+            "finish_for",
+            "settle_or_mark",
+            "settle_the_order",
+            "mark_unrecorded",
+            "write_the_invoice_payment",
+        ],
+    ),
+    ("payment/src/engine/paytr.rs", &["returned", "write"]),
+    ("edocument/src/actions.rs", &["confirm", "set_archived"]),
+    ("edocument/src/network.rs", &["send_invoice", "respond"]),
+    ("payment/src/engine/checkout.rs", &["checkout", "webhook"]),
+    ("payment/src/cards.rs", &["release"]),
+    (
         "okr/src/goals.rs",
         &[
             "update",
@@ -662,6 +824,11 @@ const FILTERED_FIRST: &[(&str, &[&str])] = &[
         "service/src/jobs.rs",
         &["update", "reschedule", "start", "cancel", "invoice"],
     ),
+    (
+        "repair/src/orders.rs",
+        &["update", "step", "add", "remove_line", "repair", "invoice"],
+    ),
+    ("subcontracting/src/orders.rs", &["mark"]),
     (
         "service/src/jobs/completion.rs",
         &["completion_state", "completion_write", "complete"],
@@ -929,10 +1096,76 @@ fn on_the_session(body: &str) -> bool {
 /// Tables with no company of their own whose module reads them by themselves,
 /// not only under a parent it has read: the wall goes through the parent, or
 /// through the row's own link to the company.
-const LISTED_THROUGH: &[&str] = &["calibration", "calibration_record", "posting_intake"];
+const LISTED_THROUGH: &[&str] = &[
+    "account_peppol_response",
+    "calibration",
+    "calibration_record",
+    "payment_try",
+    "posting_intake",
+];
 
 /// Queries on those tables that name no wall, and why.
 const THROUGH_EXCEPTIONS: &[Exception] = &[
+    Exception {
+        file: "accounting/src/analytic.rs",
+        item: "give_old_distributions_a_company",
+        reason: "the upgrade asks which company each document was posted in; no person asks",
+    },
+    Exception {
+        file: "edocument/src/network.rs",
+        item: "write_response",
+        reason: "the document was read in the asker's companies just before",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "claim",
+        reason: "the payment was read by its link in the request's companies just before; the new order hangs from it",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "ask_for_the_page",
+        reason: "the order is the one claim wrote just before",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "lapse",
+        reason: "the order was read through its payment's company, or claim wrote it",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "not_believed",
+        reason: "PayTR signed the notice for this order; the server writes it down and no person reads it here",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "refused",
+        reason: "the order's payment was read in the request's companies just before",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "returned",
+        reason: "the order comes from the open ones, which were read through their payment's company",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "write",
+        reason: "the order's payment was read in the request's companies just before",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "unnoted",
+        reason: "the server reads what the audit chain is still owed of the order whose notice it stored",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "noted",
+        reason: "the server marks what the audit chain now says of the order whose notice it stored",
+    },
+    Exception {
+        file: "payment/src/engine/paytr.rs",
+        item: "ask_later",
+        reason: "the order comes from the open ones, which were read through their payment's company",
+    },
     Exception {
         file: "calibration/src/actions/programmes.rs",
         item: "enrol",

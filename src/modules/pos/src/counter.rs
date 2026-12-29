@@ -112,7 +112,7 @@ pub(crate) async fn till_company(handle: &Handle, id: &str) -> Result<String> {
 
 /// The company on a sale or a session. The books event names this company,
 /// not the one the request happens to be working in (spec 189).
-async fn document_company(
+pub(crate) async fn document_company(
     handle: &Handle,
     table: &'static str,
     id: &str,

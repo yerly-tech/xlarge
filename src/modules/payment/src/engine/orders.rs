@@ -7,7 +7,7 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 use super::rows::settled;
-use super::{Attempt, CAN_FINISH, begin_with_key, collect, finish, settle_the_order};
+use super::{Attempt, CAN_FINISH, Document, begin_with_key, collect, finish, settle_the_order};
 
 /// The first enabled provider, in the order demo, transfer, iyzico.
 async fn enabled_provider(ctx: &Ctx) -> Result<String> {
@@ -60,8 +60,8 @@ async fn take_order_inner(
     key: Option<&str>,
 ) -> Result<Attempt> {
     let provider = enabled_provider(ctx).await?;
-    let attempt =
-        begin_with_key(ctx, &provider, "order", order, amount_kurus, currency, key).await?;
+    let document = Document::of("order", order);
+    let attempt = begin_with_key(ctx, &provider, document, amount_kurus, currency, key).await?;
     let attempt = match attempt.state.as_str() {
         "pending" => collect(ctx, &attempt.id).await?,
         "done" => finish(ctx, &attempt.id).await?,
@@ -111,7 +111,10 @@ impl Opened {
     }
 }
 
-/// The attempt, including its link and document.
+/// The attempt, including its link and document, whatever its company: the
+/// module that asks holds the id on its own record, which it has read where
+/// that record belongs. A booth's paid hold is not freed because somebody of
+/// another company ran the pass that frees unpaid ones.
 pub async fn opened(ctx: &Ctx, id: &str) -> Result<Opened> {
     let mut response = ctx
         .handle()
@@ -130,7 +133,8 @@ pub async fn opened(ctx: &Ctx, id: &str) -> Result<Opened> {
 }
 
 /// Of these payments, the ones whose money has been taken and not given back.
-/// The shop asks for the carts that still wait for their order.
+/// The shop asks for the carts that still wait for their order, which are every
+/// company's, as [`opened`] does.
 pub async fn paid_of(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {
     let mut response = handle
         .conn()

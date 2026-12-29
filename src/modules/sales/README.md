@@ -13,7 +13,7 @@ lead or a deal.
 | Group | commercial |
 | Depends on | partners, products, tax, currency |
 | Uses | lab_methods, where the workspace has it (spec 081) |
-| Schema version | 21 |
+| Schema version | 22 |
 
 ## The rules the database keeps
 
@@ -163,8 +163,10 @@ lead or a deal.
 - An order names its salesperson: whoever wrote it, changed on a draft from
   the people of the workspace (`sales.salespeople`). Once the order leaves
   draft, the name stays. A target is a person's
-  amount and commission rate for a month (`sales_target`, one per person and
-  month). A salesperson's month (`sales.performance`) is the orders confirmed
+  amount and commission rate for a month in one company (`sales_target`, one
+  per person, month and company), and is weighed against that company's orders
+  only (spec 189). A sales team named on a record is read in the record's
+  company. A salesperson's month (`sales.performance`) is the orders confirmed
   in it under their name, net and in the workspace's currency at the rate of
   the day each was confirmed, against the target, with the share reached and
   the commission — shown, never booked.

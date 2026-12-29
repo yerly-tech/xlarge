@@ -8,6 +8,7 @@
 pub mod actions;
 pub mod approvals;
 pub mod check;
+mod company;
 pub mod despatch;
 pub mod events;
 pub mod hooks;
@@ -77,7 +78,22 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
 /// Bring one tenant's database up to this module's schema version.
 pub async fn migrate(handle: &Handle) -> Result<bool> {
     let manifest = manifest()?;
-    schema::apply(handle, &manifest.key, manifest.schema_version, SCHEMA).await
+    // The company of a row from before is `company`'s to write, from what the
+    // row is of: the default fill would send every one to `company:the`.
+    let applied = schema::apply_leaving(
+        handle,
+        &manifest.key,
+        manifest.schema_version,
+        SCHEMA,
+        &[
+            ("edocument_draft", "company"),
+            ("account_peppol", "company"),
+        ],
+    )
+    .await?;
+    let give = company::give_old_documents_a_company(handle);
+    schema::backfill(handle, &manifest, 1, give).await?;
+    Ok(applied)
 }
 
 /// Apply what this module adds to other modules' tables.
@@ -114,15 +130,15 @@ mod tests {
         assert_eq!(shipped.len(), manifest.extends.surfaces.len());
     }
 
-    /// The file kept as it was written is schema version 8. The header says the same
+    /// A file once in each company is schema version 10. The header says the same
     /// number the module declares.
     #[test]
-    fn the_schema_header_says_version_8() {
+    fn the_schema_header_says_version_10() {
         let manifest = manifest().expect("module.toml");
-        assert_eq!(manifest.schema_version, 8);
+        assert_eq!(manifest.schema_version, 10);
         let header = SCHEMA.lines().next().unwrap_or("");
         assert!(
-            header.contains("schema version 8"),
+            header.contains("schema version 10"),
             "schema header: {header}"
         );
     }

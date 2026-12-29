@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 54 |
+| Schema version | 55 |
 
 ## What it holds
 
@@ -29,7 +29,11 @@ arrive here as a move.
 - **Company** (spec 189): a warehouse belongs to one company. A move, a picking
   and a valuation line follow that warehouse. A shelf's quantity, a reservation
   and a delivery note are that company's too: a place with no warehouse reads
-  as the first company, and a note is reached through its sales order. A new
+  as the first company, and a note is reached through its sales order. A place
+  outside the stock from before schema version 55 is given to the one other
+  company whose moves, pickings, routes or kinds of work name it. The six places
+  every company uses are renamed by the first company
+  (`stock.place_is_shared`). A new
   place inside another joins its warehouse; an internal shelf with no parent
   joins a warehouse of the company its maker works in, and a company with no
   warehouse is refused (`stock.company_has_no_warehouse`). A place is not put

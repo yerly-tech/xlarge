@@ -3,6 +3,7 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company::{READ_AND, bound};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::{AppError, Result};
 
@@ -60,19 +61,23 @@ pub async fn for_document(ctx: &Ctx, input: &serde_json::Value) -> Result<Vec<Li
     let Some((kind, id)) = asked(input) else {
         return Ok(Vec::new());
     };
+    let (open, companies) = bound(ctx.handle());
     let mut response = ctx
         .handle()
+        .company_read()
         .conn()
-        .query(
+        .query(format!(
             "SELECT link, state, provider, id,
-                    IF dealt_at != NONE { NONE }
-                    ELSE IF unrecorded != NONE { 'payment.note.unrecorded' }
+                    IF dealt_at != NONE {{ NONE }}
+                    ELSE IF unrecorded != NONE {{ 'payment.note.unrecorded' }}
                     ELSE IF state = 'done' AND document_kind = 'invoice'
-                        AND (invoice_payment ?? '') = '' { $not_yet }
-                    ELSE { NONE } AS unrecorded
+                        AND (invoice_payment ?? '') = '' {{ $not_yet }}
+                    ELSE {{ NONE }} AS unrecorded
              FROM payment_transaction
-             WHERE document_kind = $kind AND document_id = $id ORDER BY id LIMIT 1",
-        )
+             WHERE document_kind = $kind AND document_id = $id {READ_AND} ORDER BY id LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("kind", kind))
         .bind(("id", id))
         .bind(("not_yet", super::paytr::NOT_YET))
@@ -172,12 +177,20 @@ async fn quote_stands(ctx: &Ctx, id: &str) -> Result<bool> {
 /// Open the pay link with PayTR for the document whose screen this is. A
 /// record's id is never two documents', so it says which of the two it is.
 pub async fn open_paytr_link(ctx: &Ctx, id: &str) -> Result<Attempt> {
-    let kind = match xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), id).await {
-        Ok(_) => "invoice",
-        Err(err) if err.status == 404 => "quote",
-        Err(err) => return Err(err),
-    };
+    let kind = kind_on_screen(ctx, id).await?;
     open_link(ctx, "paytr", kind, id).await
+}
+
+/// Which of the two documents this id is. One that is neither, or is another
+/// company's, is refused as the quote that is not there.
+pub(crate) async fn kind_on_screen(ctx: &Ctx, id: &str) -> Result<&'static str> {
+    match xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), id).await {
+        Ok(_) => return Ok("invoice"),
+        Err(err) if err.status == 404 => {}
+        Err(err) => return Err(err),
+    }
+    xlarge_module_sales::published::quote_to_pay(ctx.handle(), id).await?;
+    Ok("quote")
 }
 
 fn field<'a>(input: &'a serde_json::Value, key: &str) -> Option<&'a str> {

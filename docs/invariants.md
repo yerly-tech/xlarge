@@ -217,6 +217,86 @@ the caller's companies' mail; another company's is `mail.not_found`. A mail
 written before it carried a company keeps none and reads as `company:the`.
 `outgoing_company` in the platform's tests holds these rules.
 
+2026-12-29 (spec 189): a stock place, a route with its rules and a kind of
+warehouse work are their warehouse's company; a place with no warehouse is
+`company:the`. A place outside the stock from before schema version 55 is given
+once to the one other company whose moves, pickings, routes or kinds of work
+name it, and stays the first company's where several name it, or none. Every action of the stock module that names one, or a place
+published to another module by `published::shelf`, answers another company's
+as one that is not there (`stock.no_such_location`, or no routes and no
+kinds of work). Six places are every company's to read and to move goods from
+and to, because a workspace is sown with one of each: suppliers, customers,
+production, the count, scrap and transit. Somebody outside the company they
+stand in is not told their warehouse and does not rename them
+(`stock.place_is_shared`). An invoice's
+payment and return are answered the same way (`invoice.no_such_payment`,
+`invoice.no_such_return`).
+`a_place_is_asked_for_in_its_warehouse_s_company` and
+`an_outside_place_from_before_is_the_company_s_that_uses_it` in stock's tests and
+`what_hangs_from_an_invoice_is_not_there_for_the_other_company` in invoice's
+hold these rules.
+
+2026-12-29 (spec 189): a payment belongs to the company of what it pays, a
+PayTR order to its payment's, and a charge on a stored card to the company it
+was made in. Another company's payment is answered as one that is not there
+(`payment.cannot_move`, `payment.nothing_to_deal_with`), by its id, its
+document, its link or its order number; the payer's page, a provider's notice
+and the server's jobs carry no person and find every payment. The providers,
+their keys and the stored cards are the workspace's. A cart or a course is paid for once in a workspace: a
+company that begins to pay one whose payment is another company's is refused
+without being told whose (`payment.already_started`). `company.rs` in payment's
+tests holds these rules, and the upgrade from schema version 14.
+
+2026-12-29 (spec 189): a sent e-document belongs to its invoice's company, a
+received one to the company whose tax number the file gives for its buyer, and
+a despatch file to its delivery's. A company's tax number is the one filled in
+on its own partner's screen (`company.partner`), the one its own row keeps, and
+for the workspace's first company also the one in the invoice identity. Numbers
+are compared as capitals and digits; a leading country code of either side makes
+no difference, and the same digits of two countries are two numbers where both
+sides say their country. Of several companies with the number a file read by
+hand goes to the one its reader works in, and otherwise the first one has the
+file, or else the one with the lowest id. A received file that names no
+company of the workspace is kept in the company its reader works in, or in the
+first one when it came over Peppol. A UUID is one draft in each company, not in
+the workspace: a second load is answered from the company it is loaded in, and a
+draft is not confirmed onto the order of a company that has its own draft of the
+file (`edocument.already_there`). One file is one supplier invoice in the whole
+workspace (`edocument.entered_once`). A draft follows its supplier invoice. Only a
+received Peppol document is answered. Another
+company's is answered as one that is not there (`edocument.not_found`,
+`edocument.peppol_no_document`). `company.rs` and `review_places.rs` in edocument's
+tests hold these rules, and the upgrades from schema versions 8 and 9.
+
+2026-12-29 (spec 189): a team named on a quote, an order, a lead or a deal, the
+mark of a purchase order or a request for quotation sent to its supplier, and
+the analytic split of a document's line belong to that document's company. A
+split or a team that names no record its writer reads is kept in the company
+the writer works in, and only that company's posting carries the split. A sales
+target belongs to the company it was set in: what is sold or invoiced in
+another company does not count towards it, and somebody of two companies reads
+the sum of both. `company_links.rs` in the tests of sales, purchase and
+accounting holds these rules, and the upgrades from schema versions 21, 30 and
+41.
+
+2026-12-29 (spec 189): a signature belongs to the company of the record it is
+on, found by the record's id alone; one on a document that is no record yet
+belongs to the company it was signed in. Another company's is answered as one
+that is not there (`esign.no_such_signature`), and its record as no document
+to sign (`esign.no_such_document`). A check with no session finds every one.
+The key, who may sign and a person's lock are the workspace's. `company.rs` in
+esign's tests holds these rules, and the upgrade from schema version 3.
+
+2026-12-29 (spec 189): a repair order and an order to a subcontractor belong
+to the company of the shelf their goods leave, and the books are told that
+company. A repair's quote, its removed parts and its product's trip, and what
+a subcontractor says came back, are reached through the order. Another
+company's is answered as one that is not there (`repair.no_such_order`,
+`subcontracting.no_such_order`). A subcontractor's own link carries no person
+and shows every company's orders to them. `company.rs` in the tests of repair
+and subcontracting holds these rules, and the upgrades from schema versions 2
+and 4.
+
 ## auth
 
 | # | Invariant | Kind | Tables | Legacy | New | Ed | v1 | Sources | Conf | Checked |

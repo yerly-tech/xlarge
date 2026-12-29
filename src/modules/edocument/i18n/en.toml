@@ -18,6 +18,8 @@
 "edocument.bad_money" = "Check that each amount is a valid non-negative number."
 "edocument.name_the_order" = "Name the purchase order before confirming this draft."
 "edocument.already_confirmed" = "This draft is already a supplier invoice."
+"edocument.already_there" = "The company of that order already has a draft of this file. Confirm that draft instead."
+"edocument.entered_once" = "The supplier invoice of this file has already been entered in this workspace, so it is not entered again. You can archive this draft."
 "edocument.not_wired" = "This build has no e-document connection, so nothing is sent."
 "audit.action.edocument.receive" = "Incoming e-document read"
 "audit.action.edocument.confirm" = "E-document confirmed onto an order"

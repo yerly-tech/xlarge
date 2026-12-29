@@ -2,7 +2,7 @@ key = "repair"
 name = "Repairs"
 group = "commercial"
 edition = "community"
-schema_version = 2
+schema_version = 3
 # A repair is of a product, its parts off one of stock's places, at a VAT
 # rate, in the workspace's currency.
 depends_on = ["partners", "products", "tax", "currency", "stock"]

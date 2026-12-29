@@ -245,6 +245,7 @@ async fn commit_prepaid(
                      WHERE kind = 'quote' AND document = $id);
                  IF array::len($placed) > 0 {{
                      UPSERT type::record('sales_team_on', ['order', $key]) SET
+                         company = type::record('company', $company),
                          kind = 'order', document = $key, team = $placed[0];
                  }};
                  LET $added = SELECT VALUE record::id(line) FROM quote_line_choice
@@ -389,6 +390,7 @@ pub async fn revise(ctx: &Ctx, at: At) -> Result<Quote> {
              LET $placed = (SELECT VALUE team FROM sales_team_on WHERE kind = 'quote' AND document = $from);
              IF array::len($placed) > 0 {{
                  UPSERT type::record('sales_team_on', ['quote', $id]) SET
+                     company = $old.company ?? type::record('company', 'the'),
                      kind = 'quote', document = $id, team = $placed[0];
              }};
              FOR $line IN (SELECT * FROM quote_line WHERE quote = $old ORDER BY position) {{

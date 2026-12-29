@@ -71,6 +71,7 @@
 "payment.state.partly_refunded" = "Bir kısmı iade"
 "payment.state.refunded" = "İade edildi"
 "payment.nothing_due" = "Bu belgede ödenecek bir tutar yok."
+"payment.already_started" = "Bunun için bu çalışma alanında zaten bir ödeme başlatılmış, bu yüzden ikincisi başlatılmadı."
 "payment.amount_places" = "Bu tutar para biriminin basamaklarına sığmıyor."
 
 # Saklanan kartlar ve terminal (spec 192, grup F).

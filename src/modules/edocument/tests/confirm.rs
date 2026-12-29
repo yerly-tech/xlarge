@@ -14,6 +14,7 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
 struct World {
+    db: Db,
     handle: Handle,
     buyer: Ctx,
     manager: Ctx,
@@ -125,6 +126,7 @@ async fn ready_in(currency: &str) -> Result<World> {
     let buyer = acting_as(&db, &handle, "buyer@example.com").await?;
     let manager = acting_as(&db, &handle, "manager@example.com").await?;
     Ok(World {
+        db,
         handle,
         buyer,
         manager,
@@ -309,6 +311,97 @@ async fn a_lost_draft_update_still_records_the_supplier_invoice() -> Result<()> 
     assert!(again.confirmed);
     assert_eq!(again.purchase_invoice.as_deref(), Some(invoice.as_str()));
     assert_eq!(invoices(&world.handle).await?.len(), 1);
+    Ok(())
+}
+
+/// Two companies read one file. The copy of the second is not confirmed onto the
+/// first one's order: that company has its own, and no supplier invoice is
+/// entered before that is said.
+#[tokio::test]
+async fn a_copy_is_not_confirmed_where_the_file_already_has_a_draft() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world).await?;
+    let day = world.buyer.today();
+    let read = || file("EDO2026000000004", "uuid-copy", &day.to_string());
+    let copy = actions::receive(&world.handle, &read(), day.date).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE company:south SET name = 'South';
+             UPDATE edocument_draft SET company = company:south, version = version + 1;",
+        )
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let own = actions::receive(&world.handle, &read(), day.date).await?;
+    assert_ne!(own.id, copy.id);
+    let server = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    let refused = actions::confirm(&server, &copy.id, copy.version + 1, Some(&order.row.id))
+        .await
+        .expect_err("the order's company has a draft of this file");
+    assert_eq!(refused.code, "edocument.already_there");
+    assert_eq!(refused.field.as_deref(), Some("orderId"));
+    assert!(invoices(&world.handle).await?.is_empty());
+    let confirmed =
+        actions::confirm(&world.buyer, &own.id, own.version, Some(&order.row.id)).await?;
+    assert!(confirmed.confirmed);
+    // The other copy is entered nowhere from now on.
+    let again = actions::confirm(&server, &copy.id, copy.version + 1, Some("another"))
+        .await
+        .expect_err("the invoice of this file is entered");
+    assert_eq!(again.code, "edocument.entered_once");
+    assert_eq!(invoices(&world.handle).await?.len(), 1);
+    Ok(())
+}
+
+/// A file that says no company is read in the one its reader works in. Once it
+/// is confirmed onto another company's order it is that company's, and so is
+/// the Peppol document it came in.
+#[tokio::test]
+async fn a_confirmed_draft_goes_where_its_supplier_invoice_is() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world).await?;
+    let day = world.buyer.today();
+    let draft = actions::receive(
+        &world.handle,
+        &file("EDO2026000000003", "uuid-moves", &day.to_string()),
+        day.date,
+    )
+    .await?;
+    let run = async |sql: &str| -> Result<Vec<String>> {
+        let mut response = world
+            .handle
+            .conn()
+            .query(sql.to_string())
+            .bind(("draft", draft.id.clone()))
+            .await
+            .map_err(AppError::from)?;
+        response.take(0).map_err(AppError::from)
+    };
+    run("CREATE company:south SET name = 'South' RETURN VALUE name").await?;
+    run("UPDATE type::record('edocument_draft', $draft) SET
+             company = company:south, version = version + 1 RETURN VALUE number")
+    .await?;
+    run(
+        "CREATE account_peppol SET company = company:south, draft = $draft,
+             direction = 'received', document_id = 'R-MOVES',
+             sender_scheme = '0088', sender_id = '1', receiver_scheme = '0088',
+             receiver_id = '2', document_type = 'invoice', state = 'received'
+         RETURN VALUE document_id",
+    )
+    .await?;
+    let user = identity::get_user(&world.handle, "buyer@example.com").await?;
+    for company in ["the", "south"] {
+        identity::add_company_member(&world.handle, company, &user.id).await?;
+    }
+    let both = acting_as(&world.db, &world.handle, "buyer@example.com").await?;
+    actions::confirm(&both, &draft.id, 2, Some(&order.row.id)).await?;
+    for table in ["edocument_draft", "account_peppol"] {
+        let company = run(&format!("SELECT VALUE record::id(company) FROM {table}")).await?;
+        assert_eq!(company, ["the"], "{table}");
+    }
     Ok(())
 }
 
