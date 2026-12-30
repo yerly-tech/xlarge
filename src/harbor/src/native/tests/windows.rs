@@ -261,7 +261,7 @@ fn an_installation_that_is_there_goes_on_and_its_services_keep_their_folders() {
 #[cfg(windows)]
 mod on_windows {
     use super::*;
-    use crate::private::tests::on_windows::{GUESTS, give};
+    use crate::private::tests::on_windows::{GUESTS, Services, give};
 
     /// `C:\ProgramData` lets every account make a folder. One of another
     /// account is named before anything is written, by every action.
@@ -302,6 +302,7 @@ mod on_windows {
     /// The services have run: the store and the files are theirs.
     #[test]
     fn an_update_goes_on_when_the_services_own_their_files() {
+        let _services = Services::made();
         let mut world = held_on("win-services", b"server-1", OsKind::Windows);
         native(&world)
             .perform("install", &world.env)

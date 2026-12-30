@@ -280,7 +280,15 @@ pub(crate) mod on_windows {
     /// Give a file or a folder to another account, `sid`. That needs a right an
     /// ordinary account does not have; GitHub's machine has it, and there a
     /// test may not pass without it.
+    ///
+    /// A private folder lets this account write into it, not change its owner.
+    /// So Administrators are let in first, on this one path.
     pub(crate) fn give(path: &Path, sid: &str) -> bool {
+        Command::new("icacls.exe")
+            .arg(native(path))
+            .args(["/grant", "*S-1-5-32-544:(F)"])
+            .output()
+            .expect("icacls");
         let given = Command::new("icacls.exe")
             .arg(native(path))
             .args(["/setowner", &format!("*{sid}")])
@@ -295,6 +303,47 @@ pub(crate) mod on_windows {
             eprintln!("not proven here: this account cannot give a folder to another owner");
         }
         given.status.success()
+    }
+
+    /// The three services, made for one test and never started: Windows gives
+    /// nothing to a service's account while there is no such service. One that
+    /// was here before is left alone.
+    pub(crate) struct Services {
+        made: Vec<&'static str>,
+        _alone: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl Services {
+        pub(crate) fn made() -> Self {
+            static ALONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+            let alone = ALONE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let made = SERVICES
+                .iter()
+                .map(|(name, _)| *name)
+                .filter(|name| {
+                    Command::new("sc.exe")
+                        .args(["create", name, "binPath=", "xlarge-test.exe"])
+                        .output()
+                        .expect("sc.exe")
+                        .status
+                        .success()
+                })
+                .collect();
+            Self {
+                made,
+                _alone: alone,
+            }
+        }
+    }
+
+    impl Drop for Services {
+        fn drop(&mut self) {
+            for name in &self.made {
+                Command::new("sc.exe").args(["delete", name]).output().ok();
+            }
+        }
     }
 
     /// Guests stands in for a second account.
@@ -486,6 +535,7 @@ pub(crate) mod on_windows {
     /// what an installation that has run looks like.
     #[test]
     fn the_services_accounts_are_theirs_and_their_files_stay_usable() {
+        let _services = Services::made();
         for (name, sid) in SERVICES {
             let mut text = "S-1-5".to_string();
             for part in sid[8..].chunks(4) {
