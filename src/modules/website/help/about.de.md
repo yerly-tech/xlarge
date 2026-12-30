@@ -9,7 +9,7 @@ asks = ["wofür ist die Website da", "kann ich hier eine Seite veröffentlichen"
 Besucher können veröffentlichte Seiten lesen. Suchen Sie unter **Website** nach dem Titel und prüfen Sie **Adresse** und **Veröffentlicht**. In der Liste können Sie Seiten weder anlegen noch bearbeiten, veröffentlichen oder archivieren.
 
 - Geben Sie unter **Shop-Bedingungen** die Bedingungen ein und klicken Sie auf **Speichern**. Mit **Zusatzzeile speichern** schalten Sie eine zusätzliche Frage an der Kasse ein oder aus.
-- Für Bestellungen müssen der Fernabsatzvertrag und das Vorabinformationsformular jeweils als eigene Seite veröffentlicht sein. Die Seiten lassen sich am Bildschirm nicht auswählen. Der Kunde muss vor dem Bezahlen beiden zustimmen. Hinterlegen Sie Shop-Bedingungen, muss er auch diesen zustimmen.
+- Für Bestellungen müssen der Fernabsatzvertrag und das Vorabinformationsformular jeweils als eigene Seite veröffentlicht sein. Die Seiten lassen sich am Bildschirm nicht auswählen. Das Veröffentlichen allein genügt nicht; ohne Verknüpfung mit der Kasse wird keine Bestellung angenommen. Der Kunde muss vor dem Bezahlen beiden zustimmen. Die Shop-Bedingungen ersetzen sie nicht. Hinterlegen Sie welche, muss er auch diesen zustimmen.
 - Geben Sie unter **Weiterleitungen** den alten und den neuen Pfad jeweils mit einem Schrägstrich am Anfang ein. Klicken Sie auf **Weiterleitung hinzufügen**. Derselbe alte Pfad ersetzt die bisherige Weiterleitung.
 - **Besucher** zeigt das Land und die besuchten Seiten.
 

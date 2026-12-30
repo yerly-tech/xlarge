@@ -9,7 +9,7 @@ asks = ["what is the website for", "can I publish a page here", "where can I edi
 Visitors can read published pages. In **Website**, search by title and check **Address** and **Published**. The list has no editor or buttons to create, publish or archive a page.
 
 - Under **Shop terms**, enter the terms and press **Save**. Use **Save extra line** to turn a checkout question on or off.
-- To take orders, you need two published pages on the site, the distance sales contract and the preliminary information form. You cannot select these pages on screen. The customer must accept both before paying. If you enter shop terms, the customer must accept those too.
+- To take orders, you need two published pages on the site, the distance sales contract and the preliminary information form. You cannot select these pages on screen. Publishing them is not enough; no order is taken until they are linked to the checkout. The customer must accept both before paying. The shop terms do not replace them. If you enter shop terms, the customer must accept those too.
 - Under **Redirects**, enter the old and new paths, each starting with a slash, and press **Add redirect**. Using the same old path replaces its redirect.
 - **Visitors** shows the country and pages visited.
 

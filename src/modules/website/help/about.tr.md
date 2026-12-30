@@ -9,7 +9,7 @@ asks = ["site ne işe yarar", "buradan sayfa yayımlayabilir miyim", "mağaza ko
 Ziyaretçiler yayımlanan sayfaları okuyabilir. **Site** ekranında başlığa göre arayın. **Adres** ve **Yayımlı** sütunlarına bakın. Listede sayfa oluşturma, düzenleme, yayımlama veya arşivleme seçeneği yok.
 
 - **Mağaza koşulları** ekranında koşulları girip **Kaydet**'e basın. Ödeme sırasında sorulan ek bir soruyu açıp kapatmak için **Ek satırı kaydet**'i kullanın.
-- Sipariş alabilmek için mesafeli satış sözleşmesi ve ön bilgilendirme formu sitede ayrı ayrı yayımlanmış olmalıdır. Bu sayfaları ekrandan seçemezsiniz. Müşteri ödemeden önce ikisini de onaylamalıdır. Mağaza koşulları bunların yerine geçmez. Koşulları kaydettiyseniz müşteri onları da onaylar.
+- Sipariş alabilmek için mesafeli satış sözleşmesi ve ön bilgilendirme formu sitede ayrı ayrı yayımlanmış olmalıdır. Bu sayfaları ekrandan seçemezsiniz; yayımlamak tek başına yetmez, ödeme sayfasına bağlanmadıkça sipariş alınmaz. Müşteri ödemeden önce ikisini de onaylamalıdır. Mağaza koşulları bunların yerine geçmez. Koşulları kaydettiyseniz müşteri onları da onaylar.
 - **Yönlendirmeler** ekranında eski ve yeni yolu eğik çizgiyle başlatarak girin. **Yönlendirme ekle**'ye basın. Aynı eski yolu kullanırsanız yönlendirme değişir.
 - **Ziyaretçiler** ekranında ülke ve ziyaret edilen sayfalar görünür.
 
