@@ -1314,16 +1314,16 @@ async fn an_order_is_numbered_corrected_while_a_draft_and_then_as_confirmed() ->
 
     // spec 178 A40: a confirmed order takes a new line, and that line's VAT
     // can change. Quantity, price and the rest stay as confirmed.
-    let additions = |allowed| {
-        [
-            ("add_panel", allowed),
-            ("add_product", allowed),
-            ("add_matrix", allowed),
-            ("add_text", allowed),
-            ("confirm", false),
-        ]
-    };
-    controls(&world.ctx, "order", &order.row.id, &additions(true)).await?;
+    // The screen offers no new line: what adds one here is a re-invoiced
+    // expense, through the action.
+    let shut = [
+        ("add_panel", false),
+        ("add_product", false),
+        ("add_matrix", false),
+        ("add_text", false),
+        ("confirm", false),
+    ];
+    controls(&world.ctx, "order", &order.row.id, &shut).await?;
     let added = orders::add_line(
         &world.ctx,
         NewLine {
@@ -1383,7 +1383,7 @@ async fn an_order_is_numbered_corrected_while_a_draft_and_then_as_confirmed() ->
 
     // Cancelled, and then nothing more.
     let order = orders::cancel(&world.ctx, order_at(&order)).await?;
-    controls(&world.ctx, "order", &order.row.id, &additions(false)).await?;
+    controls(&world.ctx, "order", &order.row.id, &shut).await?;
     assert_eq!(order.row.state, "cancelled");
     let err = orders::cancel(&world.ctx, order_at(&order))
         .await
