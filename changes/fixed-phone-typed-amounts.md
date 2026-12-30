@@ -1,0 +1,1 @@
+- On my phone, if I type `1.500` or `1,500` for an amount, I can see both possible readings and choose by typing one. The amount stays in its box and nothing is sent until I choose. I can leave an amount the form filled in for me as it is.

@@ -22,7 +22,8 @@ import { BY_ITSELF, byItsButton } from "./pressed";
 import { MORE, isObject, type Json, type Refusal } from "./protocol";
 import { answeredBy, typingClock, type Began, type Sending } from "./sending";
 import type { Taken, Unresolved } from "./unresolved";
-import { say, sayOf, tell, type Dictionary, type Word } from "./words";
+import { language, say, sayOf, tell, type Dictionary, type Word } from "./words";
+import { readTyped } from "../../web/src/figures";
 // The web client's own rule of when a write is the same one sent again.
 import { attemptOf, intentSlot, isMade, payloadOf, type Outcome } from "../../web/src/write-key";
 
@@ -139,6 +140,7 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
   const signedIn = signal(false);
   const locked = signal(false);
   let dictionary: Dictionary = {};
+  let learnedIn = language();
   /** The screens whose words are here already; `*` is all of them. */
   const spoken = new Set<string>();
   /** The newest screen asked for: an older one's answer is not drawn over it. */
@@ -255,6 +257,29 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     const clock = typingClock();
     const drawing = registerXlargeCatalogComponents(new ComponentRegistry(), {
       translate,
+      numberEdit(input) {
+        let text = "";
+        const languages = new Set<string>();
+        return {
+          change(next) {
+            if (text === "" || next === "") languages.clear();
+            languages.add(language());
+            text = next;
+          },
+          read() {
+            const figure = readTyped(text, [...languages], language(), input);
+            if (typeof figure === "string") return { value: figure === "" ? null : figure };
+            if (figure === null) {
+              return { error: words(input === "number" ? "field.invalid_integer" : "field.invalid_number") };
+            }
+            return {
+              error: input === "number"
+                ? words("field.ambiguous_integer", { grouped: figure.grouped })
+                : words("field.ambiguous_number", figure),
+            };
+          },
+        };
+      },
       requiredMessage: words("action.bad_input"),
       // The table wrapper distinguishes a finished search from an empty
       // page with a cursor. The renderer sees only the rows.
@@ -364,11 +389,24 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
   }
 
   async function learn(screen: string): Promise<void> {
-    if (spoken.has("*") || spoken.has(screen)) return;
+    const reader = language();
+    if (reader === learnedIn && (spoken.has("*") || spoken.has(screen))) return;
     const { words: next, covers } = await door.words(screen);
+    if (reader !== language()) return;
+    if (reader !== learnedIn) spoken.clear();
+    learnedIn = reader;
     dictionary = { ...dictionary, ...next };
     for (const name of [screen, ...covers]) spoken.add(name);
   }
+
+  // A language change leaves the draft open. Ask only for its words.
+  effect(() => {
+    const page = nav.routes().at(-1);
+    if (!page || !network().online) return;
+    void learn(page.name.slice("screen:".length)).catch((error) => {
+      if (!(error instanceof NetFault)) throw error;
+    });
+  });
 
   /** A screen, asked for and drawn, or `null` when there is none to put. */
   async function fetched(

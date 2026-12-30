@@ -287,6 +287,14 @@ values and keeps its boxes when the server sends the same parts; a page with
 other parts, or with a list that is searched, is drawn anew, and what was typed
 elsewhere on it is lost.
 
+**Numbers.** The phone uses the same `readTyped` as the web client. Each
+edited number keeps the languages used to type it until the box is cleared.
+The phone checks it before sending a form or a grid, moving to the next
+wizard step or comparing a correction with a stored value. If an amount
+could mean two things, the box keeps the text and shows both readings in
+the reader's language. A whole-number box offers only the whole reading.
+An untouched default or stored number keeps its original value.
+
 **A write.** Every write that somebody signed in pressed for carries the server's
 retry key, by the web client's own rule (`src/apps/web/src/write-key.ts`): the
 same input sent again is the same key, and the server does it once. The server

@@ -2,6 +2,7 @@
 
 import { describe, expect, test, type App } from "nsh/test";
 import en from "../client/i18n/en.json";
+import words from "./fixtures/i18n/words.json";
 import { EMAIL, FakeServer, PASSWORD, screen } from "./fake";
 import { asked, place, signIn, xl } from "./steps";
 
@@ -15,7 +16,10 @@ type Part = Record<string, unknown>;
 const LIST_COLUMNS = [{ field: "name", label: "partners.field.name" }];
 const NAME: Part = { id: "name", component: "Field", field: "name", label: "partners.field.name" };
 
-async function signedIn(ready: (server: FakeServer) => void = () => undefined): Promise<{
+async function signedIn(
+  ready: (server: FakeServer) => void = () => undefined,
+  locale = "en-US",
+): Promise<{
   app: App;
   server: FakeServer;
 }> {
@@ -29,6 +33,7 @@ async function signedIn(ready: (server: FakeServer) => void = () => undefined): 
   ]));
   ready(server);
   const app = await xl([server], {
+    locale,
     storage: { place: place(ONE, "one"), [`session ${ONE} one`]: "kept" },
   });
   await app.waitFor("text:Customer 1 of one");
@@ -45,14 +50,169 @@ async function onRecord(): Promise<{ app: App; server: FakeServer }> {
 async function onForm(
   parts: readonly Part[],
   model: Part = {},
+  options: { locale?: string; ready?: (server: FakeServer) => void } = {},
 ): Promise<{ app: App; server: FakeServer }> {
-  const at = await signedIn((server) => void server.screens.set(FORM, screen(FORM, parts, model)));
-  await at.app.press("text:Add partner");
+  const at = await signedIn((server) => {
+    server.screens.set(FORM, screen(FORM, parts, model));
+    options.ready?.(server);
+  }, options.locale);
+  await at.app.press("id:partners.list:add");
   await at.app.waitFor(`id:scroll:${FORM}`);
   return at;
 }
 
 const said = (app: App): string => app.texts().join(" ");
+
+describe("numbers typed on the phone", () => {
+  const root = "id:partners.form:root";
+  const send = root + ":submit";
+  const box = "id:partners.form:amount";
+  const form = { component: "Form", submit: "partners.create", children: ["amount"] };
+  const amount = { id: "amount", component: "Field", field: "amount", input: "money", label: "accounting.field.balance" };
+  const question = (lang: "en" | "tr", decimal: string) =>
+    words[lang]["field.ambiguous_number"].replace("{decimal}", decimal).replace("{grouped}", "1500");
+
+  for (const [locale, lang, decimal] of [["tr-TR", "tr", "1,50"], ["en-US", "en", "1.50"]] as const) {
+    for (const typed of ["1.500", "1,500"]) {
+      test(`money typed as ${typed} in ${lang} stays until the person chooses`, async () => {
+        const { app, server } = await onForm([form, { ...amount, default: "1.500" }], {}, { locale });
+        await app.clear(box);
+        await app.type(box, typed);
+        await app.press(send);
+        expect(app.texts()).toContain(question(lang, decimal));
+        expect(app.value(box)).toBe(typed);
+        expect(asked(app, "partners.create")).toBe(0);
+        await app.clear(box);
+        await app.type(box, decimal);
+        await app.press(send);
+        await app.waitUntil(() => server.did.length === 1);
+        expect(server.did[0]?.input).toEqual({ amount: "1.50" });
+      });
+    }
+  }
+
+  test("an untouched amount goes as it came and a cleared one stays out", async () => {
+    const { app, server } = await onForm([form, { ...amount, default: "1.500" }]);
+    await app.press(send);
+    await app.waitUntil(() => server.did.length === 1);
+    expect(server.did[0]?.input).toEqual({ amount: "1.500" });
+    await app.waitUntil(() => app.enabled(box));
+    await app.clear(box);
+    await app.press(send);
+    await app.waitUntil(() => server.did.length === 2);
+    expect(server.did[1]?.input).toEqual({});
+  });
+
+  test("a quantity keeps all its digits and follows the language of entry", async () => {
+    const { app, server } = await onForm([form, { ...amount, input: "decimal" }], {}, { locale: "tr-TR" });
+    await app.type(box, "1..500");
+    await app.press(send);
+    expect(app.texts()).toContain(words.tr["field.invalid_number"]);
+    await app.clear(box);
+    await app.type(box, "9.007.199.254.740.993,0100");
+    await app.setLocaleSettings({ languages: ["en-US"] });
+    await app.press(send);
+    await app.waitUntil(() => server.did.length === 1);
+    expect(server.did[0]?.input).toEqual({ amount: "9007199254740993.0100" });
+  });
+
+  test("a whole number suggests only the whole reading", async () => {
+    const { app, server } = await onForm([form, { ...amount, input: "number" }]);
+    await app.type(box, "1,500");
+    await app.press(send);
+    expect(app.texts()).toContain(words.en["field.ambiguous_integer"].replace("{grouped}", "1500"));
+    await app.clear(box);
+    await app.type(box, "1,,2");
+    await app.press(send);
+    expect(app.texts()).toContain(words.en["field.invalid_integer"]);
+    expect(asked(app, "partners.create")).toBe(0);
+    await app.clear(box);
+    await app.type(box, "+1500");
+    await app.press(send);
+    await app.waitUntil(() => server.did.length === 1);
+    expect(server.did[0]?.input).toEqual({ amount: "1500" });
+  });
+
+  test("a record checks even a correction that looks like the stored amount", async () => {
+    const { app, server } = await onForm([{
+      component: "Detail", update: "partners.update", record: { "@path": "/partner" },
+      rows: [{ field: "amount", label: amount.label, edit: { input: "money" } }],
+    }], { partner: { id: "one-2", amount: "1.500" } });
+    const edit = root + ":edit:amount";
+    await app.press(root + ":value:amount");
+    await app.clear(edit);
+    await app.type(edit, "1.500");
+    await app.press(root + ":save:amount");
+    expect(app.texts()).toContain(question("en", "1.50"));
+    expect(app.value(edit)).toBe("1.500");
+    expect(asked(app, "partners.update")).toBe(0);
+    await app.clear(edit);
+    await app.type(edit, "1,50");
+    await app.press(root + ":save:amount");
+    await app.waitUntil(() => server.did.length === 1);
+    expect(server.did[0]?.input).toEqual({ id: "one-2", amount: "1.50" });
+  });
+
+  test("a wizard asks before the next step and sends the corrected amount", async () => {
+    const { app, server } = await onForm([
+      { ...form, component: "Wizard", children: ["amount", "name"] }, amount, NAME,
+    ]);
+    const next = root + ":next";
+    await app.type(box, "1,500");
+    await app.press(next);
+    expect(app.texts()).toContain(question("en", "1.50"));
+    expect(app.value(box)).toBe("1,500");
+    await app.clear(box);
+    await app.type(box, "1,50");
+    await app.press(next);
+    await app.type("id:partners.form:name", "1.500");
+    await app.press(next);
+    await app.waitUntil(() => server.did.length === 1);
+    expect(server.did[0]?.input).toEqual({ amount: "1.50", name: "1.500" });
+  });
+
+  test("a grid checks each quantity and names the cell that needs a choice", async () => {
+    const { app, server } = await onForm([
+      { ...form, matrix: "sales.order_matrix", children: ["product"] },
+      { ...NAME, id: "product", field: "product" },
+    ], {}, {
+      ready: (server) => server.answers.set("sales.order_matrix", () => ({
+        rows: { name: "Size", values: [{ id: "s", label: "Small" }] },
+        columns: { name: "Colour", values: [{ id: "r", label: "Red" }, { id: "b", label: "Blue" }] },
+      })),
+    });
+    await app.type("id:partners.form:product", "Bolt");
+    const cell = root + ":matrix:cell:s:";
+    await app.waitFor(cell + "r");
+    await app.type(cell + "r", "2,5");
+    await app.type(cell + "b", "1,500");
+    await app.press(send);
+    expect(app.texts()).toContain("Small Blue: " + question("en", "1.50"));
+    expect(app.value(cell + "r")).toBe("2,5");
+    expect(asked(app, "partners.create")).toBe(0);
+    await app.clear(cell + "b");
+    await app.press(send);
+    await app.waitUntil(() => server.did.length === 1);
+    expect(server.did[0]?.input["cells"]).toEqual([{ values: ["s", "r"], qty: "2.5" }]);
+  });
+
+  for (const start of ["1,5", "1.5"]) {
+    test(`a quantity begun as ${start} in English and finished in Turkish remembers both until cleared`, async () => {
+      const { app, server } = await onForm([form, { ...amount, input: "decimal" }]);
+      await app.type(box, start);
+      await app.setLocaleSettings({ languages: ["tr-TR"] });
+      await app.type(box, "00");
+      await app.press(send);
+      expect(app.texts()).toContain(question("tr", "1,50"));
+      expect(asked(app, "partners.create")).toBe(0);
+      await app.clear(box);
+      await app.type(box, "1,500");
+      await app.press(send);
+      await app.waitUntil(() => server.did.length === 1);
+      expect(server.did[0]?.input).toEqual({ amount: "1.500" });
+    });
+  }
+});
 
 /** Sends it when the line is gone, when the server refuses it and when the
  *  answer is lost, looks each time at what was typed, and then sends it. */

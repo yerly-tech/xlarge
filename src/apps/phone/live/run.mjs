@@ -104,6 +104,7 @@ async function capture(id) {
     "partners.kind.customer", "partners.kind.supplier", "partners.kind.both",
     "partners.archived.true", "partners.archived.false", "list.board", "talk.none", "talk.send",
     "invoice.e_profile.temel",
+    "field.ambiguous_number", "field.ambiguous_integer", "field.invalid_number", "field.invalid_integer",
   ]);
   const screens = { "sign-in": signIn, "second-step": secondStep, list, record };
   Object.values(screens).forEach((screen) => codesIn(screen, codes));
