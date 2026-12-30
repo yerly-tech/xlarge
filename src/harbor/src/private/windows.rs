@@ -52,6 +52,8 @@ struct SecurityAttributes {
     inherit_handle: i32,
 }
 
+// unsafe_code: std has no access lists; these are the Win32 calls below.
+#[allow(unsafe_code)]
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn GetCurrentProcess() -> Pointer;
@@ -59,6 +61,8 @@ unsafe extern "system" {
     fn CreateDirectoryW(name: *const u16, attributes: *const SecurityAttributes) -> i32;
 }
 
+// unsafe_code: std has no access lists; these are the Win32 calls below.
+#[allow(unsafe_code)]
 #[link(name = "advapi32")]
 unsafe extern "system" {
     fn OpenProcessToken(process: Pointer, access: u32, token: *mut Pointer) -> i32;
