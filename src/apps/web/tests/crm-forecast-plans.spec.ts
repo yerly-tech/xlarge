@@ -128,5 +128,6 @@ test("an activity plan is written and applied to a lead in one step", async ({ p
   await menu(page, text("crm.nav.leads"));
   // The leads open as a board (spec 178): the lead is a card on it.
   await page.getByRole("main").getByText(lead, { exact: true }).click();
-  await expect(page.getByText(summary, { exact: true }).first()).toBeVisible();
+  // The form that finishes an activity names it too, in a closed list.
+  await expect(page.getByText(summary, { exact: true }).locator("visible=true").first()).toBeVisible();
 });

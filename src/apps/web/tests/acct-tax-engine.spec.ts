@@ -36,8 +36,6 @@ test("a fiscal position maps the rate on the invoice", async ({ page }) => {
   await adding.getByLabel(text("invoice.field.fiscal_name")).fill(name);
   await adding.getByRole("button", { name: text("action.save"), exact: true }).click();
   await expect(page.getByRole("heading", { name: text("invoice.title.fiscal_position") })).toBeVisible();
-  const positionId = (await valueBeside(page, text("invoice.field.position_id")).textContent())?.trim() ?? "";
-  expect(positionId.length).toBeGreaterThan(8);
 
   await page.getByRole("button", { name: text("invoice.action.map_tax"), exact: true }).click();
   const mapping = page.getByRole("dialog");
@@ -52,9 +50,9 @@ test("a fiscal position maps the rate on the invoice", async ({ page }) => {
   await page.getByRole("row").filter({ hasText: customer }).click();
   const spot = valueBeside(page, text("invoice.field.fiscal_position"));
   await spot.getByRole("button").click();
-  await spot.getByRole("textbox").fill(positionId);
+  await spot.getByRole("combobox").selectOption({ label: name });
   await page.keyboard.press("Enter");
-  await expect(spot).toContainText(positionId);
+  await expect(spot.getByRole("button")).toContainText(name);
 
   await openEntry(page, text("invoice.nav.invoices"));
   await page.getByRole("button", { name: text("invoice.action.new"), exact: true }).click();
@@ -178,7 +176,7 @@ test("an e-despatch UBL downloads from the delivery", async ({ page }) => {
   await expect(
     page.getByRole("heading", { name: text("edocument.title.despatch"), exact: true }),
   ).toBeVisible();
-  await page.getByLabel(text("edocument.field.delivery")).fill(delivery?.id ?? "");
+  await page.getByLabel(text("edocument.field.delivery")).selectOption(delivery?.id ?? "");
   await page.getByLabel(text("edocument.field.plate")).fill("34 ABC 34");
   await page.getByLabel(text("edocument.field.driver_first_name")).fill("Mehmet");
   await page.getByLabel(text("edocument.field.driver_family_name")).fill("Demir");

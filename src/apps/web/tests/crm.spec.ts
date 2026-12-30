@@ -176,7 +176,7 @@ for (const [width, height, name] of [
     await menu(page, text("crm.nav.deals"));
     await page.getByRole("row").filter({ hasText: otherTitle }).click();
     await expect(page.getByRole("heading", { level: 1, name: new RegExp(otherTitle) })).toBeVisible();
-    await expect(page.getByText(text("crm.robot.todo_text"), { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(text("crm.robot.todo_text"), { exact: true }).locator("visible=true").first()).toBeVisible();
     expect(await page.locator("body").innerText()).not.toContain("crm.robot.todo_text");
     await page.screenshot({ path: join(TARGET, `crm-deal-${width}.png`), fullPage: true });
 
@@ -220,7 +220,7 @@ for (const [width, height, name] of [
 
     await menu(page, text("crm.nav.deals"));
     await page.getByRole("row").filter({ hasText: otherTitle }).click();
-    await expect(page.getByText(text("crm.robot.todo_text"), { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(text("crm.robot.todo_text"), { exact: true }).locator("visible=true").first()).toBeVisible();
     await press(page.getByRole("button", { name: text("crm.action.lose"), exact: true }));
     const losing = page.getByRole("dialog");
     await losing
@@ -231,7 +231,7 @@ for (const [width, height, name] of [
     await losing.getByRole("button", { name: text("crm.action.lose"), exact: true }).click();
     await expect(page.getByText(text("crm.reason.price"), { exact: true }).first()).toBeVisible();
     await expect(page.getByText("Pahalı", { exact: true })).toBeVisible();
-    await expect(page.getByText(text("crm.robot.todo_text"), { exact: true }).first()).toBeVisible();
+    await expect(page.getByText(text("crm.robot.todo_text"), { exact: true }).locator("visible=true").first()).toBeVisible();
     await expect(page.getByRole("button", { name: text("crm.action.move_deal"), exact: true })).toHaveCount(0);
     await press(page.getByRole("button", { name: text("crm.action.reopen"), exact: true }));
     await expect(await unfold(page.getByRole("button", { name: text("crm.action.move_deal"), exact: true }))).toBeVisible();
