@@ -192,6 +192,18 @@ async fn cost_of_the_shelf_line(
     Ok(cost.unwrap_or_default())
 }
 
+/// One maintenance part taken into production with its request.
+pub async fn consumption_move(
+    handle: &Handle,
+    by: &str,
+    part: Selling,
+    on_day: &str,
+    company: &str,
+) -> Result<super::SaleMoves> {
+    let to = production_place(handle, Some(company)).await?;
+    super::receiving::outward_moves(handle, by, "issue", vec![part], &to, on_day).await
+}
+
 /// Components used on a manufacturing order (spec 092): one move off the
 /// shelf into production, refused as any move is when the shelf has not got
 /// them, answering what they cost at the moving average of that moment. No

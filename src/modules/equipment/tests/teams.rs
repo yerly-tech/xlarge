@@ -244,6 +244,25 @@ async fn a_request_lands_on_its_team_and_a_part_leaves_the_shelf() -> Result<()>
     assert_eq!(taken.qty, d("1"));
     assert_eq!(taken.request, landed.id);
     assert_eq!(on_hand(&handle, &product.id).await?, d("1"));
+
+    let stopped = xlarge_platform::db::stopped_after(
+        |body| body.contains("CREATE type::record('stock_move'"),
+        teams::use_part(&handle, &user, "2026-10-13", true, part_of(landed.version)),
+    )
+    .await;
+    assert!(stopped.is_none());
+    let mut rows = handle
+        .conn()
+        .query(
+            "SELECT VALUE sku FROM maintenance_part
+             WHERE request = type::record('maintenance_request', $id) AND qty = 1dec",
+        )
+        .bind(("id", landed.id.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let taken: Vec<String> = rows.take(0).map_err(AppError::from)?;
+    assert_eq!(taken, ["FILTER", "FILTER"]);
+    assert_eq!(on_hand(&handle, &product.id).await?, Decimal::ZERO);
     let after_part = actions::request(&handle, &landed.id).await?;
     assert_eq!(after_part.version, landed.version);
     assert!(after_part.cost.is_none());
@@ -274,7 +293,7 @@ async fn a_request_lands_on_its_team_and_a_part_leaves_the_shelf() -> Result<()>
         .code,
         "equipment.request_closed"
     );
-    assert_eq!(on_hand(&handle, &product.id).await?, d("1"));
+    assert_eq!(on_hand(&handle, &product.id).await?, Decimal::ZERO);
 
     let plan = actions::create_plan(
         &handle,

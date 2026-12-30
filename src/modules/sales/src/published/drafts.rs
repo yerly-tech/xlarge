@@ -33,30 +33,49 @@ pub async fn add_priced_line(
     ctx: &xlarge_platform::context::Ctx,
     line: PricedLine,
 ) -> Result<(String, Decimal)> {
+    let written = crate::orders::add_line(ctx, order_line(line)?).await?;
+    Ok((written.line.row.id, written.line.row.unit_price))
+}
+
+/// Prepare a carrier charge or a claim's lines for the document's transaction.
+pub async fn priced_lines<'a>(
+    ctx: &'a xlarge_platform::context::Ctx,
+    lines: Vec<PricedLine>,
+    state: &str,
+) -> Result<(xlarge_platform::db::Guarded<'a>, Vec<(String, Decimal)>)> {
+    let mut prepared = Vec::with_capacity(lines.len());
+    let mut prices = Vec::with_capacity(lines.len());
+    for line in lines {
+        let values = crate::orders::prepare_line(ctx, order_line(line)?).await?;
+        if values.state != state {
+            return Err(AppError::conflict("sales.stale").on_field("version"));
+        }
+        prices.push((values.id.clone(), values.unit_price));
+        prepared.push(values);
+    }
+    Ok((crate::orders::add_lines(ctx.handle(), &prepared), prices))
+}
+
+fn order_line(line: PricedLine) -> Result<crate::model::NewLine> {
     let order = line
         .order
         .ok_or_else(|| AppError::new("field.required").on_field("order"))?;
     let product = line
         .product
         .ok_or_else(|| AppError::new("field.required").on_field("product"))?;
-    let written = crate::orders::add_line(
-        ctx,
-        crate::model::NewLine {
-            id: order,
-            version: None,
-            panel: None,
-            product: Some(product),
-            variant: None,
-            description: line.description,
-            qty: line.qty,
-            unit: None,
-            unit_price: Some(line.unit_price),
-            discount: None,
-            vat_code: line.vat_code,
-        },
-    )
-    .await?;
-    Ok((written.line.row.id, written.line.row.unit_price))
+    Ok(crate::model::NewLine {
+        id: order,
+        version: None,
+        panel: None,
+        product: Some(product),
+        variant: None,
+        description: line.description,
+        qty: line.qty,
+        unit: None,
+        unit_price: Some(line.unit_price),
+        discount: None,
+        vat_code: line.vat_code,
+    })
 }
 
 /// A line of a draft order another module writes (spec 089): a product by its

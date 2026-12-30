@@ -157,6 +157,14 @@ async fn a_package_carries_its_contents_from_stock_to_packing() -> Result<()> {
     assert_eq!(packed.lines[0].qty, d("5"));
     assert_eq!(packed.kind.as_deref(), Some("box"));
     assert!(packages::sscc_checks(&packed.sscc));
+    // There is enough on the shelf for two packages, but only one was sent.
+    routes::receive_in(&world.handle, &world.keeper, "ACID", d("5"), "2026-10-02").await?;
+    let stopped = xlarge_platform::db::stopped_after(
+        |body| body.contains("CREATE type::record('stock_move'"),
+        packages::move_package(&world.handle, &world.keeper, "P-1", "PACK", "2026-10-02"),
+    )
+    .await;
+    assert!(stopped.is_none());
     let moved =
         packages::move_package(&world.handle, &world.keeper, "P-1", "PACK", "2026-10-02").await?;
     assert_eq!(moved.location, "PACK");
@@ -164,7 +172,7 @@ async fn a_package_carries_its_contents_from_stock_to_packing() -> Result<()> {
     assert_eq!(moved.lines[0].qty, d("5"));
     assert_eq!(moved.sscc, packed.sscc);
     assert_eq!(on_hand(&world, "PACK").await?, d("5"));
-    assert_eq!(on_hand(&world, "STOCK").await?, Decimal::ZERO);
+    assert_eq!(on_hand(&world, "STOCK").await?, d("5"));
     let label = packages::package(&world.handle, "p-1").await?;
     assert_eq!(label.code, "P-1");
     assert!(packages::sscc_checks(&label.sscc));

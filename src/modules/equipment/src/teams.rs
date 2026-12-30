@@ -197,9 +197,8 @@ async fn part(handle: &Handle, id: &str) -> Result<Part> {
 /// Take a part off a shelf for an open request.
 ///
 /// `stock_on` is whether this workspace has stock: the handler reads it,
-/// because a function here is given a handle and not the session. The move
-/// answers what the part cost, and that figure is not written onto the
-/// request.
+/// because a function here is given a handle and not the session. Stock keeps
+/// the cost on the move. The request keeps the part in the same write.
 pub async fn use_part(
     handle: &Handle,
     by: &str,
@@ -240,8 +239,7 @@ pub async fn use_part(
             .ok_or_else(|| AppError::new("equipment.no_shelf").on_field("shelf"))?,
     };
     let lot = tidy(input.lot.clone());
-    // What the shelf line cost. Not added to the request's cost.
-    let _cost = stock::consume_in_company(
+    let goods = stock::consumption_move(
         handle,
         by,
         stock::Selling {
@@ -256,7 +254,7 @@ pub async fn use_part(
     )
     .await?;
     let id = ids::new_id();
-    handle
+    let write = handle
         .guarded(
             "LET $r = (SELECT version, state FROM ONLY type::record('maintenance_request', $id));
              IF $r = NONE {
@@ -284,9 +282,8 @@ pub async fn use_part(
         .bind("qty", input.qty.to_string())
         .bind("set_lot", lot.is_some())
         .bind("lot", lot.unwrap_or_default())
-        .bind("shelf", shelf)
-        .run()
-        .await?;
+        .bind("shelf", shelf);
+    goods.append_to(write).run().await?;
     part(handle, &id).await
 }
 

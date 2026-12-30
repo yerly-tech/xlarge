@@ -285,7 +285,9 @@ With none set, the pick list stays the soonest expiry first.
 
 A **package type** is a box or a pallet, with a size in millimetres and the
 most it may weigh, in grams. A **package** sits on one shelf and lists what
-was packed into it. Moving the package moves those lines through the ledger.
+was packed into it. The package changes shelves in the same transaction
+that moves its lines through the ledger. Moving it again to the same shelf
+also checks its children.
 Its SSCC is eighteen digits: extension digit 0, this workspace's own serial,
 and the GS1 check digit. There is no company prefix in it (spec 181).
 
@@ -302,8 +304,9 @@ that company's shelves. A rule from before schema version 56 is kept by each
 company that has a warehouse.
 
 A **kit** (`stock_kit`) lists the components a phantom bill names for a
-product. A sale reserves and ships those components. The order line counts
-the kits, and the shelves cover as many kits as the shortest component does.
+product. A sale reserves all components of a kit together and ships them.
+The order line counts the kits, and the shelves cover as many kits as the
+shortest component does.
 
 A **pick list** (`stock_pick_batch`) groups transfers for one person. A
 batch keeps each transfer's lines. A wave folds the same product on the
@@ -316,8 +319,8 @@ past 100 says the vehicle is over full. The capacity on the list is a
 copy of the vehicle's at planning time.
 
 A **carrier** (`stock_carrier`) names a service product. Charging it on a
-draft order adds one shipping line. With no price rule the line takes that
-product's list price. A rule (`stock_carrier_band`, spec 178, A35) is a
+draft order adds one shipping line and names its carrier in the same write.
+With no price rule the line takes that product's list price. A rule (`stock_carrier_band`, spec 178, A35) is a
 fixed fee, weight bands in grams, fees and amount bands in hundredths, or free over
 an amount: that fee is the line, written once, and it is worked out again
 when the order's lines change before confirmation. A list price in another

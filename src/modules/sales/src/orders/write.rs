@@ -4,7 +4,7 @@
 use rust_decimal::Decimal;
 use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
-use xlarge_platform::db::Handle;
+use xlarge_platform::db::{Guarded, Handle};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::{ids, series};
 
@@ -238,6 +238,60 @@ fn takes_a_line(row: &OrderRow) -> Result<()> {
 /// A line added to a draft or a confirmed order, filled in the way a quote's is.
 pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<OrderLineView> {
     let handle = ctx.handle();
+    let prepared = prepare_line(ctx, input).await?;
+    add_lines(handle, std::slice::from_ref(&prepared))
+        .run()
+        .await?;
+    if prepared.state == "draft" {
+        reprice_delivery(handle, &prepared.order).await?;
+    }
+    line(handle, &prepared.id).await
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct PreparedLine {
+    pub id: String,
+    order: String,
+    pub state: String,
+    panel: Option<String>,
+    product: Option<String>,
+    variant: Option<String>,
+    description: String,
+    qty: Decimal,
+    unit: Option<String>,
+    pub unit_price: Decimal,
+    discount: Decimal,
+    vat_code: String,
+    vat_rate: Decimal,
+}
+
+/// The order supplies the position in the transaction that adds the lines.
+/// An empty order has no maximum position.
+pub(crate) fn add_lines<'a>(handle: &'a Handle, lines: &[PreparedLine]) -> Guarded<'a> {
+    handle
+        .guarded(
+            "FOR $l IN $sales_lines {
+                LET $target = type::record('sales_order', $l.order);
+                IF (SELECT VALUE state FROM ONLY $target) != $l.state {
+                    THROW '{\"code\":\"sales.stale\",\"field\":\"version\"}'
+                };
+                LET $positions = SELECT VALUE position FROM sales_order_line WHERE sales_order = $target;
+                LET $next = IF array::len($positions) = 0 THEN 1 ELSE math::max($positions) + 1 END;
+                CREATE type::record('sales_order_line', $l.id) SET
+                    sales_order = $target, position = $next,
+                    panel = IF $l.panel THEN type::record('test_panel', $l.panel) ELSE NONE END,
+                    product = IF $l.product THEN type::record('product', $l.product) ELSE NONE END,
+                    variant = IF $l.variant THEN type::record('product_variant', $l.variant) ELSE NONE END,
+                    description = $l.description, qty = type::decimal($l.qty), unit = $l.unit ?? NONE,
+                    unit_price = type::decimal($l.unit_price), discount = type::decimal($l.discount),
+                    vat_code = $l.vat_code, vat_rate = type::decimal($l.vat_rate);
+            };",
+        )
+        .bind("sales_lines", lines)
+}
+
+pub(crate) async fn prepare_line(ctx: &Ctx, input: NewLine) -> Result<PreparedLine> {
+    let handle = ctx.handle();
     let line_id = ids::new_id();
     let order = row(handle, &input.id).await?;
     takes_a_line(&order)?;
@@ -279,46 +333,21 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<OrderLineView> {
         Some(item) => (None, Some(item.id.clone()), item.variant.clone()),
         None => (None, None, None),
     };
-    handle
-        .conn()
-        .query(
-            // `math::max` of nothing is -Infinity, not NONE (measured on
-            // surrealdb 3.3.0), so an empty order is asked about first.
-            "LET $taken = SELECT VALUE position FROM sales_order_line
-                 WHERE sales_order = type::record('sales_order', $order);
-             LET $next = IF array::len($taken) = 0 THEN 1 ELSE math::max($taken) + 1 END;
-             CREATE type::record('sales_order_line', $id) SET
-                 sales_order = type::record('sales_order', $order), position = $next,
-                 panel = IF $panel = NONE THEN NONE ELSE type::record('test_panel', $panel) END,
-                 product = IF $product = NONE THEN NONE ELSE type::record('product', $product) END,
-                 variant = IF $variant = NONE THEN NONE
-                           ELSE type::record('product_variant', $variant) END,
-                 description = $description, qty = $qty, unit = $unit,
-                 unit_price = $unit_price, discount = $discount,
-                 vat_code = $vat_code, vat_rate = $vat_rate;",
-        )
-        .bind(("id", line_id.clone()))
-        .bind(("order", order.id.clone()))
-        .bind(("panel", panel))
-        .bind(("product", product))
-        .bind(("variant", variant))
-        .bind(("description", description))
-        .bind(("qty", input.qty))
-        .bind(("unit", unit))
-        .bind(("unit_price", unit_price))
-        .bind(("discount", discount))
-        .bind(("vat_code", vat.code))
-        .bind(("vat_rate", vat.rate))
-        .await
-        .map_err(AppError::from)?
-        .check()
-        .map_err(AppError::from)?;
-    // A carrier's rule follows the goods, while the order is still a draft
-    // (spec 178, A35). Unwired, the line keeps the price it was given.
-    if order.state == "draft" {
-        reprice_delivery(handle, &order.id).await?;
-    }
-    line(handle, &line_id).await
+    Ok(PreparedLine {
+        id: line_id,
+        order: order.id,
+        state: order.state,
+        panel,
+        product,
+        variant,
+        description,
+        qty: input.qty,
+        unit,
+        unit_price,
+        discount,
+        vat_code: vat.code,
+        vat_rate: vat.rate,
+    })
 }
 
 pub(super) async fn line_row(handle: &Handle, id: &str) -> Result<LineRow> {

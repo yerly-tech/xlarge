@@ -673,3 +673,64 @@ async fn currency_places_jpy_carrier_fee_stays_in_hundredths() -> Result<()> {
     assert_eq!(charged.unit_price, d("15.00"));
     Ok(())
 }
+
+#[tokio::test]
+async fn the_shipping_line_waits_for_its_carrier_record() -> Result<()> {
+    let world = ready().await?;
+    carriers::save(
+        &world.handle,
+        Save {
+            code: "YK".into(),
+            name: "Domestic carrier".into(),
+            product: "POST".into(),
+        },
+    )
+    .await?;
+    let order = draft(&world).await?;
+    let charge = || {
+        carriers::charge(
+            &world.ctx,
+            Charge {
+                order: order.clone(),
+                carrier: "YK".into(),
+            },
+        )
+    };
+    world
+        .handle
+        .conn()
+        .query("DEFINE EVENT pause_shipping ON stock_order_shipping THEN { THROW 'pause' };")
+        .await
+        .expect("event")
+        .check()
+        .expect("pause");
+    assert!(charge().await.is_err());
+    world
+        .handle
+        .conn()
+        .query("REMOVE EVENT pause_shipping ON stock_order_shipping;")
+        .await
+        .expect("event")
+        .check()
+        .expect("resume");
+    let stopped = xlarge_platform::db::stopped_after(
+        |body| body.contains("CREATE type::record('sales_order_line'"),
+        charge(),
+    )
+    .await;
+    assert!(stopped.is_none());
+    assert_eq!(
+        charge().await.expect_err("already recorded").code,
+        "stock.shipping_already"
+    );
+    let after = orders::get(&world.handle, &order).await?;
+    assert_eq!(
+        after
+            .lines
+            .iter()
+            .filter(|l| l.row.product.as_deref() == Some("POST"))
+            .count(),
+        1
+    );
+    Ok(())
+}

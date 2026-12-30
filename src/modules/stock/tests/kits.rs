@@ -304,3 +304,28 @@ async fn a_kit_is_available_only_for_as_many_as_its_components_cover() -> Result
     assert_eq!(bolts, d("2"));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_kit_holds_all_its_components_together() -> Result<()> {
+    let world = ready().await?;
+    onto_shelf(&world, "BOLT", "10").await?;
+    onto_shelf(&world, "NUT", "10").await?;
+    let order = sell(&world, "2").await?;
+    let day = world.ctx.today().to_string();
+    let reserve = || delivery::reserve_order(&world.handle, &order.row.id, &day);
+    let stopped =
+        xlarge_platform::db::stopped_after(|body| body.contains("stock_reservation"), reserve())
+            .await;
+    assert!(stopped.is_none());
+    let view = reserve().await?;
+    let rows = held(&world, &order.row.id).await?;
+    assert_eq!(rows.len(), 2);
+    for (component, wanted) in [(&world.bolt, "4"), (&world.nut, "2")] {
+        let id = format!("{}-kit-{component}", view.lines[0].line);
+        assert_eq!(
+            rows.iter().find(|row| row.id == id).expect("held").qty,
+            d(wanted)
+        );
+    }
+    Ok(())
+}

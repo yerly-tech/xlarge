@@ -42,6 +42,8 @@ person to check.
 - Approved, one entry per category is due to the books (`expense.claim`, the
   category's account); paid, one (`expense.paid`, the account it was paid
   from). Both in the claim's own transaction.
+- When a customer has an open order, its expense lines and the claim's
+  link to that order are written together.
 - Re-invoicing an approved or paid claim (spec 178, A40) writes each expense
   as a line on the customer's open sales order: confirmed, and not yet
   invoiced. Several open orders need a choice. None writes a draft invoice.

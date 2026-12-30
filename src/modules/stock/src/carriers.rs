@@ -386,33 +386,34 @@ pub async fn charge(ctx: &Ctx, input: Charge) -> Result<ShippingLine> {
     let (list, vat) = xlarge_module_sales::published::list_price(handle, &product.id).await?;
     // The shipping line is not on the order yet, so every line is goods.
     let price = shipping_price(rule_price(handle, &order.id, &carrier.id, "").await?, list)?;
-    let (line, unit_price) = xlarge_module_sales::published::add_priced_line(
+    let (write, mut prices) = xlarge_module_sales::published::priced_lines(
         ctx,
-        xlarge_module_sales::published::PricedLine {
+        vec![xlarge_module_sales::published::PricedLine {
             order: Some(order.id.clone()),
             product: Some(product.sku),
             description: None,
             qty: Decimal::ONE,
             unit_price: price,
             vat_code: vat,
-        },
+        }],
+        "draft",
     )
     .await?;
-    handle
-        .conn()
-        .query(
+    let (line, unit_price) = prices
+        .pop()
+        .ok_or_else(|| AppError::internal("action.bad_output"))?;
+    write
+        .and(
             "CREATE stock_order_shipping SET
                  sales_order = type::record('sales_order', $order),
                  carrier = type::record('stock_carrier', $carrier),
                  line = $line",
         )
-        .bind(("order", order.id.clone()))
-        .bind(("carrier", carrier.id))
-        .bind(("line", line.clone()))
-        .await
-        .map_err(AppError::from)?
-        .check()
-        .map_err(AppError::from)?;
+        .bind("order", &order.id)
+        .bind("carrier", carrier.id)
+        .bind("line", &line)
+        .run()
+        .await?;
     Ok(ShippingLine {
         order: order.id,
         line,

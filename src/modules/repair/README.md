@@ -50,8 +50,9 @@ open, repaired once with the books told and invoiced once.
   sent once through sales; accepting it records the customer's yes once.
   The quote lives in sales. The repair keeps which quote and whether it was
   accepted, on its own row, so a repaired order stays frozen. A part taken
-  off goes back onto a shelf (`unsell`) or to scrap. The product itself is
+  off goes back onto a shelf or to scrap. The product itself is
   received onto the order's shelf once and sent back to the customer once.
+  Each of these stock moves is recorded with its repair entry in one write.
   Line prices stay the decimal the line already has.
 - 1073 is refused with its reason: lines change under repair too.
 - Who opened the order is kept, so a later question can ask whether that person opened a repair of the product. An order written before the field names nobody.

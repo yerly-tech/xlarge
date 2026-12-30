@@ -32,6 +32,7 @@ xlarge-module-sales = { path = "../sales" }
 xlarge-module-invoice = { path = "../invoice" }
 
 [dev-dependencies]
+xlarge-platform = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true }
 xlarge-catalog = { workspace = true }
 xlarge-module-uom = { path = "../uom" }

@@ -35,6 +35,7 @@ xlarge-module-invoice = { path = "../invoice" }
 tracing = { workspace = true }
 
 [dev-dependencies]
+xlarge-platform = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true }
 xlarge-catalog = { workspace = true }
 # The re-invoice test writes a product in a unit and a price in the workspace's

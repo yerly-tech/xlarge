@@ -37,6 +37,7 @@ xlarge-module-products = { path = "../products" }
 xlarge-module-stock = { path = "../stock" }
 
 [dev-dependencies]
+xlarge-platform = { workspace = true, features = ["test-support"] }
 # A dictionary is TOML, and a test that asks whether a refusal's parameter is a
 # word this module can answer with has to read one (`rules.rs`).
 toml = { workspace = true }

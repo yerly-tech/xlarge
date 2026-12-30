@@ -373,3 +373,86 @@ async fn a_quote_and_a_return_refuse_what_they_cannot_do() -> Result<()> {
     assert_eq!(code(&refused), "repair.cancelled");
     Ok(())
 }
+
+fn moves(body: &str) -> bool {
+    body.contains("CREATE type::record('stock_move'")
+}
+
+#[tokio::test]
+async fn receiving_keeps_the_trip_with_the_move() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world).await?;
+    let receive = || customer::receive(&world.owner, at(&order));
+    assert!(
+        xlarge_platform::db::stopped_after(moves, receive())
+            .await
+            .is_none()
+    );
+    assert!(receive().await?.received);
+    assert_eq!(on_hand(&world.handle, "UNIT").await?, d("1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn returning_keeps_the_trip_with_the_move() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world).await?;
+    let other = an_order(&world).await?;
+    customer::receive(&world.owner, at(&order)).await?;
+    customer::receive(&world.owner, at(&other)).await?;
+    let give_back = || customer::return_product(&world.owner, at(&order));
+    assert!(
+        xlarge_platform::db::stopped_after(moves, give_back())
+            .await
+            .is_none()
+    );
+    assert!(give_back().await?.returned);
+    assert_eq!(on_hand(&world.handle, "UNIT").await?, d("1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_removed_part_is_recorded_with_its_move() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world).await?;
+    for (destination, product, qty) in [("stock", "SEAL", "3"), ("scrap", "FILTER", "1")] {
+        let remove = customer::remove_part(&world.owner, serde_json::from_value(json!({
+            "id":order.id,"version":order.version,"product":product,"qty":"1","destination":destination
+        })).expect("part"));
+        assert!(
+            xlarge_platform::db::stopped_after(moves, remove)
+                .await
+                .is_none()
+        );
+        assert_eq!(on_hand(&world.handle, product).await?, d(qty));
+        let mut response = world
+            .handle
+            .conn()
+            .query(
+                "SELECT VALUE sku FROM repair_removed
+                 WHERE order = $order AND destination = $destination AND posted",
+            )
+            .bind(("order", order.id.clone()))
+            .bind(("destination", destination))
+            .await
+            .map_err(AppError::from)?;
+        let rows: Vec<String> = response.take(0).map_err(AppError::from)?;
+        assert_eq!(rows, [product]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_people_record_the_same_trip_once() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world).await?;
+    let receive = || customer::receive(&world.owner, at(&order));
+    let (one, two) = tokio::join!(receive(), receive());
+    assert_eq!(one?.version, two?.version);
+    assert_eq!(on_hand(&world.handle, "UNIT").await?, d("1"));
+    let give_back = || customer::return_product(&world.owner, at(&order));
+    let (one, two) = tokio::join!(give_back(), give_back());
+    assert_eq!(one?.version, two?.version);
+    assert_eq!(on_hand(&world.handle, "UNIT").await?, Decimal::ZERO);
+    Ok(())
+}

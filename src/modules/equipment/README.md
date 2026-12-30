@@ -47,6 +47,8 @@ nowhere else. Each step writes the workspace's day it was taken on — nobody
 types it — and a day once written never moves; a request that was closed gains
 no day afterwards. A move is guarded by the state the caller saw, so somebody
 who moved it first leaves this caller with nothing to move.
+A part used for maintenance leaves its shelf in the same write that lists
+it on the request.
 
 The person who does the work is an employee's card of this workspace, named by
 the name `employees` publishes.

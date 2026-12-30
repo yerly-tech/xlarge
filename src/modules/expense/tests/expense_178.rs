@@ -796,3 +796,45 @@ async fn advances_page_and_the_action_returns_the_cursor() -> Result<()> {
     assert_ne!(rows[0]["id"], more[0]["id"]);
     Ok(())
 }
+
+#[tokio::test]
+async fn expense_lines_wait_for_the_claim_link() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = selling(&db, "acme").await?;
+    let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
+    let ada = signed_in(&db, &handle, "acme", "ada@example.com", Role::Operator).await?;
+    let partner = customer(&handle, "Ankara Ltd").await?;
+    reinvoice_product(&manager, "REINV").await?;
+    let open = confirmed_order(&manager, &partner).await?;
+    let claim = approved(&ada, &manager, "1200").await?;
+    let bill =
+        || xlarge_module_expense::reinvoice::reinvoice(&manager, asking(&claim, &partner, None));
+    handle
+        .conn()
+        .query("DEFINE EVENT pause_billing ON expense_reinvoice THEN { THROW 'pause' };")
+        .await
+        .expect("event")
+        .check()
+        .expect("pause");
+    assert!(bill().await.is_err());
+    handle
+        .conn()
+        .query("REMOVE EVENT pause_billing ON expense_reinvoice;")
+        .await
+        .expect("event")
+        .check()
+        .expect("resume");
+    let stopped = xlarge_platform::db::stopped_after(
+        |body| body.contains("CREATE type::record('sales_order_line'"),
+        bill(),
+    )
+    .await;
+    assert!(stopped.is_none());
+    assert_eq!(
+        bill().await.expect_err("already recorded").code,
+        "expense.invoiced_already"
+    );
+    let after = xlarge_module_sales::orders::get(&handle, &open.row.id).await?;
+    assert_eq!(after.lines.len(), open.lines.len() + 1);
+    Ok(())
+}

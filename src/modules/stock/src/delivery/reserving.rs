@@ -293,17 +293,32 @@ pub async fn reserve_order(handle: &Handle, id: &str, today: &str) -> Result<Ord
             take = take.min(can);
         }
         if take > Decimal::ZERO {
-            for part in &parts {
-                hold(
-                    handle,
-                    &order.id,
-                    &format!("{}-kit-{}", state.line, part.component),
-                    &part.component,
-                    None,
-                    take * part.qty,
+            // All components reach the same number of kits together. A
+            // concurrent reservation for this line may already cover them.
+            let components: Vec<_> = parts
+                .iter()
+                .map(|part| {
+                    serde_json::json!({
+                        "line": format!("{}-kit-{}", state.line, part.component),
+                        "product": part.component,
+                        "qty": ((state.reserved + take) * part.qty).to_string(),
+                    })
+                })
+                .collect();
+            handle
+                .guarded(
+                    "FOR $part IN $components {
+                     UPSERT type::record('stock_reservation', $part.line) SET
+                         sales_order = type::record('sales_order', $order),
+                         product = type::record('product', $part.product),
+                         variant = NONE, qty = math::max([qty ?? 0dec, type::decimal($part.qty)]),
+                         at = time::now();
+                 };",
                 )
+                .bind("order", &order.id)
+                .bind("components", components)
+                .run()
                 .await?;
-            }
         }
     }
     view(handle, id, today).await

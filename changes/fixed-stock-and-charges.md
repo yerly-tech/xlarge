@@ -1,0 +1,1 @@
+- A repair or maintenance entry is saved with its stock move. A package changes shelves with its contents. Reserving a kit sets aside all its components together. A shipping charge and expenses added to an open order are recorded with the documents they belong to.

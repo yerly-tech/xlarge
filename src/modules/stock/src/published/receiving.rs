@@ -364,6 +364,19 @@ pub struct SaleMoves {
     pub binds: Vec<(&'static str, serde_json::Value)>,
 }
 
+impl SaleMoves {
+    /// Add the checked moves to the document that records them.
+    pub fn append_to(
+        self,
+        mut write: xlarge_platform::db::Guarded<'_>,
+    ) -> xlarge_platform::db::Guarded<'_> {
+        for (key, value) in self.binds {
+            write = write.bind(key, value);
+        }
+        write.and(self.statement)
+    }
+}
+
 /// The goods of a counter sale, each as [`sell`] moves it, checked and named
 /// here and handed back unwritten, as [`receipt_move`] does: the till runs them
 /// in the one transaction that completes the sale, so all of them leave the
@@ -375,20 +388,31 @@ pub async fn sale_moves(
     on_day: &str,
 ) -> Result<SaleMoves> {
     let to = customer_place(handle).await?;
+    outward_moves(handle, by, "issue", selling, &to, on_day).await
+}
+
+pub(super) async fn outward_moves(
+    handle: &Handle,
+    by: &str,
+    reason: &str,
+    selling: Vec<Selling>,
+    to: &str,
+    on_day: &str,
+) -> Result<SaleMoves> {
     let moving = selling
         .into_iter()
         .map(|one| crate::model::Moving {
             sku: one.sku,
             lot: one.lot,
             from: one.shelf,
-            to: to.clone(),
+            to: to.to_string(),
             qty: one.qty,
             unit: None,
             value: None,
             reference: Some(one.reference),
         })
         .collect();
-    unwritten(handle, by, "issue", moving, on_day).await
+    unwritten(handle, by, reason, moving, on_day).await
 }
 
 /// The goods of a counter sale undone, each as [`unsell`] moves it, handed
@@ -419,7 +443,7 @@ pub async fn unsell_moves(
 }
 
 /// Several moves of one reason, checked and named, not yet written.
-async fn unwritten(
+pub(crate) async fn unwritten(
     handle: &Handle,
     by: &str,
     reason: &str,
@@ -498,6 +522,17 @@ pub async fn unsell(handle: &Handle, by: &str, selling: Selling, on_day: &str) -
     )
     .await
     .map(|_| ())
+}
+
+/// A part taken off a shelf for scrap, to be written with its document.
+pub async fn scrap_move(
+    handle: &Handle,
+    by: &str,
+    part: Selling,
+    to: &str,
+    on_day: &str,
+) -> Result<SaleMoves> {
+    outward_moves(handle, by, "scrap", vec![part], to, on_day).await
 }
 
 /// Goods thrown away: off a shelf into a scrap place (spec 178). `to` is the

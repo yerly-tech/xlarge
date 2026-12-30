@@ -12,6 +12,7 @@
 use rust_decimal::Decimal;
 use serde::Serialize;
 use surrealdb::types::SurrealValue;
+use xlarge_module_stock::published as stock;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -253,59 +254,41 @@ pub async fn remove_part(ctx: &Ctx, input: RemovePart) -> Result<Removed> {
     let lot = tidy(input.lot);
     let by = ctx.principal().user.clone();
     let day = today(ctx);
-    let reference = order.code.clone();
-    if destination == "stock" {
-        xlarge_module_stock::published::unsell(
-            handle,
-            &by,
-            xlarge_module_stock::published::Selling {
-                sku: product.sku.clone(),
-                lot: lot.clone(),
-                shelf: shelf.clone(),
-                qty: input.qty,
-                reference: reference.clone(),
-            },
-            &day,
-        )
-        .await?;
+    let part = stock::Selling {
+        sku: product.sku.clone(),
+        lot: lot.clone(),
+        shelf: shelf.clone(),
+        qty: input.qty,
+        reference: order.code,
+    };
+    let moves = if destination == "stock" {
+        stock::unsell_moves(handle, &by, vec![part], &day).await?
     } else {
-        xlarge_module_stock::published::scrap(
-            handle,
-            &by,
-            xlarge_module_stock::published::Selling {
-                sku: product.sku.clone(),
-                lot: lot.clone(),
-                shelf: shelf.clone(),
-                qty: input.qty,
-                reference,
-            },
-            "SCRAP",
-            &day,
-        )
-        .await?;
-    }
+        stock::scrap_move(handle, &by, part, "SCRAP", &day).await?
+    };
     let id = ids::new_id();
-    handle
-        .conn()
-        .query(
+    let write = handle
+        .guarded(
             "CREATE type::record('repair_removed', $id) SET
                  order = $order, sku = $sku, name = $name, qty = <decimal>$qty,
                  lot = IF $set_lot THEN $lot ELSE NONE END,
                  destination = $destination, shelf = $shelf, posted = true;",
         )
-        .bind(("id", id.clone()))
-        .bind(("order", order.id))
-        .bind(("sku", product.sku))
-        .bind(("name", product.name))
-        .bind(("qty", input.qty.to_string()))
-        .bind(("set_lot", lot.is_some()))
-        .bind(("lot", lot.unwrap_or_default()))
-        .bind(("destination", destination.to_string()))
-        .bind(("shelf", shelf))
-        .await
-        .map_err(AppError::from)?
-        .check()
-        .map_err(AppError::from)?;
+        .bind("id", &id)
+        .bind("order", order.id)
+        .bind("sku", product.sku)
+        .bind("name", product.name)
+        .bind("qty", input.qty.to_string())
+        .bind("set_lot", lot.is_some())
+        .bind("lot", lot.unwrap_or_default())
+        .bind("destination", destination)
+        .bind("shelf", shelf);
+    let result = moves.append_to(write).run().await;
+    if let Err(err) = &result
+        && !err.outcome_is_unknown()
+    {
+        return Err(err.clone());
+    }
     let mut response = handle
         .conn()
         .query(format!(
@@ -315,7 +298,11 @@ pub async fn remove_part(ctx: &Ctx, input: RemovePart) -> Result<Removed> {
         .await
         .map_err(AppError::from)?;
     let row: Option<Removed> = response.take(0).map_err(AppError::from)?;
-    row.ok_or_else(|| AppError::not_found("repair.no_such_order"))
+    row.ok_or_else(|| {
+        result
+            .err()
+            .unwrap_or_else(|| AppError::not_found("repair.no_such_order"))
+    })
 }
 
 fn selling_of(
@@ -338,54 +325,31 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Goods> {
     if order.version != at.version {
         return Err(stale(&at.id));
     }
-    if let Some(kept) = kept_goods(handle, &order.id).await?
-        && kept.received
-    {
-        return Ok(goods_of(kept));
+    let kept = kept_goods(handle, &order.id).await?;
+    if let Some(kept) = kept {
+        if kept.received {
+            return Ok(goods_of(kept));
+        }
+        ctx.remember(&kept);
     }
     not_cancelled(&order.state)?;
     let handle = &handle.working_in(&company_of(handle, &order.id).await?)?;
-    xlarge_module_stock::published::unsell(
+    let moves = stock::unsell_moves(
         handle,
         &ctx.principal().user,
-        selling_of(&order, Decimal::ONE),
+        vec![selling_of(&order, Decimal::ONE)],
         &today(ctx),
     )
     .await?;
-    match kept_goods(handle, &order.id).await? {
-        Some(kept) => {
-            ctx.remember(&kept);
-            handle
-                .conn()
-                .query(
-                    "UPDATE type::record('repair_goods', $id) SET
-                         received = true, version = version + 1
-                     WHERE received = false;",
-                )
-                .bind(("id", kept.id))
-                .await
-                .map_err(AppError::from)?
-                .check()
-                .map_err(AppError::from)?;
-        }
-        None => {
-            handle
-                .conn()
-                .query(
-                    "CREATE type::record('repair_goods', $order) SET
-                         order = $order, received = true, returned = false;",
-                )
-                .bind(("order", order.id.clone()))
-                .await
-                .map_err(AppError::from)?
-                .check()
-                .map_err(AppError::from)?;
-        }
-    }
-    let kept = kept_goods(handle, &order.id)
-        .await?
-        .ok_or_else(|| AppError::not_found("repair.not_received"))?;
-    Ok(goods_of(kept))
+    let write = handle
+        .guarded(
+            "LET $taken = (UPSERT type::record('repair_goods', $id) SET
+                 order = $id, received = true, version = (version ?? 0) + 1
+                 WHERE received != true RETURN VALUE id);
+             IF array::len($taken) = 0 { THROW '{\"code\":\"repair.stale\"}' };",
+        )
+        .bind("id", &order.id);
+    trip(handle, &order.id, moves.append_to(write), false).await
 }
 
 /// The product back to the customer, once, and only after it was received.
@@ -404,28 +368,36 @@ pub async fn return_product(ctx: &Ctx, at: At) -> Result<Goods> {
     }
     not_cancelled(&order.state)?;
     let handle = &handle.working_in(&company_of(handle, &order.id).await?)?;
-    xlarge_module_stock::published::sell(
+    let moves = stock::sale_moves(
         handle,
         &ctx.principal().user,
-        selling_of(&order, Decimal::ONE),
+        vec![selling_of(&order, Decimal::ONE)],
         &today(ctx),
     )
     .await?;
     ctx.remember(&kept);
-    handle
-        .conn()
-        .query(
-            "UPDATE type::record('repair_goods', $id) SET
-                 returned = true, version = version + 1
-             WHERE returned = false;",
+    let write = handle
+        .guarded(
+            "LET $taken = (UPDATE type::record('repair_goods', $id) SET
+                 returned = true, version += 1 WHERE received AND returned = false RETURN VALUE id);
+             IF array::len($taken) = 0 { THROW '{\"code\":\"repair.stale\"}' };",
         )
-        .bind(("id", kept.id))
-        .await
-        .map_err(AppError::from)?
-        .check()
-        .map_err(AppError::from)?;
-    let kept = kept_goods(handle, &order.id)
-        .await?
-        .ok_or_else(|| AppError::new("repair.not_received"))?;
-    Ok(goods_of(kept))
+        .bind("id", &order.id);
+    trip(handle, &order.id, moves.append_to(write), true).await
+}
+
+/// Two people taking the same step, or one missing its reply, see the same trip.
+async fn trip(
+    handle: &Handle,
+    order: &str,
+    write: xlarge_platform::db::Guarded<'_>,
+    returning: bool,
+) -> Result<Goods> {
+    let result = write.run().await;
+    let kept = kept_goods(handle, order).await?;
+    if let Some(kept) = kept.filter(|row| row.received && (!returning || row.returned)) {
+        return Ok(goods_of(kept));
+    }
+    result?;
+    Err(AppError::new("repair.not_received"))
 }
