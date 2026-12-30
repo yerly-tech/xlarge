@@ -10,6 +10,7 @@ use std::pin::Pin;
 use std::sync::OnceLock;
 
 use rust_decimal::Decimal;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
 
@@ -20,10 +21,12 @@ use crate::model::Line;
 /// The future is boxed so the host can hold one implementation. An action
 /// handler is a function pointer and cannot carry the value itself.
 pub trait Delivered: Send + Sync {
-    /// A host with stock and invoicing checks the same records as the guards.
+    /// A host with stock and invoicing checks the same records as the guards,
+    /// and only in a workspace that has them: a module that is off has no
+    /// tables to ask.
     fn restrictions<'a>(
         &'a self,
-        _handle: &'a Handle,
+        _ctx: &'a Ctx,
         _order: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Restrictions>> + Send + 'a>> {
         Box::pin(async { Ok(Restrictions::default()) })
@@ -42,9 +45,9 @@ pub struct Restrictions {
     pub invoiced: bool,
 }
 
-pub(crate) async fn restrictions(handle: &Handle, order: &str) -> Result<Restrictions> {
+pub(crate) async fn restrictions(ctx: &Ctx, order: &str) -> Result<Restrictions> {
     match PORT.get() {
-        Some(port) => port.restrictions(handle, order).await,
+        Some(port) => port.restrictions(ctx, order).await,
         None => Ok(Restrictions::default()),
     }
 }

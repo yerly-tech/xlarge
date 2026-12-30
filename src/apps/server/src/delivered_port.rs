@@ -8,6 +8,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use rust_decimal::Decimal;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
@@ -16,22 +17,21 @@ struct FromDeliveries;
 impl xlarge_module_sales::billing::Delivered for FromDeliveries {
     fn restrictions<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         order: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<xlarge_module_sales::billing::Restrictions>> + Send + 'a>>
     {
         Box::pin(async move {
-            let shipped =
-                match xlarge_module_stock::delivery::refuse_if_shipped(handle, order).await {
+            let handle = ctx.handle();
+            let shipped = ctx.workspace_has("stock")
+                && match xlarge_module_stock::delivery::refuse_if_shipped(handle, order).await {
                     Ok(()) => false,
                     Err(err) if err.code == "stock.order_has_shipped" => true,
                     Err(err) => return Err(err),
                 };
-            Ok(xlarge_module_sales::billing::Restrictions {
-                shipped,
-                invoiced: xlarge_module_invoice::published::order_has_invoice(handle, order)
-                    .await?,
-            })
+            let invoiced = ctx.workspace_has("invoice")
+                && xlarge_module_invoice::published::order_has_invoice(handle, order).await?;
+            Ok(xlarge_module_sales::billing::Restrictions { shipped, invoiced })
         })
     }
 

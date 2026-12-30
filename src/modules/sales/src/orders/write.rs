@@ -363,7 +363,7 @@ pub async fn line(handle: &Handle, id: &str) -> Result<OrderLineView> {
 /// An order as a screen reads it: each line's margin filled from the cost port.
 pub(super) async fn shown(ctx: &Ctx, mut order: Order) -> Result<Order> {
     if order.confirmed {
-        let restrictions = crate::billing::restrictions(ctx.handle(), &order.row.id).await?;
+        let restrictions = crate::billing::restrictions(ctx, &order.row.id).await?;
         order.takes_lines &= !restrictions.invoiced;
         order.cancellable &= !restrictions.shipped;
     }
@@ -375,7 +375,7 @@ pub(super) async fn shown(ctx: &Ctx, mut order: Order) -> Result<Order> {
 /// The line's `quote` field is the order's id: the projection aliases it so.
 pub(super) async fn shown_line(ctx: &Ctx, mut view: OrderLineView) -> Result<OrderLineView> {
     if view.confirmed
-        && crate::billing::restrictions(ctx.handle(), &view.line.row.quote)
+        && crate::billing::restrictions(ctx, &view.line.row.quote)
             .await?
             .invoiced
     {
