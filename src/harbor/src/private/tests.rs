@@ -601,7 +601,20 @@ pub(crate) mod on_windows {
             .output()
             .expect("icacls");
         assert!(shut.status.success(), "{shut:?}");
-        assert!(std::fs::read_dir(&closed).is_err(), "nobody looks into it");
+        // An account that carries the right to back up everything looks past any
+        // list. A machine that tests for others may run with it switched on.
+        let privileges = Command::new("whoami.exe")
+            .args(["/priv", "/fo", "csv", "/nh"])
+            .output()
+            .expect("whoami");
+        let privileges = String::from_utf8_lossy(&privileges.stdout);
+        let looks_past_lists = privileges
+            .lines()
+            .any(|line| line.contains("SeBackupPrivilege") && line.contains("Enabled"));
+        assert!(
+            looks_past_lists || std::fs::read_dir(&closed).is_err(),
+            "nobody looks into it: {privileges}"
+        );
 
         let others = [&folder, &theirs, &inner, &note, &target];
         let before = others.map(|path| rights(path, "$true"));
