@@ -16,10 +16,10 @@ Gelen parayı müşteri faturasıyla eşleştirin. Satın alma işlemlerini de b
 5. Faturayla ilgisi olmayan bir satır için **Yok say**'a tıklayın; gerekirse **Yeniden aç** ile geri getirin.
 
 ## Bilmeniz gerekenler
-- Onayladığınız eşleşme, ödemeyi **Havale / EFT** olarak kaydeder. Bankanın satır kimliği yoksa açıklama kullanılır. **Eşleşmeyi geri al** ödemeyi iptal eder ve satırı yeniden açar. Para iadesi yapıldıysa eşleşme geri alınamaz.
+- Eşleşmeyi onayladığınızda ödeme faturaya **Havale / EFT** olarak yazılır. Ödemeyi faturaya tekrar girmeyin. Referans olarak bankanın satır kimliği, o yoksa açıklaması yazılır. **Eşleşmeyi geri al** ödemeyi iptal eder ve satırı yeniden açar. Para iadesi yapıldıysa eşleşme geri alınamaz.
 - Bankanın satır kimliği aynı hesapta zaten kayıtlıysa satır ikinci kez eklenmez.
 - XL, IBAN'ın uzunluğunu ve kontrol hanelerini denetler.
-- Sahip ya da yönetici **Toplu eşleştir** ile her açık satır için **En düşük puan** eşiğine ulaşan en iyi öneriyi dener.
+- Sahip ya da yönetici **Toplu eşleştir** ile **En düşük puan** değerini girip onaylar. XL her açık satırda bu puana ulaşan en iyi öneriyi eşleştirir ve ödemeyi faturaya yazar. Bir eşleşme başarısız olsa da diğerleri işlenir.
 - CSV, CAMT.053 ya da MT940 için **Ekstre dosyası yükle**'ye tıklayın. Hesabı ve **Dosya biçimi** seçeneğini belirleyip metni **Ekstre** alanına yapıştırın. Zaten kayıtlı bir satır atlanır; ekran kaç satırın eklendiğini, kaçının atlandığını söyler. Banka her satıra aynı referansı yazıyorsa (NONREF, 0, 9999999999) satır; gününden, tutarından, açıklamasından ve eş satırlar arasındaki sırasından tanınır. Tutar, para biriminin basamağına yarı yukarı yuvarlanır.
 - MT940 dosyası tutmalıdır: açılış bakiyesi ile satırları, sayfa sayfa, kapanış bakiyesini verir. Vermezse hiçbir satır yüklenmez; ileti hangi ekstre olduğunu ve farkı söyler.
 - **Mutabakat kuralları** ekranında yalnızca listeyi görürsünüz. Henüz ekranlardan kural ekleyemez veya kural önerilerini onaylayamazsınız.

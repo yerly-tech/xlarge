@@ -18,4 +18,4 @@ asks = ["birinin eğitimi bitirdiğini kaydet", "kimin sertifikası yakında bit
 - Sürenin bitimine en çok otuz gün kaldığında ve süre dolduktan sonra kişiye ve yöneticisine bildirim gider.
 - Yeniden kaydederseniz ayrı bir kayıt oluşur. Ekranda henüz hatalı kaydın yerine yenisini koyma seçeneği yok.
 - Personel kaydında kişinin eğitimleri, sertifikaları ve rozetleri görünür.
-- Bir kişi aynı rozeti yalnızca bir kez alabilir.
+- Bir kişi aynı rozeti yalnızca bir kez alabilir. Rozetin adı değişirse daha önce verilen rozetlerde de yeni ad görünür.

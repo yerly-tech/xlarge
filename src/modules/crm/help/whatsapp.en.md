@@ -10,7 +10,7 @@ WhatsApp puts a customer's messages on the lead that number belongs to and on th
 
 ## Setting it up
 1. In the menu, under **System**, open **WhatsApp**.
-2. A manager or the owner ticks **Switched on**. Enter the HTTPS address under **This server's public address**. Fill in **Phone number ID**, **Access token**, **App Secret** and **Verify token** from Meta. Click **Save**.
+2. A manager or the owner ticks **Switched on**. Enter the HTTPS address under **This server's public address**. Fill in **Phone number ID**, **Access token** and **App Secret** from Meta. Choose your own **Verify token** and enter the same value in Meta's webhook settings. Click **Save**.
 3. The tokens and App Secret are hidden after saving. If the server cannot store them securely, the setup form is hidden. With the connection off, **Write on WhatsApp** is available if there is a phone number.
 
 ## Who pays

@@ -10,7 +10,7 @@ Ein **Notfallplan** sagt, was bei einer **Gefahr** (Brand, Erdbeben, Chemikalien
 
 ## So geht es
 1. Öffnen Sie **Notfallpläne** in der Gruppe **Qualität** und klicken Sie auf **Neuer Plan**.
-2. Öffnen Sie nach der Übung den Plan und klicken Sie auf **Übung erfassen**. Geben Sie das Datum, die Anzahl unter **Teilnehmende** und **Was gelernt wurde** ein. Für den nächsten Termin zählt das jüngste Übungsdatum.
+2. Öffnen Sie nach der Übung den Plan und klicken Sie auf **Übung erfassen**. Geben Sie das Datum, die Anzahl unter **Teilnehmende** und **Was gelernt wurde** ein. XL addiert den Abstand in Monaten aus dem Plan zum jüngsten Übungsdatum. Eine nachgetragene ältere Übung ändert den nächsten Termin nicht.
 3. Klicken Sie unter **Notfallkontakte** auf **Neuer Kontakt**. Geben Sie Name und Nummer ein und wählen Sie die **Art**. Gilt die Nummer nur für einen Plan, wählen Sie ihn unter **Plan** aus.
 
 ## Das Krisenzentrum

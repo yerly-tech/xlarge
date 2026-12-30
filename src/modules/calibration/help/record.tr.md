@@ -18,6 +18,6 @@ Bir cihazla sonuç girilebilmesi için cihazın kalibrasyonu o gün geçerli olm
 - **Bugün** sütunu cihazın bugünkü durumunu gösterir. Yalnız **Geçerli** olan bir cihazla sonuç girilir; kalibrasyona hiç alınmamış bir cihazla da girilmez.
 - Vade günü hâlâ geçerlidir, ertesi gün değildir.
 - Geçerli kayıttan eski tarihli bir kalibrasyon kayda geçer ama onun yerini almaz.
-- İlk kayıt saklanır. Henüz bu ekranlarda sertifikayı düzeltemez, aralığı değiştiremez veya cihazı kalibrasyon takibinden çıkaramazsınız.
+- Kalibrasyon kaydı değiştirilemez veya silinemez. Henüz bu ekranlarda sertifikayı düzeltemez, aralığı değiştiremez veya cihazı kalibrasyon takibinden çıkaramazsınız.
 - Bir cihaz kalibrasyona bir kez alınır. Kalibrasyona almayı Sahip ya da Yönetici yapar.
 - Ana cihaz kalibrasyon takibindeyse ve kullanıma kapalıysa parçaları da kullanılamaz.

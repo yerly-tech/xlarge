@@ -10,7 +10,7 @@ asks = ["bir yangın planı yaz", "bu sabahki tahliye tatbikatını kaydet", "it
 
 ## Nasıl yapılır
 1. **Kalite** grubunda **Acil durum planları**'nı açıp **Yeni plan**'a basın.
-2. Tatbikattan sonra planı açıp **Tatbikat kaydet**'e basın. Tarihi, **Katılan sayısı** ve **Çıkarılan ders** bilgilerini girin. Sonraki tarih en son tatbikata göre hesaplanır.
+2. Tatbikattan sonra planı açıp **Tatbikat kaydet**'e basın. Tarihi, **Katılan sayısı** ve **Çıkarılan ders** bilgilerini girin. Bir sonraki tatbikatın tarihi, en son tatbikat tarihine plandaki ay sayısı eklenerek hesaplanır. Daha eski bir tatbikatı sonradan girmeniz bu tarihi değiştirmez.
 3. **Acil durum rehberi**'nde **Yeni kişi**'ye basın. Adı ve numarayı girip **Tür** seçin. Numara tek bir plan içinse **Plan**'ı da seçin.
 
 ## Kriz merkezi

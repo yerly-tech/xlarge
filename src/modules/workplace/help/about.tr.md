@@ -10,7 +10,7 @@ Bir **menü**, bir günün kahvaltısı, öğle ya da akşam yemeğidir. Herkes 
 
 ## Nasıl yapılır
 1. **Kurumsal** grubunda **Yemekhane**'yi açın. **Yeni menü** bir günün çorbasını, ana yemeğini, yan yemeğini ve tatlısını yazar; her gün ve öğün için bir tane.
-2. Günün menüsünü açın. **Yiyecek** alanında kişi sayısını görebilirsiniz. Son saatten önce **Yiyeceğim** ya da **Yemeyeceğim**'e basın. Yöneticiler ve çalışma alanı sahibi **Son saat**'i değiştirebilir. Başlangıçta saat 10:00'dır.
+2. Günün menüsünü açın. **Yiyecek** alanında kişi sayısını görebilirsiniz. Yemek yiyecekseniz son saatten önce **Yiyeceğim**'e basın. **Yemeyeceğim** düğmesi ancak o zaman görünür. Vazgeçerseniz son saatten önce bu düğmeye basın. Yemeyecekseniz bir şey yapmanız gerekmez. Yöneticiler ve çalışma alanı sahibi **Son saat**'i değiştirebilir. Başlangıçta saat 10:00'dır.
 3. **İkram**: bir gün için tedarikçisi, kişi sayısı ve kişi başı maliyetiyle **Yeni ikram**. Ayın kişi sayısı ve maliyeti üstte; başka bir ay için **Ay**'ı seçin.
 4. **Temizlik**: **Yeni alan**, sonra **Yeni iş** (bir kez, her gün, her hafta ya da her ay; bir çalışana ya da herkese). Pano gecikenleri ve bugün yapılacakları gösterir.
 5. Bir işi açıp notuyla **Yapıldı**'ya basın. Her yapılış saklanır.
@@ -18,5 +18,5 @@ Bir **menü**, bir günün kahvaltısı, öğle ya da akşam yemeğidir. Herkes 
 ## Bilmekte yarar var
 - Son saatten sonra bildirim değişmez: mutfak saymıştır.
 - Menüleri değiştirebilen kimin yiyeceğini görür; herkes kaç kişi olduğunu görür.
-- Tek seferlik iş oluşturulduğu gün yapılır. Diğer işlerin süresi oluşturulduğu veya son yapıldığı günden itibaren hesaplanır.
+- Tek seferlik iş oluşturulduğu gün yapılır. Diğer işler, seçtiğiniz sıklığa göre oluşturuldukları ya da son yapıldıkları günden bir gün, bir hafta veya bir ay sonra yapılır.
 - Takvimi veya sorumluyu değiştirseniz de geçmiş saklanır.

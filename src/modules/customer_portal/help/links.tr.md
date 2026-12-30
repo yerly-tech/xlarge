@@ -17,7 +17,7 @@ Bir müşteriye, kendi numunelerini, raporlarını, tekliflerini, faturalarını
 
 ## Bilmeniz gerekenler
 - Müşteri **PDF olarak indir** seçeneğiyle raporun en son yayımlanan sürümünü, laboratuvarın yayımladığı dosyanın aynısı olarak alır. Dosya adında rapor numarası ve revizyon numarası yer alır. Henüz rapor yayımlanmadıysa numune sayfasında bunu belirten bir mesaj görünür.
-- **Hesabım** ekranında siparişler, teslimat durumu ve adresler görünür. Müşteriler **Adres ekle** ile adres ekleyebilir. Adresi değiştirmek veya varsayılan yapmak için gereken bilgiler listede yok. **Teklifleriniz** ve **Faturalarınız** ayrı ekranlardır.
+- **Hesabım** ekranında siparişler, teslimat durumu ve adresler görünür. Müşteriler **Adres ekle** ile adres ekleyebilir. **Teklifleriniz** ve **Faturalarınız** ayrı ekranlardır.
 - Bağlantı yalnız bir kez gösterilir, sonra yeniden gösterilemez. Kaybolursa yeni bir bağlantı verin.
 - Her şirkette müşteri başına tek bir etkin bağlantı olabilir. Yeni bağlantı eskisinin yerini alır ve eski bağlantıdan erişimi sonlandırır.
 - Bağlantı doksan gün geçerlidir; sonra yenisini verin.

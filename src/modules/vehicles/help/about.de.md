@@ -12,7 +12,7 @@ Ein **Fahrzeug** ist ein Auto, Transporter oder Lastwagen des Unternehmens: sein
 1. Öffnen Sie **Fahrzeuge** in der Gruppe **Organisation** und drücken Sie **Neues Fahrzeug**. Geben Sie **Kennzeichen**, **Marke**, **Modell**, **Baujahr** und **Kilometerstand** an und drücken Sie **Neues Fahrzeug**.
 2. Auf dem Bildschirm des Fahrzeugs nennt **Fahrer zuweisen**, wer es ab einem Tag fährt; wer es vorher fuhr, hört an diesem Tag auf. **Wer es fuhr** listet alle.
 3. **Ins Fahrtenbuch**: **Kraftstoff** mit **Liter** und **Betrag**, **Wartung** oder eine **Prüfung** mit dem nächsten Termin unter **Nächste fällig**. Jedes Mal wird der Kilometerstand eingetragen.
-4. Für Werkstattbesuche wählen Sie **In die Werkstatt** und danach **Wieder unterwegs**. Mit **Ausmustern** können Inhaber und Manager das Fahrzeug aus dem Fuhrpark nehmen.
+4. Für Werkstattbesuche wählen Sie **In die Werkstatt** und danach **Wieder unterwegs**. Verlässt das Fahrzeug den Fuhrpark endgültig, wählt der Inhaber oder ein Manager **Ausmustern**. Bleibt **Ausgemustert am** leer, gilt der heutige Tag. Das beendet auch die Fahrerzuordnung und lässt sich nicht rückgängig machen.
 
 ## Gut zu wissen
 - Der Kilometerstand geht nie zurück: ein Eintrag unter dem letzten Stand wird abgelehnt.

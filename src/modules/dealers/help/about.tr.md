@@ -19,7 +19,7 @@ Bayi, ürünlerinizi satan cari hesaplarınızdan biridir. Bayilerinizin hangi �
 - Kod 72 saat içinde bir kez geçerlidir ve yalnız oluşturulduğunda gösterilir. Yeni bir davet, henüz kullanılmamış olanın yerini alır.
 - Bayinin fiyatı, katalog fiyatından kademe indiriminin düşülmüş hâlidir; bayi kendi fiyatını asla gönderemez.
 - Bayiyi kredi limitinin üstüne çıkaracak bir sipariş reddedilir ve bayiye ne kadar kaldığı söylenir. Bayinin borcu, açık faturaları ile henüz faturalanmamış siparişleridir.
-- **Bağlantıyı bitir** bu bağlantıdan sipariş almayı durdurur. Arşivleme, bayiyi geri alana kadar erişimi durdurur.
+- **Bağlantıyı bitir**'i onayladığınızda bu bağlantıdan sipariş alımı hemen durur ve kullanılmamış kod silinir. Bu işlem geri alınamaz. Bayiyi yeniden bağlamak için **Davet oluştur** ile yeni bir kod verin. Arşivleme, bayiyi geri alana kadar erişimi durdurur.
 - Bir ürünü kapatmak onu katalogdan ve yeni siparişlerden çıkarır; fiyatı yeniden açtığınızda kullanılmak üzere kalır.
 - **Herkese açık listede** kutusunu işaretlemek bayinin adını, şehrini ve kademesini herkese açık listeye koyar. Listede harita yoktur. Arşivlenen ya da işaretlenmeyen bayi orada yoktur. Sayfada fiyat yoktur.
 - Siteden gelen talep aynı ülkedeki bir bayiye iletilebilir. Şehir veya il, kademe ve açık talepler seçimi etkiler. Bayi portalda kabul veya ret yanıtı verebilir. Ekranda henüz talep için bayi seçemezsiniz.

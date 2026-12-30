@@ -17,8 +17,8 @@ The list shows unsettled cheques, earliest due first. The totals above it includ
 ## A prenumbered cheque book
 1. The owner or a manager opens **Cheque printing settings** on the bank account, enables **Prenumbered cheque book** and sets the next leaf number, positions in millimetres and stub printing.
 2. When you add an issued cheque, choose that bank account under **Bank account**.
-3. Open **Cheque book** on the account and choose **Print the cheque batch**. The first leaf number is proposed; change it if the paper starts elsewhere. XL numbers all issued cheques on this account that have no leaf yet, in due date order.
-4. To void a leaf already in the book, choose **Void a cheque leaf** and enter its number. The leaf stays in the book as void and its number is never used again.
+3. Open **Cheque book** on the account and choose **Print the cheque batch**. Check the proposed first leaf number against the paper and correct it if needed. When you confirm, XL numbers all issued cheques on this account that have no leaf yet, in due date order.
+4. To void a leaf already in the book, choose **Void a cheque leaf**, enter its number and confirm. The leaf stays in the book as void and its number is never used again. The cheque is left out of later batches and gets no new leaf number.
 
 ## Good to know
 - A received cheque starts **In the portfolio**. From there it goes **At the bank**, **Endorsed on** or **Given back**; a cheque at the bank becomes **Cleared** or **Bounced**.

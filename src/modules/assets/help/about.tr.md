@@ -11,11 +11,11 @@ asks = ["dizüstü bilgisayarı demirbaş olarak eklemek", "projeksiyon kimin zi
 ## Nasıl yapılır
 1. **Ticari** gruptan **Demirbaşlar**'ı açın ve **Yeni demirbaş**'a basın. **Kod**, **Ad**, **Tür**, **Edinme günü**, **Maliyet**, **Hurda değeri** ve **Faydalı ömür (ay)** yazın, **Yeni demirbaş**'a basın.
 2. Demirbaşın ekranında **Zimmetle**, onu bir günden itibaren bir personele verir; önceki kişi aynı gün geri vermiş olur. **Geri al** zimmeti bitirir. **Kimin zimmetindeydi** herkesi, hangi günden hangi güne olduğuyla listeler.
-3. Onarıma giden demirbaş için **Onarıma gönder**'e, geri gelince **Kullanıma döndü**'ye basın. Sahip ya da yönetici **Elden çıkar** ile kullanımın bittiği günü kaydeder.
+3. Onarıma giden demirbaş için **Onarıma gönder**'e, geri gelince **Kullanıma döndü**'ye basın. Demirbaş kalıcı olarak kullanımdan kalktıysa sahip ya da yönetici **Elden çıkar** ile tarihi girer. Bu işlem zimmeti de sona erdirir ve geri alınamaz.
 4. **Amortisman planı** ay ay gösterir: her ayın düştüğü tutar, o güne kadar birikmiş olan, o ayki net defter değeri ve hangi ayların deftere geçtiği.
 
 ## Bilmekte yarar var
-- Amortisman edinme gününü izleyen ay başlar. Plan, maliyetten hurda değerini düşüp kalanı faydalı ömre yayar. Yuvarlama farkları toplamı değiştirmez.
+- Amortisman edinme gününü izleyen ay başlar. Plan, maliyetten hurda değerini düşüp kalanı faydalı ömre yayar. Henüz kaydedilmemiş son aya kalan tutar yazılır. Böylece yuvarlama toplamı değiştirmez.
 - XL her gece bir önceki ayın amortismanını kontrol eder ve her demirbaş için bir kez muhasebeye bildirir. Hesaplar türe göre belirlenir (varsayılan 770 ve 257). Sahip ya da yönetici, bitmiş bir ay için **Demirbaş türleri** ekranında **Bir ayın amortismanını kaydet**'e basabilir.
 - Elden çıkarıldığı aydan itibaren demirbaş için amortisman ayrılmaz. İlk kayıttan sonra yalnızca adı ve notu değiştirebilirsiniz. Elden çıkardıktan sonra değişiklik yapamazsınız.
 - Aynı şirkette kodlarda büyük ve küçük harf ayrımı yapılmaz. DB-001 ile db-001 aynı demirbaştır.

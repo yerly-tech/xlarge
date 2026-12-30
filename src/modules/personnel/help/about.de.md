@@ -17,7 +17,7 @@ Ihre Personalkarte enthält Kontaktdaten, Ausbildung und ein Foto.
 ## Gut zu wissen
 - Nur die Person selbst und die Personalabteilung (Manager und Inhaber) sehen eine Personalkarte, sonst niemand, gleich welche Rolle.
 - Nur die Personalabteilung kann **Notizen (Personal)** auf der Mitarbeiterkarte lesen und bearbeiten.
-- **Geburtstage dieser Woche** auf der Startseite zeigt Namen und Geburtstage für heute und die nächsten sechs Tage ohne Geburtsjahr.
+- Alle angemeldeten Beschäftigten sehen auf der Startseite unter **Geburtstage dieser Woche** Namen und Geburtstage für heute und die nächsten sechs Tage, ohne Geburtsjahr.
 - Der Notfallkontakt sind Daten einer anderen Person: Er wird in der Nacht nach dem Ausscheiden gelöscht, und für Ausgeschiedene wird keiner eingetragen.
 - Alles auf der Personalkarte geht mit, wenn die Person gelöscht wird, auch das Foto. Ein Foto wird ohne Aufnahmeort und Kamera gespeichert.
 - Die Blutgruppe sind Gesundheitsdaten und liegt im Arbeitsschutz, lesbar nur für die vom Inhaber benannten Gesundheitsdaten-Leser.

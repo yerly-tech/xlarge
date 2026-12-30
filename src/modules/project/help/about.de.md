@@ -16,7 +16,7 @@ Führungskräfte und der Inhaber können Projekte anlegen, bearbeiten, schließe
 ## Aufgaben auf der Tafel
 1. Klicken Sie auf **Aufgabe hinzufügen**, benennen Sie sie und geben Sie sie jemandem, wenn Sie wissen, wer sie erledigt. Die Person erfährt es über ihre Glocke.
 2. Die Tafel zeigt **Offen**, **In Arbeit** und **Erledigt** nebeneinander, auf dem Telefon untereinander.
-3. Öffnen Sie die Aufgabe und klicken Sie auf **Status**, um sie in eine andere Spalte zu verschieben.
+3. Öffnen Sie die Aufgabe und klicken Sie auf **Status**, um sie in eine andere Spalte zu verschieben. Solange eine vorausgesetzte Aufgabe offen ist, können Sie die Aufgabe nicht als **Erledigt** markieren. Bei einer wiederkehrenden Aufgabe entsteht beim Abschluss die nächste, sofern sie noch in den Zeitraum fällt.
 
 ## Stunden erfassen
 1. Öffnen Sie **Meine Zeiterfassung** und klicken Sie auf **Stunden erfassen**, oder öffnen Sie die Aufgabe und klicken Sie dort auf **Stunden erfassen**.
@@ -25,7 +25,8 @@ Führungskräfte und der Inhaber können Projekte anlegen, bearbeiten, schließe
 
 ## Gut zu wissen
 - Das Projekt zeigt erledigte und überfällige Aufgaben sowie geplante und erfasste Stunden je Person.
-- **Stunden abrechnen** setzt den Vertrieb voraus. Füllen Sie bei einem hier angelegten Projekt die Felder **Kunde** und **Stundensatz** aus. Wählen Sie unter **Dienstleistung** ein Dienstleistungsprodukt.
-- Die offenen Stunden bis zum gewählten Tag kommen zu diesem Satz in einen Auftragsentwurf mit einer Zeile je Aufgabe. Abgerechnete Stunden sind gesperrt. Nach Stornierung des Auftrags können Sie sie erneut abrechnen.
-- Entstand das Projekt aus einer Dienstleistungsposition im Auftrag, brauchen Sie die Rechnungsfunktion. Jeder Zeiteintrag kommt zum Auftragspreis in eine eigene Zeile des Rechnungsentwurfs.
+- Für die Abrechnung eines hier angelegten Projekts brauchen Sie die Auftragsfunktion. Füllen Sie **Kunde** und **Stundensatz** aus und wählen Sie unter **Dienstleistung** ein Dienstleistungsprodukt. Klicken Sie auf **Stunden abrechnen**, tragen Sie unter **Bis** den letzten Tag ein und bestätigen Sie. Ohne Datum zählen die Stunden bis einschließlich heute.
+- Die offenen Stunden bis zum gewählten Tag kommen zu diesem Satz in einen Auftragsentwurf mit einer Zeile je Aufgabe.
+- Entstand das Projekt aus einer Dienstleistungsposition im Auftrag, brauchen Sie die Rechnungsfunktion. Jeder offene Zeiteintrag bis zum gewählten Tag kommt zum Auftragspreis in eine eigene Zeile des Rechnungsentwurfs.
+- Abgerechnete Stunden sind gesperrt. Sie können die Stunden erneut abrechnen, wenn der Auftrag storniert oder der Rechnungsentwurf mit diesen Stunden gelöscht wird.
 - Ein Projekt kann nicht geschlossen werden, solange eine Aufgabe **In Arbeit** ist, und ein geschlossenes Projekt nimmt keine neuen Aufgaben oder Stunden an.

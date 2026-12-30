@@ -16,4 +16,4 @@ Eine **Mitteilung** ist ein **Titel** und ein **Text** **Für** alle, eine Abtei
 ## Gut zu wissen
 - Jede Person sieht die Mitteilungen für alle, für ihre Abteilung und für ihre Teams.
 - Das erste Öffnen zählt als gelesen, einmal.
-- Verfasser, Führungskräfte und Inhaber können **Angeheftet** ändern. Für Änderungen am Text oder Datum klicken Sie auf **Zurückziehen** und veröffentlichen eine neue Mitteilung.
+- Verfasser, Führungskräfte und Inhaber können **Angeheftet** ändern. Für Änderungen am Text oder Datum klicken Sie auf **Zurückziehen** und veröffentlichen eine neue Mitteilung. Die zurückgezogene Mitteilung bleibt gespeichert.

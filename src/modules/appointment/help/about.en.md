@@ -9,7 +9,7 @@ asks = ["book an appointment for a customer", "let customers book online", "the 
 A visit such as a sample drop-off has a set length. Open its type and check **Places left** under **Today's slots**.
 
 ## How to do it
-1. A manager or the owner can choose **New type** under **Appointment types**. Enter **Name**, **Minutes**, **How many at once**, **From** and **Until**. For **Days (1 Monday to 7 Sunday)** enter 1-5 for Monday to Friday or leave it blank for working days.
+1. A manager or the owner can choose **New type** under **Appointment types**. Enter **Name**, **Minutes**, **How many at once**, **From** and **Until**. For **Days (1 Monday to 7 Sunday)** enter 1-5 for Monday to Friday or leave it blank for working days. XL divides the opening hours into slots of that length. A slot must end by closing time.
 2. Open **Appointments** in the **Commercial** group and press **New appointment**: the **Type**, the **Customer**, and when it **Starts** (one of the type's slots). **Who takes it** is optional.
 3. On the appointment: **Mark done**, **Did not come**, or **Cancel** it; a cancelled one frees its place.
 

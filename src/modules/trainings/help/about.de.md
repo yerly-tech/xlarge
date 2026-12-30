@@ -18,4 +18,4 @@ Der **Schulungskatalog** führt, worin Menschen geschult werden; **Schulungen un
 - Die Person und ihre Führungskraft erhalten innerhalb der letzten dreißig Tage und nach Ablauf je eine Meldung.
 - Erneutes Erfassen fügt einen Eintrag hinzu. Ein falscher Eintrag lässt sich am Bildschirm noch nicht ersetzen.
 - Die Mitarbeiterkarte zeigt Schulungen, Zertifikate und Abzeichen der Person.
-- Eine Person kann dasselbe Abzeichen nur einmal besitzen.
+- Eine Person kann dasselbe Abzeichen nur einmal besitzen. Wird ein Abzeichen umbenannt, erscheint der neue Name auch bei früheren Verleihungen.

@@ -17,8 +17,8 @@ Die Liste zeigt offene Schecks nach Fälligkeit. Anzahl und Summe darüber umfas
 ## Ein vornummeriertes Scheckbuch
 1. Der Inhaber oder ein Manager öffnet im Bankkonto **Scheckdruck-Einstellungen**, aktiviert **Vornummeriertes Scheckbuch** und legt die nächste Blattnummer, die Positionen in Millimetern und den Druck des Abschnitts fest.
 2. Wählen Sie beim Erfassen eines ausgestellten Schecks dieses Konto unter **Bankkonto**.
-3. Öffnen Sie am Konto das **Scheckbuch** und wählen Sie **Scheckstapel drucken**. Die erste Blattnummer wird vorgeschlagen; ändern Sie sie, wenn das Papier anderweitig beginnt. XL nummeriert alle ausgestellten Schecks dieses Kontos ohne zugeordnetes Blatt nach Fälligkeit.
-4. Um ein bereits erfasstes Blatt zu stornieren, wählen Sie **Scheckblatt stornieren** und geben seine Nummer ein. Das Blatt bleibt als storniert erhalten und seine Nummer wird nie wieder vergeben.
+3. Öffnen Sie am Konto das **Scheckbuch** und wählen Sie **Scheckstapel drucken**. Vergleichen Sie die vorgeschlagene erste Blattnummer mit dem Papier und korrigieren Sie sie bei Bedarf. Nach Ihrer Bestätigung nummeriert XL alle ausgestellten Schecks dieses Kontos ohne zugeordnetes Blatt nach Fälligkeit.
+4. Um ein bereits erfasstes Blatt zu stornieren, wählen Sie **Scheckblatt stornieren**, geben Sie die Nummer ein und bestätigen Sie. Das Blatt bleibt als storniert erhalten und seine Nummer wird nie wieder vergeben. Der Scheck wird in späteren Stapeln übersprungen und erhält keine neue Blattnummer.
 
 ## Gut zu wissen
 - Ein erhaltener Scheck beginnt **Im Bestand**. Von dort geht er **Bei der Bank**, wird **Indossiert** oder **Zurückgegeben**; ein Scheck bei der Bank wird **Eingelöst** oder **Geplatzt**.

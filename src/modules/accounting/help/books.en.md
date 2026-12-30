@@ -18,3 +18,4 @@ Ba-Bs forms are no longer filed for September 2024 or later periods.
 ## Good to know
 - You cannot sign a berat here.
 - There is no send button. The download on this screen is the trial balance, and it draws no credit.
+- Entries can still change the totals while the month is open. Run the trial balance again after closing.

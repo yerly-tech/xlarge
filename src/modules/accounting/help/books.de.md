@@ -18,3 +18,4 @@ Ab dem Meldezeitraum September 2024 entfällt die Abgabe der Ba-Bs-Formulare.
 ## Gut zu wissen
 - Hier können Sie kein Berat signieren.
 - Es gibt keinen Senden-Knopf. Der Download auf diesem Bildschirm ist die Saldenliste und zieht kein Kontör.
+- Solange der Monat offen ist, können Buchungen die Summen ändern. Rufen Sie die **Summen- und Saldenliste** nach dem Abschluss erneut auf.

@@ -10,7 +10,7 @@ WhatsApp, müşterinin mesajlarını numarasının ait olduğu müşteri adayın
 
 ## Kurulum
 1. Menüde **Sistem** altında **WhatsApp**'ı açın.
-2. Yönetici veya çalışma alanı sahibi **Açık** kutusunu işaretler. **Bu sunucunun herkese açık adresi** kutusuna HTTPS adresini girin. Meta'daki **Telefon numarası kimliği**, **Erişim anahtarı**, **Uygulama sırrı** ve **Doğrulama anahtarı** bilgilerini yazıp **Kaydet**'e basın.
+2. Yönetici veya çalışma alanı sahibi **Açık** kutusunu işaretler. **Bu sunucunun herkese açık adresi** kutusuna HTTPS adresini girin. Meta'daki **Telefon numarası kimliği**, **Erişim anahtarı** ve **Uygulama sırrı** bilgilerini girin. **Doğrulama anahtarı**'nı siz belirleyin. Aynı değeri Meta'daki webhook ayarına da yazın. **Kaydet**'e basın.
 3. Kaydettikten sonra anahtarlar ve uygulama sırrı görünmez. Sunucu bunları güvenle saklayamıyorsa kurulum formu görünmez. Bağlantı kapalıyken telefon numarası varsa **WhatsApp'tan yaz**'ı kullanabilirsiniz.
 
 ## Kim öder

@@ -18,5 +18,5 @@ asks = ["parçaları boyacıya göndermek", "boyanmış parçaların maliyeti ne
 - Göndermek, Fason işçilik hizmeti için bir satınalma siparişi açar. Ürünün birim maliyeti malzemeler artı bu bedeldir. KDV, tedarikçinin faturasındandır. Bu faturada tevkifat henüz işlenmez.
 - Fason bedeli defterde fasoncuya borç olarak geçer: ürünün değerine (153), satıcılara borca (320) karşı.
 - Bir emir bir kez teslim alınır; taslak iptal edilebilir, gönderilmiş olan teslim alınır.
-- Emir için şirkette bir stok rafı bulunmalıdır. Her şirketin fasoncuda ayrı bir stok yeri olur. Henüz ekranlardan depo ekleyemezsiniz.
+- Emir için şirkette bir stok rafı bulunmalıdır. Raf yoksa **Ticari** altında **Yerler** ekranında **Yer ekle**'ye basıp **Raf**'ı seçin. Sonradan eklenen şirketin önce deposu olmalıdır. Ekrandan depo eklenemez. Her şirketin fasoncuda ayrı bir stok yeri olur.
 - Parti ile tutulan bir malzeme, yeterli miktarı olan ve ilk bitecek partiden gönderilir.

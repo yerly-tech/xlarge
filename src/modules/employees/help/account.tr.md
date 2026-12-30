@@ -11,7 +11,7 @@ Bir kişinin laboratuvarda sonuç girebilmesi için giriş hesabı kartına bağ
 ## Nasıl yapılır
 1. Menüde **Kurumsal** altında **Kartsız hesaplar**'ı açın. Giriş yapabilen ama kartı olmayan, ya da ayrılmış kişilerin hesapları buradadır.
 2. **Çalışanlar**'dan kişinin kartını açın, **Hesap bağla**'ya basın, **Hesap**'ı seçip onaylayın.
-3. Yönetici veya çalışma alanı sahibi kartta **Ayrıldı olarak işaretle**'ye basıp **Ayrılış** tarihini girer. İkinci onay gerekiyorsa kart onaya kadar açık kalır.
+3. Yalnızca çalışan işten ayrıldığında yönetici veya çalışma alanı sahibi kartta **Ayrıldı olarak işaretle**'ye basıp **Ayrılış** tarihini girer. İkinci onay gerekiyorsa kart onaya kadar açık kalır.
 
 ## Bilmeniz gerekenler
 - Hesabı yalnız Sahip, kendi oturumunda bağlar. Bir hesap tek bir karta bağlanır.

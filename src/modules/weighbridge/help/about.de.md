@@ -13,6 +13,6 @@ Ein **Wiegeschein** wird nummeriert (KNT-2026-0001) und hält das **Kennzeichen*
 2. Wird das Fahrzeug erneut gewogen, den Schein öffnen und die **Zweite Wägung** einmal erfassen. Das **Netto** ist das schwerere minus das leichtere Gewicht.
 
 ## Gut zu wissen
-- Der Inhaber oder ein Manager kann mit **Schein löschen** und einer Begründung den Schein aus der Liste nehmen. Die Nummer bleibt vergeben.
-- Geben Sie beide Gewichte in derselben Einheit ein, in ganzen Gramm oder Kilogramm. **Waage lesen** braucht eine angeschlossene Waage. Der Wert wird nicht automatisch eingetragen.
+- Bei einem versehentlich erstellten Schein wählen Inhaber oder Manager **Schein löschen**, geben einen Grund an und bestätigen. Der Schein verschwindet aus der Liste, bleibt aber mit der Begründung gespeichert. Das lässt sich nicht rückgängig machen. Die Nummer bleibt vergeben.
+- **Waage lesen** braucht eine angeschlossene Waage. Der Messwert wird weder angezeigt noch eingetragen. Lesen Sie ihn an der Waage ab. Geben Sie beide Gewichte in der Einheit des Scheins ein, in ganzen Gramm oder ganzen Kilogramm.
 - Partner und Produkt stehen mit dem Namen vom Tag, an dem der Schein geschrieben wurde. Ein späteres Umbenennen ändert den Schein nicht.

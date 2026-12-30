@@ -11,11 +11,11 @@ A **fixed asset** is something the business owns and uses for years: a machine, 
 ## How to do it
 1. Open **Fixed assets** in the **Commercial** group and press **New asset**. Give its **Code**, **Name**, **Category**, **Acquired on**, **Cost**, **Salvage value** and **Useful life (months)**, and press **New asset**.
 2. On the asset's screen, **Hand over** gives it to a member of staff from a day; whoever held it gives it back that day. **Take back** ends the custody. **Who held it** lists everybody, from when until when.
-3. Use **Send for repair** and **Back in use** to record repairs. The owner or a manager can choose **Retire** and give the date.
+3. Use **Send for repair** and **Back in use** to record repairs. If the business stops using the asset permanently, the owner or a manager can choose **Retire** and give the date. This also ends custody and cannot be undone.
 4. **Depreciation plan** shows it month by month: what each month takes off, what has been taken so far and what it is worth then, and which months are in the books.
 
 ## Good to know
-- Depreciation starts the month after acquisition. The plan spreads cost less salvage value over the useful life. Rounding differences are adjusted so the total is exact.
+- Depreciation starts the month after acquisition. The plan spreads cost less salvage value over the useful life. The last unposted month takes the remaining amount so rounding does not change the total.
 - Each night XL reports the last full month's depreciation once per asset. The category sets the accounts (770 and 257 by default). For a month that has ended, the owner or a manager can use **Post a month's depreciation** in **Asset categories**.
 - Depreciation stops in the month of retirement. After the first posting you can change only the name and note. After retirement you can no longer edit the asset.
 - Within one company, codes ignore letter case. DB-001 and db-001 are the same asset.

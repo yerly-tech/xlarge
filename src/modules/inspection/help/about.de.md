@@ -13,11 +13,11 @@ Bei einer Prüfung wird ein Gegenstand des Kunden vor Ort geprüft. Inhaber oder
 2. Klicken Sie unter **Prüfungen** auf **Prüfung planen**. Geben Sie Kunde, Gegenstand, Region, Schema, Prüfliste und Tag an. Teilen Sie die Person gleich ein oder später mit **Einer Person geben**.
 3. Öffnen Sie als Prüfer unter **Tagesgeschäft** den Eintrag **Meine Prüfungen heute**, dann die Prüfung. Klicken Sie auf **Beginnen**. Wählen Sie für jeden Pflichtpunkt **Urteil eintragen** und bei Bedarf **Foto hinzufügen**. Geben Sie jeweils die Nummer an. Wählen Sie **Schluss schreiben**, dann **Abschließen**.
 4. Nach Abschluss und gespeichertem Schluss wählt der Inhaber **Bericht ausstellen** und gibt Zweck, künftiges Ablaufdatum und Uhrzeit an. Eine für die Aufbewahrung benannte Person darf das auch, wenn sie Manager oder für diese Prüfung eingeteilt ist.
-5. Der Inhaber oder ein Manager mit Zugriff kann **Bericht ändern** wählen. Die neue Datei nennt die vorige Berichtsnummer und den Grund, übernimmt die Aufbewahrungsregeln und ersetzt die vorige Fassung.
+5. Ist eine Korrektur nötig, wählt der Inhaber oder ein Manager mit Zugriff **Bericht ändern**, gibt den Grund an und bestätigt. Die neue Datei nennt die vorige Berichtsnummer und den Grund und übernimmt die Aufbewahrungsregeln. Die vorige Fassung wird als ersetzt gekennzeichnet.
 
 ## Gut zu wissen
 - Prüfer brauchen eine Berechtigung für das Schema und die Region. Bei einem Wechsel werden beide Personen benachrichtigt.
 - Für den Abschluss brauchen Sie ein Urteil zu jedem Pflichtpunkt. Änderungen der Prüfliste wirken sich auf laufende Prüfungen nicht aus.
 - Ein Foto an einem ausgestellten Bericht bleibt. Der Schluss kann geschrieben werden, bis der Bericht da ist, und danach nicht mehr.
-- **Berichtsaufbewahrung** zeigt ältere PDFs zur Prüfung. Geben Sie immer den Zweck und unter **Aufbewahren bis** ein künftiges Datum mit Uhrzeit an. Eine rechtliche Aufbewahrung braucht zusätzlich eine Grundlage und ein eigenes Enddatum mit Uhrzeit. Solange sie gilt, dürfen nur Aufbewahrungsberechtigte den Bericht öffnen.
+- **Berichtsaufbewahrung** zeigt ältere PDFs zur Prüfung. Bis zur Entscheidung werden sie nicht automatisch wegen Fristablaufs gelöscht. Geben Sie immer den Zweck und unter **Aufbewahren bis** ein künftiges Datum mit Uhrzeit an. Eine rechtliche Aufbewahrung braucht zusätzlich eine Grundlage und ein eigenes Enddatum mit Uhrzeit. Solange sie gilt, dürfen nur Aufbewahrungsberechtigte den Bericht öffnen.
 - Nach Ablauf werden das PDF und die eingefrorenen Namen entfernt; Nummer und Prüfsumme bleiben. Eine genehmigte Löschung geschieht sofort, sofern keine aktuelle rechtliche Aufbewahrung sie aufschiebt.

@@ -10,12 +10,13 @@ Sie sehen Ihren Urlaub, Ihre Schichten und Ihre Stempelzeiten. Führungskräfte 
 
 ## So geht es
 1. Zum Einstempeln öffnen Sie **Meine Stempeluhr** in der Gruppe **Tagesgeschäft** und drücken **Einstempeln**. **Pause beginnen**, **Pause beenden** und **Ausstempeln** folgen dem Tag; die heute und diese Woche gearbeiteten Minuten werden für Sie gezählt.
-2. Öffnen Sie unter **Konto** den Punkt **Mein Urlaub** und klicken Sie auf **Urlaub beantragen**. Wählen Sie **Art**, **Von** und **Bis**. Bei ganzen und halben Tagen zählen nur Arbeitstage. Für Stunden geben Sie zweimal dasselbe Datum und beide Uhrzeiten an.
+2. Öffnen Sie unter **Konto** den Punkt **Mein Urlaub** und klicken Sie auf **Urlaub beantragen**. Wählen Sie **Art**, **Von** und **Bis**. Für stundenweisen Urlaub wählen Sie unter **Ganzer Tag oder Stunden** den Wert **Stunden**, geben zweimal dasselbe Datum an und füllen **Ab der Stunde** und **Bis zur Stunde** aus. Bleibt **Ganzer Tag** ausgewählt, werden die Uhrzeiten ignoriert. Ohne Häkchen für einen halben Tag zählt dann ein ganzer Tag.
 3. Führungskräfte und der Inhaber finden **Heute im Urlaub** unter **Organisation** im Menü **Urlaub**. Öffnen Sie den Antrag und klicken Sie auf **Genehmigen** oder geben Sie einen **Grund** an und klicken Sie auf **Ablehnen**. Manche Arten brauchen zwei Genehmigungen. Nutzen Sie **Urlaubstage gewähren** für den Jahresurlaub und **Arbeitstage und Feiertage** für den Arbeitskalender.
 4. Im **Dienstplan** legen Führungskräfte und der Inhaber mit **Neue Schicht** Schichten an. Klicken Sie auf **In eine Schicht eintragen** und wählen Sie Person, Datum und Schicht. Sie können schon die nächste Woche planen. Die Tabelle zeigt die laufende Woche.
-5. Führungskräfte und der Inhaber können unter **Stempelzeiten** einen fehlenden Eintrag ergänzen. Klicken Sie auf **Stempelzeit berichtigen** und geben Sie einen **Grund** an.
+5. Führungskräfte und der Inhaber können unter **Stempelzeiten** einen fehlenden Eintrag ergänzen. Klicken Sie auf **Stempelzeit berichtigen** und wählen Sie die **Person**. Unter **Was** ist **Aus** voreingestellt. Wählen Sie den fehlenden Vorgang und füllen Sie **Wann** und **Grund** aus. Ein neuer Eintrag kommt hinzu, die bisherigen bleiben unverändert.
 
 ## Gut zu wissen
+- Bei ganzen und halben Tagen zählen nur Arbeitstage. Für einen halben Tag markieren Sie **Ab Mittag** oder **Bis Mittag**. Beachten Sie die Mindestdauer der Urlaubsart.
 - Für Tage, an denen Sie schon Urlaub beantragt oder genehmigt haben, können Sie keinen beantragen.
 - Öffnen Sie Ihren offenen oder genehmigten Antrag vor dem ersten Urlaubstag und klicken Sie auf **Zurückziehen**.
 - Wenn Sie Anträge genehmigen dürfen, können Sie im Antrag unter **Stellvertreter** eine Person wählen. Sie vertritt Sie nur während des genehmigten Urlaubs.

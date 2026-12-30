@@ -15,7 +15,7 @@ A lead is a sale before the quote: a company or a person who may buy, what it ma
 
 ## Moving it on
 1. Click **Move to a stage** and choose the stage it is in now.
-2. Click **Add an activity** for a call, meeting, e-mail, note or to-do. If the lead has a salesperson, they get a reminder when the daily check finds the activity due that day.
+2. Click **Add an activity** for a call, meeting, e-mail, note or to-do. For a reminder, set **Due**. If the activity is still open at that day's check, XL reminds the person listed as the lead's **Salesperson** when you added it.
 3. Click **Won** when it is won, or **Lost** with one of the reasons or your own words. **Reopen** puts it back in the stage it was in.
 
 ## Won

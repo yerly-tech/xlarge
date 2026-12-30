@@ -12,7 +12,7 @@ asks = ["filoya kamyonet eklemek", "34 ABC 123'ü kim sürüyor", "yakıt kaydı
 1. **Kurumsal** grubundan **Araçlar**'ı açın ve **Yeni araç**'a basın. **Plaka**, **Marka**, **Model**, **Model yılı** ve **Kilometre** yazın, **Yeni araç**'a basın.
 2. Aracın ekranında **Sürücü ata**, bir günden itibaren kimin sürdüğünü belirtir; önceki sürücü o gün bırakır. **Kim sürdü** herkesi listeler.
 3. **Deftere yaz**'a basıp **Yakıt**, **Bakım** veya **Muayene** seçin. Kilometreyi girin. Yakıt için **Litre** ve **Tutar** alanlarını, muayene için **Sonraki gün** alanını doldurun.
-4. Araç servise gidince **Servise al**'a, geri gelince **Yola döndü**'ye basın. Sahip ya da yönetici **Elden çıkar** ile aracı filodan çıkarabilir.
+4. Araç servise gidince **Servise al**'a, geri gelince **Yola döndü**'ye basın. Araç filodan kalıcı olarak çıkıyorsa sahip ya da yönetici **Elden çıkar**'a basar. **Elden çıkış günü** boşsa bugün kullanılır. Bu işlem sürücü atamasını da sona erdirir ve geri alınamaz.
 
 ## Bilmekte yarar var
 - Kilometre geri gitmez: son okumadan düşük bir kayıt reddedilir.

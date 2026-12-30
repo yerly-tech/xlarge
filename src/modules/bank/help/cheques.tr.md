@@ -17,8 +17,8 @@ Listede henüz sonuçlanmamış çekler vade sırasıyla görünür. Üstteki ad
 ## Ön numaralı çek defteri
 1. Sahip ya da yönetici banka hesabında **Çek yazdırma ayarları**'nı açar. **Ön numaralı çek defteri**'ni seçip sıradaki yaprak numarasını, alanların milimetre cinsinden konumlarını ve koçan yazdırma seçimini kaydeder.
 2. Verilen çek eklerken **Banka hesabı** alanında bu hesabı seçin.
-3. Hesapta **Çek defteri**'ni açıp **Çek grubunu yazdır**'ı seçin. İlk yaprak numarası önerilir; kâğıt başka numaradan başlıyorsa değiştirin. XL bu hesaptan verilen ve henüz yaprak atanmamış tüm çekleri vade sırasına göre numaralar.
-4. Deftere kayıtlı yaprağı iptal etmek için **Çek yaprağını iptal et**'i seçip numarasını girin. Yaprak defterde iptal edilmiş olarak kalır ve numarası bir daha kullanılmaz.
+3. Hesapta **Çek defteri**'ni açıp **Çek grubunu yazdır**'ı seçin. Önerilen ilk yaprak numarasını kâğıttakiyle karşılaştırın. Gerekirse düzeltin. Onayladığınızda XL bu hesaptan verilen ve henüz yaprak atanmamış tüm çekleri vade sırasına göre numaralar.
+4. Deftere kayıtlı yaprağı iptal etmek için **Çek yaprağını iptal et**'i seçip numarasını girin ve onaylayın. Yaprak defterde iptal edilmiş olarak kalır ve numarası bir daha kullanılmaz. Yaprağını iptal ettiğiniz çek sonraki gruba girmez ve yeni yaprak numarası almaz.
 
 ## Bilmeniz gerekenler
 - Alınan çek **Portföyde** başlar. Oradan **Bankada**, **Ciro edildi** ya da **İade edildi** olabilir; bankadaki çek **Tahsil edildi** ya da **Karşılıksız** olur.

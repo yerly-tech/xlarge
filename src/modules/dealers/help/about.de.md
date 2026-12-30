@@ -19,7 +19,7 @@ Ein Händler ist einer Ihrer Geschäftspartner, der Ihre Produkte verkauft. Sie 
 - Der Code gilt einmal, für 72 Stunden, und wird nur beim Erstellen angezeigt. Eine neue Einladung ersetzt eine noch nicht benutzte.
 - Der Preis eines Händlers ist der Katalogpreis abzüglich des Rabatts seiner Stufe; ein Händler kann nie einen eigenen Preis schicken.
 - Eine Bestellung, die einen Händler über sein Kreditlimit brächte, wird abgelehnt, und dem Händler wird gesagt, wie viel übrig ist. Offen sind seine unbezahlten Rechnungen und seine noch nicht berechneten Bestellungen.
-- **Verbindung beenden** stoppt Bestellungen über diese Verbindung. Das Archivieren unterbricht den Zugang bis zur Wiederherstellung des Händlers.
+- Sobald Sie **Verbindung beenden** bestätigen, werden Bestellungen darüber sofort gestoppt und ungenutzte Codes gelöscht. Das lässt sich nicht rückgängig machen. Geben Sie dem Händler für eine neue Verbindung mit **Einladung erstellen** einen neuen Code. Das Archivieren unterbricht den Zugang bis zur Wiederherstellung des Händlers.
 - Ein Produkt zu schließen nimmt es aus dem Katalog und aus neuen Bestellungen; sein Preis bleibt für das nächste Öffnen.
 - **Auf der öffentlichen Liste** setzt den Namen, die Stadt und die Stufe des Händlers auf die öffentliche Händlerliste. Die Liste hat keine Karte. Ein archivierter oder nicht gelisteter Händler steht nicht darauf. Die Seite zeigt keinen Preis.
 - Eine Website-Anfrage kann an einen Händler im selben Land gehen. Stadt oder Region, Stufe und offene Anfragen zählen bei der Auswahl. Der Händler kann im Portal annehmen oder ablehnen. Eine manuelle Zuweisung ist am Bildschirm noch nicht möglich.

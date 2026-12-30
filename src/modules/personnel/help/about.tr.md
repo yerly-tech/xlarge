@@ -17,7 +17,7 @@ Personel kartınızda iletişim ve eğitim bilgileriniz ile fotoğrafınız yer 
 ## Bilmekte yarar var
 - Personel kartını yalnız kişinin kendisi ve İK (yöneticiler ve sahip) görür. Rolü ne olursa olsun başka kimse görmez.
 - Çalışan kartında **Notlar (İK)** bölümünü yalnız İK okuyabilir ve değiştirebilir.
-- Ana ekrandaki **Bu haftanın doğum günleri** bölümünde bugünden başlayarak yedi günün doğum günleri ad ve günle gösterilir. Doğum yılı görünmez.
+- Ana ekrandaki **Bu haftanın doğum günleri** bölümünü tüm çalışanlar görür. Bugünden başlayarak yedi gün içinde doğum günü olanların adı ve doğum günü listelenir. Doğum yılı gösterilmez.
 - Acil durum kişisi başka birinin verisidir: kişi ayrıldıktan sonraki gece silinir, ayrılmış biri için yazılmaz.
 - Kişi silindiğinde personel kartındaki her şey, fotoğraf da gider. Fotoğraf, çekildiği yer ve makine bilgisi olmadan saklanır.
 - Kan grubu sağlık verisidir ve iş sağlığı ve güvenliğinde durur; yalnız sahibin adlarıyla seçtiği sağlık verisi okuyucuları okur.

@@ -13,9 +13,9 @@ Anybody who signs in reports an **incident** — an injury, a near miss or damag
 2. A manager opens it in **Incidents** (the **Quality** group) and presses **Start the investigation**, naming who investigates.
 3. The investigator or a manager chooses **Write the causes**. If the business uses work orders, **Add an action** opens one for each action. Assigning a person is optional.
 4. When every action's work order is closed or cancelled, a manager presses **Close**. **Reopen** brings it back, with a reason.
-5. In **Risk register**, a manager or the owner uses **New risk** to rate likelihood and severity from 1 to 5 before and after controls. The risk owner or a manager can press **Review** to record the review and set the next date.
+5. In **Risk register**, a manager or the owner uses **New risk** to rate likelihood and severity from 1 to 5 before and after controls. **Owner** defaults to the person creating the risk and **Review every (months)** to 12. The risk owner or a manager records the review with **Review**. XL adds that interval to the review date to set the next one.
 
 ## Good to know
 - Who was hurt and how is health data. Only the **health readers** see it: people the owner names one by one in **Health readers** (the **System** group). A manager does not see it, nor does the owner unless they name themself. Every name added or taken off is kept in the record of changes; the record never holds anybody's injury, only the incident's number.
 - While nobody is named, the details can be written and nobody reads them; the incident says so.
-- Scores are likelihood times severity. Low is up to 4, medium up to 12 and high above 12. Under **Review**, select **Due within a week** and press **Show**. Overdue risks are included. The risk owner gets one alert per due date.
+- Scores are likelihood times severity. Low is up to 4, medium up to 12 and high above 12. Under **Review**, select **Due within a week** and press **Show**. Overdue risks are included. The risk owner gets one alert per due date when the review is a week or less away.

@@ -10,7 +10,7 @@ WhatsApp zeigt die Nachrichten eines Kunden am Lead, zu dem die Nummer gehört, 
 
 ## Einrichten
 1. Im Menü unter **System** **WhatsApp** öffnen.
-2. Eine Führungskraft oder der Inhaber setzt das Häkchen bei **Eingeschaltet**. Tragen Sie die HTTPS-Adresse unter **Öffentliche Adresse dieses Servers** ein. Übernehmen Sie von Meta **Telefonnummer-ID**, **Zugriffstoken**, **App-Geheimnis** und **Prüftoken**. Klicken Sie auf **Speichern**.
+2. Eine Führungskraft oder der Inhaber setzt das Häkchen bei **Eingeschaltet**. Tragen Sie die HTTPS-Adresse unter **Öffentliche Adresse dieses Servers** ein. Übernehmen Sie von Meta **Telefonnummer-ID**, **Zugriffstoken** und **App-Geheimnis**. Legen Sie das **Prüftoken** selbst fest und tragen Sie denselben Wert in den Webhook-Einstellungen bei Meta ein. Klicken Sie auf **Speichern**.
 3. Nach dem Speichern bleiben Token und App-Geheimnis verborgen. Kann der Server sie nicht sicher speichern, fehlt das Einrichtungsformular. Bei ausgeschalteter Verbindung ist **Auf WhatsApp schreiben** verfügbar, wenn eine Telefonnummer vorliegt.
 
 ## Wer bezahlt

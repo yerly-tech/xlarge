@@ -17,7 +17,7 @@ You can give a customer a link to a page where they see their own samples, repor
 
 ## Good to know
 - When the laboratory issues a PDF, **Download as PDF** gives the customer the exact file for the latest issued revision. The filename includes the report number and revision. Before the first issue, the sample page says that no report is available yet.
-- **My account** shows orders, delivery status and addresses. Customers can use **Add an address**. The list lacks the details needed to change an address or make it the default. **Your quotes** and **Your invoices** are separate.
+- **My account** shows orders, delivery status and addresses. Customers can use **Add an address**. **Your quotes** and **Your invoices** are separate.
 - A link is shown only once and cannot be shown again. If it is lost, issue a new one.
 - Each company can have one active link per customer. A new link replaces the old one and ends access through it.
 - A link holds for ninety days; then issue a new one.

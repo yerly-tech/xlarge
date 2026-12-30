@@ -16,10 +16,10 @@ Ordnen Sie Eingänge Kundenrechnungen zu. Wenn Sie den Einkauf hier führen, kö
 5. Für eine Zeile ohne Bezug zu einer Rechnung klicken Sie auf **Beiseitelegen**; **Wieder öffnen** holt sie zurück.
 
 ## Gut zu wissen
-- Eine bestätigte Zuordnung erfasst eine Zahlung per **Überweisung** auf der Rechnung, mit der Zeilen-ID der Bank oder ersatzweise der Beschreibung. **Zuordnung aufheben** storniert diese Zahlung und öffnet die Zeile wieder. Wurde von dieser Zahlung schon etwas erstattet, lässt sich die Zuordnung nicht mehr aufheben.
+- Eine bestätigte Zuordnung erfasst eine Zahlung per **Überweisung** auf der Rechnung, mit der Zeilen-ID der Bank oder ersatzweise der Beschreibung. Erfassen Sie die Zahlung nicht noch einmal auf der Rechnung. **Zuordnung aufheben** storniert diese Zahlung und öffnet die Zeile wieder. Wurde von dieser Zahlung schon etwas erstattet, lässt sich die Zuordnung nicht mehr aufheben.
 - Eine Zeile, deren Bank-ID für das Konto schon erfasst ist, wird nicht doppelt angelegt.
 - XL prüft die Länge und die Prüfziffern der IBAN.
-- Mit **Sammelzuordnung** versuchen Inhaber oder Manager für jede offene Zeile den besten Vorschlag, sofern er die **Mindestpunktzahl** erreicht.
+- Bei **Sammelzuordnung** geben Inhaber oder Manager die **Mindestpunktzahl** ein und bestätigen. XL nimmt für jede offene Zeile den besten Vorschlag, der diese Punktzahl erreicht, und erfasst die Zahlung auf der Rechnung. Schlägt eine Zuordnung fehl, werden die übrigen weiterbearbeitet.
 - Für CSV, CAMT.053 oder MT940 klicken Sie auf **Auszugsdatei laden**. Wählen Sie Konto und **Dateiformat** und fügen Sie den Text unter **Auszug** ein. Eine schon erfasste Zeile wird übersprungen, und der Bildschirm sagt, wie viele hinzugefügt und wie viele übersprungen wurden. Schreibt die Bank in jede Zeile dieselbe Referenz (NONREF, 0, 9999999999), wird eine Zeile an Tag, Betrag, Text und ihrem Platz unter gleichen Zeilen erkannt. Ein Betrag wird halb auf die Stellen der Währung gerundet.
 - Eine MT940-Datei muss aufgehen: Anfangssaldo und Zeilen ergeben Seite für Seite den Schlusssaldo. Sonst wird nichts geladen, und die Meldung nennt den Auszug und die Differenz.
 - **Abgleichsregeln** zeigt nur die Liste. Regeln anzulegen oder ihre Vorschläge zu bestätigen ist hier noch nicht möglich.

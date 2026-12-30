@@ -10,7 +10,7 @@ An **emergency plan** is what to do for one **Hazard** (a fire, an earthquake, a
 
 ## How to do it
 1. Open **Emergency plans** in the **Quality** group and press **New plan**.
-2. After a drill, open the plan and click **Log a drill**. Enter the date, **How many took part** and **What was learnt**. The latest drill date sets the next due date.
+2. After a drill, open the plan and click **Log a drill**. Enter the date, **How many took part** and **What was learnt**. XL adds the plan's interval in months to the latest drill date. Entering an earlier drill later does not move the next date.
 3. Under **Emergency contacts**, click **New contact**. Enter the name and number and choose **Kind**. Choose a **Plan** if the number is just for that plan.
 
 ## The crisis centre

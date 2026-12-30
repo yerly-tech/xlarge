@@ -12,7 +12,7 @@ A **vehicle** is a car, van or lorry of the business: its plate, make, model and
 1. Open **Vehicles** in the **Organisation** group and press **New vehicle**. Give its **Plate**, **Make**, **Model**, **Year** and **Odometer (km)**, and press **New vehicle**.
 2. On the vehicle's screen, **Give a driver** names who drives it from a day; whoever drove it before stops that day. **Who drove it** lists everybody.
 3. **Add to the logbook**: **Fuel** with its **Litres** and **Amount**, **Maintenance**, or an **Inspection** with the date under **Next due**. The odometer is written each time.
-4. Use **Take for service** and **Back on the road** for workshop visits. The owner or a manager can remove the vehicle from the fleet with **Retire**.
+4. Use **Take for service** and **Back on the road** for workshop visits. If the vehicle is leaving the fleet permanently, the owner or a manager selects **Retire**. A blank **Retired on** means today. This ends the driver assignment too and cannot be undone.
 
 ## Good to know
 - The odometer never goes back: an entry below the last reading is refused.

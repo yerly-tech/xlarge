@@ -16,7 +16,7 @@ asks = ["eine Urlaubsart anlegen", "Urlaub mit seinem Dokument gewähren", "Kart
 5. Führungskräfte und der Inhaber öffnen **Wer ist wo** unter **Organisation**. Nutzen Sie **Wöchentlicher Ort** für einen Wochentag (**1** ist Montag) und **Arbeitsort** für eine Ausnahme an einem bestimmten Tag.
 
 ## Gut zu wissen
-- Jahresurlaub, Krankheit, Heiratsurlaub, Trauerurlaub, Mutterschaftsurlaub, Vaterschaftsurlaub, Stillzeit, unbezahlter Urlaub und Ausgleichsurlaub sind voreingestellt. Auf diesem Bildschirm können Sie keine Art abschalten.
+- Jahresurlaub, Krankheit, Heiratsurlaub, Trauerurlaub, Mutterschaftsurlaub, Vaterschaftsurlaub, Stillzeit, unbezahlter Urlaub und Ausgleichsurlaub sind voreingestellt. Für Jahresurlaub sind anfangs zwei Freigaben vorgesehen. Eine Art lässt sich weder löschen noch mit einem anderen Schlüssel versehen. Auf diesem Bildschirm können Sie keine Art abschalten.
 - Für **Mindesttage je Antrag** und **Tage im Jahr** sind jeweils Werte von 0 bis 366 erlaubt.
 - Jeder, der die Anwesenheit öffnen darf, kann **Urlaubsarten** und den **Kiosk** öffnen; eine Art anlegen, Urlaub gewähren, eine Karte oder PIN setzen und die Tafel **Wer ist heute wo** sind für einen Manager und den Eigentümer.
 - Eine Karte ohne PIN genügt; eine Karte mit PIN braucht sie. Eine unbekannte Karte, eine Person ohne aktive Karte oder eine falsche PIN schreibt nichts und wird mit **Diese Karte oder PIN kennt dieser Arbeitsbereich nicht.** abgelehnt; eine Angabe ohne Karte und ohne PIN für eine Person, die noch keine hat, mit **Geben Sie eine Karte, eine PIN oder beides an.**, und eine PIN, die nicht vier bis zwölf Ziffern hat, mit **Eine PIN hat vier bis zwölf Ziffern.**

@@ -19,7 +19,7 @@ A dealer is one of your partners who sells your products. You choose which produ
 - The code is good once, for 72 hours, and is shown only when it is made. A new invitation replaces one not yet used.
 - A dealer's price is the catalog price less its tier's discount; the dealer can never send a price of its own.
 - An order that would take a dealer past its credit limit is refused, and the dealer is told how much is left. What a dealer owes is its open invoices and its orders not yet invoiced.
-- **End the link** stops orders through that link. Archiving pauses access until you restore the dealer.
+- Confirming **End the link** immediately stops orders through that link and deletes any unused code. You cannot undo this. To reconnect the dealer, give them a new code with **Make an invitation**. Archiving pauses access until you restore the dealer.
 - Closing a product takes it out of the catalog and out of new orders; its price stays for when you open it again.
 - Tick **On the public list** to put the dealer's name, city and tier on the public reseller list. The list has no map. An archived dealer, or one that is not listed, is not on it. The page shows no price.
 - A website enquiry can go to a dealer in the same country. City or province, tier and open enquiries help decide which one. The dealer can accept or decline in the portal. You cannot choose a dealer for the enquiry on screen yet.

@@ -18,3 +18,4 @@ Eylül 2024 dönemi ve sonraki dönemler için Ba-Bs formları verilmez.
 ## Bilmeniz gerekenler
 - Bu ekranda berat imzalayamazsınız.
 - Gönder düğmesi yoktur. Bu ekrandaki indirme mizandır ve kontör çekmez.
+- Ay açıkken yeni kayıtlarla toplamlar değişebilir. Ay kapandıktan sonra mizanı yeniden alın.

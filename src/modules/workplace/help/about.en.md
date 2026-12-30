@@ -10,7 +10,7 @@ A **menu** is a day's breakfast, lunch or dinner. Each person says **I will eat*
 
 ## How to do it
 1. Open **Cafeteria** in the **Organisation** group. **New menu** writes a day's soup, main course, side and dessert; one a day and a meal.
-2. Open the menu for the day. **Will eat** shows the count. Press **I will eat** or **I will not eat** before the cut-off (10:00 by default). Managers and the owner can change it under **Cut-off hour**.
+2. Open the menu for the day. **Will eat** shows the count. If you want a meal, press **I will eat** before the cut-off (10:00 by default). Only then does **I will not eat** appear. Use it before the cut-off if you change your mind. If you do not want a meal, no action is needed. Managers and the owner can change the cut-off under **Cut-off hour**.
 3. **Catering**: **New catering** for a day, with its supplier, heads and the cost each. The month's heads and cost are on top; pick another month with **Month**.
 4. **Cleaning**: **New area**, then **New task** (once, every day, week or month, for an employee or anybody). The board shows what is overdue and due today.
 5. Open a task and press **Done**, with a note. Each time it is done is kept.
@@ -18,5 +18,5 @@ A **menu** is a day's breakfast, lunch or dinner. Each person says **I will eat*
 ## Good to know
 - After the cut-off a mark cannot be changed: the kitchen has counted.
 - Whoever may change menus sees who will eat; everybody sees how many.
-- A one-off task is due the day it is created. Others are due one interval after creation or the last completion.
+- A one-off task is due the day it is created. Other tasks fall due a day, a week or a month after creation or the last completion, depending on the schedule.
 - Changing the schedule or person keeps the history.

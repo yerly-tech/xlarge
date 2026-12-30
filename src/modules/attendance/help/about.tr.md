@@ -10,12 +10,13 @@ Kendi izinlerinizi, vardiyalarınızı ve mesai kayıtlarınızı görebilirsini
 
 ## Nasıl yapılır
 1. Giriş yapmak için **Ana iş süreçleri** grubundan **Mesaim**'i açın ve **Giriş yap**'a basın. **Molaya çık**, **Moladan dön** ve **Çıkış yap** günü izler; bugün ve bu hafta çalışılan dakikalar sizin için sayılır.
-2. **Hesap** grubunda **İznim**'i açıp **İzin iste**'ye basın. **Tür**, **Başlangıç** ve **Bitiş** bilgilerini seçin. Tam ve yarım günlerde yalnızca çalışma günleri sayılır. Saatlik izin için iki tarihi de aynı seçip başlangıç ve bitiş saatlerini yazın.
+2. **Hesap** grubunda **İznim**'i açıp **İzin iste**'ye basın. **Tür**, **Başlangıç** ve **Bitiş** bilgilerini seçin. Saatlik izin için **Tam gün ya da saat** alanında **Saat**'i seçin. İki tarihi aynı yapıp **Başlangıç saati** ve **Bitiş saati** alanlarını doldurun. **Tam gün** seçili kalırsa yazdığınız saatler dikkate alınmaz ve yarım gün işaretlemediyseniz tam gün sayılır.
 3. Yöneticiler ve çalışma alanı sahibi **Kurumsal** grubunda **İzinler**'i açıp **Bugün izinde** listesini görebilir. İsteği açıp **Onayla**'ya basın ya da **Gerekçe** yazıp **Reddet**'e basın. Bazı izinler iki onay gerektirir. Yıllık izin için **İzin günü tanımla**'yı, çalışma takvimi için **Çalışma günleri ve tatiller**'i kullanın.
 4. **Vardiya planı**'nda yöneticiler ve çalışma alanı sahibi **Yeni vardiya** ile vardiya oluşturabilir. **Vardiyaya yaz**'a basıp kişiyi, tarihi ve vardiyayı seçin. Tabloda bu hafta görünse de gelecek haftanın tarihlerini girebilirsiniz.
-5. Yöneticiler ve çalışma alanı sahibi **Mesai kayıtları**'nda eksik kaydı ekleyebilir. **Mesaiyi düzelt**'e basıp **Gerekçe** yazın.
+5. Yöneticiler ve çalışma alanı sahibi **Mesai kayıtları**'nda eksik kaydı ekleyebilir. **Mesaiyi düzelt**'e basın. **Kişi**'yi seçin. **Ne** alanında başlangıçta **Çıkış** seçilidir. Eksik kaydın türünü seçip **Ne zaman** ve **Gerekçe** alanlarını doldurun. Yeni bir kayıt eklenir, eskiler değişmez.
 
 ## Bilmekte yarar var
+- Tam ve yarım günlerde yalnızca çalışma günleri sayılır. Yarım gün izin için **Öğleden sonra başlar** ya da **Öğlen biter** kutusunu işaretleyin. İzin türü için belirlenen en az gün sayısına dikkat edin.
 - Zaten izin istediğiniz ya da onaylanmış izninizin olduğu günler için izin isteyemezsiniz.
 - Bekleyen ya da onaylanan isteğinizi iznin ilk gününden önce açıp **Geri çek**'e basabilirsiniz.
 - Onay yetkiniz varsa izin isterken **Vekil** seçebilirsiniz. Vekil yalnızca onaylı izniniz süresince sizin yerinize karar verir.

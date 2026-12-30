@@ -16,7 +16,7 @@ Bir **öneri** adınızla ya da adınız olmadan gönderilir. Bir **anket**, iki
 5. Herkes açık bir anketi kendi ekranında bir kez yanıtlar. Sonuçlar en az beş kişi yanıtlayınca yöneticiye görünür.
 
 ## Bilmekte yarar var
-- İsimsiz öneri kendi listenizde görünmez. Öneriyle ilgili bildirim almazsınız.
+- İsimsiz öneride hesabınız ya da öneriyi nereden gönderdiğiniz kaydedilmez. Bu yüzden öneri kendi listenizde görünmez ve bildirim almazsınız.
 - Anket yanıtları isimsiz kaydedilir. İkinci kez yanıt verilmemesi için katılım ayrı tutulur.
 - Bir ankette en çok on iki soru olur. Yönetici veya çalışma alanı sahibi **Kapat** ile anketi hemen bitirebilir. Yanıtlar saklanır.
 - Çalışan anketlerinin herkese açık bağlantısı yoktur. Herkese açık anketlere günde en çok kırk yanıt verilebilir. Bu ekranlarda henüz böyle bir anket oluşturamazsınız.

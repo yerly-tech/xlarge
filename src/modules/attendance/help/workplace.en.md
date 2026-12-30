@@ -16,7 +16,7 @@ asks = ["add a leave type", "grant leave with its document", "set up the kiosk b
 5. Managers and the owner open **Who is where** under **Organisation**. Use **Weekly place** for a weekday (**1** is Monday) and **Where they work** for an exception on a specific day.
 
 ## Good to know
-- Annual, sick, marriage, bereavement, maternity, paternity, breastfeeding, unpaid and compensatory leave are already set up. You cannot switch a type off on this screen.
+- Annual, sick, marriage, bereavement, maternity, paternity, breastfeeding, unpaid and compensatory leave are already set up. Annual leave starts with two approvals. You cannot delete a type or change its key. You cannot switch a type off on this screen.
 - **Least days per request** and **Days a year** must each be between 0 and 366.
 - Anyone who may open attendance can open **Leave types** and the **Kiosk**; adding a type, granting leave, setting a badge or PIN and the **Who is where today** board are for a manager and the owner.
 - A badge with no PIN is enough; a badge that has a PIN needs it. An unknown badge, a person with no active badge or a wrong PIN writes nothing and is refused with **That badge or PIN is not one this workspace knows.**; a setting with neither a badge nor a PIN for a person who has none yet is refused with **Give a badge, a PIN, or both.**, and a PIN that is not four to twelve digits with **A PIN is four to twelve digits.**

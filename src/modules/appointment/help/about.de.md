@@ -9,7 +9,7 @@ asks = ["einen Termin für einen Kunden buchen", "Kunden online buchen lassen", 
 Jede Terminart hat eine feste Dauer, etwa für eine Probenabgabe. Öffnen Sie die Art und prüfen Sie unter **Heutige Zeitfenster** die Spalte **Freie Plätze**.
 
 ## So geht es
-1. Eine Führungskraft oder der Inhaber kann unter **Terminarten** auf **Neue Art** klicken. Füllen Sie **Name**, **Minuten**, **Wie viele gleichzeitig**, **Von** und **Bis** aus. Unter **Tage (1 Montag bis 7 Sonntag)** steht 1-5 für Montag bis Freitag. Leer gelten die Arbeitstage.
+1. Eine Führungskraft oder der Inhaber kann unter **Terminarten** auf **Neue Art** klicken. Füllen Sie **Name**, **Minuten**, **Wie viele gleichzeitig**, **Von** und **Bis** aus. Unter **Tage (1 Montag bis 7 Sonntag)** steht 1-5 für Montag bis Freitag. Bleibt das Feld leer, gelten die Arbeitstage. Die Termine beginnen zur Öffnungszeit und folgen im gewählten Abstand aufeinander. Nur Termine, die spätestens zur Schließzeit enden, erscheinen in der Liste.
 2. Öffnen Sie **Termine** in der Gruppe **Kaufmännisch** und klicken Sie auf **Neuer Termin**: **Art**, **Kunde**, **Beginn** (ein Zeitfenster dieser Art). **Wer übernimmt** ist optional.
 3. Im Termin: **Erledigt**, **Nicht erschienen** oder **Absagen**; ein abgesagter gibt seinen Platz frei.
 

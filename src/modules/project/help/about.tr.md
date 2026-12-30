@@ -16,7 +16,7 @@ Yöneticiler ve çalışma alanı sahibi proje açabilir, düzenleyebilir, kapat
 ## Panodaki görevler
 1. **Görev ekle**'ye tıklayın, adını yazın ve kimin yapacağını biliyorsanız ona verin. Zilinden haber alır.
 2. Pano **Yapılacak**, **Yapılıyor** ve **Bitti** sütunlarını yan yana gösterir; telefonda alt alta.
-3. Görevi açın. Başka bir sütuna taşımak için **Durum**'a tıklayın.
+3. Görevi açın. Başka bir sütuna taşımak için **Durum**'a tıklayın. Görevin beklediği başka bir görev açıksa **Bitti** seçilemez. Yinelenen görevi bitirdiğinizde tekrar süresi dolmadıysa bir sonraki görev açılır.
 
 ## Saat yazmak
 1. **Zaman çizelgem**'i açıp **Saat yaz**'a tıklayın ya da görevi açıp orada **Saat yaz**'a tıklayın.
@@ -25,7 +25,8 @@ Yöneticiler ve çalışma alanı sahibi proje açabilir, düzenleyebilir, kapat
 
 ## Bilmekte yarar var
 - Projede biten ve geciken görevleri, kişi başına planlanan ve yazılan saatleri görebilirsiniz.
-- **Saatleri faturala** için satış siparişi oluşturabilmeniz gerekir. Burada açtığınız projede **Müşteri** ve **Saat ücreti** bilgilerini girin. **Hizmet** olarak hizmet türünde bir ürün seçin.
-- Seçtiğiniz güne kadar faturalanmamış saatler bu ücretle tek bir taslak satış siparişine aktarılır. Her görev ayrı bir satırdır. Faturalanan saatler değiştirilemez. Sipariş iptal edilirse saatler yeniden faturalanabilir.
-- Proje satış siparişindeki bir hizmet satırından açıldıysa fatura oluşturabilmeniz gerekir. Her saat kaydı, siparişteki fiyatla taslak faturaya ayrı bir satır olarak eklenir.
+- Burada açtığınız bir projenin saatlerini faturalamak için satış siparişi oluşturabilmeniz gerekir. **Müşteri** ve **Saat ücreti** bilgilerini girin. **Hizmet** olarak hizmet türünde bir ürün seçin. **Saatleri faturala**'ya basın. **Şu güne kadar** alanına son günü girip onaylayın. Boş bırakırsanız bugün dahil edilir.
+- Seçtiğiniz güne kadar faturalanmamış saatler bu ücretle tek bir taslak satış siparişine aktarılır. Her görev ayrı bir satırdır.
+- Proje satış siparişindeki bir hizmet satırından açıldıysa fatura oluşturabilmeniz gerekir. Seçtiğiniz güne kadar faturalanmamış her saat kaydı, siparişteki fiyatla taslak faturaya ayrı bir satır olarak eklenir.
+- Faturalanan saatler değiştirilemez. Sipariş iptal edilirse ya da bu saatlerin yer aldığı taslak fatura silinirse saatler yeniden faturalanabilir.
 - **Yapılıyor**'da görev varken proje kapatılamaz; kapalı projeye yeni görev ya da saat yazılmaz.

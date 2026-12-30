@@ -18,4 +18,4 @@ The **training catalogue** lists what people are trained in; **Trainings and cer
 - The person and their manager are notified when expiry is within thirty days and again after expiry.
 - Recording it again adds another entry. There is no way to replace an incorrect record on screen yet.
 - A staff card shows the person's trainings, certificates and badges.
-- A person can hold the same badge only once.
+- A person can hold the same badge only once. If a badge is renamed, earlier awards show the new name too.

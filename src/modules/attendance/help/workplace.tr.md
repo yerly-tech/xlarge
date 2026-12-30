@@ -16,7 +16,7 @@ asks = ["izin türü eklemek", "belgesiyle izin tanımlamak", "kiosk kartını y
 5. Yöneticiler ve çalışma alanı sahibi **Kurumsal** grubunda **Kim nerede**'yi açar. Haftanın belli bir günü için **Haftalık yer**'i (**1** pazartesidir), tek bir tarihe özel değişiklik için **Nerede çalışır**'ı kullanın.
 
 ## Bilmekte yarar var
-- Yıllık izin, hastalık, evlilik, ölüm, doğum, babalık, süt, ücretsiz izin ve telafi izni hazır gelir. Bu ekranda izin türünü kapatamazsınız.
+- Yıllık izin, hastalık, evlilik, ölüm, doğum, babalık, süt, ücretsiz izin ve telafi izni hazır gelir. Başlangıçta yıllık izin iki onay gerektirir. İzin türü silinemez, anahtarı değiştirilemez. Bu ekranda türü kapatamazsınız.
 - **İstek başına en az gün** ve **Yıllık gün** için 0 ile 366 arasında birer değer girin.
 - Devamı açabilen herkes **İzin türleri**'ni ve **Kiosk**'u açabilir; tür eklemek, izin tanımlamak, kart ya da PIN tanımlamak ve **Bugün kim nerede** ekranı bir yönetici ile sahibinindir.
 - PIN'i olmayan bir kart yeterlidir; PIN'i olan bir kart onu ister. Bilinmeyen bir kart, etkin kartı olmayan bir kişi ya da yanlış bir PIN hiçbir şey yazmaz ve **Bu kartı ya da PIN'i bu çalışma alanı tanımıyor.** ile reddedilir; henüz kartı olmayan bir kişiye ne kart ne PIN verilmesi **Bir kart, bir PIN ya da ikisini birden verin.** ile, dört ile on iki rakam olmayan bir PIN **PIN dört ile on iki rakamdır.** ile reddedilir.

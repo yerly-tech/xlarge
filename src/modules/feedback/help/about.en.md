@@ -16,7 +16,7 @@ A **suggestion** is sent with your name or without one. A **survey** is a few qu
 5. Everybody answers an open survey once on its screen. Its results show to a manager once five have answered.
 
 ## Good to know
-- An unnamed suggestion does not appear in your own list. You get no updates about it.
+- For an unnamed suggestion, XL records neither your account nor where you sent it from. It stays out of your list and you get no updates.
 - Survey answers are stored without names. A separate record of participation prevents a second response.
 - A survey has at most twelve questions. A manager or the owner can use **Close** to end it immediately. Answers are kept.
 - Staff surveys have no public link. Public surveys take up to forty answers a day, but you cannot create one on these screens yet.

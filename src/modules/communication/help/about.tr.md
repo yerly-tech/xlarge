@@ -16,4 +16,4 @@ asks = ["herkese kantinin erken kapandığını duyur", "bir departmana duyuru y
 ## Bilmekte yarar var
 - Herkes, herkese yapılan, kendi departmanına ve ekiplerine yapılan duyuruları görür.
 - Bir duyuruyu ilk açış okundu sayılır, bir kez.
-- Duyuruyu yazan kişi, yönetici veya çalışma alanı sahibi **Sabitlendi** seçimini değiştirebilir. Metni ya da tarihleri düzeltmek için **Geri çek**'e basıp yeni bir duyuru yayımlayın.
+- Duyuruyu yazan kişi, yönetici veya çalışma alanı sahibi **Sabitlendi** seçimini değiştirebilir. Metni ya da tarihleri düzeltmek için **Geri çek**'e basıp yeni bir duyuru yayımlayın. Geri çekilen duyuru silinmez.

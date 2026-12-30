@@ -11,11 +11,11 @@ Eine **Anlage** ist etwas, das dem Unternehmen gehört und jahrelang genutzt wir
 ## So geht es
 1. Öffnen Sie **Anlagen** in der Gruppe **Kaufmännisch** und drücken Sie **Neue Anlage**. Geben Sie **Code**, **Name**, **Art**, **Angeschafft am**, **Anschaffungskosten**, **Restwert** und **Nutzungsdauer (Monate)** an und drücken Sie **Neue Anlage**.
 2. Auf dem Bildschirm der Anlage gibt **Übergeben** sie ab einem Tag einer Mitarbeiterin oder einem Mitarbeiter; wer sie hatte, gibt sie an diesem Tag zurück. **Zurücknehmen** beendet die Verwahrung. **Wer sie hatte** listet alle, von wann bis wann.
-3. Für Reparaturen wählen Sie **Zur Reparatur** und danach **Wieder im Einsatz**. Mit **Ausmustern** kann der Inhaber oder ein Manager das Ende der Nutzung eintragen.
+3. Für Reparaturen wählen Sie **Zur Reparatur** und danach **Wieder im Einsatz**. Endet die Nutzung endgültig, wählt der Inhaber oder ein Manager **Ausmustern** und gibt das Datum an. Das beendet auch die Verwahrung und lässt sich nicht rückgängig machen.
 4. **Abschreibungsplan** zeigt sie Monat für Monat: was jeder Monat abschreibt, was bis dahin abgeschrieben ist, was sie dann wert ist und welche Monate gebucht sind.
 
 ## Gut zu wissen
-- Die Abschreibung beginnt im Monat nach der Anschaffung. Der Plan verteilt die Kosten abzüglich Restwert auf die Nutzungsdauer und gleicht Rundungsdifferenzen aus.
+- Die Abschreibung beginnt im Monat nach der Anschaffung. Der Plan verteilt die Kosten abzüglich Restwert auf die Nutzungsdauer. Der letzte noch nicht gebuchte Monat erhält den Restbetrag, damit die Summe trotz Rundung stimmt.
 - XL meldet die Abschreibung des Vormonats im Nachtlauf einmal je Anlage. Die Konten hängen von der Anlageart ab (Vorgabe 770 und 257). Für einen abgelaufenen Monat können Inhaber und Manager unter **Anlagearten** auf **Abschreibung eines Monats buchen** klicken.
 - Die Abschreibung endet mit Beginn des Monats der Ausmusterung. Nach der ersten Buchung können Sie nur noch Name und Notiz ändern. Nach der Ausmusterung sind keine Änderungen mehr möglich.
 - Innerhalb eines Unternehmens spielt die Großschreibung beim Code keine Rolle. DB-001 und db-001 sind dieselbe Anlage.
