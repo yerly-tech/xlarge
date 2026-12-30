@@ -10,13 +10,13 @@ Was schiefgegangen ist, wird als Vorfall oder Abweichung erfasst, untersucht und
 
 ## So geht es
 1. Öffnen Sie im Menü unter **Qualität** den Eintrag **Vorfälle** und klicken Sie auf **Vorfall melden**; tragen Sie **Titel**, **Beschreibung**, **Schwere** und **Geschehen am** ein und speichern Sie.
-2. Ist er klein, klicken Sie auf seiner Seite auf **Vorfall schließen** und füllen **Was getan wurde oder warum** aus. Sonst klicken Sie auf **Zur Abweichung erheben**.
+2. Ist der Vorfall erledigt, klicken Sie auf **Vorfall schließen** und füllen **Was getan wurde oder warum** aus. Für eine Untersuchung wählen Sie **Zur Abweichung erheben**.
 3. Um direkt eine Abweichung zu eröffnen, klicken Sie unter **Abweichungen** auf **Neue Abweichung**.
 4. Wählen Sie auf ihrer Seite **Verantwortlich** und klicken Sie auf **Untersuchung beginnen**.
 5. Danach klicken Sie auf **Schließen oder stornieren**, füllen **Ergebnis** und **Was getan wurde oder warum** aus und bestätigen.
 
 ## Gut zu wissen
-- Eine fehlgeschlagene Prüfung und ein Laborergebnis außerhalb der Spezifikation eröffnen selbst eine Abweichung; **Herkunft** zeigt, woher sie kommt.
+- Eine fehlgeschlagene Prüfung eröffnet automatisch eine Abweichung. Das gilt auch, wenn eine angebundene Laboranwendung ein Ergebnis außerhalb der Spezifikation meldet. **Herkunft** zeigt den Auslöser.
 - Ein Vorfall wird einmal erhoben; die Abweichung übernimmt Beschreibung und Schwere.
 - Geschlossen wird eine Abweichung nur, während sie untersucht wird. Stornieren können nur Inhaber oder Manager.
 - Solange eine Abweichung offen ist, werden Titel, Beschreibung, Schwere und Verantwortlich per Klick auf den Wert korrigiert.

@@ -6,21 +6,21 @@ title = "Serviceeinsätze beim Kunden"
 screens = ["service.jobs", "service.job", "service.days", "service.today"]
 asks = ["wie plane ich einen Serviceeinsatz", "wie schließt ein Techniker einen Einsatz ab", "woher kommen die Teile eines Einsatzes", "wie wird ein Serviceeinsatz berechnet"]
 +++
-Ein Serviceeinsatz ist Arbeit beim Kunden: für eine Zeit geplant, einem Techniker gegeben, mit den Teilen, die er verwendet, und den Stunden, die er arbeitet, einmal mit einer Notiz abgeschlossen und einmal berechnet.
+Ein Serviceeinsatz erfasst den Kundenbesuch, den Techniker, die verwendeten Teile und die Arbeitszeit.
 
 ## Einen Einsatz planen
-1. Öffnen Sie im Menü unter **Vertrieb** die **Serviceeinsätze** und klicken Sie auf **Einsatz planen**.
-2. Wählen Sie den **Kunden**, wofür er **Geplant für** ist, den **Techniker**, und schreiben Sie, **Was zu tun ist**. Der Einsatzort ist die Adresse des Kunden, wenn Sie keine andere angeben.
-3. Der Techniker erfährt es über seine Glocke. **Umplanen** gibt dem Einsatz eine andere Zeit oder einen anderen Techniker; beide erfahren es.
+1. Der Inhaber oder ein Manager öffnet unter **Kaufmännisch** die **Serviceeinsätze** und klickt auf **Einsatz planen**.
+2. Füllen Sie **Kunde**, **Geplant für** und **Was zu tun ist** aus. Sie können jetzt einen **Techniker** wählen. Prüfen Sie nach dem Speichern **Einsatzort** und **Teile aus**. Voreingestellt sind Kundenadresse und erster Lagerplatz.
+3. Der eingeteilte Techniker wird benachrichtigt und kann mit **Umplanen** die Uhrzeit am selben Tag ändern. Den Tag oder den Techniker ändern Inhaber oder Manager.
 
 ## Den Einsatz erledigen
 1. Der Techniker öffnet unter **Tagesgeschäft** **Meine Einsätze heute**, öffnet den Einsatz und klickt auf **Beginnen**.
-2. **Teil hinzufügen** mit Produktcode und Menge; es wird zum Listenpreis berechnet. Entfernen Sie für ein Teil unter Garantie das Häkchen bei **Dem Kunden berechnet**.
-3. **Arbeit hinzufügen** mit der geleisteten Arbeit, den Stunden in Viertelstunden und dem Stundensatz.
+2. Geben Sie unter **Teil hinzufügen** Produktcode und Menge ein. Auch bei Garantie braucht das Produkt einen Listenpreis und einen Verkaufssteuersatz. Entfernen Sie bei Garantie das Häkchen bei **Dem Kunden berechnet**.
+3. Wählen Sie **Arbeit hinzufügen**. Tragen Sie Arbeit, Zeit in Viertelstunden, Stundensatz und **MwSt.-Satz** ein.
 4. **Abschließen** mit einer Notiz, was getan wurde. Die Teile verlassen den Lagerort des Einsatzes, etwa den Wagen des Technikers, und der Einsatz ist endgültig erledigt.
 
 ## Gut zu wissen
-- Ein Teil, das der Wagen nicht hat, verhindert den Abschluss, und nichts verlässt das Regal.
+- Fehlt am gewählten Lagerplatz ein Teil, kann der Einsatz nicht abgeschlossen werden.
 - Die Buchhaltung erfährt, was jedes Teil gekostet hat: ein berechnetes als Kosten des Verkauften, eines unter Garantie als eigener Aufwand.
-- **Rechnung erstellen** macht aus den berechneten Zeilen eines erledigten Einsatzes einmal einen Rechnungsentwurf für den Kunden.
+- Wenn Sie die Rechnungsfunktion nutzen, können Inhaber oder Manager nach Abschluss **Rechnung erstellen** wählen. Für die kostenpflichtigen Positionen entsteht einmalig ein Rechnungsentwurf.
 - **Tage der Techniker** zeigt die offenen Einsätze jedes Technikers für die kommende Woche.

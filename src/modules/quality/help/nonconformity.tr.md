@@ -10,13 +10,13 @@ Ters giden bir şey olay ya da uygunsuzluk olarak kaydedilir, incelenir ve ne ya
 
 ## Nasıl yapılır
 1. Menüde **Kalite** altında **Olaylar**'ı açın, **Olay bildir**'e basın; **Başlık**, **Açıklama**, **Önem** ve **Tarih**'i yazıp kaydedin.
-2. Olay küçükse olayın ekranında **Olayı kapat**'a basın ve **Yapılan ya da neden** kutusunu doldurun. Büyükse **Uygunsuzluğa yükselt**'e basın.
+2. Olay çözüldüyse **Olayı kapat**'a basıp **Yapılan ya da neden** alanını doldurun. İnceleme gerekiyorsa **Uygunsuzluğa yükselt**'e basın.
 3. Doğrudan uygunsuzluk açmak için **Uygunsuzluklar**'da **Yeni uygunsuzluk**'a basın.
 4. Uygunsuzluğun ekranında **Sorumlu**'yu seçin ve **İncelemeye başla**'ya basın.
 5. İş bitince **Kapat ya da iptal et**'e basın, **Sonuç** ve **Yapılan ya da neden**'i yazıp onaylayın.
 
 ## Bilmeniz gerekenler
-- Kalan bir kontrol ve şartname dışı bir laboratuvar sonucu kendiliğinden uygunsuzluk açar; **Kaynak** sütunu nereden geldiğini gösterir.
+- Başarısız bir kontrol için otomatik olarak uygunsuzluk açılır. Bağlı laboratuvar uygulaması şartname dışı sonuç bildirdiğinde de uygunsuzluk açılır. Nedeni **Kaynak** alanında görürsünüz.
 - Bir olay bir kez yükseltilir; açılan uygunsuzluk olayın açıklamasını ve önemini taşır.
 - Uygunsuzluk ancak incelemedeyken kapatılır. İptal etmeyi yalnız Sahip ya da Yönetici yapar.
 - Başlık, açıklama, önem ve sorumlu uygunsuzluk açıkken değeri tıklanarak düzeltilir.

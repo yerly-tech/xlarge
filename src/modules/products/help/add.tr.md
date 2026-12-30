@@ -6,7 +6,7 @@ title = "Ürün eklemek"
 screens = ["products.list", "products.form", "products.product"]
 asks = ["Yeni malzeme kartı nasıl açılır?", "Ürün kodunu yanlış yazdım, nasıl değiştiririm?", "Ürüne satış fiyatı nereden verilir?"]
 +++
-Ürünler, çalışma alanınızın aldığı, sattığı, stokta tuttuğu ya da test ettiği şeylerdir. Stok hareketleri, teklif ve fatura satırları bir ürüne bağlanır. Ürün eklemek sahip, yönetici, operatör ve muhasebe rolündekilerin işidir.
+Ürünler, çalışma alanınızın aldığı, sattığı, stokta tuttuğu ya da test ettiği şeylerdir. Faturaya ürün seçmeden de satır ekleyebilirsiniz. Ürün eklemek sahip, yönetici, operatör ve muhasebe rolündekilerin işidir.
 
 ## Nasıl yapılır
 1. Menüde **Ticari** altında **Ürünler**'i açın.
@@ -23,7 +23,7 @@ asks = ["Yeni malzeme kartı nasıl açılır?", "Ürün kodunu yanlış yazdım
 - GTİP tam on iki hanedir; eksik ya da fazla hane reddedilir.
 - Ürün stokta hareket ettikten sonra birimi değiştirilemez ve hizmete çevrilemez.
 - **Faturalama** sipariş miktarıdır; teslim edilen miktarı seçerseniz fatura yalnızca teslim edileni alır.
-- **Web sitesi açıklaması** mağazanın gösterdiği metindir. Bir ürün alternatif ve aksesuar ürünler de adlandırabilir. Mağaza onları da gösterir.
+- **Web sitesi açıklaması** mağazanın gösterdiği metindir.
 - Ürün silinmez; **Arşivle** ile kullanımdan kalkar, **Geri al** ile geri gelir.
-- Ürün ekranındaki **Satış** kartına liste fiyatını ve KDV oranını, **Stok** kartına yeniden sipariş noktasını yazabilirsiniz.
-- Etiket bir addır; bir ürün birden çoğunu taşıyabilir. Yeni bir küme vermek eskisinin yerini alır. Etiket silinmez, arşivlenir.
+- Satış modülünü kullanıyorsanız ürünün **Satış** kartına liste fiyatını ve KDV oranını girin. Stok modülünü kullanıyorsanız yeniden sipariş noktasını **Stok** kartına yazın.
+- Henüz bu ekranlarda etiket, alternatif ürün ya da aksesuar seçemezsiniz.

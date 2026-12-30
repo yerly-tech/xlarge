@@ -6,7 +6,7 @@ title = "Profitability and our figures"
 screens = ["accounting.profitability", "accounting.kpis", "shell.overview"]
 asks = ["how much did we earn this month", "gross margin by product", "which customer is most profitable", "how do I track a target"]
 +++
-**Profitability** shows what the business earned in a period: revenue, the cost of what was sold and the gross margin, with the margin's share of revenue, each against the period of the same length before. **Our figures** keeps targets of your own and what you reached.
+**Profitability** compares revenue, cost of goods sold and gross margin with the previous period of equal length. It also shows the margin as a share of revenue. **Our figures** tracks your targets and results.
 
 ## How to do it
 1. In the menu, under **Commercial**, open **Profitability**. Choose a period and click **Show**.
@@ -16,7 +16,7 @@ asks = ["how much did we earn this month", "gross margin by product", "which cus
 
 ## Good to know
 - Revenue is accounts 600 and 601 less returns (610); the cost of what was sold is 621, posted from each delivery note at the moving average of its moment.
-- The totals are the ledger's. The rows by product and customer are read from the invoices and the deliveries, and meet the totals to the cent once the night's posting has run.
+- Totals come from the selected ledger. The rows by product and customer come from invoices and deliveries. Manual entries can make the totals differ.
 - The cost of what was sold is in the books from the day this version reached your workspace; deliveries before it are not posted after the fact, and the opening entry is your accountant's.
 - The management overview shows revenue, gross margin and what customers owe at the end of its period, each with its change, and your figures for the month the period ends in against their targets.
 - The owner and the managers add figures and set their months; everybody who reads the ledger sees them.

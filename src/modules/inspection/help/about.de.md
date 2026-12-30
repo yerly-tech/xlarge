@@ -2,20 +2,22 @@
 id = "inspection.about"
 module = "inspection"
 lang = "de"
-title = "Prüfungen: planen, durchführen, einfrieren"
-screens = ["inspection.today", "inspection.one", "inspection.list", "inspection.retention", "inspection.retention_one"]
+title = "Prüfung planen und Bericht ausstellen"
+screens = ["inspection.today", "inspection.one", "inspection.list", "inspection.authorisations", "inspection.retention", "inspection.retention_one"]
 asks = ["eine Prüfung planen", "eine Person befugen", "den Prüfbericht ausstellen"]
 +++
-Eine **Prüfung** ist ein Einsatz für einen **Kunden** und einen **Gegenstand**, an einem **Tag**, in einer **Region**, unter einem **Schema**. Die **Person** gehört zum Personal und ist für dieses Schema und diese Region befugt.
+Bei einer Prüfung wird ein Gegenstand des Kunden vor Ort geprüft. Inhaber oder Manager planen den Besuch und teilen die prüfende Person ein.
 
 ## Wie es geht
-1. Öffnen Sie **Prüfungen** unter **Kaufmännisch** und drücken Sie **Prüfung planen**. Nennen Sie den Kunden, den Gegenstand, die Region, das Schema, die Prüfliste und den Tag. Geben Sie sie gleich einer Person oder später mit **Einer Person geben**.
-2. Die Person öffnet **Meine Prüfungen heute** unter **Tagesgeschäft**, öffnet die Prüfung und drückt **Beginnen**. Die Prüfliste wird dann kopiert. Tragen Sie bei jedem Pflichtpunkt ein Urteil ein, fügen Sie bei einem Punkt ein Foto hinzu, schreiben Sie den Schluss und drücken Sie **Abschließen**.
-3. Die Inhaberin, der Inhaber oder eine benannte Aufbewahrungsrolle drückt **Bericht ausstellen**, wählt Zweck und Enddatum und bestätigt. Die Datei bleibt mit Prüfliste und Foto erhalten. **Bericht ändern** friert eine zweite Datei ein, die die erste Nummer und den Grund nennt und die aktuelle Aufbewahrungsentscheidung übernimmt. Die erste ist als ersetzt gekennzeichnet.
+1. Öffnen Sie **Prüfungen** unter **Kaufmännisch**. Um eine Person zu befugen, klicken Sie unter **Befugnisse** auf **Befugen** und wählen Person, Schema und Region.
+2. Klicken Sie unter **Prüfungen** auf **Prüfung planen**. Geben Sie Kunde, Gegenstand, Region, Schema, Prüfliste und Tag an. Teilen Sie die Person gleich ein oder später mit **Einer Person geben**.
+3. Öffnen Sie als Prüfer unter **Tagesgeschäft** den Eintrag **Meine Prüfungen heute**, dann die Prüfung. Klicken Sie auf **Beginnen**. Wählen Sie für jeden Pflichtpunkt **Urteil eintragen** und bei Bedarf **Foto hinzufügen**. Geben Sie jeweils die Nummer an. Wählen Sie **Schluss schreiben**, dann **Abschließen**.
+4. Nach Abschluss und gespeichertem Schluss wählt der Inhaber **Bericht ausstellen** und gibt Zweck, künftiges Ablaufdatum und Uhrzeit an. Eine für die Aufbewahrung benannte Person darf das auch, wenn sie Manager oder für diese Prüfung eingeteilt ist.
+5. Der Inhaber oder ein Manager mit Zugriff kann **Bericht ändern** wählen. Die neue Datei nennt die vorige Berichtsnummer und den Grund, übernimmt die Aufbewahrungsregeln und ersetzt die vorige Fassung.
 
 ## Gut zu wissen
-- Eine Person außerhalb der Region oder ohne das Schema wird abgelehnt. Wird die Prüfung jemand anderem gegeben, werden beide benachrichtigt.
-- Ein Pflichtpunkt ohne Urteil lehnt den Abschluss ab. Eine Prüfliste, die sich nach dem Beginn ändert, lässt diese Prüfung, wie sie war.
+- Prüfer brauchen eine Berechtigung für das Schema und die Region. Bei einem Wechsel werden beide Personen benachrichtigt.
+- Für den Abschluss brauchen Sie ein Urteil zu jedem Pflichtpunkt. Änderungen der Prüfliste wirken sich auf laufende Prüfungen nicht aus.
 - Ein Foto an einem ausgestellten Bericht bleibt. Der Schluss kann geschrieben werden, bis der Bericht da ist, und danach nicht mehr.
-- **Berichtsaufbewahrung** listet ältere PDFs, die auf eine Entscheidung warten. Sie werden nie still gelöscht. Wählen Sie eine befristete Aufbewahrung oder ergänzen Sie eine rechtliche Grundlage und ein separates Enddatum. Während dieser Frist darf nur die Aufbewahrungsrolle den Bericht öffnen.
+- **Berichtsaufbewahrung** zeigt ältere PDFs zur Prüfung. Geben Sie immer den Zweck und unter **Aufbewahren bis** ein künftiges Datum mit Uhrzeit an. Eine rechtliche Aufbewahrung braucht zusätzlich eine Grundlage und ein eigenes Enddatum mit Uhrzeit. Solange sie gilt, dürfen nur Aufbewahrungsberechtigte den Bericht öffnen.
 - Nach Ablauf werden das PDF und die eingefrorenen Namen entfernt; Nummer und Prüfsumme bleiben. Eine genehmigte Löschung geschieht sofort, sofern keine aktuelle rechtliche Aufbewahrung sie aufschiebt.

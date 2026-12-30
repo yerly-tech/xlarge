@@ -9,10 +9,10 @@ asks = ["open a procedure", "who may approve an execution", "whether a check can
 A **procedure** is a numbered list of steps, each with a check. An **execution** is one run of an active version.
 
 ## How to do it
-1. Press **Open a procedure**. Write each step as `instruction | check`, one per line.
-2. Open it and press **Activate**. An active procedure takes no more steps. **Revise** opens the next version as a draft and copies the steps.
-3. Press **Start**. Record each check, then press **Complete**.
-4. Somebody else presses **Review**, then **Approve**.
+1. Under **Procedures**, press **Open a procedure**. Enter the code and name. In **Steps**, write one line per step, with a vertical bar between instruction and check, like **Weigh the sample | Weight recorded**.
+2. On the draft, press **Activate**. An active procedure takes no more steps. **Revise** opens the next version as a draft and copies the steps.
+3. Press **Start**. The person who starts the execution uses **Record the check** for each step, entering its number and result, then presses **Complete**.
+4. Someone else opens the run under **Executions** and presses **Review**, then **Approve**.
 
 ## Good to know
 - The person who ran the execution cannot review it or approve it.

@@ -1,0 +1,1 @@
+- Help in English, Turkish and German now follows the screens for bookkeeping, payroll, equipment and quality checks. It explains which steps need the owner or a manager and where a task cannot be finished on screen.

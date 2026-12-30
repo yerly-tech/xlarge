@@ -6,7 +6,7 @@ title = "Ein Produkt hinzufügen"
 screens = ["products.list", "products.form", "products.product"]
 asks = ["Neuen Artikel anlegen", "Artikelnummer falsch eingegeben, was tun?", "Wo hinterlege ich den Verkaufspreis eines Artikels?"]
 +++
-Produkte sind das, was der Arbeitsbereich einkauft, verkauft, auf Lager hält oder prüft. Lagerbewegungen, Angebots- und Rechnungspositionen verweisen alle auf ein Produkt. Hinzufügen können Inhaber, Manager, Bearbeiter und Buchhaltung.
+Produkte sind das, was der Arbeitsbereich einkauft, verkauft, auf Lager hält oder prüft. Sie können Rechnungspositionen auch ohne Produkt erfassen. Hinzufügen können Inhaber, Manager, Bearbeiter und Buchhaltung.
 
 ## So geht es
 1. Öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Produkte**.
@@ -23,7 +23,7 @@ Produkte sind das, was der Arbeitsbereich einkauft, verkauft, auf Lager hält od
 - Eine Zolltarifnummer hat genau zwölf Ziffern; eine mehr oder weniger wird abgelehnt.
 - Sobald ein Produkt im Lager bewegt wurde, lässt sich seine Einheit nicht mehr ändern, und es kann keine Dienstleistung werden.
 - **Abrechnung** ist die bestellte Menge, bis Sie die gelieferte Menge wählen. Die Rechnung nimmt dann nur, was geliefert wurde.
-- **Website-Beschreibung** ist der Text, den der Shop zeigt. Ein Produkt kann auch Alternativen und Zubehör nennen. Der Shop zeigt diese ebenfalls.
+- **Website-Beschreibung** ist der Text, den der Shop zeigt.
 - Ein Produkt wird nie gelöscht: **Archivieren** nimmt es aus dem Gebrauch, **Wiederherstellen** holt es zurück.
-- Auf der Produktseite nimmt die Karte **Verkäufe** Listenpreis und MwSt.-Satz auf, die Karte **Bestand** den Meldebestand.
-- Ein Schlagwort ist ein Name, den ein Produkt tragen kann, und ein Produkt kann mehrere tragen. Eine neue Menge ersetzt die bisherige. Ein Schlagwort wird archiviert, nie gelöscht.
+- Wenn Sie das Verkaufsmodul nutzen, geben Sie auf der Karte **Verkäufe** Listenpreis und MwSt.-Satz ein. Mit dem Bestandsmodul können Sie unter **Bestand** den Meldebestand eintragen.
+- Schlagwörter, Alternativen und Zubehör können Sie hier noch nicht zuweisen.

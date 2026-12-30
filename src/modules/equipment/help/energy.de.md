@@ -9,11 +9,11 @@ asks = ["wie viel Strom haben wir diesen Monat verbraucht", "den Gaszähler able
 Ein Gerät, dessen Zähler **Strom (kWh)**, **Gas (m³)** oder **Wasser (m³)** zählt, ist ein Energiezähler. Abgelesen wird wie bei jedem anderen Zähler, auf dem Bildschirm des Geräts.
 
 ## So geht es
-1. Legen Sie den Zähler unter **Geräte** als Gerät an und wählen Sie, was sein Zähler zählt.
-2. Bei jeder Ablesung den Wert auf dem Bildschirm des Geräts erfassen; er ist nie kleiner als der vorige.
-3. Öffnen Sie **Energie** in der Gruppe **Tagesgeschäft**: Strom, Gas oder Wasser wählen und für jeden Zähler die letzte Ablesung, den Verbrauch dieses Monats und zwölf Monate im Diagramm sehen.
+1. Legen Sie den Zähler unter **Geräte** an. Öffnen Sie ihn in der Liste und wählen Sie die Einheit unter **Zähler zählt**.
+2. Klicken Sie beim Gerät auf **Zählerstand erfassen**. Der Wert darf nicht unter dem letzten Stand liegen.
+3. Öffnen Sie unter **Tagesgeschäft** den Eintrag **Energie**. Wählen Sie Strom, Gas oder Wasser und klicken Sie auf **Anzeigen**. Die Tabelle zeigt je Zähler den letzten Stand und den Monatsverbrauch, das Diagramm den Gesamtverbrauch über zwölf Monate.
 
 ## Gut zu wissen
-- Der Verbrauch ist der Unterschied zwischen zwei gezählten Ablesungen, im Monat der späteren. Nichts wird gespeichert: es wird beim Anzeigen berechnet.
+- Die Differenz zweier aufeinanderfolgender gültiger Zählerstände zählt im Monat der späteren Ablesung.
 - Eine als falsch gestrichene Ablesung zählt nicht mehr.
 - Eine Ablesung hat hier keine Kosten.

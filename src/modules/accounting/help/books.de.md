@@ -12,10 +12,9 @@ Ab dem Meldezeitraum September 2024 entfällt die Abgabe der Ba-Bs-Formulare.
 
 ## So geht es
 1. Öffnen Sie die **Summen- und Saldenliste**.
-2. Wählen Sie die Tage und zeigen Sie die Zeilen. Nehmen Sie den Bildschirm wie bisher als Tabelle oder als gedruckte Seite mit.
+2. Wählen Sie **Von** und **Bis** und klicken Sie auf **Anzeigen**. Laden Sie die Liste als Tabelle herunter oder drucken Sie sie aus.
 3. Geben Sie sie Ihrem Steuerberater. Die e-Defter-Datei und ihr Berat kommen von einem zugelassenen Anbieter, nicht von diesem Bildschirm.
 
 ## Gut zu wissen
-- Nichts hier wird signiert. Diese Fassung hält keinen Signaturschlüssel, und der Server signiert nicht.
+- Hier können Sie kein Berat signieren.
 - Es gibt keinen Senden-Knopf. Der Download auf diesem Bildschirm ist die Saldenliste und zieht kein Kontör.
-- Ein offener Monat wird ebenfalls nicht zu einer Datei. Die Bücher können sich noch ändern.

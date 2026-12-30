@@ -11,11 +11,11 @@ Ein **Fahrzeug** ist ein Auto, Transporter oder Lastwagen des Unternehmens: sein
 ## So geht es
 1. Öffnen Sie **Fahrzeuge** in der Gruppe **Organisation** und drücken Sie **Neues Fahrzeug**. Geben Sie **Kennzeichen**, **Marke**, **Modell**, **Baujahr** und **Kilometerstand** an und drücken Sie **Neues Fahrzeug**.
 2. Auf dem Bildschirm des Fahrzeugs nennt **Fahrer zuweisen**, wer es ab einem Tag fährt; wer es vorher fuhr, hört an diesem Tag auf. **Wer es fuhr** listet alle.
-3. **Ins Fahrtenbuch**: **Kraftstoff** mit **Liter** und **Betrag**, **Wartung** oder eine **Prüfung** mit dem Tag, an dem die **nächste** fällig ist. Jedes Mal wird der Kilometerstand eingetragen.
-4. **In die Werkstatt** und **Wieder unterwegs** markieren es in der Werkstatt und zurück; **Ausmustern** nimmt es aus dem Fuhrpark.
+3. **Ins Fahrtenbuch**: **Kraftstoff** mit **Liter** und **Betrag**, **Wartung** oder eine **Prüfung** mit dem nächsten Termin unter **Nächste fällig**. Jedes Mal wird der Kilometerstand eingetragen.
+4. Für Werkstattbesuche wählen Sie **In die Werkstatt** und danach **Wieder unterwegs**. Mit **Ausmustern** können Inhaber und Manager das Fahrzeug aus dem Fuhrpark nehmen.
 
 ## Gut zu wissen
 - Der Kilometerstand geht nie zurück: ein Eintrag unter dem letzten Stand wird abgelehnt.
-- Die nächste Prüfung steht im Kalender, und eine Woche vorher erfährt es die **Verantwortliche** Person des Fahrzeugs (wer es erfasst hat, wenn nicht geändert) einmal über die Glocke. Die Liste zeigt **Prüfung fällig** und, ist der Tag vorbei, **Prüfung überfällig**.
+- Die nächste Prüfung steht im Kalender, und eine Woche vorher erfährt es die unter **Verantwortlich** eingetragene Person (wer es erfasst hat, wenn nicht geändert) einmal über die Glocke. Die Liste zeigt **Prüfung fällig** und, ist der Tag vorbei, **Prüfung überfällig**.
 - Wo der Arbeitsbereich Anlagen führt, nennt ein Fahrzeug die Anlage, die es ist, mit ihrem Code.
-- Ein Kennzeichen ist eines, wie auch immer es geschrieben wird: 34 ABC 123 und 34abc123 sind dasselbe Fahrzeug. Ein Eintrag im Fahrtenbuch wird nie geändert oder gelöscht.
+- Leerzeichen und Großschreibung spielen keine Rolle. 34 ABC 123 und 34abc123 sind dasselbe Fahrzeug. Ein Eintrag im Fahrtenbuch wird nie geändert oder gelöscht.

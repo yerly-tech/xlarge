@@ -9,10 +9,9 @@ asks = ["add a quality objective", "the satisfaction trend", "the annual quality
 A **quality objective** is active when it is created, with a target and a measure. A result is written for one period, once.
 
 ## How to do it
-1. **Add an objective**, then **Record a result** for a month such as 2026-09.
-2. **Ask a survey** on a day and **Record an answer** with a score from 1 to 5. **Satisfaction** reads the last twelve months and does not store them.
-3. **Make the annual report** for a year. It is signed, frozen and kept. A later look shows that reading, not a new one.
+1. Under **Quality objectives**, press **Add an objective**. Open the objective and use **Record a result** for a month such as 2026-09.
+2. In **Satisfaction surveys**, press **Ask a survey** and set the date. Open the survey and press **Record an answer** for each score from 1 to 5. **Satisfaction** shows the last twelve months.
+3. In **Annual report**, press **Make the annual report** and enter the year. The signed report keeps the figures as they were that day.
 
 ## Good to know
-- A customer rates their own report once, from the portal, where an app that writes reports for customers says whose report it is. A report that is not theirs is refused.
 - A second result for the same period, and a second report for the same year, are refused.

@@ -19,7 +19,7 @@ Units of measure say what a quantity is counted in: kilograms, litres, pieces. A
 
 ## Good to know
 - A code is kept in capitals and used once; kg and KG are the same unit.
-- Each kind has exactly one base unit, the one worth 1. A second base unit of the same kind is refused.
+- A unit worth 1 is a base unit. Each kind can have only one.
 - The number in base units must be more than nought.
 - Once saved, only the **Name** and the **Symbol** change; click the value on the unit's screen. The code, the kind and the number in base units stay, because stored quantities were written against them.
 - Units of different kinds never convert: litres do not become kilograms. Temperature and acidity units never convert, even to another unit of the same kind.

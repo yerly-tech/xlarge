@@ -6,15 +6,14 @@ title = "Rückruf"
 screens = ["recall.recalls", "recall.recall", "recall.packs", "recall.pack"]
 asks = ["einen Rückruf öffnen", "jedem Kunden einmal schreiben", "ein Rückverfolgbarkeitspaket verlangen"]
 +++
-Ein **Rückruf** behält die Ergebnisse und Zeugnisse, die eine Charge oder ein Standard berührt hat, so wie sie beim Öffnen standen. Jedem Kunden wird einmal geschrieben.
+Ein Rückruf hält die Ergebnisse und Zeugnisse zu einer Charge oder einem Standard beim Öffnen fest.
 
 ## So geht es
 1. **Rückruf öffnen** drücken. Die Charge wählen. Die Art ist eine Charge oder ein Standard.
-2. Lesen, was behalten wurde und wem geschrieben wurde. **Kunden schreiben** drücken, wenn jemand noch keine Nachricht hat.
-3. Unter **Rückverfolgbarkeit** ein Paket verlangen. Es wird im Hintergrund erstellt. Der Link gilt sieben Tage.
+2. Beim Öffnen wird je aufgeführtem Kunden mit Adresse eine E-Mail zum Versand vorgemerkt. **Kunden schreiben** merkt ausstehende Nachrichten vor. Die Liste zeigt Namen und Adressen. Der Zustellstatus ist nicht sichtbar.
+3. Wählen Sie unter **Rückverfolgbarkeit** die Schaltfläche **Paket verlangen** und die Charge. Öffnen Sie die Zeile für Status und Ablaufdatum. Der Link gilt sieben Tage, wird hier aber nicht angezeigt.
 
 ## Gut zu wissen
 - Die behaltene Kopie folgt einem Ergebnis nicht, das sich später ändert.
-- Demselben Kunden wird für denselben Rückruf nicht zweimal geschrieben.
 - Nach sieben Tagen werden die Dateien des Pakets entfernt.
-- Ergebnisse und Zeugnisse kommen aus einer App, die Chargen prüft. Ohne sie verfolgen Rückruf und Paket die Charge nur über Lager, Einkauf, Fertigung und Lieferungen.
+- Ohne angebundene Prüfanwendung enthält der Rückruf keine Ergebnisse, Zeugnisse oder zu benachrichtigenden Kunden. Das Paket zeigt weiterhin Lager, Einkauf, Fertigung und Lieferungen.

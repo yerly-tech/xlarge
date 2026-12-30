@@ -19,7 +19,7 @@ Maßeinheiten sagen, worin eine Menge gezählt wird: Kilogramm, Liter, Stück. E
 
 ## Gut zu wissen
 - Ein Code wird in Großbuchstaben gespeichert und kommt nur einmal vor; kg und KG sind dieselbe Einheit.
-- Jede Art hat genau eine Basiseinheit, die mit dem Wert 1. Eine zweite Basiseinheit derselben Art wird abgelehnt.
+- Eine Einheit mit dem Wert 1 ist eine Basiseinheit. Pro Art ist nur eine erlaubt.
 - Der Wert in Basiseinheiten muss größer als null sein.
 - Nach dem Speichern ändern sich nur **Name** und **Symbol**; klicken Sie auf der Seite der Einheit auf den Wert. Code, Art und Wert in Basiseinheiten bleiben, weil gespeicherte Mengen danach geschrieben wurden.
 - Einheiten verschiedener Arten lassen sich nicht umrechnen: Liter werden nicht zu Kilogramm. Temperatur- und Säureeinheiten lassen sich auch nicht in eine Einheit derselben Art umrechnen.

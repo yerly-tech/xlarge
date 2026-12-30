@@ -2,20 +2,22 @@
 id = "inspection.about"
 module = "inspection"
 lang = "tr"
-title = "Muayene: planla, yap, dondur"
-screens = ["inspection.today", "inspection.one", "inspection.list", "inspection.retention", "inspection.retention_one"]
+title = "Muayeneyi planlama ve raporu düzenleme"
+screens = ["inspection.today", "inspection.one", "inspection.list", "inspection.authorisations", "inspection.retention", "inspection.retention_one"]
 asks = ["muayene planla", "muayene uzmanını yetkilendir", "muayene raporunu düzenle"]
 +++
-**Muayene**, bir **müşteri** ve bir **öğe** için, bir **gün**, bir **bölge** ve bir **şema** altında yapılan iştir. **Uzman**, o şema ve o bölge için yetkilendirilmiş bir personeldir.
+Muayene, müşterinin bir öğesini kontrol etmek için yapılan ziyarettir. Sahip ya da yönetici ziyareti planlar ve uzmanı görevlendirir.
 
 ## Nasıl yapılır
-1. **Ticari** grubunda **Muayeneler**'i açıp **Muayene planla**'ya basın. Müşteriyi, öğeyi, bölgeyi, şemayı, kontrol listesini ve günü yazın. Uzmanı o anda verin ya da sonra **Uzmana ver** ile verin.
-2. Uzman, **Ana iş süreçleri** grubunda **Bugünkü muayenelerim**'i açar, muayeneyi açar ve **Başlat**'a basar. Kontrol listesi o anda kopyalanır. Zorunlu her maddeye kararı yazın, gereken maddeye fotoğraf ekleyin, sonucu yazın ve **Tamamla**'ya basın.
-3. İş yeri sahibi ya da görevlendirdiği saklama sorumlusu **Raporu düzenle**'ye basar, amacı ve son saklama tarihini seçip onaylar. Dosya, kontrol listesi ve fotoğrafla birlikte saklanır. **Raporu düzelt**, ilk numarayı ve gerekçeyi adlandıran, geçerli saklama kararını devralan ikinci bir dosya dondurur. İlki değiştirildi olarak işaretlenir.
+1. **Ticari** altında **Muayeneler** ekranını açın. Uzmanı yetkilendirmek için **Yetkiler** ekranında **Yetkilendir**'e basıp uzmanı, şemayı ve bölgeyi seçin.
+2. **Muayeneler** ekranında **Muayene planla**'ya basın. Müşteriyi, öğeyi, bölgeyi, şemayı, kontrol listesini ve günü belirtin. Uzmanı şimdi seçin ya da sonra **Uzmana ver**'e basın.
+3. Uzman **Ana iş süreçleri** altında **Bugünkü muayenelerim** ekranından muayeneyi açıp **Başlat**'a basar. Her zorunlu madde için **Kararı yaz**'a, gerekirse **Fotoğraf ekle**'ye basın. Her seferinde madde numarasını girin. **Sonucu yaz** ile sonucu kaydedip **Tamamla**'ya basın.
+4. Sonuç kaydedilip muayene tamamlanınca sahip **Raporu düzenle**'ye basıp amacı ve saklama süresinin biteceği tarih ve saati girer. Saklama sorumlusu da yönetici ya da o muayeneye atanmış uzmansa raporu düzenleyebilir.
+5. Sahip ya da rapora erişebilen bir yönetici **Raporu düzelt**'e basabilir. Yeni dosyada önceki raporun numarası ve gerekçe yer alır. Saklama koşulları korunur, eski rapor değiştirildi olarak işaretlenir.
 
 ## Bilmekte yarar var
-- Bölgenin dışında ya da şeması olmayan bir uzman reddedilir. Muayene başkasına verilince her iki kişiye de haber gider.
-- Kararı yazılmamış zorunlu bir madde tamamlamayı reddeder. Başladıktan sonra değişen kontrol listesi bu muayeneyi olduğu gibi bırakır.
+- Uzmanın hem şema hem de bölge için yetkisi olmalıdır. Muayeneyi başka bir uzmana verirseniz ikisine de haber gider.
+- Tüm zorunlu maddeler için karar girmeden muayeneyi tamamlayamazsınız. Kontrol listesindeki değişiklikler başlamış muayeneyi etkilemez.
 - Düzenlenmiş rapordaki fotoğraf durur. Sonuç, rapor oluşana kadar yazılır; sonra yazılmaz.
-- **Rapor saklama**, karar bekleyen eski PDF'leri listeler. Bunlar sessizce silinmez. Sonlu bir saklama süresi seçin ya da hukuki dayanak ve ayrı bir hukuki saklama bitişi yazın. Bu süre devam ederken raporu yalnızca saklama rolü açabilir.
+- **Rapor saklama** ekranında karar bekleyen eski PDF'ler listelenir. Amacı yazın ve **Saklama sonu** için ileri bir tarih ve saat girin. Hukuki saklama için ayrıca dayanak ve bitiş tarihiyle saati gerekir. Bu süre boyunca raporu yalnızca saklama yetkisi olanlar açabilir.
 - Süre bitince PDF ve dondurulmuş adlar silinir; rapor numarası ve özeti kalır. Onaylı silme isteği de, güncel bir hukuki saklama ertelemedikçe aynı işlemi hemen uygular.
