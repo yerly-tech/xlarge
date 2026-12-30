@@ -121,7 +121,7 @@ async fn the_pool_returns_the_next_page_instead_of_every_row() -> Result<()> {
         .query(
             "LET $stage = (SELECT VALUE id FROM recruitment_stage
                  WHERE kind = 'open' AND archived = false ORDER BY position LIMIT 1)[0];
-             FOR $n IN 1..=3 {
+             FOR $n IN 1..=5 {
                  CREATE applicant SET
                      opening = type::record('job_opening', $opening),
                      name = string::concat('Person ', <string> $n),
@@ -138,26 +138,44 @@ async fn the_pool_returns_the_next_page_instead_of_every_row() -> Result<()> {
 
     let asked = Page {
         cursor: None,
-        limit: Some(2),
+        limit: Some(4),
         query: None,
     };
     let first = depth::pool(&mia, &asked).await?;
-    assert_eq!(first.rows.len(), 2);
+    assert_eq!(first.rows.len(), 4);
     let cursor = first
         .next_cursor
         .clone()
-        .expect("the third consented refusal is on the next page");
+        .expect("the fifth consented refusal is on the next page");
     let second = depth::pool(
         &mia,
         &Page {
             cursor: Some(cursor),
-            limit: Some(2),
+            limit: Some(4),
             query: None,
         },
     )
     .await?;
     assert_eq!(second.rows.len(), 1);
     assert!(second.next_cursor.is_none());
-    assert_eq!(second.rows[0].name, "Person 3");
+    assert_eq!(second.rows[0].name, "Person 5");
+    // Four rows is a list page. The palette takes at most three and
+    // deliberately has no cursor.
+    for (query, wanted) in [(" SON 5 ", 1), ("TECH", 4), ("absent", 0)] {
+        let mut search = Page {
+            query: Some(query.into()),
+            ..asked.clone()
+        };
+        let result = depth::pool(&mia, &search).await?;
+        assert_eq!(result.rows.len(), wanted, "{query}");
+        if query == "TECH" {
+            search.cursor = Some(result.next_cursor.expect("another matching applicant"));
+            let last = depth::pool(&mia, &search).await?;
+            assert_eq!(last.rows.len(), 1);
+            assert_eq!(last.rows[0].name, "Person 5");
+        } else {
+            assert!(result.next_cursor.is_none());
+        }
+    }
     Ok(())
 }

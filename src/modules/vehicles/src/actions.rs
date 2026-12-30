@@ -3,6 +3,7 @@
 
 use serde::Serialize;
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::page::Page;
 use xlarge_platform::registry::{ActionDef, ActionKind, SubjectDef};
 use xlarge_platform::wire::read;
 
@@ -273,7 +274,8 @@ pub fn definitions() -> Vec<ActionDef> {
                         .get("includeArchived")
                         .and_then(serde_json::Value::as_bool)
                         .unwrap_or(false);
-                    out(&serde_json::json!({ "rows": fleet::models(&ctx, all).await? }))
+                    let rows = fleet::models(&ctx, all, &read::<Page>(input)?).await?;
+                    out(&serde_json::json!({ "rows": rows }))
                 })
             },
         },
@@ -415,10 +417,11 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: true,
             summary: "Every vehicle's cost: fuel, maintenance, inspections and contracts",
             personal: &[],
-            handler: |ctx, _input| {
-                Box::pin(
-                    async move { out(&serde_json::json!({ "rows": fleet::costs(&ctx).await? })) },
-                )
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let rows = fleet::costs(&ctx, &read::<Page>(input)?).await?;
+                    out(&serde_json::json!({ "rows": rows }))
+                })
             },
         },
     ]

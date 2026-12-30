@@ -22,7 +22,11 @@ const READING_FIELDS: &str = "record::id(id) AS id, record::id(calibration) AS c
 /// would be taken for the workspace's first one.
 pub(crate) const THROUGH_INSTRUMENT: &str = "($xl_open = true OR record::id(equipment.company ?? type::record('company', 'the')) IN $xl_companies)";
 
-/// The same for a reading, which belongs to its programme.
+/// What a person types into a list of instruments: the code or the name.
+pub(crate) const MATCHES_INSTRUMENT: &str = "(fn::fold_key(equipment.code) CONTAINS fn::fold_key($query) \
+      OR fn::fold_key(equipment.name) CONTAINS fn::fold_key($query))";
+
+/// The company rule for a reading, which belongs to its programme.
 pub(crate) const THROUGH_PROGRAMME: &str = "($xl_open = true OR record::id(calibration.equipment.company ?? type::record('company', 'the')) IN $xl_companies)";
 
 // ─────────────────────────────── days ────────────────────────────────

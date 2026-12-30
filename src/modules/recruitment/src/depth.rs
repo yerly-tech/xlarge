@@ -95,42 +95,33 @@ fn kurus(value: Option<i64>, field: &str) -> Result<Option<i64>> {
     Ok(value)
 }
 
-async fn names(handle: &Handle, kind: Kind) -> Result<Vec<CatalogueRow>> {
+async fn names(handle: &Handle, kind: Kind, page: &Page) -> Result<Vec<CatalogueRow>> {
     // The table is written out three times. A name filled in later is invisible
     // to the boundary scan, which then cannot tell the table is this module's.
     let (open, companies) = company::bound(handle);
-    let mut response = match kind {
-        Kind::Source => handle
-            .company_read()
-            .conn()
-            .query(format!(
-                "SELECT {ROW} FROM applicant_source WHERE archived = false {READ_AND} ORDER BY name"
-            ))
-            .bind(("xl_open", open))
-            .bind(("xl_companies", companies.clone()))
-            .await
-            .map_err(AppError::from)?,
-        Kind::Tag => handle
-            .company_read()
-            .conn()
-            .query(format!(
-                "SELECT {ROW} FROM applicant_tag WHERE archived = false {READ_AND} ORDER BY name"
-            ))
-            .bind(("xl_open", open))
-            .bind(("xl_companies", companies.clone()))
-            .await
-            .map_err(AppError::from)?,
-        Kind::Degree => handle
-            .company_read()
-            .conn()
-            .query(format!(
-                "SELECT {ROW} FROM applicant_degree WHERE archived = false {READ_AND} ORDER BY name"
-            ))
-            .bind(("xl_open", open))
-            .bind(("xl_companies", companies))
-            .await
-            .map_err(AppError::from)?,
+    let searched = if page.searched().is_some() {
+        "AND fn::fold_key(name) CONTAINS fn::fold_key($query)"
+    } else {
+        ""
     };
+    let scoped = handle.company_read();
+    let mut asked = match kind {
+        Kind::Source => scoped.conn().query(format!(
+            "SELECT {ROW} FROM applicant_source WHERE archived = false {READ_AND} {searched} ORDER BY name"
+        )),
+        Kind::Tag => scoped.conn().query(format!(
+            "SELECT {ROW} FROM applicant_tag WHERE archived = false {READ_AND} {searched} ORDER BY name"
+        )),
+        Kind::Degree => scoped.conn().query(format!(
+            "SELECT {ROW} FROM applicant_degree WHERE archived = false {READ_AND} {searched} ORDER BY name"
+        )),
+    }
+    .bind(("xl_open", open))
+    .bind(("xl_companies", companies));
+    for bind in page.query_binds() {
+        asked = asked.bind(bind);
+    }
+    let mut response = asked.await.map_err(AppError::from)?;
     response.take(0).map_err(AppError::from)
 }
 
@@ -589,6 +580,19 @@ pub async fn set_particulars(ctx: &Ctx, input: Particulars) -> Result<ApplicantS
 /// This is the talent pool: the sweep leaves them until they withdraw.
 /// One page at a time, by name, so a long pool is not read whole.
 pub async fn pool(ctx: &Ctx, page: &Page) -> Result<Listing<ApplicantRow>> {
+    let mut filter = vec![
+        "erased = false",
+        "rejected_on != NONE",
+        "pool_consent_on != NONE",
+        "pool_withdrawn_on = NONE",
+        READ_IN,
+    ];
+    if page.searched().is_some() {
+        filter.push(
+            "(fn::fold_key(name) CONTAINS fn::fold_key($query)
+              OR fn::fold_key(opening.title) CONTAINS fn::fold_key($query))",
+        );
+    }
     let mut binds = page.query_binds();
     company::extend_binds(ctx.handle(), &mut binds);
     let listing = xlarge_platform::page::read(
@@ -599,13 +603,7 @@ pub async fn pool(ctx: &Ctx, page: &Page) -> Result<Listing<ApplicantRow>> {
             order_by: "name",
             sort_key: xlarge_platform::page::SortKey::Text,
             newest_first: false,
-            filter: &[
-                "erased = false",
-                "rejected_on != NONE",
-                "pool_consent_on != NONE",
-                "pool_withdrawn_on = NONE",
-                READ_IN,
-            ],
+            filter: &filter,
         },
         page,
         binds,
@@ -702,11 +700,11 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: true,
             summary: "The catalogue of sources an applicant can be recorded under",
             personal: &[],
-            handler: |ctx, _input| {
+            handler: |ctx, input| {
                 Box::pin(async move {
-                    actions::out(&serde_json::json!({
-                        "rows": names(ctx.handle(), Kind::Source).await?,
-                    }))
+                    let page: Page = xlarge_platform::wire::read(input)?;
+                    let rows = names(ctx.handle(), Kind::Source, &page).await?;
+                    actions::out(&serde_json::json!({ "rows": rows }))
                 })
             },
         },
@@ -733,11 +731,11 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: true,
             summary: "The tags an applicant can carry",
             personal: &[],
-            handler: |ctx, _input| {
+            handler: |ctx, input| {
                 Box::pin(async move {
-                    actions::out(&serde_json::json!({
-                        "rows": names(ctx.handle(), Kind::Tag).await?,
-                    }))
+                    let page: Page = xlarge_platform::wire::read(input)?;
+                    let rows = names(ctx.handle(), Kind::Tag, &page).await?;
+                    actions::out(&serde_json::json!({ "rows": rows }))
                 })
             },
         },
@@ -779,11 +777,11 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: true,
             summary: "The degrees an applicant can hold",
             personal: &[],
-            handler: |ctx, _input| {
+            handler: |ctx, input| {
                 Box::pin(async move {
-                    actions::out(&serde_json::json!({
-                        "rows": names(ctx.handle(), Kind::Degree).await?,
-                    }))
+                    let page: Page = xlarge_platform::wire::read(input)?;
+                    let rows = names(ctx.handle(), Kind::Degree, &page).await?;
+                    actions::out(&serde_json::json!({ "rows": rows }))
                 })
             },
         },

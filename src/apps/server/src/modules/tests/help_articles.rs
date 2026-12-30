@@ -377,6 +377,15 @@ async fn short_words_and_questions_find_their_articles() {
         ("tr", "kdvli", "accounting.books", 1),
         ("tr", "stok sayımı nasıl yapılır", "stock.count", 1),
         ("tr", "nasıl müşteri eklerim", "partners.add", 3),
+        // First, because YerlyBot reads the first article first.
+        ("tr", "faturayı nasıl keserim", "invoice.issue", 1),
+        ("tr", "ilk faturamı nasıl keserim", "invoice.issue", 1),
+        ("tr", "ilk faturamı nasıl keseriz", "invoice.issue", 1),
+        ("tr", "ilk faturamı nasıl keseyim", "invoice.issue", 1),
+        ("tr", "ilk faturamı nasıl kesiyorum", "invoice.issue", 1),
+        ("tr", "ilk faturamı nasıl kesebiliriz", "invoice.issue", 1),
+        ("tr", "tedarikçi nasıl seçerim", "purchase.rfq", 1),
+        ("tr", "tedarikçi nasıl seçeriz", "purchase.rfq", 1),
     ] {
         let found = library.search(query, lang).await.expect("a search");
         assert!(

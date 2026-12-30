@@ -36,7 +36,7 @@ pub async fn cards(handle: &Handle, page: Page, filter: CardFilter) -> Result<Li
     if page.searched().is_some() {
         conditions.push(
             "(fn::fold_key(code) CONTAINS fn::fold_key($query) \
-              OR fn::fold_key(partner.name) CONTAINS fn::fold_key($query))",
+              OR fn::fold_key(partner.name ?? '') CONTAINS fn::fold_key($query))",
         );
     }
     conditions.push(READ_IN);

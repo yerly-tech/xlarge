@@ -557,4 +557,134 @@ async fn every_list_action_hands_out_a_page_and_a_way_to_the_next() {
             "{action} gave the same row twice"
         );
     }
+
+    check_searches(&server, &owner, Records::Paging).await;
+
+    // The palette asks every list in the menu that has a search box. A list
+    // that ignores what was typed offers its first rows to whoever looked for
+    // something else, as the calibration list did.
+    let mut cursor = serde_json::Value::Null;
+    loop {
+        let (status, answer) = server
+            .post(
+                serde_json::json!({ "surfaceId": "", "action": "shell.search",
+                    "context": { "query": "zz no such words", "cursor": cursor } }),
+                Some(&owner),
+            )
+            .await;
+        assert_eq!(status, 200, "{answer}");
+        assert_eq!(
+            answer["rows"],
+            serde_json::json!([]),
+            "these lists ignore their search box"
+        );
+        cursor = answer["nextCursor"].clone();
+        if cursor.is_null() {
+            break;
+        }
+    }
+}
+
+pub(super) enum Records<'a> {
+    Paging,
+    BeforeForms,
+    AfterForms {
+        customer: &'a str,
+        department: &'a str,
+        project: &'a str,
+    },
+}
+
+/// Ask each table's own read directly. The palette tolerates a failed
+/// read so that the other lists can still answer.
+pub(super) async fn check_searches(server: &Fixture, owner: &str, records: Records<'_>) {
+    use serde_json::json;
+
+    let mut faults = Vec::new();
+    for (screen, text) in modules::surfaces() {
+        let def = SurfaceDef::parse(text).expect("a screen");
+        for table in &def.components {
+            if table.properties.get("search").and_then(|v| v.as_bool()) != Some(true) {
+                continue;
+            }
+            let path = table.properties["rows"].as_str().expect("a table path");
+            let key = path.trim_start_matches('/');
+            let read = def
+                .query
+                .iter()
+                .chain(&def.reads)
+                .find(|read| read.key() == key)
+                .unwrap_or_else(|| panic!("{screen}: no read fills {path}"));
+            let action = &read.action;
+            // The paging walk has signed documents, inspections,
+            // training records and published pages.
+            // A decision takes a request out of the inbox. Every other
+            // table, including a new one, is checked once the forms save.
+            let here = match action.as_str() {
+                "edocument.list" | "esign.list" | "inspection.list" | "trainings.records"
+                | "website.list" => matches!(records, Records::Paging),
+                "approvals.inbox" => matches!(records, Records::BeforeForms),
+                _ => matches!(records, Records::AfterForms { .. }),
+            };
+            if !here {
+                continue;
+            }
+            let token = match (&records, action.as_str()) {
+                (
+                    Records::AfterForms { customer, .. },
+                    "customer_portal.samples" | "appointment.portal_slots",
+                ) => *customer,
+                _ => owner,
+            };
+            let mut input = json!({});
+            if let Some(size) = read.page_size {
+                input["limit"] = json!(size);
+            }
+            // The visit may have been entered just before midnight.
+            if action == "visitors.list" {
+                input["show"] = json!("all");
+            }
+            for (name, value) in read.with.iter().flatten() {
+                input[name] = json!(value);
+            }
+            if let Some(field) = read.about.as_ref().or(def.about.as_ref()) {
+                input[field] = match (&records, field.as_str()) {
+                    (Records::AfterForms { department, .. }, "inDepartment") => json!(department),
+                    (Records::AfterForms { project, .. }, "project") => json!(project),
+                    _ => panic!("{screen}: needs {field}"),
+                };
+            }
+            // Only a laboratory supplies customer samples. Stock pictures
+            // need a provider and a nonempty search (documents/tests/stock.rs).
+            let empty = matches!(
+                action.as_str(),
+                "customer_portal.samples" | "documents.stock_images"
+            );
+            let mut cases = vec![(input.clone(), empty)];
+            input["query"] = json!("zzqxneverfound");
+            cases.push((input.clone(), true));
+            // The palette sends a smaller limit, even to an unpaged
+            // list. An action that refuses it disappears from results.
+            if def.query.as_ref().is_some_and(|query| query.key() == key) {
+                input["limit"] = json!(xlarge_platform::page::PALETTE_LIMIT);
+                cases.push((input, true));
+            }
+            for (input, expect_empty) in cases {
+                let (status, answer) = server
+                    .post(
+                        json!({"surfaceId": "", "action": action, "context": input}),
+                        Some(token),
+                    )
+                    .await;
+                let Some(rows) = answer["rows"].as_array().filter(|_| status == 200) else {
+                    faults.push(format!("{screen} {action} {input}: {status} {answer}"));
+                    continue;
+                };
+                if rows.is_empty() != expect_empty {
+                    faults.push(format!("{screen} {action} {input}: {} rows", rows.len()));
+                }
+            }
+        }
+    }
+    assert!(faults.is_empty(), "{}", faults.join("\n"));
 }

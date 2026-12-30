@@ -1,0 +1,1 @@
+- Asked in Turkish "how do I issue an invoice", help answers with the article on issuing one again, not the one on matching a bank statement. A short verb in an article answers its own "how do I" form.

@@ -83,6 +83,33 @@ export async function signOut(page: Page, text: (code: string) => string): Promi
   await page.getByRole("menuitem", { name: text("shell.sign_out"), exact: true }).click();
 }
 
+/** Who is signed in: the account button shows the person's name and carries
+ *  their address on hover, and the menu it opens says the address in words. */
+export async function expectSignedInAs(
+  page: Page,
+  text: (code: string) => string,
+  email: string,
+): Promise<void> {
+  const account = page.getByRole("button", { name: text("shell.account"), exact: true });
+  await expect(account).toHaveAttribute("title", email, { timeout: 15_000 });
+  await account.click();
+  await expect(page.getByText(email, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu", { name: text("shell.account") })).toBeHidden();
+}
+
+/** Nothing on the page says who was here: no account button, and their
+ *  address neither in words nor on hover. */
+export async function expectNobodySignedIn(
+  page: Page,
+  text: (code: string) => string,
+  email: string,
+): Promise<void> {
+  await expect(page.getByRole("button", { name: text("shell.account"), exact: true })).toHaveCount(0);
+  await expect(page.getByText(email)).toHaveCount(0);
+  await expect(page.getByTitle(email)).toHaveCount(0);
+}
+
 /** Ask the server what a code means, so no test carries a second dictionary. */
 export async function labels(page: Page): Promise<(code: string) => string> {
   const response = await page.request.get("/api/v1/i18n/tr");

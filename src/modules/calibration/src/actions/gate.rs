@@ -8,7 +8,7 @@ use xlarge_platform::page::{Cursor, Listing, Page, SortKey, Source};
 use crate::model::{Programme, Usable};
 use crate::published::{self, Lock};
 
-use super::THROUGH_INSTRUMENT;
+use super::{MATCHES_INSTRUMENT, THROUGH_INSTRUMENT};
 
 /// The instruments that may be used for a measurement today: in the register,
 /// under an active programme, with a passing reading in force that has started
@@ -30,10 +30,7 @@ pub async fn usable(handle: &Handle, page: Page, on_day: &str) -> Result<Listing
     // A picker over this list can be typed into (`docs/module-contract.md`):
     // by the instrument's code or its name.
     if page.searched().is_some() {
-        filter.push(
-            "(fn::fold_key(equipment.code) CONTAINS fn::fold_key($query) \
-              OR fn::fold_key(equipment.name) CONTAINS fn::fold_key($query))",
-        );
+        filter.push(MATCHES_INSTRUMENT);
     }
     let mut binds = vec![("today", on_day.to_string().into())];
     binds.extend(page.query_binds());

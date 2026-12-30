@@ -244,6 +244,9 @@ pub async fn vehicle(ctx: &Ctx, id: &str) -> Result<Vehicle> {
     })
 }
 
+/// What a person types into a list of vehicles.
+const MATCHES: &str = "(plate_key CONTAINS fn::fold_key(string::replace($query, ' ', '')) OR fn::fold_key(make) CONTAINS fn::fold_key($query) OR fn::fold_key(model) CONTAINS fn::fold_key($query) OR fn::fold_key(chassis ?? '') CONTAINS fn::fold_key($query))";
+
 /// The fleet, newest first: by state, searched by plate, make, model and chassis.
 pub async fn list(ctx: &Ctx, filter: VehicleFilter) -> Result<Listing<Listed>> {
     let page = Page {
@@ -258,9 +261,7 @@ pub async fn list(ctx: &Ctx, filter: VehicleFilter) -> Result<Listing<Listed>> {
         binds.push(("state", serde_json::json!(state)));
     }
     if page.searched().is_some() {
-        conditions.push(
-            "(plate_key CONTAINS fn::fold_key(string::replace($query, ' ', '')) OR fn::fold_key(make) CONTAINS fn::fold_key($query) OR fn::fold_key(model) CONTAINS fn::fold_key($query) OR fn::fold_key(chassis ?? '') CONTAINS fn::fold_key($query))",
-        );
+        conditions.push(MATCHES);
     }
     let listing = xlarge_platform::page::read(
         ctx.handle(),

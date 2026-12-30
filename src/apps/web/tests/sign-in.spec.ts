@@ -2,6 +2,8 @@ import { expect, test } from "@playwright/test";
 import {
   DEVELOPER_EMAIL,
   DEVELOPER_PASSWORD,
+  expectNobodySignedIn,
+  expectSignedInAs,
   labels,
   openEntry,
   showFullMenu,
@@ -220,12 +222,13 @@ test("a person chooses a password and signs in with it", async ({ page }) => {
   // Every session ended with the change, this one too: the door, with nothing
   // of the workspace around it.
   await expect(page.getByLabel(text("auth.field.password"))).toBeVisible();
-  await expect(page.getByText(email)).toHaveCount(0);
+  await expectNobodySignedIn(page, text, email);
+  await expect(page.getByText("Chooser")).toHaveCount(0);
 
   await page.getByLabel(text("auth.field.email")).fill(email);
   await page.getByLabel(text("auth.field.password")).fill(chosen);
   await page.getByRole("button", { name: text("auth.action.sign_in"), exact: true }).click();
-  await expect(page.getByText(email)).toBeVisible();
+  await expectSignedInAs(page, text, email);
 });
 
 test("a person deletes their own account from My account, and it never opens again", async ({ page }) => {

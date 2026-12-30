@@ -221,6 +221,18 @@ async fn turkish_endings_match_short_words() -> Result<()> {
         &[
             ("kdvli", "KDV", true),
             ("kdvyi", "KDV", true),
+            ("indiririm", "indir", true),
+            ("keserim", "kes", true),
+            ("kesebilirim", "kes", true),
+            ("keseriz", "kes", true),
+            ("keseyim", "kes", true),
+            ("kesiyorum", "kes", true),
+            ("kesebiliriz", "kes", true),
+            ("seçerim", "seç", true),
+            ("kararım", "kar", false),
+            ("tamirim", "tam", false),
+            ("noterim", "not", false),
+            ("onarım", "ona", false),
             ("kurulum", "kur", false),
         ],
     )

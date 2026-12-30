@@ -368,6 +368,20 @@ async fn make_wall() -> Result<Wall> {
 async fn one_company_cannot_read_change_or_reference_anothers_recruitment() -> Result<()> {
     let wall = make_wall().await?;
     let world = &wall.world;
+    // Both companies have the same three names. Search must keep the company filter.
+    let mut registry = xlarge_platform::registry::Registry::new();
+    registry.add(xlarge_module_recruitment::actions::definitions())?;
+    for (action, query) in [
+        ("recruitment.sources", "FERR"),
+        ("recruitment.degrees", "HEM"),
+        ("recruitment.tags", "RIOR"),
+    ] {
+        let found = registry
+            .call(&world.a, action, serde_json::json!({"query": query}))
+            .await?;
+        assert_eq!(found["rows"].as_array().map(Vec::len), Some(1), "{action}");
+        assert_eq!(found["rows"][0]["company"], "the");
+    }
     let a_openings = hiring::openings(&world.a, OpeningFilter::default()).await?;
     assert_eq!(a_openings.rows.len(), 1);
     assert_eq!(a_openings.rows[0].company, "the");

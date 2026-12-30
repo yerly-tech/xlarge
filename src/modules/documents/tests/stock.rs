@@ -86,6 +86,32 @@ async fn a_search_carries_its_query_and_the_attribution() -> Result<()> {
     assert_eq!(found.pictures.len(), 1);
     assert_eq!(found.pictures[0].author, "Ada Lens");
     assert_eq!(found.pictures[0].licence, "Unsplash License");
+    let world = crate::rules::ready().await?;
+    let mut registry = xlarge_platform::registry::Registry::new();
+    registry.add(xlarge_module_documents::actions::definitions())?;
+    for (query, wanted) in [("red chair", 1), ("nothing", 0)] {
+        let answer = registry
+            .call(
+                &world.owner,
+                "documents.stock_images",
+                serde_json::json!({"query": query}),
+            )
+            .await?;
+        assert_eq!(
+            answer["rows"].as_array().map(Vec::len),
+            Some(wanted),
+            "{query}"
+        );
+    }
+    let status = registry
+        .call(
+            &world.owner,
+            "documents.stock_images",
+            serde_json::json!({"statusOnly": true}),
+        )
+        .await?;
+    assert_eq!(status["missingKey"], false);
+    assert!(status.get("rows").is_none());
     Ok(())
 }
 

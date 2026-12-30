@@ -4,6 +4,7 @@ use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
+use xlarge_platform::page::Page;
 use xlarge_platform::wire::tidy;
 
 use crate::model::{At, NewServiceType, NewVehicleModel, ServiceType, VehicleModel};
@@ -12,18 +13,27 @@ use super::stale;
 
 // ────────────────────── the brand and model catalogue ───────────────
 
-pub async fn models(ctx: &Ctx, all: bool) -> Result<Vec<VehicleModel>> {
-    let mut found = ctx
+pub async fn models(ctx: &Ctx, all: bool, page: &Page) -> Result<Vec<VehicleModel>> {
+    let searched = if page.searched().is_some() {
+        "AND (fn::fold_key(brand) CONTAINS fn::fold_key($query)
+              OR fn::fold_key(model) CONTAINS fn::fold_key($query)
+              OR fn::fold_key(category ?? '') CONTAINS fn::fold_key($query))"
+    } else {
+        ""
+    };
+    let mut asked = ctx
         .handle()
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(id) AS id, brand, model, category, archived, version
-             FROM vehicle_model WHERE $all = true OR archived = false
-             ORDER BY brand, model",
-        )
-        .bind(("all", all))
-        .await
-        .map_err(AppError::from)?;
+         FROM vehicle_model WHERE ($all = true OR archived = false) {searched}
+         ORDER BY brand, model"
+        ))
+        .bind(("all", all));
+    for bind in page.query_binds() {
+        asked = asked.bind(bind);
+    }
+    let mut found = asked.await.map_err(AppError::from)?;
     found.take(0).map_err(AppError::from)
 }
 

@@ -5,24 +5,31 @@ use serde::Deserialize;
 use surrealdb::types::SurrealValue;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::page::Page;
 
+use super::MATCHES;
 use crate::model::VehicleCost;
 
 /// Every vehicle's cost: its logbook by kind and its contracts, in the money
 /// the workspace keeps.
-pub async fn costs(ctx: &Ctx) -> Result<Vec<VehicleCost>> {
-    let mut found = ctx
-        .handle()
-        .conn()
-        .query(
-            "SELECT record::id(id) AS id, plate, make, model FROM vehicle
-             WHERE state != 'retired' ORDER BY plate;
-             SELECT record::id(vehicle) AS vehicle, kind, amount FROM vehicle_log
-             WHERE amount != NONE;
-             SELECT record::id(vehicle) AS vehicle, amount FROM vehicle_contract;",
-        )
-        .await
-        .map_err(AppError::from)?;
+pub async fn costs(ctx: &Ctx, page: &Page) -> Result<Vec<VehicleCost>> {
+    // The screen has a search box: by what its rows name a vehicle with.
+    let searched = if page.searched().is_some() {
+        format!("AND {MATCHES}")
+    } else {
+        String::new()
+    };
+    let mut asked = ctx.handle().conn().query(format!(
+        "SELECT record::id(id) AS id, plate, make, model FROM vehicle
+         WHERE state != 'retired' {searched} ORDER BY plate;
+         SELECT record::id(vehicle) AS vehicle, kind, amount FROM vehicle_log
+         WHERE amount != NONE;
+         SELECT record::id(vehicle) AS vehicle, amount FROM vehicle_contract;"
+    ));
+    for bind in page.query_binds() {
+        asked = asked.bind(bind);
+    }
+    let mut found = asked.await.map_err(AppError::from)?;
     let vehicles: Vec<VehicleCostRow> = found.take(0).map_err(AppError::from)?;
     let logs: Vec<LogCost> = found.take(1).map_err(AppError::from)?;
     let contracts: Vec<ContractCost> = found.take(2).map_err(AppError::from)?;

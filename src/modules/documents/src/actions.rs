@@ -647,8 +647,15 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |_ctx, input| {
                 Box::pin(async move {
+                    // The table reads rows, while the notice beside it needs
+                    // the library's availability even before the first search.
+                    if input == serde_json::json!({"statusOnly": true}) {
+                        return Ok(serde_json::json!({"missingKey": !crate::content::key_set()}));
+                    }
                     let wanted: crate::content::Wanted = read(input)?;
-                    out(&crate::content::find(&wanted).await?)
+                    let mut answer = out(&crate::content::find(&wanted).await?)?;
+                    answer["rows"] = answer["pictures"].clone();
+                    Ok(answer)
                 })
             },
         },

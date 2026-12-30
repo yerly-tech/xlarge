@@ -4,7 +4,7 @@ use rust_decimal::Decimal;
 use serde_json::json;
 use xlarge_module_loyalty::actions;
 use xlarge_module_loyalty::model::{
-    Apply, Earn, NewCard, NewCode, NewProgram, NewReward, RedeemReward, TopUp,
+    Apply, CardFilter, Earn, NewCard, NewCode, NewProgram, NewReward, RedeemReward, TopUp,
 };
 use xlarge_platform::clock::Clock;
 use xlarge_platform::context::Ctx;
@@ -12,6 +12,7 @@ use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::Result;
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
+use xlarge_platform::page::Page;
 use xlarge_platform::tenant;
 
 struct World {
@@ -464,6 +465,15 @@ async fn a_reward_spends_points_once_and_the_history_is_kept() -> Result<()> {
         None,
     )
     .await?;
+    // A card without a partner is still searchable by code, even on a miss.
+    for (query, wanted) in [(" oints ", 1), ("absent", 0)] {
+        let page = Page {
+            query: Some(query.into()),
+            ..Page::default()
+        };
+        let found = actions::cards(&world.handle, page, CardFilter::default()).await?;
+        assert_eq!(found.rows.len(), wanted, "{query}");
+    }
     let reward = actions::add_reward(
         &world.handle,
         NewReward {

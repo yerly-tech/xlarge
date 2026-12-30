@@ -1,0 +1,3 @@
+- List search and the search at the top of the page now find instruments by code or name, vehicles by plate, make or model, and vehicle models by brand, model or category. Recruitment searches sources, tags and degrees by name and the talent pool by applicant or opening.
+- Annual leave history finds grants by employee, grant author or anniversary. Loyalty card searches work even when a card has no customer. Stock picture searches show the pictures the library returns.
+- Turkish help finds the invoice instructions for more ways of asking how to issue an invoice. It also distinguishes short verbs from nouns with possessive endings.

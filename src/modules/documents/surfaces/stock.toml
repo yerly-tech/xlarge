@@ -10,7 +10,12 @@ profile = "full"
 
 [query]
 action = "documents.stock_images"
+key = "pictures"
+
+[[reads]]
+action = "documents.stock_images"
 key = "stock"
+with = { statusOnly = true }
 
 [[components]]
 id = "root"
@@ -34,7 +39,7 @@ code = "documents.text.stock_hint"
 id = "table"
 type = "Table"
 parent = "root"
-rows = "/stock/pictures"
+rows = "/pictures"
 search = true
 row_opens = "documents.save_stock_image"
 

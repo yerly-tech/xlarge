@@ -170,4 +170,6 @@ test("a stored card keeps its charge key after the provider did not answer", asy
   }
   expect(keys[0]).toBeTruthy();
   expect(keys).toEqual([keys[0], keys[0]]);
+  // An answer still on its way when the test ends would fail the next one.
+  await page.unrouteAll({ behavior: "ignoreErrors" });
 });

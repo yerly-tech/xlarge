@@ -573,7 +573,8 @@ async fn a_grant_without_read_only_defaults_to_writable() -> xlarge_platform::er
 fn the_operator_and_password_help_use_the_reader_s_words() {
     use xlarge_platform::i18n::say;
     assert!(say("de", "server.kind_missing_module", &[]).contains("Betriebsart"));
-    assert!(say("de", "auth.reset_no_mail", &[]).contains("ausgeben"));
+    // The reader stands at the door, so both name the person to ask.
+    assert!(say("de", "auth.reset_no_mail", &[]).contains("Person, die den Server betreibt"));
     // turkish-on-purpose: the person running the server, in everyday Turkish.
     assert!(say("tr", "auth.reset_no_mail", &[]).contains("Sunucuyu yöneten kişi"));
 }

@@ -437,9 +437,23 @@ async fn due_and_history_screens_explain_without_writing_a_preview() -> Result<(
 
     accrual::run_due(&ready.manager, due(&ready)).await?;
     assert!(accrual::annual_due(&ready.manager).await?.rows.is_empty());
-    let history = accrual::annual_history(&ready.manager).await?;
+    let history = accrual::annual_history(&ready.manager, &Page::default()).await?;
     assert_eq!(history.rows.len(), 1);
     assert_eq!(history.rows[0].grant.person_name, "Ada Lovelace");
+    for (query, wanted) in [(" LOVE ", 1), ("MIA", 1), ("2026-11", 1), ("absent", 0)] {
+        let answer = registry
+            .call(
+                &ready.manager,
+                "personnel.annual_history",
+                json!({"query": query}),
+            )
+            .await?;
+        assert_eq!(
+            answer["rows"].as_array().map(Vec::len),
+            Some(wanted),
+            "{query}"
+        );
+    }
     assert_eq!(history.rows[0].grant.base_days, 20);
     assert_eq!(history.rows[0].grant.age_band, "19_to_49");
     assert_eq!(history.rows[0].grant.age_minimum_days, 0);
@@ -486,7 +500,7 @@ async fn a_correction_keeps_the_original_and_moves_allocation_and_balance_once()
     )
     .await?;
     accrual::run_due(&ready.manager, due(&ready)).await?;
-    let history = accrual::annual_history(&ready.manager).await?;
+    let history = accrual::annual_history(&ready.manager, &Page::default()).await?;
     let id = history.rows[0].grant.id.clone();
 
     let mut registry = Registry::new();
@@ -575,7 +589,7 @@ async fn withdrawing_an_accrual_preserves_manual_leave_and_prevents_a_regrant() 
     )
     .await?;
     accrual::run_due(&ready.manager, due(&ready)).await?;
-    let history = accrual::annual_history(&ready.manager).await?;
+    let history = accrual::annual_history(&ready.manager, &Page::default()).await?;
     let id = history.rows[0].grant.id.clone();
     accrual::correct_annual(
         &ready.manager,

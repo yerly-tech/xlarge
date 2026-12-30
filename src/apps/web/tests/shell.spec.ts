@@ -1,5 +1,15 @@
 import { expect, test } from "@playwright/test";
-import { DEVELOPER_EMAIL, labels, openEntry, pickLanguage, signIn, signOut, unique } from "./session";
+import {
+  DEVELOPER_EMAIL,
+  expectNobodySignedIn,
+  expectSignedInAs,
+  labels,
+  openEntry,
+  pickLanguage,
+  signIn,
+  signOut,
+  unique,
+} from "./session";
 
 // turkish-on-purpose: the collision is between two Turkish labels, so naming
 // them in English would describe a different collision.
@@ -166,7 +176,7 @@ test("a session ended somewhere else takes the whole workspace off the screen", 
 }) => {
   const token = await signIn(page);
   const text = await labels(page);
-  await expect(page.getByText(DEVELOPER_EMAIL)).toBeVisible();
+  await expectSignedInAs(page, text, DEVELOPER_EMAIL);
 
   // Ended in another tab, by an owner, or by the night.
   const ended = await page.request.post("/api/v1/action", {
@@ -176,10 +186,10 @@ test("a session ended somewhere else takes the whole workspace off the screen", 
   expect(ended.status()).toBe(200);
 
   // The next click finds out. The sign-in form used to be drawn inside the
-  // previous person's menu, with their address in the corner.
+  // previous person's menu, with their name and address in the corner.
   await openEntry(page, text("partners.nav.partners"));
   await expect(page.getByLabel(text("auth.field.email"))).toBeVisible();
-  await expect(page.getByText(DEVELOPER_EMAIL)).toHaveCount(0);
+  await expectNobodySignedIn(page, text, DEVELOPER_EMAIL);
   await expect(page.getByRole("button", { name: text("partners.nav.partners") })).toHaveCount(0);
   await expect(page.getByRole("button", { name: text("shell.notifications"), exact: true })).toHaveCount(0);
 });

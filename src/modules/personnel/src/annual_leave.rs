@@ -543,9 +543,9 @@ pub async fn catch_up_from_key(ctx: &Ctx, key: CatchUpKey) -> Result<CatchUpPrev
 }
 
 /// The HR history, with corrected totals but the original grants intact.
-pub async fn annual_history(ctx: &Ctx) -> Result<HistoryPage> {
+pub async fn annual_history(ctx: &Ctx, page: &Page) -> Result<HistoryPage> {
     let names = staff_names(ctx.handle()).await?;
-    let rows = published::annual_leave_history(ctx.handle())
+    let rows = published::annual_leave_history(ctx.handle(), page, &names)
         .await?
         .into_iter()
         .map(|mut grant| {
@@ -693,7 +693,9 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: true,
             summary: "List statutory annual-leave grants with their effective corrected days",
             personal: &[],
-            handler: |ctx, _input| Box::pin(async move { out(&annual_history(&ctx).await?) }),
+            handler: |ctx, input| {
+                Box::pin(async move { out(&annual_history(&ctx, &read::<Page>(input)?).await?) })
+            },
         },
         ActionDef {
             name: "personnel.annual_accrual",

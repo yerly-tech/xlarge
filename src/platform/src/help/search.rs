@@ -214,6 +214,22 @@ fn has_ending(lang: &str, word: &str, rest: &str) -> bool {
             matches!(rest, "a" | "e" | "da" | "de" | "ta" | "te" | "li" | "lu")
                 || rest.starts_with("ler")
                 || rest.starts_with("lar")
+                || matches!(
+                    rest,
+                    "ariz" | "eriz" | "iriz" | "uruz" | "ayim" | "eyim"
+                    | "iyorum" | "uyorum" | "abilirim" | "ebilirim" | "abiliriz" | "ebiliriz"
+                )
+                // A three-letter word plus the first-person aorist can
+                // also be a longer noun plus "my" (noterim). For these
+                // short roots accept only familiar verbs.
+                || (matches!(rest, "arim" | "erim" | "irim" | "urum")
+                    && (word.chars().count() > SHORTEST_WORD
+                        || matches!(
+                            word,
+                            "bak" | "bol" | "bul" | "cek" | "cik" | "don" | "gel" | "gir"
+                            | "gor" | "kes" | "koy" | "kur" | "sat" | "say" | "sec"
+                            | "sil" | "sor" | "tut" | "ver" | "yaz"
+                        )))
         }
         "de" => matches!(rest, "e" | "en" | "s"),
         _ => match rest {

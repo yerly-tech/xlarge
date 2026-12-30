@@ -1,6 +1,6 @@
 //! Recruitment depth (spec 178, C46): interviewers on an opening, an interview
 //! on the calendar, one rating from each interviewer, a source, tags, a degree,
-//! salaries in whole kuruş, and the talent pool of refused applicants who
+//! salaries in whole kurus, and the talent pool of refused applicants who
 //! consented to be kept.
 
 use xlarge_module_employees::model::NewEmployee;
@@ -237,6 +237,25 @@ async fn an_opening_s_interview_is_rated_once_and_a_refused_applicant_stays_in_t
         },
     )
     .await?;
+    let mut registry = xlarge_platform::registry::Registry::new();
+    registry.add(xlarge_module_recruitment::actions::definitions())?;
+    let mut ignored = Vec::new();
+    for (action, piece) in [
+        ("recruitment.sources", " FERR "),
+        ("recruitment.degrees", "CHEL"),
+        ("recruitment.tags", "IGHT"),
+    ] {
+        for (query, wanted) in [(piece, 1), ("absent", 0)] {
+            let answer = registry
+                .call(&mia, action, serde_json::json!({"query": query}))
+                .await?;
+            if answer["rows"].as_array().map(Vec::len) != Some(wanted) {
+                ignored.push((action, query));
+            }
+        }
+    }
+    assert!(ignored.is_empty(), "{ignored:?}");
+
     let tagged = depth::set_tags(
         &mia,
         ApplicantTags {

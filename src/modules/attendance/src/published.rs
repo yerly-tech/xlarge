@@ -159,8 +159,12 @@ pub async fn annual_leave_anniversaries(
 }
 
 /// The statutory grants and their explanation for the HR history screen.
-pub async fn annual_leave_history(handle: &Handle) -> Result<Vec<AccrualRow>> {
-    crate::accrual::history(handle).await
+pub async fn annual_leave_history(
+    handle: &Handle,
+    page: &xlarge_platform::page::Page,
+    names: &std::collections::HashMap<String, String>,
+) -> Result<Vec<AccrualRow>> {
+    crate::accrual::history(handle, page, names).await
 }
 
 /// One statutory grant, with the calculation exactly as it was recorded.

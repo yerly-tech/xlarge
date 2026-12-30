@@ -5,7 +5,7 @@
 use rust_decimal::Decimal;
 use xlarge_module_vehicles::fleet;
 use xlarge_module_vehicles::model::{
-    ContractChange, NewContract, NewLog, NewServiceType, NewVehicle, NewVehicleModel,
+    At, ContractChange, NewContract, NewLog, NewServiceType, NewVehicle, NewVehicleModel,
 };
 use xlarge_platform::clock::Clock;
 use xlarge_platform::context::Ctx;
@@ -13,6 +13,7 @@ use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::Result;
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
+use xlarge_platform::page::Page;
 use xlarge_platform::tenant;
 
 async fn workspace(db: &Db, key: &str) -> Result<Handle> {
@@ -81,8 +82,43 @@ async fn a_catalogue_a_contract_and_a_vehicle_s_total_cost() -> Result<()> {
     )
     .await?;
     assert_eq!((model.brand.as_str(), model.archived), ("Fiat", false));
-    let models = fleet::models(&mia, false).await?;
+    let models = fleet::models(&mia, false, &Page::default()).await?;
     assert_eq!(models.len(), 1);
+    let mut registry = xlarge_platform::registry::Registry::new();
+    registry.add(xlarge_module_vehicles::actions::definitions())?;
+    for (query, wanted) in [(" fiat ", 1), ("OBL", 1), ("van", 1), ("absent", 0)] {
+        let answer = registry
+            .call(&mia, "vehicles.models", serde_json::json!({"query": query}))
+            .await?;
+        assert_eq!(
+            answer["rows"].as_array().map(Vec::len),
+            Some(wanted),
+            "{query}"
+        );
+    }
+
+    fleet::archive_model(
+        &mia,
+        At {
+            id: model.id,
+            version: model.version,
+        },
+    )
+    .await?;
+    for (all, query, wanted) in [(false, "Fiat", 0), (true, "Fiat", 1), (true, "absent", 0)] {
+        let answer = registry
+            .call(
+                &mia,
+                "vehicles.models",
+                serde_json::json!({"query": query, "includeArchived": all}),
+            )
+            .await?;
+        assert_eq!(
+            answer["rows"].as_array().map(Vec::len),
+            Some(wanted),
+            "{query}"
+        );
+    }
 
     let service = fleet::add_service_type(
         &mia,
@@ -186,12 +222,20 @@ async fn a_catalogue_a_contract_and_a_vehicle_s_total_cost() -> Result<()> {
     assert_eq!(contracts.len(), 2);
 
     // The cost: the logbook by kind, plus every contract.
-    let costs = fleet::costs(&mia).await?;
+    let costs = fleet::costs(&mia, &Page::default()).await?;
     let row = costs.first().expect("one vehicle");
     assert_eq!(row.fuel, d("1000"));
     assert_eq!(row.maintenance, d("500"));
     assert_eq!(row.contracts, d("5500"));
     assert_eq!(row.total, d("7000"));
+    // Its search box, and the search at the top of every page.
+    for (typed, wanted) in [("34abc", 1), ("no such car", 0)] {
+        let page = Page {
+            query: Some(typed.into()),
+            ..Page::default()
+        };
+        assert_eq!(fleet::costs(&mia, &page).await?.len(), wanted, "{typed}");
+    }
 
     let changed = fleet::change_contract(
         &mia,

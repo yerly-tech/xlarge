@@ -41,6 +41,7 @@
 //! changes as it is inflected ("kaydı", "kaydetmek"). Each word is looked for
 //! on its own. A three-letter word needs a matching ending to answer a
 //! longer word. "tax" matches "taxes" and "ein" cannot answer "Einrichtung".
+//! A Turkish "how do I" is such an ending: "kes" matches "keserim".
 //! For German nouns in "-ung", we also look for the exact infinitive,
 //! so "Einrichtung" finds "einrichten".
 //! Title matches count twice. Ties go by the number of title matches, then

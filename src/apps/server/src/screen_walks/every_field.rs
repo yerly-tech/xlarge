@@ -2,10 +2,11 @@
 //! Every field of every form reaches the record it saves.
 #![cfg(test)]
 
+use super::list_actions::{Records, check_searches};
 use crate::walk_helpers::*;
 
 #[test]
-fn every_field_of_every_form_reaches_the_record_it_saves() {
+fn every_field_of_every_form_reaches_the_record_it_saves_and_list_actions_search_those_records() {
     // `#[tokio::test]` pins this walk's future on the test thread's stack.
     // Drafting a course grew that future past the stack (spec 168), so the
     // future is on the heap and the thread has room to poll it.
@@ -1699,7 +1700,7 @@ async fn walk_every_field_of_every_form() {
     // (spec 125).
     let appointment_type = call(
         "appointment.create_type",
-        serde_json::json!({ "name": "Sample drop-off", "minutes": "30", "capacity": "2",
+        serde_json::json!({ "name": "Sample drop-off", "minutes": "30", "capacity": "2", "bookable": true,
                             "weekdays": "1-7", "opens": "09:00", "closes": "12:00" }),
     )
     .await["id"]
@@ -2424,6 +2425,7 @@ async fn walk_every_field_of_every_form() {
         "every list a picker reads: {searched:?}"
     );
 
+    check_searches(&server, &owner, Records::BeforeForms).await;
     let mut forms = 0;
     // How many pickers on this form have already taken a row from one list.
     // Two pickers over one list — where stock comes from and where it goes
@@ -3709,4 +3711,128 @@ async fn walk_every_field_of_every_form() {
         }
     }
     assert!(forms >= 1, "the partner form, at least");
+    // Populate the searchable tables whose records need more than a form.
+    use serde_json::json;
+    let tomorrow = today + chrono::Days::new(1);
+    let lot = call("stock.list", json!({})).await;
+    let candidate = call("recruitment.applicant", json!({ "id": applicant })).await;
+    for (action, input) in [
+        ("attendance.clock_in", json!({})),
+        (
+            "employees.add_contract",
+            json!({ "employee": inspector["id"], "kind": "open", "startsOn": "2026-01-01", "wageKurus": "1000" }),
+        ),
+        (
+            "equipment.book",
+            json!({ "id": metered, "startsAt": format!("{tomorrow}T09:00"), "endsAt": format!("{tomorrow}T10:00"), "purpose": "Weighing" }),
+        ),
+        (
+            "esign.grant",
+            json!({ "documentKind": "report", "meaning": "reviewed", "user": account }),
+        ),
+        (
+            "recruitment.pool_consent",
+            json!({ "id": applicant, "version": candidate["version"], "givenOn": "2020-01-01", "how": "Written consent" }),
+        ),
+        ("recall.open", json!({ "lot": lot["rows"][0]["id"] })),
+        (
+            "campaigns.record_consent",
+            json!({ "address": "reader@example.com", "givenOn": "2020-01-01", "how": "By letter" }),
+        ),
+        (
+            "emergency.add_contact",
+            json!({ "kind": "other", "name": "Reception", "phone": "1000" }),
+        ),
+    ] {
+        call(action, input).await;
+    }
+    let draft = call(
+        "procedures.open",
+        json!({ "code": "FILL", "name": "Filling", "steps": "Fill | Weight" }),
+    )
+    .await;
+    call("procedures.activate", json!({ "id": draft["id"] })).await;
+    call("procedures.start", json!({ "id": draft["id"] })).await;
+    let procedure = call(
+        "manufacturing.add_procedure",
+        json!({ "code": "P-FILL", "name": "Filling procedure" }),
+    )
+    .await;
+    let step = call(
+        "manufacturing.add_procedure_step",
+        json!({ "id": procedure["id"], "version": procedure["version"],
+                "instruction": "Check fill level" }),
+    )
+    .await;
+    call(
+        "manufacturing.release_procedure",
+        json!({ "id": step["id"], "version": step["version"] }),
+    )
+    .await;
+    call(
+        "manufacturing.open_batch",
+        json!({ "order": mfg_order, "procedure": "P-FILL" }),
+    )
+    .await;
+    let trainee = own_card["id"].as_str().expect("the owner's staff card");
+    call(
+        "trainings.assign",
+        json!({ "course": course_id, "target": format!("person:{trainee}"), "dueOn": "2099-01-01" }),
+    )
+    .await;
+    // Two operators each measure two parts twice.
+    call(
+        "stats.open",
+        json!({ "name": "Scale", "characteristic": "Weight",
+                "grid": "A,1,1,1\nA,1,2,2\nA,2,1,5\nA,2,2,6\nB,1,1,2\nB,1,2,3\nB,2,1,6\nB,2,2,7" }),
+    )
+    .await;
+    call(
+        "stats.open_capability",
+        json!({ "name": "Fill", "characteristic": "Weight", "lsl": "1", "usl": "20", "grid": "10\n11\n12" }),
+    )
+    .await;
+    call(
+        "stats.open_experiment",
+        json!({ "name": "Mix", "factors": ["Heat", "Speed"], "grid": "1,-1,-1\n2,-1,1\n3,1,-1\n4,1,1" }),
+    )
+    .await;
+    // A page visit and a conversation normally start on the public site.
+    handle.conn().query(
+        "CREATE site_visitor:reader SET token_hash = $digest;
+            CREATE site_visitor_page SET visitor = site_visitor:reader, path = '/news';
+            CREATE livechat_conversation SET token_hash = $digest, name = 'Reader', channel = channel:reader"
+    )
+    .bind(("digest", "0".repeat(64)))
+    .await.expect("a query")
+    .check().expect("a visitor and a conversation");
+    // The two customer lists are only available through a portal link.
+    let settings = call("appointment.settings", json!({})).await;
+    call(
+        "appointment.set_settings",
+        json!({ "version": settings["version"], "portalOn": true }),
+    )
+    .await;
+    let issued = call(
+        "customer_portal.issue",
+        json!({ "partner": visiting["id"] }),
+    )
+    .await;
+    let (status, opened) = server
+        .post(
+            ask(
+                "customer_portal.open",
+                json!({ "link": issued["secretLink"] }),
+            ),
+            None,
+        )
+        .await;
+    assert_eq!(status, 200);
+    let customer = opened["token"].as_str().expect("a portal session");
+    let records = Records::AfterForms {
+        customer,
+        department: &department,
+        project: &project,
+    };
+    check_searches(&server, &owner, records).await;
 }

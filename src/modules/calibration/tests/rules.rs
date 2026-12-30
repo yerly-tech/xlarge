@@ -746,6 +746,40 @@ async fn calibration_carries_no_reference_standard_column() -> Result<()> {
     Ok(())
 }
 
+/// The list has a search box, and the palette asks it too. It used to answer
+/// with every instrument whatever was typed.
+#[tokio::test]
+async fn the_list_answers_what_was_typed_and_nothing_else() -> Result<()> {
+    let handle = ready().await?;
+    for (code, name) in [("BAL-1", "Analytical balance"), ("PH-1", "Meter")] {
+        xlarge_module_equipment::actions::create(
+            &handle,
+            from(json!({"code": code, "name": name})),
+        )
+        .await?;
+        enrol(&handle, code, 365).await?;
+    }
+    for (typed, wanted) in [
+        ("analytical", vec!["BAL-1"]),
+        ("ph-", vec!["PH-1"]),
+        ("nothing like it", vec![]),
+        ("", vec!["PH-1", "BAL-1"]),
+    ] {
+        let page = Page {
+            query: Some(typed.into()),
+            ..Page::default()
+        };
+        let found = actions::list(&handle, page, false, "2026-09-18").await?;
+        let codes: Vec<&str> = found
+            .rows
+            .iter()
+            .map(|row| row.equipment.as_str())
+            .collect();
+        assert_eq!(codes, wanted, "{typed:?}");
+    }
+    Ok(())
+}
+
 /// Counts `Datastore::execute` spans on this thread. One client query is one span.
 struct QuerySpans(Arc<AtomicUsize>);
 

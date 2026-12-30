@@ -2,10 +2,11 @@
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use surrealdb::types::SurrealValue;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::page::Page;
 
 use crate::entitlement::Grant;
 
@@ -135,14 +136,30 @@ const ACCRUAL_FIELDS: &str = "string::concat(record::id(person), ':', anniversar
      IF granted_by = NONE THEN NONE ELSE record::id(granted_by) END AS granted_by,
      granted_by.name AS granted_by_name, created_at";
 
-pub async fn history(handle: &Handle) -> Result<Vec<AccrualRow>> {
-    let mut response = handle
-        .conn()
-        .query(format!(
-            "SELECT {ACCRUAL_FIELDS} FROM leave_accrual ORDER BY anniversary DESC, id DESC"
-        ))
-        .await
-        .map_err(AppError::from)?;
+pub async fn history(
+    handle: &Handle,
+    page: &Page,
+    names: &HashMap<String, String>,
+) -> Result<Vec<AccrualRow>> {
+    // HR shows the current staff card name when there is one. Fall back
+    // to the account name only for people without a card.
+    let searched = if page.searched().is_some() {
+        "WHERE fn::fold_key($names[record::id(person)] ?? person.name) CONTAINS fn::fold_key($query)
+            OR fn::fold_key(granted_by.name ?? '') CONTAINS fn::fold_key($query)
+            OR fn::fold_key(anniversary) CONTAINS fn::fold_key($query)"
+    } else {
+        ""
+    };
+    let mut asked = handle.conn().query(format!(
+        "SELECT {ACCRUAL_FIELDS} FROM leave_accrual {searched} ORDER BY anniversary DESC, id DESC"
+    ));
+    if page.searched().is_some() {
+        asked = asked.bind(("names", names.clone()));
+    }
+    for bind in page.query_binds() {
+        asked = asked.bind(bind);
+    }
+    let mut response = asked.await.map_err(AppError::from)?;
     response.take(0).map_err(AppError::from)
 }
 

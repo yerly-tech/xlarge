@@ -9,7 +9,9 @@ use xlarge_platform::wire::tidy;
 use crate::model::{At, Change, NewProgramme, Programme};
 
 use super::gate::with_lock_status;
-use super::{PROGRAMME_FIELDS, THROUGH_INSTRUMENT, instrument, positive, touched};
+use super::{
+    MATCHES_INSTRUMENT, PROGRAMME_FIELDS, THROUGH_INSTRUMENT, instrument, positive, touched,
+};
 
 // ───────────────────────────── programmes ────────────────────────────
 
@@ -147,7 +149,10 @@ pub async fn list(
     if !include_retired {
         filter.push("state = 'active'");
     }
-    let mut binds = Vec::new();
+    if page.searched().is_some() {
+        filter.push(MATCHES_INSTRUMENT);
+    }
+    let mut binds = page.query_binds();
     company::extend_binds(handle, &mut binds);
     let mut listing = xlarge_platform::page::read_editor(
         handle,

@@ -741,19 +741,20 @@ jobs:
           echo "a module costs its own folder, two lines, and Cargo.lock"
 
   browser:
-    # The whole walk on a tag, by hand and every night, in five parts. A
+    # The whole walk on a tag, by hand and every night, in seven parts. A
     # schedule starts this job and `nightly` (the others say so in their `if`).
-    # Four parts share the project `walks`; the projects that depend on it are
-    # the fifth. --shard does not divide a project another one depends on:
+    # Six parts share the project `walks` (four took an hour on a slow runner);
+    # the projects that depend on it are the seventh. --shard does not divide a
+    # project another one depends on:
     # without --project, part 1 got all 530 walks and ran out of time every
     # night, and the others got none and were green (Playwright 1.64.1).
     if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, after]
+        part: [1, 2, 3, 4, 5, 6, after]
     steps:
       # A `uses: ./` step reads its action from this folder, which is empty
       # until this step has run, so the fetch is a script and not an action.
@@ -787,8 +788,8 @@ jobs:
             part="${{ matrix.part }}"
             if [ "$part" != after ]; then
               # A part with no walk in it is a mistake here, not a pass.
-              npx playwright test --project=walks --shard="$part/4" --list | tail -n 1 | tee /dev/stderr | grep -qv 'Total: 0 '
-              exec npx playwright test --project=walks --shard="$part/4" --reporter=line,html
+              npx playwright test --project=walks --shard="$part/6" --list | tail -n 1 | tee /dev/stderr | grep -qv 'Total: 0 '
+              exec npx playwright test --project=walks --shard="$part/6" --reporter=line,html
             fi
             # Each on a server of its own, one after another; a red one stops no other.
             red=0
