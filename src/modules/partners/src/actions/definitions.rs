@@ -581,7 +581,7 @@ struct ById {
 struct ListArgs {
     #[serde(flatten, default)]
     page: Page,
-    #[serde(default)]
+    #[serde(default, alias = "includeArchived")]
     include_archived: bool,
     /// A whole name: only the rows that may have it.
     #[serde(default)]

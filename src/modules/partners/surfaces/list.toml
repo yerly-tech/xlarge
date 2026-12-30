@@ -27,6 +27,21 @@ variant = "primary"
 action = "screen:partners.form"   # opens a surface, does not write
 
 [[components]]
+id = "filter"
+type = "Form"
+parent = "root"
+filters = "table"
+submit_label = "list.search"
+
+[[components]]
+id = "include_archived"
+type = "Field"
+parent = "filter"
+field = "includeArchived"
+label = "partners.archived.true"
+input = "flag"
+
+[[components]]
 id = "table"
 type = "Table"
 parent = "root"
@@ -56,3 +71,8 @@ short = true
 [[components.columns]]
 field = "email"
 label = "partners.field.email"
+
+[[components.columns]]
+field = "archived"
+label = "partners.archived.true"
+format = "flag"

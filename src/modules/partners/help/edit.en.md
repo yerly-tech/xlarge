@@ -13,7 +13,7 @@ When a partner's details change, or you no longer work with them, you use the pa
 2. Click the row; the **Partner** screen opens.
 3. Click the value you want to correct (for example **Name**, **Address** or **Tax number**), type the new one and save it.
 4. If you no longer work with the partner, click **Archive**. The partner leaves the list but stays on the record.
-5. If you archived it by mistake, click **Restore** on the same screen.
+5. To bring it back, tick **Archived** in the list, search, open the partner and click **Restore**.
 
 ## Good to know
 - The **Code** cannot be changed; documents name the partner by it.

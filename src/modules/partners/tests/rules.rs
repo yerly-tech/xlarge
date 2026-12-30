@@ -873,7 +873,20 @@ async fn a_partner_archived_by_mistake_can_be_brought_back() -> Result<()> {
     // a wrong click was gone from every list in the product for good. An
     // archive nobody can undo is a delete with extra steps, which is the thing
     // this module exists not to do.
-    let handle = ready().await?;
+    let db = Db::in_memory().await?;
+    tenant::create(
+        &db,
+        NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await?;
+    let handle = ready_in(&db, "acme").await?;
+    let ctx = xlarge_platform::context::Ctx::system(&db, &Store::in_memory(), "acme").await?;
     let made = actions::create(&handle, named("Acme")).await?;
 
     let away = actions::archive(&handle, &made.id, made.version).await?;
@@ -887,6 +900,52 @@ async fn a_partner_archived_by_mistake_can_be_brought_back() -> Result<()> {
         "an archived partner is out of the ordinary list"
     );
 
+    use serde_json::json;
+    let screen =
+        xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/list.toml")).expect("list");
+    let control = |id: &str| {
+        screen
+            .components
+            .iter()
+            .find(|c| c.id == id)
+            .expect("control")
+    };
+    let filter = control("include_archived");
+    assert_eq!(filter.properties["input"].as_str(), Some("flag"));
+    let form = control(filter.parent.as_deref().expect("filter"));
+    let table = control(form.properties["filters"].as_str().expect("table"));
+    assert_eq!(
+        table.properties["row_action"].as_str(),
+        Some("screen:partners.partner")
+    );
+    let key = filter.properties["field"].as_str().expect("key");
+    let read = actions::definitions()
+        .into_iter()
+        .find(|a| a.name == screen.surface)
+        .expect("list");
+    for checked in [false, true] {
+        let data = (read.handler)(ctx.clone(), json!({(key):checked,"query":"Acme"})).await?;
+        assert_eq!(
+            data["rows"].as_array().expect("rows").len(),
+            usize::from(checked)
+        );
+        if checked {
+            let detail =
+                xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/partner.toml"))
+                    .expect("detail");
+            let path = detail
+                .components
+                .iter()
+                .find(|c| c.id == "restore")
+                .expect("restore")
+                .properties["when"]
+                .as_str()
+                .expect("when");
+            let row = &data["rows"][0];
+            assert_eq!(row["id"], made.id);
+            assert_eq!(json!({"partner":row}).pointer(path), Some(&json!(true)));
+        }
+    }
     let back = actions::restore(&handle, &made.id, away.version).await?;
     assert!(!back.archived, "restore must put it back");
     assert_eq!(back.name, "Acme", "and must change nothing else");

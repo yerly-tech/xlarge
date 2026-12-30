@@ -13,7 +13,7 @@ Wenn sich die Angaben eines Partners ändern oder Sie nicht mehr mit ihm arbeite
 2. Klicken Sie auf die Zeile; die Seite **Partner** öffnet sich.
 3. Klicken Sie auf den Wert, den Sie korrigieren möchten (zum Beispiel **Name**, **Adresse** oder **Steuernummer**), geben Sie den neuen ein und speichern Sie.
 4. Arbeiten Sie nicht mehr mit dem Partner, klicken Sie auf **Archivieren**. Er verschwindet aus der Liste, bleibt aber erhalten.
-5. Haben Sie ihn versehentlich archiviert, klicken Sie auf derselben Seite auf **Wiederherstellen**.
+5. Wählen Sie in der Liste **Archiviert**, suchen Sie den Partner, öffnen Sie ihn und klicken Sie auf **Wiederherstellen**.
 
 ## Gut zu wissen
 - Der **Code** lässt sich nicht ändern; Belege nennen den Partner damit.
