@@ -74,6 +74,10 @@
 "harbor.error.email.invalid" = "name@example.com gibi bir adres"
 "harbor.error.path.relative" = "/ ile başlayan tam bir yol"
 "harbor.error.path.windows" = 'C:\Yedekler gibi sürücü harfiyle başlayan tam bir yol'
+"harbor.error.folder.owner" = "{path} kullanılmadı: bu komutu çalıştıran hesaba, Administrators grubuna ya da SYSTEM hesabına ait değil. İçine hiçbir şey yazılmadı. Onu başka bir yere taşıyıp komutu yeniden çalıştırın ya da NTFS gibi sahip bilgisi tutan bir sürücüde başka bir klasör seçin."
+"harbor.error.folder.link" = "{path} kullanılmadı: bir klasör değil, bağlantı ya da kavşak (junction). Üzerinden hiçbir şey yazılmadı. Gerçek klasörün tam yolunu verin ya da bağlantıyı kaldırıp komutu yeniden çalıştırın."
+"harbor.error.folder.file" = "{path} kullanılmadı: klasör değil, dosya. İçine hiçbir şey yazılmadı. Onu başka bir yere taşıyıp komutu yeniden çalıştırın ya da başka bir klasör seçin."
+"harbor.error.folder.closed" = "{path} kullanılmadı: bu hesap klasörün sahibini okuyup izinlerini değiştiremiyor. İçine hiçbir şey yazılmadı. Komutu klasörü oluşturan hesapla çalıştırın ya da başka bir klasör seçin."
 
 "harbor.logs" = "Kayıt"
 "harbor.logs.title" = "Kayıt: {service}"

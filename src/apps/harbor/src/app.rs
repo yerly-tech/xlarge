@@ -492,7 +492,7 @@ impl App {
                 self.notice = Some(strings::say(
                     self.language(),
                     "harbor.backups.failed",
-                    &[("error", &error.to_string())],
+                    &[("error", &error.words(self.language()))],
                 ));
             }
         }
@@ -864,7 +864,7 @@ impl App {
                 self.notice = Some(taken.id);
                 self.load_backups();
             }
-            Err(error) => self.notice = Some(error.to_string()),
+            Err(error) => self.notice = Some(error.words(self.language())),
         }
     }
 

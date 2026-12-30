@@ -128,6 +128,9 @@ impl Native<'_> {
     /// Prove a fresh export of the live workspace under a throwaway name.
     /// The original backup cannot prove the running store is readable.
     pub(super) fn verify_restored_store(&self, backup_dir: &Path) -> Result<(), Error> {
+        if cfg!(windows) {
+            install::private_folder(backup_dir)?;
+        }
         let path = backup_dir.join(".rollback-check.xlarge");
         let file = owned_path(&path)?;
         let checked = self

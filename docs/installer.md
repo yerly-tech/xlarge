@@ -249,7 +249,13 @@ by a native uninstall with `--purge`.
 
 On Windows, use a drive and a root for both folders, for example
 `D:\Backups`. Run backups and restores under the same account. Only that
-account gets access to the backup tree. Before renaming the temporary folder,
+account gets access to the backup tree. The `secrets` and backup folders are
+created with that account as their owner and alone on their access list. One
+that is already there is used only when it is a real folder, not a link or a
+junction, and belongs to that account, Administrators or SYSTEM; otherwise the
+command stops before writing into it, names the folder and says what to do.
+The parent folders of a folder you name yourself are yours to keep safe.
+Before renaming the temporary folder,
 the installer writes the final checksum and flushes each file. It requests
 a write-through move. Windows provides no equivalent directory flush here.
 

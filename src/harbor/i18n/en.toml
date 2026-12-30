@@ -74,6 +74,10 @@
 "harbor.error.email.invalid" = "an address such as name@example.com"
 "harbor.error.path.relative" = "a full path, beginning with /"
 "harbor.error.path.windows" = 'a full path with a drive letter, such as C:\Backups'
+"harbor.error.folder.owner" = "{path} was not used: it does not belong to the account running this command, to Administrators or to SYSTEM. Nothing was written into it. Move it away and run the command again, or choose another folder on a drive that keeps owners, such as NTFS."
+"harbor.error.folder.link" = "{path} was not used: it is a link or a junction, not a folder. Nothing was written through it. Give the full path of the real folder, or remove the link and run the command again."
+"harbor.error.folder.file" = "{path} was not used: it is a file, not a folder. Nothing was written into it. Move it away and run the command again, or choose another folder."
+"harbor.error.folder.closed" = "{path} was not used: this account may not read its owner and change its permissions. Nothing was written into it. Run the command with the account that made the folder, or choose another folder."
 
 "harbor.logs" = "Logs"
 "harbor.logs.title" = "Log: {service}"

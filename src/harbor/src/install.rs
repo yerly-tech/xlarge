@@ -236,14 +236,17 @@ pub(crate) fn grant_container_reads(dir: &Path, mut compose: String) -> Result<S
 }
 
 /// Make a folder private, including one an earlier install left readable.
+/// On Windows a folder that belongs to another account is refused.
 pub(crate) fn private_folder(path: &Path) -> Result<(), Error> {
-    std::fs::create_dir_all(path).map_err(|source| Error::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    #[cfg(windows)]
+    crate::private::windows::folder(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path).map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(
             |source| Error::Io {
                 path: path.to_path_buf(),
@@ -251,11 +254,6 @@ pub(crate) fn private_folder(path: &Path) -> Result<(), Error> {
             },
         )?;
     }
-    #[cfg(windows)]
-    restrict_to_current_user(path, true).map_err(|source| Error::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
     Ok(())
 }
 
@@ -272,7 +270,7 @@ pub(crate) fn private_file(path: &Path) -> Result<(), Error> {
         )?;
     }
     #[cfg(windows)]
-    restrict_to_current_user(path, false).map_err(|source| Error::Io {
+    crate::private::windows::file(path).map_err(|source| Error::Io {
         path: path.to_path_buf(),
         source,
     })?;
@@ -317,133 +315,6 @@ pub(crate) fn write(path: &Path, text: &str, secret: bool) -> Result<(), Error> 
         private_file(path)?;
     }
     Ok(())
-}
-
-/// Replace inherited rights with a single grant to the process user.
-/// Children inherit it from creation, including files made by the exporter.
-#[cfg(windows)]
-// unsafe_code: a file's ACL is set through Win32 (advapi32) calls; std has no ACL API.
-#[allow(unsafe_code)]
-fn restrict_to_current_user(path: &Path, directory: bool) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
-    name.push(0);
-
-    const TOKEN_QUERY: u32 = 0x0008;
-    const TOKEN_USER: u32 = 1;
-    const ACL_REVISION: u32 = 2;
-    const SE_FILE_OBJECT: i32 = 1;
-    const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
-    const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
-    // Generic read and write alone cannot rename a staged directory or
-    // remove private files during pruning and purge.
-    const FILE_READ_WRITE: u32 = 0x0012_0089 | 0x0012_0116;
-    const DELETE: u32 = 0x0001_0000;
-    const FILE_TRAVERSE: u32 = 0x0020;
-    const FILE_DELETE_CHILD: u32 = 0x0040;
-    const OBJECT_INHERIT_ACE: u32 = 1;
-    const CONTAINER_INHERIT_ACE: u32 = 2;
-    let (flags, access) = if directory {
-        (
-            OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
-            FILE_READ_WRITE | DELETE | FILE_TRAVERSE | FILE_DELETE_CHILD,
-        )
-    } else {
-        (0, FILE_READ_WRITE | DELETE)
-    };
-
-    unsafe extern "system" {
-        fn GetCurrentProcess() -> *mut std::ffi::c_void;
-        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
-    }
-    #[link(name = "advapi32")]
-    unsafe extern "system" {
-        fn OpenProcessToken(
-            process: *mut std::ffi::c_void,
-            access: u32,
-            token: *mut *mut std::ffi::c_void,
-        ) -> i32;
-        fn GetTokenInformation(
-            token: *mut std::ffi::c_void,
-            class: u32,
-            information: *mut std::ffi::c_void,
-            length: u32,
-            returned: *mut u32,
-        ) -> i32;
-        fn GetLengthSid(sid: *mut std::ffi::c_void) -> u32;
-        fn InitializeAcl(acl: *mut u8, length: u32, revision: u32) -> i32;
-        fn AddAccessAllowedAceEx(
-            acl: *mut u8,
-            revision: u32,
-            flags: u32,
-            access: u32,
-            sid: *mut std::ffi::c_void,
-        ) -> i32;
-        fn SetNamedSecurityInfoW(
-            name: *mut u16,
-            object_type: i32,
-            security_info: u32,
-            owner: *mut std::ffi::c_void,
-            group: *mut std::ffi::c_void,
-            dacl: *mut u8,
-            sacl: *mut u8,
-        ) -> u32;
-    }
-
-    // SAFETY: the token is this process's and is closed on every path. The
-    // SID pointer from TokenUser points into `token_user`, which stays alive
-    // until SetNamedSecurityInfoW has copied what it needs.
-    unsafe {
-        let mut token: *mut std::ffi::c_void = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        let mut needed = 0u32;
-        GetTokenInformation(token, TOKEN_USER, std::ptr::null_mut(), 0, &mut needed);
-        if needed == 0 {
-            CloseHandle(token);
-            return Err(std::io::Error::last_os_error());
-        }
-        let mut token_user = vec![0u8; needed as usize];
-        let ok = GetTokenInformation(
-            token,
-            TOKEN_USER,
-            token_user.as_mut_ptr().cast(),
-            needed,
-            &mut needed,
-        );
-        CloseHandle(token);
-        if ok == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        let sid = std::ptr::read_unaligned(token_user.as_ptr().cast::<*mut std::ffi::c_void>());
-        let sid_len = GetLengthSid(sid);
-        if sid_len == 0 {
-            return Err(std::io::Error::other("the current user has no SID"));
-        }
-        // ACL (8) + ACCESS_ALLOWED_ACE minus its trailing DWORD (8) + the SID.
-        let acl_len = 16u32.saturating_add(sid_len);
-        let mut acl = vec![0u8; acl_len as usize];
-        if InitializeAcl(acl.as_mut_ptr(), acl_len, ACL_REVISION) == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        if AddAccessAllowedAceEx(acl.as_mut_ptr(), ACL_REVISION, flags, access, sid) == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        let status = SetNamedSecurityInfoW(
-            name.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            acl.as_mut_ptr(),
-            std::ptr::null_mut(),
-        );
-        if status != 0 {
-            return Err(std::io::Error::from_raw_os_error(status as i32));
-        }
-        Ok(())
-    }
 }
 
 /// The compose project install writes.
@@ -959,7 +830,8 @@ mod tests {
     fn cfg_gap_a_secret_is_private_on_unix_and_restricted_on_windows() {
         let source = include_str!("install.rs");
         assert!(source.contains(concat!("std::os::unix::fs::", "OpenOptionsExt")));
-        assert!(source.contains(concat!("fn restrict_", "to_current_user")));
+        assert!(source.contains(concat!("private::windows::", "file(path)")));
+        assert!(source.contains(concat!("private::windows::", "folder(path)")));
         assert!(source.contains(concat!("#[cfg(", "unix)]")));
         assert!(source.contains(concat!("#[cfg(", "windows)]")));
     }

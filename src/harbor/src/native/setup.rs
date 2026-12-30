@@ -82,6 +82,7 @@ impl Native<'_> {
     ) -> Result<Installed, Error> {
         let install = &self.places.install;
         let data = &self.places.data;
+        let private = [install.join("secrets"), env.backup_dir.clone()];
         for folder in [
             install.clone(),
             install.join("bin"),
@@ -95,12 +96,16 @@ impl Native<'_> {
             self.places.units.clone(),
             env.backup_dir.clone(),
         ] {
+            // Windows creates these two below, with their owner and list set.
+            if cfg!(windows) && private.contains(&folder) {
+                continue;
+            }
             std::fs::create_dir_all(&folder).map_err(|source| Error::Io {
                 path: folder,
                 source,
             })?;
         }
-        for folder in [install.join("secrets"), env.backup_dir.clone()] {
+        for folder in private {
             install::private_folder(&folder)?;
         }
         self.ensure_user()?;

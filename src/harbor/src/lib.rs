@@ -25,6 +25,7 @@ pub mod manifest;
 pub mod native;
 pub mod office;
 pub mod plan;
+mod private;
 pub mod release;
 pub mod runtime;
 pub mod secrets;
@@ -92,6 +93,14 @@ pub enum Error {
         #[source]
         source: std::io::Error,
     },
+    /// A folder that has to be private is not one this account can keep so.
+    #[error("{}", folder_words(plan::Language::En, .path, .code))]
+    Folder {
+        /// The folder that was refused.
+        path: std::path::PathBuf,
+        /// Why, as a dictionary code ([`strings::say`]).
+        code: &'static str,
+    },
     /// The release manifest is not JSON.
     #[error("the release manifest is not valid JSON: {0}")]
     Json(#[from] serde_json::Error),
@@ -132,6 +141,21 @@ pub enum Error {
     /// ssh did not run the action.
     #[error("ssh: {0}")]
     Ssh(String),
+}
+
+impl Error {
+    /// The error for a screen: in the person's language where the dictionary
+    /// has it, and in the command line's English where it does not.
+    pub fn words(&self, language: plan::Language) -> String {
+        match self {
+            Error::Folder { path, code } => folder_words(language, path, code),
+            other => other.to_string(),
+        }
+    }
+}
+
+fn folder_words(language: plan::Language, path: &std::path::Path, code: &str) -> String {
+    strings::say(language, code, &[("path", &path.display().to_string())])
 }
 
 /// How large something is, for a screen and for a check's detail.
