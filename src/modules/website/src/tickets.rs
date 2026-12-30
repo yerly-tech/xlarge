@@ -48,6 +48,7 @@ pub struct Page {
     pub title: String,
     pub place: Option<String>,
     pub offers: Vec<EventOffer>,
+    pub can_pay: bool,
     pub agenda: Vec<Agenda>,
     pub sponsors: Vec<xlarge_module_company_events::published::Sponsor>,
     pub booths: Vec<xlarge_module_company_events::published::BoothType>,
@@ -90,7 +91,11 @@ pub struct Outcome {
 /// The event, when a visitor may see it. A missing or cancelled event is
 /// nothing, so the site answers 404. A done event is still its page, with
 /// no tickets on sale.
-pub async fn load(handle: &Handle, event: &str) -> Result<Option<Page>> {
+pub async fn load(ctx: &Ctx, event: &str) -> Result<Option<Page>> {
+    if !ctx.workspace_has("company_events") {
+        return Ok(None);
+    }
+    let handle = ctx.handle();
     let row = match xlarge_module_company_events::published::event(handle, event).await {
         Ok(row) => row,
         Err(err) if err.code == "company_events.no_such_event" => return Ok(None),
@@ -110,8 +115,7 @@ pub async fn load(handle: &Handle, event: &str) -> Result<Option<Page>> {
         let mut attendance = 0;
         if now >= session.ends_at
             && let Some(code) = session.quiz.as_deref()
-            && let Some(sheet) =
-                xlarge_module_company_events::published::sheet(handle, code).await?
+            && let Some(sheet) = xlarge_module_company_events::published::sheet(ctx, code).await?
         {
             attendance =
                 xlarge_module_company_events::published::attendance_of(handle, &session.id).await?;
@@ -143,6 +147,7 @@ pub async fn load(handle: &Handle, event: &str) -> Result<Option<Page>> {
         id: row.id,
         title: row.title,
         place: row.place,
+        can_pay: ctx.workspace_has("payment"),
         offers: offers
             .into_iter()
             .map(|kind| EventOffer {
@@ -163,19 +168,22 @@ pub async fn load(handle: &Handle, event: &str) -> Result<Option<Page>> {
 /// Count the visitor at a session's quiz. The form posts `quizSession`, so
 /// this is not a ticket registration. The quiz is read through the port.
 pub async fn count_in(
-    handle: &Handle,
+    ctx: &Ctx,
     event: &str,
     session: &str,
     name: &str,
     email: &str,
 ) -> Result<()> {
+    if !ctx.workspace_has("company_events") {
+        return Err(AppError::not_found("website.event.closed"));
+    }
     xlarge_module_company_events::published::attend_wired(
-        handle,
+        ctx,
         event,
         session,
         name,
         email,
-        handle.now(),
+        ctx.now(),
     )
     .await?;
     Ok(())
@@ -184,8 +192,8 @@ pub async fn count_in(
 /// Register the visitor for one ticket on sale. A free ticket comes back
 /// confirmed. A paid ticket is refused here, so a caller that has not opened
 /// a payment cannot confirm one, and no seat is held.
-pub async fn sign_up(handle: &Handle, event: &str, input: SignUp) -> Result<Outcome> {
-    let Some(page) = load(handle, event).await? else {
+pub async fn sign_up(ctx: &Ctx, event: &str, input: SignUp) -> Result<Outcome> {
+    let Some(page) = load(ctx, event).await? else {
         return Err(AppError::not_found("website.event.closed"));
     };
     let Some(offer) = page.offers.iter().find(|offer| offer.id == input.ticket) else {
@@ -194,14 +202,14 @@ pub async fn sign_up(handle: &Handle, event: &str, input: SignUp) -> Result<Outc
     if offer.price_kurus > 0 {
         return Err(AppError::new("website.event.not_free").on_field("ticket"));
     }
-    let row = register(handle, input).await?;
+    let row = register(ctx.handle(), input).await?;
     Ok(outcome_of(&row, None))
 }
 
 /// The form. A free ticket is confirmed at once. A paid one starts a payment
 /// and is confirmed only when that payment is done.
 pub async fn submit(ctx: &Ctx, event: &str, input: SignUp, ask: PayAsk) -> Result<Outcome> {
-    let Some(page) = load(ctx.handle(), event).await? else {
+    let Some(page) = load(ctx, event).await? else {
         return Err(AppError::not_found("website.event.closed"));
     };
     let Some(offer) = page.offers.iter().find(|offer| offer.id == input.ticket) else {
@@ -250,20 +258,42 @@ pub async fn release_seats(ctx: &Ctx) -> Result<i64> {
 /// The same pass, for registrations made before `cutoff`. The job uses
 /// [`release_seats`]; a test passes its own cutoff so it does not wait.
 pub async fn release_before(ctx: &Ctx, cutoff: chrono::DateTime<chrono::Utc>) -> Result<i64> {
+    if !ctx.workspace_keeps_records("company_events").await? {
+        return Ok(0);
+    }
+    let payments = ctx.workspace_keeps_records("payment").await?;
+    let live = ctx.workspace_has("payment");
     let due = xlarge_module_company_events::published::pending_before(ctx.handle(), cutoff).await?;
     let mut freed = 0;
+    let mut refused = None;
     for row in due {
-        if let Some(payment) = row.payment.as_deref()
-            && let Ok(opened) = xlarge_module_payment::published::opened(ctx, payment).await
-            && opened.can_finish
-        {
-            xlarge_module_company_events::published::confirm(ctx.handle(), &row.id).await?;
-            continue;
+        let release = async {
+            // A missing payment record cannot establish that a hold is safe to free.
+            if row.payment.is_some() && !payments {
+                return Ok(false);
+            }
+            if let Some(payment) = row.payment.as_deref() {
+                let opened = xlarge_module_payment::published::opened(ctx, payment).await?;
+                // While Payment is off, an outstanding charge can still settle.
+                if opened.state == "pending" && !live {
+                    return Ok(false);
+                }
+                if opened.can_finish {
+                    xlarge_module_company_events::published::confirm(ctx.handle(), &row.id).await?;
+                    return Ok(false);
+                }
+            }
+            xlarge_module_company_events::published::cancel(ctx.handle(), &row.id).await?;
+            Ok(true)
         }
-        xlarge_module_company_events::published::cancel(ctx.handle(), &row.id).await?;
-        freed += 1;
+        .await;
+        match release {
+            Ok(true) => freed += 1,
+            Ok(false) => {}
+            Err(err) => refused = refused.or(Some(err)),
+        }
     }
-    Ok(freed)
+    refused.map_or(Ok(freed), Err)
 }
 
 async fn pay(ctx: &Ctx, price_kurus: i64, input: SignUp, ask: PayAsk) -> Result<Outcome> {
@@ -431,7 +461,12 @@ pub fn html(
             id: page.id.clone(),
             title: page.title.clone(),
             place: page.place.clone(),
-            offers: page.offers.clone(),
+            offers: page
+                .offers
+                .iter()
+                .filter(|offer| offer.price_kurus == 0 || page.can_pay)
+                .cloned()
+                .collect(),
             agenda: page
                 .agenda
                 .iter()

@@ -521,3 +521,30 @@ async fn yerlybot_answers_from_the_articles_and_names_them() -> Result<()> {
     assert!(silent.sent().is_empty());
     Ok(())
 }
+
+/// Two articles that hold the same of the question: the one whose title has
+/// the question's other word in another form comes first.
+#[tokio::test]
+async fn of_two_equal_articles_the_nearer_title_comes_first() -> Result<()> {
+    let sources = [
+        article(
+            "bank.matching",
+            "tr",
+            "Banka ekstresini faturalarla eşleştirmek",
+            "Nasıl yapılır: kesilen faturayı seçin.",
+        ),
+        article(
+            "invoice.issue",
+            "tr",
+            "Fatura kesmek",
+            "Nasıl yapılır: taslak kesilir.",
+        ),
+    ];
+    let texts: Vec<&str> = sources.iter().map(String::as_str).collect();
+    let library = Library::open(&texts).await?;
+    // turkish-on-purpose: a Turkish question over Turkish articles is what is measured
+    let found = library.search("faturayı nasıl keserim", "tr").await?;
+    let ids: Vec<&str> = found.iter().map(|article| article.id.as_str()).collect();
+    assert_eq!(ids, ["invoice.issue", "bank.matching"]);
+    Ok(())
+}

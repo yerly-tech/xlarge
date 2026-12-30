@@ -109,7 +109,7 @@ pub static RULE: CarrierRule = CarrierRule;
 impl xlarge_module_sales::published::DeliveryFee for CarrierRule {
     fn quote<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         order: &'a str,
     ) -> Pin<
         Box<
@@ -118,9 +118,12 @@ impl xlarge_module_sales::published::DeliveryFee for CarrierRule {
                 + 'a,
         >,
     > {
-        let handle = handle.clone();
-        let order = order.to_string();
-        Box::pin(async move { quote_delivery(&handle, &order).await })
+        Box::pin(async move {
+            if !ctx.workspace_keeps_records("stock").await? {
+                return Ok(None);
+            }
+            quote_delivery(ctx.handle(), order).await
+        })
     }
 }
 

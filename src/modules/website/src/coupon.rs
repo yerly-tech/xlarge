@@ -12,6 +12,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::OnceLock;
 
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
@@ -41,11 +42,19 @@ pub trait CouponBook: Send + Sync {
         places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Quoted>> + Send + 'a>>;
 
+    /// Resolve spend identities for a paid cart without pricing the code again.
+    fn frozen<'a>(
+        &'a self,
+        handle: &'a Handle,
+        code: &'a str,
+        discount: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<Quoted>> + Send + 'a>>;
+
     /// Statements the order transaction runs after it has claimed the code
     /// and before it writes the order. Empty when the book spends nothing
     /// of its own. `$code_id`, `$card_id`, `$card_version`, `$single`,
     /// `$program`, `$amount` (the major-unit decimal), `$amount_int` (whole
-    /// minor units), `$code_text` and `$id` (the order) are bound.
+    /// minor units), `$paid` (the charge is final), `$code_text` and `$id` (the order) are bound.
     fn spend_extra(&self) -> &'static str;
 }
 
@@ -64,10 +73,23 @@ pub fn is_wired() -> bool {
 /// What `code` takes off `goods_kurus`. Nothing wired is a refusal.
 ///
 /// Both are whole minor units of a currency that has `places`.
-pub async fn quote(handle: &Handle, code: &str, goods_kurus: i64, places: u32) -> Result<Quoted> {
+pub async fn quote(ctx: &Ctx, code: &str, goods_kurus: i64, places: u32) -> Result<Quoted> {
     match PORT.get().copied() {
-        Some(port) => port.quote(handle, code, goods_kurus, places).await,
-        None => Err(AppError::new("website.coupon.unavailable").on_field("code")),
+        Some(port) if ctx.workspace_has("loyalty") => {
+            port.quote(ctx.handle(), code, goods_kurus, places).await
+        }
+        _ => Err(AppError::new("website.coupon.unavailable").on_field("code")),
+    }
+}
+
+pub(crate) async fn frozen(ctx: &Ctx, code: &str, discount: i64) -> Result<Quoted> {
+    match PORT.get() {
+        Some(port) if ctx.workspace_keeps_records("loyalty").await? => {
+            port.frozen(ctx.handle(), code, discount).await
+        }
+        _ => Err(AppError::new("website.coupon.unavailable")
+            .with("module", "loyalty")
+            .on_field("code")),
     }
 }
 

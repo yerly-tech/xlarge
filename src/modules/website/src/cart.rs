@@ -1,7 +1,7 @@
 //! The shop cart and checkout (spec 179, gap B16).
 //!
 //! A visitor has one cart, named by the cookie. A signed-in customer has one,
-//! and signing in pours the visitor's lines into it. The delivery fee is one
+//! and signing in joins editable carts. The delivery fee is one
 //! band from the method (gap B17). The two consent boxes link to published
 //! pages. The shop terms are the merchant's own words when they have written
 //! them; this module invents none. The order is written once,
@@ -26,8 +26,8 @@ mod settings;
 mod variants;
 
 pub use carts::{
-    add, add_variant, for_customer, for_visitor, merge, open, set_address, set_code, set_contact,
-    set_method, visitor_from,
+    add, add_variant, for_customer, for_visitor, merge, open, open_with_order, set_address,
+    set_code, set_contact, set_method, set_pay_code, visitor_from,
 };
 pub use checkout::{
     finish_paid, has_code, noted, order_lines, pay, set_extras, set_provider, settle,
@@ -98,6 +98,8 @@ pub struct CartView {
     pub places: u32,
     pub coupon: Option<String>,
     pub coupon_notice: Option<String>,
+    pub can_redeem: bool,
+    pub can_pay: bool,
     pub distance_href: Option<String>,
     pub preliminary_href: Option<String>,
     /// `/shop/terms` when the merchant has written terms.
@@ -168,6 +170,7 @@ struct SettingsRow {
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
 struct CartRow {
     id: String,
+    version: i64,
     email: Option<String>,
     address_name: Option<String>,
     address_line: Option<String>,
@@ -189,12 +192,6 @@ struct CartRow {
     quoted_discount_kurus: Option<i64>,
     #[serde(default)]
     quoted_total_kurus: Option<i64>,
-}
-
-#[derive(Debug, Deserialize, SurrealValue)]
-struct LineQty {
-    id: String,
-    qty: i64,
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -273,7 +270,7 @@ CREATE type::record('shop_order', $id) SET
     cart = $cart, payment = $payment, provider = $provider,
     goods_kurus = $goods, delivery_kurus = $delivery,
     discount_kurus = $amount_int, total_kurus = $total,
-    currency = $currency, method = $method, method_name = $method_name,
+    currency = $currency, method = $method, method_name = $method_name, discount_unspent = $unspent ?? NONE,
     address_name = $name, address_line = $address_line, address_city = $city,
     address_country = $country, address_zip = $zip,
     email = IF $email = '' THEN NONE ELSE $email END,
@@ -303,6 +300,7 @@ struct OrderWrite<'a> {
     method_name: &'a str,
     lines: &'a [PricedLine],
     accepted: Option<DateTime<Utc>>,
+    paid: bool,
 }
 
 async fn write_order(ctx: &Ctx, order: OrderWrite<'_>) -> Result<()> {
@@ -320,11 +318,32 @@ async fn write_order(ctx: &Ctx, order: OrderWrite<'_>) -> Result<()> {
         method_name,
         lines,
         accepted,
+        paid,
     } = order;
     let quote = bill.quote.clone();
+    let mut unspent = None;
     let write = if quote.is_some() {
         let spend = coupon::spend_extra();
         ctx.handle().guarded(format!("{CODE_CLAIM}{spend}{ORDER}"))
+    } else if paid && cart.coupon.is_some() {
+        // The frozen discount belongs to the order even without a redemption.
+        unspent = Some(xlarge_platform::i18n::say_from(
+            crate::dictionary,
+            ctx.language(),
+            "website.discount_unspent",
+            &[],
+        ));
+        ctx.handle()
+            .guarded(ORDER)
+            .and(xlarge_platform::event::statement())
+            .bind("event_name", "website.discount_unspent")
+            .bind(
+                "event_payload",
+                serde_json::json!({
+                    "order": id, "discountKurus": bill.discount, "currency": currency
+                }),
+            )
+            .bind("script_depth", xlarge_platform::event::script_depth())
     } else {
         ctx.handle().guarded(ORDER)
     };
@@ -350,7 +369,7 @@ async fn write_order(ctx: &Ctx, order: OrderWrite<'_>) -> Result<()> {
             })
         })
         .collect();
-    xlarge_module_payment::published::require_payment(write, payment, true)
+    xlarge_module_payment::published::require_payment(write, payment, !paid)
         .bind("id", id.to_string())
         .bind("cart", cart.id.clone())
         .bind("payment", payment.to_string())
@@ -361,7 +380,8 @@ async fn write_order(ctx: &Ctx, order: OrderWrite<'_>) -> Result<()> {
         .bind("total", bill.total)
         .bind("currency", currency.to_string())
         .bind("method", method.to_string())
-        .bind("method_name", method_name.to_string())
+        .bind("method_name", method_name)
+        .bind("unspent", unspent)
         .bind("name", cart.address_name.clone().unwrap_or_default())
         .bind(
             "address_line",
@@ -372,7 +392,8 @@ async fn write_order(ctx: &Ctx, order: OrderWrite<'_>) -> Result<()> {
         .bind("zip", cart.address_zip.clone().unwrap_or_default())
         .bind("email", cart.email.clone().unwrap_or_default())
         .bind("accepted", accepted.map(stamp).unwrap_or_default())
-        .bind("code_text", quoted.code.clone())
+        .bind("paid", paid)
+        .bind("code_text", cart.coupon.as_deref().unwrap_or_default())
         .bind("single", quoted.single)
         .bind("code_id", quoted.code_id)
         .bind("card_id", quoted.card_id)

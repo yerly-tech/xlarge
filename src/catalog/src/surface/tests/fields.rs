@@ -453,3 +453,60 @@ boxes = "/inputs"
     let complaint = refused(not_a_form);
     assert!(complaint.contains("only a form"), "{complaint}");
 }
+
+#[test]
+fn numbered_choices_keep_one_dialog_and_one_value() {
+    let screen = SurfaceDef::parse(
+        r#"
+surface = "shop.order"
+title = "shop.order"
+[[components]]
+id = "root"
+type = "Card"
+[[components]]
+id = "finish"
+parent = "root"
+type = "Form"
+when = "/order/available"
+version = "/order/version"
+submit = "shop.finish"
+submit_label = "shop.finish"
+dialog = true
+[[components]]
+id = "line"
+type = "Field"
+parent = "finish"
+field = "line"
+label = "shop.line"
+input = "choice"
+options_at = "/order/available"
+checks = ["required"]
+[[components]]
+id = "value"
+parent = "finish"
+type = "Field"
+field = "amount"
+label = "shop.amount"
+input = "decimal"
+"#,
+    )
+    .expect("valid screen fixture");
+    for values in [serde_json::json!([]), serde_json::json!([2, 5])] {
+        let messages =
+            screen.to_messages(serde_json::json!({"order":{"available":values,"version":7}}));
+        let crate::ServerMessage::UpdateComponents { components, .. } = &messages[1] else {
+            panic!("components")
+        };
+        let forms: Vec<_> = components
+            .iter()
+            .filter(|c| c.component_type == "Form")
+            .collect();
+        assert_eq!(forms.len(), 1);
+        assert_eq!(forms[0].properties["dialog"], true);
+        assert_eq!(
+            forms[0].properties["children"],
+            serde_json::json!(["line", "value"])
+        );
+        assert_eq!(forms[0].properties["version"]["@path"], "/order/version");
+    }
+}

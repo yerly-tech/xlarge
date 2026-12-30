@@ -17,6 +17,7 @@ use std::sync::OnceLock;
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
@@ -127,24 +128,38 @@ pub fn is_wired() -> bool {
     PORT.get().is_some()
 }
 
+fn need_purchase() -> AppError {
+    AppError::new("invoice.intercompany_unwired").with("module", "purchase")
+}
+
+async fn writer(ctx: &Ctx) -> Result<Option<&'static dyn Bills>> {
+    if !ctx.workspace_keeps_records("purchase").await? {
+        return Ok(None);
+    }
+    PORT.get().copied().map(Some).ok_or_else(need_purchase)
+}
+
 /// What the issue of this invoice does about company B's bill, when its
 /// customer is company B and the invoice is not B's own. An ordinary customer
 /// needs no writer. A company customer with no writer is refused.
 pub(crate) async fn with_issue(
-    handle: &Handle,
+    ctx: &Ctx,
     invoice: &Invoice,
     rounding: Decimal,
     issuer: &str,
 ) -> Result<Billed> {
+    let handle = ctx.handle();
     // A company created by hand, before its partner was written, receives
     // one now, so the lookup sees it.
     crate::company_partner::ensure_all(handle).await?;
     let buyer = buyer_of(handle, &invoice.row.partner, issuer).await?;
-    let Some(bills) = PORT.get().copied() else {
-        return match buyer {
-            Some(_) => Err(AppError::new("invoice.intercompany_unwired")),
-            None => Ok(Billed::default()),
-        };
+    // A new bill needs Purchase now. Even an ordinary issue must check for
+    // an old mirror written before the customer changed.
+    if buyer.is_some() && !ctx.workspace_has("purchase") {
+        return Err(need_purchase());
+    }
+    let Some(bills) = writer(ctx).await? else {
+        return Ok(Billed::default());
     };
     let bill = match buyer {
         Some(company) => Some(Mirror {
@@ -183,19 +198,20 @@ fn mirrored(line: &crate::model::Line) -> MirrorLine {
 }
 
 /// What a cancel of this invoice runs about B's bill, and the warning when B
-/// has already posted it. No writer means no bill could have been written, so
-/// a cancel proceeds.
-pub(crate) async fn with_cancel(handle: &Handle, invoice_id: &str) -> Result<Billed> {
-    match PORT.get().copied() {
-        Some(bills) => bills.source_cancelled(handle, invoice_id).await,
+/// has already posted it. Only a workspace without Purchase records can
+/// proceed without a writer.
+pub(crate) async fn with_cancel(ctx: &Ctx, invoice_id: &str) -> Result<Billed> {
+    match writer(ctx).await? {
+        Some(bills) => bills.source_cancelled(ctx.handle(), invoice_id).await,
         None => Ok(Billed::default()),
     }
 }
 
 /// Cancel B's draft on its own, or warn when B has already posted: for an
 /// invoice that is thrown away already.
-pub async fn on_cancelled(handle: &Handle, invoice_id: &str) -> Result<Option<String>> {
-    let billed = with_cancel(handle, invoice_id).await?;
+pub async fn on_cancelled(ctx: &Ctx, invoice_id: &str) -> Result<Option<String>> {
+    let handle = ctx.handle();
+    let billed = with_cancel(ctx, invoice_id).await?;
     if let Some(write) = billed.write {
         handle
             .guarded(write.statement)

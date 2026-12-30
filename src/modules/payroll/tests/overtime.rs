@@ -241,7 +241,16 @@ pub(crate) async fn payslip(
 
 #[tokio::test]
 async fn the_week_s_overtime_is_the_month_s_extra_at_the_hourly_cost() -> Result<()> {
-    let (_db, handle, owner) = setup("UTC", "2026-10-14T09:00:00Z").await?;
+    october_overtime(false).await
+}
+
+#[tokio::test]
+async fn recorded_overtime_still_counts_with_attendance_off() -> Result<()> {
+    october_overtime(true).await
+}
+
+async fn october_overtime(off: bool) -> Result<()> {
+    let (db, handle, owner) = setup("UTC", "2026-10-14T09:00:00Z").await?;
     let (person, card) = employee(&owner).await?;
     // Six eight-hour days: three hours over forty-five, one and a half times
     // a hundred lira an hour is four hundred and fifty.
@@ -261,6 +270,13 @@ async fn the_week_s_overtime_is_the_month_s_extra_at_the_hourly_cost() -> Result
         )
         .await?;
     }
+    let owner = if off {
+        xlarge_platform::entitlement::revoke(&db, "acme", "attendance").await?;
+        let grant = identity::sign_in(&handle, "owner@acme.test", "a long enough password").await?;
+        Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?
+    } else {
+        owner
+    };
     let line = payslip(&owner, &card, "2026-10").await?;
     assert_eq!(line.overtime_hours, d("3"));
     assert_eq!(line.overtime_pay, d("450.00"));

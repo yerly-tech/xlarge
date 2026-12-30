@@ -10,7 +10,7 @@ Bir carinin bilgileri değiştiğinde ya da onunla artık çalışmadığınızd
 
 ## Nasıl yapılır
 1. **Cariler** listesinde cariyi bulun; arama kutusuna unvanını ya da kodunu yazabilirsiniz.
-2. Satıra tıklayın; **Cari** ekranı açılır.
+2. Satıra tıklayınca açılan **Cari** ekranında, bağlantı ayarlıysa etkin kartlarda **Şirket kaydından doldur** görünür.
 3. Düzeltmek istediğiniz değerin üzerine tıklayın (örneğin **Unvan**, **Adres** ya da **Vergi numarası**), yenisini yazın ve kaydedin.
 4. Cariyle artık çalışmıyorsanız **Arşivle**'ye tıklayın. Cari listeden çekilir ama kayıtlarda kalır.
 5. Geri almak için listenin altında **Arşivlenmiş** kutusunu işaretleyip **Bu listede ara**'ya basın, cariyi açıp **Geri al**'a tıklayın.

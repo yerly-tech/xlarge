@@ -8,7 +8,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 | Group | commercial |
 | Depends on | bank, invoice, sales, partners |
 | Uses | accounting |
-| Schema version | 16 |
+| Schema version | 17 |
 
 ## The rules the database keeps
 
@@ -25,7 +25,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - A refund cannot exceed the amount, and the state has to agree with what was given back.
 - A refund first checks invoice access and currency, even if settlement stopped before recording the payment. An interrupted settlement finishes first. If the invoice was cancelled or the full receipt exceeds its current balance, the refund is recorded on the transaction alone. An invoice may count at fewer places than its currency has (a dinar at two, in a workspace that keeps its books in lira): a new payment of it, or a refund of one it recorded, that is finer is refused (`payment.amount_places`). So is asking iyzico or PayTR for the page of a link an earlier version left out. One taken finer by an earlier version was never recorded on it, and is given back on the transaction alone, to its last minor unit. An older partial refund without a link or a known invoice refusal needs reconciliation (`payment.refund_unrecorded`).
 - A refund of an invoice's payment writes a refund of its own in invoice, in the transaction that moves this one: today's date, today's rate, and the payment there is not touched. An invoice that moved meanwhile is worked out again, up to three times. Money taken in another currency than the invoice's cannot be given back here (`payment.refund_currency`): nothing is converted.
-- Pending may become done or failed. Done may become partly refunded or refunded. A partial refund may become refunded. Failed and refunded do not move.
+- Pending may become done or failed. Done may become partly refunded or refunded. A partial refund may become refunded. A failed iyzico cart page can receive a verified late payment for review. Other failed payments and refunds are final.
 - One link, and one transaction, per document. A link is 128 bits from the operating system's random source, so neither another link nor a payment's id or short reference leads to it. One made before that keeps working.
 - A transfer confirmed for an invoice that cannot record the payment by name (no rate for the day of its currency, an amount past what the books hold) is refused with that error and stays pending.
 - Money taken for an invoice whose payment cannot be recorded leaves the transaction done and names why in `unrecorded`, so it shows as waiting to be reconciled; the delivery that records it clears that. A delivery that can write neither the payment nor the reason fails.
@@ -36,6 +36,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - The payment and order currencies must match before the down-payment invoice is issued. The job retries a missing receipt even after confirmation. When the full amount no longer fits, only a positive amount paid counts as manual payment. A return or credit note alone leaves the receipt due and the reason in `unrecorded`.
 - The receipt and its `invoice_payment` link commit together. A refund first tries to record any receipt still due. If that fails, only a full refund can proceed. A linked refund and the transaction update commit together.
 - Invoice and down-payment fees post once in workspace currency at the posting day's rate. If posting a down payment's fee fails, the job retries it for 45 days, also after the receipt is linked. An older fee, and an invoice's fee, are left alone: a person may have booked them. A down payment given back in full before its order was confirmed makes no invoice, and the order stays a draft.
+- A shop cart starts its payment and saves its quote together. One cart payment keeps the iyzico token and page address together. Pay reuses the page while it can take a card: until iyzico says it failed, expired or is unknown, or until the time iyzico gave it has passed without a payment. When iyzico does not answer the request for a page, nobody has its address, and the next press asks again. The end of a page releases the cart and keeps the earlier conversation for late notices. A matching signed late payment appears for review and can be marked as dealt with. Only the current attempt can fulfil the order.
 - Before opening a PayTR cart page, check the shop again and check loyalty if the order spends a code. A till link needs the till and stock.
 - A transaction keeps the day it went done (`done_on`), and the invoice payment it records is paid on that day, at that day's rate, even when a later delivery records it. A transaction from before schema version 12 has no such day and is recorded on the day it is delivered.
 - The version moves by one on every update.

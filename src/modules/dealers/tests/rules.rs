@@ -1021,7 +1021,7 @@ async fn a_dealers_hold_is_released_however_many_invoices_came_after() -> Result
         },
     )
     .await?;
-    let sales = xlarge_module_sales::orders::get(&world.handle, &sales.row.id).await?;
+    let sales = xlarge_module_sales::orders::get(&world.owner, &sales.row.id).await?;
     xlarge_module_sales::orders::confirm(
         &owner,
         xlarge_module_sales::model::At {
@@ -1103,6 +1103,28 @@ async fn a_dealers_hold_is_released_however_many_invoices_came_after() -> Result
         .await?
         .expect("the order stays");
     assert_eq!(released.state, "released");
+
+    xlarge_platform::entitlement::revoke(&world.db, "acme", "invoice").await?;
+    let off = Ctx::system(&world.db, &files, "acme")
+        .await?
+        .acting_for("dealer", &caller.link)?;
+    let refused = orders::place(
+        &off,
+        &caller,
+        NewOrder {
+            lines: vec![OrderLine {
+                sku: "PAPER".into(),
+                qty: d("2"),
+            }],
+            note: None,
+            reference: None,
+        },
+    )
+    .await
+    .expect_err("the issued invoice still counts");
+    assert_eq!(refused.code, "dealers.over_credit");
+    assert_eq!(d(&refused.params["left"]), d("160"));
+    xlarge_platform::entitlement::grant(&world.db, "acme", "invoice", None, None).await?;
 
     // Once that invoice is paid, the full credit limit is open again.
     xlarge_module_invoice::published::record_payment(

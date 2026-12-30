@@ -381,7 +381,7 @@ async fn a_failed_invoice_mark_leaves_no_draft_and_the_retry_bills_once() -> Res
         },
     )
     .await?;
-    let order = xlarge_module_sales::orders::get(&world.handle, &order_id).await?;
+    let order = xlarge_module_sales::orders::get(&world.ctx, &order_id).await?;
     let service = order.lines[0].row.id.clone();
     work::arm(&world.ctx, &service).await?;
     xlarge_module_sales::orders::confirm(
@@ -477,7 +477,7 @@ async fn service_task(world: &World) -> Result<(String, String)> {
         },
     )
     .await?;
-    let order = xlarge_module_sales::orders::get(&world.handle, &order_id).await?;
+    let order = xlarge_module_sales::orders::get(&world.ctx, &order_id).await?;
     let service = order.lines[0].row.id.clone();
     work::arm(&world.ctx, &service).await?;
     xlarge_module_sales::orders::confirm(

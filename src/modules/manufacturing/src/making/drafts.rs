@@ -70,11 +70,16 @@ pub async fn merge(ctx: &Ctx, input: MergeWith) -> Result<OrderRow> {
     let other = order_row(handle, &input.other)
         .await
         .map_err(|_| AppError::not_found("manufacturing.no_such_order").on_field("other"))?;
-    if order.id == other.id
-        || order.state != "draft"
-        || other.state != "draft"
-        || order.bill != other.bill
-        || order.shelf != other.shelf
+    if super::orders_for(
+        handle,
+        Default::default(),
+        Default::default(),
+        Some(super::Scope::Merge(&order)),
+        Some(&other.id),
+    )
+    .await?
+    .rows
+    .is_empty()
     {
         return Err(AppError::new("manufacturing.cannot_merge").on_field("other"));
     }

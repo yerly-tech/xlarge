@@ -200,7 +200,13 @@ pub(crate) async fn supplier_named(handle: &Handle, id: &str) -> Result<String> 
         .await?
         .as_deref()
     {
-        Some("supplier") | Some("both") => Ok(id.trim().to_string()),
+        Some(k)
+            if xlarge_module_partners::published::Party::Supplier
+                .kinds()
+                .contains(&k) =>
+        {
+            Ok(id.trim().to_string())
+        }
         Some(_) => Err(AppError::new("purchase.not_a_supplier").on_field("partner")),
         None => Err(AppError::not_found("purchase.no_such_partner").on_field("partner")),
     }

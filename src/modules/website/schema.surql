@@ -1,6 +1,7 @@
+-- website, schema version 24: the order keeps an unspent discount separately.
 -- Version 23 also accepts PayTR on a shop order. Existing orders stay as written.
 -- website, schema version 22 (spec 179): a cart keeps the quote it sent to
--- payment (goods, delivery, discount, total, and each line's kuruş). Place
+-- payment (goods, delivery, discount, total, and each line's minor units). Place
 -- writes that amount, so a listing price that moves later does not leave a
 -- done payment with no order. A row written before this reads those fields
 -- as none and is priced live. Schema 21 (spec 197) added the favicon, the
@@ -142,12 +143,12 @@ DEFINE FIELD OVERWRITE published ON shop_listing TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE seo_title ON shop_listing TYPE option<string>;
 DEFINE FIELD OVERWRITE seo_description ON shop_listing TYPE option<string>;
 DEFINE FIELD OVERWRITE canonical ON shop_listing TYPE option<string>;
--- The shop's own price, in whole kuruş. Absent means the feed skips the row.
+-- The shop's own price, in whole minor units. Absent means the feed skips the row.
 -- It is not a sales list price. The product page shows it, and strikes the
 -- compare-at price when that is higher.
 DEFINE FIELD OVERWRITE price_kurus ON shop_listing TYPE option<int>
     ASSERT $value = NONE OR $value >= 0;
--- The compare-at price, in whole kuruş. Drawn struck through when it is
+-- The compare-at price, in whole minor units. Drawn struck through when it is
 -- higher than the price the visitor pays. None draws nothing.
 DEFINE FIELD OVERWRITE compare_kurus ON shop_listing TYPE option<int>
     ASSERT $value = NONE OR $value >= 0;
@@ -263,7 +264,7 @@ DEFINE EVENT OVERWRITE blog_comment_version_moves ON TABLE blog_comment
     THEN { THROW '{"code":"website.stale","field":"version"}' };
 
 -- A way the shop can send a product. No order is placed here, and no carrier
--- is called. The fee is a whole number of kuruş. A region, when set, is a
+-- is called. The fee is a whole number of minor units. A region, when set, is a
 -- name the page shows; an empty region is every place.
 DEFINE TABLE OVERWRITE delivery_method SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE name ON delivery_method TYPE string
@@ -281,8 +282,8 @@ DEFINE EVENT OVERWRITE delivery_method_version_moves ON TABLE delivery_method
     WHEN $event = "UPDATE" AND $after.version != $before.version + 1
     THEN { THROW '{"code":"website.stale","field":"version"}' };
 
--- One fee rule of a method. `from_value` is grams for weight and kuruş for
--- an amount. A flat rule starts at zero. The fee is kuruş, zero or more.
+-- One fee rule of a method. `from_value` is grams for weight and minor units for
+-- an amount. A flat rule starts at zero. The fee is in minor units, zero or more.
 DEFINE TABLE OVERWRITE delivery_band SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE method ON delivery_band TYPE record<delivery_method>
     ASSERT record::exists($value);
@@ -587,7 +588,7 @@ DEFINE FIELD OVERWRITE listing ON shop_cart_line TYPE record<shop_listing>
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE qty ON shop_cart_line TYPE int
     ASSERT $value >= 1 AND $value <= 999;
--- The kuruş this line had when the payment was opened. None until then.
+-- The amount in minor units for this line when the payment was opened. None until then.
 DEFINE FIELD OVERWRITE quoted_unit_kurus ON shop_cart_line TYPE option<int>
     ASSERT $value = NONE OR $value > 0;
 DEFINE FIELD OVERWRITE quoted_line_kurus ON shop_cart_line TYPE option<int>
@@ -609,13 +610,14 @@ DEFINE FIELD OVERWRITE provider ON shop_order TYPE string
     ASSERT $value IN ['demo', 'transfer', 'iyzico', 'paytr'];
 DEFINE FIELD OVERWRITE goods_kurus ON shop_order TYPE int ASSERT $value >= 0;
 DEFINE FIELD OVERWRITE delivery_kurus ON shop_order TYPE int ASSERT $value >= 0;
--- Whole kuruş taken off the goods by a loyalty code. Nought when there is none.
+-- Whole minor units taken off the goods by a loyalty code. Nought when there is none.
 DEFINE FIELD OVERWRITE discount_kurus ON shop_order TYPE int DEFAULT 0 ASSERT $value >= 0;
 DEFINE FIELD OVERWRITE total_kurus ON shop_order TYPE int ASSERT $value > 0;
 DEFINE FIELD OVERWRITE currency ON shop_order TYPE string
     ASSERT string::len($value) = 3;
 DEFINE FIELD OVERWRITE method ON shop_order TYPE string
     ASSERT string::len($value) > 0;
+DEFINE FIELD OVERWRITE discount_unspent ON shop_order TYPE option<string>;
 DEFINE FIELD OVERWRITE method_name ON shop_order TYPE string
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE FIELD OVERWRITE address_name ON shop_order TYPE option<string>

@@ -10,7 +10,7 @@ Fatura, müşteriye neyi faturaladığınızı söyler. Elle ya da onaylanmış 
 
 ## Nasıl yapılır
 1. Menüde **Ticari** altında **Faturalar**'ı açın.
-2. Siparişten fatura için **Satış siparişini faturala**'ya tıklayıp **Satış siparişi**'ni seçin; satırlar, para birimi ve not siparişten gelir. Elle fatura için **Yeni fatura**'ya tıklayın, **Müşteri** ve **Vade (gün)** girin.
+2. Siparişten fatura için **Satış siparişini faturala**'ya tıklayıp **Satış siparişi**'ni seçin; satırlar, para birimi ve not siparişten gelir. Elle fatura için **Yeni fatura**'ya tıklayın, **Müşteri** (yalnızca tedarikçi olanlar görünmez) ve **Vade (gün)** girin.
 3. Taslakta **Satır ekle** ile **Ürün** veya **Açıklama**, **Miktar**, **Birim fiyat** ve **KDV** girin.
 4. Fatura başka bir para birimindeyse **TCMB döviz alış kuru** alanına günün kurunu yazın.
 5. Satışa bir satır ekledikten sonra **Faturayı kes**'e tıklayıp **Evet, devam et** deyin. Fatura EAR2026000000001 gibi bir numara alır.

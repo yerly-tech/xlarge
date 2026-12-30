@@ -5,6 +5,12 @@ surface = "sales.order_form"
 title = "sales.title.new_order"
 profile = "full"
 
+[[reads]]
+action = "partners.list"
+key = "partners.list"
+page_size = 200
+with = { kind = "customer" }
+
 [[components]]
 id = "root"
 type = "Form"

@@ -15,16 +15,16 @@ asks = ["Bir ürünün nelerden yapıldığını nasıl tanımlarım?", "Bileşe
 3. Ağacın ekranında **Bileşen ekle** ile kodunu ve **Bir parti kullanır** miktarını, **Operasyon ekle** ile bir iş merkezini ve dakikasını yazın.
 
 ## Üretmek
-1. Ağaçta **Üretim emri aç**'a miktarla tıklayın. Emir taslaktır.
-2. **Onayla**, ağacı miktara göre ölçekleyerek emre kopyalar. Ağacı sonra değiştirmek onaylı emri değiştirmez.
+1. Raf varsa etkin ağaçta **Üretim emri aç**'a miktarla tıklayın. Emir taslaktır.
+2. Bileşeni olan ve set olmayan bir ağaçta **Onayla**, ağacı miktara göre ölçekleyerek emre kopyalar. Ağacı sonra değiştirmek onaylı emri değiştirmez.
 3. **Başla**, sonra **Tamamla**. Partiyle tutulan bir bileşen için hangi partiden geldiğini KOD=PARTİ diye yazın; raftaki partiler son kullanma tarihi en yakın önce gösterilir. Varsa **Fire**'yi yazın.
 
 ## Bilmekte yarar var
 - Tamamlamak bileşenleri emrin stok yerinden düşer, üretilen malı oraya koyar; ürün partiyle tutuluyorsa kendi partisinde, maliyetiyle: bileşenlerin ortalaması artı operasyonların dakikaları kendi merkezlerinin maliyetiyle.
 - Muhasebeye operasyonların eklediği bildirilir. Rafta olmayan bir bileşen tamamlamayı reddettirir ve hiçbir şey hareket etmez.
-- Bitmiş bir emir **sökülebilir**. Üretilen mal raftan çıkar, bileşenler kullanıldıkları partilerle rafa döner. Operasyonların muhasebe kaydı aynı tutarla bir kez tersine yazılır. Bileşen hareketleri tutar taşımaz. Yan ürünler yerinde kalır.
-- Taslağı ikiye ayırmak için **Böl**'ü, aynı ürün ağacı ve raftaki iki taslağı bir araya getirmek için **Birleştir**'i kullanın. Emir, her bileşenden rafta ne kadar olduğunu gösterir.
+- Bitmiş bir emir bir kez **sökülebilir**. Üretilen mal raftan çıkar, bileşenler kullanıldıkları partilerle rafa döner. Operasyonların muhasebe kaydı aynı tutarla bir kez tersine yazılır. Bileşen hareketleri tutar taşımaz. Yan ürünler yerinde kalır.
+- Taslağı ikiye ayırmak için **Böl**'ü, aynı ürün ağacı ve raftaki diğer taslağı numarasıyla seçip birleştirmek için **Birleştir**'i kullanın. Emir, her bileşenden rafta ne kadar olduğunu gösterir.
 - Ürünün ekranı, onu üreten ve onu kullanan ürün ağaçlarını gösterir.
 
 ## Parti kaydı
-Parti prosedürü numaralı adımlardan oluşur. İlk adımdan sonra yayınlayabilirsiniz. Yayınlayınca yeni adım almaz. **Parti kayıtları**'nda bir üretim emrinin koduna karşı kayıt açılır: adımlar kopyalanır, prosedürün kodu ve sürümü kayıtta kalır. Her zorunlu adımın sayısı yazılır. Adımı kaydeden kişiden başkası doğrular; doğrulanan adım olduğu gibi kalır. Bitirme düğmesi her zorunlu adımın sayısı yazılınca görünür. Kayıt silinmez.
+Parti prosedürü numaralı adımlardan oluşur. İlk adımdan sonra yayınlayabilirsiniz. Yayınlayınca yeni adım almaz. **Parti kayıtları**'nda bir üretim emrinin koduna karşı kayıt açılır: adımlar kopyalanır, prosedürün kodu ve sürümü kayıtta kalır. Adımı numarasına ve talimatına göre seçip ölçümü girin. Kayıtlı adımı yalnızca başka biri doğrulayabilir. Doğrulanan adım olduğu gibi kalır. Bitirme düğmesi her zorunlu adımın sayısı yazılınca görünür. Kayıt silinmez.

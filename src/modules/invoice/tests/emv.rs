@@ -204,7 +204,7 @@ async fn a_try_invoice_page_and_its_pdf_draw_the_emv_code() -> Result<()> {
         unnamed_screen.get("emvQr").is_none(),
         "no seller, so no picture"
     );
-    let unnamed = invoices::sheet(&world.handle, &bare.row.id, None).await?;
+    let unnamed = invoices::sheet(&world.ctx, &bare.row.id, None).await?;
     assert!(unnamed["printed"].get("qr").is_none());
 
     identity::set(
@@ -230,7 +230,7 @@ async fn a_try_invoice_page_and_its_pdf_draw_the_emv_code() -> Result<()> {
     let shown = invoices::presented(&world.handle, &invoice.row.id).await?;
     assert_eq!(shown["emvQr"].as_str(), Some(drawn.svg.as_str()));
     assert!(drawn.svg.contains("<svg"));
-    let page = invoices::sheet(&world.handle, &invoice.row.id, None).await?;
+    let page = invoices::sheet(&world.ctx, &invoice.row.id, None).await?;
     assert_eq!(page["printed"]["qr"].as_str(), Some(drawn.payload.as_str()));
     assert_eq!(page["printed"]["qrLabel"].as_str(), Some("invoice.qr.emv"));
     let table = xlarge_platform::report::Table::new("Invoice", vec![], vec![])
@@ -244,7 +244,7 @@ async fn a_try_invoice_page_and_its_pdf_draw_the_emv_code() -> Result<()> {
         euro_screen.get("emvQr").is_none(),
         "a euro invoice is not a TR code"
     );
-    let euro_page = invoices::sheet(&world.handle, &euro.row.id, None).await?;
+    let euro_page = invoices::sheet(&world.ctx, &euro.row.id, None).await?;
     assert_ne!(
         euro_page["printed"]
             .get("qrLabel")

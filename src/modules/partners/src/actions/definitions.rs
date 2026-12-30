@@ -4,7 +4,7 @@ use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::page::Page;
 use xlarge_platform::registry::{ActionDef, ActionKind, SubjectDef};
 
-use super::{archive, create, get, list, named, restore, set_auto_post, suppliers, update};
+use super::{archive, create, get, restore, set_auto_post, suppliers, update};
 use crate::depth;
 use crate::model::{
     NewPartner, NewPartnerBank, NewPartnerTag, NewPlace, PartnerEdit, PartnerTagChange,
@@ -158,7 +158,12 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let args: ById = xlarge_platform::wire::read(input)?;
                     let partner = get(ctx.handle(), &args.id).await?;
-                    to_output(&partner)
+                    let mut data = to_output(&partner)?;
+                    crate::company_data::fill_control(
+                        &mut data,
+                        crate::company_data::lookup().as_ref(),
+                    );
+                    Ok(data)
                 })
             },
         },
@@ -173,12 +178,15 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let args: ListArgs = xlarge_platform::wire::read(input)?;
-                    let listing = match &args.named {
-                        Some(name) => {
-                            named(ctx.handle(), args.page, args.include_archived, name).await?
-                        }
-                        None => list(ctx.handle(), args.page, args.include_archived).await?,
-                    };
+                    let listing = super::records::list_of(
+                        ctx.handle(),
+                        args.page,
+                        args.include_archived,
+                        args.kind,
+                        args.email_required,
+                        args.named.as_deref(),
+                    )
+                    .await?;
                     xlarge_platform::page::answer(listing).await
                 })
             },
@@ -586,6 +594,9 @@ struct ListArgs {
     /// A whole name: only the rows that may have it.
     #[serde(default)]
     named: Option<String>,
+    kind: Option<crate::published::Party>,
+    #[serde(default, rename = "emailRequired")]
+    email_required: bool,
 }
 
 #[derive(serde::Deserialize)]

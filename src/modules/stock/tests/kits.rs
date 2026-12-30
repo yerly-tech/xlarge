@@ -180,7 +180,7 @@ async fn sell(world: &World, qty: &str) -> Result<Order> {
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     orders::confirm(
         &world.ctx,
         At {

@@ -388,7 +388,7 @@
 "invoice.field.price_included" = "Prices include tax"
 "invoice.rounding.line" = "Per line"
 "invoice.rounding.total" = "Per document"
-"invoice.intercompany_unwired" = "The other company's bill could not be written."
+"invoice.intercompany_unwired" = "Turn on Purchasing to update the other company’s bill."
 "invoice.company_has_no_partner" = "This company has no partner yet."
 "invoice.line.down_payment" = "Down payment"
 "invoice.down_payment_deducted" = "This down payment is already deducted."

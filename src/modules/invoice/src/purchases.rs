@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 
 use rust_decimal::Decimal;
 use serde::Serialize;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
 
@@ -69,22 +70,29 @@ pub fn is_wired() -> bool {
     PORT.get().is_some()
 }
 
-/// The wired answer, or nothing when the host wired none.
-pub async fn ask(handle: &Handle, start: &str, end: &str) -> Result<Option<Vec<Bought>>> {
+async fn receipts(ctx: &Ctx) -> Result<Option<&'static dyn Purchases>> {
     match PORT.get().copied() {
-        Some(port) => port.bought(handle, start, end).await.map(Some),
+        Some(port) if ctx.workspace_keeps_records("purchase").await? => Ok(Some(port)),
+        _ => Ok(None),
+    }
+}
+
+/// The wired answer, or nothing when the host wired none.
+pub async fn ask(ctx: &Ctx, start: &str, end: &str) -> Result<Option<Vec<Bought>>> {
+    match receipts(ctx).await? {
+        Some(port) => port.bought(ctx.handle(), start, end).await.map(Some),
         None => Ok(None),
     }
 }
 
 /// What each return invoice's goods took off the stock, by invoice. Empty
 /// when the host wired no answer.
-pub async fn sent_back(handle: &Handle) -> Result<HashMap<String, Decimal>> {
-    let Some(port) = PORT.get().copied() else {
+pub async fn sent_back(ctx: &Ctx) -> Result<HashMap<String, Decimal>> {
+    let Some(port) = receipts(ctx).await? else {
         return Ok(HashMap::new());
     };
     Ok(port
-        .sent_back(handle)
+        .sent_back(ctx.handle())
         .await?
         .into_iter()
         .map(|back| (back.invoice, back.value))

@@ -12,7 +12,7 @@ Mit einer Angebotsanfrage bitten Sie mehrere Lieferanten um Preise für dieselbe
 1. Öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Angebotsanfragen** und klicken Sie auf **Neue Angebotsanfrage**.
 2. Geben Sie **Produkt** und **Menge** ein, wenn Sie möchten auch **Benötigt bis** und eine **Notiz**, und klicken Sie erneut auf **Neue Angebotsanfrage**. Ein Entwurf öffnet sich.
 3. Für ein weiteres Produkt klicken Sie auf **Zeile hinzufügen** und geben **Produkt**, **Menge** und **Einheit** ein.
-4. Klicken Sie auf **Für Angebote öffnen**. Soll ein Lieferant sie sehen, klicken Sie auf **Anfrage per E-Mail senden**, wählen den **Lieferant** und senden für jeden weiteren Lieferanten erneut.
+4. Klicken Sie auf **Für Angebote öffnen**. Soll ein Lieferant sie sehen, klicken Sie auf **Anfrage per E-Mail senden**, wählen unter **Lieferant** einen Anbieter mit E-Mail-Adresse und senden für jeden weiteren Lieferanten erneut.
 5. Klicken Sie auf **Angebot hinzufügen** und wählen Sie unter **Lieferant** den Anbieter. Geben Sie den **Einzelpreis** für das erste Produkt ein, dann den Preis unter jedem weiteren Produktnamen. **Lieferzeit (Tage)** und **Notiz** sind freiwillig. Klicken Sie erneut auf **Angebot hinzufügen**. Unter **Zeile für Zeile** zeigt **Günstigstes** den niedrigsten Preis je Produkt.
 6. Klicken Sie auf ein Angebot und dann auf **Dieses Angebot wählen**. Die Anfrage wird **Vergeben**, und das Angebot erscheint als **Gewählt**.
 7. Klicken Sie zurück in der Anfrage auf **Bestellung anlegen**. Für den gewählten Lieferanten öffnet sich ein Bestellentwurf, in dessen Notiz die Nummer der Anfrage steht.

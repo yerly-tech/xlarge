@@ -296,15 +296,7 @@ pub(crate) async fn drawn_for(
             if xlarge_platform::entitlement::is_platform(module) || ctx.workspace_has(module) {
                 continue;
             }
-            let required = component
-                .properties
-                .get("checks")
-                .and_then(|checks| checks.as_array())
-                .is_some_and(|checks| {
-                    checks
-                        .iter()
-                        .any(|check| check.as_str() == Some("required"))
-                });
+            let required = required_picker(&component.properties);
             let form = component.parent.as_deref().filter(|parent| {
                 def.components.iter().any(|other| {
                     other.id == *parent && other.component_type == xlarge_catalog::component::FORM
@@ -315,24 +307,7 @@ pub(crate) async fn drawn_for(
                 _ => left_off.insert(component.id.clone()),
             };
         }
-        // And everything inside what was left off.
-        loop {
-            let before = left_off.len();
-            for component in &def.components {
-                if component
-                    .parent
-                    .as_deref()
-                    .is_some_and(|parent| left_off.contains(parent))
-                {
-                    left_off.insert(component.id.clone());
-                }
-            }
-            if left_off.len() == before {
-                break;
-            }
-        }
-        def.components
-            .retain(|component| !left_off.contains(&component.id));
+        omit(&mut def, left_off);
         // A detail whose values this person may not correct is read like any
         // other (spec 009): the action and every row's box are taken off it,
         // so nothing on it is drawn as a thing to click and no picker is
@@ -704,9 +679,9 @@ pub(crate) async fn drawn_for(
     // have filled off the screen, rather than refusing the whole of it: a
     // colleague who may not read results still sees the sample, as a
     // read-only colleague still sees a screen whose forms they may not use.
+    let mut refused: Vec<String> = Vec::new();
     if !def.reads.is_empty() {
         let ctx = ctx.ok_or_else(|| AppError::unauthorized("identity.no_session"))?;
-        let mut refused: Vec<String> = Vec::new();
         for read in &def.reads {
             if api.registry.authorize(ctx, &read.action).is_err() {
                 refused.push(read.key().to_string());
@@ -799,29 +774,13 @@ pub(crate) async fn drawn_for(
                         .is_some_and(|key| refused.iter().any(|gone| gone == key))
                 })
             };
-            let mut gone: std::collections::HashSet<String> = def
+            let gone = def
                 .components
                 .iter()
-                .filter(|component| reads_refused(component))
-                .map(|component| component.id.clone())
+                .filter(|c| reads_refused(c))
+                .map(|c| c.id.clone())
                 .collect();
-            loop {
-                let before = gone.len();
-                for component in &def.components {
-                    if component
-                        .parent
-                        .as_deref()
-                        .is_some_and(|parent| gone.contains(parent))
-                    {
-                        gone.insert(component.id.clone());
-                    }
-                }
-                if gone.len() == before {
-                    break;
-                }
-            }
-            def.components
-                .retain(|component| !gone.contains(&component.id));
+            omit(&mut def, gone);
         }
     }
 
@@ -830,10 +789,8 @@ pub(crate) async fn drawn_for(
     // the rows come from the module that owns them — this one has no copy and
     // is not allowed one (contract rule 10).
     //
-    // It goes through `registry.call` like everything else, so a person who may
-    // not read what the picker offers is refused the screen rather than shown
-    // an empty list. Fail closed: an empty dropdown tells somebody the data is
-    // missing when what is missing is their permission.
+    // A refused list supplies no rows. A code field can still accept the
+    // code directly. The write checks the submitted value as usual.
     //
     // A picker is a page like any other list, and it says where it stopped for
     // the same reason a table does. It used to ask for the largest page there
@@ -842,14 +799,21 @@ pub(crate) async fn drawn_for(
     // in a workspace with twenty thousand products the two-hundred-and-first
     // could not be chosen on any screen, ever, and the dropdown looked whole.
     for picker in def.pickers() {
-        if data.contains_key(&picker.key) {
+        if data.contains_key(&picker.key) || refused.contains(&picker.key) {
             continue;
         }
         let ctx = ctx.ok_or_else(|| AppError::unauthorized("identity.no_session"))?;
         // The largest page anybody may ask for, because a dropdown that is one
         // page short of complete is worse than one that is many.
         let input = serde_json::json!({ "limit": xlarge_platform::page::MAX_LIMIT });
-        let result = answered(api, ctx, &picker.from, input.clone(), agent).await?;
+        let result = match answered(api, ctx, &picker.from, input.clone(), agent).await {
+            Ok(result) => result,
+            Err(err) if err.status == 403 => {
+                refused.push(picker.key);
+                continue;
+            }
+            Err(err) => return Err(err.into()),
+        };
         let rows = result.get("rows").cloned().unwrap_or(result.clone());
         data.insert(picker.key.clone(), rows);
         masked.insert(picker.key.clone());
@@ -865,6 +829,7 @@ pub(crate) async fn drawn_for(
         }
     }
 
+    refused_pickers(&mut def, &refused)?;
     if !more.is_empty() {
         data.insert(xlarge_catalog::MORE.into(), serde_json::Value::Object(more));
     }
@@ -993,9 +958,195 @@ pub(crate) async fn drawn_for(
         .collect())
 }
 
+fn required_picker(props: &toml::Table) -> bool {
+    props
+        .get("checks")
+        .and_then(toml::Value::as_array)
+        .is_some_and(|checks| checks.iter().any(|c| c.as_str() == Some("required")))
+}
+
+/// A dialog's opening button belongs to its form. Drop the whole subtree.
+fn omit(def: &mut SurfaceDef, mut gone: std::collections::HashSet<String>) {
+    while !gone.is_empty() {
+        let before = gone.len();
+        for c in &def.components {
+            if c.parent
+                .as_ref()
+                .is_some_and(|parent| gone.contains(parent))
+            {
+                gone.insert(c.id.clone());
+            }
+        }
+        if gone.len() == before {
+            def.components.retain(|c| !gone.contains(&c.id));
+            break;
+        }
+    }
+}
+
+fn typed_choice(props: &toml::Table) -> bool {
+    props.get("input").and_then(toml::Value::as_str) == Some("record")
+        && matches!(
+            props.get("value").and_then(toml::Value::as_str),
+            Some("code" | "key" | "sku" | "email" | "iban")
+        )
+}
+
+fn as_text(props: &mut toml::Table) {
+    props.insert("input".into(), "text".into());
+    for key in ["from", "show", "value", "search_input", "option_prefix"] {
+        props.remove(key);
+    }
+}
+
+fn refused_pickers(def: &mut SurfaceDef, refused: &[String]) -> Result<(), AppError> {
+    let denied = |props: &toml::Table| {
+        props
+            .get("from")
+            .and_then(toml::Value::as_str)
+            .is_some_and(|from| refused.iter().any(|key| key == from))
+    };
+    let mut omitted = Vec::new();
+    for component in &mut def.components {
+        let props = &mut component.properties;
+        let accepts_code = props
+            .remove(xlarge_catalog::surface::ACCEPTS_CODE)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let input = props.get("input").and_then(toml::Value::as_str);
+        if denied(props) && matches!(input, Some("record" | "records")) {
+            if typed_choice(props) || (input == Some("record") && accepts_code) {
+                as_text(props);
+            } else {
+                omitted.push(component.id.clone());
+            }
+        }
+        if let Some(toml::Value::Array(rows)) = props.get_mut("rows") {
+            for row in rows.iter_mut().filter_map(toml::Value::as_table_mut) {
+                if let Some(edit) = row.get_mut("edit").and_then(toml::Value::as_table_mut)
+                    && denied(edit)
+                {
+                    if typed_choice(edit) {
+                        as_text(edit);
+                    } else {
+                        row.remove("edit");
+                    }
+                }
+            }
+        }
+    }
+    let mut forms = std::collections::HashSet::new();
+    for id in omitted {
+        let mut target = id.as_str();
+        while let Some(component) = def.components.iter().find(|c| c.id == target) {
+            if matches!(
+                component.component_type.as_str(),
+                xlarge_catalog::component::FORM | xlarge_catalog::component::WIZARD
+            ) {
+                break;
+            }
+            let Some(parent) = &component.parent else {
+                break;
+            };
+            target = parent;
+        }
+        forms.insert(target.to_owned());
+    }
+    omit(def, forms);
+    if !refused.is_empty() && def.components.is_empty() {
+        return Err(AppError::forbidden("screen.refused"));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_table_key_can_be_typed_without_listing_rules() {
+        let mut def = SurfaceDef::parse(
+            r#"
+            surface = "example.form"
+            title = "example.form"
+            profile = "full"
+            [[components]]
+            id = "root"
+            type = "Form"
+            submit = "example.add"
+            [[components]]
+            id = "rule"
+            type = "Field"
+            field = "rule"
+            parent = "root"
+            input = "record"
+            from = "rules.tables"
+            value = "key"
+            show = "name"
+        "#,
+        )
+        .unwrap();
+        refused_pickers(&mut def, &["rules.tables".into()]).unwrap();
+        let rule = &def.components[1].properties;
+        assert_eq!(rule["input"].as_str(), Some("text"));
+        assert!(!rule.contains_key("from"));
+    }
+
+    #[test]
+    fn refused_multiple_choices_remove_only_their_form() {
+        let mut def = SurfaceDef::parse(
+            r#"
+            surface = "example.form"
+            title = "example.form"
+            profile = "full"
+            [[components]]
+            id = "root"
+            type = "Card"
+            [[components]]
+            id = "add"
+            type = "Form"
+            dialog = true
+            parent = "root"
+            submit = "example.add"
+            [[components]]
+            id = "line"
+            type = "Card"
+            parent = "add"
+            [[components]]
+            id = "tags"
+            parent = "line"
+            type = "Field"
+            field = "tags"
+            input = "records"
+            from = "example.tags"
+            show = "name"
+            value = "id"
+            [[components]]
+            id = "other"
+            type = "Form"
+            parent = "root"
+            submit = "example.other"
+        "#,
+        )
+        .unwrap();
+        for required in [false, true] {
+            if required {
+                def.components[3]
+                    .properties
+                    .insert("checks".into(), toml::Value::Array(vec!["required".into()]));
+            }
+            let mut screen = def.clone();
+            refused_pickers(&mut screen, &["example.tags".into()]).unwrap();
+            assert_eq!(
+                screen
+                    .components
+                    .iter()
+                    .map(|c| c.id.as_str())
+                    .collect::<Vec<_>>(),
+                ["root", "other"]
+            );
+        }
+    }
 
     /// What no read answered cannot be masked, so an outside agent is refused
     /// the screen; what the door says itself and what came through the mask

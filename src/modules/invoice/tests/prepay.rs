@@ -43,7 +43,7 @@ async fn a_down_payment_splits_an_uneven_gross_and_is_deducted_once() -> Result<
         },
     )
     .await?;
-    let found = orders::get(&world.handle, &order.row.id).await?;
+    let found = orders::get(&world.ctx, &order.row.id).await?;
     orders::confirm(
         &world.ctx,
         At {
@@ -126,7 +126,7 @@ async fn a_loyalty_discount_and_reduced_down_payment_are_not_double_counted() ->
         .bind(("amount", 1200))
         .await?
         .check()?;
-    let discounted = orders::get(&world.handle, &order.row.id).await?;
+    let discounted = orders::get(&world.ctx, &order.row.id).await?;
     assert_eq!(discounted.gross, d("108.00"));
     orders::confirm(
         &world.ctx,
@@ -324,7 +324,7 @@ async fn a_third_decimal_is_refused_before_the_money_is_taken() -> Result<()> {
         .await?
         .check()?;
     for id in [advanced, discounted] {
-        let found = orders::get(&world.handle, id).await?;
+        let found = orders::get(&world.ctx, id).await?;
         orders::confirm(
             &world.ctx,
             At {
@@ -408,7 +408,7 @@ async fn a_draft_thrown_away_gives_its_advances_back() -> Result<()> {
         },
     )
     .await?;
-    let found = orders::get(&world.handle, &order.row.id).await?;
+    let found = orders::get(&world.ctx, &order.row.id).await?;
     orders::confirm(
         &world.ctx,
         At {
@@ -532,7 +532,7 @@ async fn order_with_a_lost_advance(world: &rules::World) -> Result<(String, Stri
         },
     )
     .await?;
-    let found = orders::get(&world.handle, &order.row.id).await?;
+    let found = orders::get(&world.ctx, &order.row.id).await?;
     orders::confirm(
         &world.ctx,
         At {

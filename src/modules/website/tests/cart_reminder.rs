@@ -153,6 +153,20 @@ async fn a_cart_left_for_four_hours_is_reminded_once() -> Result<()> {
     )
     .await?;
     mark_ordered(&handle, &ordered).await?;
+    let paying = leave(
+        &handle,
+        "visitorleft00001g",
+        Some("paying@example.com"),
+        true,
+        12,
+    )
+    .await?;
+    handle
+        .conn()
+        .query("UPDATE type::record('shop_cart', $id) SET payment = 'pending', version += 1")
+        .bind(("id", paying.clone()))
+        .await?
+        .check()?;
     let (early_touch, _) = flag(&handle, &early).await?;
 
     let ctx = Ctx::system(&db, &Store::in_memory(), "acme").await?;
@@ -170,6 +184,7 @@ async fn a_cart_left_for_four_hours_is_reminded_once() -> Result<()> {
             .all(|letter| letter.subject == "Your cart is still waiting"),
         "{letters:?}"
     );
+    // turkish-on-purpose: a reminder must not include Turkish contract wording.
     assert!(
         letters.iter().all(
             |letter| letter.body == "The goods you chose are still in your cart."
@@ -186,6 +201,7 @@ async fn a_cart_left_for_four_hours_is_reminded_once() -> Result<()> {
     assert!(!flag(&handle, &silent).await?.1);
     assert!(!flag(&handle, &quiet).await?.1);
     assert!(!flag(&handle, &ordered).await?.1);
+    assert!(!flag(&handle, &paying).await?.1);
 
     assert_eq!(cart::remind(&ctx).await?, 0);
     take_mail(&ctx, &seen).await?;

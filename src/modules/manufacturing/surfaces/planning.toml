@@ -39,6 +39,7 @@ label = "manufacturing.field.product"
 input = "record"
 from = "manufacturing.suggestions"
 show = "sku"
+accepts_code = true
 value = "id"
 checks = ["required"]
 
@@ -113,6 +114,7 @@ label = "manufacturing.field.product"
 input = "record"
 from = "manufacturing.plans"
 show = "sku"
+accepts_code = true
 value = "id"
 checks = ["required"]
 

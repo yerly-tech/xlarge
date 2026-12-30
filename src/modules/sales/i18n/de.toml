@@ -284,6 +284,7 @@
 "audit.kind.sales_subscription" = "Abonnement"
 "sales.loyalty_only_on_a_draft" = "Ein Treuecode wird auf ein Angebot oder eine Bestellung im Entwurf geschrieben, bevor es gesendet wird."
 "sales.field.prepayment_percent" = "Anzahlung %"
+"sales.prepayment_unavailable" = "Aktivieren Sie Zahlung, bevor Sie eine Anzahlung anfordern."
 "sales.prepayment_due" = "Dieser Auftrag wird bestätigt, wenn die Anzahlung bezahlt ist."
 "sales.prepayment_percent" = "Eine Anzahlung ist ein Prozent von 1 bis 100."
 "sales.prepayment_empty" = "Die Anzahlung ergibt nichts."

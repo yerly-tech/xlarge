@@ -12,7 +12,7 @@ Teklif talebiyle birkaç tedarikçiden aynı mallar için fiyat istersiniz. Tekl
 1. Menüde **Ticari** altında **Teklif talepleri**'ni açın ve **Yeni teklif talebi**'ne tıklayın.
 2. **Ürün** ve **Miktar**'ı, isterseniz **Gerektiği gün** ile **Not**'u girip yine **Yeni teklif talebi**'ne tıklayın. Bir taslak açılır.
 3. Bir ürün daha için **Satır ekle**'ye tıklayıp **Ürün**, **Miktar** ve **Birim**'i girin.
-4. **Tekliflere aç**'a tıklayın. Bir tedarikçinin görmesini isterseniz **Talebi e-posta ile gönder**'e tıklayın, **Tedarikçi**'yi seçin ve her yeni tedarikçi için yeniden gönderin.
+4. **Tekliflere aç**'a tıklayın. Bir tedarikçinin görmesini isterseniz **Talebi e-posta ile gönder**'e tıklayın, e-posta adresi olanlar arasından **Tedarikçi**'yi seçin ve her yeni tedarikçi için yeniden gönderin.
 5. **Teklif ekle**'ye tıklayıp **Tedarikçi**'yi seçin. İlk ürünün fiyatını **Birim fiyat** alanına, diğerlerinin birim fiyatını kendi adlarının altına yazın. **Teslim süresi (gün)** ve **Not** isteğe bağlıdır. Yeniden **Teklif ekle**'ye tıklayın. **Satır satır** bölümünde her ürün için **En ucuz** teklif işaretlenir.
 6. Bir teklife tıklayın, sonra **Bu teklifi seç**'e tıklayın. Talep **Verildi** olur ve teklif **Seçilen** olarak görünür.
 7. Talebe dönüp **Satın alma siparişi aç**'a tıklayın. Seçilen tedarikçi için bir satın alma siparişi taslağı açılır; notunda talebin numarası yazar.

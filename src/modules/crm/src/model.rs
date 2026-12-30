@@ -500,6 +500,7 @@ pub struct Deal {
     pub activities: Vec<Activity>,
     /// Every meeting planned from this deal, the soonest first (spec 196).
     pub meetings: Vec<crate::meetings::DealMeeting>,
+    pub can_schedule: bool,
     /// Active: it may be won, lost or moved.
     pub active: bool,
     /// Won or lost: it may be reopened, and it is not moved.

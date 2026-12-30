@@ -19,6 +19,11 @@ pub(super) struct Held {
     pub(super) amount_kurus: i64,
     pub(super) provider: String,
     pub(super) provider_ref: Option<String>,
+    pub(super) checkout_page: Option<String>,
+    /// The page's own time has passed, or was never kept.
+    pub(super) checkout_over: bool,
+    /// And ten minutes more.
+    pub(super) checkout_long_over: bool,
 }
 
 pub(super) async fn held(handle: &Handle, id: &str) -> Result<Held> {
@@ -27,7 +32,9 @@ pub(super) async fn held(handle: &Handle, id: &str) -> Result<Held> {
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, state, amount_kurus, provider, provider_ref
+            "SELECT record::id(id) AS id, state, amount_kurus, provider, provider_ref, checkout_page,
+                    (checkout_until = NONE OR checkout_until < time::now()) AS checkout_over,
+                    (checkout_until = NONE OR checkout_until < time::now() - 10m) AS checkout_long_over
              FROM type::record('payment_transaction', $id) WHERE {READ_IN}"
         ))
         .bind(("id", id.trim().to_string()))
@@ -37,6 +44,15 @@ pub(super) async fn held(handle: &Handle, id: &str) -> Result<Held> {
         .map_err(AppError::from)?;
     let found: Option<Held> = response.take(0).map_err(AppError::from)?;
     found.ok_or_else(|| AppError::not_found("payment.cannot_move").on_field("id"))
+}
+
+pub(super) async fn enabled_kinds(handle: &Handle) -> Result<Vec<String>> {
+    let mut response = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM payment_provider WHERE enabled = true")
+        .await
+        .map_err(AppError::from)?;
+    response.take(0).map_err(AppError::from)
 }
 
 pub(super) async fn enabled(handle: &Handle, kind: &str) -> Result<bool> {

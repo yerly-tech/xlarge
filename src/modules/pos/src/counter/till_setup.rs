@@ -27,12 +27,51 @@ pub async fn till(handle: &Handle, id: &str) -> Result<Till> {
     row.ok_or_else(|| AppError::not_found("pos.no_such_till"))
 }
 
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Purpose {
+    Session,
+    Sale,
+}
+
+impl Purpose {
+    fn needs_open(self) -> bool {
+        matches!(self, Self::Sale)
+    }
+
+    pub(super) fn check_session(self, is_open: bool) -> Result<()> {
+        if self.needs_open() != is_open {
+            let code = if self.needs_open() {
+                "pos.no_open_session"
+            } else {
+                "pos.session_open"
+            };
+            return Err(AppError::new(code).on_field("till"));
+        }
+        Ok(())
+    }
+}
+
 pub async fn tills(handle: &Handle, page: Page) -> Result<Listing<Till>> {
+    tills_for(handle, page, None).await
+}
+
+pub(crate) async fn tills_for(
+    handle: &Handle,
+    page: Page,
+    purpose: Option<Purpose>,
+) -> Result<Listing<Till>> {
     let mut filter: Vec<&'static str> = vec![READ_IN];
     if page.searched().is_some() {
         filter.push("fn::fold_key(name) CONTAINS fn::fold_key($query)");
     }
     let mut binds = page.query_binds();
+    if let Some(purpose) = purpose {
+        // open_key is the schema's unique till link while a session is open.
+        // Both tables are read on the same company session.
+        filter.push("active = true AND (id IN (SELECT VALUE open_key FROM pos_session WHERE open_key != NONE)) = $needs_open");
+        binds.push(("needs_open", serde_json::json!(purpose.needs_open())));
+    }
     company::extend_binds(handle, &mut binds);
     xlarge_platform::page::read(
         handle,

@@ -17,13 +17,13 @@ use xlarge_platform::plan::{self, Draft};
 use super::terms::{call, counted, done, read_only};
 use crate::walk_helpers::*;
 
-async fn machine(server: &Fixture) -> Ctx {
+pub(crate) async fn machine(server: &Fixture) -> Ctx {
     Ctx::system(&server.db, &server.files, "acme")
         .await
         .expect("the machine")
 }
 
-async fn rows(server: &Fixture, sql: &str) -> Vec<Value> {
+pub(crate) async fn rows(server: &Fixture, sql: &str) -> Vec<Value> {
     let handle = server.db.tenant(&server.tenant).await.expect("a handle");
     let mut found = handle.conn().query(sql).await.expect("a question");
     found.take(0).expect("rows")
@@ -37,7 +37,7 @@ fn says(refused: &(u16, Value), module: &str) {
 }
 
 /// A workspace that sells paper, with a till, and whose payments are a demo's.
-async fn selling() -> (Fixture, String) {
+pub(crate) async fn selling() -> (Fixture, String) {
     let server = ready().await;
     entitlement::grant(&server.db, "acme", "pos", None, None)
         .await
@@ -87,7 +87,7 @@ async fn selling() -> (Fixture, String) {
     (server, owner)
 }
 
-async fn provider(server: &Fixture, owner: &str, with: Value) {
+pub(crate) async fn provider(server: &Fixture, owner: &str, with: Value) {
     let mut asked = json!({ "enabled": true, "live": false, "version": 0 });
     for (key, value) in with.as_object().expect("an object") {
         asked[key] = value.clone();
@@ -428,7 +428,7 @@ async fn a_paid_sale_is_held_as_it_was_sold_while_stock_is_read_only() {
 
 /// What a visitor's cart needs: a listing, a way to deliver it, the two pages
 /// the consent boxes name.
-async fn shop_front(ctx: &Ctx) -> (String, String) {
+pub(crate) async fn shop_front(ctx: &Ctx) -> (String, String) {
     let handle = ctx.handle();
     let made = shop::create_listing(
         handle,
@@ -519,7 +519,11 @@ async fn shop_front(ctx: &Ctx) -> (String, String) {
     (listing.id, method.id)
 }
 
-async fn a_cart(ctx: &Ctx, (listing, method): &(String, String), code: Option<&str>) -> String {
+pub(crate) async fn a_cart(
+    ctx: &Ctx,
+    (listing, method): &(String, String),
+    code: Option<&str>,
+) -> String {
     let (handle, now) = (ctx.handle(), ctx.now());
     let id = cart::for_visitor(handle, &xlarge_platform::ids::new_id(), now)
         .await
@@ -541,14 +545,14 @@ async fn a_cart(ctx: &Ctx, (listing, method): &(String, String), code: Option<&s
         .await
         .expect("a method");
     if let Some(code) = code {
-        cart::set_code(handle, &id, code, 2, now)
+        cart::set_code(ctx, &id, code, 2, now)
             .await
             .expect("a code");
     }
     id
 }
 
-fn paying(provider: &str) -> PayAsk {
+pub(crate) fn paying(provider: &str) -> PayAsk {
     PayAsk {
         provider: provider.into(),
         distance: true,
@@ -559,7 +563,7 @@ fn paying(provider: &str) -> PayAsk {
     }
 }
 
-async fn a_code(server: &Fixture, owner: &str) {
+pub(crate) async fn a_code(server: &Fixture, owner: &str) {
     entitlement::grant(&server.db, "acme", "loyalty", None, None)
         .await
         .expect("loyalty");

@@ -500,7 +500,7 @@ pub async fn for_sale(
         Some(price) => Some(cost::kurus_of(price, places)?),
         None => None,
     };
-    let cost_kurus = cost::ask(ctx.handle(), product, places).await?;
+    let cost_kurus = cost::ask(ctx, product, places).await?;
     let day = ctx.today().date.to_string();
     let ask = Ask {
         product,

@@ -21,6 +21,7 @@ struct Held {
     conversation_id: String,
     amount_kurus: i64,
     status: String,
+    opened: u64,
 }
 
 struct Inner {
@@ -28,6 +29,21 @@ struct Inner {
     by_token: HashMap<String, Held>,
     next: u64,
 }
+
+impl Inner {
+    /// The last page opened for this conversation, or no token.
+    fn token_for(&self, conversation: &str) -> String {
+        self.by_token
+            .iter()
+            .filter(|(_, page)| page.conversation_id == conversation)
+            .max_by_key(|(_, page)| page.opened)
+            .map(|(token, _)| token.clone())
+            .unwrap_or_default()
+    }
+}
+
+/// A buyer with this surname gets no answer when a page is asked for.
+pub const UNANSWERED: &str = "Unanswered";
 
 /// The fake. One pair of keys, and the checkouts it has seen.
 pub struct Fake {
@@ -51,6 +67,32 @@ impl Fake {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         inner.keys.clone()
+    }
+
+    /// Set the next retrieval result for one page.
+    pub fn set_status(&self, token: &str, status: &str) {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner
+            .by_token
+            .get_mut(token)
+            .expect("initialized page")
+            .status = status.into();
+    }
+
+    /// The token of the last page opened for this conversation, as its notice
+    /// carries it. None opened: empty.
+    pub fn token_for(&self, conversation: &str) -> String {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.token_for(conversation)
+    }
+
+    pub fn pages_for(&self, conversation: &str) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner
+            .by_token
+            .values()
+            .filter(|page| page.conversation_id == conversation)
+            .count()
     }
 
     /// The conversation iyzico stored for this checkout token, if it saw it.
@@ -81,6 +123,7 @@ impl Fake {
             inner.keys.secret(),
             event_type,
             payment_id,
+            &inner.token_for(conversation_id),
             conversation_id,
             status,
         )
@@ -160,6 +203,10 @@ fn initialize(inner: &Arc<Mutex<Inner>>, body: &[u8]) -> Result<Answer> {
         .and_then(Value::as_str)
         .ok_or_else(|| AppError::new("iyzico.refused"))?;
     let amount_kurus = amount_kurus(paid)?;
+    // The page is not opened, and the caller hears nothing.
+    if asked.pointer("/buyer/surname").and_then(Value::as_str) == Some(UNANSWERED) {
+        return Err(AppError::new("egress.name_not_found"));
+    }
     let mut held = inner
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -172,6 +219,7 @@ fn initialize(inner: &Arc<Mutex<Inner>>, body: &[u8]) -> Result<Answer> {
             conversation_id: conversation_id.to_string(),
             amount_kurus,
             status: "SUCCESS".into(),
+            opened: n,
         },
     );
     Ok(json_answer(
@@ -179,6 +227,7 @@ fn initialize(inner: &Arc<Mutex<Inner>>, body: &[u8]) -> Result<Answer> {
         json!({
             "status": "success",
             "token": token,
+            "tokenExpireTime": 1800,
             "paymentPageUrl": format!("https://sandbox-cpp.iyzipay.com/{token}"),
         }),
     ))
@@ -196,7 +245,36 @@ fn retrieve(inner: &Arc<Mutex<Inner>>, body: &[u8]) -> Result<Answer> {
     let Some(row) = held.by_token.get(token) else {
         return Ok(json_answer(200, json!({ "status": "failure" })));
     };
-    let paid = amount_string(row.amount_kurus)?;
+    if row.status == "OFFLINE" {
+        return Err(AppError::new("egress.name_not_found"));
+    }
+    // As iyzico words them: a page nobody finished, one it does not know, and
+    // a card the bank turned down.
+    let failure = match row.status.as_str() {
+        "UNPAID" => Some("5122"),
+        "UNKNOWN" => Some("5124"),
+        "DECLINED" => Some("10051"),
+        "WRONG_KEYS" => Some("1000"),
+        _ => None,
+    };
+    if let Some(code) = failure {
+        return Ok(json_answer(
+            200,
+            json!({ "status": "failure", "errorCode": code }),
+        ));
+    }
+    if row.status == "EXPIRED" {
+        return Ok(json_answer(
+            200,
+            json!({
+                "status": "success", "paymentStatus": "EXPIRED",
+                "conversationId": row.conversation_id, "token": token,
+            }),
+        ));
+    }
+    // A number, as iyzico writes it.
+    let paid: Value = serde_json::from_str(&amount_string(row.amount_kurus)?)
+        .map_err(|_| AppError::new("iyzico.refused"))?;
     Ok(json_answer(
         200,
         json!({

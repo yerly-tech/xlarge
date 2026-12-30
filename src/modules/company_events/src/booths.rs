@@ -87,6 +87,9 @@ pub async fn add_spot(ctx: &Ctx, input: NewBoothSpot) -> Result<BoothSpot> {
 pub async fn book(ctx: &Ctx, booth: &str, ask: BookAsk) -> Result<BoothBooking> {
     // A booth with a price is held first and its payment opened after.
     if one(ctx.handle(), booth).await?.price_kurus > 0 {
+        if !ctx.workspace_has("payment") {
+            return Err(AppError::new("company_events.booths.no_payment").on_field("provider"));
+        }
         xlarge_module_payment::published::ask_before_the_money(ctx, "event_booth")?;
     }
     let made = claim(ctx.handle(), booth, &ask.name, &ask.email).await?;
@@ -157,14 +160,9 @@ pub async fn claim(handle: &Handle, booth: &str, name: &str, email: &str) -> Res
 
 async fn settle(ctx: &Ctx, made: BoothBooking, ask: &BookAsk) -> Result<BoothBooking> {
     let provider = ask.provider.trim();
-    if !ctx.workspace_has("payment") || provider.is_empty() {
+    if provider.is_empty() {
         release(ctx.handle(), &made.id).await?;
-        let code = if provider.is_empty() {
-            "company_events.booths.provider_needed"
-        } else {
-            "company_events.booths.no_payment"
-        };
-        return Err(AppError::new(code).on_field("provider"));
+        return Err(AppError::new("company_events.booths.provider_needed").on_field("provider"));
     }
     let currency = currency_of(ctx).await?;
     let attempt = match xlarge_module_payment::published::begin(
@@ -285,7 +283,8 @@ async fn remember(handle: &Handle, id: &str, payment: &str) -> Result<()> {
 }
 
 /// The public list for one event. A cancelled event is nothing.
-pub async fn listed(handle: &Handle, event: &str) -> Result<Option<BoothList>> {
+pub async fn listed(ctx: &Ctx, event: &str) -> Result<Option<BoothList>> {
+    let handle = ctx.handle();
     let row = match crate::agenda::row(handle, event).await {
         Ok(row) => row,
         Err(err) if err.code == "company_events.no_such_event" => return Ok(None),
@@ -298,6 +297,7 @@ pub async fn listed(handle: &Handle, event: &str) -> Result<Option<BoothList>> {
         id: row.id.clone(),
         title: row.title,
         open: crate::agenda::is_open(&row.state),
+        can_pay: ctx.workspace_has("payment"),
         spots: spots(handle, &row.id).await?,
         page_url: None,
         pay_note: None,
@@ -308,20 +308,39 @@ pub async fn listed(handle: &Handle, event: &str) -> Result<Option<BoothList>> {
 /// already done confirms the booth. Anything else frees it. Returns how many
 /// booths were freed.
 pub async fn release_before(ctx: &Ctx, cutoff: chrono::DateTime<chrono::Utc>) -> Result<i64> {
+    let payments = ctx.workspace_keeps_records("payment").await?;
+    let live = ctx.workspace_has("payment");
     let due = due_bookings(ctx.handle(), cutoff).await?;
     let mut freed = 0i64;
+    let mut refused = None;
     for row in due {
-        if let Some(payment) = row.payment.as_deref()
-            && let Ok(opened) = xlarge_module_payment::published::opened(ctx, payment).await
-            && opened.can_finish
-        {
-            confirm_paid(ctx.handle(), &row.id).await?;
-            continue;
+        let release = async {
+            // A missing payment record cannot establish that a hold is safe to free.
+            if row.payment.is_some() && !payments {
+                return Ok(false);
+            }
+            if let Some(payment) = row.payment.as_deref() {
+                let opened = xlarge_module_payment::published::opened(ctx, payment).await?;
+                // While Payment is off, an outstanding charge can still settle.
+                if opened.state == "pending" && !live {
+                    return Ok(false);
+                }
+                if opened.can_finish {
+                    confirm_paid(ctx.handle(), &row.id).await?;
+                    return Ok(false);
+                }
+            }
+            release(ctx.handle(), &row.id).await?;
+            Ok(true)
         }
-        release(ctx.handle(), &row.id).await?;
-        freed += 1;
+        .await;
+        match release {
+            Ok(true) => freed += 1,
+            Ok(false) => {}
+            Err(err) => refused = refused.or(Some(err)),
+        }
     }
-    Ok(freed)
+    refused.map_or(Ok(freed), Err)
 }
 
 /// The same pass, for a hold older than fifteen minutes.
@@ -335,6 +354,7 @@ pub struct BoothList {
     pub id: String,
     pub title: String,
     pub open: bool,
+    pub can_pay: bool,
     pub spots: Vec<BoothSpot>,
     /// A card page from the booking just made. None on a plain list.
     pub page_url: Option<String>,
@@ -379,7 +399,7 @@ pub fn list_html(language: &str, page: &BoothList, notice: Option<&str>) -> Stri
             },
         ));
         body.push_str(&format!("<li><span>{name}</span> <span>{state}</span>"));
-        if page.open && spot.state == "free" {
+        if page.open && spot.state == "free" && (spot.price_kurus == 0 || page.can_pay) {
             body.push_str(&form(language, page, spot));
         }
         body.push_str("</li>");

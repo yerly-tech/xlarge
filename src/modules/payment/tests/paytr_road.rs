@@ -96,7 +96,7 @@ impl Road {
             .await?
             .payments
             .len();
-        let entries = xlarge_module_invoice::published::to_post(&self.ready.handle, "UTC")
+        let entries = xlarge_module_invoice::published::to_post(&self.ready.owner, "UTC")
             .await?
             .into_iter()
             .filter(|entry| entry.document.starts_with("payment:"))

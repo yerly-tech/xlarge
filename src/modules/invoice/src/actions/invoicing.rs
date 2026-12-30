@@ -246,7 +246,7 @@ pub(super) fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let at: ById = read(input.clone())?;
                     let language = input.get("language").and_then(|language| language.as_str());
-                    invoices::sheet(ctx.handle(), &at.id, language).await
+                    invoices::sheet(&ctx, &at.id, language).await
                 })
             },
         },

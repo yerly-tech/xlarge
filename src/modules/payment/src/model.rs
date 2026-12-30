@@ -127,7 +127,11 @@ pub struct NoticeIn {
     #[serde(default)]
     pub signature: Option<String>,
     pub event_type: String,
+    #[serde(deserialize_with = "xlarge_platform::iyzico::id_text")]
     pub payment_id: String,
+    /// The page the notice is about. iyzico signs it with the rest.
+    #[serde(default)]
+    pub token: String,
     pub conversation_id: String,
     pub status: String,
 }

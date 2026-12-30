@@ -9,8 +9,8 @@ asks = ["Müşteri siparişi nasıl girilir?", "Kabul edilen tekliften sipariş 
 Satış siparişi, müşterinin teslim edilmesini istediği şeyleri tutar. Kabul edilmiş bir tekliften ya da doğrudan yazılır; onaylandığında stok, raflardaki malı bu sipariş için ayırır.
 
 ## Nasıl yapılır
-1. Kabul edilmiş bir teklifin ekranında **Siparişe çevir**'e tıklayın; teklifin satırları siparişe kopyalanır.
-2. Ya da menüde **Ticari** altında **Satış siparişleri**'ni açın, **Yeni sipariş**'e tıklayın, **Müşteri** seçin ve **Kaydet**'e basın. SIP-2026-0001 gibi numaralı bir taslak açılır.
+1. Kabul edilmiş teklifte en az bir satır toplama giriyorsa bu satırları kopyalamak için **Siparişe çevir**'e tıklayın.
+2. Ya da menüde **Ticari** altında **Satış siparişleri**'ni açın, **Yeni sipariş**'e tıklayın, **Müşteri** (yalnızca tedarikçi olanlar görünmez) seçin ve **Kaydet**'e basın. SIP-2026-0001 gibi numaralı bir taslak açılır.
 3. Taslağa **Test paneli ekle**, **Ürün ekle** ya da **Satır ekle** ile satır ekleyin.
 4. Gerekirse **Müşteri**, **Para birimi**, **Not** ya da **Satışçı** değerinin üzerine tıklayıp düzeltin.
 5. Sipariş hazır olduğunda **Onayla**'ya tıklayın.

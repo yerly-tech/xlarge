@@ -10,12 +10,12 @@ Tezgâh satışı tek adımda yapılır: müşterinin aldıklarını eklersiniz,
 
 ## Nasıl yapılır
 1. Bir kez, yönetici **Ticari** altında **Kasalar**'dan bir kasa ekler: adı ve sattığı raf.
-2. **Tezgâh satışları**'nda kasanın oturumu kapalıysa **Oturumu aç**'a tıklayın. Kasayı seçip **Açılış nakdi**'ni girin.
-3. **Satış başlat**'a tıklayıp kasayı seçin. Müşteri seçmek isteğe bağlıdır.
+2. **Tezgâh satışları**'nda kasanın oturumu kapalıysa **Oturumu aç**'a tıklayın. Açık oturumu olmayan etkin bir kasa seçip **Açılış nakdi**'ni girin.
+3. **Satış başlat**'a tıklayıp açık oturumu olan etkin bir kasa seçin. Müşteri seçmek isteğe bağlıdır. Yalnızca tedarikçi olanlar dahil listedeki her cari seçilebilir.
 4. Her ürünün kodunu yazın ya da okutun, miktarını girin ve **Ekle**'ye tıklayın. Fiyat ürünün liste fiyatıdır.
 5. **Ödemeyi al**'a tıklayın, **Nakit**, **Kart** ya da ikisiyle ödeneni yazın ve onaylayın. Satış numaralanır, varsa para üstü gösterilir.
 6. Satıştan **80 mm fişi yazdır** ya da **A4 yazdır**. Sayfada satışın numarası, satırları, orana göre KDV ve ödemeler vardır. Mali fiş değildir. SMS ile göndermek için İletişim gerekir.
-7. Faturalama açıkken ve satış bir müşteri adıyla yapılmışsa **Fatura kes**, satışın satırlarıyla e-Arşiv taslağı yazar; satış bunu zaten ödemiştir. Yurt dışındaki ya da e-fatura kullanan müşteri reddedilir: o faturayı fatura ekranından yazın. Satış başına bir fatura.
+7. Faturalama açıkken ve tamamlanmış satışta e-Arşiv için uygun bir müşteri varsa ve henüz fatura yoksa **Fatura kes**, satışın satırlarıyla e-Arşiv taslağı yazar; satış bunu zaten ödemiştir. Yurt dışındaki ya da e-fatura kullanan müşteri reddedilir: o faturayı fatura ekranından yazın. Satış başına bir fatura.
 
 ## Bilmekte fayda var
 - Liste fiyatı ya da KDV oranı olmayan ürün burada satılamaz; önce ürünün üzerinde belirleyin.

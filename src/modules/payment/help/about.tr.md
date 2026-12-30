@@ -6,7 +6,7 @@ title = "Tahsilat almak"
 screens = ["payment.settings"]
 asks = ["ödeme sağlayıcısını nasıl açarım", "iyzico anahtarı nerede durur", "PayTR için ne gerekir", "PayTR'ye hangi adresi vereceğim", "müşterim PayTR ile nasıl öder", "ödeme neden PayTR bekleniyor diyor"]
 +++
-Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir kursta kendi sağlayıcısıyla tahsilat alır. Kart buraya yazılmaz. Kartlar ve terminal ekranında kayıtlı kartı adı ve son dört rakamıyla seçin. Yalnızca ayarlı sağlayıcılar görünür. Terminalde sadece lira ile ödeme başlatılır.
+Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir kursta kendi sağlayıcısıyla tahsilat alır. Kart buraya yazılmaz. Kartlar ve terminal ekranında kayıtlı kartı adı ve son dört rakamıyla seçin. Yalnızca ayarlı sağlayıcılar görünür, kredi alırken de sadece paket bedelini tahsil edebilenler listelenir. Terminalde sadece lira ile ödeme başlatılır.
 
 ## Nasıl yapılır
 1. **Ticari** altında **Ödeme**'yi açın.

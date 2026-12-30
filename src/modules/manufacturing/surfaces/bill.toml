@@ -19,6 +19,7 @@ subtitle = "/bill/productName"
 
 [[components]]
 id = "make"
+when = "/bill/canMake"
 type = "Form"
 parent = "root"
 dialog = true

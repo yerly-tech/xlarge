@@ -1,12 +1,11 @@
 //! The checkout settings and the reminder for a cart left behind.
 
-use chrono::{DateTime, Utc};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::outgoing::{self, Outgoing};
 
-use super::{LeftCart, SettingsRow, ShopSetup, ShopSetupView, stamp};
+use super::{LeftCart, SettingsRow, ShopSetup, ShopSetupView};
 
 /// One reminder for each cart left long enough by someone who asked for offers.
 /// Answers how many went. A cart already reminded, or one that became an
@@ -24,7 +23,7 @@ pub async fn remind(ctx: &Ctx) -> Result<usize> {
         .query(
             "SELECT record::id(id) AS id, email, touched_at FROM shop_cart
              WHERE marketing = true AND reminded = false
-               AND order_id = NONE AND email != NONE
+               AND payment = NONE AND order_id = NONE AND email != NONE
              ORDER BY id LIMIT 500",
         )
         .await
@@ -76,7 +75,7 @@ async fn claim_reminder(ctx: &Ctx, id: &str) -> Result<bool> {
         .query(
             "UPDATE type::record('shop_cart', $id) SET
                  reminded = true, version = version + 1
-             WHERE reminded = false AND order_id = NONE
+             WHERE reminded = false AND payment = NONE AND order_id = NONE
              RETURN record::id(id) AS id",
         )
         .bind(("id", id.to_string()))
@@ -93,7 +92,7 @@ async fn release_reminder(ctx: &Ctx, id: &str) -> Result<()> {
         .query(
             "UPDATE type::record('shop_cart', $id) SET
                  reminded = false, version = version + 1
-             WHERE reminded = true AND order_id = NONE",
+             WHERE reminded = true AND payment = NONE AND order_id = NONE",
         )
         .bind(("id", id.to_string()))
         .await
@@ -285,27 +284,6 @@ fn tidy_terms(raw: &str) -> Result<String> {
         return Err(AppError::new("website.terms.long").on_field("terms"));
     }
     Ok(text.to_string())
-}
-
-pub(super) async fn stamp_terms(
-    handle: &Handle,
-    cart_id: &str,
-    at: Option<DateTime<Utc>>,
-) -> Result<()> {
-    handle
-        .conn()
-        .query(
-            "UPDATE type::record('shop_cart', $id) SET
-                 terms_accepted_at = IF $accepted = '' THEN NONE ELSE <datetime> $accepted END,
-                 version = version + 1",
-        )
-        .bind(("id", cart_id.to_string()))
-        .bind(("accepted", at.map(stamp).unwrap_or_default()))
-        .await
-        .map_err(AppError::from)?
-        .check()
-        .map_err(AppError::from)?;
-    Ok(())
 }
 
 async fn settings(handle: &Handle) -> Result<Option<SettingsRow>> {

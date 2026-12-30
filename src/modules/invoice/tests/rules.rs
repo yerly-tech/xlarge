@@ -414,12 +414,12 @@ async fn a_confirmed_order(world: &World) -> Result<String> {
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     Ok(order.row.id)
 }
 
 async fn confirm(world: &World, order: &str) -> Result<()> {
-    let found = orders::get(&world.handle, order).await?;
+    let found = orders::get(&world.ctx, order).await?;
     orders::confirm(
         &world.ctx,
         xlarge_module_sales::model::At {
@@ -2264,7 +2264,7 @@ async fn a_loyalty_discount_reaches_the_invoice_once() -> Result<()> {
         .bind(("amount", 1200))
         .await?
         .check()?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     assert_eq!(order.gross, d("108.00"), "the discounted order gross");
     confirm(&world, &order.row.id).await?;
 
@@ -2326,7 +2326,7 @@ async fn a_loyalty_discount_over_mixed_vat_sums_exactly() -> Result<()> {
         .bind(("amount", 1200))
         .await?
         .check()?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     assert_eq!(order.gross, d("158.50"));
     confirm(&world, &order.row.id).await?;
 
@@ -2520,4 +2520,27 @@ async fn a_brought_number_keeps_its_printed_shape() -> Result<()> {
     assert_eq!(refusal.code, "invoice.number_shape");
     assert_eq!(refusal.field.as_deref(), Some("number"));
     Ok(())
+}
+
+#[test]
+fn partner_choices_match_the_form() {
+    for source in [
+        include_str!("../surfaces/invoice.toml"),
+        include_str!("../surfaces/invoices.toml"),
+    ] {
+        let screen = xlarge_catalog::SurfaceDef::parse(source).expect("valid screen");
+        let pickers = screen.pickers();
+        let picker = pickers
+            .iter()
+            .find(|p| p.from == "partners.list")
+            .expect("filtered partners");
+        let read = screen
+            .reads
+            .iter()
+            .find(|r| r.key() == picker.key)
+            .expect("picker read");
+        assert_eq!(read.action, picker.from);
+        let args = read.with.as_ref().expect("picker filters");
+        assert_eq!(args["kind"].as_str(), Some("customer"));
+    }
 }

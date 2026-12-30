@@ -11,7 +11,7 @@ Eine Materialanforderung heißt: Jemand braucht ein Produkt in einer bestimmten 
 ## So geht es
 1. Öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Materialanforderungen** und klicken Sie auf **Etwas anfordern**.
 2. Geben Sie **Produkt** und **Menge** ein, bei Bedarf eine **Notiz**, und klicken Sie erneut auf **Etwas anfordern**. Die Anforderung, etwa TAL-2026-0001, öffnet sich als **Wartet auf Entscheidung**.
-3. Eine Führungskraft öffnet sie und klickt auf **Freigeben** oder **Ablehnen**.
+3. Eine Führungskraft, die die offene Anforderung nicht selbst gestellt hat, klickt auf **Freigeben** oder **Ablehnen**.
 4. Das Lager bringt eine freigegebene Anforderung mit **Nächster Schritt** weiter: **In Vorbereitung**, **Bereit** und **Ausgegeben**, in dieser Reihenfolge.
 5. Muss die Ware gekauft werden, klicken Sie bei der freigegebenen Anforderung auf **Als Bestellung schreiben**, wählen unter **Lieferant** den Lieferanten und klicken erneut auf **Als Bestellung schreiben**.
 

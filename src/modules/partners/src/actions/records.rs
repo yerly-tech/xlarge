@@ -154,7 +154,7 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Partner> {
 /// told nothing. Ordering by a sortable id means the newest is also the last
 /// created, with no second column to keep in step.
 pub async fn list(handle: &Handle, page: Page, include_archived: bool) -> Result<Listing<Partner>> {
-    list_of(handle, page, include_archived, false, None).await
+    list_of(handle, page, include_archived, None, false, None).await
 }
 
 /// The rows of [`list`] that may be called `name`, from the index on
@@ -166,20 +166,29 @@ pub async fn named(
     include_archived: bool,
     name: &str,
 ) -> Result<Listing<Partner>> {
-    list_of(handle, page, include_archived, false, Some(name)).await
+    list_of(handle, page, include_archived, None, false, Some(name)).await
 }
 
 /// The suppliers only, in use: what a purchase order's picker offers (spec
-/// 019). A picker cannot pass a filter, so it has a list of its own.
+/// 019).
 pub async fn suppliers(handle: &Handle, page: Page) -> Result<Listing<Partner>> {
-    list_of(handle, page, false, true, None).await
+    list_of(
+        handle,
+        page,
+        false,
+        Some(crate::published::Party::Supplier),
+        false,
+        None,
+    )
+    .await
 }
 
-async fn list_of(
+pub(super) async fn list_of(
     handle: &Handle,
     page: Page,
     include_archived: bool,
-    suppliers: bool,
+    kind: Option<crate::published::Party>,
+    email_required: bool,
     name: Option<&str>,
 ) -> Result<Listing<Partner>> {
     // Through the platform's pager rather than a query of this module's own.
@@ -193,8 +202,11 @@ async fn list_of(
     }
     // A contact or an address is not a partner of its own on the list.
     filter.push("relation = 'company'");
-    if suppliers {
-        filter.push("kind IN ['supplier', 'both']");
+    if kind.is_some() {
+        filter.push("kind IN $kinds");
+    }
+    if email_required {
+        filter.push(crate::published::HAS_EMAIL);
     }
     // By a word, or the start of one, through the full-text indexes on name
     // and code (spec 165). The analyzer folds case and the Turkish I, which
@@ -206,6 +218,9 @@ async fn list_of(
     // is kept out of the query when it found nothing, because an `IN` beside
     // a full-text index makes the planner read the whole table.
     let mut binds = page.query_binds();
+    if let Some(kind) = kind {
+        binds.push(("kinds", serde_json::json!(kind.kinds())));
+    }
     if let Some(name) = name {
         filter.push(names::NAMED);
         binds.extend(names::named_binds(name));

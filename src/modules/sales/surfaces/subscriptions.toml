@@ -15,6 +15,12 @@ page_size = 50
 action = "sales.subscription_figures"
 key = "figures"
 
+[[reads]]
+action = "partners.list"
+key = "partners.list"
+page_size = 200
+with = { kind = "customer" }
+
 [[components]]
 id = "root"
 type = "Card"

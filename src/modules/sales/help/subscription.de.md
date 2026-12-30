@@ -10,7 +10,7 @@ Ein Abonnement heißt: Ein Kunde bezieht ein Produkt zu einem festen Preis jeden
 
 ## So geht es
 1. Öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Abonnements** und klicken Sie auf **Neues Abonnement**.
-2. Füllen Sie **Kunde**, **Produkt** und **Menge** aus und geben Sie **Einzelpreis** und **MwSt.** an.
+2. Wählen Sie unter **Kunde** eine Karte mit Kundenstatus und geben Sie **Produkt**, **Menge**, **Einzelpreis** und **MwSt.** an.
 3. Wählen Sie unter **Jeden** den Wert **Monat** oder **Jahr**, füllen Sie **Erster Tag** aus und klicken Sie auf **Neues Abonnement**. Ein Entwurf wie ABO-2026-0001 entsteht.
 4. Öffnen Sie das Abonnement in der Liste und klicken Sie auf **Starten**.
 5. Um den Auftrag eines Zeitraums vor seinem Tag zu schreiben, klicken Sie auf **Nächsten Auftrag jetzt schreiben**.

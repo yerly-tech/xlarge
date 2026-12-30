@@ -96,7 +96,7 @@ async fn a_person_in_one_company_does_not_touch_anothers_quotes_or_orders() -> R
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     assert_eq!(
         company_of(&world.handle, "quote", &quote.row.id).await?,
         Some("the".to_string())
@@ -155,7 +155,7 @@ async fn a_person_in_one_company_does_not_touch_anothers_quotes_or_orders() -> R
         "sales.quote_not_found"
     );
 
-    let hidden = orders::get(south.handle(), &order.row.id).await;
+    let hidden = orders::get(&south, &order.row.id).await;
     assert_eq!(
         hidden.expect_err("south does not open the order").code,
         "sales.order_not_found"
@@ -696,12 +696,12 @@ async fn a_quote_and_an_order_from_before_the_field_still_read() -> Result<()> {
         .check()?;
     let quote = actions::get(&world.handle, "old").await?;
     assert_eq!(quote.row.code, "TKF-OLD");
-    let order = orders::get(&world.handle, "old").await?;
+    let order = orders::get(&world.ctx, "old").await?;
     assert_eq!(order.row.code, "SIP-OLD");
     xlarge_module_sales::migrate(&world.handle).await?;
     let quote = actions::get(world.ctx.handle(), "old").await?;
     assert_eq!(quote.row.code, "TKF-OLD");
-    let order = orders::get(world.ctx.handle(), "old").await?;
+    let order = orders::get(&world.ctx, "old").await?;
     assert_eq!(order.row.code, "SIP-OLD");
     Ok(())
 }
@@ -738,7 +738,7 @@ async fn a_line_of_another_company_has_no_price_and_names_no_sale() -> Result<()
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     let line = &order.lines[0].row.id;
     let seller = world.ctx.principal().user.clone();
 

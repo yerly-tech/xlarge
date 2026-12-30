@@ -1503,3 +1503,125 @@ async fn each_variant_is_counted_on_its_own_line() -> Result<()> {
     assert_eq!(shirt_on_stock(&handle, None).await?, d("7"));
     Ok(())
 }
+
+async fn two_pages(ctx: &Ctx, action: &str, mut input: serde_json::Value) -> Result<Vec<String>> {
+    let read = actions::definitions()
+        .into_iter()
+        .find(|a| a.name == action)
+        .expect("registered action");
+    input["limit"] = serde_json::json!(4);
+    let mut codes = Vec::new();
+    for _ in 0..2 {
+        let page = (read.handler)(ctx.clone(), input.clone()).await?;
+        for item in page["rows"].as_array().expect("array of choices") {
+            codes.push(item["code"].as_str().expect("text value").to_owned());
+        }
+        input["cursor"] = page["nextCursor"].clone();
+        if input["cursor"].is_null() {
+            break;
+        }
+    }
+    assert!(input["cursor"].is_null());
+    Ok(codes)
+}
+
+#[tokio::test]
+async fn count_picker_includes_empty_descendants_only_under_this_shelf() -> Result<()> {
+    let (_, handle, keeper, _) = ready().await?;
+    for n in 0..6 {
+        let parent = match n {
+            0 => "LAB",
+            1 => "STOCK-A",
+            _ => "BIN1",
+        };
+        actions::add_location(
+            &handle,
+            NewLocation {
+                code: format!("BIN{n}"),
+                name: format!("Bin {n}"),
+                kind: "internal".into(),
+                issues_to_work: false,
+                parent: Some(parent.into()),
+            },
+        )
+        .await?;
+    }
+    let count = counts::open_count(
+        &keeper,
+        counts::Opening {
+            place: "STOCK-A".into(),
+        },
+    )
+    .await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/count.toml"))
+        .expect("valid screen");
+    let picker = screen
+        .pickers()
+        .into_iter()
+        .find(|p| p.id == "place")
+        .expect("matching component");
+    let read = screen
+        .reads
+        .iter()
+        .find(|r| r.key() == picker.key)
+        .expect("shelves of count");
+    let key = read.about.as_ref().expect("scope field");
+    assert_eq!(
+        two_pages(
+            &keeper,
+            &read.action,
+            serde_json::json!({(key):count.id,"query":"bin"})
+        )
+        .await?,
+        ["BIN1", "BIN2", "BIN3", "BIN4", "BIN5"]
+    );
+    assert_eq!(
+        two_pages(&keeper, &read.action, serde_json::json!({(key):count.id})).await?,
+        ["BIN1", "BIN2", "BIN3", "BIN4", "BIN5", "STOCK-A"]
+    );
+    assert_eq!(
+        two_pages(&keeper, &read.action, serde_json::json!({"query":"bin"}))
+            .await?
+            .len(),
+        6
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn route_picker_searches_warehouse_names_and_submits_codes() -> Result<()> {
+    use xlarge_module_stock::warehouses;
+    let (_, handle, keeper, _) = ready().await?;
+    for n in 0..5 {
+        warehouses::add_warehouse(
+            &handle,
+            serde_json::from_value(
+                serde_json::json!({"code":format!("Y{n}"),"name":format!("Depot {n}")}),
+            )
+            .expect("valid input"),
+        )
+        .await?;
+    }
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/routes.toml"))
+        .expect("valid screen");
+    let field = &screen
+        .components
+        .iter()
+        .find(|c| c.id == "warehouse")
+        .expect("matching component")
+        .properties;
+    assert_eq!(field["input"].as_str(), Some("record"));
+    assert_eq!(field["show"].as_str(), Some("name"));
+    assert_eq!(field["value"].as_str(), Some("code"));
+    assert!(!field.contains_key("default"));
+    let action = field["from"].as_str().expect("text value");
+    assert_eq!(
+        two_pages(&keeper, action, serde_json::json!({"query":"depot"})).await?,
+        ["Y0", "Y1", "Y2", "Y3", "Y4"]
+    );
+    assert_eq!(
+        two_pages(&keeper, action, serde_json::json!({"query":"y3"})).await?,
+        ["Y3"]
+    );
+    Ok(())
+}

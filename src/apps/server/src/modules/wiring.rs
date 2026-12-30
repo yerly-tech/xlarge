@@ -66,6 +66,7 @@ macro_rules! wiring_in_this_build {
             // manufacturing take it through the port stock owns (ADR 0050).
             // Named in `fulfil_port`, so this file still names each module once.
             crate::fulfil_port::wire();
+            crate::equipment_port::wire();
             // The figures mail asks this host what a person may see (ADR 0050).
             // Named in `digest_port`, so this file still names each module once.
             crate::digest_port::wire();

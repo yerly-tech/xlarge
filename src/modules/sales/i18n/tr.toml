@@ -284,6 +284,7 @@
 "audit.kind.sales_subscription" = "Abonelik"
 "sales.loyalty_only_on_a_draft" = "Sadakat kodu gönderilmeden önce, taslak teklife veya siparişe yazılır."
 "sales.field.prepayment_percent" = "Avans %"
+"sales.prepayment_unavailable" = "Avans istemeden önce Ödeme modülünü açın."
 "sales.prepayment_due" = "Bu sipariş, avans ödenince onaylanır."
 "sales.prepayment_percent" = "Avans, 1 ile 100 arasında bir yüzdedir."
 "sales.prepayment_empty" = "Avans tutarı sıfırdır."

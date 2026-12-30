@@ -1,4 +1,4 @@
-# The clean checkout runs once across five parts. The contributor job
+# The clean checkout runs once across six parts. The contributor job
 # checks only the temporary module and its integration with the server.
 
 name: checks
@@ -9,7 +9,7 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
-  # The whole browser walk every night, in five parts, and the checks that
+  # The whole browser walk every night, in six parts, and the checks that
   # would slow a pull request down. Every other job says it is not for this
   # event, so a schedule starts those two and nothing else.
   schedule:
@@ -316,14 +316,14 @@ jobs:
     if: github.event_name != 'schedule'
     needs: build
     runs-on: ubuntu-latest
-    # 24 to 39 minutes in the last eight runs, by the machine it lands on
-    # (2026-12-26). Run 51894169169 was cut at 45 with 1132 of 1133 tests
-    # passed and the last one running.
+    # 37 to 60 minutes in five parts, by the machine it lands on
+    # (2026-12-30). Run 52798360791 was cut at 60 with all 1391 tests of its
+    # part passed, so there are six.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5]
+        part: [1, 2, 3, 4, 5, 6]
     env:
       XLARGE_DEADLINE_FACTOR: "4"
     steps:
@@ -381,7 +381,7 @@ jobs:
         shell: bash
         run: zstd -dc --long=29 suite.tar.zst | tar -xf -
       - run: |
-          cargo nextest run --profile ci --partition hash:${{ matrix.part }}/5 \
+          cargo nextest run --profile ci --partition hash:${{ matrix.part }}/6 \
             --cargo-metadata target/nextest/cargo-metadata.json \
             --binaries-metadata target/nextest/binaries-metadata.json \
             --workspace-remap . --target-dir-remap target

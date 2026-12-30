@@ -77,13 +77,18 @@ fn check_later() -> String {
     )
 }
 
-fn month_order<'a>(guarded: Guarded<'a>, ctx: &Ctx, company: &str, month: &str) -> Guarded<'a> {
+fn month_order<'a>(
+    guarded: Guarded<'a>,
+    across_years: bool,
+    company: &str,
+    month: &str,
+) -> Guarded<'a> {
     let year = month.get(..4).unwrap_or(month);
 
     guarded
         .bind("company", company)
         .bind("month", month)
-        .bind("across_years", ctx.workspace_has("attendance"))
+        .bind("across_years", across_years)
         .bind("year_first", format!("{year}-01"))
         .bind("year_last", format!("{year}-12"))
 }
@@ -244,7 +249,7 @@ pub async fn create(ctx: &Ctx, input: NewRun) -> Result<Run> {
                  company = type::record('company', $company),
                  month = $month;"
         )),
-        ctx,
+        ctx.workspace_keeps_records("attendance").await?,
         &company,
         &month,
     )
@@ -266,9 +271,9 @@ pub async fn create(ctx: &Ctx, input: NewRun) -> Result<Run> {
 }
 
 /// The workspace's week and holidays, read once for a run: Monday to Friday
-/// where attendance is not granted.
+/// where attendance has never been installed.
 async fn calendar(ctx: &Ctx) -> Result<(Vec<u32>, Vec<String>)> {
-    if ctx.workspace_has("attendance") {
+    if ctx.workspace_keeps_records("attendance").await? {
         attendance::working_days(ctx.handle()).await
     } else {
         Ok((vec![1, 2, 3, 4, 5], Vec::new()))
@@ -579,7 +584,7 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
     } else {
         HashMap::new()
     };
-    let overtime = if ctx.workspace_has("attendance") && !users.is_empty() {
+    let overtime = if ctx.workspace_keeps_records("attendance").await? && !users.is_empty() {
         let mut periods = Vec::with_capacity(users.len());
         for (employee, user) in &users {
             let lines = closed_lines.get(employee).map_or(&[][..], Vec::as_slice);
@@ -755,7 +760,7 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
         });
     }
     let mut closed_before = closed_months;
-    if !ctx.workspace_has("attendance") {
+    if !ctx.workspace_keeps_records("attendance").await? {
         let year = was.month.get(..4).unwrap_or(&was.month);
         closed_before.retain(|month| month.starts_with(year));
     }
@@ -898,7 +903,7 @@ async fn move_to(ctx: &Ctx, at: At, from: &[&str], to: &str) -> Result<Run> {
              }};
              IF $release {{ DELETE type::record('payroll_month', $lock) }};"
         )),
-        ctx,
+        ctx.workspace_keeps_records("attendance").await?,
         &was.company,
         &was.month,
     )
@@ -1005,7 +1010,7 @@ pub async fn close(ctx: &Ctx, at: At) -> Result<Run> {
                  {entry};
              }};"
         )),
-        ctx,
+        ctx.workspace_keeps_records("attendance").await?,
         &was.company,
         &was.month,
     )

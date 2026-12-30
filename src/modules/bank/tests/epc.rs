@@ -79,6 +79,7 @@ async fn ready() -> Result<World> {
     )
     .await?;
     let grant = users::sign_in(&handle, "owner@example.com", "a long enough password").await?;
+    xlarge_platform::entitlement::grant(&db, "acme", "bank", None, None).await?;
     let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
     xlarge_module_invoice::identity::set(
         &ctx,
@@ -218,7 +219,7 @@ async fn a_euro_invoice_prints_the_one_euro_account_as_text() -> Result<()> {
         .map_err(AppError::from)?
         .check()
         .map_err(AppError::from)?;
-    let unnamed = invoices::sheet(&world.handle, &euro.row.id, None).await?;
+    let unnamed = invoices::sheet(&world.ctx, &euro.row.id, None).await?;
     assert!(payload_of(&unnamed).is_none(), "no seller name, so no code");
 
     identity::set(
@@ -227,7 +228,7 @@ async fn a_euro_invoice_prints_the_one_euro_account_as_text() -> Result<()> {
             .expect("a change"),
     )
     .await?;
-    let page = invoices::sheet(&world.handle, &euro.row.id, None).await?;
+    let page = invoices::sheet(&world.ctx, &euro.row.id, None).await?;
     let found = decoded(&page);
     assert_eq!(found.name, "Acme Lab");
     assert_eq!(found.iban, EURO);
@@ -242,7 +243,7 @@ async fn a_euro_invoice_prints_the_one_euro_account_as_text() -> Result<()> {
 
     let lira = issued(&world, None, None).await?;
     assert_eq!(lira.row.currency, "TRY");
-    let lira_page = invoices::sheet(&world.handle, &lira.row.id, None).await?;
+    let lira_page = invoices::sheet(&world.ctx, &lira.row.id, None).await?;
     assert!(
         payload_of(&lira_page).is_none(),
         "a lira invoice has no EPC code"
@@ -250,7 +251,7 @@ async fn a_euro_invoice_prints_the_one_euro_account_as_text() -> Result<()> {
 
     account(&world, "Other euro", OTHER, "EUR").await?;
     assert!(euro::one_euro_iban(&world.handle, "the").await?.is_none());
-    let both = invoices::sheet(&world.handle, &euro.row.id, None).await?;
+    let both = invoices::sheet(&world.ctx, &euro.row.id, None).await?;
     assert!(
         payload_of(&both).is_none(),
         "two euro accounts, so the page does not guess"
@@ -261,7 +262,7 @@ async fn a_euro_invoice_prints_the_one_euro_account_as_text() -> Result<()> {
         euro::one_euro_iban(&world.handle, "the").await?.as_deref(),
         Some(EURO)
     );
-    let again = invoices::sheet(&world.handle, &euro.row.id, None).await?;
+    let again = invoices::sheet(&world.ctx, &euro.row.id, None).await?;
     assert_eq!(decoded(&again).iban, EURO);
     Ok(())
 }
@@ -308,26 +309,42 @@ async fn a_euro_invoice_prints_its_own_companys_account() -> Result<()> {
         "south"
     );
 
-    let page = invoices::sheet(south.handle(), &theirs.row.id, None).await?;
+    let page = invoices::sheet(&south, &theirs.row.id, None).await?;
     assert!(
         payload_of(&page).is_none(),
         "South has no euro account, so its invoice prints no other company's IBAN"
     );
 
     account_in(&south, "South euro", OTHER, "EUR").await?;
-    let page = invoices::sheet(south.handle(), &theirs.row.id, None).await?;
+    let page = invoices::sheet(&south, &theirs.row.id, None).await?;
     assert_eq!(
         decoded(&page).iban,
         OTHER,
         "South's invoice, South's account"
     );
-    let page = invoices::sheet(south.handle(), &home.row.id, None).await?;
+    let page = invoices::sheet(&south, &home.row.id, None).await?;
     assert_eq!(
         decoded(&page).iban,
         EURO,
         "the first company's invoice, its account"
     );
-    let page = invoices::sheet(&world.handle, &theirs.row.id, None).await?;
+    let open = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    let page = invoices::sheet(&open, &theirs.row.id, None).await?;
     assert_eq!(decoded(&page).iban, OTHER, "the same from the open handle");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_euro_invoice_keeps_its_account_after_bank_is_off() -> Result<()> {
+    epc::wire(&ONE_EURO);
+    let world = ready().await?;
+    account(&world, "Euro", EURO, "EUR").await?;
+    let euro = issued(&world, Some("EUR"), Some("40")).await?;
+    let before = invoices::sheet(&world.ctx, &euro.row.id, None).await?;
+    assert_eq!(decoded(&before).iban, EURO);
+    xlarge_platform::entitlement::revoke(&world.db, "acme", "bank").await?;
+    let ctx = Ctx::open(&world.db, &Store::in_memory(), "acme", &world.token).await?;
+    let after = invoices::sheet(&ctx, &euro.row.id, None).await?;
+    assert_eq!(payload_of(&after), payload_of(&before));
     Ok(())
 }

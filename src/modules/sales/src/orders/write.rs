@@ -73,7 +73,7 @@ pub(crate) async fn create_with_id(ctx: &Ctx, input: NewOrder, id: String) -> Re
         .bind("by", ctx.principal().user.clone())
         .run()
         .await?;
-    get(handle, &id).await
+    get(ctx, &id).await
 }
 
 /// An order written from an accepted quote: its customer, currency, note and
@@ -95,6 +95,9 @@ pub(crate) async fn write_from_quote(ctx: &Ctx, quote_id: &str, by: &str) -> Res
     }
     let company = crate::wall::quote_company(handle, quote_id).await?;
     let company = company::write_company(handle, Some(&company))?;
+    if accepted.orders.is_empty() {
+        crate::actions::selected_lines(&accepted.lines)?;
+    }
     let key = the_series(handle, &company).await?;
     let period = series::period_now(handle, &key, ctx.timezone()).await?;
     let take = series::taking(&key, &period, "code")?;
@@ -149,7 +152,7 @@ pub(crate) async fn write_from_quote(ctx: &Ctx, quote_id: &str, by: &str) -> Res
         .run()
         .await?;
     xlarge_platform::utm::copy(handle, "quote", quote_id, "order", &id).await?;
-    get(handle, &id).await
+    get(ctx, &id).await
 }
 
 /// Refused unless the order is a draft, in words, before the database says
@@ -220,7 +223,7 @@ pub async fn update(ctx: &Ctx, change: OrderChange) -> Result<Order> {
         .map_err(AppError::from)?;
     let changed: Vec<String> = response.take(0).map_err(AppError::from)?;
     moved(&changed)?;
-    get(handle, &change.id).await
+    get(ctx, &change.id).await
 }
 
 /// A draft takes a line, and so does a confirmed order (spec 178, A40: a
@@ -316,9 +319,9 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<OrderLineView> {
     // A carrier's rule follows the goods, while the order is still a draft
     // (spec 178, A35). Unwired, the line keeps the price it was given.
     if order.state == "draft" {
-        reprice_delivery(handle, &order.id).await?;
+        reprice_delivery(ctx, &order.id).await?;
     }
-    line(handle, &line_id).await
+    line(ctx, &line_id).await
 }
 
 pub(super) async fn line_row(handle: &Handle, id: &str) -> Result<LineRow> {
@@ -337,9 +340,10 @@ pub(super) async fn line_row(handle: &Handle, id: &str) -> Result<LineRow> {
 }
 
 /// One line, what it comes to, and the order it is on.
-pub async fn line(handle: &Handle, id: &str) -> Result<OrderLineView> {
+pub async fn line(ctx: &Ctx, id: &str) -> Result<OrderLineView> {
+    let handle = ctx.handle();
     let row = line_row(handle, id).await?;
-    let order = get(handle, &row.quote).await?;
+    let order = get(ctx, &row.quote).await?;
     let line = order
         .lines
         .into_iter()
@@ -399,7 +403,8 @@ pub(super) fn leading_to(order: &Order) -> Result<serde_json::Value> {
 /// Change what was mentioned on a line. A draft changes freely. A confirmed
 /// order changes only the line's VAT (spec 178, A40). Anything else, and a
 /// cancelled order, is refused.
-pub async fn update_line(handle: &Handle, change: LineChange) -> Result<Order> {
+pub async fn update_line(ctx: &Ctx, change: LineChange) -> Result<Order> {
+    let handle = ctx.handle();
     let before = line_row(handle, &change.id).await?;
     let order = row(handle, &before.quote).await?;
     let vat_only = change.vat_code.is_some()
@@ -464,13 +469,14 @@ pub async fn update_line(handle: &Handle, change: LineChange) -> Result<Order> {
     let changed: Vec<String> = response.take(0).map_err(AppError::from)?;
     moved(&changed)?;
     if order.state == "draft" {
-        reprice_delivery(handle, &before.quote).await?;
+        reprice_delivery(ctx, &before.quote).await?;
     }
-    get(handle, &before.quote).await
+    get(ctx, &before.quote).await
 }
 
 /// Take a line off a draft order.
-pub async fn remove_line(handle: &Handle, id: &str) -> Result<Order> {
+pub async fn remove_line(ctx: &Ctx, id: &str) -> Result<Order> {
+    let handle = ctx.handle();
     let before = line_row(handle, id).await?;
     a_draft(&row(handle, &before.quote).await?)?;
     handle
@@ -481,15 +487,16 @@ pub async fn remove_line(handle: &Handle, id: &str) -> Result<Order> {
         .map_err(AppError::from)?
         .check()
         .map_err(AppError::from)?;
-    reprice_delivery(handle, &before.quote).await?;
-    get(handle, &before.quote).await
+    reprice_delivery(ctx, &before.quote).await?;
+    get(ctx, &before.quote).await
 }
 
 /// Move the delivery line to the carrier's rule, once, on the line already
 /// there. A confirmed order is left alone: what was confirmed is what is
 /// delivered. No wired rule, and no shipping line, writes nothing.
-async fn reprice_delivery(handle: &Handle, order: &str) -> Result<()> {
-    let Some(priced) = crate::delivery_fee::ask(handle, order).await? else {
+async fn reprice_delivery(ctx: &Ctx, order: &str) -> Result<()> {
+    let handle = ctx.handle();
+    let Some(priced) = crate::delivery_fee::ask(ctx, order).await? else {
         return Ok(());
     };
     let current = match line_row(handle, &priced.line).await {

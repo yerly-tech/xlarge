@@ -1,6 +1,6 @@
 # The credit wallet (spec 192, the `iap` row): what is left, what each call
 # costs, the packages and every move. A purchase is paid through this module's
-# own engine in whole kuruş.
+# own engine in whole minor currency units.
 
 surface = "payment.credits"
 title = "payment.title.credits"
@@ -66,6 +66,7 @@ grow = true
 
 [[components]]
 id = "buy"
+when = "/credits/amounts"
 type = "Form"
 parent = "root"
 dialog = true
@@ -81,7 +82,8 @@ type = "Field"
 parent = "buy"
 field = "credits"
 label = "payment.field.credits"
-input = "number"
+input = "choice"
+options_at = "/credits/amounts"
 checks = ["required"]
 
 [[components]]
@@ -90,8 +92,9 @@ type = "Field"
 parent = "buy"
 field = "provider"
 label = "payment.field.provider"
-input = "text"
-example = "payment.example.provider"
+input = "choice"
+options_at = "/credits/providers"
+option_prefix = "payment.provider."
 checks = ["required"]
 
 [[components]]

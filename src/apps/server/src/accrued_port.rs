@@ -8,7 +8,7 @@ use std::pin::Pin;
 
 use rust_decimal::Decimal;
 use xlarge_module_sales::accrued::{CutoffFacts, CutoffLine};
-use xlarge_platform::db::Handle;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::error::{AppError, Result};
 
 struct FromDocuments;
@@ -16,20 +16,16 @@ struct FromDocuments;
 impl xlarge_module_sales::accrued::Cutoff for FromDocuments {
     fn facts<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         line: &'a CutoffLine,
         cutoff: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<CutoffFacts>> + Send + 'a>> {
-        Box::pin(async move { read(handle, line, cutoff).await })
+        Box::pin(async move { read(ctx, line, cutoff).await })
     }
 }
 
-async fn read(handle: &Handle, line: &CutoffLine, cutoff: &str) -> Result<CutoffFacts> {
-    let signature = &line.signature;
-    let mut response = handle
-        .conn()
-        .query(
-            "LET $source = type::record('sales_order_line', $line);
+async fn read(ctx: &Ctx, line: &CutoffLine, cutoff: &str) -> Result<CutoffFacts> {
+    const MATCHES: &str = "LET $source = type::record('sales_order_line', $line);
              LET $matches = (SELECT * FROM invoice_line
                  WHERE invoice.state = 'issued' AND invoice.issued_on <= $cutoff
                    AND (line_kind ?? 'product') != 'down_payment'
@@ -55,13 +51,13 @@ async fn read(handle: &Handle, line: &CutoffLine, cutoff: &str) -> Result<Cutoff
                  ORDER BY id LIMIT 1)[0];
              IF ($legacy = false) AND ($ambiguous != NONE) {
                  THROW '{\"code\":\"sales.accrual_legacy_line_ambiguous\",\"field\":\"line\"}';
-             };
-             RETURN <decimal> math::sum(
+             };";
+    const DELIVERED: &str = "RETURN <decimal> math::sum(
                  SELECT VALUE IF counts = NONE THEN qty ELSE counts END
                  FROM stock_delivery_line
                  WHERE order_line = $line AND delivery.shipped_on <= $cutoff
-             );
-             RETURN <decimal> math::sum(SELECT VALUE qty FROM $matches);
+             );";
+    const TOTALS: &str = "RETURN <decimal> math::sum(SELECT VALUE qty FROM $matches);
              RETURN <decimal> math::sum(
                  SELECT VALUE qty FROM invoice_return_line
                  WHERE line IN $matched
@@ -71,20 +67,29 @@ async fn read(handle: &Handle, line: &CutoffLine, cutoff: &str) -> Result<Cutoff
                  SELECT VALUE net FROM invoice_note_line
                  WHERE line IN $matched
                    AND document.direction = 'credit' AND document.issued_on <= $cutoff
-             );",
-        )
-        .bind(("line", line.id.clone()))
-        .bind(("order", line.order.clone()))
-        .bind(("legacy", line.legacy_unique))
-        .bind(("product", signature.product.clone()))
-        .bind(("description", signature.description.clone()))
-        .bind(("unit_price", signature.unit_price))
-        .bind(("discount", signature.discount))
-        .bind(("cutoff", cutoff.to_string()))
-        .await
-        .map_err(AppError::from)?
-        .check()
-        .map_err(AppError::from)?;
+             );";
+
+    // Keep all four quantities in one read. Without stock the sixth
+    // statement still returns a decimal, without naming a delivery table.
+    let signature = &line.signature;
+    let conn = ctx.handle().conn();
+    let mut response = if ctx.workspace_keeps_records("stock").await? {
+        conn.query(format!("{MATCHES} {DELIVERED} {TOTALS}"))
+    } else {
+        conn.query(format!("{MATCHES} RETURN 0dec; {TOTALS}"))
+    }
+    .bind(("line", line.id.clone()))
+    .bind(("order", line.order.clone()))
+    .bind(("legacy", line.legacy_unique))
+    .bind(("product", signature.product.clone()))
+    .bind(("description", signature.description.clone()))
+    .bind(("unit_price", signature.unit_price))
+    .bind(("discount", signature.discount))
+    .bind(("cutoff", cutoff.to_string()))
+    .await
+    .map_err(AppError::from)?
+    .check()
+    .map_err(AppError::from)?;
     let delivered: Option<Decimal> = response.take(5).map_err(AppError::from)?;
     let invoiced: Option<Decimal> = response.take(6).map_err(AppError::from)?;
     let returned: Option<Decimal> = response.take(7).map_err(AppError::from)?;

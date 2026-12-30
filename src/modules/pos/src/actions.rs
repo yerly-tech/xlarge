@@ -145,6 +145,13 @@ pub const SUBJECTS: &[SubjectDef] = &[
     },
 ];
 
+#[derive(serde::Deserialize)]
+struct TillFilter {
+    #[serde(flatten)]
+    page: Page,
+    purpose: Option<counter::Purpose>,
+}
+
 pub fn definitions() -> Vec<ActionDef> {
     vec![
         ActionDef {
@@ -157,9 +164,10 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
+                    let ask: TillFilter = read(input)?;
                     xlarge_module_stock::published::with_places(
                         &ctx,
-                        out(&counter::tills(ctx.handle(), read(input)?).await?)?,
+                        out(&counter::tills_for(ctx.handle(), ask.page, ask.purpose).await?)?,
                     )
                     .await
                 })
@@ -232,6 +240,14 @@ pub fn definitions() -> Vec<ActionDef> {
                     value["editable"] = sale.editable.into();
                     value["canSms"] =
                         (sale.reversible && counter::communication(&ctx).is_ok()).into();
+                    value["invoiceable"] = (sale.invoiceable
+                        && xlarge_module_invoice::published::can_invoice_sale(
+                            &ctx,
+                            &sale.row.id,
+                            sale.row.partner.as_deref().unwrap_or_default(),
+                        )
+                        .await?)
+                        .into();
                     value["canReverse"] = counter::can_reverse(ctx.handle(), &sale).await?.into();
                     Ok(value)
                 })

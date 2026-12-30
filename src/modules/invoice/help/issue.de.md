@@ -10,7 +10,7 @@ Eine Rechnung sagt dem Kunden, was Sie ihm berechnen. Sie beginnt als Entwurf; a
 
 ## So geht es
 1. Öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Rechnungen**.
-2. Für einen Auftrag klicken Sie auf **Auftrag abrechnen** und wählen den **Kundenauftrag**; Positionen, Währung und Notiz kommen mit. Für eine Rechnung von Hand klicken Sie auf **Neue Rechnung** und geben **Kunde** und **Zahlungsziel (Tage)** ein.
+2. Für einen Auftrag klicken Sie auf **Auftrag abrechnen** und wählen den **Kundenauftrag**; Positionen, Währung und Notiz kommen mit. Für eine Rechnung von Hand klicken Sie auf **Neue Rechnung** und geben **Kunde** (reine Lieferanten erscheinen hier nicht) und **Zahlungsziel (Tage)** ein.
 3. Geben Sie im Entwurf mit **Position hinzufügen** **Produkt** oder **Beschreibung**, **Menge**, **Einzelpreis** und **MwSt.** ein.
 4. Ist die Rechnung in einer anderen Währung, tragen Sie den Tageskurs unter **Ankaufskurs der Zentralbank** ein.
 5. Klicken Sie nach der ersten Verkaufsposition auf **Rechnung ausstellen** und dann auf **Ja, fortfahren**. Die Rechnung erhält eine Nummer wie EAR2026000000001.

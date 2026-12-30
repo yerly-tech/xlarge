@@ -49,6 +49,11 @@ async fn person(db: &Db, tenant: &str, email: &str, role: Role) -> Result<Ctx> {
 }
 
 async fn workspace(db: &Db, key: &str, currency: &str) -> Result<Handle> {
+    let handle = before_shelves(db, key, currency).await?;
+    xlarge_module_stock::actions::seed(&handle).await?;
+    Ok(handle)
+}
+async fn before_shelves(db: &Db, key: &str, currency: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
@@ -74,7 +79,6 @@ async fn workspace(db: &Db, key: &str, currency: &str) -> Result<Handle> {
     xlarge_module_sales::extend(&handle).await?;
     xlarge_module_stock::migrate(&handle).await?;
     xlarge_module_stock::extend(&handle).await?;
-    xlarge_module_stock::actions::seed(&handle).await?;
     xlarge_module_invoice::migrate(&handle).await?;
     xlarge_module_invoice::extend(&handle).await?;
     xlarge_module_accounting::migrate(&handle).await?;
@@ -1258,10 +1262,23 @@ async fn manufacturing_reads_a_hand_entered_hour_cost() -> Result<()> {
         .expect("a later rate"),
     )
     .await?;
+    tenant::create(
+        &db,
+        tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await?;
+    xlarge_platform::entitlement::grant(&db, "acme", "employees", None, None).await?;
+    let ctx = Ctx::system(&db, &Store::in_memory(), "acme").await?;
     let read = xlarge_module_manufacturing::published::person_hour_cost;
-    assert_eq!(read(&handle, &card.id, "2026-03-01").await?, Some(15_050));
-    assert_eq!(read(&handle, &card.id, "2026-06-01").await?, Some(18_000));
-    assert_eq!(read(&handle, &card.id, "2025-12-31").await?, None);
+    assert_eq!(read(&ctx, &card.id, "2026-03-01").await?, Some(15_050));
+    assert_eq!(read(&ctx, &card.id, "2026-06-01").await?, Some(18_000));
+    assert_eq!(read(&ctx, &card.id, "2025-12-31").await?, None);
     Ok(())
 }
 
@@ -1450,6 +1467,11 @@ async fn an_open_run_refuses_completion() -> Result<()> {
     )
     .await?;
     let order = making::order_row(&shop.handle, &shop.order).await?;
+    controls(
+        ORDER,
+        &screen_row(&shop.owner, ORDER, &order.id).await?,
+        &[("complete", json!(false))],
+    );
     let refused = making::complete(&shop.owner, completing(&order, None, "0"))
         .await
         .expect_err("a run is open");
@@ -1469,6 +1491,11 @@ async fn an_open_run_refuses_completion() -> Result<()> {
         },
     )
     .await?;
+    controls(
+        ORDER,
+        &screen_row(&shop.owner, ORDER, &order.id).await?,
+        &[("complete", json!(true))],
+    );
     // The order takes 10 of B and the shelf holds 5.
     receive(
         &shop.handle,
@@ -1598,12 +1625,17 @@ async fn equipment_kept_at_a_centre_keeps_its_link() -> Result<()> {
         id: shop.centre.clone(),
         equipment: equipment.into(),
     };
+    controls(
+        FLOOR,
+        &screen_row(&shop.owner, FLOOR, &shop.centre).await?,
+        &[("keep", json!(false))],
+    );
     // A workspace that keeps no equipment names none.
     refused_with(
         floor::keep_equipment(&shop.owner, keeping("PR-1"), true).await,
         "manufacturing.no_equipment",
     );
-    for module in ["equipment", "employees", "departments"] {
+    for module in ["manufacturing", "equipment", "employees", "departments"] {
         xlarge_platform::entitlement::grant(&shop.db, "acme", module, None, None).await?;
     }
     xlarge_module_departments::migrate(&shop.handle).await?;
@@ -1618,9 +1650,54 @@ async fn equipment_kept_at_a_centre_keeps_its_link() -> Result<()> {
     let grant =
         identity::sign_in(&shop.handle, "owner@example.com", "a long enough password").await?;
     let owner = Ctx::open(&shop.db, &Store::in_memory(), "acme", &grant.token).await?;
+    controls(
+        FLOOR,
+        &screen_row(&owner, FLOOR, &shop.centre).await?,
+        &[("keep", json!(true))],
+    );
+    floor::wire_equipment();
+    let mut others = Vec::new();
+    for n in 2..=6 {
+        others.push(
+            xlarge_module_equipment::actions::create(
+                &shop.handle,
+                serde_json::from_value(
+                    json!({"code":format!("PR-{n}"),"name":format!("Hydraulic {n}")}),
+                )
+                .expect("valid input"),
+            )
+            .await?
+            .id,
+        );
+    }
+    shop.handle
+        .guarded("UPDATE type::record('equipment', $id) SET archived = true, version += 1;")
+        .bind("id", press.id.clone())
+        .run()
+        .await?;
+    others.sort();
+    assert!(
+        picked_ids(&owner, FLOOR, "keep_code", &shop.centre, "hydra")
+            .await?
+            .contains(&press.id)
+    );
     let floor = floor::keep_equipment(&owner, keeping("pr-1"), true).await?;
     assert_eq!(floor.equipment.len(), 1);
+    assert_eq!(
+        picked_ids(&owner, FLOOR, "keep_code", &shop.centre, "hydra").await?,
+        others
+    );
     assert_eq!(floor.equipment[0].id, press.id);
+    let archived = xlarge_platform::i18n::say_from(
+        xlarge_module_equipment::dictionary,
+        owner.language(),
+        "equipment.archived.true",
+        &[],
+    );
+    assert_eq!(
+        floor.equipment[0].name,
+        format!("Hydraulic press ({archived})")
+    );
     refused_with(
         floor::keep_equipment(&owner, keeping("PR-1"), true).await,
         "manufacturing.kept_already",
@@ -1999,6 +2076,11 @@ async fn a_batch_record_against_an_order_keeps_its_steps() -> Result<()> {
         Ok(_) => panic!("a second open record"),
     }
 
+    controls(
+        BATCH,
+        &screen_row(&world.owner, BATCH, &record.row.id).await?,
+        &[("record", json!([1, 2])), ("verify", json!([]))],
+    );
     let mut record = batch::record(
         &world.owner,
         RecordedStep {
@@ -2050,6 +2132,16 @@ async fn a_batch_record_against_an_order_keeps_its_steps() -> Result<()> {
         Ok(_) => panic!("the recorder verified the step"),
     }
     let checker = person(&world.db, "acme", "checker@example.com", Role::Manager).await?;
+    controls(
+        BATCH,
+        &screen_row(&world.owner, BATCH, &record.row.id).await?,
+        &[("verify", json!([]))],
+    );
+    controls(
+        BATCH,
+        &screen_row(&checker, BATCH, &record.row.id).await?,
+        &[("verify", json!([1]))],
+    );
     record = batch::verify(
         &checker,
         VerifiedStep {
@@ -2059,6 +2151,11 @@ async fn a_batch_record_against_an_order_keeps_its_steps() -> Result<()> {
         },
     )
     .await?;
+    controls(
+        BATCH,
+        &screen_row(&checker, BATCH, &record.row.id).await?,
+        &[("record", json!([2])), ("verify", json!([]))],
+    );
     assert!(record.steps[0].verified);
     assert!(!finish(&record));
     match batch::record(
@@ -2246,7 +2343,17 @@ async fn a_done_order_comes_apart_and_reverses_the_build_s_books_entry_once() ->
     assert_eq!(built.amount, conversion);
     let (_, books_made) = worth_and_153(&world).await?;
     let books_before = books_due(&world.handle).await?;
+    controls(
+        ORDER,
+        &screen_row(&world.owner, ORDER, &done.row.id).await?,
+        &[("unbuild", json!(true))],
+    );
     let apart = making::unbuild(&world.owner, at(&done.row)).await?;
+    controls(
+        ORDER,
+        &screen_row(&world.owner, ORDER, &done.row.id).await?,
+        &[("unbuild", json!(false))],
+    );
     assert_eq!(apart.code, format!("SOK-{}", done.row.code));
     assert_eq!(apart.qty, d("10"));
     assert_eq!(apart.lot.as_deref(), done.row.lot.as_deref());
@@ -2882,4 +2989,368 @@ fn order_page_formats_costs_as_money_without_changing_materials() {
         panic!("missing order data");
     };
     assert_eq!(value["order"]["materials"], materials);
+}
+
+#[tokio::test]
+async fn making_needs_a_shelf_for_the_bill() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = before_shelves(&db, "acme", "TRY").await?;
+    let owner = person(&db, "acme", "owner@example.com", Role::Owner).await?;
+    product(&handle, "KIT", "PCS", true).await?;
+    let bill = making::add_bill(
+        &handle,
+        serde_json::from_value(json!({"product":"KIT","name":"Kit"})).expect("valid input"),
+    )
+    .await?;
+    controls(
+        BILL,
+        &screen_row(&owner, BILL, &bill.id).await?,
+        &[("make", json!(false))],
+    );
+    xlarge_module_stock::actions::seed(&handle).await?;
+    controls(
+        BILL,
+        &screen_row(&owner, BILL, &bill.id).await?,
+        &[("make", json!(true))],
+    );
+    Ok(())
+}
+
+pub(super) async fn screen_row(ctx: &Ctx, source: &str, id: &str) -> Result<serde_json::Value> {
+    let screen = xlarge_catalog::SurfaceDef::parse(source).expect("valid screen");
+    let query = screen.query.expect("screen query");
+    let action = xlarge_module_manufacturing::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == query.action)
+        .expect("registered action");
+    Ok(json!({(query.key()):(action.handler)(ctx.clone(),json!({"id":id})).await?}))
+}
+pub(super) fn controls(
+    source: &str,
+    row: &serde_json::Value,
+    expected: &[(&str, serde_json::Value)],
+) {
+    let screen = xlarge_catalog::SurfaceDef::parse(source).expect("valid screen");
+    for (id, value) in expected {
+        let c = screen
+            .components
+            .iter()
+            .find(|c| c.id == *id)
+            .expect("matching component");
+        let path = c.properties.get("when").and_then(|v| v.as_str()).expect(id);
+        if !value.is_array() {
+            assert_eq!(row.pointer(path), Some(value), "{id}");
+        } else {
+            let field = screen
+                .components
+                .iter()
+                .find(|f| {
+                    f.parent.as_deref() == Some(id) && f.properties.contains_key("options_at")
+                })
+                .expect("matching component");
+            assert_eq!(field.properties["options_at"].as_str(), Some(path));
+            let messages = screen.to_messages(row.clone());
+            let xlarge_catalog::ServerMessage::UpdateComponents { components, .. } = &messages[1]
+            else {
+                panic!("components")
+            };
+            let submit = c.properties["submit"].as_str().expect("text value");
+            let forms: Vec<_> = components
+                .iter()
+                .filter(|part| {
+                    part.properties.get("submit").and_then(|s| s.as_str()) == Some(submit)
+                })
+                .collect();
+            assert_eq!(forms.len(), 1, "one dialog per action");
+            assert_eq!(forms[0].properties["dialog"], true);
+            let choices = row
+                .pointer(path)
+                .and_then(serde_json::Value::as_array)
+                .expect("step choices");
+            let numbers: Vec<_> = choices
+                .iter()
+                .map(|option| {
+                    let number = &option[field.properties["value"].as_str().expect("option key")];
+                    let step = &row[path.split('/').nth(1).expect("screen data key")]["steps"]
+                        [number.as_u64().expect("step number") as usize - 1];
+                    let name = step["name"]
+                        .as_str()
+                        .or_else(|| step["instruction"].as_str())
+                        .expect("step name");
+                    assert_eq!(
+                        option[field.properties["show"].as_str().expect("option key")],
+                        format!("#{number} {name}")
+                    );
+                    number
+                })
+                .collect();
+            assert_eq!(json!(numbers), *value);
+        }
+    }
+}
+pub(super) const ORDER: &str = include_str!("../surfaces/order.toml");
+const BILL: &str = include_str!("../surfaces/bill.toml");
+const BATCH: &str = include_str!("../surfaces/batch.toml");
+const FLOOR: &str = include_str!("../surfaces/floor.toml");
+
+#[tokio::test]
+async fn bill_and_order_controls_follow_the_current_bill() -> Result<()> {
+    let w = ready().await?;
+    let bill = making::add_bill(
+        &w.handle,
+        serde_json::from_value(json!({"product":"KIT","name":"Second"})).expect("valid input"),
+    )
+    .await?;
+    let order = making::make(
+        &w.owner,
+        serde_json::from_value(json!({"bill":bill.id,"qty":"1"})).expect("valid input"),
+    )
+    .await?;
+    controls(
+        BILL,
+        &screen_row(&w.owner, BILL, &bill.id).await?,
+        &[("make", json!(true))],
+    );
+    controls(
+        ORDER,
+        &screen_row(&w.owner, ORDER, &order.id).await?,
+        &[("confirm", json!(false))],
+    );
+    let bill = making::add_part(
+        &w.handle,
+        serde_json::from_value(
+            json!({"id":bill.id,"version":bill.version,"product":"B","qty":"1"}),
+        )
+        .expect("valid input"),
+    )
+    .await?;
+    controls(
+        ORDER,
+        &screen_row(&w.owner, ORDER, &order.id).await?,
+        &[("confirm", json!(true))],
+    );
+    making::update_bill(
+        &w.handle,
+        serde_json::from_value(
+            json!({"id":bill.row.id,"version":bill.row.version,"active":false,"kind":"phantom"}),
+        )
+        .expect("valid input"),
+    )
+    .await?;
+    controls(
+        BILL,
+        &screen_row(&w.owner, BILL, &bill.row.id).await?,
+        &[("make", json!(false))],
+    );
+    controls(
+        ORDER,
+        &screen_row(&w.owner, ORDER, &order.id).await?,
+        &[("confirm", json!(false))],
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn operation_choices_are_numbered_and_follow_the_order() -> Result<()> {
+    let w = ready().await?;
+    two_steps(&w).await?;
+    let row = an_order(&w, "10").await?;
+    let check = |data: &serde_json::Value, start, done, skip, complete| {
+        controls(
+            ORDER,
+            data,
+            &[
+                ("start_step", start),
+                ("done_step", done),
+                ("skip_step", skip),
+                ("complete", json!(complete)),
+            ],
+        )
+    };
+    check(
+        &screen_row(&w.owner, ORDER, &row.id).await?,
+        json!([]),
+        json!([]),
+        json!([]),
+        false,
+    );
+    let row = making::confirm(&w.owner, at(&row)).await?;
+    check(
+        &screen_row(&w.owner, ORDER, &row.id).await?,
+        json!([1, 2]),
+        json!([]),
+        json!([]),
+        false,
+    );
+    let row = making::on_step(&w.owner, on_step(&row, 1, None), "started")
+        .await?
+        .row;
+    check(
+        &screen_row(&w.owner, ORDER, &row.id).await?,
+        json!([2]),
+        json!([1]),
+        json!([2]),
+        false,
+    );
+    let row = making::on_step(&w.owner, on_step(&row, 1, Some("12")), "done")
+        .await?
+        .row;
+    check(
+        &screen_row(&w.owner, ORDER, &row.id).await?,
+        json!([2]),
+        json!([]),
+        json!([2]),
+        true,
+    );
+    let row = making::on_step(&w.owner, on_step(&row, 2, None), "skipped")
+        .await?
+        .row;
+    check(
+        &screen_row(&w.owner, ORDER, &row.id).await?,
+        json!([]),
+        json!([]),
+        json!([]),
+        true,
+    );
+    Ok(())
+}
+
+async fn picked_ids(
+    ctx: &Ctx,
+    source: &str,
+    field: &str,
+    id: &str,
+    query: &str,
+) -> Result<Vec<String>> {
+    let screen = xlarge_catalog::SurfaceDef::parse(source).expect("screen query");
+    let picker = screen
+        .pickers()
+        .into_iter()
+        .find(|p| p.id == field)
+        .expect("record picker");
+    let read = screen
+        .reads
+        .iter()
+        .find(|r| r.key() == picker.key)
+        .expect("scoped read");
+    let action = xlarge_module_manufacturing::actions::definitions()
+        .into_iter()
+        .chain(xlarge_module_equipment::actions::definitions())
+        .find(|a| a.name == read.action)
+        .expect("registered action");
+    let mut ask = json!({(read.about.as_ref().expect("scope field")):id,"limit":4,"query":query});
+    if let Some(with) = &read.with {
+        ask.as_object_mut()
+            .expect("input")
+            .extend(json!(with).as_object().expect("scope").clone());
+    }
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        let page = (action.handler)(ctx.clone(), ask.clone()).await?;
+        for row in page["rows"].as_array().expect("array of choices") {
+            ids.push(row["id"].as_str().expect("text value").to_string());
+        }
+        ask["cursor"] = page["nextCursor"].clone();
+        if ask["cursor"].is_null() {
+            break;
+        }
+    }
+    assert!(ask["cursor"].is_null());
+    ids.sort();
+    Ok(ids)
+}
+
+#[tokio::test]
+async fn merge_and_floor_offer_only_matching_orders_on_both_pages() -> Result<()> {
+    let w = ready().await?;
+    let draft = an_order(&w, "1").await?;
+    controls(
+        ORDER,
+        &screen_row(&w.owner, ORDER, &draft.id).await?,
+        &[("merge", json!(false))],
+    );
+    let centre = making::centres(&w.handle, Page::default())
+        .await?
+        .rows
+        .remove(0);
+    let other = making::add_centre(
+        &w.handle,
+        serde_json::from_value(json!({"code":"pack","name":"Packing","rate":"50"}))
+            .expect("valid input"),
+    )
+    .await?;
+    let mut drafts = Vec::new();
+    let mut running = Vec::new();
+    for _ in 0..5 {
+        drafts.push(an_order(&w, "1").await?.id);
+        running.push(started(&w, "1").await?.id);
+    }
+    drafts.sort();
+    running.sort();
+    controls(
+        ORDER,
+        &screen_row(&w.owner, ORDER, &draft.id).await?,
+        &[("merge", json!(true))],
+    );
+    controls(
+        ORDER,
+        &screen_row(&w.owner, ORDER, &running[0]).await?,
+        &[("merge", json!(false))],
+    );
+    controls(
+        FLOOR,
+        &screen_row(&w.owner, FLOOR, &centre.id).await?,
+        &[("start", json!(true))],
+    );
+    controls(
+        FLOOR,
+        &screen_row(&w.owner, FLOOR, &other.id).await?,
+        &[("start", json!(false))],
+    );
+    assert_eq!(
+        picked_ids(&w.owner, ORDER, "merge_other", &draft.id, "urt").await?,
+        drafts
+    );
+    assert_eq!(
+        picked_ids(&w.owner, FLOOR, "start_order", &centre.id, "urt").await?,
+        running
+    );
+    assert!(
+        picked_ids(&w.owner, FLOOR, "start_order", &other.id, "urt")
+            .await?
+            .is_empty()
+    );
+    assert!(
+        picked_ids(&w.owner, ORDER, "merge_other", &running[0], "urt")
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
+#[test]
+fn step_choices_accept_digits_from_a_select() {
+    use xlarge_module_manufacturing::model::{RecordedStep, VerifiedStep};
+    for number in [json!(2), json!("2")] {
+        let mut input = json!({"id":"batch","version":1,"number":number});
+        assert_eq!(
+            serde_json::from_value::<VerifiedStep>(input.clone())
+                .expect("step choice")
+                .number,
+            2
+        );
+        input["value"] = json!("25");
+        assert_eq!(
+            serde_json::from_value::<RecordedStep>(input)
+                .expect("step choice")
+                .number,
+            2
+        );
+    }
+    for bad in ["", "2.5", "#2"] {
+        assert!(
+            serde_json::from_value::<VerifiedStep>(json!({"id":"batch","version":1,"number":bad}))
+                .is_err()
+        );
+    }
 }

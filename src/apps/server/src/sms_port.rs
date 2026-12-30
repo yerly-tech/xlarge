@@ -14,8 +14,14 @@ pub fn wire() {
     xlarge_platform::sms::route_with(send);
 }
 
-fn send(ctx: Ctx, message: Message) -> Pin<Box<dyn Future<Output = Result<Receipt>> + Send>> {
+pub(super) fn send(
+    ctx: Ctx,
+    message: Message,
+) -> Pin<Box<dyn Future<Output = Result<Receipt>> + Send>> {
     Box::pin(async move {
+        if !ctx.workspace_has("communication") {
+            return Err(AppError::new("automation.sms_not_configured"));
+        }
         let channel = xlarge_module_communication::sms::gateway(ctx.handle())
             .await?
             .ok_or_else(|| AppError::new("automation.sms_not_configured"))?;

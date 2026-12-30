@@ -10,7 +10,7 @@ Ein Angebot sagt einem Kunden Position für Position und in einer Währung, was 
 
 ## So geht es
 1. Öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Angebote** und klicken Sie auf **Neues Angebot**.
-2. Füllen Sie **Kunde** aus, bei Bedarf auch **Währung**, **Gültig bis** und **Notiz**; ohne Währung gilt die eigene des Arbeitsbereichs. Klicken Sie auf **Speichern**: Ein Entwurf mit einer Nummer wie TKF-2026-0001 öffnet sich.
+2. Füllen Sie **Kunde** (reine Lieferanten erscheinen hier nicht) aus, bei Bedarf auch **Währung**, **Gültig bis** und **Notiz**; ohne Währung gilt die eigene des Arbeitsbereichs. Klicken Sie auf **Speichern**: Ein Entwurf mit einer Nummer wie TKF-2026-0001 öffnet sich.
 3. Fügen Sie Positionen mit **Prüfpaket hinzufügen**, **Produkt hinzufügen** oder, für freien Text, **Position hinzufügen** hinzu und füllen Sie Menge, **Einzelpreis**, **Rabatt (%)** und **MwSt.** aus.
 4. Klicken Sie auf eine Position, um sie zu korrigieren; dort entfernt **Position entfernen** sie.
 5. Geben Sie das Angebot mit **PDF herunterladen** weiter und klicken Sie dann auf **Als gesendet markieren**.
@@ -19,7 +19,7 @@ Ein Angebot sagt einem Kunden Position für Position und in einer Währung, was 
 ## Gut zu wissen
 - Hat das Produkt oder Prüfpaket einen Listenpreis und ist das Angebot in der eigenen Währung, kommen ein leerer Einzelpreis und die MwSt. daher.
 - Bis einschließlich zum letzten gültigen Tag können Sie ein Angebot mit Positionen senden und die Annahme erfassen. Eine verlangte Anzahlung muss größer als null sein. Danach ändern sich Kunde, Währung, Positionen und Notiz nicht mehr.
-- Eine optionale Position steht auf dem Angebot und bleibt aus der Summe, bis Sie oder der Kunde sie hinzufügen. Der Auftrag übernimmt nur die Positionen, die in der Summe stehen.
+- Eine optionale Position steht auf dem Angebot und bleibt aus der Summe, bis Sie oder der Kunde sie hinzufügen. Ein Auftrag ist möglich, sobald mindestens eine Position zur Summe zählt, und übernimmt nur diese Positionen.
 - Eine Angebotsvorlage füllt die Positionen eines Entwurfs. Notiz und Gültigkeitstage werden nur übernommen, wenn sie auf dem Angebot noch leer sind.
 - Zusätzliche PDF-Seiten, die auf einem Entwurf hochgeladen werden, werden in der gesetzten Reihenfolge an das gedruckte Angebot angehängt. Ein gesendetes Angebot behält die Seiten, die es hatte.
 - **Überarbeiten** öffnet einen neuen Entwurf. Ein gesendetes Angebot erhält den Status **Überarbeitet**. Ein abgelehntes bleibt **Abgelehnt**. Angenommene Angebote lassen sich nicht überarbeiten.

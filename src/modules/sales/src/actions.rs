@@ -166,6 +166,15 @@ async fn mark_included(handle: &Handle, mut lines: Vec<LineRow>) -> Result<Vec<L
     Ok(lines)
 }
 
+/// The order transaction checks the selection again under the write lock.
+pub(crate) fn selected_lines(lines: &[crate::model::Line]) -> Result<()> {
+    if lines.iter().any(|line| line.row.included) {
+        Ok(())
+    } else {
+        Err(AppError::new("sales.nothing_to_order"))
+    }
+}
+
 /// A quote, its lines and what they come to.
 pub async fn get(handle: &Handle, id: &str) -> Result<Quote> {
     let row = row(handle, id).await?;
@@ -179,9 +188,12 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Quote> {
     let payment_pending = crate::prepay::pending(handle, &row.id).await?;
     Ok(Quote {
         label: label(&row.code, row.revision),
-        orderable: row.state == "accepted" && orders.is_empty(),
+        orderable: row.state == "accepted"
+            && orders.is_empty()
+            && selected_lines(&worked.lines).is_ok(),
         orders,
         payment_pending,
+        can_retry_payment: false,
         draft: row.state == "draft",
         sent: row.state == "sent",
         sendable: false,
@@ -301,7 +313,13 @@ pub(crate) async fn customer_named(handle: &Handle, id: &str) -> Result<String> 
         .await?
         .as_deref()
     {
-        Some("customer") | Some("both") => Ok(id.trim().to_string()),
+        Some(k)
+            if xlarge_module_partners::published::Party::Customer
+                .kinds()
+                .contains(&k) =>
+        {
+            Ok(id.trim().to_string())
+        }
         Some(_) => Err(AppError::new("sales.not_a_customer")
             .on_field("partner")
             .with("valid", "partner must be a customer, as a reference or id")),
@@ -331,9 +349,19 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
 /// A quote as a screen reads it: each line's margin filled from the cost port.
 async fn shown(ctx: &Ctx, mut quote: Quote) -> Result<Quote> {
     let valid = decisions::still_valid(&quote.row, &ctx.today().to_string()).is_ok();
-    quote.sendable =
-        valid && a_draft(&quote.row).is_ok() && decisions::has_lines(&quote.lines).is_ok();
+    let action = if quote.draft {
+        "sales.send"
+    } else {
+        "sales.accept"
+    };
+    let available = decisions::can_request_payment(ctx, &quote.row, action).is_ok();
+    quote.can_retry_payment = quote.payment_pending && available;
+    quote.sendable = valid
+        && available
+        && a_draft(&quote.row).is_ok()
+        && decisions::has_lines(&quote.lines).is_ok();
     quote.acceptable = valid
+        && available
         && decisions::a_sent_one(&quote.row).is_ok()
         && quote.row.prepayment_percent.is_none_or(|percent| {
             u32::try_from(quote.places)

@@ -581,7 +581,7 @@ pub fn definitions() -> Vec<ActionDef> {
                     let made: Assignment = match named {
                         Some(dealer) => {
                             assign::manual(
-                                ctx.handle(),
+                                &ctx,
                                 &body.lead,
                                 dealer,
                                 body.country,
@@ -592,7 +592,7 @@ pub fn definitions() -> Vec<ActionDef> {
                         }
                         None => {
                             assign::by_place(
-                                ctx.handle(),
+                                &ctx,
                                 &body.lead,
                                 body.country,
                                 body.city,
@@ -632,7 +632,7 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let _: serde_json::Value = input;
                     let reseller = assign::portal_reseller(ctx.principal())?;
-                    out(&assign::offers(ctx.handle(), &reseller).await?)
+                    out(&assign::offers(&ctx, &reseller).await?)
                 })
             },
         },
@@ -648,14 +648,10 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let body: LeadAnswer = read(input)?;
                     let reseller = assign::portal_reseller(ctx.principal())?;
-                    out(&assign::answer(
-                        ctx.handle(),
-                        &reseller,
-                        &body.id,
-                        body.version,
-                        body.accept,
+                    out(
+                        &assign::answer(&ctx, &reseller, &body.id, body.version, body.accept)
+                            .await?,
                     )
-                    .await?)
                 })
             },
         },

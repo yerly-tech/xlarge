@@ -153,7 +153,7 @@ async fn sell(world: &World, lines: &[(&str, &str)]) -> Result<String> {
         )
         .await?;
     }
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     let confirmed = orders::confirm(
         &world.ctx,
         At {
@@ -818,7 +818,7 @@ async fn a_dropship_line_moves_from_the_supplier_to_the_customer() -> Result<()>
     .await?;
     let line = &with_line.line.row;
     let marked = orders::update_line(
-        &world.handle,
+        &world.ctx,
         LineChange {
             id: line.id.clone(),
             version: line.version,

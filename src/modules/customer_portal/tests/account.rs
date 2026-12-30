@@ -151,7 +151,7 @@ async fn an_order(world: &World, partner: &str, confirm: bool) -> Result<String>
     if !confirm {
         return Ok(order.row.id);
     }
-    let now = orders::get(&world.handle, &order.row.id).await?;
+    let now = orders::get(&world.staff, &order.row.id).await?;
     let confirmed = orders::confirm(
         &world.staff,
         At {

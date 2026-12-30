@@ -72,7 +72,8 @@ fn allocate_loyalty(lines: &mut [LineToInvoice], places: u32, total_minor: i64) 
     Ok(())
 }
 
-pub async fn order_to_invoice(handle: &Handle, id: &str) -> Result<Option<OrderToInvoice>> {
+pub async fn order_to_invoice(ctx: &Ctx, id: &str) -> Result<Option<OrderToInvoice>> {
+    let handle = ctx.handle();
     #[derive(Deserialize, SurrealValue)]
     struct Head {
         id: String,
@@ -140,7 +141,7 @@ pub async fn order_to_invoice(handle: &Handle, id: &str) -> Result<Option<OrderT
     let mut lines = Vec::new();
     for line in raw {
         let delivered = if line.invoice_policy == "delivered" {
-            crate::billing::ask(handle, &line.id).await?
+            crate::billing::ask(ctx, &line.id).await?
         } else {
             Decimal::ZERO
         };

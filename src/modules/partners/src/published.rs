@@ -42,8 +42,25 @@ pub async fn by_code(handle: &Handle, code: &str) -> Result<Option<PartnerRef>> 
     Ok(found.into_iter().next())
 }
 
-/// Whether a partner is a `customer`, a `supplier` or `both`: a quote is only
-/// for a customer (spec 013).
+/// Accepted kinds for both the document checks and the paged partner lists.
+#[derive(Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Party {
+    Customer,
+    Supplier,
+}
+
+impl Party {
+    pub fn kinds(self) -> [&'static str; 2] {
+        use crate::model::Kind;
+        let kind = match self {
+            Self::Customer => Kind::Customer,
+            Self::Supplier => Kind::Supplier,
+        };
+        [kind.as_str(), Kind::Both.as_str()]
+    }
+}
+
 /// Whether the daily job may post this partner's future drafts (spec 196).
 /// A partner written before the column, or one nobody opted in, is false.
 pub async fn auto_post(handle: &Handle, id: &str) -> Result<bool> {
@@ -68,13 +85,17 @@ pub async fn kind_of(handle: &Handle, id: &str) -> Result<Option<String>> {
     Ok(found)
 }
 
+pub(crate) const HAS_EMAIL: &str = "string::trim(email ?? '') != ''";
+
 /// A partner's e-mail address on file, for a module that writes to them: the
 /// customer portal sends a decision's code there and to no other address
 /// (spec 018).
 pub async fn email_of(handle: &Handle, id: &str) -> Result<Option<String>> {
     let mut response = handle
         .conn()
-        .query("SELECT VALUE email FROM type::record('partner', $id)")
+        .query(format!(
+            "SELECT VALUE email FROM type::record('partner', $id) WHERE {HAS_EMAIL}"
+        ))
         .bind(("id", id.trim().to_string()))
         .await
         .map_err(AppError::from)?;

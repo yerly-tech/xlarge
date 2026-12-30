@@ -108,6 +108,9 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
+                    if input.get("checkShelf").and_then(|v| v.as_bool()) == Some(true) {
+                        return out(&orders::default_shelf(ctx.handle()).await?.is_some());
+                    }
                     let page: Page = read(input.clone())?;
                     let filter: OrderFilter = read(input)?;
                     out(&orders::orders(&ctx, page, filter).await?)

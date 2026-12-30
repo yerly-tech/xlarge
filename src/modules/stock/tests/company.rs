@@ -1666,7 +1666,7 @@ async fn order_for(
         },
     )
     .await?;
-    let order = orders::get(ctx.handle(), &order.row.id).await?;
+    let order = orders::get(ctx, &order.row.id).await?;
     orders::confirm(
         ctx,
         xlarge_module_sales::model::At {

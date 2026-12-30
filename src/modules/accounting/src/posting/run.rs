@@ -64,8 +64,7 @@ pub(crate) async fn documents(
     ctx: &Ctx,
     profiles: &HashMap<String, Profile>,
 ) -> Result<Vec<ToPost>> {
-    let mut documents =
-        xlarge_module_invoice::published::to_post(ctx.handle(), ctx.timezone()).await?;
+    let mut documents = xlarge_module_invoice::published::to_post(ctx, ctx.timezone()).await?;
     // Resolve before posting anything, including a cancellation that will
     // reverse its invoice. A principal first posted in this run uses the
     // same profile snapshot as its refunds and exchange differences.

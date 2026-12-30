@@ -6,7 +6,7 @@ title = "Taking a payment"
 screens = ["payment.settings"]
 asks = ["how do I turn on a payment provider", "where is the iyzico key stored", "what does PayTR need", "which address do I give PayTR", "how does my customer pay with PayTR", "why does a payment say waiting for PayTR"]
 +++
-A workspace takes a payment on a quote, an invoice, a shop cart or a public course with its own provider. The card is never typed here. On **Cards and terminal**, choose a saved card by its name and last four digits. Only configured providers appear. The terminal starts payments in lira only.
+A workspace takes a payment on a quote, an invoice, a shop cart or a public course with its own provider. The card is never typed here. On **Cards and terminal**, choose a saved card by its name and last four digits. Only configured providers appear, and credit purchases offer only those that can take payment for the package. The terminal starts payments in lira only.
 
 ## How to do it
 1. Open **Payment** under **Commercial**.

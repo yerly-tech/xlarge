@@ -334,6 +334,8 @@ async fn open_run_of(handle: &Handle, centre: &str) -> Result<Option<Run>> {
     Ok(named(handle, rows).await?.into_iter().next())
 }
 
+pub(crate) const RUNNING_ORDER: &str = "in_progress";
+
 /// A run of an order in progress on one of its operations' centres: the
 /// centre's one open run, written on its own row, and running from now.
 pub async fn start(ctx: &Ctx, input: Starting) -> Result<Floor> {
@@ -344,13 +346,19 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<Floor> {
     if centre.company != order.company {
         return Err(AppError::forbidden("manufacturing.company_mismatch").on_field("centre"));
     }
-    if order.state != "in_progress" {
+    if order.state != RUNNING_ORDER {
         return Err(AppError::new("manufacturing.order_not_in_progress").on_field("order"));
     }
-    if !order
-        .copied_steps
-        .iter()
-        .any(|step| step.centre == centre.code)
+    if crate::making::orders_for(
+        handle,
+        Default::default(),
+        Default::default(),
+        Some(crate::making::Scope::Run(&centre)),
+        Some(&order.id),
+    )
+    .await?
+    .rows
+    .is_empty()
     {
         return Err(AppError::new("manufacturing.not_its_centre").on_field("centre"));
     }
@@ -482,7 +490,11 @@ pub async fn floor(ctx: &Ctx, centre: &str) -> Result<Floor> {
                 equipment.push(KeptHere {
                     id: found.id,
                     code: found.code,
-                    name: found.name,
+                    name: xlarge_module_equipment::published::centre_label(
+                        ctx,
+                        found.name,
+                        found.archived,
+                    ),
                 });
             }
         }
@@ -500,6 +512,37 @@ pub async fn floor(ctx: &Ctx, centre: &str) -> Result<Floor> {
         states,
         runs,
     })
+}
+
+pub(crate) async fn screen(ctx: &Ctx, id: &str) -> Result<serde_json::Value> {
+    let current = floor(ctx, id).await?;
+    let mut data = crate::actions::out(&current)?;
+    data["canStart"] = if current.open {
+        false
+    } else {
+        let centre = crate::making::centre(ctx.handle(), &current.id).await?;
+        crate::making::Scope::Run(&centre)
+            .has_match(ctx.handle())
+            .await?
+    }
+    .into();
+    data["canKeep"] = ctx.workspace_has("equipment").into();
+    Ok(data)
+}
+
+/// Mount the equipment picker in a host that offers both modules.
+pub fn wire_equipment() {
+    xlarge_module_equipment::published::wire_kept_at(|ctx, id| {
+        Box::pin(async move {
+            if !ctx.workspace_has("manufacturing")
+                || !xlarge_platform::permission::allows_for(ctx.principal(), "manufacturing.read")
+            {
+                return Ok(None);
+            }
+            let centre = crate::making::centre(ctx.handle(), id).await?;
+            Ok(Some(kept_ids(ctx.handle(), &centre.id).await?))
+        })
+    });
 }
 
 async fn kept_ids(handle: &Handle, centre: &str) -> Result<Vec<String>> {

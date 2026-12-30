@@ -38,6 +38,10 @@ pub const RECORD_ACTIVITIES_KEY: &str = "recordActivities";
 /// A form, a button or a detail that only the owner of the workspace works
 /// (`docs/module-contract.md`). The door asks it; a client never hears of it.
 pub const OWNER_ONLY: &str = "owner_only";
+/// A record picker whose command also takes the record's code. The door makes
+/// it a plain text field for somebody who may not read the list; a client
+/// never hears of it.
+pub const ACCEPTS_CODE: &str = "accepts_code";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct SurfaceDef {
@@ -331,10 +335,11 @@ impl SurfaceDef {
                         Some(toml::Value::String(k)) if k == crate::input::RECORD
                     );
                 for (key, value) in &def.properties {
-                    // Whose control it is, the door settles before a screen is
-                    // sent (`owner_only`): a client is not told of a question
-                    // it cannot answer.
-                    if key == OWNER_ONLY {
+                    // Whose control it is, and what a picker becomes without
+                    // its list, the door settles before a screen is sent
+                    // (`owner_only`, `accepts_code`): a client is not told of
+                    // a question it cannot answer.
+                    if matches!(key.as_str(), OWNER_ONLY | ACCEPTS_CODE) {
                         continue;
                     }
                     // `group`, `card` and the rest name a key of the row, which

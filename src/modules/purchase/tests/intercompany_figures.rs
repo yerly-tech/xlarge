@@ -70,7 +70,7 @@ struct Side {
 async fn sold(world: &World, invoice: &str) -> Result<Side> {
     let mut side = Side::default();
     for document in
-        xlarge_module_invoice::published::to_post(&world.handle, "Europe/Istanbul").await?
+        xlarge_module_invoice::published::to_post(&world.owner, "Europe/Istanbul").await?
     {
         if document.document == format!("invoice:{invoice}") {
             side.total += document.gross - document.withheld;

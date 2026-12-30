@@ -399,9 +399,7 @@ pub async fn open_session(ctx: &Ctx, input: NewSession) -> Result<Session> {
     }
     // A person with a PIN on file signs in with it (spec 178, A50).
     verify_pin_if_enrolled(handle, &ctx.principal().user, input.pin.as_deref()).await?;
-    if open_session_of(handle, &till.id).await?.is_some() {
-        return Err(AppError::new("pos.session_open").on_field("till"));
-    }
+    super::Purpose::Session.check_session(open_session_of(handle, &till.id).await?.is_some())?;
     let opening = input.opening_cash.unwrap_or(Decimal::ZERO);
     if opening < Decimal::ZERO {
         return Err(AppError::new("pos.bad_opening_cash").on_field("opening_cash"));

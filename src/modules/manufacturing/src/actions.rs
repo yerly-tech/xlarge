@@ -22,7 +22,7 @@ fn holds(page: &Page, words: &[&str]) -> bool {
     })
 }
 
-fn out<T: Serialize>(value: &T) -> Result<serde_json::Value> {
+pub(crate) fn out<T: Serialize>(value: &T) -> Result<serde_json::Value> {
     serde_json::to_value(value).map_err(|_| AppError::internal("action.bad_output"))
 }
 

@@ -619,7 +619,7 @@ pub async fn declare_rules(handle: &Handle) -> Result<()> {
 }
 
 pub async fn locations(handle: &Handle, page: Page) -> Result<Listing<Location>> {
-    places(handle, page, &[], LOCATION_LIST_FIELDS).await
+    places(handle, page, &[], LOCATION_LIST_FIELDS, None).await
 }
 
 /// The places an ordinary move may touch: everywhere but where counting is done.
@@ -635,6 +635,7 @@ pub async fn move_locations(handle: &Handle, page: Page) -> Result<Listing<Locat
         page,
         &["kind NOT IN ['inventory', 'transit']"],
         LOCATION_FIELDS,
+        None,
     )
     .await
 }
@@ -642,7 +643,19 @@ pub async fn move_locations(handle: &Handle, page: Page) -> Result<Listing<Locat
 /// The internal places only: what a place may be inside (spec 016). A picker
 /// cannot carry a fixed filter, so it asks this list.
 pub async fn shelves(handle: &Handle, page: Page) -> Result<Listing<Location>> {
-    places(handle, page, &["kind = 'internal'"], LOCATION_FIELDS).await
+    shelves_for(handle, page, None).await
+}
+
+pub(super) async fn shelves_for(
+    handle: &Handle,
+    page: Page,
+    count: Option<&str>,
+) -> Result<Listing<Location>> {
+    let root = match count {
+        Some(id) => Some(crate::counts::root_shelf(handle, id).await?),
+        None => None,
+    };
+    places(handle, page, &["kind = 'internal'"], LOCATION_FIELDS, root).await
 }
 
 async fn places(
@@ -650,6 +663,7 @@ async fn places(
     page: Page,
     only: &'static [&'static str],
     fields: &'static str,
+    root: Option<String>,
 ) -> Result<Listing<Location>> {
     // The page names `$stock_open`, not `$xl_open`, so it stays on the editor
     // (`SHELF_PAGE` says why).
@@ -657,6 +671,10 @@ async fn places(
     filter.push(PLACE_PAGE);
     let mut binds = page.query_binds();
     binds.extend(crate::page_company_binds(handle));
+    if let Some(place) = root {
+        filter.push(crate::counts::ON_SHELF);
+        binds.push(("place", serde_json::json!(place)));
+    }
     // A picker over this list can be typed into (`docs/module-contract.md`):
     // by code or by name, in whatever case either was typed.
     if page.searched().is_some() {

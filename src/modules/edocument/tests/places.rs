@@ -34,7 +34,7 @@ fn lira(amount: Decimal) -> Decimal {
 /// what the customer owes.
 async fn posted(world: &World, invoice: &str) -> Result<(Decimal, Decimal)> {
     let (mut vat, mut owed) = (Decimal::ZERO, Decimal::ZERO);
-    for one in published::to_post(&world.handle, "Europe/Istanbul").await? {
+    for one in published::to_post(&world.ctx, "Europe/Istanbul").await? {
         if one.document == format!("invoice:{invoice}") {
             vat += one.vat;
             owed += one.gross - one.withheld;
