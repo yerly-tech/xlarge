@@ -747,3 +747,241 @@ fn restoring_the_oldest_backup_does_not_delete_it() {
     assert!(old.iter().all(|id| request.backup_dir.join(id).is_dir()));
     std::fs::remove_dir_all(&folder).ok();
 }
+
+#[test]
+fn a_name_is_a_moment_digit_for_digit() {
+    for name in ["20260601T120000Z", "20240229T235959Z"] {
+        assert!(is_name(name), "{name}");
+    }
+    for name in [
+        "",
+        "20260601",
+        "20260601T120000",
+        "20260601t120000z",
+        "20260601T120000Z ",
+        "2026061T120000Z",
+        "+20260601T120000Z",
+        "20261301T120000Z",
+        "20260229T120000Z",
+        "20260601T120000Z/..",
+        "../20260601T120000Z",
+        ".20260601T120000Z.part",
+        "database.xlarge",
+    ] {
+        assert!(!is_name(name), "{name}");
+    }
+}
+
+/// A folder called `name` that would pass for a backup by its files, with a
+/// record that calls itself `id`.
+fn folder_that_says(request: &BackupRequest, name: &str, id: &str) -> PathBuf {
+    let folder = request.backup_dir.join(name);
+    std::fs::create_dir_all(folder.join("files")).expect("folder");
+    std::fs::write(folder.join("database.xlarge"), "rows").expect("export");
+    let record = Backup {
+        id: id.into(),
+        time: id.into(),
+        version: Some("0.1.0".into()),
+        tenant: TENANT.into(),
+        bytes: 4,
+        files: 2,
+    };
+    seal(&folder, record).expect("seal");
+    folder
+}
+
+#[test]
+fn a_backup_is_one_by_its_folder_and_the_rest_is_left_alone() {
+    let root = temp_folder("by-folder");
+    let mut request = stack(&root);
+    request.keep = 2;
+    let old = older_backups(&request, 2);
+    let beside = root.join("beside");
+    std::fs::create_dir_all(&beside).expect("beside");
+    std::fs::write(beside.join("kept"), "kept").expect("kept");
+    let absolute = beside.display().to_string();
+    let odd = [
+        ("20990101T000000Z", "20990102T000000Z"),
+        ("20990103T000000Z", "../beside"),
+        ("20990104T000000Z", absolute.as_str()),
+        ("photos", "photos"),
+        ("zz-named", old[0].as_str()),
+    ];
+    for (name, id) in odd {
+        folder_that_says(&request, name, id);
+    }
+    std::fs::create_dir(request.backup_dir.join("20990105T000000Z")).expect("no record");
+    std::fs::write(request.backup_dir.join("note.txt"), "a file").expect("file");
+    #[cfg(unix)]
+    {
+        let elsewhere = folder_that_says(&request, "../20990106T000000Z", "20990106T000000Z");
+        std::os::unix::fs::symlink(elsewhere, request.backup_dir.join("20990106T000000Z"))
+            .expect("link");
+    }
+
+    let listed = list(&request.backup_dir).expect("list");
+    let ids: Vec<&str> = listed.entries.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(ids, [&old[1], &old[0]]);
+    let mut left = vec![
+        "20990101T000000Z",
+        "20990103T000000Z",
+        "20990104T000000Z",
+        "20990105T000000Z",
+    ];
+    if cfg!(unix) {
+        left.push("20990106T000000Z");
+    }
+    left.extend(["photos", "zz-named"]);
+    assert_eq!(listed.left_alone, left);
+    let said = listed.left_alone_names().expect("names");
+    assert!(said.starts_with("20990101T000000Z, "), "{said}");
+    assert!(said.ends_with(&format!("… ({})", left.len())), "{said}");
+
+    // None of them can be asked for, by the folder's name or by the record's.
+    for (name, id) in odd {
+        for asked in [name, id] {
+            if !old.iter().any(|real| real == asked) {
+                let error = RestorePlan::new(&request, asked, &FakeSystem::default())
+                    .expect_err("not a backup");
+                assert!(error.to_string().contains("no backup called"), "{error}");
+            }
+        }
+        let error = verify(&request.backup_dir.join(name)).expect_err("not a backup");
+        assert!(error.to_string().contains("is not a backup"), "{error}");
+    }
+
+    // None of them counts: two are kept, the new one and the newest real one.
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    assert_eq!(plan.prune, [old[0].clone()]);
+    backup(&plan, &FakeDocker::default()).expect("backup");
+    let after = list(&request.backup_dir).expect("list");
+    assert_eq!(after.entries.len(), 2);
+    assert_eq!(after.left_alone, left);
+    assert!(!request.backup_dir.join(&old[0]).exists());
+    assert_eq!(std::fs::read(beside.join("kept")).expect("kept"), b"kept");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// An update keeps the names to remove in its journal, which is a file.
+#[test]
+fn what_is_pruned_is_found_in_the_folder_and_not_made_from_a_name() {
+    let root = temp_folder("prune-names");
+    let request = stack(&root);
+    let old = older_backups(&request, 1);
+    let beside = folder_that_says(&request, "../20990101T000000Z", "20990101T000000Z");
+    let odd = folder_that_says(&request, "photos", "photos");
+    let mut plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    plan.prune = vec![
+        beside.display().to_string(),
+        "../20990101T000000Z".into(),
+        "20990101T000000Z".into(),
+        "photos".into(),
+        String::new(),
+        ".".into(),
+    ];
+    backup(&plan, &FakeDocker::default()).expect("backup");
+    assert!(beside.join("database.xlarge").is_file());
+    assert!(odd.join("database.xlarge").is_file());
+    assert_eq!(list(&request.backup_dir).expect("list").entries.len(), 2);
+    plan.prune = old.clone();
+    take::remove(&request.backup_dir, &plan.prune).expect("a real one goes");
+    assert!(!request.backup_dir.join(&old[0]).exists());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// Byte for byte what an earlier version left: the record, and the checksum it
+/// counted. It is listed, restored and, when its turn comes, removed.
+#[test]
+fn a_backup_an_earlier_version_made_is_still_one() {
+    let root = temp_folder("earlier");
+    let mut request = stack(&root);
+    let id = "20260401T033000Z";
+    let folder = request.backup_dir.join(id);
+    std::fs::create_dir_all(folder.join("files")).expect("folder");
+    std::fs::write(folder.join("files/note.txt"), "kept").expect("note");
+    std::fs::write(folder.join("database.xlarge"), "rows").expect("export");
+    std::fs::write(
+        folder.join("backup.json"),
+        r#"{
+  "id": "20260401T033000Z",
+  "time": "20260401T033000Z",
+  "version": "0.1.0",
+  "tenant": "acme",
+  "bytes": 141,
+  "files": 3
+}
+"#,
+    )
+    .expect("record");
+    std::fs::write(
+        folder.join("checksum"),
+        "d3095c7e574a825704a88b830f47a94a0490ed38e7829431f53cde4fc13cb5b6 3\n",
+    )
+    .expect("checksum");
+
+    let listed = list(&request.backup_dir).expect("list");
+    assert_eq!(listed.entries.len(), 1);
+    assert_eq!(listed.entries[0].id, id);
+    assert!(listed.left_alone.is_empty());
+    // The checksum covers the names, and these were written with a slash.
+    #[cfg(not(windows))]
+    {
+        verify(&folder).expect("its checksum still holds");
+        let plan = RestorePlan::new(&request, id, &FakeSystem::default()).expect("plan");
+        let restored = restore(&plan, &FakeDocker::default(), &FakeSystem::default());
+        assert_eq!(restored.expect("restore").from, id);
+    }
+    request.keep = 1;
+    let plan = BackupPlan::new(&request, &days_later(1)).expect("plan");
+    assert!(plan.prune.contains(&id.to_string()));
+    backup(&plan, &FakeDocker::default()).expect("backup");
+    assert!(!folder.exists());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn an_unfinished_restore_goes_on_only_with_a_backup_of_this_folder() {
+    let root = temp_folder("marker");
+    let request = stack(&root);
+    let docker = lived_in("workspace-alpha\n");
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    let taken = backup(&plan, &docker).expect("backup");
+    folder_that_says(&request, "../20990101T000000Z", "20990101T000000Z");
+    workspace(&docker).database.clear();
+    workspace(&docker).deleted = true;
+    let marker = request.backup_dir.join(".restoring");
+    let later = days_later(1);
+    let plan = RestorePlan::new(&request, &taken.id, &later).expect("plan");
+    for named in ["../20990101T000000Z", "20990101T000000Z", ""] {
+        std::fs::write(&marker, named).expect("marker");
+        let said = restore(&plan, &docker, &later)
+            .expect_err("names no backup here")
+            .to_string();
+        assert!(said.contains(".restoring names no backup"), "{said}");
+        assert!(workspace(&docker).deleted, "nothing was changed");
+        assert!(!workspace(&docker).maintenance());
+    }
+    std::fs::write(&marker, &taken.id).expect("marker");
+    restore(&plan, &docker, &later).expect("restore");
+    assert_eq!(workspace(&docker).database, b"workspace-alpha\n");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// Longer than the 260 characters Windows gives a path without its prefix.
+#[test]
+fn a_backup_folder_with_a_long_path_is_written_listed_and_restored() {
+    let root = temp_folder("long");
+    let mut request = stack(&root);
+    while request.backup_dir.as_os_str().len() < 320 {
+        request.backup_dir.push("a-name-of-thirty-characters-xx");
+    }
+    let docker = lived_in("workspace-alpha\n");
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    let taken = backup(&plan, &docker).expect("backup");
+    assert_eq!(list(&request.backup_dir).expect("list").entries.len(), 1);
+    let later = days_later(1);
+    let plan = RestorePlan::new(&request, &taken.id, &later).expect("plan");
+    restore(&plan, &docker, &later).expect("restore");
+    assert_eq!(list(&request.backup_dir).expect("list").entries.len(), 2);
+    std::fs::remove_dir_all(&root).expect("clean up");
+}

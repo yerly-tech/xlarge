@@ -1463,7 +1463,20 @@ fn recovery_verifies_a_returned_restore_without_deleting_again() {
             assert_eq!(imports(&world), before + 1);
             let start = world.host.commands().len();
             *world.host.database.borrow_mut() = WRITTEN_AFTER.to_vec();
+            // Left by an earlier check that was killed, each under a second
+            // name: this check's export goes into neither file.
+            let left = [".rollback-check.xlarge", ".rollback-check.xlarge.part"];
+            for name in left {
+                let kept = world.root.join(format!("kept{name}"));
+                std::fs::write(&kept, "kept").expect("left");
+                std::fs::hard_link(&kept, world.env.backup_dir.join(name)).expect("named");
+            }
             native(&world).perform(resume, &world.env).expect("resume");
+            for name in left {
+                let kept = std::fs::read(world.root.join(format!("kept{name}")));
+                assert_eq!(kept.expect("kept"), b"kept");
+                assert!(!world.env.backup_dir.join(name).exists());
+            }
             assert_eq!(imports(&world), before + 1);
             let commands = world.host.commands();
             for (action, expected) in [("delete", false), ("export", true), ("restore-check", true)]

@@ -61,6 +61,7 @@
 "harbor.backups.title" = "Backups in {folder}"
 "harbor.backups.empty" = "No backups yet. Run: xlarge backup"
 "harbor.backups.row" = "{id}  {version}  {files} files  {bytes}"
+"harbor.backups.left_alone" = "Left alone, not a backup of this tool: {names}"
 "harbor.backups.confirm" = "Press Enter once more to put {id} back over the stack. A backup of the stack as it is now is taken first."
 "harbor.backups.done" = "Restored {id}. The stack before it is {safety}."
 "harbor.backups.failed" = "The restore did not finish: {error}"
@@ -74,10 +75,14 @@
 "harbor.error.email.invalid" = "an address such as name@example.com"
 "harbor.error.path.relative" = "a full path, beginning with /"
 "harbor.error.path.windows" = 'a full path with a drive letter, such as C:\Backups'
-"harbor.error.folder.owner" = "{path} was not used: it does not belong to the account running this command, to Administrators or to SYSTEM. Nothing was written into it. Move it away and run the command again, or choose another folder on a drive that keeps owners, such as NTFS."
+"harbor.error.folder.owner" = "{path} was not used: it does not belong to the account running this command, to Administrators or to SYSTEM. Nothing was written into it. Move it away and run the command again, or choose another folder."
 "harbor.error.folder.link" = "{path} was not used: it is a link or a junction, not a folder. Nothing was written through it. Give the full path of the real folder, or remove the link and run the command again."
 "harbor.error.folder.file" = "{path} was not used: it is a file, not a folder. Nothing was written into it. Move it away and run the command again, or choose another folder."
-"harbor.error.folder.closed" = "{path} was not used: this account may not read its owner and change its permissions. Nothing was written into it. Run the command with the account that made the folder, or choose another folder."
+"harbor.error.folder.closed" = "{path} was not used: this account may not read its owner or change its permissions. Nothing was written into it. Run the command as administrator or with the account that made it, or choose another folder."
+"harbor.error.folder.administrators" = '{path} was not used: it belongs to Administrators, and this command is not running as administrator. Nothing was written into it. Open the terminal with "Run as administrator" and run the command again.'
+"harbor.error.folder.disk" = '{path} was not used: it is another disk, mounted on a folder. Nothing was written into it. Give a folder on that disk instead, such as {path}\Backups.'
+"harbor.error.folder.drive" = "{path} was not used: its drive keeps no owners, as FAT and exFAT drives do not, so nothing on it can be kept private. Nothing was written into it. Choose a folder on an NTFS drive."
+"harbor.error.folder.network" = "{path} was not used: it is on a network drive, where this account cannot own a private folder. Nothing was written into it. Choose a folder on a drive of this computer, and copy the backups to the network from there."
 
 "harbor.logs" = "Logs"
 "harbor.logs.title" = "Log: {service}"

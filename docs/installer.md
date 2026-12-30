@@ -240,7 +240,10 @@ xlarge backup schedule --yes   # write it and turn it on
 A backup is the takeout the server already offers — `xlarge-server admin tenant export`,
 the one `deploy/server/backup.sh` writes every night — plus the data folder, in
 one folder named by the moment it was taken (`20260601T120000Z`), and the newest
-fourteen are kept (`--keep N` changes that). It is written under a temporary
+fourteen are kept (`--keep N` changes that). The folder's name is what makes it
+a backup: one with another kind of name, one whose `backup.json` gives another
+name, and a link are not listed, restored, counted or removed, and `xlarge
+backup list` says which ones it left alone. It is written under a temporary
 name and moved into place only when both parts are there, so a list or a
 restore never picks up half a backup. The folder is the wizard's fourth answer
 (`--backup-dir`). It defaults to `/var/backups/yerly-xl` on Unix and
@@ -252,9 +255,18 @@ On Windows, use a drive and a root for both folders, for example
 account gets access to the backup tree. The `secrets` and backup folders are
 created with that account as their owner and alone on their access list. One
 that is already there is used only when it is a real folder, not a link or a
-junction, and belongs to that account, Administrators or SYSTEM; otherwise the
-command stops before writing into it, names the folder and says what to do.
+junction, and belongs to that account, Administrators or SYSTEM. The same holds
+for what is directly in it, and in a backup folder for what is directly in each
+backup; a backup that is read back or removed is looked at whole. Otherwise the
+command stops before writing into the folder, names the folder or the entry in
+it, and says what to do. It removes nothing that belongs to another account. A
+folder of Administrators needs a terminal opened with "Run as administrator".
+The folder has to be on a drive that keeps owners, such as NTFS: not FAT or
+exFAT, and not a network drive that does not let the account own a folder. For
+a disk mounted on a folder, give a folder on that disk.
 The parent folders of a folder you name yourself are yours to keep safe.
+The data folders of an install without containers follow the same rule; there
+the three services own what they wrote.
 Before renaming the temporary folder,
 the installer writes the final checksum and flushes each file. It requests
 a write-through move. Windows provides no equivalent directory flush here.

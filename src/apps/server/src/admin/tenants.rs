@@ -284,14 +284,8 @@ pub(crate) async fn tenant_command(db: &Db, store: &Store, command: TenantComman
                     partial.push(".part");
                     let partial = PathBuf::from(partial);
                     let written = async {
-                        let mut options = std::fs::OpenOptions::new();
-                        options.create(true).truncate(true).write(true);
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::OpenOptionsExt;
-                            options.mode(0o600);
-                        }
-                        let file = options.open(&partial).map_err(not_written)?;
+                        let file =
+                            xlarge_platform::takeout::new_file(&partial).map_err(not_written)?;
                         let mut writer = std::io::BufWriter::new(file);
                         let files = tenant::export_to(db, store, &tenant, &mut writer).await?;
                         writer

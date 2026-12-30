@@ -12,7 +12,7 @@ impl Native<'_> {
 
     fn write_backup(&self, plan: &BackupPlan, moves_store: bool) -> Result<Backup, Error> {
         let id = plan.id();
-        install::private_folder(&plan.request.backup_dir)?;
+        private::take(&plan.request.backup_dir, Holds::Backups)?;
         let part = plan.request.backup_dir.join(format!(".{id}.part"));
         if plan.folder.exists() {
             return Err(Error::Plan(format!(
@@ -20,13 +20,7 @@ impl Native<'_> {
                 plan.folder.display()
             )));
         }
-        if part.exists() {
-            std::fs::remove_dir_all(&part).map_err(|source| Error::Io {
-                path: part.clone(),
-                source,
-            })?;
-        }
-        install::private_folder(&part)?;
+        backup::start(&part)?;
         let result = self.copy_backup(&part, &id);
         backup::publish(plan, &part, result, |folder, taken| {
             if moves_store {
@@ -129,10 +123,15 @@ impl Native<'_> {
     /// The original backup cannot prove the running store is readable.
     pub(super) fn verify_restored_store(&self, backup_dir: &Path) -> Result<(), Error> {
         if cfg!(windows) {
-            install::private_folder(backup_dir)?;
+            private::take(backup_dir, Holds::Backups)?;
         }
         let path = backup_dir.join(".rollback-check.xlarge");
         let file = owned_path(&path)?;
+        // The older release writes this export, under a second name first, and
+        // it writes into a file that is there. Leave it none.
+        for left in [file.clone(), format!("{file}.part")] {
+            install::take_away(Path::new(&left))?;
+        }
         let checked = self
             .admin_tenant(&["export", "--tenant", backup::TENANT, "--out", &file])
             .and_then(|_| self.admin_tenant(&["restore-check", "--file", &file]));

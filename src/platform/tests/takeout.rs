@@ -171,6 +171,39 @@ async fn a_worker_whose_lease_ran_out_leaves_the_finished_takeout_alone() -> Res
     Ok(())
 }
 
+/// A takeout's file is one its own run made. What is there under the name is
+/// neither emptied nor written into, whatever else calls it.
+#[test]
+fn a_takeout_is_written_into_a_file_of_its_own() {
+    use std::io::Write;
+    let folder = std::env::temp_dir().join(format!("xlarge-new-file-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let part = folder.join("one.part");
+    let kept = folder.join("kept");
+    std::fs::write(&kept, "kept").expect("a file");
+    std::fs::hard_link(&kept, &part).expect("a second name");
+    let mut file = takeout::new_file(&part).expect("a new file");
+    file.write_all(b"rows").expect("written");
+    drop(file);
+    assert_eq!(std::fs::read(&kept).expect("kept"), b"kept");
+    assert_eq!(std::fs::read(&part).expect("part"), b"rows");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&part).expect("part").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        std::fs::remove_file(&part).expect("removed");
+        std::os::unix::fs::symlink(&kept, &part).expect("a link");
+        takeout::new_file(&part).expect("in place of the link");
+        assert_eq!(std::fs::read(&kept).expect("kept"), b"kept");
+    }
+    std::fs::remove_file(&part).expect("removed");
+    std::fs::create_dir(&part).expect("a folder in the way");
+    takeout::new_file(&part).expect_err("a folder is not taken away");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
 /// Eight asks for one workspace at once, each with a session of its own and a
 /// pause between the checks and the row: one takeout after every round with
 /// the unique index, and more than one in some round without it.

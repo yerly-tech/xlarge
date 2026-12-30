@@ -351,6 +351,13 @@ fn draw_backups(frame: &mut Frame, app: &App, area: Rect) {
             style,
         )));
     }
+    if let Some(names) = app.backups.left_alone_names() {
+        lines.push(Line::from(say(
+            language,
+            "harbor.backups.left_alone",
+            &[("names", &names)],
+        )));
+    }
     if app.confirmed > 0
         && let Some(backup) = app.backups.entries.get(app.selected)
     {

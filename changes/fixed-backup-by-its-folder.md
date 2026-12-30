@@ -1,0 +1,1 @@
+- A backup is known by its folder. The installer lists, restores, counts and removes only real folders in the backup folder that are named by the moment they were taken and whose `backup.json` gives the same name. `xlarge backup list` and the screens name anything else that was left alone. Backups made by an earlier version go on working.

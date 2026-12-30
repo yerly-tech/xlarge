@@ -96,7 +96,7 @@ pub enum Error {
     /// A folder that has to be private is not one this account can keep so.
     #[error("{}", folder_words(plan::Language::En, .path, .code))]
     Folder {
-        /// The folder that was refused.
+        /// The folder that was refused, or what in it was.
         path: std::path::PathBuf,
         /// Why, as a dictionary code ([`strings::say`]).
         code: &'static str,

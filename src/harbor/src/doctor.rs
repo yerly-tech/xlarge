@@ -533,15 +533,9 @@ impl Fixer for SystemFixer {
     fn apply(&mut self, fix: &Fix) -> Result<(), String> {
         match fix.id.as_str() {
             "defender" => exclude_defender(&fix.path),
-            "verify" => {
-                let workspace = self.backup_dir.join(".verify-throwaway");
-                let result =
-                    crate::store::verify_into(&self.backup_dir, &fix.backup_id, &workspace)
-                        .map(|_| ())
-                        .map_err(|error| error.to_string());
-                let _ = std::fs::remove_dir_all(&workspace);
-                result
-            }
+            "verify" => crate::store::verify_beside(&self.backup_dir, &fix.backup_id)
+                .map(|_| ())
+                .map_err(|error| error.to_string()),
             other => Err(format!("there is no fix named {other}")),
         }
     }

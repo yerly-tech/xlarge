@@ -1,12 +1,15 @@
 use std::path::{Path, PathBuf};
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::system::System;
 
 use super::take::list;
+
+/// How a backup is named: the moment it was taken, to the second, in UTC.
+const MOMENT: &str = "%Y%m%dT%H%M%SZ";
 
 /// How many backups are kept when nothing else is said. The same fourteen the
 /// server's own nightly takeout keeps (`deploy/server/backup.sh`).
@@ -106,6 +109,13 @@ impl Backup {
     pub fn folder(&self, backup_dir: &Path) -> PathBuf {
         backup_dir.join(&self.id)
     }
+
+    /// Whether this is what the folder called `name` holds. The folder's name
+    /// is what a backup is called, so a record that says another one is not
+    /// its record.
+    pub(super) fn is_in(&self, name: &str) -> bool {
+        is_name(name) && self.id == name
+    }
 }
 
 /// The backups in one folder, newest first.
@@ -115,6 +125,10 @@ pub struct Backups {
     pub folder: PathBuf,
     /// Newest first.
     pub entries: Vec<Backup>,
+    /// The other folders and links in it, by name. They are not backups of
+    /// this tool: never restored, never counted and never removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_alone: Vec<String>,
 }
 
 impl Backups {
@@ -126,6 +140,26 @@ impl Backups {
     /// The backup with this id, if the folder has it.
     pub fn find(&self, id: &str) -> Option<&Backup> {
         self.entries.iter().find(|backup| backup.id == id)
+    }
+
+    /// The first few names left alone, for a screen, or `None` when there are
+    /// none. Whoever made the folder chose its name, so a character a terminal
+    /// would act on is written out.
+    pub fn left_alone_names(&self) -> Option<String> {
+        const SHOWN: usize = 5;
+        if self.left_alone.is_empty() {
+            return None;
+        }
+        let mut names: Vec<String> = self
+            .left_alone
+            .iter()
+            .take(SHOWN)
+            .map(|name| name.escape_debug().to_string())
+            .collect();
+        if self.left_alone.len() > SHOWN {
+            names.push(format!("… ({})", self.left_alone.len()));
+        }
+        Some(names.join(", "))
     }
 }
 
@@ -171,11 +205,18 @@ impl BackupPlan {
             .unwrap_or_default()
     }
 }
+
 /// The moment a backup is named by, to the second, in UTC: `20260601T120000Z`.
 /// A name in this shape sorts by time, which is what `backup list` reads.
 pub fn moment(system: &dyn System) -> String {
     let now: DateTime<Utc> = system.clock().into();
-    now.format("%Y%m%dT%H%M%SZ").to_string()
+    now.format(MOMENT).to_string()
+}
+
+/// Whether `name` is one [`moment`] gives, digit for digit.
+pub fn is_name(name: &str) -> bool {
+    NaiveDateTime::parse_from_str(name, MOMENT)
+        .is_ok_and(|time| time.format(MOMENT).to_string() == name)
 }
 
 /// The same moment as a person reads it. A name that is not one is shown as it

@@ -2,7 +2,9 @@
 //!
 //! std has no access lists, so these are Win32 calls. A folder is opened once,
 //! without following a link, and its kind, its owner and its new list all
-//! speak of that open handle, never of the path a second time.
+//! speak of that open handle, never of the path a second time. What is in it is
+//! looked at the same way, before its list is set and again after, when nobody
+//! else can add to it.
 
 use std::ffi::c_void;
 use std::fs::File;
@@ -13,7 +15,8 @@ use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Component, Path, Prefix};
 use std::ptr::null_mut;
 
-use super::{Found, refusal};
+use super::Holds;
+use super::rule::{self, Drive, Found, What};
 use crate::Error;
 
 type Pointer = *mut c_void;
@@ -32,6 +35,10 @@ const ONLY_THIS_LIST: u32 = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_
 const READ_CONTROL: u32 = 0x0002_0000;
 const WRITE_DAC: u32 = 0x0004_0000;
 const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+/// Enough to read what something is and whose.
+const LOOK: u32 = READ_CONTROL | FILE_READ_ATTRIBUTES;
+/// Enough to give it another access list as well.
+const CHANGE: u32 = LOOK | WRITE_DAC;
 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
 const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
 
@@ -43,6 +50,11 @@ const FILE_TRAVERSE: u32 = 0x0020;
 const FILE_DELETE_CHILD: u32 = 0x0040;
 const OBJECT_INHERIT_ACE: u32 = 1;
 const CONTAINER_INHERIT_ACE: u32 = 2;
+
+/// A flag of a volume: its files have owners and access lists.
+const FILE_PERSISTENT_ACLS: u32 = 0x0000_0008;
+/// `GetDriveTypeW` for a drive letter that is another machine's folder.
+const DRIVE_REMOTE: u32 = 4;
 
 /// `SECURITY_ATTRIBUTES`.
 #[repr(C)]
@@ -59,6 +71,17 @@ unsafe extern "system" {
     fn GetCurrentProcess() -> Pointer;
     fn LocalFree(memory: Pointer) -> Pointer;
     fn CreateDirectoryW(name: *const u16, attributes: *const SecurityAttributes) -> i32;
+    fn GetDriveTypeW(root: *const u16) -> u32;
+    fn GetVolumeInformationByHandleW(
+        file: Pointer,
+        name: *mut u16,
+        name_size: u32,
+        serial: *mut u32,
+        longest_component: *mut u32,
+        flags: *mut u32,
+        file_system: *mut u16,
+        file_system_size: u32,
+    ) -> i32;
 }
 
 // unsafe_code: std has no access lists; these are the Win32 calls below.
@@ -110,74 +133,169 @@ unsafe extern "system" {
         dacl: Pointer,
         sacl: Pointer,
     ) -> u32;
-    fn SetNamedSecurityInfoW(
-        name: *mut u16,
-        object_type: i32,
-        security_info: u32,
-        owner: Pointer,
-        group: Pointer,
-        dacl: Pointer,
-        sacl: Pointer,
-    ) -> u32;
 }
 
 /// Create the folder, or take the one that is there when its owner allows it,
 /// and leave one account on its list. Existing children that inherit their
 /// rights inherit the new list.
 pub(crate) fn folder(path: &Path) -> Result<(), Error> {
-    let failed = |source| Error::Io {
-        path: path.to_path_buf(),
-        source,
-    };
-    let refused = |code| Error::Folder {
-        path: path.to_path_buf(),
-        code,
+    private_folder(path, None)
+}
+
+/// [`folder`], when what is in it already will be believed: refused when any of
+/// that is another account's, and then nothing is changed.
+pub(super) fn take(path: &Path, holds: Holds) -> Result<(), Error> {
+    private_folder(path, Some(holds))
+}
+
+/// What [`take`] would say, with nothing created and nothing changed.
+pub(super) fn look(path: &Path, holds: Holds) -> Result<(), Error> {
+    let me = this_account(path)?;
+    match opened(path, LOOK, &me) {
+        Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+        Ok(_) => inside(path, holds, &me),
+    }
+}
+
+/// Whether everything in a backup is this account's, Administrators' or
+/// SYSTEM's, at every depth.
+pub(super) fn whole(folder: &Path) -> Result<(), Error> {
+    let me = this_account(folder)?;
+    let decide = |found: Found<'_>| rule::refusal_copied(found, &me);
+    if let Some(What::Folder) = checked(folder, &decide)? {
+        each(folder, usize::MAX, &decide)?;
+    }
+    Ok(())
+}
+
+/// Whether what is under this name, if anything, may be taken away.
+pub(super) fn entry(path: &Path) -> Result<(), Error> {
+    let me = this_account(path)?;
+    checked(path, &|found| rule::refusal_in(found, Holds::Secrets, &me)).map(|_| ())
+}
+
+fn private_folder(path: &Path, holds: Option<Holds>) -> Result<(), Error> {
+    let failed = |source: io::Error| match rule::not_kept(source.raw_os_error(), on_network(path)) {
+        Some(code) => refused(path, code),
+        None => unread(path, source),
     };
     let private = Private::folder().map_err(failed)?;
     make(&std::path::absolute(path).map_err(failed)?, &private).map_err(failed)?;
+    let me = private.account.sid_bytes();
     // A folder made just now is checked too: a drive that keeps no owners
     // accepts the call above and forgets what it was given.
-    let folder = match open(path) {
+    let folder = opened(path, CHANGE, &me)?;
+    let look_inside = || holds.map_or(Ok(()), |holds| inside(path, holds, &me));
+    // Before the list is set, so that a refusal leaves the folder as it was.
+    look_inside()?;
+    set_list(&folder, &private).map_err(failed)?;
+    // And after, when nobody else can add to it any more.
+    look_inside()
+}
+
+/// The folder at this path, open, when it may be used.
+fn opened(path: &Path, access: u32, me: &[u8]) -> Result<File, Error> {
+    let failed = |source| unread(path, source);
+    let folder = match open(path, access) {
         Ok(folder) => folder,
         Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
-            return Err(refused("harbor.error.folder.closed"));
+            // Who may not change it may still be told whose it is.
+            let owner = open(path, LOOK)
+                .and_then(|folder| owner(&folder))
+                .unwrap_or_default();
+            return Err(refused(path, rule::closed(&owner, me)));
         }
         Err(error) => return Err(failed(error)),
     };
-    let kind = folder.metadata().map_err(failed)?.file_type();
     let owner = owner(&folder).map_err(failed)?;
     let found = Found {
-        link: kind.is_symlink(),
-        folder: kind.is_dir(),
+        what: what(&folder, path).map_err(failed)?,
         owner: &owner,
     };
-    if let Some(code) = refusal(found, &private.account.sid_bytes()) {
-        return Err(refused(code));
+    match rule::refusal_on(found, drive(&folder, path), me) {
+        Some(code) => Err(refused(path, code)),
+        None => Ok(folder),
     }
-    set_list(&folder, &private).map_err(failed)
+}
+
+/// Look at what is in a folder: at each entry, and in a backup folder at each
+/// entry of each folder in it. Never at every file below.
+fn inside(folder: &Path, holds: Holds, me: &[u8]) -> Result<(), Error> {
+    let deeper = match holds {
+        Holds::Backups => 1,
+        Holds::Secrets | Holds::Data => 0,
+    };
+    each(folder, deeper, &|found| rule::refusal_in(found, holds, me))
+}
+
+/// Ask `decide` about each entry, and about those of the real folders among
+/// them for as many levels more as `deeper` says. The first refusal is the
+/// answer, and it names the entry.
+fn each(
+    folder: &Path,
+    deeper: usize,
+    decide: &dyn Fn(Found<'_>) -> Option<&'static str>,
+) -> Result<(), Error> {
+    let failed = |source: io::Error| match source.kind() {
+        io::ErrorKind::PermissionDenied => refused(folder, rule::CLOSED),
+        _ => unread(folder, source),
+    };
+    for entry in std::fs::read_dir(folder).map_err(failed)? {
+        let path = entry.map_err(failed)?.path();
+        if checked(&path, decide)? == Some(What::Folder) && deeper > 0 {
+            each(&path, deeper - 1, decide)?;
+        }
+    }
+    Ok(())
+}
+
+/// What is at a path when `decide` lets it be used, or nothing when it is not
+/// there: a service may remove a file of its own between two looks.
+fn checked(
+    path: &Path,
+    decide: &dyn Fn(Found<'_>) -> Option<&'static str>,
+) -> Result<Option<What>, Error> {
+    let seen = open(path, LOOK).and_then(|file| Ok((what(&file, path)?, owner(&file)?)));
+    match seen {
+        Ok((what, owner)) => match decide(Found {
+            what,
+            owner: &owner,
+        }) {
+            Some(code) => Err(refused(path, code)),
+            None => Ok(Some(what)),
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            Err(refused(path, rule::CLOSED))
+        }
+        Err(error) => Err(unread(path, error)),
+    }
+}
+
+fn refused(path: &Path, code: &'static str) -> Error {
+    Error::Folder {
+        path: path.to_path_buf(),
+        code,
+    }
+}
+
+fn unread(path: &Path, source: io::Error) -> Error {
+    Error::Io {
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+fn this_account(path: &Path) -> Result<Vec<u8>, Error> {
+    Account::current()
+        .map(|account| account.sid_bytes())
+        .map_err(|source| unread(path, source))
 }
 
 /// Replace the rights of a file with a single grant to the process user.
-// unsafe_code: a file's access list is set through Win32; std has no call for it.
-#[allow(unsafe_code)]
 pub(crate) fn file(path: &Path) -> io::Result<()> {
-    let private = Private::file()?;
-    let mut name = terminated(path)?;
-    // SAFETY: `name` ends in a zero and `private` owns the list; both outlive
-    // this synchronous call, which copies the list. The null owner, group and
-    // audit list are not read, because the flags name the access list only.
-    let status = unsafe {
-        SetNamedSecurityInfoW(
-            name.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            ONLY_THIS_LIST,
-            null_mut(),
-            null_mut(),
-            private.list(),
-            null_mut(),
-        )
-    };
-    done(status)
+    set_list(&open(path, CHANGE)?, &Private::file()?)
 }
 
 /// Create the folder and any missing parent. Each one is created with this
@@ -203,7 +321,7 @@ pub(super) fn make(path: &Path, private: &Private) -> io::Result<()> {
 // unsafe_code: std creates a folder with its parent's rights; only Win32 takes others.
 #[allow(unsafe_code)]
 fn create(path: &Path, private: &Private) -> io::Result<()> {
-    let name = verbatim(path)?;
+    let name = wide(path)?;
     // SECURITY_DESCRIPTOR: four bytes, padding, then four pointers.
     let mut descriptor = [0usize; 5];
     let pointer: Pointer = descriptor.as_mut_ptr().cast();
@@ -233,15 +351,76 @@ fn create(path: &Path, private: &Private) -> io::Result<()> {
 }
 
 /// Open what is at the path itself: a link is opened, not followed. Others may
-/// keep it open, which the list needs to reach the children.
-fn open(path: &Path) -> io::Result<File> {
+/// keep it open, which the list needs to reach the children. std gives Windows
+/// a long path in the form it takes.
+fn open(path: &Path, access: u32) -> io::Result<File> {
     File::options()
-        .access_mode(READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES)
+        .access_mode(access)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
 }
 
-/// The owner's SID, or nothing when the folder has no owner.
+/// What an open handle is. The path is read again only to tell a mounted disk
+/// from a junction, and both are refused.
+fn what(file: &File, path: &Path) -> io::Result<What> {
+    let kind = file.metadata()?.file_type();
+    Ok(if kind.is_symlink() {
+        match std::fs::read_link(path) {
+            Ok(target) if rule::is_disk(&target) => What::Disk,
+            _ => What::Link,
+        }
+    } else if kind.is_dir() {
+        What::Folder
+    } else {
+        What::File
+    })
+}
+
+/// What the drive an open folder is on does with owners. One that does not say
+/// is taken to keep them, and the owner it then names decides.
+// unsafe_code: std does not read a volume's flags.
+#[allow(unsafe_code)]
+fn drive(folder: &File, path: &Path) -> Drive {
+    let mut flags = 0u32;
+    // SAFETY: the handle is open for as long as `folder` lives and `flags` is a
+    // live local. Every other answer is declined with a null pointer, and the
+    // two texts with a size of zero.
+    let said = unsafe {
+        GetVolumeInformationByHandleW(
+            folder.as_raw_handle(),
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            &mut flags,
+            null_mut(),
+            0,
+        )
+    };
+    Drive {
+        keeps_owners: said == 0 || flags & FILE_PERSISTENT_ACLS != 0,
+        network: on_network(path),
+    }
+}
+
+/// Whether the path is on another machine, by its drive letter.
+// unsafe_code: std does not say what a drive letter stands for.
+#[allow(unsafe_code)]
+fn on_network(path: &Path) -> bool {
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let letter = match prefix.kind() {
+        Prefix::Disk(letter) | Prefix::VerbatimDisk(letter) => letter,
+        Prefix::UNC(..) | Prefix::VerbatimUNC(..) => return true,
+        _ => return false,
+    };
+    let root = [u16::from(letter), u16::from(b':'), u16::from(b'\\'), 0];
+    // SAFETY: `root` ends in a zero and outlives this synchronous call.
+    unsafe { GetDriveTypeW(root.as_ptr()) == DRIVE_REMOTE }
+}
+
+/// The owner's SID, or nothing when there is no owner.
 // unsafe_code: std does not read an owner on Windows.
 #[allow(unsafe_code)]
 fn owner(folder: &File) -> io::Result<Vec<u8>> {
@@ -434,19 +613,16 @@ fn done(status: u32) -> io::Result<()> {
     }
 }
 
-fn terminated(path: &Path) -> io::Result<Vec<u16>> {
+/// The path as Win32 takes it: full, ended with a zero, and with the prefix
+/// that lifts the limit of 248 characters for a folder and 260 for a file. std
+/// adds it for its own calls.
+pub(crate) fn wide(path: &Path) -> io::Result<Vec<u16>> {
+    let path = std::path::absolute(path)?;
     let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
     if name.contains(&0) {
         return Err(io::ErrorKind::InvalidInput.into());
     }
     name.push(0);
-    Ok(name)
-}
-
-/// A full path with the prefix that lifts CreateDirectoryW's 248 characters,
-/// which std adds for its own calls.
-fn verbatim(path: &Path) -> io::Result<Vec<u16>> {
-    let mut name = terminated(path)?;
     if let Some(Component::Prefix(prefix)) = path.components().next()
         && matches!(prefix.kind(), Prefix::Disk(_))
     {

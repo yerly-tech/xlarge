@@ -275,9 +275,12 @@ impl App {
 
     /// Read the backup folder again, newest first.
     pub fn load_backups(&mut self) {
-        self.backups = backup::list(&self.backup_dir).unwrap_or(Backups {
-            folder: self.backup_dir.clone(),
-            entries: Vec::new(),
+        self.backups = backup::list(&self.backup_dir).unwrap_or_else(|error| {
+            self.notice = Some(error.words(self.language()));
+            Backups {
+                folder: self.backup_dir.clone(),
+                ..Backups::default()
+            }
         });
         self.selected = 0;
         self.confirmed = 0;

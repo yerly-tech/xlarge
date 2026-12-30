@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::docker::Docker;
+use crate::private::{self, Holds};
 use crate::status::StatusReport;
 use crate::system::System;
 use crate::update::{self, HealthCheck};
@@ -179,6 +180,19 @@ fn state_of(stack: &dyn Stack, tenant: &str) -> Result<Option<String>, Error> {
     }))
 }
 
+/// The copy an unfinished restore names is a backup of this folder, or it is
+/// not put back: the name comes from a file.
+fn a_copy_here(backup_dir: &Path, marker: &Path, named: &str) -> Result<(), Error> {
+    if named == NO_COPY || list(backup_dir)?.find(named).is_some() {
+        return Ok(());
+    }
+    Err(Error::Restore(format!(
+        "an earlier restore did not finish, and {} names no backup in {}. Nothing was changed. See which backup holds the workspace, then remove that file and run the restore again",
+        marker.display(),
+        backup_dir.display()
+    )))
+}
+
 /// Put a backup back: proved first, then with the server refusing writes and
 /// everybody signed out, and only after a copy of what is there. A restore that
 /// stops after that puts the copy back by itself and names it.
@@ -186,12 +200,19 @@ pub(crate) fn restore_stack(plan: &RestorePlan, stack: &dyn Stack) -> Result<Res
     let tenant = plan.request.tenant.as_str();
     let folder = plan.backup.folder(&plan.request.backup_dir);
     let marker = plan.request.backup_dir.join(RESTORING);
+    // Before the backup is read, where a folder's own list keeps others out.
+    if cfg!(windows) {
+        private::take(&plan.request.backup_dir, Holds::Backups)?;
+    }
     prove(stack, &folder)?;
 
     let state = state_of(stack, tenant)?;
     let unfinished = std::fs::read_to_string(&marker).ok();
     let copied = match (state.as_deref(), unfinished) {
-        (Some("deleted" | "suspended"), Some(earlier)) => stack.maintenance(true).map(|()| earlier),
+        (Some("deleted" | "suspended"), Some(earlier)) => {
+            a_copy_here(&plan.request.backup_dir, &marker, &earlier)?;
+            stack.maintenance(true).map(|()| earlier)
+        }
         (Some("deleted"), None) => stack.maintenance(true).map(|()| NO_COPY.to_string()),
         _ => stack
             .maintenance(true)

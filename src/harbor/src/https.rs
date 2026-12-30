@@ -14,7 +14,9 @@ use std::time::Duration;
 
 use serde::Serialize;
 
+use crate::install;
 use crate::plan::Language;
+use crate::private::{self, Holds};
 use crate::strings;
 use crate::system::System;
 use crate::{Error, windows_native};
@@ -86,32 +88,15 @@ pub fn write_token(install_dir: &Path, token: &str) -> Result<PathBuf, Error> {
         ));
     }
     let path = token_path(install_dir);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|source| Error::Io {
-            path: parent.to_path_buf(),
+    if let Some(secrets) = path.parent() {
+        private::look(secrets, Holds::Secrets)?;
+        std::fs::create_dir_all(secrets).map_err(|source| Error::Io {
+            path: secrets.to_path_buf(),
             source,
         })?;
     }
-    write_private(&path, token)?;
+    install::write_private(&path, token.as_bytes())?;
     Ok(path)
-}
-
-fn write_private(path: &Path, text: &str) -> Result<(), Error> {
-    std::fs::write(path, text).map_err(|source| Error::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).map_err(
-            |source| Error::Io {
-                path: path.to_path_buf(),
-                source,
-            },
-        )?;
-    }
-    Ok(())
 }
 
 /// What `trust --export` wrote.
@@ -411,7 +396,12 @@ mod tests {
     #[test]
     fn the_token_file_is_private_and_an_empty_token_is_refused() {
         let folder = temp_folder("token");
+        let kept = folder.join("kept");
+        std::fs::write(&kept, "kept").expect("a file");
+        std::fs::create_dir(folder.join("secrets")).expect("secrets");
+        std::fs::hard_link(&kept, token_path(&folder)).expect("a second name");
         let path = write_token(&folder, "secret-token").expect("written");
+        assert_eq!(std::fs::read(&kept).expect("kept"), b"kept");
         assert_eq!(
             std::fs::read_to_string(&path).expect("read").trim(),
             "secret-token"

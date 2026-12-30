@@ -15,6 +15,7 @@ use crate::docker::Docker;
 use crate::firewall::{self, Firewall, FirewallOutcome};
 use crate::manifest::ReleaseManifest;
 use crate::plan::Answers;
+use crate::private::{self, Holds};
 use crate::signature::ReleaseKeys;
 use crate::system::System;
 use crate::update;
@@ -115,9 +116,8 @@ pub fn install(
         path: dir.clone(),
         source,
     })?;
-    for folder in [secrets.clone(), plan.answers.backup_dir.clone()] {
-        private_folder(&folder)?;
-    }
+    private::take(&secrets, Holds::Secrets)?;
+    private::take(&plan.answers.backup_dir, Holds::Backups)?;
 
     let mut files = Vec::new();
     let db_password = secret(&secrets.join("db_password"), 24, system)?;
@@ -236,7 +236,8 @@ pub(crate) fn grant_container_reads(dir: &Path, mut compose: String) -> Result<S
 }
 
 /// Make a folder private, including one an earlier install left readable.
-/// On Windows a folder that belongs to another account is refused.
+/// On Windows a folder that belongs to another account is refused. A folder
+/// whose content will be believed is taken with [`private::take`].
 pub(crate) fn private_folder(path: &Path) -> Result<(), Error> {
     #[cfg(windows)]
     crate::private::windows::folder(path)?;
@@ -291,30 +292,69 @@ pub(crate) fn secret(path: &Path, bytes: usize, system: &dyn System) -> Result<S
     Ok(value)
 }
 
+/// A file for a secret or an export, made by this call and private from its
+/// first byte. One that is there under that name is taken away, not opened and
+/// emptied: a file that is there keeps its owner and its permissions, and a
+/// link leads to another place.
+pub(crate) fn new_private_file(path: &Path) -> Result<std::fs::File, Error> {
+    take_away(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    private_file(path)?;
+    Ok(file)
+}
+
+/// Write a secret, or a part of a backup, into a file of its own.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    new_private_file(path)?
+        .write_all(bytes)
+        .map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+}
+
+/// Take away what is under a name this tool is about to write. A folder is
+/// not taken away, and nothing there is nothing to do.
+pub(crate) fn take_away(path: &Path) -> Result<(), Error> {
+    private::entry(path)?;
+    match std::fs::remove_file(path) {
+        Err(source) if source.kind() != std::io::ErrorKind::NotFound => Err(Error::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn write(path: &Path, text: &str, secret: bool) -> Result<(), Error> {
+    if secret {
+        return write_private(path, text.as_bytes());
+    }
     let mut options = std::fs::OpenOptions::new();
     options.create(true).truncate(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(if secret { 0o600 } else { 0o644 });
+        options.mode(0o644);
     }
     let mut file = options.open(path).map_err(|source| Error::Io {
         path: path.to_path_buf(),
         source,
     })?;
-    file.write_all(text.as_bytes())
-        .map_err(|source| Error::Io {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    // `mode` applies only to a file this call creates. A file that was already
-    // there keeps its own mode, so a secret made before this version is made
-    // private again here.
-    if secret {
-        private_file(path)?;
-    }
-    Ok(())
+    file.write_all(text.as_bytes()).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })
 }
 
 /// The compose project install writes.
@@ -851,6 +891,34 @@ mod tests {
             std::fs::read_to_string(plan.answers.install_dir.join("secrets").join("db_password"))
                 .expect("db password");
         assert_eq!(password.trim(), "ab".repeat(24));
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// Another name of the old file, or whoever has it open, keeps the old text.
+    #[test]
+    fn a_secret_is_written_into_a_new_file_and_not_into_the_one_there() {
+        let folder = temp_folder("new-secret");
+        let kept = folder.join("kept");
+        let secret_file = folder.join("database.env");
+        std::fs::write(&kept, "kept").expect("a file");
+        std::fs::hard_link(&kept, &secret_file).expect("a second name");
+        write(&secret_file, "new", true).expect("written");
+        assert_eq!(std::fs::read(&kept).expect("kept"), b"kept");
+        assert_eq!(std::fs::read(&secret_file).expect("secret"), b"new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = secret_file.metadata().expect("secret").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+            std::fs::remove_file(&secret_file).expect("removed");
+            std::os::unix::fs::symlink(&kept, &secret_file).expect("a link");
+            write(&secret_file, "newer", true).expect("in place of the link");
+            assert_eq!(std::fs::read(&kept).expect("kept"), b"kept");
+        }
+        std::fs::remove_file(&secret_file).expect("removed");
+        std::fs::create_dir(&secret_file).expect("a folder in the way");
+        let _ = write(&secret_file, "new", true).expect_err("a folder is not taken away");
+        assert!(secret_file.is_dir());
         std::fs::remove_dir_all(&folder).ok();
     }
 

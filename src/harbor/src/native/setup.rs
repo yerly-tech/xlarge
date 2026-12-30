@@ -50,7 +50,7 @@ impl Native<'_> {
         let pins = ordered(self.pins)?;
         // Every checksum before any folder, so a bad download leaves nothing.
         let bytes = fetch_all(self.fetch, &pins)?;
-        let installed = self.lay_down(&manifest, &pins, &bytes, env)?;
+        let installed = self.lay_down(&manifest, &pins, &bytes, env, false)?;
         // An update lays the files down and restarts in its own step. Install
         // is the one that enables the units.
         let database = pins
@@ -73,41 +73,19 @@ impl Native<'_> {
         Ok(installed)
     }
 
+    /// The programs, the settings and the secrets, in their folders.
+    /// `installed` says that the services are there already: an update.
     pub(super) fn lay_down(
         &self,
         manifest: &ReleaseManifest,
         pins: &[&BinaryPin],
         bytes: &[Vec<u8>],
         env: &Env,
+        installed: bool,
     ) -> Result<Installed, Error> {
         let install = &self.places.install;
         let data = &self.places.data;
-        let private = [install.join("secrets"), env.backup_dir.clone()];
-        for folder in [
-            install.clone(),
-            install.join("bin"),
-            install.join("versions"),
-            install.join("secrets"),
-            data.clone(),
-            data.join("database"),
-            data.join("files"),
-            data.join("caddy"),
-            data.join("logs"),
-            self.places.units.clone(),
-            env.backup_dir.clone(),
-        ] {
-            // Windows creates these two below, with their owner and list set.
-            if cfg!(windows) && private.contains(&folder) {
-                continue;
-            }
-            std::fs::create_dir_all(&folder).map_err(|source| Error::Io {
-                path: folder,
-                source,
-            })?;
-        }
-        for folder in private {
-            install::private_folder(&folder)?;
-        }
+        self.take_folders(env, installed)?;
         self.ensure_user()?;
 
         let version_dir = install.join("versions").join(&manifest.version);
@@ -195,6 +173,38 @@ impl Native<'_> {
             admin_password,
             firewall,
         })
+    }
+
+    /// Make the folders of the installation, and take the private ones before
+    /// anything is written into them.
+    fn take_folders(&self, env: &Env, installed: bool) -> Result<(), Error> {
+        for (folder, holds) in folders(&self.places, &env.backup_dir) {
+            match holds {
+                Some(holds) => private::take(&folder, holds)?,
+                None => std::fs::create_dir_all(&folder).map_err(|source| Error::Io {
+                    path: folder,
+                    source,
+                })?,
+            }
+        }
+        // Taking a folder leaves this account alone on its list. The database
+        // may be running, so the services get theirs back at once. An install
+        // does that when it has made them.
+        if installed && self.places.kind == OsKind::Windows {
+            self.grant_windows()?;
+        }
+        Ok(())
+    }
+
+    /// Refuse a private folder before an action begins, with nothing changed:
+    /// an update puts a flag into the data before it takes the folders.
+    pub(super) fn look_at_folders(&self, env: &Env) -> Result<(), Error> {
+        for (folder, holds) in folders(&self.places, &env.backup_dir) {
+            if let Some(holds) = holds {
+                private::look(&folder, holds)?;
+            }
+        }
+        Ok(())
     }
 
     fn windows_firewall(
@@ -353,7 +363,7 @@ impl Native<'_> {
         Ok(())
     }
 
-    fn grant_windows(&self) -> Result<(), Error> {
+    pub(super) fn grant_windows(&self) -> Result<(), Error> {
         for step in crate::windows_native::acl_steps(&self.places.install, &self.places.data) {
             self.run_step(&step)?;
         }
@@ -391,4 +401,27 @@ impl Native<'_> {
         }
         crate::DEFAULT_DOMAIN.to_string()
     }
+}
+
+/// Every folder of an installation in the order it is made, a private one with
+/// what it holds. On Windows the data is private too: what the parent of a
+/// folder there allows is not this tool's choice, so its owner says whether it
+/// may be used. Elsewhere the data is handed to the service's user.
+pub(super) fn folders(places: &Places, backup_dir: &Path) -> Vec<(PathBuf, Option<Holds>)> {
+    let install = &places.install;
+    let data = &places.data;
+    let services = (places.kind == OsKind::Windows).then_some(Holds::Data);
+    vec![
+        (install.clone(), None),
+        (install.join("bin"), None),
+        (install.join("versions"), None),
+        (install.join("secrets"), Some(Holds::Secrets)),
+        (data.clone(), services),
+        (data.join("database"), services),
+        (data.join("files"), services),
+        (data.join("caddy"), services),
+        (data.join("logs"), None),
+        (places.units.clone(), None),
+        (backup_dir.to_path_buf(), Some(Holds::Backups)),
+    ]
 }
