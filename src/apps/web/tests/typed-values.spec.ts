@@ -1464,7 +1464,7 @@ test("a reconnect sends the sale when a busy sender lets go without a word", asy
   expect(await a.booked()).toBe(1);
 });
 
-test("a tab that is hidden leaves the line for sending, and joins it again when it is shown", async ({ page, context }) => {
+test("a tab that finds another one sending keeps no place in line, and sends its own within seconds", async ({ page, context }) => {
   const a = await openSession(page);
   await page.evaluate(() => {
     Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
@@ -1475,24 +1475,14 @@ test("a tab that is hidden leaves the line for sending, and joins it again when 
   const release = await page.evaluateHandle(() => new Promise<{ now: () => void }>((ready) => {
     void navigator.locks.request("pos-offline", () => new Promise<void>((now) => ready({ now })));
   }));
-  const inLine = () => page.evaluate(async () =>
-    (await navigator.locks.query()).pending?.filter((lock) => lock.name === "pos-offline").length);
-  const show = (hidden: boolean) => page.evaluate((hidden) => {
-    Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
-    document.dispatchEvent(new Event("visibilitychange"));
-  }, hidden);
   await context.setOffline(false);
-  await expect.poll(inLine).toBe(1);
-  // A tab asleep would hold up every tab behind it, so a hidden one waits for
-  // nobody, whatever it is told meanwhile.
-  await show(true);
-  await expect.poll(inLine).toBe(0);
-  await page.evaluate(() => window.dispatchEvent(new Event("online")));
-  await page.waitForTimeout(500);
-  expect(await inLine()).toBe(0);
+  // A tab in line could be stopped by the browser, be given the lock and keep
+  // it from everybody, so nobody is ever in line.
+  for (let look = 0; look < 15; look += 1) {
+    await page.waitForTimeout(100);
+    expect(await page.evaluate(async () => (await navigator.locks.query()).pending?.length)).toBe(0);
+  }
   expect(await a.booked()).toBe(0);
-  await show(false);
-  await expect.poll(inLine).toBe(1);
   await release.evaluate((held) => held.now());
   await expect.poll(a.booked).toBe(1);
   await expect(a.waiting).toHaveCount(0);

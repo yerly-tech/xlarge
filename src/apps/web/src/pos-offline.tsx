@@ -174,15 +174,19 @@ export function PosOffline(props: {
     );
   }
 
-  // Store one line at a time, even while another tab holds the send lock.
+  // One flush after another: a sale stored while a batch is on its way goes in
+  // the next one, and not in a second batch beside the first.
   let flushing: Promise<void> = Promise.resolve();
   let queued = false;
-  // This tab's place in the line for the send lock, and whether the till left.
-  let turn: AbortController | undefined;
-  let gone = false;
-  function giveUpTurn(): void {
-    turn?.abort();
-    turn = undefined;
+  // Another tab was sending. It may have read the store before this sale, and
+  // say nothing when it is done, so this tab asks again soon. It never waits in
+  // line for the lock: a tab the browser stopped would be given it and keep it.
+  let again: number | undefined;
+  function askAgainSoon(): void {
+    again ??= window.setTimeout(() => {
+      again = undefined;
+      if (lineIsUp()) void settle();
+    }, 1_000);
   }
   function settle(): Promise<void> {
     if (queued) return flushing;
@@ -195,34 +199,19 @@ export function PosOffline(props: {
     queued = false;
     if (!spec()) return;
     await storeLine(bag());
-    if (!lineIsUp() || turn || gone) return;
-    if (!navigator.locks) return sendStored();
-    // A hidden tab may be put to sleep, and one asleep would keep its turn
-    // from every tab behind it. It sends only when nobody else is sending.
-    if (document.hidden) {
-      await navigator.locks.request("pos-offline", { ifAvailable: true }, (lock) => (lock ? sendStored() : refresh()));
-      return;
-    }
-    // The current sender may have read the queue before our sale and
-    // release the lock without announcing a change. Keep one turn in line
-    // without making the next storeLine wait for it.
-    const mine = (turn = new AbortController());
-    const over = () => {
-      if (turn === mine) turn = undefined;
-    };
-    void navigator.locks
-      .request("pos-offline", { signal: mine.signal }, () => {
-        over();
-        return sendStored();
-      })
-      .catch(over);
-  }
-
-  async function sendStored(): Promise<void> {
     const named = spec();
     if (!named || !lineIsUp()) return;
     try {
-      const sent = await replay(bag(), (body, key) => send(named.action, body, key));
+      // Leave replay to the current sender. Waiting for a suspended tab
+      // here would also block this tab's next storeLine.
+      const flush = () => replay(bag(), (body, key) => send(named.action, body, key));
+      const sent = await (navigator.locks
+        ? navigator.locks.request("pos-offline", { ifAvailable: true }, (lock) => {
+          if (lock) return flush();
+          askAgainSoon();
+          return 0;
+        })
+        : flush());
       if (sent) queueChanged();
       else await refresh();
     } catch {
@@ -254,10 +243,7 @@ export function PosOffline(props: {
     void settle();
   };
   const down = () => setOnline(false);
-  const shown = () => {
-    if (document.hidden) giveUpTurn();
-    else if (lineIsUp()) void settle();
-  };
+  const shown = () => !document.hidden && lineIsUp() && settle();
   // Whatever this page last read: a till that closed may have left a sale in
   // the store without a word to the others.
   const retry = window.setInterval(() => {
@@ -267,9 +253,8 @@ export function PosOffline(props: {
   window.addEventListener("online", up);
   window.addEventListener("offline", down);
   onCleanup(() => {
-    gone = true;
-    giveUpTurn();
     clearInterval(retry);
+    clearTimeout(again);
     document.removeEventListener("visibilitychange", shown);
     window.removeEventListener("online", up);
     window.removeEventListener("offline", down);
