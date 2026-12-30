@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { errors, expect, test, type Locator, type Page } from "@playwright/test";
 
 // The action resolves the reporting period on the workspace
 // clock. The runner and the browser may both be on a different day.
@@ -393,7 +393,17 @@ export async function unfold(target: Locator): Promise<Locator> {
 }
 
 /** Press a button the way a person does: on a phone a page header's
- *  buttons after the first are in its menu, opened first (`unfold`). */
+ *  buttons after the first are in its menu, opened first (`unfold`). A screen
+ *  read again closes the menu, also between the opening and the press: then it
+ *  is opened again, until the button was pressed or the test's time is up. */
 export async function press(target: Locator): Promise<void> {
-  await (await unfold(target)).click();
+  for (;;) {
+    const button = await unfold(target);
+    try {
+      return await button.click({ timeout: 15_000 });
+    } catch (error) {
+      // Not pressed in that time. Anything else is the walk's own failure.
+      if (!(error instanceof errors.TimeoutError)) throw error;
+    }
+  }
 }

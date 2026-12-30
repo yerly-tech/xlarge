@@ -4241,10 +4241,12 @@ async fn a_service_billed_by_two_people_at_once_keeps_one_bill() -> Result<()> {
     Ok(())
 }
 
-/// The ledger beside purchase, and purchase's answer wired into invoice's
-/// port, as the server mounts them.
+/// The ledger beside purchase, and purchase's answers wired into invoice's
+/// ports, as the server mounts them.
 async fn with_the_books(world: &mut World) -> Result<()> {
     xlarge_module_invoice::purchases::wire(&xlarge_module_purchase::bought::RECEIPTS);
+    // Purchase's own bills, by the name the walks of a shared run wire.
+    xlarge_module_invoice::intercompany::wire(&crate::intercompany_issued::Meanwhile);
     xlarge_platform::entitlement::grant(&world.db, "acme", "accounting", None, None).await?;
     xlarge_platform::entitlement::grant(&world.db, "acme", "invoice", None, None).await?;
     xlarge_module_accounting::migrate(&world.handle).await?;

@@ -23,7 +23,7 @@ use crate::frozen::{World, d, draft, issue, ready};
 /// What somebody else does while this invoice is being issued, by its id.
 static MEANWHILE: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
 
-struct SomebodyElse;
+pub struct SomebodyElse;
 
 impl Bills for SomebodyElse {
     fn with_issue<'a>(

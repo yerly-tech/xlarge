@@ -37,6 +37,9 @@ async fn ready() -> Result<World> {
 }
 
 async fn ready_in(currency: &str) -> Result<World> {
+    // The workspace has purchase, so an issue asks purchase about the other
+    // company's bill, as the server wires it.
+    xlarge_module_invoice::intercompany::wire(&crate::issuing::SomebodyElse);
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
