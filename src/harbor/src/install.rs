@@ -323,6 +323,37 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
         })
 }
 
+/// Flush a file to its drive, as far as the drive can be asked.
+pub(crate) fn flush(file: &std::fs::File) -> std::io::Result<()> {
+    match file.sync_all() {
+        #[cfg(target_os = "macos")]
+        Err(refused) if refused.raw_os_error().is_some_and(is_no_full_flush) => plain_flush(file),
+        flushed => flushed,
+    }
+}
+
+/// macOS is asked to empty the drive's own cache too (`F_FULLFSYNC`), which a
+/// network share may not know: ENODEV, ENOTTY, ENOTSUP or EOPNOTSUPP.
+#[cfg(target_os = "macos")]
+fn is_no_full_flush(errno: i32) -> bool {
+    matches!(errno, 19 | 25 | 45 | 102)
+}
+
+// unsafe_code: the standard library offers the full flush alone on macOS.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn plain_flush(file: &std::fs::File) -> std::io::Result<()> {
+    unsafe extern "C" {
+        fn fsync(file: std::os::fd::RawFd) -> i32;
+    }
+    // SAFETY: the descriptor belongs to `file`, which is open for the call.
+    if unsafe { fsync(std::os::fd::AsRawFd::as_raw_fd(file)) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 /// Write a private file in one step: under a name beside it, flushed, then
 /// renamed. Whoever is stopped half way leaves the file that was there.
 pub(crate) fn replace_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
@@ -330,7 +361,7 @@ pub(crate) fn replace_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
     name.push(".part");
     let beside = path.with_file_name(name);
     let mut file = new_private_file(&beside)?;
-    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    let written = file.write_all(bytes).and_then(|()| flush(&file));
     drop(file);
     written
         .and_then(|()| std::fs::rename(&beside, path))
@@ -545,6 +576,24 @@ mod tests {
     use crate::manifest::{Images, PinnedImage};
     use crate::plan::Language;
     use std::cell::RefCell;
+
+    /// A share that knows no full flush gets the plain one, and any other
+    /// refusal is still told.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_is_flushed_as_far_as_its_drive_can_be_asked() {
+        let (no_space, broken, denied) = (28, 5, 13);
+        assert!(![no_space, broken, denied].into_iter().any(is_no_full_flush));
+        let path = std::env::temp_dir().join(format!("harbor-flush-{}", std::process::id()));
+        let file = std::fs::File::create(&path).expect("file");
+        flush(&file).expect("the full flush");
+        // This one refuses the full flush, and takes the plain one.
+        let asked = std::fs::File::options().write(true).open("/dev/null");
+        let asked = asked.expect("the null device");
+        asked.sync_all().expect_err("the full flush alone");
+        flush(&asked).expect("the plain flush");
+        std::fs::remove_file(&path).ok();
+    }
 
     fn manifest() -> ReleaseManifest {
         ReleaseManifest {

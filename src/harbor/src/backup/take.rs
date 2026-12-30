@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::Error;
 use crate::docker::Docker;
+use crate::install::flush;
 use crate::private::{self, Held, Holds, Whose};
 
 use super::model::Backup;
@@ -146,10 +147,10 @@ pub(super) fn sync_file(path: &Path) -> std::io::Result<()> {
             std::fs::set_permissions(path, writable)?;
             let file = std::fs::File::options().write(true).open(path);
             std::fs::set_permissions(path, original)?;
-            return file?.sync_all();
+            return flush(&file?);
         }
     }
-    std::fs::File::options().write(true).open(path)?.sync_all()
+    flush(&std::fs::File::options().write(true).open(path)?)
 }
 
 #[cfg(not(windows))]
