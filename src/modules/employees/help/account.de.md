@@ -11,7 +11,7 @@ Damit eine Person Laborergebnisse erfassen kann, muss ihr Anmeldekonto mit ihrer
 ## So geht es
 1. Öffnen Sie im Menü unter **Organisation** den Eintrag **Konten ohne Karte**. Hier stehen Konten, die sich anmelden können, aber keine Karte haben oder Ausgeschiedenen gehören.
 2. Öffnen Sie die Karte der Person über **Mitarbeiter**, klicken Sie auf **Konto verknüpfen**, wählen Sie das **Konto** und bestätigen Sie.
-3. Scheidet die Person aus, klicken Sie auf ihrer Karte auf **Als ausgeschieden markieren** und tragen den Tag unter **Ausgeschieden** ein.
+3. Eine Führungskraft oder der Inhaber wählt auf der Karte **Als ausgeschieden markieren** und gibt das Datum unter **Ausgeschieden** ein. Ist eine zweite Freigabe erforderlich, bleibt die Karte bis dahin offen.
 
 ## Gut zu wissen
 - Konten verknüpft nur der Inhaber, in seiner eigenen Sitzung. Ein Konto gehört zu höchstens einer Karte.

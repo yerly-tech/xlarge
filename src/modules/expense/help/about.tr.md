@@ -11,14 +11,14 @@ asks = ["taksi ve otel masrafımı beyan etmek", "kendi beyanımı neden onaylay
 ## Nasıl yapılır
 1. **Hesap** grubundan **Masraflarım**'ı açın ve **Yeni beyan**'a basın. **Ne için** ve **Ay** yazın, **Yeni beyan**'a basın.
 2. Beyanın ekranında **Masraf ekle**'ye basın: **Gün**, **Tür**, KDV dahil **Ödenen tutar**, **KDV** oranı, **Not** ve **Fiş**'in fotoğrafı ya da PDF'i. Kaç masraf varsa ekleyin.
-3. Çalışma alanında bir asistan varsa **Fiş oku**, fişin fotoğrafını alır ve masrafı sizin yerinize yazar: bulduğu gün, tutar ve KDV, **Fişten okundu** işaretiyle. Açıp kontrol edin; bir şeyi değiştirince işaret kalkar.
+3. Çalışma alanınızın kendi asistanı varsa **Fiş oku** ile fişin fotoğrafını yükleyin. **Fişten okundu** işaretli masrafı kontrol edin. Tarih okunamazsa bugünün tarihi yazılır. KDV boş kalabilir. Masrafı değiştirince işaret kalkar.
 4. **Gönder**'e basın. Bundan sonra masrafları değişmez ve yöneticilere haber verilir.
 5. Bir yönetici ya da sahip **Ticari** gruptan **Masraf beyanları**'nı açar, beyanı açar ve **Onayla**'ya basar ya da **Neden** yazarak **Geri gönder**'e basar. Geri gönderilen beyan yeniden taslaktır: düzeltip yeniden gönderin.
 6. Para ödenince **Ödendi olarak kaydet**'e basar ve ödendiği hesabı yazar: kasa için 100, banka için 102.
 
 ## Bilmekte yarar var
 - Kimse kendi beyanını onaylayamaz; yönetici ya da sahip de olsa onayı bir başkası verir.
-- Onaylanınca her türün masrafları kendi hesabına (sahip **Masraf türleri**'nde başka demedikçe 770), KDV 191'e, size borç 335'e gider. Ödenince 335, ödendiği hesaba karşı kapanır. Kayıtlar yevmiyeye gecenin muhasebeleştirmesiyle geçer.
+- Onaylanınca her türün masrafları kendi hesabına (sahip ya da yönetici **Masraf türleri**'nde değiştirmedikçe 770), KDV 191'e, size borç 335'e gider. Ödenince 335, ödendiği hesaba karşı kapanır. Kayıtlar yevmiyeye gecenin muhasebeleştirmesiyle geçer.
 - Buradan para ödenmez: **Ödendi olarak kaydet**, işletmenin bankadan ya da nakit ödediğini söyler.
 - Bir beyan hiç silinmez, ödenmiş olan olduğu gibi kalır. Bir masrafın notu sizindir; hesabınız silinirse onunla gider.
-- Bir yönetici, onaylanmış ya da ödenmiş bir beyanı müşteriye yeniden faturalar. Her masraf, o müşterinin açık satış siparişine (onaylı ve henüz faturalanmamış) bir satır olur. Birden çok açık sipariş varsa hangisi seçilir. Açık sipariş yoksa satırlar yeni bir taslak faturaya yazılır. Satırın tutarı masrafın KDV'siz halidir ve KDV'si türün yeniden fatura ürününündür. Önce türde **Yeniden fatura ürünü**'nü seçin. KDV, satış satırında yine değiştirilebilir. İkinci tıklama bir şey daha yazmaz.
+- Sahip ya da yönetici, onaylanan beyanda ödemeyi kaydetmeden önce **Müşteriye yeniden faturala**'ya basabilir. Önce her masraf türünde **Yeniden fatura ürünü** alanına ürün kodunu yazın. Her masraf için KDV hariç tutar ve ürünün satış KDV'si kullanılır. Müşteri kodunu girin. XL masrafları henüz faturalanmamış onaylı siparişe ekler. Birden çok sipariş uygunsa sipariş numarasını da girin. Böyle bir sipariş yoksa XL taslak fatura açar. Aynı beyan ikinci kez faturalanamaz.

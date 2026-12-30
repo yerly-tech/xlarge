@@ -3,17 +3,17 @@ id = "appointment.about"
 module = "appointment"
 lang = "en"
 title = "Appointments: types, slots and bookings"
-screens = ["appointment.list", "appointment.appointment", "appointment.types", "appointment.type", "appointment.portal_appointments", "appointment.portal_book", "appointment.portal_slot"]
+screens = ["appointment.list", "appointment.appointment", "appointment.types", "appointment.type", "appointment.portal_appointments", "appointment.portal_appointment", "appointment.portal_book", "appointment.portal_slot"]
 asks = ["book an appointment for a customer", "let customers book online", "the customer did not come", "how many places are left at ten"]
 +++
-An **appointment type** is a kind of visit, like a sample drop-off: how many **Minutes**, **How many at once**, its **Days** and its hours. Its slots are its hours cut into its length.
+A visit such as a sample drop-off has a set length. Open its type and check **Places left** under **Today's slots**.
 
 ## How to do it
-1. Under **Appointment types** press **New type**: a **Name**, the **Minutes**, **How many at once**, the **Days** (1-5 is Monday to Friday; the working days if you leave it empty), **From** and **Until**.
-2. Open **Appointments** in the **Commercial** group and press **New appointment**: the **Type**, the **Customer**, when it **Starts** (one of the type's slots) and **Who takes it**.
+1. A manager or the owner can choose **New type** under **Appointment types**. Enter **Name**, **Minutes**, **How many at once**, **From** and **Until**. For **Days (1 Monday to 7 Sunday)** enter 1-5 for Monday to Friday or leave it blank for working days.
+2. Open **Appointments** in the **Commercial** group and press **New appointment**: the **Type**, the **Customer**, and when it **Starts** (one of the type's slots). **Who takes it** is optional.
 3. On the appointment: **Mark done**, **Did not come**, or **Cancel** it; a cancelled one frees its place.
 
 ## Customers booking themselves
 - Tick **Customers may book it** on a type, and the owner turns on **Customers book in the portal**.
-- A customer following their link then sees **Book an appointment** with the free times of the next two weeks, books one, and sees it under **My appointments**, where they may cancel it up to the hours the owner sets (24 unless changed).
+- Under **Book an appointment**, customers choose a free time in the next two weeks and press **Book this time**. To cancel, open the booking under **My appointments** and press **Cancel my appointment**. Give at least 24 hours' notice unless the owner sets a different limit.
 - A customer sees only their own appointments, never who takes them or what the staff noted.

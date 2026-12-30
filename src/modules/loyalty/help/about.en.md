@@ -6,10 +6,10 @@ title = "How loyalty works"
 screens = ["loyalty.programs", "loyalty.cards", "loyalty.codes"]
 asks = ["how does a customer earn points", "how do I issue a gift card", "where is a code used"]
 +++
-A loyalty program says what a customer gets: points for every kuruş spent, a free quantity for a quantity bought, a per cent discount, a gift card or an e-wallet balance.
+Under **Loyalty programs**, choose **Add a program**. For a gift card, choose **Gift card**.
 
-Issue a card on **Loyalty cards** when a customer joins. A points card follows a customer and earns on every confirmed order and every completed till sale. A gift card or an e-wallet is topped up in whole kuruş and pays at the till.
+On **Loyalty cards**, choose **Issue a card**. Enter the **Code** and choose the **Program**. Match **Card kind** to the program. For a gift card or e-wallet, enter the starting balance in whole kuruş. You cannot top up on screen yet.
 
-Issue a code on **Loyalty codes** when a campaign runs. A code that says once only is spent once: the database refuses the second use even if two tills press it at the same moment.
+For points, select the customer. Confirmed orders and completed till sales for that customer earn points on their oldest active points card with that company.
 
-Present a code on a quote, an order or a till sale with `loyalty.apply`. The document's own module writes the discount, and the card's history records what happened.
+Under **Loyalty codes**, choose **Issue a code**. A code marked **Once only** works once. On an open till sale, enter the code or code on the gift card or e-wallet and press **Apply**.

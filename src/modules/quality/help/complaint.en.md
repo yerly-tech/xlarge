@@ -21,4 +21,4 @@ A customer's complaint is recorded, taken through step by step, and every contac
 - Once closed or rejected, nothing about a complaint changes.
 - Only an Owner or a Manager can reject a complaint.
 - A logged contact is never changed or deleted.
-- The list shows new complaints first; for others, choose a **State** and press **Show**.
+- The list opens with complaints still in progress, newest first. To filter, choose a **State** and press **Show**.

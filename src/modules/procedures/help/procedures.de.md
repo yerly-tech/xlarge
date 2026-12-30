@@ -9,10 +9,10 @@ asks = ["ein Verfahren öffnen", "wer eine Ausführung freigeben darf", "ob eine
 Ein **Verfahren** ist eine nummerierte Liste von Schritten, jeder mit einer Prüfung. Eine **Ausführung** ist ein Lauf einer aktiven Fassung.
 
 ## So geht es
-1. **Verfahren öffnen** drücken. Jeden Schritt als `Anweisung | Prüfung` schreiben, eine Zeile je Schritt.
-2. Es öffnen und **Aktivieren** drücken. Ein aktives Verfahren nimmt keine weiteren Schritte an. **Neue Fassung** öffnet die nächste Fassung als Entwurf und kopiert die Schritte.
-3. **Starten** drücken. Jede Prüfung eintragen, dann **Abschließen** drücken.
-4. Eine andere Person drückt **Prüfen**, dann **Freigeben**.
+1. Wählen Sie unter **Verfahren** die Schaltfläche **Verfahren öffnen**. Geben Sie Code und Name ein. Schreiben Sie unter **Schritte** je eine Zeile mit einem senkrechten Strich zwischen Anweisung und Prüfung, etwa **Probe wiegen | Gewicht eingetragen**.
+2. Im Entwurf **Aktivieren** drücken. Ein aktives Verfahren nimmt keine weiteren Schritte an. **Neue Fassung** öffnet die nächste Fassung als Entwurf und kopiert die Schritte.
+3. Klicken Sie auf **Starten**. Wer die Ausführung startet, gibt für jeden Schritt mit **Prüfung eintragen** Nummer und Ergebnis ein und klickt dann auf **Abschließen**.
+4. Eine andere Person öffnet den Eintrag unter **Ausführungen** und klickt auf **Prüfen**, dann auf **Freigeben**.
 
 ## Gut zu wissen
 - Wer die Ausführung gemacht hat, darf sie nicht prüfen und nicht freigeben.

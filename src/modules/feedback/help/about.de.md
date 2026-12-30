@@ -9,14 +9,14 @@ asks = ["einen Vorschlag ohne meinen Namen senden", "wer liest die Vorschläge",
 Ein **Vorschlag** wird mit Ihrem Namen oder ohne gesendet. Eine **Umfrage** sind einige Fragen, zwischen zwei Tagen offen, die jede Person einmal beantwortet.
 
 ## So geht es
-1. Öffnen Sie **Vorschläge** in der Gruppe **Organisation**. **Vorschlagen** sendet mit Ihrem Namen; **Ohne Namen vorschlagen** behält nichts davon, wer ihn gesendet hat.
+1. Öffnen Sie **Vorschläge** unter **Organisation**. Wählen Sie **Vorschlagen** und **Senden** für einen Vorschlag mit Namen oder **Ohne Namen vorschlagen** und **Ohne Namen senden**.
 2. Eine prüfende Person öffnet einen Vorschlag, drückt **Aufgreifen**, dann **Annehmen** oder **Ablehnen** mit Begründung. Wer ihn mit Namen gesendet hat, wird benachrichtigt.
 3. Der Inhaber benennt Prüfende unter **Prüfende**; der Inhaber prüft immer.
-4. Eine Führungskraft erstellt unter **Umfragen** mit **Neue Umfrage** eine Umfrage: eine Frage pro Zeile, `Skala: …` (eins bis fünf), `Auswahl: … | eins | zwei` oder `Text: …`, und die Tage, an denen sie offen ist.
+4. Eine Führungskraft erstellt unter **Umfragen** mit **Neue Umfrage** eine Umfrage: eine Frage pro Zeile, Skala: … (eins bis fünf), Auswahl: … | eins | zwei oder Text: …, und die Tage, an denen sie offen ist.
 5. Alle beantworten eine offene Umfrage einmal auf ihrem Bildschirm. Ihre Ergebnisse sieht eine Führungskraft, sobald fünf geantwortet haben.
 
 ## Gut zu wissen
-- Ohne Namen heißt nichts: weder Ihr Konto noch woher Sie gesendet haben, in keinem Protokoll. Deshalb sehen Sie ihn nicht wieder und erfahren nicht, was daraus wurde.
-- Umfrageantworten tragen nie einen Namen, und niemand kann sagen, welche wessen sind; dass Sie geantwortet haben, wird getrennt behalten, damit Sie nur einmal antworten.
-- Eine Umfrage hat höchstens zwölf Fragen. **Schließen** beendet sie sofort; ihre Antworten bleiben.
-- Eine offene Umfrage ist ein Link, den jeder ohne Konto beantwortet. Sie fragt nichts außer den Antworten, stoppt nach vierzig Antworten am Tag, zeigt eine Frage erst nach einer gewählten Antwort und gibt eine Bescheinigung, wenn die Punktzahl reicht.
+- Ein Vorschlag ohne Namen erscheint nicht in Ihrer eigenen Liste. Sie erhalten dazu keine Nachrichten.
+- Umfrageantworten werden ohne Namen gespeichert. Die Teilnahme wird getrennt erfasst, damit jede Person nur einmal antwortet.
+- Eine Umfrage hat höchstens zwölf Fragen. Eine Führungskraft oder der Inhaber kann sie mit **Schließen** sofort beenden. Die Antworten bleiben erhalten.
+- Mitarbeiterumfragen haben keinen öffentlichen Link. Öffentliche Umfragen nehmen täglich bis zu vierzig Antworten an. Sie können hier noch keine anlegen.

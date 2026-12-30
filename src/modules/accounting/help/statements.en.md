@@ -10,12 +10,12 @@ The trial balance, balance sheet, income statement and partner statement are wor
 
 ## How to do it
 1. In the menu, under **Commercial**, open **Trial balance**. Choose the **From** and **To** days and click **Show**. Every account that moved in that range is listed with its debits, credits and balance.
-2. Open **Balance sheet**, choose a day under **On** and click **Show**. Assets, liabilities and equity appear as of that day, with the result of the year.
+2. Open **Balance sheet**, choose a day under **On** and click **Show**. Assets, liabilities and equity appear as of that day, with the result up to that day.
 3. On **Income statement**, choose a range of days; income, expenses and the net result are listed.
 4. On **Partner statement**, choose the **Partner** and a range of days and click **Show**. It opens with the opening balance, shows the balance after each movement, and ends with the closing balance.
 
 ## Good to know
 - Totals are the last rows of each table.
 - The opening balance is worked out from the movements before the first day chosen.
-- A partner statement's closing balance equals the partner's balance in the ledger, which is also shown on the partner's screen.
+- The closing balance is for the last day chosen in the selected ledger. The partner's own screen shows today's VUK balance.
 - The statements hold only documents already posted. A newly issued invoice shows here once it is posted at night; to post it sooner, click **Post now** on the **Ledger check** screen.

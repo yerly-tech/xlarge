@@ -12,11 +12,11 @@ asks = ["bir işi iki kişiye vermek", "kendi işimi neden kapatamıyorum", "han
 1. **Ana iş süreçleri** grubundan **İş emirleri**'ni açın ve **Yeni iş emri**'ne basın. **Başlık**, **Tür**, **Son gün** ve **Kişi** verin, **Yeni iş emri**'ne basın. O kişiye zil üzerinden haber verilir.
 2. İşin ekranında, işin verildiği kişi **Başla**'ya basar; iş bitince **Kapatılmasını iste**'ye basıp **Ne yapıldı**'yı yazar.
 3. Sonra bir yönetici ya da sahip **Onayla ve kapat**'a basar ya da bir **Gerekçe** ile **Geri gönder**'e basar; işin kişilerine haber verilir.
-4. **Bir kişiye daha ver** ve **Birini çıkar** işin kime verildiğini değiştirir; her kişiye haber verilir. **İşi iptal et** işi bir gerekçeyle durdurur.
+4. Sahip ya da yönetici **Bir kişiye daha ver** veya **Birini çıkar** ile görevlendirmeyi değiştirir. İlgili kişiye haber verilir. İptal için sahip ya da yönetici **İşi iptal et**'e basıp gerekçeyi yazar.
 
 ## Bilmekte yarar var
 - Kapatılmasını isteyen onaylayamaz: bir yönetici kendi işinin kapatılmasını istediğinde de başka bir yönetici ya da sahip onaylar.
-- Son günü bugünden önce olup henüz kapanmamış bir iş listede **Gecikmiş** gösterilir ve ilk ekranda sayılır.
+- Son günü geçmiş iş, kapatılmadıysa veya iptal edilmediyse listede **Gecikmiş** olarak görünür ve ilk ekranda sayılır.
 - Bir kişinin yapılacak işleri personel kartında görünür.
-- İşin ekranında **Uygunsuzluk bağla**, **Olay bağla** ya da **Şikâyet bağla**, işin karşıladığı bir kalite kaydını adlandırır; kayıt işte listelenir.
+- Kalite modülünü kullanıyorsanız iş kapanmadan ya da iptal edilmeden önce **Uygunsuzluk bağla**, **Olay bağla** veya **Şikâyet bağla** ile ilgili kaydı seçin. Kayıt iş emrinde görünür.
 - Kapanmış ya da iptal edilmiş bir iş olduğu gibi saklanır ve asla silinmez.

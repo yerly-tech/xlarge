@@ -10,12 +10,12 @@ Summen- und Saldenliste, Bilanz, Gewinn- und Verlustrechnung und der Kontoauszug
 
 ## So geht es
 1. Öffnen Sie im Menü unter **Kaufmännisch** die **Summen- und Saldenliste**. Wählen Sie **Von** und **Bis** und klicken Sie auf **Anzeigen**. Jedes in diesem Zeitraum bewegte Konto erscheint mit Soll, Haben und Saldo.
-2. Öffnen Sie die **Bilanz**, wählen Sie einen **Stichtag** und klicken Sie auf **Anzeigen**. Aktiva, Verbindlichkeiten und Eigenkapital erscheinen zu diesem Tag, mit dem Jahresergebnis.
+2. Öffnen Sie die **Bilanz**, wählen Sie einen **Stichtag** und klicken Sie auf **Anzeigen**. Aktiva, Verbindlichkeiten und Eigenkapital erscheinen zu diesem Tag, mit dem Ergebnis bis zu diesem Tag.
 3. In der **Gewinn- und Verlustrechnung** wählen Sie einen Zeitraum; Ertrag, Aufwand und Nettoergebnis werden aufgelistet.
 4. Im **Kontoauszug Geschäftspartner** wählen Sie den **Geschäftspartner** und einen Zeitraum und klicken auf **Anzeigen**. Er beginnt mit dem Anfangssaldo, zeigt den Saldo nach jeder Bewegung und endet mit dem Endsaldo.
 
 ## Gut zu wissen
 - Die Summen stehen in den letzten Zeilen jeder Tabelle.
 - Der Anfangssaldo ergibt sich aus den Bewegungen vor dem ersten gewählten Tag.
-- Der Endsaldo des Kontoauszugs entspricht dem Saldo des Partners in der Buchhaltung, der auch auf der Seite des Partners steht.
+- Der Endsaldo gilt für den letzten gewählten Tag im gewählten Ledger. Auf der Seite des Geschäftspartners steht der heutige VUK-Saldo.
 - Die Berichte enthalten nur gebuchte Belege. Eine neue Rechnung erscheint hier, sobald sie nachts gebucht ist; früher geht es mit **Jetzt buchen** auf der Seite **Buchungsprüfung**.

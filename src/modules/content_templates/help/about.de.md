@@ -10,10 +10,10 @@ Ein **Textbaustein** ist ein Text, den Sie immer wieder brauchen — Angebotsbed
 
 ## So geht es
 1. Öffnen Sie **Textbausteine** in der Gruppe **System** und klicken Sie auf **Neuer Textbaustein**: **Titel**, **Wofür** (ein Angebot, eine Rechnung, ein Partner...), **Sprache** und **Text**.
-2. Platzhalter in geschweiften Klammern: `{quote.partner}`, `{quote.code}`, `{today}`. Der Bildschirm des Textes nennt alle Platzhalter seiner Art.
-3. In einem Angebot die Notiz öffnen und unter **Textbaustein einfügen** wählen: Der Text wird mit den Angaben des Angebots eingefügt.
+2. Platzhalter in geschweiften Klammern: {quote.partner}, {quote.code}, {today}. Der Bildschirm des Textes nennt alle Platzhalter seiner Art.
+3. Klicken Sie im Angebotsentwurf auf **Notiz** und wählen Sie unter **Textbaustein einfügen** einen Text. Prüfen Sie ihn, bevor Sie das Feld verlassen.
 
 ## Gut zu wissen
 - Ein Platzhalter, den die Art nicht hat, wird beim Speichern abgelehnt.
 - Ein Platzhalter, den nichts füllt — ein Angebot ohne Gültigkeitstag —, bleibt wie geschrieben, und der Bildschirm nennt ihn, damit Sie ihn von Hand ergänzen.
-- Gespeichert wird erst, wenn Sie den Datensatz speichern, zu dem das Feld gehört.
+- Beim Verlassen des Felds wird die geänderte Notiz gespeichert.

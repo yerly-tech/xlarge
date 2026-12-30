@@ -6,14 +6,14 @@ title = "Başka bir ERP'den içe aktarma"
 screens = ["erp_import.load"]
 asks = ["başka bir ERP'den dışa aktarımı nasıl yüklerim"]
 +++
-Başka bir ERP'den içe aktarma, sahibinin başka bir sistemden aldığı dışa aktarım için ekranıdır: CSV, .xls veya .xlsx dosyaları, o sistemin kendi sütun ve alan adları, fatura PDF'lerinin zip dosyası ve kaydedilmiş bir JSON-RPC `search_read` yanıtı. Carileri, ürünleri, hesap planını, faturaları, PDF'leri ve açılış bakiyelerini ekleyin. Açılış gününü yazın. Gün dosyada yoktur.
+Sahip başka bir sistemden carileri, ürünleri, hesap planını, faturaları, fatura PDF'lerini ve açılış bakiyelerini aktarabilir.
 
 ## Nasıl yapılır
 1. **Başka bir ERP'den içe aktarma** ekranını açın.
 2. Her dışa aktarımı ekleyin. Bir hesap tablosu CSV, .xls veya .xlsx olur. Fatura PDF'leri tek bir zip dosyasıdır.
-3. **Açılış günü**nü yazın.
+3. Açılış bakiyelerini aktarıyorsanız **Açılış günü** alanını doldurun.
 4. **Deneme**ye basın. Oluşturulacak, kalacak, reddedilecek veya atlanacak olanı listeler ve hiçbirini yazmaz.
-5. **Yükle**ye basın. Yalnızca aynı dosyaların o denemesinin kabul ettiğini yazar.
+5. **Yükle**'ye basıp onaylayın. XL son denemedeki dosyaları aktarmadan önce yeniden denetler.
 
 ## Bilmekte yarar var
 - Yalnızca sahip deneme yapabilir ve yükleyebilir. Yetki devri varken olmaz.
@@ -24,5 +24,5 @@ Başka bir ERP'den içe aktarma, sahibinin başka bir sistemden aldığı dışa
 - Cari, müşteri ya da hem müşteri hem satıcı olmalıdır. Deneme, bu aktarımın oluşturacağı carileri de denetler.
 - Fatura kendi numarasını korur. Numara en çok 40 karakterden oluşur. A–Z arası büyük harfler, rakam, nokta, tire ve eğik çizgi kullanılabilir. İlk karakter harf ya da rakam olmalıdır. Deneme, şirkette ya da dosyada daha önce kullanılan numaraları reddeder.
 - Deneme, tarihi bugünden sonra olan kısmen ödenmiş faturaları reddeder. Çalışma alanının vergi ve yuvarlama ayarlarına göre satırların toplamı fatura tutarıyla uyuşmuyorsa faturayı da reddeder.
-- Üç hane ve noktalardan oluşmayan bir hesap kodu reddedilir. Yeniden yazılmaz.
+- Hesap kodu üç rakamla başlar. Sonraki harf veya rakam gruplarını noktayla ayırın. Geçersiz kodlar reddedilir.
 - Hesap tablosunda kod, vergi numarası, barkod ve telefon sütunlarını metin olarak tutun. Hesap tablosunun sayı olarak sakladığı bir değer baştaki sıfırlarını çoktan kaybetmiştir.

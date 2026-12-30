@@ -11,7 +11,7 @@ Bayi, ürünlerinizi satan cari hesaplarınızdan biridir. Bayilerinizin hangi �
 ## Nasıl yapılır
 1. Menüde **Ticari** altında **Bayiler**'i açın ve **Bayi yap**'a tıklayın. **Cari**'yi, **Kademe**'sini, **Bölge**'sini ve isterseniz bir **Kredi limiti** seçin.
 2. **Bayi kataloğu**'nu açın ve **Ürün aç**'a tıklayın: ürünü seçin, KDV'den önceki **Bayi fiyatı**'nı yazın ve **KDV oranı**'nı seçin.
-3. **Kademeler** altında **Kademe indirimini belirle**'ye tıklayarak gümüş, altın ya da platin bayinin katalog fiyatından ne kadar indirim alacağını yazın.
+3. Yönetici veya çalışma alanı sahibi **Kademeler** altında ilgili kademenin **İndirim (%)** değerine tıklayıp indirimi girer.
 4. Bayiyi açın ve **Davet oluştur**'a tıklayın. Gösterilen kodu çalışma alanınızın adresiyle birlikte bayiye verin: ikisini de Yerly işletmelerine yazarlar.
 5. Yazdıklarında bağlantı işletmelerinin adıyla **Bağlı** görünür. Siparişleri **Bağlantıdan gelen siparişler** altında ve taslak satış siparişleri olarak görünür.
 
@@ -19,7 +19,7 @@ Bayi, ürünlerinizi satan cari hesaplarınızdan biridir. Bayilerinizin hangi �
 - Kod 72 saat içinde bir kez geçerlidir ve yalnız oluşturulduğunda gösterilir. Yeni bir davet, henüz kullanılmamış olanın yerini alır.
 - Bayinin fiyatı, katalog fiyatından kademe indiriminin düşülmüş hâlidir; bayi kendi fiyatını asla gönderemez.
 - Bayiyi kredi limitinin üstüne çıkaracak bir sipariş reddedilir ve bayiye ne kadar kaldığı söylenir. Bayinin borcu, açık faturaları ile henüz faturalanmamış siparişleridir.
-- **Bağlantıyı bitir** bayinin işletmesini hemen durdurur. Bayiyi arşivlemek de geri alınana kadar aynı şeyi yapar.
+- **Bağlantıyı bitir** bu bağlantıdan sipariş almayı durdurur. Arşivleme, bayiyi geri alana kadar erişimi durdurur.
 - Bir ürünü kapatmak onu katalogdan ve yeni siparişlerden çıkarır; fiyatı yeniden açtığınızda kullanılmak üzere kalır.
 - **Herkese açık listede** kutusunu işaretlemek bayinin adını, şehrini ve kademesini herkese açık listeye koyar. Listede harita yoktur. Arşivlenen ya da işaretlenmeyen bayi orada yoktur. Sayfada fiyat yoktur.
-- Siteden gelen yeni bir talep önce o ülkenin, sonra şehir ya da ilin bayisine, sonra daha yüksek kademede ve daha az açık talebi olana sunulur. Siz bir bayi de seçebilirsiniz. Bayi portalda kabul eder ya da reddeder.
+- Siteden gelen talep aynı ülkedeki bir bayiye iletilebilir. Şehir veya il, kademe ve açık talepler seçimi etkiler. Bayi portalda kabul veya ret yanıtı verebilir. Ekranda henüz talep için bayi seçemezsiniz.

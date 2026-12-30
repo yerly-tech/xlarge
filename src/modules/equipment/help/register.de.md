@@ -6,11 +6,11 @@ title = "Ein Gerät erfassen"
 screens = ["equipment.list", "equipment.form", "equipment.item"]
 asks = ["neues Messgerät ins Inventar aufnehmen", "altes Gerät ausmustern", "Seriennummer eines Geräts hinterlegen"]
 +++
-Alle Geräte des Labors stehen in einem Verzeichnis. Kalibrierung, Wartung und Ergebniserfassung wählen ein Gerät immer daraus. Wer das Labor oder seine Wartung betreut, erfasst die Geräte.
+Erfassen Sie hier Ihre Geräte, damit Sie sie für Kalibrierung und Wartung auswählen können.
 
 ## So geht es
-1. Öffnen Sie im Menü unter **Labor** den Eintrag **Geräte** und klicken Sie auf **Gerät hinzufügen**.
-2. Tragen Sie den **Code**, der auf dem Gerät steht, und den **Namen** ein. Bei Bedarf füllen Sie **Kategorie**, **Seriennummer** und **Standort** aus.
+1. Öffnen Sie im Menü unter **Tagesgeschäft** den Eintrag **Geräte** und klicken Sie auf **Gerät hinzufügen**.
+2. Tragen Sie den **Code**, der auf dem Gerät steht, und unter **Name** die Bezeichnung ein. Bei Bedarf füllen Sie **Kategorie**, **Seriennummer** und **Standort** aus.
 3. Ist das Gerät Teil eines anderen, etwa ein Detektor, wählen Sie das Hauptgerät unter **Teil von** und klicken auf **Speichern**.
 4. Zum Korrigieren klicken Sie in der Liste auf das Gerät und auf der Seite **Gerät** auf den Wert.
 5. Für ein ausgemustertes Gerät klicken Sie dort auf **Archivieren**; mit **Wiederherstellen** holen Sie es zurück.

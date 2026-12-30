@@ -12,14 +12,14 @@ Bir **iş ilanı** ne aradığınızı ve kaç kişi aradığınızı söyler; *
 1. **Kurumsal** grubunda **İş ilanları**'nı açıp **Yeni ilan**'a basın. **Başlık**, isterseniz **Departman** ve **Pozisyon**, kaç kişi **Aranan** ve bir **Açıklama** girin.
 2. İlanda **Aday ekle** ile **Ad soyad**, **E-posta**, **Telefon**, **Özgeçmiş** ve **Notlar**'ı girin. Aday ilk aşamadan başlar.
 3. Adayı açın, ilerledikçe **Sonraki aşamaya**'ya basın; herhangi bir aşamada nedeniyle **Reddet**.
-4. Son aşamadan **İşe al**: adayın personel kaydı ilanın departmanı ve pozisyonuyla açılır. Aranan sayı dolunca ilan kendiliğinden kapanır; **İlanı kapat** elle kapatır.
+4. İlan açıkken son aşamada yönetici veya çalışma alanı sahibi **İşe al** düğmesine basabilir. İlandaki departman ve pozisyonla çalışan kartı açılır. Kontenjan dolunca ilan kapanır. Yönetici veya çalışma alanı sahibi **İlanı kapat** düğmesini de kullanabilir.
 
 ## Bilmekte yarar var
-- Aşamalar sizindir: **Sistem** altındaki **İşe alım aşamaları** onları yeniden adlandırır, sırasını değiştirir ve yenisini ekler. Başvurdu, ön değerlendirme, görüşme ve teklif hazır gelir.
+- Yönetici veya çalışma alanı sahibi **Sistem** altında **İşe alım aşamaları** ekranında aşama ekleyebilir, adları ve sırayı değiştirebilir. Başlangıçta başvuru, ön eleme, görüşme ve teklif aşamaları vardır.
 - Aday bir kez işe alınır: iki kişi aynı anda **İşe al**'a bassa da tek kayıt açılır.
 - Adaylar kişisel veridir. Reddedilince ya da ilanları kapanınca **Adaylar ne kadar saklanır**'daki gün sayısı kadar (30 ya da sahibin belirlediği daha az) saklanır, sonra bir gece özgeçmişleriyle birlikte silinir.
 - Aday silindiğinde **Giden e-postalar**'daki yanıtları ve anket e-postaları da adresini ve metnini kaybeder; satırlar sayımlar için kalır.
-- Sonraki ilanlar için saklanmayı kabul eden aday **Aday havuzuna onay verdi** ile kaydedilir: günü ve nasıl onay verdiği. Yalnız o aday, **Havuzdan çekildi** olana kadar daha uzun saklanır. **Yetenek havuzu** onay vermiş reddedilmiş adayları listeler.
-- Bir ilanın mülakatçıları vardır. Görüşme takvimde bir saattir ve her mülakatçı onu bir kez, 1 ile 5 arasında puanlar. Adayın kaynağı, etiketleri, derecesi ve beklenen ile teklif edilen ücreti tam kuruştur.
+- Sonraki ilanlar için iznin ne zaman ve nasıl verildiğini **Aday havuzuna onay verdi** ile kaydedin. **Yetenek havuzu** izni süren reddedilmiş adayları gösterir. **Havuzdan çekildi** ile saklama süresi yeniden başlar.
+- Ekranlarda henüz görüşme planlama, görüşmeye 1 ile 5 arasında puan verme veya adayın kaynağını, etiketlerini, derecesini ve ücretini girme seçeneği yok.
 - İlanları herkes görür; adayları yalnız işe alımı yürütenler görür.
-- İlanın bir posta adresi vardır. O adrese gelen ileti bir aday olur; ekteki dosya özgeçmişidir. **Yanıtla** o yanıtı iletinin geldiği adrese gönderir. İlan kapanınca adres durur.
+- Gelen posta ayarlandıysa ilanın adresine gelen iletiyle aday kaydı açılır. İlk uygun ek özgeçmiş olur. **Yanıtla** adayın e-posta adresini kullanır. İlan kapanınca bu adresten başvuru alınmaz.

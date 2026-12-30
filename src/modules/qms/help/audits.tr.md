@@ -6,13 +6,13 @@ title = "Tetkikler, gözden geçirmeler ve riskler"
 screens = ["qms.audits", "qms.audit", "qms.bank", "qms.finding", "qms.reviews", "qms.review", "qms.risks", "qms.risk"]
 asks = ["iç tetkik planlamak", "gözden geçirmeyi kesinleştirmek", "bir riskin puanı"]
 +++
-Bir **iç tetkik** planlanır, soru bankasına göre yürütülür ve kapatılır. Bir bulgu bir kez DÖF açar.
+İç tetkikte soru bankasını kullanırsınız. Her bulgu için bir DÖF açabilirsiniz.
 
 ## Nasıl yapılır
-1. **Tetkik planla**, sonra **Başlat**. Soru bankası ISO 9001 madde başlıklarıyla başlar; çalışma alanı bir başlığı değiştirebilir ya da başka bir standarttan da madde ekleyebilir.
-2. Bir maddeye **Yanıt yaz** ve **Bulgu yaz**. Bulguda **DÖF aç** bir kez basılır. Bulgu çözülür, doğrulanır, sonra kapatılır.
-3. **Gözden geçirme taslağı** açın. Sayılar o anda alınır ve öyle kalır. Kararları ve bir faaliyeti yazın, sonra **Kesinleştir**. Kesin bir gözden geçirme değiştirilmez.
-4. Olasılık ve etkiyi 1 ile 5 arasında vererek **Risk ekle**. Puan ikisinin çarpımıdır ve bant eşiklere göredir. Bir gözden geçirme günü bir kez çalar.
+1. **İç tetkikler** ekranında **Tetkik planla**'ya, ardından tetkikte **Başlat**'a basın. **Soru bankası** başlangıçta ISO 9001 madde başlıklarını içerir. Başlıkları değiştirebilir, başka standartlardan madde ekleyebilirsiniz.
+2. Sorular için **Yanıt yaz**'a, bulgular için **Bulgu yaz**'a basın. Bulguda gerekirse **DÖF aç**'a, ardından sırasıyla **Çöz**, **Doğrula** ve **Kapat** düğmelerine basın. Tetkiki kendi ekranında kapatın.
+3. **Yönetimin gözden geçirmesi** ekranında **Gözden geçirme taslağı**'na basın. O andaki sayılar saklanır. **Kararları yaz** ve **Faaliyet ekle** ile kayıtları girip **Kesinleştir**'e basın.
+4. **Risk kaydı** ekranında **Risk ekle**'ye basın. Olasılık ve etkiye 1 ile 5 arasında puan verin. İkisinin çarpımı risk puanını, eşikler de risk bandını belirler. Her gözden geçirme tarihinde yöneticilere bir kez haber verilir.
 
 ## Bilmekte yarar var
 - Müşteri geri bildirimi ve kalite hedefleri bir gözden geçirmede henüz toplanmaz.

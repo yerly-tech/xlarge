@@ -6,25 +6,25 @@ title = "Keeping track of cheques"
 screens = ["bank.cheques", "bank.cheque", "bank.account", "bank.cheque_book"]
 asks = ["log a cheque from a customer", "a cheque bounced, what do I do", "cheques due next week"]
 +++
-The cheque portfolio keeps the cheques you receive and issue, with their state and due day, in one place. At the top of the screen, the count and total of cheques are shown for each kind and state.
+The list shows unsettled cheques, earliest due first. The totals above it include all cheques, grouped by kind, state and currency. Enter new cheques in Turkish lira.
 
 ## How to do it
 1. In the menu, under **Commercial**, open **Cheques** and click **Add a cheque**.
-2. Choose the **Kind**, **Received** or **Issued**; enter the **Partner**, **Bank**, **Amount** and **Due**. A received cheque needs the **Number** on the paper. An issued cheque takes the next number of the workspace series when none is typed. Click **Add a cheque** again.
+2. Choose the **Kind**, **Received** or **Issued**; enter the **Partner**, **Bank**, **Amount** and **Due**. A received cheque needs the **Number** on the paper. An issued cheque takes the next number of the company's series when none is typed. Click **Add a cheque** again.
 3. When something happens to a cheque, open it from the list and click **Move the cheque**.
 4. Choose what happened under **To** and confirm.
 
 ## A prenumbered cheque book
-1. Open the bank account and choose **Cheque printing settings**. Turn on **Prenumbered cheque book**, set the next leaf number, the field positions in millimetres and whether to print the stub.
+1. The owner or a manager opens **Cheque printing settings** on the bank account, enables **Prenumbered cheque book** and sets the next leaf number, positions in millimetres and stub printing.
 2. When you add an issued cheque, choose that bank account under **Bank account**.
-3. Open **Cheque book** on the account and choose **Print the cheque batch**. The first leaf number is proposed; change it if the paper starts elsewhere. Every waiting issued cheque takes the next number in due order.
-4. To void a physical leaf, choose **Void a cheque leaf** and enter its number. The leaf stays in the book as void and its number is never used again.
+3. Open **Cheque book** on the account and choose **Print the cheque batch**. The first leaf number is proposed; change it if the paper starts elsewhere. XL numbers all issued cheques on this account that have no leaf yet, in due date order.
+4. To void a leaf already in the book, choose **Void a cheque leaf** and enter its number. The leaf stays in the book as void and its number is never used again.
 
 ## Good to know
 - A received cheque starts **In the portfolio**. From there it goes **At the bank**, **Endorsed on** or **Given back**; a cheque at the bank becomes **Cleared** or **Bounced**.
 - An issued cheque starts **Issued** and then becomes **Cleared** or **Bounced**.
 - A cheque moves only along these ways. If someone else moved it while you were looking, your change is refused; open the screen again.
-- Every morning, the owner and the accountant are told of cheques due in the coming week.
+- Each morning XL checks unsettled cheques due within a week. The owner and accountant each get one notice per cheque.
 - The same cheque cannot be recorded twice. A cheque is never deleted; it stays on the record.
 - **Print the cheque leaf** downloads the issued or received cheque as a PDF, with its number, payee, amount and due day.
 - Moving a cheque writes nothing to the ledger. To record that an invoice was paid by cheque, use **Record a payment** on the invoice and choose **Cheque** under **How**.

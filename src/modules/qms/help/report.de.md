@@ -9,10 +9,9 @@ asks = ["ein Qualitätsziel hinzufügen", "der Zufriedenheitstrend", "der jährl
 Ein **Qualitätsziel** ist aktiv, sobald es angelegt wird, mit einem Ziel und einem Maß. Ein Ergebnis wird für einen Zeitraum einmal geschrieben.
 
 ## So geht es
-1. **Ziel hinzufügen**, dann für einen Monat **Ergebnis erfassen**, etwa 2026-09.
-2. An einem Tag **Umfrage stellen** und mit einer Note von 1 bis 5 **Antwort erfassen**. **Zufriedenheit** liest die letzten zwölf Monate und speichert sie nicht.
-3. Für ein Jahr **Jahresbericht erstellen**. Er wird signiert, eingefroren und aufbewahrt. Ein späterer Blick zeigt diese Lesung, keine neue.
+1. Wählen Sie unter **Qualitätsziele** die Schaltfläche **Ziel hinzufügen**. Öffnen Sie das Ziel und wählen Sie **Ergebnis erfassen** für einen Monat wie 2026-09.
+2. Wählen Sie unter **Zufriedenheitsumfragen** die Schaltfläche **Umfrage stellen** und geben Sie das Datum an. Öffnen Sie die Umfrage und wählen Sie **Antwort erfassen** für jede Note von 1 bis 5. **Zufriedenheit** zeigt die letzten zwölf Monate.
+3. Wählen Sie unter **Jahresbericht** die Schaltfläche **Jahresbericht erstellen** und geben Sie das Jahr ein. Der signierte Bericht behält die Zahlen vom Tag der Erstellung.
 
 ## Gut zu wissen
-- Ein Kunde bewertet den eigenen Bericht einmal, vom Portal aus; wem ein Bericht gehört, sagt die App, die Berichte für Kunden schreibt. Ein fremder Bericht wird abgelehnt.
 - Ein zweites Ergebnis für denselben Zeitraum und ein zweiter Bericht für dasselbe Jahr werden abgelehnt.

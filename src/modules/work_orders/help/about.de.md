@@ -12,11 +12,11 @@ Ein **Arbeitsauftrag** ist eine Aufgabe, die einer oder mehreren Personen gegebe
 1. Öffnen Sie **Arbeitsaufträge** in der Gruppe **Tagesgeschäft** und drücken Sie **Neuer Arbeitsauftrag**. Geben Sie **Titel**, **Art**, **Fällig** und **Person** an und drücken Sie **Neuer Arbeitsauftrag**. Diese Person wird über die Glocke benachrichtigt.
 2. Auf dem Bildschirm des Auftrags drückt die Person, der er gegeben ist, **Beginnen**, und wenn die Arbeit getan ist, **Abschluss beantragen** und schreibt **Was getan wurde**.
 3. Ein Manager oder der Inhaber drückt dann **Genehmigen und abschließen** oder **Zurückschicken** mit einem **Grund**, den die Personen des Auftrags erfahren.
-4. **Noch jemandem geben** und **Jemanden abziehen** ändern, wem er gegeben ist; jede Person wird benachrichtigt. **Auftrag stornieren** beendet ihn mit einem Grund.
+4. Inhaber oder Manager können mit **Noch jemandem geben** oder **Jemanden abziehen** die Zuteilung ändern. Die betroffene Person wird benachrichtigt. Mit **Auftrag stornieren** können Inhaber oder Manager den Auftrag mit Begründung beenden.
 
 ## Gut zu wissen
 - Wer den Abschluss beantragt hat, kann ihn nicht genehmigen: ein anderer Manager oder der Inhaber tut es, auch wenn ein Manager seinen eigenen Auftrag abschließen will.
-- Ein Auftrag, der vor heute fällig war und noch nicht abgeschlossen ist, wird in der Liste als **Überfällig** gezeigt und auf dem ersten Bildschirm gezählt.
+- Nach dem Fälligkeitstag erscheint ein Auftrag als **Überfällig** und zählt auf der Startseite, solange er weder abgeschlossen noch storniert ist.
 - Die offenen Aufträge einer Person erscheinen auf ihrer Mitarbeiterkarte.
-- Auf dem Bildschirm eines Auftrags nennt **Abweichung verknüpfen**, **Vorfall verknüpfen** oder **Reklamation verknüpfen** einen Qualitätseintrag, den der Auftrag beantwortet; der Eintrag wird beim Auftrag aufgeführt.
+- Mit dem Qualitätsmodul können Sie vor Abschluss oder Stornierung **Abweichung verknüpfen**, **Vorfall verknüpfen** oder **Reklamation verknüpfen** wählen. Der Eintrag erscheint im Auftrag.
 - Ein abgeschlossener oder stornierter Auftrag bleibt, wie er ist, und wird nie gelöscht.

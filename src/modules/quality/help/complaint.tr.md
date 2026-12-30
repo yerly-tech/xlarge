@@ -21,4 +21,4 @@ Bir müşterinin şikâyeti kaydedilir, adım adım yürütülür ve müşteriyl
 - Kapanan ya da reddedilen şikâyette artık hiçbir şey değişmez.
 - Şikâyeti reddetmeyi yalnız Sahip ya da Yönetici yapar.
 - Eklenen görüşme değiştirilmez ve silinmez.
-- Liste önce yeni şikâyetleri gösterir; diğerleri için **Durum** seçip **Göster**'e basın.
+- Liste kapanmamış ve reddedilmemiş şikâyetleri en yeniden başlayarak gösterir. Süzmek için **Durum** seçip **Göster**'e basın.

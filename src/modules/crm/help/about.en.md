@@ -3,35 +3,35 @@ id = "crm.about"
 module = "crm"
 lang = "en"
 title = "Leads and the pipeline"
-screens = ["crm.leads", "crm.lead", "crm.pipeline", "crm.stages", "crm.deals", "crm.deal", "crm.pipelines", "crm.figures"]
+screens = ["crm.leads", "crm.lead", "crm.pipeline", "crm.stages", "crm.stage", "crm.deals", "crm.deal", "crm.pipelines", "crm.figures"]
 asks = ["how do I keep track of a potential customer", "how do I move a lead to the next stage", "what happens when a lead is won", "how do I change the stages of the pipeline"]
 +++
 A lead is a sale before the quote: a company or a person who may buy, what it may be worth and how likely it is. Leads move through your pipeline's stages until they are won or lost.
 
 ## Writing a lead
 1. In the menu, under **Commercial**, open **Leads** and click **New lead**.
-2. Give it a **Title**, the **Company** and the **Contact**, and if you know them, the **Expected revenue**, the **Likelihood %**, the **Priority** and **Referred by**.
+2. Enter a **Title**. **Company**, **Contact**, **Expected revenue**, **Likelihood %**, **Priority** and **Referred by** are optional.
 3. It goes into the pipeline's first stage. Open it and click a value on its card to correct it.
 
 ## Moving it on
 1. Click **Move to a stage** and choose the stage it is in now.
-2. **Add an activity** for a call, a meeting, an e-mail, a note or a to-do. Give it a day, and its person is told on their bell that morning.
+2. Click **Add an activity** for a call, meeting, e-mail, note or to-do. If the lead has a salesperson, they get a reminder when the daily check finds the activity due that day.
 3. Click **Won** when it is won, or **Lost** with one of the reasons or your own words. **Reopen** puts it back in the stage it was in.
 
 ## Won
-- Winning a lead that already has a customer opens a deal in the pipeline you pick, Sales when you do not, and an unsent quote draft for that customer.
-- A won lead with no customer offers **Make the customer**: a customer is made from its company or contact, e-mail and phone, and then the same deal and unsent draft.
-- **Make a quote** still opens a quote draft. Nothing is sent until a person sends it.
+- If a customer is already linked, **Won** opens a deal in the default pipeline.
+- Otherwise click **Make the customer** after winning. The name comes from the company, contact or title, in that order. The e-mail and phone carry over. A deal then opens.
+- If the workspace can create sales quotes, it also creates a draft. **Make a quote** reuses the same draft. Nothing is sent automatically.
 - The customer's screen shows their leads.
 
 ## Deals
-- **Deals** lists the live sales. A deal is not a lead: a customer, an amount, a salesperson and a stage. It is active, won or lost, apart from that stage.
-- **Open a deal** writes one for a customer you already have, with no lead. It starts active.
-- **Won** closes it and keeps the day. **Lost** asks for one of the reasons a lead already uses, and a note if you want one. The stage stays, so **Reopen** puts it back where it was. A closed deal is not moved to another stage.
-- **Pipelines** adds another line of stages. A deal in one pipeline is not listed in the other. Under **Pipeline stages**, add a stage to the pipeline you pick. The list shows active deals unless you ask for won or lost.
+- **Deals** shows active deals by default. Filter by pipeline or choose won or lost deals and click **Show**.
+- Use **Open a deal** for an existing customer without a lead. Here you can choose the pipeline.
+- **Won** closes the deal and records the date. For **Lost**, choose a reason. A note is optional. Use **Reopen** before moving a closed deal. It reopens in the same stage.
+- Managers and the owner can use **Add a pipeline** under **Pipelines**. Under **Pipeline stages**, click **Add a stage** and choose the pipeline.
 - **Deal figures** counts the active deals in each stage and sums their amounts, and shows won and lost apart with their own sums. Amounts are in the workspace's currency. The lead figures stay on **Pipeline**.
-- On a stage, **Set the robot** names whole days and one action: a reminder on the bell, a to-do on the deal due that day, or a quote draft. That night does it once, and only while the deal is active. A won or lost deal is skipped, including the night it closes. To-dos already on it stay. The next night is quiet. The robot does not send a quote, write to a customer, or post to the books.
+- On a stage, managers and the owner can use **Set the robot**. Choose how many days to wait and a reminder, to-do or quote draft. The daily check acts once while an active deal stays in that stage. If it returns later, the action can run again. No quote is sent.
 
 ## Good to know
 - **Pipeline** shows, for each stage, how many leads are in it, what they may be worth and that weighted by their likelihood, then the won and lost of the last twelve months and why leads were lost.
-- The owner or a manager changes the stages under **Pipeline stages**: renames one, adds one after another, archives one. A stage a lead was ever in is archived, never removed.
+- Managers and the owner can rename or archive a stage under **Pipeline stages**. **Remove** works only when no lead or deal is still in that stage.

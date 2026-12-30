@@ -6,7 +6,7 @@ title = "Adding a product"
 screens = ["products.list", "products.form", "products.product"]
 asks = ["create a new item in the catalogue", "typed the wrong item code, how to change it", "where do I set an item's selling price"]
 +++
-Products are what the workspace buys, sells, keeps in stock or tests. Stock movements, quote lines and invoice lines all point at a product. Adding one is for the owner, manager, operator and accountant roles.
+Products are what the workspace buys, sells, keeps in stock or tests. You can also write an invoice line without a product. Adding one is for the owner, manager, operator and accountant roles.
 
 ## How to do it
 1. In the menu, under **Commercial**, open **Products**.
@@ -24,6 +24,6 @@ Products are what the workspace buys, sells, keeps in stock or tests. Stock move
 - Once a product has moved in stock, its unit cannot change and it cannot become a service.
 - A product is never deleted: **Archive** takes it out of use and **Bring back** returns it.
 - **Invoice on** is the ordered quantity unless you choose the delivered quantity. An invoice then takes only what has been delivered.
-- **Website description** is the text the shop shows. A product can also name alternative and accessory products. The shop shows those too.
-- On the product's screen, the **Sales** card takes its list price and VAT rate, and the **Stock** card its reorder point.
-- A tag is a name a product can carry, and a product can carry several. Giving it a set replaces the one it had. A tag is archived, never deleted.
+- **Website description** is the text the shop shows.
+- If you use **Sales**, enter the list price and VAT rate on that card. If you use **Stock**, enter the reorder point there.
+- You cannot set tags, alternatives or accessories on these screens yet.

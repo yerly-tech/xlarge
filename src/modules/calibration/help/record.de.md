@@ -18,6 +18,6 @@ Mit einem Gerät lässt sich nur dann ein Ergebnis erfassen, wenn seine Kalibrie
 - Die Spalte **Heute** zeigt den heutigen Stand jedes Geräts. Nur ein **Gültig** markiertes Gerät ist für Ergebnisse nutzbar; ein nie aufgenommenes nicht.
 - Der Fälligkeitstag selbst zählt noch, der Tag danach nicht.
 - Eine Kalibrierung, die älter ist als die geltende, wird festgehalten, ersetzt sie aber nicht.
-- Eine erfasste Kalibrierung wird weder geändert noch gelöscht.
+- Der ursprüngliche Eintrag bleibt erhalten. Zertifikate berichtigen, das Intervall ändern oder die Kalibrierkontrolle beenden ist hier noch nicht möglich.
 - Ein Gerät wird einmal aufgenommen. Das tun nur Inhaber oder Manager.
-- Ist das Gerät, zu dem ein Teil gehört, nicht nutzbar, ist es der Teil auch nicht.
+- Ist ein übergeordnetes Gerät unter Kalibrierkontrolle gesperrt, sind auch seine Teile gesperrt.

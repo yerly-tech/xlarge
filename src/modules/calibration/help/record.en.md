@@ -18,6 +18,6 @@ A result can be entered with an instrument only if its calibration holds that da
 - The **Today** column shows where each instrument stands today. Only one that is **In date** can be used for a result; one never put under calibration cannot.
 - The due day itself still counts; the day after does not.
 - A calibration older than the one in force is kept on record but does not replace it.
-- A calibration record is neither changed nor deleted.
+- The original record stays. These screens do not yet let you correct a certificate, change the interval or end calibration control.
 - An instrument is put under calibration once. Only an Owner or a Manager does that.
-- A part of an instrument that cannot be used cannot be used either.
+- If a larger instrument is under calibration and blocked, its parts are blocked too.

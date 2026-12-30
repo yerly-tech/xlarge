@@ -10,18 +10,17 @@ Eine **Kampagne** ist eine E-Mail an viele: die Kunden einer Stadt oder eingetra
 
 ## So geht es
 1. Unter **E-Mail-Einwilligungen** je Adresse **Einwilligung erfassen**: den Tag und wie sie erteilt wurde (ein angekreuztes Feld, ein unterschriebenes Blatt).
-2. Öffnen Sie **Kampagnen** in der Gruppe **Kaufmännisch** und klicken Sie auf **Neue Kampagne**: **Titel**, **Betreff** und **Text** der E-Mail, ihre **Kosten**, den **Zweck** und den Zeitpunkt **Personenbezogene Inhalte löschen am**.
+2. Öffnen Sie unter **Kaufmännisch** die **Kampagnen** und klicken Sie auf **Neue Kampagne**. Füllen Sie **Titel**, **Betreff**, **Text**, **Zweck** und **Personenbezogene Inhalte löschen am** aus. **Kosten** ist optional.
 3. In der Kampagne **Empfänger hinzufügen**: Partner einer Art und Stadt mit Adresse, oder Adressen, eine je Zeile.
-4. **Planen** für eine Zeit. Dann geht sie einmal an alle, deren Einwilligung an dem Tag gilt; die anderen werden **Übersprungen**, jeweils mit Grund.
-5. **Gewonnener Interessent** ordnet einen Interessenten der Kampagne zu; der Bildschirm rechnet das Eingebrachte gegen die Kosten.
+4. Legen Sie mit **Planen** den frühesten Versandzeitpunkt fest. Vor dem Einreihen wird die Einwilligung je Adresse geprüft. Bei **Übersprungen** steht der Grund.
+5. Verknüpfen Sie über **Gewonnener Interessent** einen Lead. **Eingebracht** enthält den erwarteten Umsatz schon vor dem Verkauf. **Rendite auf die Kosten** wird nur bei positiven **Kosten** berechnet.
 6. Für Werbe-SMS **SMS-Kampagnen** öffnen. Unter **İYS-Einwilligungsnachweise** mit **İYS prüfen** eine aktuelle Antwort holen oder mit **İYS-Nachweis importieren** Referenz, Status, Prüfzeit und Gültigkeit erfassen. Der Versand braucht einen genehmigten, noch gültigen Nachweis.
 
 ## Gut zu wissen
 - Nichts geht, bis der Inhaber unter **E-Mail-Einwilligungen** **Versand ist an** einschaltet.
 - Jede E-Mail endet mit einem Link; wer ihm folgt, bekommt ab dem Tag keine Kampagnenpost mehr.
-- Personenbezogene Kampagnenzeilen können nicht direkt gelesen werden. Die Kampagnenbildschirme zeigen nur die benötigten Felder; die nächtliche Prüfung entfernt Adressen, Nummern und Nachrichtenschlüssel zum gewählten Ablauf und behält anonyme Zähler.
-- Das Löschen einer Einwilligung entfernt auch ihre Adresse. Nur ein Fingerabdruck und die Einwilligungs- oder Widerrufsnachweise bleiben drei Jahre, damit der Widerspruch beachtet wird; danach werden auch sie entfernt.
+- Nach Ablauf der gewählten Frist löscht die nächtliche Bereinigung Empfängerdaten. Die Anzahlen bleiben erhalten.
+- Nach dem Löschen der Adresse bleibt der Nachweis eines Widerrufs drei Jahre ab Widerruf erhalten.
 - Das Löschen eines Kunden entfernt die Adresse, den Namen und den Partner, die er bei Kampagnenempfängern und E-Mail-Listen hinterlassen hat; die Zähler der Kampagne und der Liste bleiben.
-- Eine Kampagne nimmt höchstens einen Anteil der Tagespost (ein Viertel, solange der Betreiber nichts anderes sagt); der Rest wartet auf den nächsten Tag, die Zahl auf ihrem Bildschirm, und die übrige Post des Betriebs geht weiter.
-- SMS-Kampagnen verwenden das eigene Kommunikationskonto des Betriebs und denselben Zweck mit befristeter Aufbewahrung. Ohne eingerichteten İYS-Adapter wird keine Werbe-SMS gesendet. Fehlende, abgelehnte, widerrufene oder abgelaufene Nachweise werden übersprungen; die SMS-Abbestellliste hat weiterhin Vorrang. Das alte Einwilligungsfeld ist nur ein Zwischenstand. Transaktionsbelege unterliegen dieser Nachweisregel nicht.
-- Eine Kampagne kann zwei Betreffs an einer Probe versuchen. Nach der Wartezeit geht der öfter geöffnete an den Rest. Bei Gleichstand bleibt der ursprüngliche Betreff.
+- Kampagnen teilen sich normalerweise ein Viertel des Tageslimits für E-Mails. Weitere Empfänger warten bis wieder Kapazität frei ist, längstens bis zum Ablauf.
+- **Neue SMS-Kampagne** legt einen Entwurf an. SMS-Empfänger hinzufügen, SMS senden und zwei E-Mail-Betreffzeilen testen ist am Bildschirm noch nicht möglich.

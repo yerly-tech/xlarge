@@ -6,13 +6,13 @@ title = "Audits, Bewertungen und Risiken"
 screens = ["qms.audits", "qms.audit", "qms.bank", "qms.finding", "qms.reviews", "qms.review", "qms.risks", "qms.risk"]
 asks = ["ein internes Audit planen", "eine Managementbewertung festschreiben", "die Punktzahl eines Risikos"]
 +++
-Ein **internes Audit** wird geplant, am Fragenkatalog durchgeführt und geschlossen. Eine Feststellung öffnet eine CAPA.
+Ein internes Audit nutzt den Fragenkatalog. Je Feststellung können Sie eine CAPA öffnen.
 
 ## So geht es
-1. **Audit planen**, dann **Beginnen**. Der Fragenkatalog beginnt mit den Abschnittsüberschriften der ISO 9001; ein Titel kann geändert und ein Abschnitt, auch aus einer anderen Norm, hinzugefügt werden.
-2. Eine **Antwort erfassen** und eine **Feststellung schreiben**. Auf der Feststellung **CAPA öffnen**, einmal. Beheben, nachweisen, dann schließen.
-3. Eine **Bewertung entwerfen**. Die Zahlen werden dann genommen und behalten. Beschlüsse und eine Maßnahme schreiben, dann **Festschreiben**. Eine festgeschriebene Bewertung wird nicht geändert.
-4. Ein **Risiko hinzufügen**, mit Eintrittswahrscheinlichkeit und Auswirkung von 1 bis 5. Die Punktzahl ist ihr Produkt, das Band folgt den Schwellen. Ein Überprüfungstag klingelt einmal.
+1. Wählen Sie unter **Interne Audits** den Eintrag **Audit planen** und im Audit **Beginnen**. Der **Fragenkatalog** enthält anfangs die Abschnittsüberschriften der ISO 9001. Sie können Titel ändern und Abschnitte anderer Normen ergänzen.
+2. Wählen Sie **Antwort erfassen** für eine Frage und **Feststellung schreiben** für einen Befund. Wählen Sie dort bei Bedarf **CAPA öffnen**, dann **Beheben**, **Nachweisen** und **Schließen**. Schließen Sie das Audit auf seiner eigenen Seite.
+3. Wählen Sie unter **Managementbewertungen** die Schaltfläche **Bewertung entwerfen**. Die aktuellen Zahlen bleiben gespeichert. Wählen Sie **Beschlüsse schreiben** und **Maßnahme hinzufügen**, dann **Festschreiben**.
+4. Wählen Sie im **Risikoregister** die Schaltfläche **Risiko hinzufügen**. Bewerten Sie Wahrscheinlichkeit und Auswirkung jeweils von 1 bis 5. Ihr Produkt ergibt die Punktzahl, die Schwellen bestimmen das Band. Manager erhalten je Prüftermin eine Erinnerung.
 
 ## Gut zu wissen
 - Kundenrückmeldung und Qualitätsziele werden in einer Bewertung noch nicht erfasst.

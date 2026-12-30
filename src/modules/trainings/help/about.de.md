@@ -9,13 +9,13 @@ asks = ["erfassen, dass jemand eine Schulung abgeschlossen hat", "wessen Zertifi
 Der **Schulungskatalog** führt, worin Menschen geschult werden; **Schulungen und Zertifikate** erfasst, wer welche Schulung abgeschlossen hat oder welches Zertifikat besitzt und wann es abläuft.
 
 ## So geht es
-1. Öffnen Sie **Schulungskatalog** in der Gruppe **Organisation** und klicken Sie auf **Schulung hinzufügen**: **Code**, **Titel**, **Art**, **Stunden** und wie viele Monate sie **Gültig** ist (leer, wenn unbefristet).
-2. Öffnen Sie **Schulungen und Zertifikate** und klicken Sie auf **Schulung oder Zertifikat erfassen**: die **Person**, die **Schulung** (oder für einen Schein, der keine Schulung ist, das **Zertifikat** mit Namen), den Tag **Abgeschlossen** und die **Zertifikatsdatei**. Der Ablauf ist der Tag plus die Monate der Schulung, sofern Sie nichts anderes eintragen.
+1. Eine Führungskraft oder der Inhaber kann unter **Organisation** den **Schulungskatalog** öffnen und **Schulung hinzufügen** wählen. Geben Sie **Code**, **Titel** und **Art** ein. Ergänzen Sie gegebenenfalls **Stunden**. Lassen Sie **Gültig (Monate)** bei unbefristeter Gültigkeit leer.
+2. Wählen Sie unter **Schulungen und Zertifikate** die Schaltfläche **Schulung oder Zertifikat erfassen**. Wählen Sie die **Person** und entweder die **Schulung** oder tragen Sie den Namen unter **Zertifikat (keine Schulung)** ein. Geben Sie das Datum unter **Abgeschlossen** ein und fügen Sie gegebenenfalls die **Zertifikatsdatei** hinzu. Ohne abweichende Angabe gilt die Laufzeit der Schulung.
 3. **Stand** grenzt die Liste auf **In 30 Tagen fällig**, **Abgelaufen** oder **Gültig** ein.
-4. Unter **Abzeichen** legen Sie die Abzeichen an und **Abzeichen verleihen** mit einer Notiz.
+4. Unter **Abzeichen** kann eine Führungskraft oder der Inhaber **Abzeichen hinzufügen** und **Abzeichen verleihen** wählen.
 
 ## Gut zu wissen
-- Dreißig Tage vor Ablauf eines Zertifikats und nach dem Ablauf werden die Person und ihr Manager über die Glocke informiert, jeweils einmal.
-- Ein Eintrag wird nie geändert: Ein falscher wird durch erneutes Erfassen korrigiert, der neue ersetzt den alten.
+- Die Person und ihre Führungskraft erhalten innerhalb der letzten dreißig Tage und nach Ablauf je eine Meldung.
+- Erneutes Erfassen fügt einen Eintrag hinzu. Ein falscher Eintrag lässt sich am Bildschirm noch nicht ersetzen.
 - Die Mitarbeiterkarte zeigt Schulungen, Zertifikate und Abzeichen der Person.
-- Ein Abzeichen hat jemand einmal; der neue Name eines Abzeichens erscheint bei jeder Verleihung.
+- Eine Person kann dasselbe Abzeichen nur einmal besitzen.

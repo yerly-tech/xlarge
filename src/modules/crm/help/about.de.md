@@ -3,35 +3,35 @@ id = "crm.about"
 module = "crm"
 lang = "de"
 title = "Leads und die Pipeline"
-screens = ["crm.leads", "crm.lead", "crm.pipeline", "crm.stages", "crm.deals", "crm.deal", "crm.pipelines", "crm.figures"]
+screens = ["crm.leads", "crm.lead", "crm.pipeline", "crm.stages", "crm.stage", "crm.deals", "crm.deal", "crm.pipelines", "crm.figures"]
 asks = ["wie verfolge ich einen möglichen Kunden", "wie bringe ich einen Lead in die nächste Stufe", "was passiert, wenn ein Lead gewonnen ist", "wie ändere ich die Stufen der Pipeline"]
 +++
 Ein Lead ist ein Verkauf vor dem Angebot: eine Firma oder Person, die kaufen könnte, was sie bringen könnte und wie wahrscheinlich es ist. Leads durchlaufen die Stufen Ihrer Pipeline, bis sie gewonnen oder verloren sind.
 
 ## Einen Lead anlegen
 1. Öffnen Sie im Menü unter **Vertrieb** die **Leads** und klicken Sie auf **Neuer Lead**.
-2. Geben Sie einen **Titel**, die **Firma** und den **Ansprechpartner** an und, wenn bekannt, den **Erwarteten Umsatz**, die **Wahrscheinlichkeit %**, die **Priorität** und **Empfohlen von**.
+2. Geben Sie einen **Titel** ein. **Firma**, **Ansprechpartner**, **Erwarteter Umsatz**, **Wahrscheinlichkeit %**, **Priorität** und **Empfohlen von** sind optional.
 3. Er kommt in die erste Stufe der Pipeline. Öffnen Sie ihn und klicken Sie auf einen Wert seiner Karte, um ihn zu korrigieren.
 
 ## Weiterbringen
 1. Klicken Sie auf **In eine Stufe verschieben** und wählen Sie die Stufe, in der er jetzt ist.
-2. **Aktivität hinzufügen** für einen Anruf, einen Termin, eine E-Mail, eine Notiz oder eine Aufgabe. Geben Sie ihr einen Tag; ihre Person erfährt es an diesem Morgen über die Glocke.
+2. Klicken Sie für einen Anruf, ein Treffen, eine E-Mail, eine Notiz oder eine Aufgabe auf **Aktivität hinzufügen**. Die beim Anlegen zuständige Verkaufsperson erhält bei der täglichen Prüfung eine Erinnerung für heute fällige Aktivitäten.
 3. Klicken Sie auf **Gewonnen**, wenn er gewonnen ist, oder auf **Verloren** mit einem der Gründe oder eigenen Worten. **Wieder öffnen** stellt ihn in seine Stufe zurück.
 
 ## Gewonnen
-- Ein gewonnener Lead, der schon einen Kunden hat, öffnet einen Deal in der gewählten Pipeline, Vertrieb wenn keine gewählt wird, und einen ungesendeten Angebotsentwurf für diesen Kunden.
-- Ein gewonnener Lead ohne Kunden bietet **Kunden anlegen**: Aus Firma oder Ansprechpartner, E-Mail und Telefon wird ein Kunde, und danach derselbe Deal und ungesendete Entwurf.
-- **Angebot erstellen** öffnet weiterhin einen Angebotsentwurf. Gesendet wird nichts, bis eine Person es sendet.
+- Ist bereits ein Kunde zugeordnet, eröffnet **Gewonnen** einen Deal in der Standardpipeline.
+- Andernfalls klicken Sie nach dem Gewinn auf **Kunden anlegen**. Als Name dient die Firma, ersatzweise der Ansprechpartner oder der Titel. E-Mail und Telefon werden übernommen. Dann wird der Deal eröffnet.
+- Wenn der Arbeitsbereich Angebote erstellen kann, entsteht auch ein Entwurf. **Angebot erstellen** verwendet denselben Entwurf. Es wird nichts automatisch versandt.
 - Die Seite des Kunden zeigt seine Leads.
 
 ## Deals
-- **Deals** listet die laufenden Verkäufe. Ein Deal ist kein Lead: ein Kunde, ein Betrag, ein Verkäufer und eine Stufe. Er ist aktiv, gewonnen oder verloren, getrennt von dieser Stufe.
-- **Deal eröffnen** schreibt einen für einen Kunden, den Sie schon haben, ohne Lead. Er beginnt aktiv.
-- **Gewonnen** schließt ihn und behält den Tag. **Verloren** verlangt einen der Gründe, die ein Lead schon nutzt, und auf Wunsch eine Notiz. Die Stufe bleibt, darum setzt **Wieder öffnen** ihn dorthin zurück. Ein geschlossener Deal wird nicht in eine andere Stufe verschoben.
-- **Pipelines** fügt eine weitere Stufenfolge hinzu. Ein Deal in einer Pipeline steht nicht in der anderen. Unter **Pipeline-Stufen** fügen Sie eine Stufe der gewählten Pipeline hinzu. Die Liste zeigt aktive Deals, bis Sie gewonnene oder verlorene verlangen.
+- **Deals** zeigt zunächst aktive Deals. Filtern Sie nach Pipeline oder wählen Sie gewonnene oder verlorene Deals und klicken Sie auf **Zeigen**.
+- Nutzen Sie **Deal eröffnen** für einen bestehenden Kunden ohne Lead. Hier können Sie die Pipeline wählen.
+- **Gewonnen** schließt den Deal und hält das Datum fest. Für **Verloren** wählen Sie einen Grund. Eine Notiz ist optional. Klicken Sie vor dem Verschieben eines geschlossenen Deals auf **Wieder öffnen**. Er öffnet sich in derselben Stufe.
+- Führungskräfte und der Inhaber können unter **Pipelines** auf **Pipeline hinzufügen** klicken. Klicken Sie unter **Pipeline-Stufen** auf **Stufe hinzufügen** und wählen Sie die Pipeline.
 - **Deal-Zahlen** zählt die aktiven Deals jeder Stufe und summiert ihre Beträge, und zeigt gewonnene und verlorene getrennt mit ihren eigenen Summen. Beträge stehen in der Währung des Arbeitsbereichs. Die Lead-Zahlen bleiben auf **Pipeline**.
-- Auf einer Stufe nennt **Roboter setzen** ganze Tage und eine Aktion: eine Erinnerung an der Glocke, eine Aufgabe auf dem Deal fällig an dem Tag, oder einen Angebotsentwurf. Diese Nacht tut das einmal, und nur solange der Deal aktiv ist. Ein gewonnener oder verlorener Deal wird übersprungen, auch in der Nacht, in der er schließt. Aufgaben, die schon dort stehen, bleiben. Die nächste Nacht ist still. Der Roboter sendet kein Angebot, schreibt keinem Kunden und bucht nichts.
+- Führungskräfte und der Inhaber können in einer Stufe **Roboter setzen** wählen. Legen Sie die Wartezeit in Tagen und eine Erinnerung, Aufgabe oder einen Angebotsentwurf fest. Die tägliche Prüfung löst die Aktion einmal aus, solange der aktive Deal in dieser Stufe bleibt. Bei einer späteren Rückkehr ist sie erneut möglich. Kein Angebot wird versandt.
 
 ## Gut zu wissen
 - **Pipeline** zeigt für jede Stufe, wie viele Leads darin sind, was sie bringen könnten und das nach Wahrscheinlichkeit gewichtet, dann die Gewonnenen und Verlorenen der letzten zwölf Monate und warum Leads verloren gingen.
-- Der Inhaber oder ein Verantwortlicher ändert die Stufen unter **Pipeline-Stufen**: benennt eine um, fügt eine nach einer anderen ein, archiviert eine. Eine Stufe, in der je ein Lead war, wird archiviert, nie entfernt.
+- Führungskräfte und der Inhaber können unter **Pipeline-Stufen** eine Stufe umbenennen oder archivieren. **Entfernen** funktioniert nur, wenn kein Lead oder Deal mehr in der Stufe ist.

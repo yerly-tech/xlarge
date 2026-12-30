@@ -10,10 +10,10 @@ asks = ["teklif koşullarımızı hazır metin olarak kaydet", "koşulları tekl
 
 ## Nasıl yapılır
 1. **Sistem** grubunda **Hazır metinler**'i açıp **Yeni hazır metin**'e basın: **Başlık**, **Ne için** olduğu (teklif, fatura, iş ortağı...), **Dil** ve **Metin**.
-2. Yer tutucuları süslü parantezle yazın: `{quote.partner}`, `{quote.code}`, `{today}`. Metnin ekranı türünün kullanabileceği her yer tutucuyu listeler.
-3. Bir teklifte notunu açıp **Hazır metin ekle**'den seçin: metin, teklifin kendi bilgileriyle eklenir.
+2. Yer tutucuları süslü parantezle yazın: {quote.partner}, {quote.code}, {today}. Metnin ekranı türünün kullanabileceği her yer tutucuyu listeler.
+3. Taslak teklifte **Not**'a tıklayın. **Hazır metin ekle** listesinden metni seçin. Kutudan çıkmadan önce doldurulan metni kontrol edin.
 
 ## Bilmekte yarar var
 - Türün sahip olmadığı bir yer tutucu, metin kaydedilirken reddedilir.
 - Hiçbir şeyin doldurmadığı bir yer tutucu — geçerlilik günü olmayan bir teklif — yazıldığı gibi kalır, ekran onu söyler ki elle doldurun.
-- Kutunun ait olduğu kaydı kaydedene kadar hiçbir şey kaydedilmez.
+- Kutudan çıktığınızda değişen not kaydedilir.

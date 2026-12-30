@@ -19,7 +19,7 @@ asks = ["Koli gibi yeni bir birim nasıl eklenir?", "Gram ile kilogram arasında
 
 ## Bilmeniz gerekenler
 - Kod büyük harfle saklanır ve tektir; kg ile KG aynı birimdir.
-- Her türün tek bir temel birimi vardır, karşılığı 1 olan. Aynı türde ikinci bir temel birim kabul edilmez.
+- Karşılığı 1 olan birim temel birimdir. Her türde yalnız bir temel birim olabilir.
 - Karşılık sıfırdan büyük olmalıdır.
 - Kaydedildikten sonra yalnızca **Ad** ve **Sembol** değişir; birimin ekranında değerin üzerine tıklayın. Kod, tür ve karşılık sabittir, çünkü kayıtlı miktarlar onlara göre yazılmıştır.
 - Farklı türdeki birimler birbirine dönüşmez: litre kilograma çevrilmez. Sıcaklık ve asitlik birimleri aynı türdeki başka bir birime de dönüşmez.

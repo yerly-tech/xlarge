@@ -6,10 +6,10 @@ title = "Wie Treue funktioniert"
 screens = ["loyalty.programs", "loyalty.cards", "loyalty.codes"]
 asks = ["wie sammelt ein Kunde Punkte", "wie gebe ich eine Geschenkkarte aus", "wo wird ein Code verwendet"]
 +++
-Ein Treueprogramm sagt, was ein Kunde bekommt: Punkte für jeden Kuruş, eine Gratismenge für eine gekaufte Menge, einen Prozentrabatt, eine Geschenkkarte oder ein E-Wallet-Guthaben.
+Wählen Sie unter **Treueprogramme** die Schaltfläche **Programm anlegen**. Für eine Geschenkkarte wählen Sie **Geschenkkarte**.
 
-Gib eine Karte unter **Treuekarten** aus, wenn ein Kunde beitritt. Eine Punktekarte folgt dem Kunden und sammelt bei jeder bestätigten Bestellung und jedem abgeschlossenen Kassenverkauf. Eine Geschenkkarte oder ein E-Wallet wird in ganzen Kuruş aufgeladen und zahlt an der Kasse.
+Wählen Sie unter **Treuekarten** die Schaltfläche **Karte ausgeben**. Geben Sie den **Code** ein und wählen Sie das **Programm**. Die **Kartenart** muss zum Programm passen. Geben Sie bei Geschenkkarten und E-Wallets das Startguthaben in ganzen Kuruş an. Aufladen ist am Bildschirm noch nicht möglich.
 
-Gib einen Code unter **Treuecodes** aus, wenn eine Kampagne läuft. Ein Code, der nur einmal gilt, wird einmal verbraucht: Die Datenbank verweigert die zweite Verwendung, auch wenn zwei Kassen gleichzeitig drücken.
+Wählen Sie bei einer Punktekarte den Kunden aus. Bestätigte Aufträge und abgeschlossene Kassenverkäufe für diesen Kunden bringen Punkte auf seine älteste aktive Punktekarte bei dieser Firma.
 
-Präsentiere einen Code auf einem Angebot, einer Bestellung oder einem Kassenverkauf mit `loyalty.apply`. Das Modul des Dokuments schreibt den Rabatt, und der Verlauf der Karte hält fest, was geschah.
+Wählen Sie unter **Treuecodes** die Schaltfläche **Code ausgeben**. Ein Code mit **Nur einmal** gilt einmal. Geben Sie beim offenen Kassenverkauf den Code oder den Kartencode der Guthabenkarte ein und klicken Sie auf **Anwenden**.

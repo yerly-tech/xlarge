@@ -11,7 +11,7 @@ For a person to enter laboratory results, their sign-in account must be linked t
 ## How to do it
 1. In the menu, under **Organisation**, open **Accounts without a card**. Accounts that can sign in but have no card, or belong to somebody who left, are listed here.
 2. Open the person's card from **Employees**, press **Link an account**, choose the **Account** and confirm.
-3. When the person leaves, press **Mark as left** on their card and fill in the **Left** day.
+3. A manager or the owner can press **Mark as left** on the card and enter the **Left** date. If a second approval is required, the card stays open until approval.
 
 ## Good to know
 - Only the Owner links accounts, signed in in person. An account is linked to one card at most.

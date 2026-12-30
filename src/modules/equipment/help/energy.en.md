@@ -9,11 +9,11 @@ asks = ["how much electricity did we use this month", "read the gas meter", "wat
 An instrument whose meter counts **Electricity (kWh)**, **Gas (m³)** or **Water (m³)** is an energy meter. Its readings are taken like any other meter's, on the instrument's screen.
 
 ## How to do it
-1. Make the meter an instrument under **Equipment** and set what its meter counts.
-2. Each time it is read, record the reading on the instrument's screen; a reading is never lower than the one before.
-3. Open **Energy** in the **Daily work** group: choose electricity, gas or water and see each meter's last reading, what it used this month, and twelve months on a chart.
+1. Add the meter under **Equipment**. Open it in the list and click **Meter counts** to choose the unit.
+2. Click **Record a reading** on the instrument. The value cannot be lower than the previous reading.
+3. Under **Daily work**, open **Energy**. Choose electricity, gas or water and press **Show**. The table shows each meter's last reading and use this month. The chart shows total use over twelve months.
 
 ## Good to know
-- What a meter used is the difference between two of its readings still counted, in the month of the later one. Nothing is kept: it is worked out when shown.
+- XL counts the difference between consecutive valid readings in the month of the later reading.
 - A reading struck out as wrong stops counting.
 - A reading has no cost here.

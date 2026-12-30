@@ -1,0 +1,1 @@
+- Customer and staff help in English, Turkish and German now names the buttons people can use, explains who can use them and flags steps missing from the screens.

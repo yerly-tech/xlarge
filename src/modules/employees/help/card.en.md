@@ -15,7 +15,7 @@ Everybody who works here has a card; laboratory results, calibrations and mainte
 4. For a position that is not in the list, press **Add position** under **Positions**, fill in **Code**, **Name** and **Collar**, and save.
 
 ## Good to know
-- A card keeps only work details: name, work phone, position, department, manager, the days hired and left, and the sign-in account. It can also carry several tags from the catalogue, and the employee list can be narrowed to one tag. The **Personnel card** below it keeps the work e-mail, birth day, emergency contact, schools, notes and photo, for the person and HR alone; the **Health card** keeps the blood group, for the health readers the owner names alone.
+- The card shows work details, skills and résumé entries. **Tags** lets you add tags, but the screens do not yet let you assign them or filter employees by tag.
 - Nobody can be their own manager, and a reporting line cannot loop back on itself.
 - The change history records that the work phone changed, never the number itself.
 - A position code is in capitals, unique and never changed. A new workspace comes with ready positions.

@@ -10,10 +10,10 @@ Ein **Besuch** ist jemand, der kommt: **Name**, **Firma**, **Zweck**, wen er **B
 
 ## So geht es
 1. Öffnen Sie **Besucher** in der Gruppe **Organisation** und klicken Sie auf **Besucher ankündigen**.
-2. Bei der Ankunft den Besuch öffnen und **Anmelden**; wer besucht wird, wird benachrichtigt. Beim Gehen **Abmelden**. Die Zeiten sind die des Servers.
+2. Öffnen Sie den Besuch. Klicken Sie bei Ankunft auf **Anmelden**, beim Gehen auf **Abmelden**. Die Zeiten werden automatisch erfasst. Bei der Anmeldung wird die besuchte Person benachrichtigt, wenn jemand anderes den Gast anmeldet.
 3. Ein Besuch, der nicht stattfindet, wird mit **Besuch absagen** abgesagt, solange er erwartet wird.
 
 ## Gut zu wissen
 - **Im Haus** listet, wer angemeldet und nicht abgemeldet ist.
-- Name, Firma, Zweck und Notiz eines Besuchers werden so viele Tage nach seinem Tag nachts gelöscht, wie unter **Wie lange Besucher aufbewahrt werden** steht (90, solange der Inhaber nichts anderes sagt, höchstens 180).
+- Die nächtliche Löschung überspringt Gäste im Haus. Liegt der erwartete Tag mehr als 90 Tage zurück, werden Name, Firma, Zweck und Notiz gelöscht. Der Inhaber kann die Frist unter **Wie lange Besucher aufbewahrt werden** ändern (höchstens 180 Tage).
 - Es wird keine Ausweiskopie genommen und keine Ausweisnummer gespeichert.

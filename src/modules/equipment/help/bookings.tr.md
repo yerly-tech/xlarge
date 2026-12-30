@@ -10,12 +10,12 @@ Bir cihaz belli bir süre ve amaç için rezerve edilir; böylece iki kişi ayn�
 
 ## Nasıl yapılır
 1. Menüde **Ana iş süreçleri** altında **Rezervasyonlar**'ı açıp **Rezerve et**'e basın. Ya da cihazı **Cihazlar**'dan açıp orada **Rezerve et**'e basın.
-2. **Cihaz**'ı seçin; **Başlangıç**, **Bitiş** ve **Amaç**'ı doldurup **Rezerve et**'e basın.
+2. **Rezervasyonlar** ekranından başladıysanız **Cihaz** seçin. **Başlangıç**, **Bitiş** ve **Amaç** alanlarını doldurup **Rezerve et**'e basın.
 3. İptal için rezervasyonu listeden açıp **Rezervasyonu iptal et**'e basın.
 
 ## Bilmekte fayda var
 - Saatler, nereden yazarsanız yazın, çalışma alanının saatidir.
 - Rezervasyon bitiş saatine kadar sürer; bir sonraki tam o anda başlayabilir. Başka bir rezervasyonun süresinin herhangi bir kısmına denk gelen rezervasyon reddedilir.
 - Kaldırılmış ya da bir arızanın kullanılamaz dediği cihaz rezerve edilmez. Arızadan önce yapılan rezervasyon durur, kullanım dışı diye işaretlenir.
-- Kalibrasyon kullanılıyorsa, rezervasyonun ilk günü kalibrasyonu geçerli olmayan cihaz rezerve edilmez. Vadesi rezervasyon sırasında doluyorsa rezervasyonlar ekranı bunu söyler.
+- Kalibrasyona alınmış bir cihazın kalibrasyonu ilk gün geçerli olmalıdır. Rezervasyon vade gününü aşıyorsa **Rezervasyonlar** ekranında uyarı görürsünüz.
 - Rezervasyonunuzu başka biri iptal ederse size haber verilir. Rezervasyonlar hiç silinmez.

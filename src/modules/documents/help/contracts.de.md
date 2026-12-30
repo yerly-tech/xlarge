@@ -13,7 +13,7 @@ Kunden- und Lieferantenverträge stehen hier mit Daten, Wert und Art der Verlän
 2. Tragen Sie **Titel**, **Vertragspartner**, **Art** und **Beginn** ein, bei Bedarf **Ende**, **Wert**, **Währung**, **Verlängerung** und **Dokument mit dem Wortlaut**, und speichern Sie. Er beginnt als **Entwurf**.
 3. Nach der Unterschrift klicken Sie auf der Vertragsseite auf **In Kraft setzen**.
 4. Läuft er aus, klicken Sie auf **Als abgelaufen markieren**, bei Verlängerung auf **Verlängern**. Endet er vorzeitig, klicken Sie auf **Kündigen**.
-5. Für Verträge, die in dreißig Tagen enden, wählen Sie in der Liste unter **Bald endend** **Endet in 30 Tagen** und klicken auf **Anzeigen**.
+5. Wählen Sie unter **Bald endend** die Option **Endet in 30 Tagen** und klicken Sie auf **Anzeigen**. Die Liste enthält auch noch aktive Verträge mit überschrittenem Enddatum.
 
 ## Gut zu wissen
 - Ein Vertrag ist Entwurf, In Kraft, Abgelaufen oder Gekündigt. Ein Schritt ändert Daten oder Wert nicht von selbst.
@@ -21,4 +21,4 @@ Kunden- und Lieferantenverträge stehen hier mit Daten, Wert und Art der Verlän
 - Nur ein Entwurf lässt sich löschen, mit **Entwurf verwerfen**.
 - Kündigen können nur Inhaber oder Manager.
 - Die Verträge eines Partners stehen auch auf seiner eigenen Seite.
-- Dreißig Tage vor Vertragsende wird die Leitung gewarnt.
+- Führungskräfte erhalten eine Warnung für aktive Verträge, die in höchstens 30 Tagen enden oder deren Enddatum schon vorbei ist.

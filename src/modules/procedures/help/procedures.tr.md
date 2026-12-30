@@ -9,10 +9,10 @@ asks = ["prosedür açmak", "yürütmeyi kim onaylayabilir", "bir kontrol deği�
 Bir **prosedür**, her birinin bir kontrolü olan numaralı adımlardır. Bir **yürütme**, etkin bir sürümün bir kez çalışmasıdır.
 
 ## Nasıl yapılır
-1. **Prosedür aç** düğmesine basın. Her adımı `talimat | kontrol` olarak, satır başına bir tane yazın.
-2. Açın ve **Etkinleştir** düğmesine basın. Etkin bir prosedür yeni adım almaz. **Yeni sürüm** sonraki sürümü taslak açar ve adımları kopyalar.
-3. **Başlat** düğmesine basın. Her kontrolü yazın, sonra **Tamamla** düğmesine basın.
-4. Başka biri **İncele** düğmesine, sonra **Onayla** düğmesine basar.
+1. **Prosedürler** ekranında **Prosedür aç**'a basın. Kodu ve adı girin. **Adımlar** alanına her adımı ayrı bir satıra, talimatla kontrol arasına dik çizgi koyarak yazın. Örneğin **Numuneyi tart | Tartım yazıldı**.
+2. Taslakta **Etkinleştir** düğmesine basın. Etkin bir prosedür yeni adım almaz. **Yeni sürüm** sonraki sürümü taslak açar ve adımları kopyalar.
+3. **Başlat**'a basın. Yürütmeyi başlatan kişi her adım için **Kontrolü yaz**'a basıp adım numarasını ve sonucu girer. Ardından **Tamamla**'ya basar.
+4. Başka biri **Yürütmeler** listesinden kaydı açıp **İncele**'ye, ardından **Onayla**'ya basar.
 
 ## Bilmekte yarar var
 - Yürütmeyi yapan kişi onu inceleyemez ve onaylayamaz.

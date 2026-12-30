@@ -12,7 +12,7 @@ A **ticket** is a customer's request for help: numbered, with a priority that se
 1. Open **Support tickets** in the **Commercial** group. Customers open their own through the portal's **My requests**; press **New ticket** to open one for them, with the **Customer**, a **Subject**, the **Priority** and the first **Message**.
 2. On a ticket, **Give to somebody**, then **Write** to answer. Tick **Internal note** to write something the customer never sees.
 3. **Change the state**: in progress, waiting for the customer, solved, closed. A customer may reopen a solved or closed ticket within the days set in **Helpdesk settings** (14 unless the owner says otherwise).
-4. In **Knowledge base**, write an article's draft and **Publish** it; **Point to an article** links it from a ticket.
+4. In **Knowledge base**, choose **New article** and save the draft. A manager or the owner can open it and press **Publish**. Use **Point to an article** on the ticket.
 
 ## Good to know
 - Searching the knowledge base finds a word whatever its case, Turkish I's included.

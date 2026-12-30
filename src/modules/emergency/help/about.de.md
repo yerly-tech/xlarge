@@ -10,11 +10,11 @@ Ein **Notfallplan** sagt, was bei einer **Gefahr** (Brand, Erdbeben, Chemikalien
 
 ## So geht es
 1. Öffnen Sie **Notfallpläne** in der Gruppe **Qualität** und klicken Sie auf **Neuer Plan**.
-2. Nach einer Übung den Plan öffnen und **Übung erfassen**: den Tag, die **Teilnehmenden** und **Was gelernt wurde**. Die nächste Übung ist ihr Abstand nach der letzten fällig; eine spät erfasste frühere Übung schiebt sie nie zurück.
-3. Die Nummern für den Notfall unter **Notfallkontakte** nach **Art** eintragen, für einen Plan bei diesem.
+2. Öffnen Sie nach der Übung den Plan und klicken Sie auf **Übung erfassen**. Geben Sie das Datum, die Anzahl unter **Teilnehmende** und **Was gelernt wurde** ein. Für den nächsten Termin zählt das jüngste Übungsdatum.
+3. Klicken Sie unter **Notfallkontakte** auf **Neuer Kontakt**. Geben Sie Name und Nummer ein und wählen Sie die **Art**. Gilt die Nummer nur für einen Plan, wählen Sie ihn unter **Plan** aus.
 
 ## Das Krisenzentrum
 - Das **Krisenzentrum** zeigt, was gerade nicht stimmt: Pläne mit überfälliger Übung und, wo der Arbeitsbereich sie hat, nicht abgeschlossene Vorfälle, Geräte ohne gültige Kalibrierung und Produkte am oder unter dem Meldebestand.
 - Es wird binnen einer Minute nach einer Änderung neu gelesen. Eine Kennzahl, die nicht gelesen werden kann, sagt das; der Rest wird gezeigt.
 - Der Inhaber legt unter **Schwellen** fest, ab wie vielen eine Kennzahl gelb und rot wird; 0 färbt nichts.
-- Ein Plan mit überfälliger Übung läutet einmal für diesen Tag die Glocke der Führungskräfte.
+- Führungskräfte erhalten je überfälligem Übungstermin eine Meldung.

@@ -10,10 +10,10 @@ Eine **Mitteilung** ist ein **Titel** und ein **Text** **Für** alle, eine Abtei
 
 ## So geht es
 1. Öffnen Sie **Mitteilungen** in der Gruppe **Organisation** und klicken Sie auf **Neue Mitteilung**. Ihre Empfänger werden am ersten Tag benachrichtigt.
-2. **Angeheftet** hält sie oben auf dem Brett und auf dem ersten Bildschirm aller, solange sie läuft.
-3. Bei Ihrer Mitteilung zeigt **Wer hat gelesen** die Empfänger, gelesen und noch nicht.
+2. Mit **Angeheftet** bleibt die Mitteilung während der Laufzeit oben am Brett und auf den Startseiten der Empfänger.
+3. Bis zum Zurückziehen können Verfasser, Führungskräfte und Inhaber unter **Wer hat gelesen** nachsehen, wer die Mitteilung gelesen hat.
 
 ## Gut zu wissen
 - Jede Person sieht die Mitteilungen für alle, für ihre Abteilung und für ihre Teams.
 - Das erste Öffnen zählt als gelesen, einmal.
-- Text und Tage ändern sich nur vor dem ersten Tag; danach **Zurückziehen**. Nichts wird gelöscht.
+- Verfasser, Führungskräfte und Inhaber können **Angeheftet** ändern. Für Änderungen am Text oder Datum klicken Sie auf **Zurückziehen** und veröffentlichen eine neue Mitteilung.

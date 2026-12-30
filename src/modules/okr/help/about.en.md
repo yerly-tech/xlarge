@@ -6,7 +6,7 @@ title = "Objectives and key results: where a goal stands"
 screens = ["okr.list", "okr.objective", "okr.key_result"]
 asks = ["set an objective for the quarter", "how far are we with our objective", "write this week's value of a key result"]
 +++
-An **objective** is a goal for a year or a quarter, with an **Owner**. Its **key results** measure it: each has a **Start**, a **Target** and the value **Now**.
+An objective is a goal for a year or quarter. An **Owner** is optional. Each key result has a **Start**, a **Target** and its value **Now**.
 
 ## How to do it
 1. Open **Objectives** in the **Organisation** group and press **New objective**: what it is, the **Period** (2026 or 2026-Q4) and its **Owner**.

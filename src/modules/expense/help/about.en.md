@@ -11,14 +11,14 @@ An **expense claim** is what you paid for the business out of your own pocket in
 ## How to do it
 1. Open **My expenses** in the **Account** group and press **New claim**. Say **What for** and the **Month**, and press **New claim**.
 2. On the claim's screen press **Add an expense**: the **Day**, the **Category**, the **Amount paid** with VAT inside, the **VAT** rate, a **Note** and the **Receipt**'s photo or PDF. Add as many as there are.
-3. Where the workspace has an assistant, **Read a receipt** takes the receipt's photo and writes the expense for you: the day, the amount and the VAT it found, marked **Read from the receipt**. Open it and check them; changing anything takes the mark off.
+3. If your workspace has its own assistant, use **Read a receipt** with a photo. Check the expense marked **Read from the receipt**. If the date is missing, XL uses today. VAT may be blank. Editing the expense removes the mark.
 4. Press **Submit**. From then on its expenses no longer change, and the managers are told.
 5. A manager or the owner opens **Expense claims** in the **Commercial** group, opens the claim and presses **Approve**, or **Send back** with a **Reason**. A claim sent back is a draft again: put it right and submit it again.
 6. Once the money is paid, they press **Record as paid** and give the account it was paid from: 100 for the cash, 102 for the bank.
 
 ## Good to know
 - Nobody approves their own claim, a manager's or the owner's included: somebody else does.
-- Approved, each category's expenses go to its own account (770 unless the owner says otherwise in **Expense categories**), the VAT to 191, and what is owed to you to 335. Paid, 335 is cleared against the account it was paid from. The entries reach the journal with the night's posting run.
+- Approved, each category's expenses go to its own account (770 unless the owner or a manager changes it in **Expense categories**), the VAT to 191, and what is owed to you to 335. Paid, 335 is cleared against the account it was paid from. The entries reach the journal with the night's posting run.
 - Nothing is paid from here: **Record as paid** says the business paid, by the bank or in cash.
 - A claim is never deleted, and a paid one is kept as it is. A note on an expense is yours, and goes with your account if it is erased.
-- A manager re-invoices an approved or paid claim to a customer. Each expense becomes a line on that customer's open sales order (confirmed, and not yet invoiced). Several open orders ask which one. When there is no open order, the lines go on a new draft invoice. The line's amount is the expense without VAT, and its VAT is the category's re-invoice product. Set **Re-invoice product** on the category first. The VAT can still be changed on the sales line. A second click writes nothing more.
+- Before recording payment, the owner or a manager can use **Re-invoice to a customer** on an approved claim. First enter the product code under **Re-invoice product** for each category. Each expense uses the net amount and the product's sales VAT. Enter the customer code. XL adds the expenses to a confirmed, uninvoiced order. If several qualify, enter the order number. If none qualify, XL creates a draft invoice. A second attempt is refused.
