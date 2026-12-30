@@ -15,7 +15,7 @@ A **work order** is a job given to one person or several: an inspection, a test,
 4. The owner or a manager can use **Give to one more** or **Take someone off**. The person gets a notification. To stop the job, the owner or a manager presses **Cancel the job** and gives a reason.
 
 ## Good to know
-- Whoever asked for the close cannot approve it: another manager or the owner does, even when a manager asks to close their own job.
+- Only another manager or the owner sees the approval button. You cannot approve your own request.
 - A job past its due day is marked **Overdue** and counted on the first screen unless closed or cancelled.
 - A person's jobs still to be done appear on their staff card.
 - If you use quality management, choose **Link a nonconformity**, **Link an incident** or **Link a complaint** before the job is closed or cancelled. The record appears on the job.

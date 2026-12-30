@@ -14,6 +14,6 @@ A visit such as a sample drop-off has a set length. Open its type and check **Pl
 3. On the appointment: **Mark done**, **Did not come**, or **Cancel** it; a cancelled one frees its place.
 
 ## Customers booking themselves
-- Tick **Customers may book it** on a type, and the owner turns on **Customers book in the portal**.
-- Under **Book an appointment**, customers choose a free time in the next two weeks and press **Book this time**. To cancel, open the booking under **My appointments** and press **Cancel my appointment**. Give at least 24 hours' notice unless the owner sets a different limit.
+- Tick **Customers may book it** on the type. Only the owner can change **Customers book in the portal** and the cancellation notice.
+- Under **Book an appointment**, customers choose a free time in the next two weeks and press **Book this time**. Under **My appointments**, **Cancel my appointment** appears until the cancellation deadline, normally 24 hours before the start.
 - A customer sees only their own appointments, never who takes them or what the staff noted.

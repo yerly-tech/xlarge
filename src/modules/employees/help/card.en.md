@@ -21,4 +21,4 @@ Everybody who works here has a card; laboratory results, calibrations and mainte
 - A position code is in capitals, unique and never changed. A new workspace comes with ready positions.
 - Cards and positions are never deleted.
 - The card shows **Reports to them** and who changed what on it, and when. **Org chart** under **Organisation** draws everybody as a tree.
-- Where the owner turned it on in **Staff settings**, **Mark as left** asks a second manager first, and the card is archived only when they say yes.
+- Only the owner can change **Staff settings**. If approval is on, **Mark as left** archives the card only after a second manager agrees.

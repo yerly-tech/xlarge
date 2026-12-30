@@ -12,7 +12,7 @@ Muayene, müşterinin bir öğesini kontrol etmek için yapılan ziyarettir. Sah
 1. **Ticari** altında **Muayeneler** ekranını açın. Uzmanı yetkilendirmek için **Yetkiler** ekranında **Yetkilendir**'e basıp uzmanı, şemayı ve bölgeyi seçin.
 2. **Muayeneler** ekranında **Muayene planla**'ya basın. Müşteriyi, öğeyi, bölgeyi, şemayı, kontrol listesini ve günü belirtin. Uzmanı şimdi seçin ya da sonra **Uzmana ver**'e basın.
 3. Uzman **Ana iş süreçleri** altında **Bugünkü muayenelerim** ekranından muayeneyi açıp **Başlat**'a basar. Her zorunlu madde için **Kararı yaz**'a, gerekirse **Fotoğraf ekle**'ye basın. Her seferinde madde numarasını girin. **Sonucu yaz** ile sonucu kaydedip **Tamamla**'ya basın.
-4. Sonuç kaydedilip muayene tamamlanınca sahip **Raporu düzenle**'ye basıp amacı ve saklama süresinin biteceği tarih ve saati girer. Saklama sorumlusu da yönetici ya da o muayeneye atanmış uzmansa raporu düzenleyebilir.
+4. Sonuç kaydedilip muayene tamamlanınca sahip **Raporu düzenle**'ye basıp amacı ve saklama süresinin biteceği tarih ve saati girer. Diğer saklama sorumluları düğmeyi yalnızca muayeneleri yönetiyorsa veya bu muayeneye atanmışsa görür.
 5. Sahip ya da rapora erişebilen bir yönetici **Raporu düzelt**'e basabilir. Yeni dosyada önceki raporun numarası ve gerekçe yer alır. Saklama koşulları korunur, eski rapor değiştirildi olarak işaretlenir.
 
 ## Bilmekte yarar var

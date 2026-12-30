@@ -21,14 +21,14 @@ A lead is a sale before the quote: a company or a person who may buy, what it ma
 ## Won
 - If a customer is already linked, **Won** opens a deal in the default pipeline.
 - Otherwise click **Make the customer** after winning. The name comes from the company, contact or title, in that order. The e-mail and phone carry over. A deal then opens.
-- If the workspace can create sales quotes, it also creates a draft. **Make a quote** reuses the same draft. Nothing is sent automatically.
+- If the workspace can create sales quotes, it also creates a draft. Only workspaces with Sales show **Make a quote**, which reuses that draft. Nothing is sent automatically.
 - The customer's screen shows their leads.
 
 ## Deals
 - **Deals** shows active deals by default. Filter by pipeline or choose won or lost deals and click **Show**.
 - Use **Open a deal** for an existing customer without a lead. Here you can choose the pipeline.
 - **Won** closes the deal and records the date. For **Lost**, choose a reason. A note is optional. Use **Reopen** before moving a closed deal. It reopens in the same stage.
-- Managers and the owner can use **Add a pipeline** under **Pipelines**. Under **Pipeline stages**, click **Add a stage** and choose the pipeline.
+- Managers and the owner can use **Add a pipeline** under **Pipelines**. Under **Pipeline stages**, click **Add a stage** and choose the pipeline. **Remove** appears only on stages without leads or deals.
 - **Deal figures** counts the active deals in each stage and sums their amounts, and shows won and lost apart with their own sums. Amounts are in the workspace's currency. The lead figures stay on **Pipeline**.
 - On a stage, managers and the owner can use **Set the robot**. Choose how many days to wait and a reminder, to-do or quote draft. The daily check acts once while an active deal stays in that stage. If it returns later, the action can run again. No quote is sent.
 

@@ -14,6 +14,6 @@ Numune teslimi gibi her randevu türünün bir süresi vardır. Türü açıp **
 3. Randevuda: **Yapıldı**, **Gelmedi** ya da **İptal et**; iptal edilen yerini boşaltır.
 
 ## Müşterinin kendisi randevu alması
-- Bir türde **Müşteri kendisi alabilir**'i işaretleyin; sahip **Müşteriler portaldan randevu alır**'ı açar.
-- Müşteriler **Randevu al** ekranında önümüzdeki iki haftadan boş bir saat seçip **Bu saati al**'a basar. İptal için **Randevularım**'dan randevuyu açıp **Randevumu iptal et**'e basın. Çalışma alanı sahibi süreyi değiştirmediyse en az 24 saat önce iptal edin.
+- Türde **Müşteri kendisi alabilir** seçeneğini işaretleyin. **Müşteriler portaldan randevu alır** ayarını ve iptal süresini yalnızca sahip değiştirebilir.
+- Müşteriler **Randevu al** ekranında önümüzdeki iki haftadan boş bir saat seçip **Bu saati al**'a basar. **Randevularım** ekranında **Randevumu iptal et** düğmesi iptal süresi dolana kadar görünür. Sahip değiştirmediyse süre randevudan 24 saat önce dolar.
 - Müşteri yalnız kendi randevularını görür; kimin karşılayacağını ya da personelin notunu hiç görmez.

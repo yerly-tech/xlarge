@@ -17,7 +17,7 @@ Ausgestellte Rechnungen, Zahlungen und Rückgaben werden jede Nacht gebucht. Nac
 6. Unter **Sperrausnahme gewähren** wählt der Inhaber das **Ledger** und gibt den abgeschlossenen Monat, die E-Mail-Adresse der Person, den letzten erlaubten Tag und den Grund ein. Die Ausnahme lässt sich weder ändern noch löschen.
 
 ## Gut zu wissen
-- Nur der Inhaber schließt einen Monat ab und öffnet ihn wieder; der Grund bleibt erhalten.
+- Nur der Inhaber sieht die Formulare zum Abschließen und Wiederöffnen eines Monats und für Ausnahmen. Der Grund für die Wiederöffnung bleibt erhalten.
 - Die Ausnahme gilt bis zum Ende des gewählten Tages in der Zeitzone des Arbeitsbereichs. Für eine normale Buchung braucht die Person eine Ausnahme für VUK und TFRS/IFRS.
 - Wurde bereits eine Buchung nach Fristende erfasst, verlängert eine Uhrkorrektur die Ausnahme nicht.
 - Erneutes Buchen bucht keinen Beleg doppelt. Eine gebuchte Rechnung, die storniert wird, wird gegengebucht.

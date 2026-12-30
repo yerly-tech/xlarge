@@ -17,5 +17,5 @@ A **ticket** is a customer's request for help: numbered, with a priority that se
 ## Good to know
 - Searching the knowledge base finds a word whatever its case, Turkish I's included.
 - Every published text of an article is kept; the draft is edited without touching what was published.
-- The portal shows the knowledge base only when the owner turns it on in **Helpdesk settings**.
+- Managers can read **Helpdesk settings**. Only the owner can change them and show the knowledge base in the portal.
 - A customer's message and reopening tell the person the ticket is given to, or the managers while it is nobody's.

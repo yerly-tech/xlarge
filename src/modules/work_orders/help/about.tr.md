@@ -15,7 +15,7 @@ asks = ["bir işi iki kişiye vermek", "kendi işimi neden kapatamıyorum", "han
 4. Sahip ya da yönetici **Bir kişiye daha ver** veya **Birini çıkar** ile görevlendirmeyi değiştirir. İlgili kişiye haber verilir. İptal için sahip ya da yönetici **İşi iptal et**'e basıp gerekçeyi yazar.
 
 ## Bilmekte yarar var
-- Kapatılmasını isteyen onaylayamaz: bir yönetici kendi işinin kapatılmasını istediğinde de başka bir yönetici ya da sahip onaylar.
+- Onay düğmesini yalnızca başka bir yönetici veya iş yeri sahibi görür. Kendi isteğinizi onaylayamazsınız.
 - Son günü geçmiş iş, kapatılmadıysa veya iptal edilmediyse listede **Gecikmiş** olarak görünür ve ilk ekranda sayılır.
 - Bir kişinin yapılacak işleri personel kartında görünür.
 - Kalite modülünü kullanıyorsanız iş kapanmadan ya da iptal edilmeden önce **Uygunsuzluk bağla**, **Olay bağla** veya **Şikâyet bağla** ile ilgili kaydı seçin. Kayıt iş emrinde görünür.

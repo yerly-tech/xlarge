@@ -15,7 +15,7 @@ Ein **Arbeitsauftrag** ist eine Aufgabe, die einer oder mehreren Personen gegebe
 4. Inhaber oder Manager können mit **Noch jemandem geben** oder **Jemanden abziehen** die Zuteilung ändern. Die betroffene Person wird benachrichtigt. Mit **Auftrag stornieren** können Inhaber oder Manager den Auftrag mit Begründung beenden.
 
 ## Gut zu wissen
-- Wer den Abschluss beantragt hat, kann ihn nicht genehmigen: ein anderer Manager oder der Inhaber tut es, auch wenn ein Manager seinen eigenen Auftrag abschließen will.
+- Nur ein anderer Manager oder der Inhaber sieht die Schaltfläche zur Genehmigung. Den eigenen Antrag können Sie nicht genehmigen.
 - Nach dem Fälligkeitstag erscheint ein Auftrag als **Überfällig** und zählt auf der Startseite, solange er weder abgeschlossen noch storniert ist.
 - Die offenen Aufträge einer Person erscheinen auf ihrer Mitarbeiterkarte.
 - Mit dem Qualitätsmodul können Sie vor Abschluss oder Stornierung **Abweichung verknüpfen**, **Vorfall verknüpfen** oder **Reklamation verknüpfen** wählen. Der Eintrag erscheint im Auftrag.

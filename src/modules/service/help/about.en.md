@@ -22,5 +22,5 @@ A service job records a visit to a customer, the technician, parts used and hour
 ## Good to know
 - If the selected shelf lacks a part, the job cannot be completed.
 - The books are told what each part cost: a charged one as the cost of what was sold, one under warranty as the business's own expense.
-- If you use invoicing, the owner or a manager can press **Make the invoice** after completion. This creates one draft for the chargeable lines.
+- After completion, managers and the owner see **Make the invoice** only with invoicing enabled and chargeable lines. It creates one draft.
 - **Technicians' days** shows each technician's open jobs for the coming week.

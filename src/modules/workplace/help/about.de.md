@@ -13,7 +13,7 @@ Ein **Speiseplan** ist das Frühstück, Mittag- oder Abendessen eines Tages. Jed
 2. Öffnen Sie den Speiseplan des Tages. **Essen mit** zeigt die Anzahl. Klicken Sie vor Meldeschluss (standardmäßig 10:00 Uhr) auf **Ich esse mit** oder **Ich esse nicht mit**. Führungskräfte und der Inhaber können die Uhrzeit unter **Meldeschluss** ändern.
 3. **Bewirtung**: **Neue Bewirtung** für einen Tag, mit Lieferant, Personen und Kosten je Person. Personen und Kosten des Monats stehen oben; einen anderen Monat wählen Sie unter **Monat**.
 4. **Reinigung**: **Neuer Bereich**, dann **Neue Aufgabe** (einmalig, täglich, wöchentlich oder monatlich, für eine Person oder alle). Die Tafel zeigt, was überfällig und heute fällig ist.
-5. Öffnen Sie eine Aufgabe und drücken Sie **Erledigt**, mit einer Notiz. Jedes Erledigen wird behalten.
+5. Drücken Sie **Erledigt** und ergänzen Sie eine Notiz. Bei archivierten oder abgeschlossenen einmaligen Aufgaben fehlt diese Schaltfläche. Jede Erledigung bleibt gespeichert.
 
 ## Gut zu wissen
 - Nach dem Meldeschluss ändert sich eine Meldung nicht mehr: die Küche hat gezählt.

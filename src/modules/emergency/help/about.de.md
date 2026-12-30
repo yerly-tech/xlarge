@@ -16,5 +16,5 @@ Ein **Notfallplan** sagt, was bei einer **Gefahr** (Brand, Erdbeben, Chemikalien
 ## Das Krisenzentrum
 - Das **Krisenzentrum** zeigt, was gerade nicht stimmt: Pläne mit überfälliger Übung und, wo der Arbeitsbereich sie hat, nicht abgeschlossene Vorfälle, Geräte ohne gültige Kalibrierung und Produkte am oder unter dem Meldebestand.
 - Es wird binnen einer Minute nach einer Änderung neu gelesen. Eine Kennzahl, die nicht gelesen werden kann, sagt das; der Rest wird gezeigt.
-- Der Inhaber legt unter **Schwellen** fest, ab wie vielen eine Kennzahl gelb und rot wird; 0 färbt nichts.
+- Nur der Inhaber sieht **Schwellen** und legt die Werte für Gelb und Rot fest. Null schaltet die Farbe aus.
 - Führungskräfte erhalten je überfälligem Übungstermin eine Meldung.

@@ -17,5 +17,5 @@ Eine **Anfrage** ist die Bitte eines Kunden um Hilfe: nummeriert, mit einer Prio
 ## Gut zu wissen
 - Die Suche in der Wissensdatenbank findet ein Wort unabhängig von Groß- und Kleinschreibung, auch mit türkischem I.
 - Jeder veröffentlichte Text eines Artikels bleibt erhalten; der Entwurf wird bearbeitet, ohne das Veröffentlichte zu berühren.
-- Das Portal zeigt die Wissensdatenbank nur, wenn der Inhaber sie in den **Helpdesk-Einstellungen** einschaltet.
+- Manager können die **Helpdesk-Einstellungen** lesen. Nur der Inhaber kann sie ändern und die Wissensdatenbank im Portal anzeigen lassen.
 - Eine Nachricht oder ein Wiederöffnen des Kunden geht an die zuständige Person, oder an die Manager, solange niemand zuständig ist.

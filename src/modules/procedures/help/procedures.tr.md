@@ -15,6 +15,6 @@ Bir **prosedür**, her birinin bir kontrolü olan numaralı adımlardır. Bir **
 4. Başka biri **Yürütmeler** listesinden kaydı açıp **İncele**'ye, ardından **Onayla**'ya basar.
 
 ## Bilmekte yarar var
-- Yürütmeyi yapan kişi onu inceleyemez ve onaylayamaz.
+- Yürütmeyi inceleme ve onaylama düğmelerini yalnızca başka bir kişi görür.
 - Yazılmış bir kontrol durur. Yeniden yazılmaz ve adım silinmez.
 - Bir yürütme, başladığı sürümü kopyalar. Sonraki bir sürüm onu değiştirmez.

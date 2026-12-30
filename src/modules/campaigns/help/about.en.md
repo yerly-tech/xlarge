@@ -17,7 +17,7 @@ A **campaign** is one e-mail sent to many: the customers of a city, or addresses
 6. For marketing SMS, open **SMS campaigns**. Under **İYS consent evidence**, use **Check İYS** for a current answer or **Import İYS evidence** with its reference, status, check time and validity. A send needs approved evidence that is still valid.
 
 ## Good to know
-- Nothing goes until the owner turns **Sending is on** under **Mail consents**.
+- Mail waits until **Sending is on** under **Mail consents**. Only the owner can change this setting.
 - Every mail ends with a link; whoever follows it gets no more campaign mail, from that day.
 - After the chosen expiry, nightly cleanup removes recipient details and keeps counts.
 - When a withdrawn consent's address is erased, evidence of the withdrawal is kept for three years from withdrawal.

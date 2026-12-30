@@ -10,7 +10,7 @@ Yönetici veya çalışma alanı sahibi kursları hazırlar, yayımlar ve atar. 
 
 ## Nasıl yapılır
 1. **Kurumsal** altında **Kurslar**'ı açıp **Kurs taslağı**'na basın. **Kod** ve **Başlık** girin. **Ders ekle** ve **Soru ekle** düğmelerini kullanın. Beş ile on arasında soru ekleyince **Yayımla**'ya basıp kursu seçin.
-2. **Kurs sonuçları** altında **Kurs ata**'ya basın. **Kurs** seçin, **Kime** kutusundaki örneğe göre grubu yazın ve **Son gün** belirleyin. Ekranda henüz tek tek çalışan seçilemez.
+2. **Kurs sonuçları** altında **Kurs ata** düğmesine basın. **Kurs** ve **Son gün** seçin. Bir **Kişi** seçin veya **Kime** kutusuna örnekteki gibi bir grup yazın.
 3. **Alınacak kurslar**'ı açıp **Sınavı başlat**'a basın. **Sınavı teslim et** altında aynı kursu seçin. Seçenek numaralarını soru sırasına göre virgülle ayırarak yazın. İlk seçenek 0'dır.
 4. **Yetkinlik**'i açıp **Kanıt kaydet**'e basın: **Kişi**, bir **Başlık** ya da bir **Metot** ve **Değerlendirme** günü.
 

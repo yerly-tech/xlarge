@@ -15,6 +15,6 @@ A **procedure** is a numbered list of steps, each with a check. An **execution**
 4. Someone else opens the run under **Executions** and presses **Review**, then **Approve**.
 
 ## Good to know
-- The person who ran the execution cannot review it or approve it.
+- Only someone else sees the buttons to review and approve your run.
 - A check, once recorded, is kept. It is not rewritten and the step is not deleted.
 - An execution copies the version it started from. A later version does not change it.

@@ -17,7 +17,7 @@ Issued invoices, payments and returns are posted every night. After checking the
 6. Under **Grant a lock exception**, the owner selects the **Ledger** and enters the closed month, the person's email address, the last allowed day and the reason. The exception cannot be changed or deleted.
 
 ## Good to know
-- Only the owner closes and reopens a month; the reason for reopening stays on the record.
+- Only the owner sees the forms to close or reopen a month or grant an exception. The reason for reopening stays on record.
 - An exception lasts through the chosen day in the workspace's time zone. For an ordinary entry the person needs an exception for both VUK and TFRS/IFRS.
 - If a posting was already recorded past the deadline, correcting the clock does not extend the exception.
 - Posting again never posts a document twice. A posted invoice that is cancelled is reversed.

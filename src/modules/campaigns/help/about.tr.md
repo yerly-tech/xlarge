@@ -17,7 +17,7 @@ asks = ["yeni fiyat listemizi müşterilere gönder", "bir müşterinin e-postay
 6. Ticari SMS için **SMS kampanyaları**'nı açın. **İYS izin kanıtı** altında **İYS'de kontrol et** ile güncel yanıtı alın ya da **İYS kanıtı içe aktar** ile referansı, durumu, kontrol zamanı ve geçerliliği kaydedin. Gönderim, süresi geçmemiş onaylı kanıt ister.
 
 ## Bilmekte yarar var
-- Sahip **E-posta izinleri** altında **Gönderim açık**'ı açana kadar hiçbir şey gitmez.
+- **E-posta izinleri** altında **Gönderim açık** olana kadar posta gönderilmez. Ayarı yalnızca sahip değiştirebilir.
 - Her e-posta bir bağlantıyla biter; onu izleyen o günden sonra kampanya e-postası almaz.
 - Seçilen süre dolunca gece temizliği alıcı bilgilerini siler. Sayılar saklanır.
 - Geri çekilen iznin adresi silindiğinde geri çekme kaydı, geri çekme tarihinden itibaren üç yıl saklanır.

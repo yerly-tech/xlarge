@@ -10,7 +10,7 @@ Inhaber oder Manager rechnen mit den vom Inhaber angenommenen Parametern ab. Wer
 
 ## So geht es
 1. Öffnen Sie **Lohnparameter** in der Gruppe **System**. **Parameterdatei laden** schreibt die Parameter eines Jahres (Türkei, 2026, und 2027, soweit veröffentlicht), jeder mit der Adresse, an der er gelesen wurde; eine Sekundärquelle ist markiert. Ein noch nicht veröffentlichter Wert steht mit Namen und ohne Schätzung in einer Liste, und ein Monat, der ihn braucht, wird nicht berechnet. Oder schreiben Sie einen mit **Neuer Parameter**. Noch wird nichts berechnet.
-2. Der Inhaber liest sie und drückt **Zeitraum annehmen**: die Monate dieser Tage werden ab jetzt damit berechnet.
+2. Nur der Inhaber kann die **Einstellungen der Lohnabrechnung** ändern und mit **Zeitraum annehmen** die Sätze für diese Tage übernehmen.
 3. Öffnen Sie unter **Lohnabrechnung** die **Lohnkarten**. Geben Sie mit **Neue Lohnkarte** den Bruttomonatslohn und den Beginn ein. Legen Sie für eine Erhöhung eine spätere Karte an. Jede Karte zählt für ihre Tage im Monat. Gilt am letzten dieser Tage ein Vertrag, hat der Vertragslohn Vorrang. Ein voller Monat zählt 30 Versicherungstage. Beginnt die erste Karte später, zählen nur die Tage ab diesem Datum. Essensgeld, Fahrtgeld und Grad der Behinderung stammen von der am Monatsende gültigen Karte. Abgeschlossene Monate bleiben unverändert.
 4. **Lohnabrechnung**: **Neuer Monat**, dann **Berechnen**. Öffnen Sie eine Zeile für jede Zahl, und **Ändern** Sie, was neben dem Lohn bezahlt wird, solange es ein Entwurf ist.
 5. **Geprüft**, dann **Monat abschließen**: die Lohnzettel sind endgültig, und die Buchhaltung erfährt es einmal.

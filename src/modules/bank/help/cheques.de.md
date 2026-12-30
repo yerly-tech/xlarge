@@ -11,13 +11,13 @@ Die Liste zeigt offene Schecks nach Fälligkeit. Anzahl und Summe darüber umfas
 ## So geht es
 1. Öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Schecks** und klicken Sie auf **Scheck hinzufügen**.
 2. Wählen Sie die **Art**, **Erhalten** oder **Ausgestellt**; geben Sie **Geschäftspartner**, **Bank**, **Betrag** und **Fällig** ein. Ein erhaltener Scheck braucht die **Nummer** auf dem Papier. Ein ausgestellter Scheck nimmt die nächste Nummer der Nummernserie des Unternehmens, wenn keine getippt wird. Klicken Sie erneut auf **Scheck hinzufügen**.
-3. Geschieht etwas mit einem Scheck, öffnen Sie ihn in der Liste und klicken auf **Scheck weiterbewegen**.
+3. **Scheck weiterbewegen** zeigt nur mögliche Folgezustände. Gibt es keine mehr, verschwindet die Schaltfläche.
 4. Wählen Sie unter **Nach**, was geschehen ist, und bestätigen Sie.
 
 ## Ein vornummeriertes Scheckbuch
 1. Der Inhaber oder ein Manager öffnet im Bankkonto **Scheckdruck-Einstellungen**, aktiviert **Vornummeriertes Scheckbuch** und legt die nächste Blattnummer, die Positionen in Millimetern und den Druck des Abschnitts fest.
 2. Wählen Sie beim Erfassen eines ausgestellten Schecks dieses Konto unter **Bankkonto**.
-3. Öffnen Sie am Konto das **Scheckbuch** und wählen Sie **Scheckstapel drucken**. Die erste Blattnummer wird vorgeschlagen; ändern Sie sie, wenn das Papier anderweitig beginnt. XL nummeriert alle ausgestellten Schecks dieses Kontos ohne zugeordnetes Blatt nach Fälligkeit.
+3. **Scheckstapel drucken** erscheint im **Scheckbuch** nur bei aktiver Vornummerierung. Die erste Blattnummer wird vorgeschlagen; ändern Sie sie, wenn das Papier anderweitig beginnt. XL nummeriert alle ausgestellten Schecks dieses Kontos ohne zugeordnetes Blatt nach Fälligkeit.
 4. Um ein bereits erfasstes Blatt zu stornieren, wählen Sie **Scheckblatt stornieren** und geben seine Nummer ein. Das Blatt bleibt als storniert erhalten und seine Nummer wird nie wieder vergeben.
 
 ## Gut zu wissen

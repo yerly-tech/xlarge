@@ -17,5 +17,5 @@ asks = ["dizüstü bilgisayarı demirbaş olarak eklemek", "projeksiyon kimin zi
 ## Bilmekte yarar var
 - Amortisman edinme gününü izleyen ay başlar. Plan, maliyetten hurda değerini düşüp kalanı faydalı ömre yayar. Yuvarlama farkları toplamı değiştirmez.
 - XL her gece bir önceki ayın amortismanını kontrol eder ve her demirbaş için bir kez muhasebeye bildirir. Hesaplar türe göre belirlenir (varsayılan 770 ve 257). Sahip ya da yönetici, bitmiş bir ay için **Demirbaş türleri** ekranında **Bir ayın amortismanını kaydet**'e basabilir.
-- Elden çıkarıldığı aydan itibaren demirbaş için amortisman ayrılmaz. İlk kayıttan sonra yalnızca adı ve notu değiştirebilirsiniz. Elden çıkardıktan sonra değişiklik yapamazsınız.
+- Elden çıkarıldığı aydan itibaren demirbaş için amortisman ayrılmaz. İlk kayıttan sonra yalnızca adı ve notu değiştirebilirsiniz. Elden çıkarılan demirbaşın kartı salt okunur açılır.
 - Aynı şirkette kodlarda büyük ve küçük harf ayrımı yapılmaz. DB-001 ile db-001 aynı demirbaştır.

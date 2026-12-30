@@ -22,5 +22,5 @@ Steuersätze bestimmen die MwSt. der Positionen in Angeboten, Aufträgen, Bestel
 - Eine Formel, wenn der Satz eine hat, ist der Steuerbetrag anstelle des Prozentsatzes. Sie darf base, quantity, unit_price, rate, weight, volume und category nennen. Eine Formel, die sich nicht lesen lässt oder einen anderen Namen nennt, wird beim Speichern abgelehnt. Der Betrag wird auf die Untereinheit der Währung halb aufgerundet. Die Formel ändert sich danach nicht; eine neue Formel ist ein neuer Satz.
 - Prozentsatz und Verwendung eines Satzes ändern sich nachträglich nicht; Name und Erklärungskennzeichen lassen sich korrigieren. Das Kennzeichen benennt die Zeile, die eine Meldung summiert. Es ist kein KDV-1-Feld; XL füllt die Umsatzsteuererklärung nicht aus. Ändert sich ein Satz, fügen Sie einen neuen hinzu und legen den alten weg. So behalten alle Belege mit dem alten Satz ihre Bedeutung.
 - Rechnungszeilen behalten ihr ursprüngliches Erklärungskennzeichen. Die Steuersummen je Kennzeichen sind auf den Bildschirmen noch nicht verfügbar.
-- Ein weggelegter Satz verschwindet aus der Liste und aus jeder Auswahl, aber Belege, die ihn verwendet haben, behalten ihn.
+- Markieren Sie **Weggelegt** und suchen Sie den Satz in der Liste. Er bleibt auf früheren Belegen und fehlt in der Auswahl.
 - Verkaufsbelege bieten nur Verkaufssätze an, Bestellungen nur Einkaufssätze.

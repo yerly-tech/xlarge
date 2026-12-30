@@ -11,13 +11,13 @@ The list shows unsettled cheques, earliest due first. The totals above it includ
 ## How to do it
 1. In the menu, under **Commercial**, open **Cheques** and click **Add a cheque**.
 2. Choose the **Kind**, **Received** or **Issued**; enter the **Partner**, **Bank**, **Amount** and **Due**. A received cheque needs the **Number** on the paper. An issued cheque takes the next number of the company's series when none is typed. Click **Add a cheque** again.
-3. When something happens to a cheque, open it from the list and click **Move the cheque**.
+3. **Move the cheque** lists only the next states available. When none remain, the button disappears.
 4. Choose what happened under **To** and confirm.
 
 ## A prenumbered cheque book
 1. The owner or a manager opens **Cheque printing settings** on the bank account, enables **Prenumbered cheque book** and sets the next leaf number, positions in millimetres and stub printing.
 2. When you add an issued cheque, choose that bank account under **Bank account**.
-3. Open **Cheque book** on the account and choose **Print the cheque batch**. The first leaf number is proposed; change it if the paper starts elsewhere. XL numbers all issued cheques on this account that have no leaf yet, in due date order.
+3. **Print the cheque batch** appears in **Cheque book** only when prenumbering is on. The first leaf number is proposed; change it if the paper starts elsewhere. XL numbers all issued cheques on this account that have no leaf yet, in due date order.
 4. To void a leaf already in the book, choose **Void a cheque leaf** and enter its number. The leaf stays in the book as void and its number is never used again.
 
 ## Good to know

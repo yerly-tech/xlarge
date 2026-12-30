@@ -21,14 +21,14 @@ Ein Lead ist ein Verkauf vor dem Angebot: eine Firma oder Person, die kaufen kö
 ## Gewonnen
 - Ist bereits ein Kunde zugeordnet, eröffnet **Gewonnen** einen Deal in der Standardpipeline.
 - Andernfalls klicken Sie nach dem Gewinn auf **Kunden anlegen**. Als Name dient die Firma, ersatzweise der Ansprechpartner oder der Titel. E-Mail und Telefon werden übernommen. Dann wird der Deal eröffnet.
-- Wenn der Arbeitsbereich Angebote erstellen kann, entsteht auch ein Entwurf. **Angebot erstellen** verwendet denselben Entwurf. Es wird nichts automatisch versandt.
+- Wenn der Arbeitsbereich Angebote erstellen kann, entsteht auch ein Entwurf. **Angebot erstellen** erscheint nur mit dem Vertriebsmodul und verwendet denselben Entwurf. Es wird nichts automatisch versandt.
 - Die Seite des Kunden zeigt seine Leads.
 
 ## Deals
 - **Deals** zeigt zunächst aktive Deals. Filtern Sie nach Pipeline oder wählen Sie gewonnene oder verlorene Deals und klicken Sie auf **Zeigen**.
 - Nutzen Sie **Deal eröffnen** für einen bestehenden Kunden ohne Lead. Hier können Sie die Pipeline wählen.
 - **Gewonnen** schließt den Deal und hält das Datum fest. Für **Verloren** wählen Sie einen Grund. Eine Notiz ist optional. Klicken Sie vor dem Verschieben eines geschlossenen Deals auf **Wieder öffnen**. Er öffnet sich in derselben Stufe.
-- Führungskräfte und der Inhaber können unter **Pipelines** auf **Pipeline hinzufügen** klicken. Klicken Sie unter **Pipeline-Stufen** auf **Stufe hinzufügen** und wählen Sie die Pipeline.
+- Führungskräfte und der Inhaber können unter **Pipelines** auf **Pipeline hinzufügen** klicken. Klicken Sie unter **Pipeline-Stufen** auf **Stufe hinzufügen** und wählen Sie die Pipeline. **Entfernen** erscheint nur bei Stufen ohne Leads oder Deals.
 - **Deal-Zahlen** zählt die aktiven Deals jeder Stufe und summiert ihre Beträge, und zeigt gewonnene und verlorene getrennt mit ihren eigenen Summen. Beträge stehen in der Währung des Arbeitsbereichs. Die Lead-Zahlen bleiben auf **Pipeline**.
 - Führungskräfte und der Inhaber können in einer Stufe **Roboter setzen** wählen. Legen Sie die Wartezeit in Tagen und eine Erinnerung, Aufgabe oder einen Angebotsentwurf fest. Die tägliche Prüfung löst die Aktion einmal aus, solange der aktive Deal in dieser Stufe bleibt. Bei einer späteren Rückkehr ist sie erneut möglich. Kein Angebot wird versandt.
 

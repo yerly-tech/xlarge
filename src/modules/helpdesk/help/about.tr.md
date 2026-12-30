@@ -17,5 +17,5 @@ Bir **talep** müşterinin yardım isteğidir: numaralıdır, son günü önceli
 ## Bilmekte yarar var
 - Bilgi bankasında arama, büyük küçük harfe bakmadan, Türkçe I'larla birlikte kelimeyi bulur.
 - Bir makalenin yayımlanan her metni saklanır; taslak yayımlanana dokunmadan düzenlenir.
-- Portal bilgi bankasını yalnız sahip **Destek ayarları**'nda açarsa gösterir.
+- Yöneticiler **Destek ayarları** bölümünü okuyabilir. Yalnızca sahip ayarları değiştirebilir ve bilgi bankasını portalda gösterebilir.
 - Müşterinin mesajı ve yeniden açması, talep kime verildiyse ona, kimseye verilmediyse yöneticilere bildirilir.

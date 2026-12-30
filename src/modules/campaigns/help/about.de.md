@@ -17,7 +17,7 @@ Eine **Kampagne** ist eine E-Mail an viele: die Kunden einer Stadt oder eingetra
 6. Für Werbe-SMS **SMS-Kampagnen** öffnen. Unter **İYS-Einwilligungsnachweise** mit **İYS prüfen** eine aktuelle Antwort holen oder mit **İYS-Nachweis importieren** Referenz, Status, Prüfzeit und Gültigkeit erfassen. Der Versand braucht einen genehmigten, noch gültigen Nachweis.
 
 ## Gut zu wissen
-- Nichts geht, bis der Inhaber unter **E-Mail-Einwilligungen** **Versand ist an** einschaltet.
+- E-Mails warten, bis **Versand ist an** unter **E-Mail-Einwilligungen** aktiviert ist. Nur der Inhaber kann das ändern.
 - Jede E-Mail endet mit einem Link; wer ihm folgt, bekommt ab dem Tag keine Kampagnenpost mehr.
 - Nach Ablauf der gewählten Frist löscht die nächtliche Bereinigung Empfängerdaten. Die Anzahlen bleiben erhalten.
 - Nach dem Löschen der Adresse bleibt der Nachweis eines Widerrufs drei Jahre ab Widerruf erhalten.

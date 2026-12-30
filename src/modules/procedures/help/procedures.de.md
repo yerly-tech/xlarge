@@ -15,6 +15,6 @@ Ein **Verfahren** ist eine nummerierte Liste von Schritten, jeder mit einer Prü
 4. Eine andere Person öffnet den Eintrag unter **Ausführungen** und klickt auf **Prüfen**, dann auf **Freigeben**.
 
 ## Gut zu wissen
-- Wer die Ausführung gemacht hat, darf sie nicht prüfen und nicht freigeben.
+- Nur andere Personen sehen die Schaltflächen zum Prüfen und Freigeben Ihrer Ausführung.
 - Eine eingetragene Prüfung bleibt. Sie wird nicht umgeschrieben und der Schritt nicht gelöscht.
 - Eine Ausführung kopiert die Fassung, mit der sie begann. Eine spätere Fassung ändert sie nicht.

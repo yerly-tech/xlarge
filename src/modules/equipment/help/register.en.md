@@ -13,7 +13,7 @@ Register each instrument here so you can select it for calibration and maintenan
 2. Type the **Code** written on the instrument and its **Name**. If needed, fill in **Category**, **Serial number** and **Location**.
 3. If the instrument is part of another, a detector for example, choose the main instrument under **Part of**, then press **Save**.
 4. To correct a detail, click the instrument in the list and, on the **Instrument** screen, click the value.
-5. For an instrument taken out of use, press **Archive** on the same screen; press **Bring back** to restore it.
+5. Press **Archive** to take an instrument out of use. Tick **Archived**, search the list, open the instrument and press **Bring back**.
 
 ## Good to know
 - A code is unique whatever its letter case, and the codes of archived instruments cannot be used again either.

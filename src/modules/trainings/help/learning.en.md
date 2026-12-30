@@ -10,7 +10,7 @@ A manager or the owner drafts, publishes and assigns courses. **My training** is
 
 ## How to do it
 1. Under **Organisation**, open **Courses** and press **Draft a course**. Enter **Code** and **Title**. Use **Add a lesson** and **Add a question**. With five to ten questions, press **Publish** and select the course.
-2. Under **Course results**, press **Assign a course**. Choose the **Course**, enter the group as shown in the **Who** example and set **Due**. There is no picker for individual staff yet.
+2. Under **Course results**, press **Assign a course**. Choose a **Course** and set **Due**. Pick one **Person** or enter a group in **Who** as in the example.
 3. Open **Courses to take** and choose **Start the quiz**. Under **Hand in the quiz**, select the same course and enter the choice numbers in question order, separated by commas. The first choice is 0.
 4. Open **Competence** and press **Record evidence**: the **Person**, a **Title** or a **Method**, and the day **Assessed**.
 

@@ -12,7 +12,7 @@ Bei einer Prüfung wird ein Gegenstand des Kunden vor Ort geprüft. Inhaber oder
 1. Öffnen Sie **Prüfungen** unter **Kaufmännisch**. Um eine Person zu befugen, klicken Sie unter **Befugnisse** auf **Befugen** und wählen Person, Schema und Region.
 2. Klicken Sie unter **Prüfungen** auf **Prüfung planen**. Geben Sie Kunde, Gegenstand, Region, Schema, Prüfliste und Tag an. Teilen Sie die Person gleich ein oder später mit **Einer Person geben**.
 3. Öffnen Sie als Prüfer unter **Tagesgeschäft** den Eintrag **Meine Prüfungen heute**, dann die Prüfung. Klicken Sie auf **Beginnen**. Wählen Sie für jeden Pflichtpunkt **Urteil eintragen** und bei Bedarf **Foto hinzufügen**. Geben Sie jeweils die Nummer an. Wählen Sie **Schluss schreiben**, dann **Abschließen**.
-4. Nach Abschluss und gespeichertem Schluss wählt der Inhaber **Bericht ausstellen** und gibt Zweck, künftiges Ablaufdatum und Uhrzeit an. Eine für die Aufbewahrung benannte Person darf das auch, wenn sie Manager oder für diese Prüfung eingeteilt ist.
+4. Nach Abschluss und gespeichertem Schluss wählt der Inhaber **Bericht ausstellen** und gibt Zweck, künftiges Ablaufdatum und Uhrzeit an. Andere Aufbewahrungsverantwortliche sehen die Schaltfläche nur, wenn sie Prüfungen leiten oder dieser Prüfung zugeteilt sind.
 5. Der Inhaber oder ein Manager mit Zugriff kann **Bericht ändern** wählen. Die neue Datei nennt die vorige Berichtsnummer und den Grund, übernimmt die Aufbewahrungsregeln und ersetzt die vorige Fassung.
 
 ## Gut zu wissen

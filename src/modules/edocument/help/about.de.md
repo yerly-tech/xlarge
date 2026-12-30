@@ -8,6 +8,6 @@ asks = ["was ist ein e-dokument", "wo ist das rechnungs-pdf"]
 +++
 **E-Dokumente** listet Entwürfe eingehender Rechnungen. Lieferantendateien können Sie hier noch nicht einlesen oder bestätigen. Für das PDF öffnen Sie die Rechnung und wählen **Als PDF herunterladen** oder öffnen den Lieferschein und wählen **Herunterladen**.
 
-**E-Lieferschein** findet die Lieferung anhand der Lieferscheinnummer nicht. So können Sie die UBL-TR-1.2-Datei nicht erstellen. XL sendet sie nicht an die Steuerbehörde.
+Suchen Sie unter **E-Lieferschein** nach der Lieferscheinnummer und wählen Sie die Lieferung für die UBL-TR-1.2-Datei aus. XL sendet sie nicht an die Steuerbehörde.
 
 Die Entwurfsliste zeigt den Nettobetrag in der Rechnungswährung. Neue UBL-TR-Entwürfe speichern japanische Yen (JPY) ohne Nachkommastellen, türkische Lira (TRY) mit zwei und kuwaitische Dinar (KWD) mit drei Nachkommastellen. Ältere Entwürfe und Peppol-Dateien behalten ihre Hundertstel.

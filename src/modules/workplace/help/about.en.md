@@ -13,7 +13,7 @@ A **menu** is a day's breakfast, lunch or dinner. Each person says **I will eat*
 2. Open the menu for the day. **Will eat** shows the count. Press **I will eat** or **I will not eat** before the cut-off (10:00 by default). Managers and the owner can change it under **Cut-off hour**.
 3. **Catering**: **New catering** for a day, with its supplier, heads and the cost each. The month's heads and cost are on top; pick another month with **Month**.
 4. **Cleaning**: **New area**, then **New task** (once, every day, week or month, for an employee or anybody). The board shows what is overdue and due today.
-5. Open a task and press **Done**, with a note. Each time it is done is kept.
+5. Press **Done** and add a note. Archived tasks and completed one-off tasks have no **Done** button. Each completion is kept.
 
 ## Good to know
 - After the cut-off a mark cannot be changed: the kitchen has counted.

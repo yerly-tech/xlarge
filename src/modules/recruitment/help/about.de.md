@@ -12,12 +12,12 @@ Eine **Stelle** sagt, wen Sie suchen und wie viele; ihre **Bewerber** gehen Ihre
 1. Öffnen Sie **Stellen** in der Gruppe **Organisation** und klicken Sie auf **Neue Stelle**. Geben Sie **Titel**, nach Wunsch **Abteilung** und **Position**, wie viele **Gesucht** werden und eine **Beschreibung** an.
 2. Auf der Stelle **Bewerber hinzufügen** mit **Name**, **E-Mail**, **Telefon**, **Lebenslauf** und **Notizen**. Sie beginnen in der ersten Stufe.
 3. Öffnen Sie den Bewerber und klicken Sie auf **Zur nächsten Stufe**; **Absagen** geht aus jeder Stufe mit Grund.
-4. Auf der letzten Stufe einer offenen Stelle kann eine Führungskraft oder der Inhaber **Einstellen** wählen. Die Mitarbeiterkarte übernimmt Abteilung und Position der Stelle. Sind alle Plätze besetzt, schließt die Stelle. Eine Führungskraft oder der Inhaber kann auch **Stelle schließen** wählen.
+4. Führungskräfte und der Inhaber sehen **Einstellen** nur auf der letzten Stufe einer offenen Stelle. Die Mitarbeiterkarte übernimmt Abteilung und Position der Stelle. Sind alle Plätze besetzt, schließt die Stelle. Eine Führungskraft oder der Inhaber kann auch **Stelle schließen** wählen.
 
 ## Gut zu wissen
 - Unter **System** kann eine Führungskraft oder der Inhaber in **Bewerbungsstufen** Stufen ergänzen, umbenennen und neu ordnen. Vorgegeben sind Bewerbung, Vorauswahl, Gespräch und Angebot.
 - Eingestellt wird einmal: Klicken zwei Personen gleichzeitig auf **Einstellen**, entsteht eine Mitarbeiterkarte.
-- Bewerber sind personenbezogene Daten. Nach einer Ablehnung oder dem Schließen ihrer Stelle werden sie so viele Tage aufbewahrt wie unter **Wie lange Bewerber aufbewahrt werden** steht (30, oder weniger, wenn der Inhaber es sagt), dann nachts gelöscht, mit ihrem Lebenslauf.
+- Bewerber sind personenbezogene Daten. Nach einer Ablehnung oder dem Schließen ihrer Stelle werden sie so viele Tage aufbewahrt wie unter **Wie lange Bewerber aufbewahrt werden** steht (30 Tage, nur der Inhaber kann die Frist verkürzen), dann nachts gelöscht, mit ihrem Lebenslauf.
 - Wird ein Bewerber gelöscht, verlieren seine Antworten und Umfrage-E-Mails unter **Gesendete E-Mails** ebenfalls Adresse und Text; die Zeilen bleiben für die Zählungen.
 - Halten Sie mit **Stimmt dem Bewerberpool zu** fest, wann und wie die Zustimmung erfolgte. **Talentpool** zeigt abgelehnte Bewerber mit gültiger Zustimmung. Nach **Aus dem Pool zurückgezogen** beginnt die Aufbewahrungsfrist erneut.
 - Gespräche lassen sich am Bildschirm noch nicht planen oder mit 1 bis 5 Punkten bewerten. Herkunft, Schlagwörter, Abschluss und Gehalt lassen sich Bewerbern dort noch nicht zuordnen.

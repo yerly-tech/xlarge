@@ -16,5 +16,5 @@ An **emergency plan** is what to do for one **Hazard** (a fire, an earthquake, a
 ## The crisis centre
 - **Crisis centre** shows what is wrong now: plans whose drill is overdue, and where the workspace has them, incidents not closed, instruments out of calibration and products at or below their reorder point.
 - It is read again within a minute of a change. A figure that cannot be read says so; the rest is shown.
-- The owner sets under **Thresholds** from how many a figure turns amber and red; 0 colours nothing.
+- Only the owner sees **Thresholds** and sets the counts for amber and red. Zero turns the colour off.
 - Managers get one alert per overdue drill date.

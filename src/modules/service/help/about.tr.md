@@ -22,5 +22,5 @@ Servis işinde müşteri ziyareti, teknisyen, kullanılan parçalar ve çalışm
 ## Bilmekte yarar var
 - Seçili rafta yeterli parça yoksa iş tamamlanamaz.
 - Muhasebeye her parçanın maliyeti bildirilir: yansıtılan satılanın maliyeti, garantideki işletmenin kendi gideri olarak.
-- Fatura modülünü kullanıyorsanız iş tamamlanınca sahip ya da yönetici **Faturayı oluştur**'a basabilir. Müşteriye yansıtılan satırlar için tek bir taslak fatura oluşur.
+- İş bitince yönetici ve sahip **Faturayı oluştur** düğmesini yalnızca Fatura modülü açıksa ve ücretli satır varsa görür. Tek bir taslak oluşur.
 - **Teknisyenlerin günleri**, her teknisyenin önümüzdeki haftadaki açık işlerini gösterir.

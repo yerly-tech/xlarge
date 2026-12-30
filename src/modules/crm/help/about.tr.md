@@ -21,14 +21,14 @@ Aday, tekliften önceki satıştır: satın alabilecek bir firma ya da kişi, ne
 ## Kazanıldı
 - Adaya bir müşteri bağlıysa **Kazanıldı** varsayılan satış hattında bir fırsat açar.
 - Müşteri yoksa adayı kazandıktan sonra **Müşteriyi oluştur**'a basın. Ad için sırasıyla firma, görüşülecek kişi veya başlık kullanılır. E-posta ve telefon aktarılır, ardından fırsat açılır.
-- Çalışma alanında satış teklifi hazırlanabiliyorsa bir taslak da oluşur. **Teklif hazırla** aynı taslağı kullanır. Teklif kendiliğinden gönderilmez.
+- Çalışma alanında satış teklifi hazırlanabiliyorsa bir taslak da oluşur. **Teklif hazırla** yalnızca Satış modülü açıksa görünür ve aynı taslağı kullanır. Teklif kendiliğinden gönderilmez.
 - Müşterinin ekranı adaylarını gösterir.
 
 ## Fırsatlar
 - **Fırsatlar** ilk açıldığında açık fırsatları gösterir. Satış hattına göre süzün ya da kazanılan veya kaybedilen fırsatları seçip **Göster**'e basın.
 - Mevcut bir müşteri için aday kaydı olmadan **Fırsat aç**'ı kullanın. Satış hattını burada seçebilirsiniz.
 - **Kazanıldı** fırsatı kapatır ve tarihi kaydeder. **Kaybedildi** için bir neden seçin. İsterseniz not ekleyin. Kapalı fırsatı taşımadan önce **Yeniden aç**'a basın. Fırsat aynı aşamada açılır.
-- Yöneticiler ve çalışma alanı sahibi **Satış hatları**'nda **Satış hattı ekle**'yi kullanabilir. **Hat aşamaları**'nda **Aşama ekle**'ye basıp satış hattını seçin.
+- Yöneticiler ve çalışma alanı sahibi **Satış hatları**'nda **Satış hattı ekle**'yi kullanabilir. **Hat aşamaları**'nda **Aşama ekle**'ye basıp satış hattını seçin. **Kaldır** yalnızca aday veya fırsat bulunmayan aşamalarda görünür.
 - **Fırsat rakamları**, her aşamadaki açık fırsatları sayar ve tutarlarını toplar; kazanılanı ve kaybedileni ayrı, kendi toplamlarıyla gösterir. Tutarlar çalışma alanının para birimindedir. Aday rakamları **Satış hattı**'nda kalır.
 - Yöneticiler ve çalışma alanı sahibi aşamada **Robotu ayarla**'ya basabilir. Kaç gün bekleneceğini ve hatırlatma, yapılacak iş veya teklif taslağından birini seçin. Günlük kontrolde açık fırsat o aşamada kaldığı sürece işlem bir kez yapılır. Fırsat daha sonra geri dönerse işlem tekrarlanabilir. Teklif gönderilmez.
 

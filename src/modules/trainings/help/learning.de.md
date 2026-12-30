@@ -10,7 +10,7 @@ Eine Führungskraft oder der Inhaber entwirft, veröffentlicht und vergibt Kurse
 
 ## So geht es
 1. Öffnen Sie unter **Organisation** die **Kurse** und wählen Sie **Kurs entwerfen**. Geben Sie **Code** und **Titel** ein. Nutzen Sie **Lektion hinzufügen** und **Frage hinzufügen**. Bei fünf bis zehn Fragen wählen Sie **Veröffentlichen** und den Kurs.
-2. Wählen Sie unter **Kursergebnisse** die Schaltfläche **Kurs zuweisen**. Wählen Sie den **Kurs**, geben Sie die Gruppe wie im Beispiel unter **An wen** ein und setzen Sie **Fällig**. Eine Auswahl einzelner Mitarbeiter fehlt noch.
+2. Wählen Sie unter **Kursergebnisse** zuerst **Kurs zuweisen**, dann **Kurs** und **Fällig**. Wählen Sie eine **Person** oder geben Sie unter **An wen** eine Gruppe wie im Beispiel ein.
 3. Öffnen Sie **Kurse zum Ablegen** und wählen Sie **Quiz starten**. Wählen Sie unter **Quiz abgeben** denselben Kurs und tragen Sie die Nummern der Antworten in Fragenreihenfolge mit Kommas getrennt ein. Die erste Option ist 0.
 4. Öffnen Sie **Kompetenz** und klicken Sie auf **Beleg erfassen**: die **Person**, einen **Titel** oder eine **Methode** und den Tag **Beurteilt**.
 

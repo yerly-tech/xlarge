@@ -13,7 +13,7 @@ Bir **menü**, bir günün kahvaltısı, öğle ya da akşam yemeğidir. Herkes 
 2. Günün menüsünü açın. **Yiyecek** alanında kişi sayısını görebilirsiniz. Son saatten önce **Yiyeceğim** ya da **Yemeyeceğim**'e basın. Yöneticiler ve çalışma alanı sahibi **Son saat**'i değiştirebilir. Başlangıçta saat 10:00'dır.
 3. **İkram**: bir gün için tedarikçisi, kişi sayısı ve kişi başı maliyetiyle **Yeni ikram**. Ayın kişi sayısı ve maliyeti üstte; başka bir ay için **Ay**'ı seçin.
 4. **Temizlik**: **Yeni alan**, sonra **Yeni iş** (bir kez, her gün, her hafta ya da her ay; bir çalışana ya da herkese). Pano gecikenleri ve bugün yapılacakları gösterir.
-5. Bir işi açıp notuyla **Yapıldı**'ya basın. Her yapılış saklanır.
+5. **Yapıldı** düğmesine basıp not ekleyin. Arşivlenen veya bir kez yapılıp biten işlerde bu düğme görünmez. Her yapılış saklanır.
 
 ## Bilmekte yarar var
 - Son saatten sonra bildirim değişmez: mutfak saymıştır.

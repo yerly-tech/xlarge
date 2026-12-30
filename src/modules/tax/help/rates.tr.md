@@ -22,5 +22,5 @@ Vergi oranları teklif, sipariş, satın alma ve fatura satırlarının KDV'sini
 - Bir formül varsa vergi tutarı yüzde yerine o formüldür. base, quantity, unit_price, rate, weight, volume ve category adlarını kullanabilir. Okunamayan ya da başka bir ad kullanan formül, oran kaydedilirken reddedilir. Tutar, paranın kuruşuna yarım yukarı yuvarlanır. Formül sonradan değişmez; yeni formül yeni bir orandır.
 - Bir oranın yüzdesi ve kullanımı sonradan değişmez; adı ve beyan etiketi düzeltilebilir. Etiket, bir bildirimin toplayacağı satırı adlandırır. Bir KDV-1 kutusu değildir; XL, KDV beyannamesini doldurmaz. Oran değiştiğinde yeni bir oran ekleyip eskisini kaldırın. Böylece eski oranla yazılmış belgeler anlamını korur.
 - Beyan etiketini değiştirseniz de fatura satırlarında eski etiket kalır. Etikete göre KDV toplamları henüz ekranlarda yok.
-- Kaldırılan oran listeden ve seçim kutularından çıkar, ama onu kullanmış belgeler oranı korur.
+- Oranı yeniden bulmak için **Kaldırıldı** kutusunu işaretleyip listede arayın. Oran seçim kutularında görünmez, eski belgelerde kalır.
 - Satış belgelerinde yalnızca satış oranları, satın alma siparişlerinde yalnızca alış oranları seçilebilir.

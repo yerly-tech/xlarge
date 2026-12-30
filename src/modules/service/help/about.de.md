@@ -22,5 +22,5 @@ Ein Serviceeinsatz erfasst den Kundenbesuch, den Techniker, die verwendeten Teil
 ## Gut zu wissen
 - Fehlt am gewählten Lagerplatz ein Teil, kann der Einsatz nicht abgeschlossen werden.
 - Die Buchhaltung erfährt, was jedes Teil gekostet hat: ein berechnetes als Kosten des Verkauften, eines unter Garantie als eigener Aufwand.
-- Wenn Sie die Rechnungsfunktion nutzen, können Inhaber oder Manager nach Abschluss **Rechnung erstellen** wählen. Für die kostenpflichtigen Positionen entsteht einmalig ein Rechnungsentwurf.
+- Nach Abschluss sehen Inhaber und Manager **Rechnung erstellen** nur bei aktiver Rechnungsfunktion und kostenpflichtigen Positionen. Es entsteht ein Entwurf.
 - **Tage der Techniker** zeigt die offenen Einsätze jedes Technikers für die kommende Woche.

@@ -17,5 +17,5 @@ Eine **Anlage** ist etwas, das dem Unternehmen gehört und jahrelang genutzt wir
 ## Gut zu wissen
 - Die Abschreibung beginnt im Monat nach der Anschaffung. Der Plan verteilt die Kosten abzüglich Restwert auf die Nutzungsdauer und gleicht Rundungsdifferenzen aus.
 - XL meldet die Abschreibung des Vormonats im Nachtlauf einmal je Anlage. Die Konten hängen von der Anlageart ab (Vorgabe 770 und 257). Für einen abgelaufenen Monat können Inhaber und Manager unter **Anlagearten** auf **Abschreibung eines Monats buchen** klicken.
-- Die Abschreibung endet mit Beginn des Monats der Ausmusterung. Nach der ersten Buchung können Sie nur noch Name und Notiz ändern. Nach der Ausmusterung sind keine Änderungen mehr möglich.
+- Die Abschreibung endet mit Beginn des Monats der Ausmusterung. Nach der ersten Buchung können Sie nur noch Name und Notiz ändern. Ausgemusterte Anlagen öffnen sich schreibgeschützt.
 - Innerhalb eines Unternehmens spielt die Großschreibung beim Code keine Rolle. DB-001 und db-001 sind dieselbe Anlage.

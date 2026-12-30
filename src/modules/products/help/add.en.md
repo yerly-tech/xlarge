@@ -22,7 +22,7 @@ Products are what the workspace buys, sells, keeps in stock or tests. You can al
 - A barcode belongs to one product only.
 - A customs code is exactly twelve digits; one digit more or less is refused.
 - Once a product has moved in stock, its unit cannot change and it cannot become a service.
-- A product is never deleted: **Archive** takes it out of use and **Bring back** returns it.
+- **Archive** takes a product out of use. Tick **Archived** and search the list to open it and choose **Bring back**.
 - **Invoice on** is the ordered quantity unless you choose the delivered quantity. An invoice then takes only what has been delivered.
 - **Website description** is the text the shop shows.
 - If you use **Sales**, enter the list price and VAT rate on that card. If you use **Stock**, enter the reorder point there.

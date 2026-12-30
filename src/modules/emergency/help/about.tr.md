@@ -16,5 +16,5 @@ asks = ["bir yangın planı yaz", "bu sabahki tahliye tatbikatını kaydet", "it
 ## Kriz merkezi
 - **Kriz merkezi** şu anda ters gideni gösterir: tatbikatı gecikmiş planlar ve çalışma alanında varsa kapanmamış olaylar, kalibrasyonu geçmiş cihazlar, yeniden sipariş noktasında ya da altındaki ürünler.
 - Bir değişiklikten sonra bir dakika içinde yeniden okunur. Okunamayan gösterge bunu söyler; gerisi gösterilir.
-- Sahip **Eşikler** altında bir göstergenin kaçtan sonra sarı ve kırmızı olacağını belirler; 0 renk vermez.
+- **Eşikler** düğmesini yalnızca sahip görür ve sarı ile kırmızının sınırlarını belirler. Sıfır rengi kapatır.
 - Geciken her tatbikat tarihi için yöneticilere bir kez bildirim gider.

@@ -21,4 +21,4 @@ Wer hier arbeitet, hat eine Karte; Laborergebnisse, Kalibrierungen und Wartungsa
 - Ein Positionscode steht in Großbuchstaben, ist eindeutig und ändert sich nie. Ein neuer Arbeitsbereich bringt fertige Positionen mit.
 - Karten und Positionen werden nie gelöscht.
 - Die Karte zeigt **Unterstellte Mitarbeiter** und wer wann was an ihr geändert hat. **Organigramm** unter **Organisation** zeigt alle als Baum.
-- Hat der Inhaber es unter **Personaleinstellungen** eingeschaltet, fragt **Als ausgeschieden markieren** zuerst einen zweiten Manager; archiviert wird erst nach dessen Ja.
+- Nur der Inhaber kann die **Personaleinstellungen** ändern. Bei aktiver Freigabe archiviert **Als ausgeschieden markieren** die Karte erst nach Zustimmung eines zweiten Managers.

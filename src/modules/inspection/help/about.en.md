@@ -12,7 +12,7 @@ An inspection is a visit to check a customer's item. The owner or a manager plan
 1. Open **Inspections** under **Commercial**. To authorise an inspector, open **Authorisations**, press **Authorise** and choose the person, scheme and region.
 2. In **Inspections**, press **Plan an inspection**. Choose the customer, item, region, scheme, checklist and day. Assign the inspector now or later with **Give to an inspector**.
 3. The inspector opens the visit under **Daily work**, **My inspections today** and presses **Start**. Use **Record the verdict** for each required item and **Add a photo** as needed. Enter the item number each time. Press **Write the conclusion**, then **Complete**.
-4. Once the conclusion is saved and the visit complete, the owner can press **Issue the report** and give the purpose and future expiry date and time. A designated retention reviewer can also issue it if they manage inspections or are the assigned inspector.
+4. Once the conclusion is saved and the visit complete, the owner can press **Issue the report** and give the purpose and future expiry date and time. Other retention reviewers see this button only if they manage inspections or are assigned to this visit.
 5. The owner or a manager with access can use **Amend the report**. The new file names the previous report and the reason, keeps its retention terms and replaces it.
 
 ## Good to know
