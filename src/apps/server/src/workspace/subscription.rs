@@ -97,6 +97,7 @@ fn by_card(quoted: &xlarge_platform::prices::Quote) -> bool {
 /// What the subscription screen shows while a transfer waits: the reference,
 /// the IBAN, the name on the account, the net, and the total with KDV.
 fn transfer_view(asked: &xlarge_platform::pay::TransferAsked, currency: &str) -> serde_json::Value {
+    let currency = asked.currency.as_deref().unwrap_or(currency);
     let net = asked.amount_kurus;
     serde_json::json!({
         "reference": asked.reference.clone(),
@@ -316,9 +317,16 @@ pub(super) async fn ask_transfer(
         &covered_apps(),
     )?;
     let amount = xlarge_platform::pay::transfer_amount(&quoted, period)?;
-    let asked =
-        xlarge_platform::pay::ask_transfer(&platform, tenant, period, amount, &today, consents)
-            .await?;
+    let asked = xlarge_platform::pay::ask_transfer(
+        &platform,
+        tenant,
+        period,
+        amount,
+        &quoted.currency,
+        &today,
+        consents,
+    )
+    .await?;
     let mut body = transfer_view(&asked, &quoted.currency);
     body["id"] = serde_json::Value::String(asked.reference);
     body["expiresOn"] = serde_json::Value::String(asked.expires_on);

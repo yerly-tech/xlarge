@@ -483,3 +483,60 @@ async fn a_checkout_or_a_transfer_without_both_consents_is_refused() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn a_waiting_transfer_keeps_its_quoted_currency() {
+    pay::serve_iban("TR330006100519786457841326");
+    pay::serve_holder("Yerly Tech");
+    let server = ready().await;
+    plant_in(&server, "USD").await;
+    let owner = server.owner().await;
+    let (status, asked) = ask_with(&server, &owner, "workspace.ask_quarter", agreed()).await;
+    assert_eq!(status, 200, "{asked}");
+    let platform = server.db.platform().await.expect("platform");
+    let mut billing = prices::billing_of(&platform, "acme")
+        .await
+        .expect("read")
+        .expect("billing");
+    billing.currency = Some("EUR".into());
+    prices::keep_billing(&platform, "acme", billing, "test")
+        .await
+        .expect("currency changed");
+    let (status, shown) = ask(&server, &owner, "workspace.subscription").await;
+    assert_eq!(status, 200, "{shown}");
+    assert_eq!(shown["currency"], "EUR");
+    let (status, again) = ask_with(&server, &owner, "workspace.ask_year", agreed()).await;
+    assert_eq!(status, 200, "{again}");
+    for key in ["reference", "amount", "kdv", "total"] {
+        assert_eq!(shown["transfer"][key], asked[key]);
+        assert_eq!(again[key], asked[key]);
+    }
+}
+
+#[tokio::test]
+async fn a_transfer_from_before_currency_was_kept_uses_the_subscription_currency() {
+    let server = ready().await;
+    plant_in(&server, "EUR").await;
+    let platform = server.db.platform().await.expect("platform");
+    platform
+        .conn()
+        .query(
+            "CREATE transfer_request SET tenant = 'acme', reference = 'XLLEGACY', period = 'quarter',
+                 amount_kurus = 10000, state = 'asked', asked_on = '2026-05-01', expires_on = '2026-05-08',
+                 iban = 'TR330006100519786457841326', holder = 'Example'",
+        )
+        .await
+        .expect("query")
+        .check()
+        .expect("older request");
+    let (status, shown) = ask(&server, &server.owner().await, "workspace.subscription").await;
+    assert_eq!(status, 200, "{shown}");
+    let transfer = &shown["transfer"];
+    assert_eq!(transfer["reference"], "XLLEGACY");
+    for key in ["amount", "kdv", "total"] {
+        assert!(
+            transfer[key].as_str().expect("money").ends_with(" EUR"),
+            "{transfer}"
+        );
+    }
+}

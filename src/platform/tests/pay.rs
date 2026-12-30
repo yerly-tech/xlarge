@@ -300,17 +300,34 @@ async fn a_transfer_is_asked_once_received_once_and_lapses_after_seven_days() ->
     prices::keep_billing(&platform, "acme", billing(), "test").await?;
 
     let amount = prices::prepaid(34_900, prices::QUARTER_TENTHS);
-    let first =
-        pay::ask_transfer(&platform, "acme", "quarter", amount, "2026-05-01", agreed()).await?;
+    let first = pay::ask_transfer(
+        &platform,
+        "acme",
+        "quarter",
+        amount,
+        "TRY",
+        "2026-05-01",
+        agreed(),
+    )
+    .await?;
     assert_eq!(first.iban, "TR330006100519786457841326");
     assert_eq!(first.holder, "Yerly Tech");
     assert_eq!(first.amount_kurus, amount);
     assert_eq!(first.expires_on, "2026-05-08");
     assert!(first.reference.starts_with("XL"), "{}", first.reference);
-    let again =
-        pay::ask_transfer(&platform, "acme", "year", amount, "2026-05-01", agreed()).await?;
+    let again = pay::ask_transfer(
+        &platform,
+        "acme",
+        "year",
+        amount,
+        "TRY",
+        "2026-05-01",
+        agreed(),
+    )
+    .await?;
     assert_eq!(again.reference, first.reference);
     assert_eq!(again.period, "quarter");
+    assert_eq!(again.currency.as_deref(), Some("TRY"));
 
     let lapsed = pay::receive_transfer(
         &platform,
@@ -328,7 +345,16 @@ async fn a_transfer_is_asked_once_received_once_and_lapses_after_seven_days() ->
     assert_eq!(still.paid_until.as_deref(), Some("2026-06-01"));
 
     let year = prices::prepaid(34_900, prices::YEAR_TENTHS);
-    let asked = pay::ask_transfer(&platform, "acme", "year", year, "2026-05-10", agreed()).await?;
+    let asked = pay::ask_transfer(
+        &platform,
+        "acme",
+        "year",
+        year,
+        "TRY",
+        "2026-05-10",
+        agreed(),
+    )
+    .await?;
     assert_ne!(asked.reference, first.reference);
     let first_mark = pay::receive_transfer(
         &platform,
@@ -481,15 +507,29 @@ async fn a_checkout_or_a_transfer_without_both_consents_is_refused() -> Result<(
             .await
             .expect_err("no consent");
             assert_eq!(refused.code, "pay.consent_required");
-            let quarter =
-                pay::ask_transfer(&platform, "acme", "quarter", 87_300, "2026-05-01", consents)
-                    .await
-                    .expect_err("no consent");
+            let quarter = pay::ask_transfer(
+                &platform,
+                "acme",
+                "quarter",
+                87_300,
+                "TRY",
+                "2026-05-01",
+                consents,
+            )
+            .await
+            .expect_err("no consent");
             assert_eq!(quarter.code, "pay.consent_required");
-            let year =
-                pay::ask_transfer(&platform, "acme", "year", 314_100, "2026-05-01", consents)
-                    .await
-                    .expect_err("no consent");
+            let year = pay::ask_transfer(
+                &platform,
+                "acme",
+                "year",
+                314_100,
+                "TRY",
+                "2026-05-01",
+                consents,
+            )
+            .await
+            .expect_err("no consent");
             assert_eq!(year.code, "pay.consent_required");
         }
         assert!(card_ids(&platform).await?.is_empty());
@@ -506,14 +546,23 @@ async fn a_checkout_or_a_transfer_without_both_consents_is_refused() -> Result<(
         .await?;
         assert_kept(&card_consents(&platform).await?);
 
-        let asked =
-            pay::ask_transfer(&platform, "acme", "quarter", 87_300, "2026-05-01", agreed()).await?;
+        let asked = pay::ask_transfer(
+            &platform,
+            "acme",
+            "quarter",
+            87_300,
+            "TRY",
+            "2026-05-01",
+            agreed(),
+        )
+        .await?;
         assert_kept(&transfer_consents(&platform).await?);
-        let again = pay::ask_transfer(&platform, "acme", "year", 1, "2026-05-01", missing)
+        let again = pay::ask_transfer(&platform, "acme", "year", 1, "TRY", "2026-05-01", missing)
             .await
             .expect_err("an open request still needs the boxes");
         assert_eq!(again.code, "pay.consent_required");
-        let open = pay::ask_transfer(&platform, "acme", "year", 1, "2026-05-01", agreed()).await?;
+        let open =
+            pay::ask_transfer(&platform, "acme", "year", 1, "TRY", "2026-05-01", agreed()).await?;
         assert_eq!(open.reference, asked.reference);
         assert_eq!(transfer_ids(&platform).await?.len(), 1);
         Ok(())

@@ -1,0 +1,1 @@
+- A pending subscription transfer keeps its quoted currency for the amount, VAT and total, including when the workspace changes billing currency.

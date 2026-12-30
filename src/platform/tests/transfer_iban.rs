@@ -84,18 +84,33 @@ async fn transfer_instructions_take_only_a_real_iban_and_an_open_request_keeps_i
     pay::serve_holder("Yerly Tech");
     for wrong in ["TR330006100519786457841327", "pay us in cash", "TR33000610"] {
         pay::serve_iban(wrong);
-        let refused =
-            pay::ask_transfer(&platform, "acme", "quarter", amount, "2026-05-01", agreed())
-                .await
-                .expect_err(wrong);
+        let refused = pay::ask_transfer(
+            &platform,
+            "acme",
+            "quarter",
+            amount,
+            "TRY",
+            "2026-05-01",
+            agreed(),
+        )
+        .await
+        .expect_err(wrong);
         assert_eq!(refused.code, "pay.bad_iban", "{wrong}");
     }
     assert!(pay::open_transfer(&platform, "acme").await?.is_none());
 
     // Spaces and lower case are how people write one; it is shown compact.
     pay::serve_iban("tr33 0006 1005 1978 6457 8413 26");
-    let asked =
-        pay::ask_transfer(&platform, "acme", "quarter", amount, "2026-05-01", agreed()).await?;
+    let asked = pay::ask_transfer(
+        &platform,
+        "acme",
+        "quarter",
+        amount,
+        "TRY",
+        "2026-05-01",
+        agreed(),
+    )
+    .await?;
     assert_eq!(asked.iban, FIRST);
     assert_eq!(asked.holder, "Yerly Tech");
 
@@ -107,13 +122,29 @@ async fn transfer_instructions_take_only_a_real_iban_and_an_open_request_keeps_i
     assert_eq!(open.reference, asked.reference);
     assert_eq!(open.iban, FIRST);
     assert_eq!(open.holder, "Yerly Tech");
-    let again =
-        pay::ask_transfer(&platform, "acme", "quarter", amount, "2026-05-02", agreed()).await?;
+    let again = pay::ask_transfer(
+        &platform,
+        "acme",
+        "quarter",
+        amount,
+        "TRY",
+        "2026-05-02",
+        agreed(),
+    )
+    .await?;
     assert_eq!(again.reference, asked.reference);
     assert_eq!(again.iban, FIRST);
     assert_eq!(again.holder, "Yerly Tech");
-    let other =
-        pay::ask_transfer(&platform, "beta", "quarter", amount, "2026-05-02", agreed()).await?;
+    let other = pay::ask_transfer(
+        &platform,
+        "beta",
+        "quarter",
+        amount,
+        "TRY",
+        "2026-05-02",
+        agreed(),
+    )
+    .await?;
     assert_eq!(other.iban, SECOND);
     assert_eq!(other.holder, "Someone Else");
     let waiting = pay::waiting(&platform).await?;

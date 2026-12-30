@@ -560,6 +560,9 @@ pub fn buyer_from(user_id: &str, email: &str, name: &str, country: &str) -> Buye
 /// reference, until when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SurrealValue)]
 pub struct TransferAsked {
+    /// A request with an older, generated id uses the subscription currency.
+    #[serde(default)]
+    pub currency: Option<String>,
     pub tenant: String,
     pub reference: String,
     pub period: String,
@@ -708,6 +711,7 @@ pub async fn ask_transfer(
     tenant: &str,
     period: &str,
     amount_kurus: i64,
+    currency: &str,
     today: &str,
     consents: Consents,
 ) -> Result<TransferAsked> {
@@ -741,7 +745,7 @@ pub async fn ask_transfer(
     platform
         .conn()
         .query(
-            "CREATE transfer_request SET
+            "CREATE type::record('transfer_request', [$reference, $currency]) SET
                  tenant = $tenant, reference = $reference, period = $period,
                  amount_kurus = $amount, state = 'asked',
                  asked_on = $asked, expires_on = $expires,
@@ -752,6 +756,7 @@ pub async fn ask_transfer(
         )
         .bind(("tenant", tenant.to_string()))
         .bind(("reference", reference.clone()))
+        .bind(("currency", currency.to_string()))
         .bind(("period", period.to_string()))
         .bind(("amount", amount_kurus))
         .bind(("asked", today.to_string()))
@@ -766,6 +771,7 @@ pub async fn ask_transfer(
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
     Ok(TransferAsked {
+        currency: Some(currency.to_string()),
         tenant: tenant.to_string(),
         reference,
         period: period.to_string(),
@@ -778,15 +784,19 @@ pub async fn ask_transfer(
     })
 }
 
+// The transfer key pairs the printed reference with the currency of its quote.
+// Before that pair was kept, the database assigned a string id.
+const TRANSFER_FIELDS: &str = "tenant, reference, period, amount_kurus, asked_on, expires_on, \
+    state, iban, holder, IF type::is_array(record::id(id)) THEN record::id(id)[1] ELSE NONE END AS currency";
+
 /// The transfer still waiting for this workspace, if one is.
 pub async fn open_transfer(platform: &Handle, tenant: &str) -> Result<Option<TransferAsked>> {
     let mut response = platform
         .conn()
-        .query(
-            "SELECT tenant, reference, period, amount_kurus, asked_on, expires_on, state, iban, holder
-             FROM transfer_request
-             WHERE tenant = $tenant AND state = 'asked' ORDER BY id LIMIT 1",
-        )
+        .query(format!(
+            "SELECT {TRANSFER_FIELDS} FROM transfer_request
+             WHERE tenant = $tenant AND state = 'asked' ORDER BY id LIMIT 1"
+        ))
         .bind(("tenant", tenant.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -799,6 +809,7 @@ pub async fn open_transfer(platform: &Handle, tenant: &str) -> Result<Option<Tra
 
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
 struct TransferRow {
+    currency: Option<String>,
     tenant: String,
     reference: String,
     period: String,
@@ -822,6 +833,7 @@ fn asked_from(row: TransferRow) -> Result<TransferAsked> {
         None => holder()?,
     };
     Ok(TransferAsked {
+        currency: row.currency,
         tenant: row.tenant,
         reference: row.reference,
         period: row.period,
@@ -838,10 +850,9 @@ fn asked_from(row: TransferRow) -> Result<TransferAsked> {
 pub async fn waiting(platform: &Handle) -> Result<Vec<TransferAsked>> {
     let mut response = platform
         .conn()
-        .query(
-            "SELECT tenant, reference, period, amount_kurus, asked_on, expires_on, state, iban, holder
-             FROM transfer_request WHERE state = 'asked'",
-        )
+        .query(format!(
+            "SELECT {TRANSFER_FIELDS} FROM transfer_request WHERE state = 'asked'"
+        ))
         .await
         .map_err(AppError::from)?;
     let rows: Vec<TransferRow> = response.take(0).map_err(AppError::from)?;
@@ -934,10 +945,9 @@ pub async fn receive_transfer(
 async fn transfer_of(platform: &Handle, reference: &str) -> Result<Option<TransferRow>> {
     let mut response = platform
         .conn()
-        .query(
-            "SELECT tenant, reference, period, amount_kurus, asked_on, expires_on, state, iban, holder
-             FROM transfer_request WHERE reference = $reference LIMIT 1",
-        )
+        .query(format!(
+            "SELECT {TRANSFER_FIELDS} FROM transfer_request WHERE reference = $reference LIMIT 1"
+        ))
         .bind(("reference", reference.to_string()))
         .await
         .map_err(AppError::from)?;
