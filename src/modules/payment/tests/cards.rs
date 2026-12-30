@@ -255,11 +255,63 @@ fn the_typed_card_is_not_debug() {
     );
 }
 
+async fn card_controls(ctx: &Ctx, saved: Option<&str>) -> Result<()> {
+    use serde_json::json;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/cards.toml"))
+        .expect("cards screen");
+    let props = |id: &str| {
+        json!(
+            screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("control")
+                .properties
+        )
+    };
+    let read = xlarge_module_payment::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == screen.surface)
+        .expect("card read");
+    let data = json!({"cards":(read.handler)(ctx.clone(),json!({})).await?});
+    let visible = |id: &str| {
+        data.pointer(props(id)["when"].as_str().expect("visibility"))
+            .and_then(|v| v.as_bool())
+    };
+    assert_eq!(visible("store"), Some(true));
+    assert_eq!(
+        data.pointer(props("provider")["options_at"].as_str().expect("providers")),
+        Some(&json!(["iyzico", "stripe"]))
+    );
+    for (action, box_id, field) in [("charge", "card", "card"), ("delete", "delete_card", "id")] {
+        assert_eq!(visible(action), Some(saved.is_some()));
+        let picker = props(box_id);
+        assert_eq!(picker["input"], "choice");
+        assert_eq!(picker["field"], field);
+        let choices = data
+            .pointer(picker["options_at"].as_str().expect("choices"))
+            .and_then(|value| value.as_array())
+            .expect("cards");
+        assert_eq!(choices.len(), usize::from(saved.is_some()));
+        if let Some(id) = saved {
+            let row = &choices[0];
+            assert_eq!(row[picker["value"].as_str().expect("value")], id);
+            let label = row[picker["show"].as_str().expect("display")]
+                .as_str()
+                .expect("card label");
+            assert!(label.contains("Company card") && label.contains("1111"));
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_charge_names_the_token_and_deleting_forgets_the_card() -> Result<()> {
     LazyLock::force(&WIRED);
     let (handle, ctx) = ready().await?;
+    card_controls(&ctx, None).await?;
     let stored = cards::store(&ctx, card()).await?;
+    card_controls(&ctx, Some(&stored.id)).await?;
     let charged = cards::charge(
         &ctx,
         cards::Charging {
@@ -274,6 +326,7 @@ async fn a_charge_names_the_token_and_deleting_forgets_the_card() -> Result<()> 
     assert_eq!(charged.amount_kurus, 12345);
     assert_eq!(charged.reference, "pay-1");
     cards::delete(&ctx, &stored.id).await?;
+    card_controls(&ctx, None).await?;
     assert!(cards::listed(&handle).await?.is_empty());
     Ok(())
 }
@@ -432,7 +485,7 @@ async fn storing_a_card_does_not_write_the_number_or_the_cvc_on_the_chain() -> R
 }
 
 /// A charge that names no currency is in the workspace's own, at the places
-/// that currency has: 12345 is so many yen, never so many kuruş.
+/// that currency has: 12345 is so many yen, never so many kurus.
 #[tokio::test]
 async fn a_charge_without_a_currency_is_in_the_workspace_s_own() -> Result<()> {
     LazyLock::force(&WIRED);
@@ -455,6 +508,34 @@ async fn a_charge_without_a_currency_is_in_the_workspace_s_own() -> Result<()> {
     Ok(())
 }
 
+async fn terminal_controls(ctx: &Ctx, currency: &str, connected: bool) -> Result<()> {
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/cards.toml"))
+        .expect("cards screen");
+    let read = xlarge_module_payment::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == screen.surface)
+        .expect("card read");
+    let data =
+        serde_json::json!({"cards":(read.handler)(ctx.clone(),serde_json::json!({})).await?});
+    for name in ["terminal_start", "terminal_read", "terminal_reverse"] {
+        let form = screen
+            .components
+            .iter()
+            .find(|c| c.id == name)
+            .expect("terminal form");
+        let path = form
+            .properties
+            .get("when")
+            .and_then(|v| v.as_str())
+            .expect("visibility");
+        assert_eq!(
+            data.pointer(path).and_then(|v| v.as_bool()),
+            Some(connected && (name != "terminal_start" || currency == "TRY"))
+        );
+    }
+    Ok(())
+}
+
 /// The terminal's adapter asks for lira. A till in another currency is
 /// refused by name; one in lira goes on to the missing key.
 #[tokio::test]
@@ -465,6 +546,7 @@ async fn the_terminal_is_asked_for_lira_alone() -> Result<()> {
         ("TRY", "payment.terminal_no_key"),
     ] {
         let (_handle, ctx) = ready_in(currency).await?;
+        terminal_controls(&ctx, currency, false).await?;
         let asked = xlarge_module_payment::terminal::Starting {
             amount_kurus: 1234,
             reference: "POS-1".into(),
@@ -473,6 +555,14 @@ async fn the_terminal_is_asked_for_lira_alone() -> Result<()> {
             .await
             .expect_err("no payment is started");
         assert_eq!(why.code, code, "{currency}");
+    }
+    // A connected port is enough to inspect the forms. No request is made.
+    use xlarge_module_payment::terminal::{self, CardTerminal};
+    static CONNECTED: LazyLock<CardTerminal> = LazyLock::new(CardTerminal::new);
+    terminal::wire(&*CONNECTED);
+    for currency in ["JPY", "TRY"] {
+        let (_handle, ctx) = ready_in(currency).await?;
+        terminal_controls(&ctx, currency, true).await?;
     }
     Ok(())
 }

@@ -206,6 +206,22 @@ pub fn provider_settings(provider: &str) -> Result<(Option<String>, String)> {
     Ok((key, base))
 }
 
+fn required_key<'a>(provider: &str, key: Option<&'a str>) -> Result<&'a str> {
+    key.ok_or_else(|| AppError::new("payment.card_no_key").with("provider", provider.to_string()))
+}
+
+/// Only the built-in adapters require keys on this server.
+pub(crate) fn available() -> Vec<&'static str> {
+    PROVIDERS
+        .into_iter()
+        .filter(|provider| {
+            PORT.get().is_some()
+                || provider_settings(provider)
+                    .is_ok_and(|(key, _)| required_key(provider, key.as_deref()).is_ok())
+        })
+        .collect()
+}
+
 impl Cards for Providers {
     fn store<'a>(
         &'a self,
@@ -214,11 +230,7 @@ impl Cards for Providers {
         base: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Token>> + Send + 'a>> {
         Box::pin(async move {
-            let Some(key) = key else {
-                return Err(
-                    AppError::new("payment.card_no_key").with("provider", card.provider.clone())
-                );
-            };
+            let key = required_key(&card.provider, key)?;
             let digits: String = card
                 .card_number
                 .chars()
@@ -326,11 +338,7 @@ impl Cards for Providers {
         base: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Charged>> + Send + 'a>> {
         Box::pin(async move {
-            let Some(key) = key else {
-                return Err(
-                    AppError::new("payment.card_no_key").with("provider", provider.to_string())
-                );
-            };
+            let key = required_key(provider, key)?;
             if charge.amount_kurus <= 0 {
                 return Err(AppError::new("payment.card_bad_amount").on_field("amountKurus"));
             }
@@ -444,11 +452,7 @@ impl Cards for Providers {
         base: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
         Box::pin(async move {
-            let Some(key) = key else {
-                return Err(
-                    AppError::new("payment.card_no_key").with("provider", provider.to_string())
-                );
-            };
+            let key = required_key(provider, key)?;
             let (method, url) = match provider {
                 "iyzico" => (
                     "DELETE",
@@ -957,13 +961,9 @@ pub async fn delete(ctx: &xlarge_platform::context::Ctx, id: &str) -> Result<Sto
     Ok(card)
 }
 
-/// Whether a card or terminal key is absent, as the screen reads it. A test
-/// that wires a port counts as having one.
+/// Whether the screen has neither a card provider nor a terminal.
 pub fn keys_missing() -> bool {
-    PORT.get().is_none()
-        && std::env::var(IYZICO_KEY).is_err()
-        && std::env::var(STRIPE_KEY).is_err()
-        && std::env::var(crate::terminal::KEY).is_err()
+    available().is_empty() && !crate::terminal::available()
 }
 
 #[cfg(test)]

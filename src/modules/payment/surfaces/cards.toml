@@ -1,9 +1,8 @@
 # Stored cards and the till's terminal (spec 192, group F): keep a card by its
-# provider's token, charge it in whole kuruş, forget it. The card number is
+# provider's token, charge it in whole kurus, forget it. The card number is
 # typed here and sent once; it never appears in a read.
 #
-# A provider with no key is shown on the settings screen, and the forms here
-# refuse before any call.
+# Only configured providers are offered. The adapters also check the key.
 
 surface = "payment.cards"
 title = "payment.title.cards"
@@ -28,6 +27,7 @@ when = "/cards/missingKey"
 [[components]]
 id = "store"
 type = "Form"
+when = "/cards/canStore"
 parent = "root"
 title = "payment.action.store_card"
 submit = "payment.store_card"
@@ -40,7 +40,7 @@ parent = "store"
 field = "provider"
 label = "payment.field.card_provider"
 input = "choice"
-options = ["iyzico", "stripe"]
+options_at = "/cards/providers"
 option_prefix = "payment.card_provider."
 checks = ["required"]
 
@@ -126,6 +126,7 @@ label = "payment.field.card_label"
 [[components]]
 id = "charge"
 type = "Form"
+when = "/cards/hasCards"
 parent = "root"
 title = "payment.action.charge_card"
 submit = "payment.charge_card"
@@ -138,7 +139,10 @@ type = "Field"
 parent = "charge"
 field = "card"
 label = "payment.field.card_id"
-input = "text"
+input = "choice"
+options_at = "/cards/choices"
+show = "name"
+value = "id"
 checks = ["required"]
 
 [[components]]
@@ -170,6 +174,7 @@ input = "text"
 [[components]]
 id = "delete"
 type = "Form"
+when = "/cards/hasCards"
 parent = "root"
 title = "payment.action.delete_card"
 submit = "payment.delete_card"
@@ -181,12 +186,16 @@ type = "Field"
 parent = "delete"
 field = "id"
 label = "payment.field.card_id"
-input = "text"
+input = "choice"
+options_at = "/cards/choices"
+show = "name"
+value = "id"
 checks = ["required"]
 
 [[components]]
 id = "terminal_start"
 type = "Form"
+when = "/cards/canStart"
 parent = "root"
 title = "payment.action.terminal_start"
 submit = "payment.terminal_start"
@@ -214,6 +223,7 @@ checks = ["required"]
 [[components]]
 id = "terminal_read"
 type = "Form"
+when = "/cards/terminal"
 parent = "root"
 title = "payment.action.terminal_read"
 submit = "payment.terminal_read"
@@ -231,6 +241,7 @@ checks = ["required"]
 [[components]]
 id = "terminal_reverse"
 type = "Form"
+when = "/cards/terminal"
 parent = "root"
 title = "payment.action.terminal_reverse"
 submit = "payment.terminal_reverse"

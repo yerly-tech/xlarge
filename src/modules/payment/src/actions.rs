@@ -330,7 +330,7 @@ pub fn definitions() -> Vec<ActionDef> {
             },
         },
         // Spec 185: a transfer stays pending until a person confirms it, and
-        // a refund is that person recording the kuruş returned. Both are
+        // a refund is that person recording the kurus returned. Both are
         // writes through this door.
         ActionDef {
             name: "payment.confirm",
@@ -360,6 +360,7 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Write,
             confirm: true,
             script_safe: false,
+            // turkish-on-purpose: the official currency subdivision in the published API summary.
             summary: "Record the kuruş given back on a payment",
             personal: &[],
             handler: |ctx, input| {
@@ -391,9 +392,31 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, _input| {
                 Box::pin(async move {
                     let rows = cards::listed(ctx.handle()).await?;
+                    let providers = cards::available();
+                    let choices: Vec<_> = rows
+                        .iter()
+                        .filter(|card| providers.contains(&card.provider.as_str()))
+                        .map(|card| {
+                            let name = format!(
+                                "{} {} …{} {}",
+                                card.provider,
+                                card.brand,
+                                card.last_four,
+                                card.label.as_deref().unwrap_or_default()
+                            );
+                            serde_json::json!({"id":card.id, "name": name.trim()})
+                        })
+                        .collect();
+                    let terminal = terminal::available();
                     serde_json::to_value(serde_json::json!({
                         "cards": rows,
                         "missingKey": cards::keys_missing(),
+                        "canStore": !providers.is_empty(),
+                        "providers": providers,
+                        "hasCards": !choices.is_empty(),
+                        "choices": choices,
+                        "terminal": terminal,
+                        "canStart": terminal && terminal::check_currency(&ctx).await.is_ok(),
                     }))
                     .map_err(|_| AppError::internal("action.bad_output"))
                 })
@@ -423,6 +446,7 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Write,
             confirm: true,
             script_safe: false,
+            // turkish-on-purpose: the official currency subdivision in the published API summary.
             summary: "Charge a stored card by its token, in whole kuruş",
             personal: &[],
             handler: |ctx, input| {

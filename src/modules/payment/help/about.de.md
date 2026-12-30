@@ -6,7 +6,7 @@ title = "Eine Zahlung annehmen"
 screens = ["payment.settings"]
 asks = ["wie schalte ich einen Zahlungsanbieter ein", "wo liegt der iyzico-Schlüssel", "was braucht PayTR", "welche Adresse gebe ich PayTR", "wie bezahlt mein Kunde mit PayTR", "warum steht bei einer Zahlung, dass auf PayTR gewartet wird"]
 +++
-Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Warenkorb oder einen öffentlichen Kurs mit dem eigenen Anbieter an. Die Karte wird hier nie eingetippt.
+Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Warenkorb oder einen öffentlichen Kurs mit dem eigenen Anbieter an. Die Karte wird hier nie eingetippt. Wählen Sie unter Karten und Terminal die gespeicherte Karte anhand des Namens und der letzten vier Ziffern. Nur eingerichtete Anbieter erscheinen. Am Terminal starten Sie Zahlungen nur in Lira.
 
 ## So geht es
 1. Öffnen Sie **Zahlung** unter **Kaufmännisch**.

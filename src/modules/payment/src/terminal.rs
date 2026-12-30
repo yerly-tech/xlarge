@@ -2,7 +2,7 @@
 //! group F): start a payment, read it, reverse it.
 //!
 //! One adapter, for the terminal the owner names later; this round proves the
-//! shape against a fake. Money crosses as whole kuruş in both directions.
+//! shape against a fake. Money crosses as whole kurus in both directions.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -125,10 +125,14 @@ impl CardTerminal {
         }
     }
 
+    fn required_key(&self) -> Result<&str> {
+        self.key
+            .as_deref()
+            .ok_or_else(|| AppError::new("payment.terminal_no_key"))
+    }
+
     async fn ask(&self, method: &'static str, path: &str, body: Vec<u8>) -> Result<Payment> {
-        let Some(key) = &self.key else {
-            return Err(AppError::new("payment.terminal_no_key"));
-        };
+        let key = self.required_key()?;
         let answer = self
             .egress
             .call(
@@ -233,7 +237,7 @@ fn encode(text: &str) -> String {
     out
 }
 
-/// What a person starts: how many kuruş, and what it is for.
+/// What a person starts: how many kurus, and what it is for.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Starting {
@@ -248,19 +252,28 @@ pub struct At {
     pub id: String,
 }
 
-/// The currency the one adapter asks a terminal for, in whole kuruş.
+/// The currency the one adapter asks a terminal for, in whole kurus.
 const TAKES: &str = "TRY";
 
-/// Start a payment on the terminal. The adapter names the lira, so a till in
-/// another currency is refused before the terminal is asked: its amount would
-/// be taken as so many kuruş.
-pub async fn start(ctx: &Ctx, asked: Starting) -> Result<Payment> {
+pub(crate) async fn check_currency(ctx: &Ctx) -> Result<()> {
     let currency = xlarge_platform::tenant::get_by_handle(ctx)
         .await?
         .base_currency;
     if !currency.eq_ignore_ascii_case(TAKES) {
         return Err(crate::units::not_taken("terminal", &currency));
     }
+    Ok(())
+}
+
+pub(crate) fn available() -> bool {
+    PORT.get().is_some() || CardTerminal::new().required_key().is_ok()
+}
+
+/// Start a payment on the terminal. The adapter names the lira, so a till in
+/// another currency is refused before the terminal is asked: its amount would
+/// be taken as so many kurus.
+pub async fn start(ctx: &Ctx, asked: Starting) -> Result<Payment> {
+    check_currency(ctx).await?;
     terminal()
         .start(&Asked {
             amount_kurus: asked.amount_kurus,
