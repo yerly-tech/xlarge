@@ -37,6 +37,7 @@ xlarge-module-purchase = { path = "../purchase" }
 tokio = { workspace = true }
 
 [dev-dependencies]
+xlarge-platform = { workspace = true, features = ["test-support"] }
 xlarge-module-uom = { path = "../uom" }
 xlarge-module-tax = { path = "../tax" }
 xlarge-module-currency = { path = "../currency" }

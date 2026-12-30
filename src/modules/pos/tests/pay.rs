@@ -472,14 +472,32 @@ async fn a_kiosk_pay_link_waits_for_staff_run() -> Result<()> {
     assert_eq!(tx.document_id, pay::document_ref(&ticket.order.id));
     assert_eq!(on_the_shelf(&world.handle).await?, d("5"));
 
-    let sale = restaurant::accept_guest_order(
-        &owner,
-        GuestDecide {
-            id: ticket.order.id.clone(),
-            version: ticket.order.version,
-        },
+    engine::script(Step {
+        paid: true,
+        fee_kurus: 0,
+    });
+    xlarge_module_payment::published::collect(&owner, &tx.payment).await?;
+    let stopped = xlarge_platform::db::stopped_after(
+        |body| body.contains("state = 'accepted'"),
+        restaurant::accept_guest_order(
+            &owner,
+            GuestDecide {
+                id: ticket.order.id.clone(),
+                version: ticket.order.version,
+            },
+        ),
     )
-    .await?;
+    .await;
+    assert!(stopped.is_none());
+    let mut sales = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM pos_sale WHERE kiosk_number = '1'")
+        .await
+        .map_err(AppError::from)?;
+    let ids: Vec<String> = sales.take(0).map_err(AppError::from)?;
+    assert_eq!(ids.len(), 1);
+    let sale = xlarge_module_pos::counter::sale(&owner, &ids[0]).await?;
     assert!(sale.row.table.is_none());
     let mut response = world
         .handle
@@ -497,6 +515,16 @@ async fn a_kiosk_pay_link_waits_for_staff_run() -> Result<()> {
     assert_eq!(rows[0].amount_kurus, 12_000);
     assert_eq!(rows[0].state, "open");
     assert_eq!(rows[0].payment, tx.payment);
+    let paid = pay::settle(
+        &owner,
+        PayAsk {
+            id: sale.row.id,
+            version: sale.row.version,
+        },
+    )
+    .await?;
+    assert_eq!(paid.row.state, "completed");
+    assert_eq!(paid.row.card, Some(d("120")));
     Ok(())
 }
 

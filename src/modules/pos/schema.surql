@@ -427,6 +427,9 @@ DEFINE FIELD OVERWRITE completed_at ON pos_sale TYPE option<datetime>;
 DEFINE FIELD OVERWRITE completed_on ON pos_sale TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE reversed_at ON pos_sale TYPE option<datetime>;
+-- Kept by the transaction that finishes the reversal. Older sales have no receipt.
+DEFINE FIELD OVERWRITE reversal_finish ON pos_sale TYPE option<object> FLEXIBLE
+    ASSERT $value = NONE OR (type::is_datetime($value.at) AND type::is_bool($value.goods_already_back));
 DEFINE FIELD OVERWRITE version ON pos_sale TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE pos_sale_code ON pos_sale FIELDS code UNIQUE;
 DEFINE INDEX OVERWRITE pos_sale_day ON pos_sale FIELDS till, completed_on;

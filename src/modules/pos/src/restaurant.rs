@@ -902,7 +902,8 @@ pub async fn accept_guest_order(ctx: &Ctx, input: GuestDecide) -> Result<Sale> {
         serde_json::to_value(&lines).map_err(|_| AppError::internal("action.bad_output"))?;
     let by = ctx.principal().user.clone();
     let (open, companies) = company::bound(ctx.handle());
-    ctx.handle()
+    let mut write = ctx
+        .handle()
         .guarded(format!(
             "LET $taken = (UPDATE type::record('pos_sale', $sale) SET
                  sold = array::concat(sold, array::map($lines, |$l| {{{{
@@ -937,16 +938,17 @@ pub async fn accept_guest_order(ctx: &Ctx, input: GuestDecide) -> Result<Sale> {
         .bind("order_version", input.version)
         .bind("by", by)
         .bind("service", order.service.clone().unwrap_or_default())
-        .bind("number", order.order_number.clone().unwrap_or_default())
-        .run()
-        .await?;
+        .bind("number", order.order_number.unwrap_or_default());
     if let (Some(payment), Some(link), Some(amount)) = (
         order.payment.filter(|text| !text.is_empty()),
         order.link.filter(|text| !text.is_empty()),
         order.amount_kurus.filter(|amount| *amount > 0),
     ) {
-        crate::pay::attach(ctx, &sale.row.id, &payment, &link, amount).await?;
+        write = crate::pay::attach(write, ctx, &payment, &link, amount);
+    } else if order.pay_how.as_deref() == Some("link") {
+        return Err(AppError::new("pos.pay_none"));
     }
+    write.run().await?;
     counter::sale(ctx, &sale.row.id).await
 }
 

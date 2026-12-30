@@ -156,6 +156,8 @@ pub struct SaleRow {
     pub completed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub completed_on: Option<String>,
     pub reversed_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub reversal_finished_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub goods_already_back: Option<bool>,
     pub version: i64,
 }
 

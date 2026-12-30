@@ -752,7 +752,10 @@ pub async fn undo(ctx: &Ctx, at: At) -> Result<Line> {
     if let Err(err) = open_again(ctx, &found, voiding).await {
         // Voided on the invoice since it was read here: a void is for good, so
         // the line is opened alone. Any other refusal stands.
-        if !live || !matches!(voided(ctx, &found, payment).await, Ok(None)) {
+        if err.outcome_is_unknown()
+            || !live
+            || !matches!(voided(ctx, &found, payment).await, Ok(None))
+        {
             return Err(err);
         }
         open_again(ctx, &found, None).await?;
@@ -824,7 +827,7 @@ async fn open_again(ctx: &Ctx, found: &Line, voiding: Option<Held>) -> Result<()
         bind: "voided_payment",
         values: serde_json::Value::Null,
     });
-    handle
+    let result = handle
         .guarded(format!(
             "LET $opened = (UPDATE type::record('bank_line', $id) SET state = 'open',
                  invoice = NONE, payment = NONE, decided_by = $by, decided_at = time::now(),
@@ -841,7 +844,20 @@ async fn open_again(ctx: &Ctx, found: &Line, voiding: Option<Held>) -> Result<()
         .bind("version", found.version)
         .bind(voided.bind, voided.values)
         .run()
-        .await?;
+        .await;
+    if let Err(err) = result {
+        // Both the original undo and the line-only retry advance one version.
+        if err.outcome_is_unknown()
+            && let Ok(after) = line(handle, &found.id).await
+            && after.version == found.version + 1
+            && after.state == "open"
+            && after.payment.is_none()
+            && after.invoice.is_none()
+        {
+            return Ok(());
+        }
+        return Err(err);
+    }
     Ok(())
 }
 

@@ -460,11 +460,36 @@ id = "finish_reversal"
 type = "Button"
 parent = "root"
 label = "pos.action.finish_reversal"
+context = { id = "/sale/id", goodsAlreadyBack = false }
 action = "pos.reverse"
 icon = "check"
 when = "/sale/reversalUnfinished"
 version = "/sale/version"
 after = "screen:pos.sale"
+
+[[components]]
+id = "finish_without_stock"
+type = "Button"
+parent = "root"
+label = "pos.action.finish_without_stock"
+action = "pos.reverse"
+context = { id = "/sale/id", goodsAlreadyBack = true }
+when = "/sale/reversalUnfinished"
+version = "/sale/version"
+after = "screen:pos.sale"
+
+[[components]]
+id = "reversal_history"
+type = "Detail"
+parent = "root"
+record = "/sale"
+when = "/sale/reversalFinishedAt"
+rows = [
+  { field = "reason", label = "pos.field.reason" },
+  { field = "reversedAt", label = "pos.field.reversed_at", format = "datetime" },
+  { field = "reversalFinishedAt", label = "pos.field.reversal_finished_at", format = "datetime" },
+  { field = "goodsAlreadyBack", label = "pos.field.goods_already_back", format = "flag" },
+]
 
 [[components]]
 id = "settle_pay"

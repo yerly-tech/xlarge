@@ -22,6 +22,7 @@ A counter sale is sold in one step: you add what the customer buys, take the pay
 - Only a manager or the owner sells at another price than the list's.
 - If the shelf does not have a line's quantity, the sale is not completed and nothing leaves the shelf.
 - A completed sale is never changed. Before the session closes, a manager or the owner can reverse it with a reason: the goods go back on the shelf and the money comes out of the books, all of it or none. If the shelf refuses a line, the sale stays completed.
+- Before finishing an older reversal, check the shelf. If all the goods are already back in stock, choose **Finish without changing stock**. Both choices complete the accounting entries and keep the original reason.
 - Reversing a sale leaves three things to you: the loyalty points it earned stay on the card, an invoice made from it stays, and a payment by link is not sent back.
 
 - A till is open only in a session: the cash counted in, the sales, then the cash counted out. One session per till, and a closed session's Z report never changes.

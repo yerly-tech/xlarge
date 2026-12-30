@@ -140,31 +140,6 @@ pub(crate) async fn open_amount(
     Ok(answer)
 }
 
-/// Hang a link that was opened for a kiosk order onto the sale staff accept
-/// it onto, so the till's QR and `settle` are the same payment.
-pub(crate) async fn attach(
-    ctx: &Ctx,
-    sale: &str,
-    payment: &str,
-    link: &str,
-    amount_kurus: i64,
-) -> Result<()> {
-    let expires = ctx.now() + OPEN_FOR;
-    remember(
-        ctx,
-        sale,
-        &PayAnswer {
-            payment: payment.to_string(),
-            link: link.to_string(),
-            state: "open".into(),
-            amount_kurus,
-        },
-        "open",
-        expires,
-    )
-    .await
-}
-
 #[derive(Debug, SurrealValue)]
 struct Held {
     payment: String,
@@ -189,35 +164,31 @@ async fn held(ctx: &Ctx, sale: &str) -> Result<Option<Held>> {
     Ok(rows.into_iter().next())
 }
 
-async fn remember(
+/// Add the guest's link to the write that names its sale as `$sale`.
+pub(crate) fn attach<'a>(
+    write: Guarded<'a>,
     ctx: &Ctx,
-    sale: &str,
-    answer: &PayAnswer,
-    state: &str,
-    expires_at: DateTime<Utc>,
-) -> Result<()> {
-    ctx.handle()
-        .guarded(
+    payment: &str,
+    link: &str,
+    amount: i64,
+) -> Guarded<'a> {
+    write
+        .and(
             "LET $moved = (UPDATE pos_pay_link SET
                  payment = $payment, link = $link, amount_kurus = $amount,
-                 state = $state, expires_at = <datetime>$expires
+                 state = 'open', expires_at = <datetime>$expires
              WHERE sale = type::record('pos_sale', $sale) AND state != 'paid');
              IF array::len($moved) = 0 {
                  CREATE pos_pay_link SET
                      sale = type::record('pos_sale', $sale),
                      payment = $payment, link = $link, amount_kurus = $amount,
-                     state = $state, expires_at = <datetime>$expires;
+                     state = 'open', expires_at = <datetime>$expires;
              };",
         )
-        .bind("sale", sale.to_string())
-        .bind("payment", answer.payment.clone())
-        .bind("link", answer.link.clone())
-        .bind("amount", answer.amount_kurus)
-        .bind("state", state.to_string())
-        .bind("expires", expires_at)
-        .run()
-        .await?;
-    Ok(())
+        .bind("payment", payment)
+        .bind("link", link)
+        .bind("amount", amount)
+        .bind("expires", ctx.now() + OPEN_FOR)
 }
 
 async fn mark(ctx: &Ctx, sale: &str, state: &str) -> Result<()> {
@@ -297,8 +268,15 @@ pub async fn open(ctx: &Ctx, id: &str) -> Result<Sale> {
     if answer.state == "failed" {
         return Err(AppError::new("pos.pay_cancelled"));
     }
-    let expires = ctx.now() + OPEN_FOR;
-    remember(ctx, &sale.row.id, &answer, "open", expires).await?;
+    attach(
+        ctx.handle().guarded("").bind("sale", &sale.row.id),
+        ctx,
+        &answer.payment,
+        &answer.link,
+        answer.amount_kurus,
+    )
+    .run()
+    .await?;
     if answer.state == "done" {
         return close(ctx, &sale, answer.amount_kurus).await;
     }

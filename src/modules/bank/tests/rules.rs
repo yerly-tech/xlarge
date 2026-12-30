@@ -2017,3 +2017,34 @@ async fn a_line_whose_supplier_payment_was_voided_is_opened_and_matched_again() 
     assert_eq!(paid.payments.iter().filter(|one| one.live).count(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn an_undo_with_a_lost_reply_finds_the_open_line() -> Result<()> {
+    let world = ready().await?;
+    let invoice = an_invoice(&world, None, "1000").await?;
+    let line =
+        banking::add_line(&world.ctx, a_line(&world, Some("B-1"), "1200", "Deniz Su")).await?;
+    let matched = banking::confirm(
+        &world.ctx,
+        Matching {
+            id: line.id.clone(),
+            version: line.version,
+            invoice: invoice.row.id,
+        },
+    )
+    .await?;
+    let opened = xlarge_platform::db::reply_lost(
+        |body| body.contains("SET state = 'open'"),
+        undone(&world.ctx, &line.id),
+    )
+    .await?;
+    assert_eq!(opened.state, "open");
+    assert_eq!(opened.version, matched.version + 1);
+    assert!(opened.payment.is_none());
+    assert!(
+        !collections::payment(&world.handle, &matched.payment.expect("payment"))
+            .await?
+            .live
+    );
+    Ok(())
+}

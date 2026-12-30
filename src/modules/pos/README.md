@@ -46,6 +46,8 @@ PIN signs in to the till, and the session and each receipt carry who it was.
 
 ## The rules in Rust
 
+- Accepting a kiosk order records the lines, the staff decision and the
+  guest's payment link together.
 - Completing is two writes. The first takes the number and the money in the
   step that leaves the draft (the workspace's gapless series). The second takes
   every line off the shelf (stock's guard refuses a shelf below nought and tells
@@ -59,10 +61,12 @@ PIN signs in to the till, and the session and each receipt carry who it was.
 - Reversing is one write: the sale marked, every line back on the shelf and the
   books told (`counter.cash_back`, `counter.card_back`,
   `counter.transfer_back`). A line the shelf refuses leaves the sale completed.
-  Until this version the three were written one after another; a sale that
-  stopped between them is recognised a minute later by what is missing (its
-  goods counted by its number in the stock moves, its books in the outbox) and
-  `pos.reverse` does the rest once, in any session, with the first reason. The
+  The sale shows when the reversal began and finished. Only older reversals
+  without a finish record need a check of the stock moves and books outbox.
+  After a minute a manager can finish one in any session, keeping its first
+  reason. If all outstanding goods were already returned by hand, choose
+  **Finish without changing stock**. Both choices record how the reversal
+  finished and send any outstanding amounts to the books. The
   points it earned, its invoice and a payment by link are left as they are.
 - Cash, card and transfer add up to the total; the card and the transfer never
   take more than the total, so the change comes out of the cash. The VAT is

@@ -22,6 +22,7 @@ Tezgâh satışı tek adımda yapılır: müşterinin aldıklarını eklersiniz,
 - Liste fiyatından başka fiyatla yalnız yönetici ya da sahip satar.
 - Raf bir satırın miktarını karşılamıyorsa satış tamamlanmaz ve raftan hiçbir şey çıkmaz.
 - Tamamlanmış satış değiştirilmez. Oturum kapanmadan yönetici ya da sahip gerekçesiyle geri alır: mal rafa döner, para defterlerden çıkar; ya hepsi olur ya hiçbiri. Raf bir satırı kabul etmezse satış tamamlanmış kalır.
+- Yarım kalan bir işlemi tamamlamadan önce stokları kontrol edin. Ürünlerin tamamını daha önce stoğa aldıysanız **Stokları değiştirmeden tamamla** seçeneğini kullanın. Her iki seçenekte de eksik muhasebe kayıtları tamamlanır ve ilk gerekçe korunur.
 - Satışı geri almak üç şeyi size bırakır: kazandırdığı sadakat puanı kartta kalır, ondan yazılan fatura durur, bağlantıyla alınan ödeme geri gönderilmez.
 
 - Kasa yalnız bir oturumda açıktır: açılışta sayılan nakit, satışlar, sonra sayılan nakit. Her kasanın tek oturumu olur; kapanan oturumun Z raporu değişmez.

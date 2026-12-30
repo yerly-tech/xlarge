@@ -478,8 +478,20 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let reversing: Reversing = read(input)?;
-                    out(&counter::reverse(&ctx, reversing).await?)
+                    #[derive(serde::Deserialize)]
+                    #[serde(rename_all = "camelCase")]
+                    struct Choice {
+                        #[serde(default)]
+                        goods_already_back: bool,
+                    }
+                    let reversing: Reversing = read(input.clone())?;
+                    let choice: Choice = read(input)?;
+                    out(&counter::reverse_with_stock_choice(
+                        &ctx,
+                        reversing,
+                        choice.goods_already_back,
+                    )
+                    .await?)
                 })
             },
         },

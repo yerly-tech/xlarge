@@ -292,6 +292,7 @@ async fn a_sale_left_half_reversed_is_finished_once() -> Result<()> {
             &[
                 ("reversal_unfinished", true),
                 ("finish_reversal", true),
+                ("finish_without_stock", true),
                 ("reverse", false),
             ],
         )
@@ -308,6 +309,9 @@ async fn a_sale_left_half_reversed_is_finished_once() -> Result<()> {
             (one, other) => panic!("one of the two: {one:?} {other:?}"),
         };
         assert_eq!(finished.row.state, "reversed");
+        assert_eq!(finished.row.reversed_at, half.row.reversed_at);
+        assert_eq!(finished.row.goods_already_back, Some(false));
+        assert!(json!(finished)["reversalFinishedAt"].is_string());
         assert_eq!(finished.row.reason.as_deref(), Some("Wrong goods"));
         assert_eq!(on_hand(&world, "PAPER").await?, d("5"), "{lines} lines");
         assert_eq!(on_hand(&world, "INK").await?, d("5"), "{lines} lines");
@@ -359,5 +363,83 @@ async fn a_half_reversal_is_finished_after_its_session_closed_and_not_while_it_r
     reverse(&world, &half, "").await?;
     assert_eq!(on_hand(&world, "PAPER").await?, d("5"));
     assert_eq!(told_back(&world, &sale).await?, all_of_it());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_whole_reversal_needs_no_stock_or_books_history() -> Result<()> {
+    let world = ready().await?;
+    let sale = sold(&world).await?;
+    let back = reverse(&world, &sale, "Returned").await?;
+    // Old enough for recovery, with neither history available to read.
+    asked(
+        &world,
+        "UPDATE type::record('pos_sale', $id) SET reversed_at = time::now() - 1h, version += 1;
+        REMOVE TABLE stock_move; REMOVE TABLE _outbox;",
+        &back.row.id,
+    )
+    .await?;
+    crate::rules::sale_buttons(
+        &world.owner,
+        &back.row.id,
+        &[("reversal_unfinished", false)],
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_shelf_already_counted_is_left_alone_when_finishing() -> Result<()> {
+    let world = ready().await?;
+    let sale = sold(&world).await?;
+    let action = xlarge_module_pos::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "pos.reverse")
+        .expect("action");
+    let close = |sale: &Sale| {
+        (action.handler)(
+            world.owner.clone(),
+            json!({"id":sale.row.id,"version":sale.row.version,"goodsAlreadyBack":true,"reason":"Returned"}),
+        )
+    };
+    let half = half_reversed(&world, &sale, 2).await?;
+    unsell(
+        &world.handle,
+        &world.owner.principal().user,
+        Selling {
+            sku: "PAPER".into(),
+            lot: None,
+            shelf: "STOCK".into(),
+            qty: d("1"),
+            reference: "Shelf count".into(),
+        },
+        DAY,
+    )
+    .await?;
+    let finished = close(&half).await?;
+    assert_eq!(on_hand(&world, "PAPER").await?, d("5"));
+    assert_eq!(told_back(&world, &sale).await?, all_of_it());
+    assert_eq!(finished["reason"], "Wrong goods");
+    assert_eq!(finished["goodsAlreadyBack"], true);
+    assert_eq!(finished["reversedAt"], json!(half.row.reversed_at));
+    assert!(finished["reversalFinishedAt"].is_string());
+    crate::rules::sale_buttons(&world.owner, &sale.row.id, &[("finish_reversal", false)]).await?;
+    assert!(close(&half).await.is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_normal_reversal_cannot_leave_goods_out() -> Result<()> {
+    let world = ready().await?;
+    let sale = sold(&world).await?;
+    let action = xlarge_module_pos::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "pos.reverse")
+        .expect("action");
+    let answer = (action.handler)(world.owner.clone(),
+        json!({"id":sale.row.id,"version":sale.row.version,"goodsAlreadyBack":true,"reason":"Returned"})).await;
+    assert!(answer.is_err());
+    assert_eq!(on_hand(&world, "PAPER").await?, d("2"));
+    assert!(told_back(&world, &sale).await?.is_empty());
     Ok(())
 }

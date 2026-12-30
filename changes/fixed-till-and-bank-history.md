@@ -1,0 +1,1 @@
+- Accepting a kiosk order keeps the guest's payment link with its lines. A manager finishing an older reversal can leave stock as counted. The sale shows the original reason, both times and the choice made. Undoing a bank match checks the reopened line when the reply is lost.

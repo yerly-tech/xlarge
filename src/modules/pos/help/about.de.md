@@ -22,6 +22,7 @@ Ein Tresenverkauf geschieht in einem Schritt: Sie fügen hinzu, was der Kunde ka
 - Zu einem anderen Preis als dem der Liste verkauft nur ein Manager oder der Inhaber.
 - Hat das Regal die Menge einer Zeile nicht, wird der Verkauf nicht abgeschlossen und nichts verlässt das Regal.
 - Ein abgeschlossener Verkauf wird nie geändert. Vor dem Sitzungsende kann ein Manager oder der Inhaber ihn mit einem Grund rückgängig machen: die Ware geht ins Regal zurück, das Geld aus den Büchern, alles oder nichts. Nimmt das Regal eine Zeile nicht an, bleibt der Verkauf abgeschlossen.
+- Prüfen Sie vor dem Abschluss einer älteren Rücknahme den Bestand. Wenn alle Waren bereits wieder eingebucht sind, wählen Sie **Ohne Bestandsänderung abschließen**. Beide Optionen ergänzen die Buchungen und bewahren den ursprünglichen Grund.
 - Drei Dinge bleiben nach der Rücknahme bei Ihnen: Die gesammelten Treuepunkte bleiben auf der Karte, eine daraus erstellte Rechnung bleibt bestehen, und eine Zahlung per Link wird nicht zurückgeschickt.
 
 - Eine Kasse ist nur in einer Sitzung offen: das gezählte Anfangsgeld, die Verkäufe, dann das gezählte Schlussgeld. Eine Sitzung je Kasse; der Z-Bericht einer geschlossenen Sitzung ändert sich nie.

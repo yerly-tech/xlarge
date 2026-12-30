@@ -68,7 +68,9 @@ const SALE_FIELDS: &str = "record::id(id) AS id, code, local_code, record::id(ti
      (till.discount_percent ?? 0dec) AS default_discount, \
      IF table = NONE THEN NONE ELSE record::id(table) END AS table, \
      IF table = NONE THEN NONE ELSE table.name END AS table_name, \
-     reason, created_at, completed_at, completed_on, reversed_at, version";
+     reason, created_at, completed_at, completed_on, reversed_at, \
+     reversal_finish.at AS reversal_finished_at, \
+     reversal_finish.goods_already_back AS goods_already_back, version";
 
 fn stale(id: &str) -> AppError {
     AppError::new("pos.stale")
@@ -206,7 +208,7 @@ mod receipts;
 mod sessions;
 mod till_setup;
 
-pub(crate) use completion::can_reverse;
+pub(crate) use completion::{can_reverse, reverse_with_stock_choice};
 pub use completion::{complete, reversal_unfinished, reverse};
 pub(crate) use completion::{complete_paid, finish_sale};
 pub(crate) use drafts::{Queued, open_queued};
