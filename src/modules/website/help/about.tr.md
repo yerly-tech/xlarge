@@ -9,7 +9,7 @@ asks = ["site ne işe yarar", "buradan sayfa yayımlayabilir miyim", "mağaza ko
 Ziyaretçiler yayımlanan sayfaları okuyabilir. **Site** ekranında başlığa göre arayın. **Adres** ve **Yayımlı** sütunlarına bakın. Listede sayfa oluşturma, düzenleme, yayımlama veya arşivleme seçeneği yok.
 
 - **Mağaza koşulları** ekranında koşulları girip **Kaydet**'e basın. Ödeme sırasında sorulan ek bir soruyu açıp kapatmak için **Ek satırı kaydet**'i kullanın.
-- **Yönlendirmeler** ekranında eski ve yeni yolu eğik çizgiyle başlatarak girin. **Yönlendirme ekle**'ye basın. Aynı eski yolu kullanırsanız yönlendirme değişir.
+- **Yönlendirmeler** ekranında eski ve yeni yolu eğik çizgiyle başlatarak girin. **Yönlendirme ekle**'ye basın. Yönlendirmeyi değiştirmek için aynı eski yolu kullanın. Kaldırmak için **Yönlendirmeyi kaldır** altında eski yolu seçip onaylayın.
 - **Ziyaretçiler** ekranında ülke ve ziyaret edilen sayfalar görünür.
 
 ## Ziyaretçiler ne yapabilir?

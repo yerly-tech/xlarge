@@ -16,6 +16,7 @@ use super::settings::{checked_text, settings};
 fn as_chat(conversation: Conversation, items: Vec<ChatMessage>, bot: Option<BotPrompt>) -> Chat {
     let open = conversation.state != "closed";
     Chat {
+        may_mail: open && super::transcript::address(&conversation).is_ok(),
         conversation,
         open,
         items,

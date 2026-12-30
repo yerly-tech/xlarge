@@ -179,8 +179,31 @@ async fn a_visitor_opens_one_channel_and_the_widget_says_who_is_on() -> Result<(
     assert_eq!(answered.items[1].from, "operator");
     assert_eq!(answered.items[1].text, "Yes, every weekday.");
 
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/chat.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    let shown = control("transcript");
+    let allowed = |chat: &xlarge_module_livechat::model::Chat| {
+        serde_json::json!({"livechat":chat})
+            .pointer(shown["when"].as_str().expect("visibility"))
+            .and_then(|v| v.as_bool())
+    };
+    assert_eq!(allowed(&chat::get(&handle, &opened.id).await?), Some(true));
     let mail = chat::transcript(&owner, &opened.id, Utc::now(), "tr").await?;
     assert!(mail);
+    let current = chat::get(&handle, &opened.id).await?;
+    let closed = chat::close(&owner, &opened.id, current.conversation.version).await?;
+    assert_eq!(allowed(&closed), Some(false));
+
     let mut found = handle
         .conn()
         .query("SELECT VALUE body FROM mail WHERE kind = 'livechat_transcript'")
@@ -362,6 +385,23 @@ async fn the_offline_form_keeps_the_message_and_a_closed_chat_takes_none() -> Re
     let chat = chat::chat_for_token(&handle, &opened.token).await?;
     assert!(chat.open);
     assert_eq!(chat.items.len(), 1);
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/chat.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    let data = serde_json::json!({"livechat":chat::get(&handle,&opened.id).await?});
+    assert_eq!(
+        data.pointer(control("transcript")["when"].as_str().expect("visibility")),
+        Some(&serde_json::json!(false))
+    );
     assert_eq!(chat.conversation.state, "offline");
 
     let closed = chat::close(&owner, &opened.id, chat.conversation.version).await?;

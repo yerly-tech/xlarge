@@ -70,3 +70,26 @@ label = "website.field.code"
 input = "choice"
 options = ["301", "302", "404", "308"]
 default = "301"
+
+[[components]]
+id = "remove"
+type = "Form"
+parent = "root"
+dialog = true
+title = "website.action.remove_redirect"
+submit = "website.remove_redirect"
+submit_label = "website.action.remove_redirect"
+when = "/redirects/0/fromPath"
+after = "screen:website.redirects"
+
+[[components]]
+id = "remove_path"
+type = "Field"
+parent = "remove"
+field = "removePath"
+label = "website.field.from_path"
+input = "choice"
+options_at = "/redirects"
+show = "fromPath"
+value = "fromPath"
+checks = ["required"]

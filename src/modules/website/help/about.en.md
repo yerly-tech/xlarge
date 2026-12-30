@@ -9,7 +9,7 @@ asks = ["what is the website for", "can I publish a page here", "where can I edi
 Visitors can read published pages. In **Website**, search by title and check **Address** and **Published**. The list has no editor or buttons to create, publish or archive a page.
 
 - Under **Shop terms**, enter the terms and press **Save**. Use **Save extra line** to turn a checkout question on or off.
-- Under **Redirects**, enter the old and new paths, each starting with a slash, and press **Add redirect**. Using the same old path replaces its redirect.
+- Under **Redirects**, enter the old and new paths, each starting with a slash, and press **Add redirect**. Reuse the old path to replace a redirect, or select it under **Remove redirect** and confirm.
 - **Visitors** shows the country and pages visited.
 
 ## What visitors can do

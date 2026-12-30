@@ -659,6 +659,8 @@ pub async fn add_redirect(handle: &Handle, input: RedirectInput) -> Result<Redir
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RedirectDrop {
+    // Keep the removal selection separate from the new path being typed.
+    #[serde(alias = "removePath")]
     pub from_path: String,
 }
 

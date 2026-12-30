@@ -98,7 +98,7 @@ type = "Button"
 parent = "root"
 label = "livechat.action.transcript"
 action = "livechat.transcript"
-when = "/livechat/open"
+when = "/livechat/mayMail"
 icon = "inbox"
 
 [[components]]

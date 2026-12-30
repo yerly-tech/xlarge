@@ -16,7 +16,7 @@ A manager or the owner clicks the values under **Chat settings** in **Live chat*
 
 1. Open a conversation from the list.
 2. Press **Answer** to reply. Both the visitor and your team see the reply.
-3. If the visitor left an email address, you can press **Mail the transcript** before **Close**. A closed chat takes no more messages.
+3. **Mail the transcript** appears on an open chat only if the visitor left an email address. A closed chat takes no more messages.
 
 ## The transcript
 

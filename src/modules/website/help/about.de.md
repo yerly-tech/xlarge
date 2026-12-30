@@ -9,7 +9,7 @@ asks = ["wofür ist die Website da", "kann ich hier eine Seite veröffentlichen"
 Besucher können veröffentlichte Seiten lesen. Suchen Sie unter **Website** nach dem Titel und prüfen Sie **Adresse** und **Veröffentlicht**. In der Liste können Sie Seiten weder anlegen noch bearbeiten, veröffentlichen oder archivieren.
 
 - Geben Sie unter **Shop-Bedingungen** die Bedingungen ein und klicken Sie auf **Speichern**. Mit **Zusatzzeile speichern** schalten Sie eine zusätzliche Frage an der Kasse ein oder aus.
-- Geben Sie unter **Weiterleitungen** den alten und den neuen Pfad jeweils mit einem Schrägstrich am Anfang ein. Klicken Sie auf **Weiterleitung hinzufügen**. Derselbe alte Pfad ersetzt die bisherige Weiterleitung.
+- Geben Sie unter **Weiterleitungen** den alten und den neuen Pfad jeweils mit einem Schrägstrich am Anfang ein. Klicken Sie auf **Weiterleitung hinzufügen**. Verwenden Sie denselben alten Pfad zum Ersetzen oder wählen Sie ihn unter **Weiterleitung entfernen** und bestätigen Sie.
 - **Besucher** zeigt das Land und die besuchten Seiten.
 
 ## Was Besucher tun können

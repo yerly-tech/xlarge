@@ -16,7 +16,7 @@ Yönetici veya çalışma alanı sahibi **Canlı sohbet** ekranında **Sohbet ay
 
 1. Listeden bir konuşma açın.
 2. **Yanıtla** ile yanıt verin. Yanıtınızı ziyaretçi ve ekibiniz görür.
-3. Ziyaretçi e-posta adresini bıraktıysa **Kapat** düğmesine basmadan önce **Dökümü postala**'ya basabilirsiniz. Kapanan sohbete yeni mesaj yazılamaz.
+3. **Dökümü postala** yalnızca ziyaretçi e-posta adresini bıraktıysa ve sohbet açıksa görünür. Kapanan sohbete yeni mesaj yazılamaz.
 
 ## Döküm
 

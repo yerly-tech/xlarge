@@ -240,6 +240,28 @@ async fn a_choice_a_redirect_a_visitor_and_a_hidden_page_are_kept() -> Result<()
     let menu = actions::menu(&handle).await?;
     assert!(menu[0].new_window && menu[0].mega);
 
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/redirects.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    let form = control("remove");
+    let field = control("remove_path");
+    assert_eq!(form["submit"], "website.remove_redirect");
+    let path = form["when"].as_str().expect("visibility");
+    let page = xlarge_platform::page::Page::default();
+    assert!(
+        serde_json::json!({"redirects":parity::list_redirects(&handle,&page).await?.rows})
+            .pointer(path)
+            .is_none()
+    );
     let saved = parity::add_redirect(
         &handle,
         parity::RedirectInput {
@@ -266,6 +288,17 @@ async fn a_choice_a_redirect_a_visitor_and_a_hidden_page_are_kept() -> Result<()
     assert!(!missing.permanent);
     let hop = published::redirect_of(&handle, "/gone").await?;
     assert_eq!(hop.expect("404").status, 404);
+    let data = serde_json::json!({"redirects":parity::list_redirects(&handle,&page).await?.rows});
+    assert!(data.pointer(path).is_some());
+    let rows = data
+        .pointer(field["options_at"].as_str().expect("list"))
+        .and_then(|v| v.as_array())
+        .expect("paths");
+    let old = rows.iter().find(|v| v["fromPath"] == "/old").expect("old");
+    let sent = serde_json::json!({(field["field"].as_str().expect("field")):old[field["value"].as_str().expect("source path")]});
+    parity::remove_redirect(&handle, serde_json::from_value(sent).expect("chosen path")).await?;
+    assert!(published::redirect_of(&handle, "/old").await?.is_none());
+    assert!(published::redirect_of(&handle, "/gone").await?.is_some());
 
     let (token, _) = parity::fresh_visit();
     parity::record_choice(&handle, &token, true, false).await?;

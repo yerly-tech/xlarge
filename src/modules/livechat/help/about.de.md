@@ -16,7 +16,7 @@ Eine Führungskraft oder der Inhaber klickt im **Live-Chat** unter **Chat-Einste
 
 1. Öffnen Sie eine Unterhaltung aus der Liste.
 2. Klicken Sie auf **Antworten**. Der Besucher und Ihr Team sehen die Antwort.
-3. Hat der Besucher eine E-Mail-Adresse hinterlassen, können Sie vor **Schließen** auf **Verlauf mailen** klicken. Ein geschlossener Chat nimmt keine Nachrichten mehr an.
+3. **Verlauf mailen** erscheint nur bei einem offenen Chat mit E-Mail-Adresse des Besuchers. Ein geschlossener Chat nimmt keine Nachrichten mehr an.
 
 ## Der Verlauf
 
