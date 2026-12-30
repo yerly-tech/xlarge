@@ -10,6 +10,7 @@ import { GRID } from "../drafts";
 import { onceFree, typingIn } from "../typing";
 import { Icon } from "../icons";
 import { serverOrigin } from "../door";
+import { token } from "../session";
 import { privacyNotice } from "../notice";
 import { FormFooter } from "../form_footer";
 import { flightGuard } from "../flight";
@@ -46,19 +47,21 @@ async function pairOnThisComputer(ctx: RenderContext, component: Component, path
       ? String((subject as Record<string, unknown>).id ?? "")
       : "";
   const code = String(ctx.draft().code ?? "");
-  const tellCard = () => ctx.tell({ code: noCard });
+  const session = token();
+  const current = () => session === token() && ctx.about() === subject;
+  const submit = String(component.properties?.submit ?? "");
+  const tellCard = () => { if (current()) ctx.tell({ code: noCard }); };
   ctx.setBusy(true);
   try {
     if (helper === "" || digestAction === "" || id === "") {
       tellCard();
       return;
     }
-    const taken = await signatureFromCard(helper, code, documentName, digestAction, id, ctx, tellCard);
-    if (!taken) return;
-    const submit = String(component.properties?.submit ?? "");
+    const taken = await signatureFromCard(helper, code, documentName, digestAction, id, ctx, tellCard, current);
+    if (!taken || !current()) return;
     await ctx.send(submit, { id, signature: taken.signature, certificate: taken.certificate });
   } finally {
-    ctx.setBusy(false);
+    if (current()) ctx.setBusy(false);
   }
 }
 
@@ -72,6 +75,7 @@ async function signatureFromCard(
   id: string,
   ctx: RenderContext,
   tellCard: () => void,
+  current: () => boolean,
 ): Promise<{ signature: string; certificate: string } | null> {
   try {
     const paired = await fetch(`${helper}/pair`, {
@@ -102,7 +106,9 @@ async function signatureFromCard(
       tellCard();
       return null;
     }
+    if (!current()) return null;
     const asked = await ctx.ask(digestAction, { id, certificate });
+    if (!current()) return null;
     if (asked.refused) {
       ctx.tell(asked.refused);
       return null;
@@ -816,7 +822,7 @@ function Wizard(props: { component: Component; ctx: RenderContext }): JSX.Elemen
     (step) => {
       // Not from under somebody typing: a refusal waits until they leave.
       if (step < 0) return;
-      onceFree(() => {
+      return onceFree(() => {
         // Whether they still stand, and not a subscription to them.
         if (Object.keys(untrack(errors)).length > 0) setAt(step);
       });

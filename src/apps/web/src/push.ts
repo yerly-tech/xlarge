@@ -4,7 +4,7 @@
 
 import { toServer } from "./door";
 import { request } from "./request";
-import { headers } from "./session";
+import { headers, token } from "./session";
 
 export type PushAnswer = "done" | "refused" | "unsupported" | "failed";
 
@@ -13,23 +13,30 @@ export async function subscribeHere(): Promise<PushAnswer> {
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
     return "unsupported";
   }
-  const permission = await Notification.requestPermission();
-  if (permission !== "granted") return "refused";
-  const prepared = await ask("notify.prepare_push", {});
-  const publicKey = prepared?.publicKey;
-  if (typeof publicKey !== "string" || publicKey.length === 0) return "failed";
-  const registration = await navigator.serviceWorker.register("/push-sw.js");
-  const subscription = await registration.pushManager.subscribe({
-    userVisibleOnly: true,
-    applicationServerKey: decodeBase64Url(publicKey),
-  });
-  const json = subscription.toJSON();
-  const endpoint = json.endpoint;
-  const p256dh = json.keys?.p256dh;
-  const auth = json.keys?.auth;
-  if (!endpoint || !p256dh || !auth) return "failed";
-  const saved = await ask("notify.subscribe", { endpoint, p256dh, auth });
-  return saved?.subscribed === true ? "done" : "failed";
+  const session = token();
+  try {
+    const permission = await Notification.requestPermission();
+    if (permission !== "granted") return "refused";
+    if (session !== token()) return "failed";
+    const prepared = await ask("notify.prepare_push", {});
+    const publicKey = prepared?.publicKey;
+    if (typeof publicKey !== "string" || publicKey.length === 0) return "failed";
+    const registration = await navigator.serviceWorker.register("/push-sw.js");
+    const subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: decodeBase64Url(publicKey),
+    });
+    const json = subscription.toJSON();
+    const endpoint = json.endpoint;
+    const p256dh = json.keys?.p256dh;
+    const auth = json.keys?.auth;
+    if (!endpoint || !p256dh || !auth) return "failed";
+    if (session !== token()) return "failed";
+    const saved = await ask("notify.subscribe", { endpoint, p256dh, auth });
+    return saved?.subscribed === true ? "done" : "failed";
+  } catch {
+    return "failed";
+  }
 }
 
 async function ask(action: string, context: unknown): Promise<Record<string, unknown> | null> {

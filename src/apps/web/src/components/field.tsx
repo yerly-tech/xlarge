@@ -334,11 +334,14 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
   const [places, setPlaces] = createSignal<string[]>([]);
   let pause: ReturnType<typeof setTimeout> | undefined;
   let suggesting: ReturnType<typeof setTimeout> | undefined;
+  let addressTurn = 0;
   onCleanup(() => {
+    addressTurn++;
     clearTimeout(pause);
     clearTimeout(suggesting);
   });
   const typedAddress = (value: string) => {
+    const turn = ++addressTurn;
     props.ctx.setDraft(name(), value);
     clearTimeout(suggesting);
     if (!suggest() || value.trim().length < 3) {
@@ -347,6 +350,7 @@ function Field(props: { component: Component; ctx: RenderContext }): JSX.Element
     }
     suggesting = setTimeout(() => {
       void props.ctx.ask(suggest(), { query: value.trim(), limit: 5 }).then(({ answer }) => {
+        if (turn !== addressTurn) return;
         const items = Array.isArray(answer?.items)
           ? (answer.items as Record<string, unknown>[])
           : [];
@@ -782,9 +786,9 @@ function Scanning(props: { name: string; ctx: RenderContext }): JSX.Element {
   const [open, setOpen] = createSignal(false);
   const [refused, setRefused] = createSignal(false);
   let stream: MediaStream | null = null;
-  let stopped = false;
+  let scan = 0;
   const release = () => {
-    stopped = true;
+    scan++;
     closeCamera(stream);
     stream = null;
   };
@@ -796,23 +800,25 @@ function Scanning(props: { name: string; ctx: RenderContext }): JSX.Element {
     setOpen(false);
   };
   const start = async (video: HTMLVideoElement) => {
-    stopped = false;
+    const turn = ++scan;
+    const stopped = () => scan !== turn;
     try {
-      stream = await openCamera();
+      const camera = await openCamera();
+      if (stopped()) {
+        closeCamera(camera);
+        return;
+      }
+      stream = camera;
+      video.srcObject = camera;
+      await video.play();
+      if (stopped()) return;
+      const code = await readFrom(video, stopped);
+      if (!stopped() && code !== null) props.ctx.setDraft(props.name, code);
     } catch {
-      setRefused(true);
-      setOpen(false);
-      return;
+      if (!stopped()) setRefused(true);
+    } finally {
+      if (!stopped()) stop();
     }
-    if (stopped) {
-      closeCamera(stream);
-      return;
-    }
-    video.srcObject = stream;
-    await video.play().catch(() => undefined);
-    const code = await readFrom(video, () => stopped);
-    if (code !== null) props.ctx.setDraft(props.name, code);
-    stop();
   };
   return (
     <div class="flex flex-col gap-2">
@@ -893,6 +899,8 @@ function ReadyTexts(props: { component: Component; ctx: RenderContext; offer: Re
       };
     },
   );
+  let left = false;
+  onCleanup(() => { left = true; });
   async function insert(id: string): Promise<void> {
     if (id === "") return;
     const about = (props.ctx.about() as { id?: unknown } | null)?.id;
@@ -900,6 +908,7 @@ function ReadyTexts(props: { component: Component; ctx: RenderContext; offer: Re
       text: id,
       about: typeof about === "string" ? about : undefined,
     });
+    if (left || about !== (props.ctx.about() as { id?: unknown } | null)?.id) return;
     if (refused) {
       setTold(refusalText(refused.code, refused.params));
       return;
@@ -959,8 +968,12 @@ function Drafting(props: { component: Component; ctx: RenderContext }): JSX.Elem
   const name = () => String(p().field);
   const [busy, setBusy] = createSignal(false);
   const [told, setTold] = createSignal<string | null>(null);
+  let left = false;
+  onCleanup(() => { left = true; });
   async function draft(): Promise<void> {
-    const ask = String(props.ctx.draft()[name()] ?? "").trim();
+    const field = name();
+    const original = props.ctx.draft()[field];
+    const ask = String(original ?? "").trim();
     if (ask === "") {
       setTold(props.ctx.t("agents.draft_needs_words"));
       return;
@@ -973,9 +986,10 @@ function Drafting(props: { component: Component; ctx: RenderContext }): JSX.Elem
         purpose: props.ctx.t(String(p().label)),
         for: submitOf(props.component, props.ctx) ?? "",
       });
+      if (left || props.ctx.draft()[field] !== original) return;
       if (refused) setTold(refusalText(refused.code, refused.params));
       else if (typeof answer?.text === "string") {
-        props.ctx.setDraft(name(), answer.text);
+        props.ctx.setDraft(field, answer.text);
         setTold(props.ctx.t("agents.drafted"));
       }
     } finally {

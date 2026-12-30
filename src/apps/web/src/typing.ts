@@ -45,8 +45,9 @@ export function elsewhere(box: Element | null): boolean {
 }
 
 /** Do this now, or, while somebody is typing, once they leave their box. */
-export function onceFree(then: () => void): void {
+export function onceFree(then: () => void): void | (() => void) {
   const box = typingIn();
-  if (box) box.addEventListener("focusout", () => then(), { once: true });
-  else then();
+  if (!box) return then();
+  box.addEventListener("focusout", then, { once: true });
+  return () => box.removeEventListener("focusout", then);
 }

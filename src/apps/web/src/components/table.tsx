@@ -410,19 +410,29 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
   // it. A list that fits is not one more stop for the Tab key.
   const [wide, setWide] = createSignal(false);
   let watch: ResizeObserver | undefined;
-  onCleanup(() => watch?.disconnect());
+  let frame = 0;
+  onCleanup(() => {
+    watch?.disconnect();
+    cancelAnimationFrame(frame);
+  });
   const scroller = (box: HTMLDivElement) => {
     watch?.disconnect();
     setWide(false);
     // In the next frame: a box that starts to scroll changes its own height,
     // which an observer may not do to what it watches.
-    watch = new ResizeObserver(() =>
-      requestAnimationFrame(() => {
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
         if (box.isConnected) setWide(box.scrollWidth > box.clientWidth + 1);
-      }),
-    );
-    watch.observe(box);
-    queueMicrotask(() => box.querySelectorAll("table").forEach((table) => watch?.observe(table)));
+      });
+    });
+    watch = observer;
+    observer.observe(box);
+    queueMicrotask(() => {
+      if (box.isConnected && watch === observer) {
+        box.querySelectorAll("table").forEach((table) => observer.observe(table));
+      }
+    });
   };
   const name = () => {
     const title = props.ctx.find(String(p().parent ?? ""))?.properties?.title;
@@ -438,17 +448,23 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
   // surface while drawing was a write inside an owned scope, and it stopped
   // the screen from being drawn at all.
   const drawnOn = untrack(() => props.ctx.surface());
+  const context = untrack(() => props.ctx);
   const typed = () =>
     props.ctx.searchText(key()) ??
     (typeof p().searchText === "string" ? String(p().searchText) : "");
-  const stillHere = () => props.ctx.surface() === drawnOn;
+  const list = untrack(key);
+  const stillHere = (text: string) =>
+    context.surface() === drawnOn && context.searchText(list) === text;
   let pause: ReturnType<typeof setTimeout> | undefined;
   // What was typed and not yet asked for. Cleared once the ask has gone out.
   let pending: string | undefined;
+  const action = untrack(() => String(p().searchAction));
+  const input = untrack(() => p().searchInput as Record<string, unknown> | undefined);
   const ask = (text: string) => {
-    const asked: Record<string, unknown> = { ...((p().searchInput as Record<string, unknown>) ?? {}) };
+    if (!stillHere(text)) return;
+    const asked = { ...input };
     if (text.trim()) asked.query = text.trim();
-    props.ctx.narrow(key(), String(p().searchAction), asked);
+    context.narrow(list, action, asked);
   };
   const lookFor = (text: string) => {
     props.ctx.setSearchText(key(), text);
@@ -458,7 +474,7 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
       pending = undefined;
       // A box the person has just left belongs to the screen it was drawn on.
       // Its words are asked only while that screen is still the one showing.
-      if (stillHere()) ask(text);
+      ask(text);
     }, TYPING_PAUSE_MS);
   };
   // The same screen read again brings the whole list, while the box keeps the
@@ -469,7 +485,7 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
     pending = kept;
     pause = setTimeout(() => {
       pending = undefined;
-      if (stillHere()) ask(kept);
+      ask(kept);
     }, 0);
   }
   onCleanup(() => {
@@ -483,7 +499,8 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
     // them.
     const text = pending;
     pending = undefined;
-    if (text !== undefined && stillHere()) ask(text);
+    // Start outside disposal, after the surface has committed its new record.
+    if (text !== undefined) queueMicrotask(() => ask(text));
   });
 
   const opens = () => String((p().rowAction ?? p().rowOpens) || "");

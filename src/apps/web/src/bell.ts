@@ -22,7 +22,7 @@ export type BellHooks = {
   setRefresh(list: () => void): void;
   later(waitMs: number, run: () => void): void;
   /** Close this stream when the page goes away. */
-  own(source: BellSource): void;
+  own?(source: BellSource): void;
   current(): BellSource | null;
   replace(source: BellSource | null): void;
 };
@@ -48,6 +48,7 @@ export async function listenBell(hooks: BellHooks): Promise<void> {
   };
   // A spent ticket cannot reopen a stream. The database can still be
   // down when we ask for the next ticket.
+  if (!hooks.hasToken()) return;
   if (ticket === null) {
     again();
     return;
@@ -58,11 +59,14 @@ export async function listenBell(hooks: BellHooks): Promise<void> {
   const opened = hooks.open(name);
   hooks.replace(opened);
   opened.addEventListener("notification", (event) => {
+    if (hooks.current() !== opened || !hooks.hasToken()) return;
     const data = (event as MessageEvent).data;
     if (typeof data === "string") hooks.onNotice(data);
   });
   unread();
-  opened.addEventListener("open", () => unread());
+  opened.addEventListener("open", () => {
+    if (hooks.current() === opened && hooks.hasToken()) unread();
+  });
   hooks.setRefresh(unread);
   opened.addEventListener("error", () => {
     if (hooks.current() !== opened) return;
@@ -70,5 +74,5 @@ export async function listenBell(hooks: BellHooks): Promise<void> {
     hooks.replace(null);
     again();
   });
-  hooks.own(opened);
+  hooks.own?.(opened);
 }

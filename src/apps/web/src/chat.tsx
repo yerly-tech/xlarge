@@ -10,7 +10,7 @@
 import { createEffect, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { language, t } from "./i18n";
-import { headers } from "./session";
+import { headers, token } from "./session";
 import { Icon } from "./icons";
 import { toServer } from "./door";
 import { request } from "./request";
@@ -82,6 +82,13 @@ const [mine, setMine] = createSignal<Mine[] | null>(null);
 const [view, setView] = createSignal<"list" | "rule" | "people">("list");
 const [current, setCurrent] = createSignal<Open | null>(null);
 
+export function forgetChats(): void {
+  setAsked(null);
+  setMine(null);
+  setView("list");
+  setCurrent(null);
+}
+
 /** Whether a conversation, the rule or the people to choose from is open. */
 export function chatting(): boolean {
   return current() !== null || view() !== "list";
@@ -128,9 +135,28 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
   const [refused, setRefused] = createSignal<string | null>(null);
   const [askingBack, setAskingBack] = createSignal<string | null>(null);
 
+  const session = token();
+  let left = false;
+  let visit = 0;
+  let reading = 0;
+  let listing = 0;
+  let listingChannels = 0;
+  const here = () => !left && session === token();
+  const reactions = new Map<string, symbol>();
+  function changeConversation(): void {
+    visit++;
+    reading++;
+    reactions.clear();
+    stop();
+    setEarlier(false);
+    setDraft("");
+    setRefused(null);
+    setAskingBack(null);
+  }
   async function list(lang?: string): Promise<void> {
+    const turn = ++listing;
     const { ok, body } = await send("talk.mine", {}, lang);
-    if (!ok) return;
+    if (!ok || !here() || turn !== listing) return;
     setMine((body.rows as Mine[]) ?? []);
     setRule((body.rule as Rule) ?? null);
   }
@@ -138,8 +164,9 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
   /** A conversation read again: its messages, and read up to now. Not drawn
    *  when it is no longer `wanted` by the time it comes. */
   async function load(talk: string, lang?: string, wanted = () => true): Promise<void> {
+    const turn = ++reading;
     const { ok, body } = await send("talk.one", { id: talk, limit: 50 }, lang);
-    if (!ok || !wanted()) return;
+    if (!ok || !here() || turn !== reading || !wanted()) return;
     const rows = ((body.rows as Said[]) ?? []).slice().reverse();
     setCurrent({
       talk,
@@ -149,7 +176,7 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
     });
     if (body.unread === true) {
       await send("talk.seen", { id: talk });
-      void list();
+      if (here()) void list();
     }
   }
 
@@ -170,6 +197,8 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
     ([talk, lang]) => {
       if (!talk) return;
       setAsked(null);
+      changeConversation();
+      setOpenChannel(null);
       setView("list");
       void load(talk, lang);
     },
@@ -179,20 +208,26 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
   // writes appears without asking.
   let following: EventSource | null = null;
   let followed: string | null = null;
+  let againAt: ReturnType<typeof setTimeout> | undefined;
   function stop(): void {
+    clearTimeout(againAt);
     following?.close();
     following = null;
     followed = null;
   }
-  onCleanup(stop);
+  onCleanup(() => {
+    left = true;
+    stop();
+  });
   async function follow(talk: string, lang?: string): Promise<void> {
     const again = () => {
-      setTimeout(() => {
+      againAt = setTimeout(() => {
         if (followed === talk && !following) void follow(talk);
       }, FOLLOW_AGAIN_AFTER_MS);
     };
+    const at = visit;
     const ticket = await send("notify.ticket", {}, lang);
-    if (followed !== talk || following) return;
+    if (!here() || at !== visit || followed !== talk || following) return;
     if (ticket.later) return again();
     if (!ticket.ok || typeof ticket.body.ticket !== "string") return;
     const opened = new EventSource(
@@ -200,7 +235,9 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
         `&ticket=${encodeURIComponent(ticket.body.ticket)}`,
     );
     following = opened;
-    const read = () => void load(talk, undefined, () => followed === talk);
+    const read = () => {
+      if (following === opened) void load(talk, undefined, () => followed === talk);
+    };
     // What was written while nothing was followed is asked for, as the bell does.
     opened.addEventListener("open", read);
     opened.addEventListener("changed", read);
@@ -226,8 +263,9 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
   );
 
   async function channelsOf(lang?: string): Promise<void> {
+    const turn = ++listingChannels;
     const { ok, body } = await send("talk.channels", {}, lang);
-    if (!ok) return;
+    if (!ok || !here() || turn !== listingChannels) return;
     setChannels((body.rows as ChannelRow[]) ?? []);
   }
 
@@ -252,11 +290,13 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
   /** One channel: its messages, paged by the cursor the previous page named. */
   async function openOne(id: string, name: string, cursor?: string): Promise<void> {
     if (cursor && earlier()) return;
-    if (cursor) setEarlier(true);
-    const held = openChannel();
+    const turn = ++reading;
+    setEarlier(!!cursor);
     const context: Record<string, unknown> = { id, limit: 50 };
     if (cursor) context.cursor = cursor;
     const { ok, body } = await send("talk.channel", context);
+    if (!here() || turn !== reading) return;
+    const held = openChannel();
     if (cursor) setEarlier(false);
     if (!ok) return;
     const incoming = asMessages(body);
@@ -279,20 +319,27 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
     if (!open || !open.joined || sending() || draft().trim() === "") return;
     setSending(true);
     setRefused(null);
-    const { ok, body } = await send("talk.channel_write", { id: open.id, text: draft() });
+    const at = visit;
+    const text = draft();
+    const { ok, body } = await send("talk.channel_write", { id: open.id, text });
     setSending(false);
+    if (!here() || at !== visit) return;
     if (!ok) {
       setRefused(typeof body.code === "string" ? body.code : "shell.failed");
       return;
     }
-    setDraft("");
+    if (draft() === text) setDraft("");
     await openOne(open.id, open.name);
   }
 
   async function reactTo(message: string, emoji: string): Promise<void> {
     const open = openChannel();
     if (!open || !open.joined) return;
+    const turn = Symbol();
+    reactions.set(message, turn);
     const { ok, body } = await send("talk.react", { id: open.id, message, emoji });
+    if (!here() || reactions.get(message) !== turn) return;
+    reactions.delete(message);
     if (!ok) {
       setRefused(typeof body.code === "string" ? body.code : "shell.failed");
       return;
@@ -312,7 +359,9 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
   async function joinChannel(): Promise<void> {
     const open = openChannel();
     if (!open || open.joined) return;
+    const at = visit;
     const { ok, body } = await send("talk.join_channel", { id: open.id });
+    if (!here() || at !== visit) return;
     if (!ok) {
       setRefused(typeof body.code === "string" ? body.code : "shell.failed");
       return;
@@ -321,7 +370,8 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
   }
 
   async function startWriting(): Promise<void> {
-    setRefused(null);
+    changeConversation();
+    setOpenChannel(null);
     if (!rule()?.accepted) {
       setView("rule");
       return;
@@ -331,13 +381,17 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
 
   /** The colleagues to choose from. */
   async function choosing(): Promise<void> {
+    const turn = ++reading;
     const { ok, body } = await send("talk.people", {});
+    if (!here() || turn !== reading) return;
     setPeople(ok ? ((body.people as Person[]) ?? []) : []);
     setView("people");
   }
 
   async function accept(): Promise<void> {
+    const at = visit;
     const { ok, body } = await send("talk.accept_rule", { version: rule()?.version ?? 1 });
+    if (!here() || at !== visit) return;
     if (!ok) {
       setRefused(typeof body.code === "string" ? body.code : "shell.failed");
       return;
@@ -368,25 +422,30 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
     }
     setSending(true);
     setRefused(null);
-    const { ok, body } = await send("talk.write_to", { to: open.other.id, text: draft() });
+    const at = visit;
+    const text = draft();
+    const { ok, body } = await send("talk.write_to", { to: open.other.id, text });
     setSending(false);
+    if (!here() || at !== visit) return;
     if (!ok) {
       setRefused(typeof body.code === "string" ? body.code : "shell.failed");
       return;
     }
-    setDraft("");
+    if (draft() === text) setDraft("");
     await load(String(body.talk));
-    void list();
+    if (here()) void list();
   }
 
   async function takeBack(id: string): Promise<void> {
     setAskingBack(null);
+    const at = visit;
+    const talk = current()?.talk;
     const { ok, body } = await send("talk.take_back", { id });
+    if (!here() || at !== visit) return;
     if (!ok) {
       setRefused(typeof body.code === "string" ? body.code : "shell.failed");
       return;
     }
-    const talk = current()?.talk;
     if (talk) await load(talk);
   }
 
@@ -395,6 +454,7 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
       type="button"
       class="flex w-fit cursor-pointer items-center gap-1 text-xs font-semibold text-xl-blue"
       onClick={() => {
+        changeConversation();
         setCurrent(null);
         setView("list");
         setRefused(null);
@@ -571,7 +631,11 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
                   <button
                     type="button"
                     class="flex w-full cursor-pointer items-start gap-2 rounded-lg px-3 py-2.5 text-start hover:bg-xl-field"
-                    onClick={() => void load(row.id)}
+                    onClick={() => {
+                      changeConversation();
+                      setOpenChannel(null);
+                      void load(row.id);
+                    }}
                   >
                     {face(row.other.name, row.other.id)}
                     <span
@@ -612,8 +676,7 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
                           type="button"
                           class="w-full cursor-pointer rounded-lg px-3 py-2 text-start text-sm text-xl-navy hover:bg-xl-field"
                           onClick={() => {
-                            setDraft("");
-                            setRefused(null);
+                            changeConversation();
                             void openOne(channel.id, channel.name);
                           }}
                         >
@@ -633,9 +696,8 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
                 type="button"
                 class="flex w-fit cursor-pointer items-center gap-1 text-xs font-semibold text-xl-blue"
                 onClick={() => {
+                  changeConversation();
                   setOpenChannel(null);
-                  setDraft("");
-                  setRefused(null);
                 }}
               >
                 <Icon name="chevron-right" class="size-3.5 rotate-180 rtl:-scale-x-100" />

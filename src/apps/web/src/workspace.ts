@@ -95,16 +95,19 @@ export { workspace };
 
 /** Ask the server to describe itself. Returns false when nobody is signed in. */
 export async function describe(): Promise<boolean> {
+  const session = token();
   const response = await request(toServer("/api/v1/action"), {
     method: "POST",
     headers: headers(),
     body: JSON.stringify({ surfaceId: "", action: "shell.describe", context: { reads: true } }),
   });
+  if (session !== token()) return false;
   if (!response.ok) {
     setWorkspace(null);
     return false;
   }
   const body = (await response.json()) as Workspace;
+  if (session !== token()) return false;
   learnReads(body.reads ?? []);
   learnPlaces(body.currencyPlaces);
   applyStars(body);

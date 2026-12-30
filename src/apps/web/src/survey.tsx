@@ -69,22 +69,24 @@ export function Survey(props: {
     if (busy()) return;
     setBusy(true);
     setFault(null);
-    const response = await request(toServer("/api/v1/action"), {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        surfaceId: "",
-        action: "recruitment.survey_answer",
-        context: { token: props.token, answers: answers() },
-      }),
-    });
-    setBusy(false);
-    if (!response.ok) {
-      const said = (await response.json().catch(() => null)) as { code?: unknown } | null;
-      setFault(typeof said?.code === "string" ? said.code : "recruitment.survey_unreadable");
-      return;
+    try {
+      const response = await request(toServer("/api/v1/action"), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          surfaceId: "",
+          action: "recruitment.survey_answer",
+          context: { token: props.token, answers: answers() },
+        }),
+      });
+      const body = await response.json();
+      if (response.ok) setDone(body as Done);
+      else setFault(typeof body?.code === "string" ? body.code : "recruitment.survey_unreadable");
+    } catch {
+      setFault("recruitment.survey_unreadable");
+    } finally {
+      setBusy(false);
     }
-    setDone((await response.json()) as Done);
   }
 
   return (

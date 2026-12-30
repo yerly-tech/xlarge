@@ -28,9 +28,9 @@ import { StepReview, TYPING_PAUSE_MS } from "./renderer";
 import { toServer } from "./door";
 import { request } from "./request";
 import { moment } from "./workspace";
-import { Chats, chatting, hasChats } from "./chat";
+import { Chats, chatting, forgetChats, hasChats } from "./chat";
 import { ReportCard, type Report } from "./report";
-import { articleAsk } from "./article";
+import { articleAsk, clearArticle } from "./article";
 import { showTour } from "./tour";
 
 type Summary = { id: string; title: string; module: string };
@@ -194,6 +194,15 @@ const [tab, setTab] = createSignal<Tab>("home");
 const [thread, setThread] = createSignal<Thread | null>(null);
 const [composing, setComposing] = createSignal(false);
 
+export function forgetHelper(): void {
+  setOpen(false);
+  setTab("home");
+  setThread(null);
+  setComposing(false);
+  forgetChats();
+  clearArticle();
+}
+
 /** Open the bubble on the list of conversations, read again: what the bell
  *  does with the team's answer. */
 export function showMessages(): void {
@@ -295,6 +304,7 @@ export function Helper(props: {
   let pause: ReturnType<typeof setTimeout> | undefined;
   // The newest search asked, so an answer overtaken by a later one is dropped.
   let asked = 0;
+  let articleTurn = 0;
   let field: HTMLInputElement | undefined;
   // The bubble is a dialog: it takes the focus when it opens and gives it back
   // to its button when it closes (the accessibility audit).
@@ -321,9 +331,14 @@ export function Helper(props: {
         wasOpen = false;
         bubble?.focus();
       }
+      if (!isOpen) articleTurn++;
     },
   );
-  onCleanup(() => clearTimeout(pause));
+  onCleanup(() => {
+    clearTimeout(pause);
+    asked++;
+    articleTurn++;
+  });
 
   // Writing to the team.
   const [threads, setThreads] = createSignal<Conversation[] | null>(null);
@@ -334,19 +349,31 @@ export function Helper(props: {
   // What other people sent this person.
   const [sent, setSent] = createSignal<Sent[] | null>(null);
 
+  let sentTurn = 0;
+  let threadsTurn = 0;
+  let threadTurn = 0;
+  const leaveMessages = () => {
+    sentTurn++;
+    threadsTurn++;
+    threadTurn++;
+  };
+  onCleanup(leaveMessages);
   async function listSent(lang?: string): Promise<void> {
+    const turn = ++sentTurn;
     const answer = await ask<{ rows: Sent[] }>("notify.messages", { limit: 20 }, lang);
-    setSent(answer?.rows ?? []);
+    if (turn === sentTurn) setSent(answer?.rows ?? []);
   }
 
   async function listThreads(lang?: string): Promise<void> {
+    const turn = ++threadsTurn;
     const answer = await ask<{ rows: Conversation[] }>("support.threads", {}, lang);
-    setThreads(answer?.rows ?? []);
+    if (turn === threadsTurn) setThreads(answer?.rows ?? []);
   }
 
   async function openThread(id: string): Promise<void> {
+    const turn = ++threadTurn;
     const read = await ask<Thread>("support.thread", { id });
-    if (read) {
+    if (read && turn === threadTurn) {
       setComposing(false);
       setThread(read);
     }
@@ -357,23 +384,27 @@ export function Helper(props: {
     if (sending()) return;
     setSending(true);
     setRefused(null);
+    const turn = threadTurn;
     const going = thread();
+    const text = draft();
     const { ok, body } = await send("support.write", {
-      text: draft(),
+      text,
       screen: props.screen() ?? undefined,
       thread: going?.id,
     });
     setSending(false);
+    if (turn !== threadTurn) return;
     if (!ok) {
       setRefused(typeof body.code === "string" ? body.code : "shell.failed");
       return;
     }
-    setDraft("");
-    await openThread(String(body.id));
+    if (draft() === text) setDraft("");
     void listThreads();
+    await openThread(String(body.id));
   }
 
   function startWriting(): void {
+    threadTurn++;
     setThread(null);
     setRefused(null);
     setComposing(true);
@@ -384,7 +415,10 @@ export function Helper(props: {
   createEffect(
     () => [open(), tab(), props.team, language()] as const,
     ([isOpen, shown, team, lang]) => {
-      if (!isOpen || shown !== "messages") return;
+      if (!isOpen || shown !== "messages") {
+        leaveMessages();
+        return;
+      }
       void listSent(lang);
       if (team) void listThreads(lang);
     },
@@ -396,6 +430,7 @@ export function Helper(props: {
     () => [open(), props.screen(), language()] as const,
     ([isOpen, screen, lang]) => {
       if (!isOpen) return;
+      let gone = false;
       void ask<{
         forScreen: Summary[];
         topics: Topic[];
@@ -407,7 +442,7 @@ export function Helper(props: {
         quoteRights?: string | null;
         quoteWords?: string[];
       }>("help.home", { screen }, lang).then((home) => {
-        if (!home) return;
+        if (gone || !home) return;
         setForScreen(home.forScreen ?? []);
         setTopics(home.topics ?? []);
         setCanAsk(home.ask === true);
@@ -422,19 +457,20 @@ export function Helper(props: {
             : [],
         });
       });
+      return () => { gone = true; };
     },
   );
 
   function search(text: string): void {
+    articleTurn++;
+    const mine = ++asked;
     setQuery(text);
     clearTimeout(pause);
     if (text.trim().length < 2) {
-      asked += 1;
       setFound(null);
       return;
     }
     pause = setTimeout(() => {
-      const mine = (asked += 1);
       void ask<{ rows: Summary[] }>("help.search", { query: text }).then((answer) => {
         if (mine === asked) setFound(answer?.rows ?? []);
       });
@@ -498,13 +534,13 @@ export function Helper(props: {
     // its own is answering. The company's model, and a draft that names its
     // set, ask under a lending.
     if (rights === undefined && !company()) return null;
+    const known = route();
     const lent = await ask<{ rights?: string }[] | { rows?: { rights?: string }[] }>(
       "agents.lent",
       {},
     );
     const rows = Array.isArray(lent) ? lent : (lent?.rows ?? []);
     const held = new Set(rows.flatMap((row) => (typeof row.rights === "string" ? [row.rights] : [])));
-    const known = route();
     const lower = words.toLowerCase();
     const quoted =
       (rights !== undefined && known.quote !== undefined && rights === known.quote) ||
@@ -560,14 +596,18 @@ export function Helper(props: {
   async function choose(candidate: Candidate): Promise<void> {
     if (asking()) return;
     const mine = generation;
-    const rights = await rightsFor(question());
-    if (!rights || asking() || mine !== generation) return;
+    const words = question().trim();
+    setAsking(true);
+    const rights = await rightsFor(words);
+    if (!rights || mine !== generation || words !== question().trim()) {
+      setAsking(false);
+      return;
+    }
     const picked = [...chosen(), candidate.id];
     setChosen(picked);
-    setAsking(true);
     setFailed(null);
     const { ok, body } = await send("agents.ask", {
-      words: question().trim(),
+      words,
       rights,
       choices: picked,
       lang: language(),
@@ -584,8 +624,9 @@ export function Helper(props: {
   }
 
   async function read(id: string, lang?: string): Promise<void> {
+    const turn = ++articleTurn;
     const article = await ask<Article>("help.article", { id }, lang);
-    if (article) {
+    if (article && turn === articleTurn && open()) {
       setReading(article);
       setTab("help");
     }
@@ -597,6 +638,7 @@ export function Helper(props: {
     ({ id, lang }) => {
       if (!id) return;
       setOpen(true);
+      clearArticle();
       void read(id, lang);
     },
   );
@@ -1072,7 +1114,7 @@ export function Helper(props: {
                 <button
                   type="button"
                   class="flex w-fit cursor-pointer items-center gap-1 text-xs font-semibold text-xl-blue"
-                  onClick={() => setComposing(false)}
+                  onClick={() => { threadTurn++; setComposing(false); }}
                 >
                   <Icon name="chevron-right" class="rtl:-scale-x-100 size-3.5 rotate-180" />
                   {t("helper.back")}
@@ -1166,6 +1208,7 @@ export function Helper(props: {
               type="button"
               class="flex w-fit cursor-pointer items-center gap-1 text-xs font-semibold text-xl-blue"
               onClick={() => {
+                threadTurn++;
                 setThread(null);
                 void listThreads();
               }}
@@ -1244,6 +1287,7 @@ export function Helper(props: {
                   }`}
                   aria-current={tab() === name ? "page" : undefined}
                   onClick={() => {
+                    articleTurn++;
                     setTab(name);
                     if (name === "help") setReading(null);
                   }}

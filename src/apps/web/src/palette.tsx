@@ -111,7 +111,10 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
   // The newest question asked, so an answer overtaken by a later one is
   // dropped rather than drawn over it.
   let asked = 0;
-  onCleanup(() => clearTimeout(pause));
+  onCleanup(() => {
+    asked++;
+    clearTimeout(pause);
+  });
 
   /** Ask the lists for records once typing pauses; two letters at least,
    *  since one finds everything. */
@@ -244,6 +247,10 @@ export function createPalette(go: (name: string, about?: Record<string, unknown>
   const offered = createMemo(() => [...answer(), ...matching(), ...records()]);
 
   function show(): void {
+    asked++;
+    clearTimeout(pause);
+    setLooking(false);
+    setNext(null);
     setTyped("");
     setAnswer([]);
     setRecords([]);

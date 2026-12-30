@@ -384,8 +384,10 @@ function usePrices(): { prices: () => Prices | null; failed: () => boolean } {
             setPrices(null);
             return;
           }
+          const body = (await response.json()) as Prices;
+          if (!live) return;
           setFailed(false);
-          setPrices((await response.json()) as Prices);
+          setPrices(body);
         })
         .catch(() => {
           if (!live) return;

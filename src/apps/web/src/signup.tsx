@@ -9,7 +9,7 @@
 // opens at its own address already signed in, the session after `#` as the
 // demo's laboratory opens.
 
-import { createEffect, createMemo, createSignal } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { refusalText, language, t } from "./i18n";
 import { toServer } from "./door";
@@ -157,6 +157,8 @@ function Form(props: { about: About }): JSX.Element {
   const [busy, setBusy] = createSignal(false);
   const [said, setSaid] = createSignal<Said | null>(null);
   const [noTrial, setNoTrial] = createSignal(false);
+  let left = false;
+  onCleanup(() => { left = true; });
   // The published list, in the language's currency. A late answer from the
   // previous ticks is dropped. The code request sends the keys, never a price.
   type Selection = { country: string; apps: string };
@@ -211,8 +213,9 @@ function Form(props: { about: About }): JSX.Element {
   }
 
   async function askForCode(): Promise<void> {
+    const address = email();
     const answer = await send(toServer("/api/v1/sign-up/code"), {
-      email: email(),
+      email: address,
       name: name(),
       company: company(),
       workspace: workspace(),
@@ -225,15 +228,15 @@ function Form(props: { about: About }): JSX.Element {
       // list's, and a price on this request is ignored.
       ...(props.about.plans ? { apps: apps(), language: language() } : {}),
     });
-    if (answer) {
+    if (answer && !left && address === email()) {
       setSent(true);
-      setSaid({ code: "sign_up.page.sent", params: { email: email(), minutes: String(answer.minutes ?? "") } });
+      setSaid({ code: "sign_up.page.sent", params: { email: address, minutes: String(answer.minutes ?? "") } });
     }
   }
 
   async function open(): Promise<void> {
     const answer = await send(toServer("/api/v1/sign-up"), { email: email(), code: code() });
-    if (answer && typeof answer.host === "string" && typeof answer.session === "string") {
+    if (!left && answer && typeof answer.host === "string" && typeof answer.session === "string") {
       setSaid({ code: "sign_up.page.opening" });
       const port = window.location.port ? `:${window.location.port}` : "";
       window.location.assign(`${window.location.protocol}//${answer.host}${port}/#session=${answer.session}`);

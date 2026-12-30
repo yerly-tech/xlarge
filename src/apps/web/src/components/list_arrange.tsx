@@ -167,11 +167,20 @@ function ListArrange(props: {
     const role = workspace()?.person.role;
     return role === "owner" || role === "manager";
   };
+  let arranging = 0;
+  let reading = 0;
+  let left = false;
+  onCleanup(() => {
+    left = true;
+    arranging++;
+    reading++;
+  });
   const load = async () => {
+    const turn = ++reading;
     const surface = props.ctx.surface();
     if (!surface) return;
     const { answer } = await props.ctx.ask("filters.read", { surface });
-    setKept(asFilters(answer?.filters));
+    if (turn === reading) setKept(asFilters(answer?.filters));
   };
   untrack(() => {
     void load();
@@ -194,7 +203,8 @@ function ListArrange(props: {
     if (text) input.query = text;
     return input;
   };
-  const runPivot = async (row: string, column: string, askedMeasure: string) => {
+  const runPivot = async (row: string, column: string, askedMeasure: string, input = listInput()) => {
+    const turn = ++arranging;
     if (!row || !column) {
       setFault("");
       setPivotRows(null);
@@ -205,11 +215,12 @@ function ListArrange(props: {
     }
     const { answer, refused } = await props.ctx.ask("views.pivot", {
       action: props.listAction(),
-      input: listInput(),
+      input,
       row,
       column,
       measure: askedMeasure,
     });
+    if (turn !== arranging) return;
     if (refused) {
       setFault(refused.code);
       setPivotRows(null);
@@ -233,19 +244,20 @@ function ListArrange(props: {
     setPivotBy({ row, column });
     props.onArranged(true);
   };
-  const apply = async (by: string[]) => {
+  const apply = async (by: string[], input = listInput()) => {
+    const turn = ++arranging;
     if (by.length === 0) {
       setFault("");
       show(null, false);
       return;
     }
-    const input = listInput();
     const { answer, refused } = await props.ctx.ask("views.group", {
       action: props.listAction(),
       input,
       by,
       money: moneyFields(),
     });
+    if (turn !== arranging) return;
     if (refused) {
       setFault(refused.code);
       show(null, false);
@@ -265,9 +277,10 @@ function ListArrange(props: {
     }
     const query = found.spec?.query ?? "";
     props.ctx.setSearchText(props.listKey(), query);
+    // The new search signal lands on the next turn. Group these same rows.
+    const asked = { ...props.listInput() };
+    if (query.trim()) asked.query = query.trim();
     if (props.searchable()) {
-      const asked: Record<string, unknown> = { ...props.listInput() };
-      if (query.trim()) asked.query = query.trim();
       props.ctx.narrow(props.listKey(), props.listAction(), asked);
     }
     const by = (found.spec?.by ?? []).filter((field) => field);
@@ -278,10 +291,10 @@ function ListArrange(props: {
       setRowField(pivot.row);
       setColumnField(pivot.column);
       setMeasure(pivot.measure || "count");
-      void runPivot(pivot.row, pivot.column, pivot.measure || "count");
+      void runPivot(pivot.row, pivot.column, pivot.measure || "count", asked);
       return;
     }
-    void apply(by);
+    void apply(by, asked);
   };
   const save = async () => {
     const surface = props.ctx.surface();
@@ -296,12 +309,13 @@ function ListArrange(props: {
       spec.pivot = { row: rowField(), column: columnField(), measure: measure() };
     }
     const { refused } = await props.ctx.ask("filters.save", { surface, name, spec });
+    if (left) return;
     if (refused) {
       setFault(refused.code);
       return;
     }
     setFault("");
-    setFilterName("");
+    if (filterName().trim() === name) setFilterName("");
     await load();
   };
   const chosenRow = () => kept().find((row) => row.id === chosen());
@@ -309,6 +323,7 @@ function ListArrange(props: {
     const found = chosenRow();
     if (!found) return;
     const { refused } = await props.ctx.ask("filters.publish", { id: found.id, version: found.version });
+    if (left) return;
     if (refused) {
       setFault(refused.code);
       return;
@@ -320,12 +335,13 @@ function ListArrange(props: {
     const found = chosenRow();
     if (!found) return;
     const { refused } = await props.ctx.ask("filters.drop", { id: found.id, version: found.version });
+    if (left) return;
     if (refused) {
       setFault(refused.code);
       return;
     }
     setFault("");
-    setChosen("");
+    if (chosen() === found.id) setChosen("");
     await load();
   };
   const labelOf = (field: string) => {
@@ -346,6 +362,7 @@ function ListArrange(props: {
   // A saved filter taken away takes away what it put in force: its words in
   // the search box, its grouping and its pivot.
   const clearSaved = () => {
+    arranging++;
     const found = chosenRow();
     setChosen("");
     if (found?.spec?.query) {

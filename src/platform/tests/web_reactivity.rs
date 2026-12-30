@@ -96,3 +96,11 @@ fn a_typed_number_is_read_in_the_language_it_was_typed_in() {
 fn an_older_till_cannot_reuse_a_newer_sale() {
     run_web("tests/older-till.mjs");
 }
+
+#[test]
+fn pending_answers_follow_the_view_that_asked() {
+    run_web_with_args(
+        "--conditions=development",
+        &["tests/async-views.mjs".into()],
+    );
+}

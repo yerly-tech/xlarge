@@ -1,11 +1,11 @@
-import { createEffect, createMemo, createSignal, getOwner, onCleanup, runWithOwner, untrack } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { Errored, For, Show, render, type JSX } from "@solidjs/web";
 import { SIGN_IN_FLOW, createSurface, type Told } from "./surface";
 import { FrontPage, type Door } from "./frontpage";
 import { rememberLegal } from "./notice";
 import { SandboxBar, type Clock } from "./sandbox";
 import { createPalette } from "./palette";
-import { Helper, showMessages, type OpenedScreen, type WrittenGuide } from "./helper";
+import { Helper, forgetHelper, showMessages, type OpenedScreen, type WrittenGuide } from "./helper";
 import { GuideBar, Panels, ancestorDialog } from "./panels";
 import { showChat } from "./chat";
 import { stepAway, stopPresence, watchPresence } from "./presence";
@@ -59,10 +59,6 @@ function bareScreen(screen: string): string {
 }
 
 function App() {
-  // Taken while the component is being built, because everything after the
-  // first await happens outside it. Solid says so out loud, which is how the
-  // event stream below was found never to be closed.
-  const owner = getOwner();
   const [ready, setReady] = createSignal(false);
   const [failed, setFailed] = createSignal<string | null>(null);
   const [bell, setBell] = createSignal<Notice[]>([]);
@@ -141,6 +137,9 @@ function App() {
   const panelThree = createSurface(home, {}, () => null, true);
   const panelSlots = [panelOne, panelTwo, panelThree];
   const panelViews = [panelOne.view, panelTwo.view, panelThree.view];
+  createEffect(() => panels().length, (count) => {
+    for (const slot of panelSlots.slice(count)) slot.closePanel();
+  });
   const palette = createPalette((name, about) => void open(name, about, true));
 
   /**
@@ -327,6 +326,7 @@ function App() {
 
   async function words(chosen: string, screen?: string): Promise<void> {
     await loadScreenWords(screen, chosen);
+    if (chosen !== language()) return;
     // Upper case follows the page's language: a Turkish small dotted i is a
     // capital with its dot in a heading written in capitals, an English one
     // is a plain I.
@@ -336,8 +336,11 @@ function App() {
 
   /** The front page in another language: it has no screen to redraw. */
   async function speak(chosen: string): Promise<void> {
+    setFailed(null);
     setLanguage(chosen);
-    await words(chosen);
+    await words(chosen).catch(() => {
+      if (chosen === language()) setFailed(t("shell.failed"));
+    });
   }
 
   /** The company changed. The screen is about the company's own records, so
@@ -353,8 +356,17 @@ function App() {
   }
 
   async function switchTo(chosen: string): Promise<void> {
+    setFailed(null);
     setLanguage(chosen);
-    await words(chosen, surface.surfaceId() ?? undefined);
+    const session = token();
+    const shown = surface.navigation();
+    try {
+      await words(chosen, surface.surfaceId() ?? undefined);
+    } catch {
+      if (session === token() && chosen === language()) setFailed(t("shell.failed"));
+      return;
+    }
+    if (session !== token() || chosen !== language() || shown !== surface.navigation()) return;
     // The screen is drawn from codes, so it has to be asked for again to be
     // read in the new language — about the record it was about. Asked for
     // bare, a sample's screen refused itself (the phase-3 audit, spec 010).
@@ -566,12 +578,24 @@ function App() {
   onCleanup(() => window.removeEventListener("popstate", onPop));
 
   createEffect(
-    () => [token(), language()] as const,
+    () => [workspace() && token(), language()] as const,
     ([session, chosen]) => {
       if (session) watchPresence(chosen);
       else stopPresence();
     },
   );
+
+  let reconnect: ReturnType<typeof setTimeout> | undefined;
+  let listener = 0;
+  function stopBell(): void {
+    listener++;
+    bellTurn++;
+    clearTimeout(reconnect);
+    stream?.close();
+    stream = null;
+  }
+  onCleanup(stopBell);
+  onCleanup(stopPresence);
 
   async function signOut(): Promise<void> {
     try {
@@ -591,16 +615,28 @@ function App() {
   function leave(): void {
     setToken(null);
     forget();
+    forgetHelper();
+    palette.hide();
+    setPanels([]);
+    setGuide(null);
+    setBefore(null);
+    setOpenedBy(null);
+    surface.stopFollowing();
+    stopPresence();
+    stopBell();
     setBell([]);
-    stream?.close();
-    stream = null;
+    setRefresh(() => () => {});
   }
 
   /** The bell as the server has it now: what this person has not read, and
    *  nothing they have. `keep` only ever adds, because the stream and the
    *  list can bring the same notice twice. */
+  let bellTurn = 0;
   function reread(): void {
-    if (!token()) return;
+    const session = token();
+    if (!session) return;
+    const turn = ++bellTurn;
+    const before = new Set(bell().map(noticeKey));
     void request(toServer("/api/v1/action"), {
       method: "POST",
       headers: headers(),
@@ -608,7 +644,13 @@ function App() {
     })
       .then((response) => (response.ok ? response.json() : null))
       .then((page) => {
-        if (Array.isArray(page?.rows)) setBell((page.rows as Notice[]).slice(0, 20));
+        if (turn !== bellTurn || session !== token() || !Array.isArray(page?.rows)) return;
+        const rows = page.rows as Notice[];
+        setBell((latest) => {
+          const fresh = latest.filter((notice) => !before.has(noticeKey(notice)));
+          const keys = new Set(fresh.map(noticeKey));
+          return [...fresh, ...rows.filter((notice) => !keys.has(noticeKey(notice)))].slice(0, 20);
+        });
       })
       .catch(() => {
         // The bell stays as it was.
@@ -617,14 +659,15 @@ function App() {
 
   /** Add notices to the bell, newest first, each once. */
   function keep(arrived: Notice[]): void {
-    const seen = new Set<string>();
-    const merged = [...arrived, ...bell()].filter((notice) => {
-      const key = noticeKey(notice);
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
+    setBell((latest) => {
+      const seen = new Set<string>();
+      return [...arrived, ...latest].filter((notice) => {
+        const key = noticeKey(notice);
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }).slice(0, 20);
     });
-    setBell(merged.slice(0, 20));
   }
 
   /** The bell, filling by itself. */
@@ -635,8 +678,12 @@ function App() {
     // What was raised while nobody was looking is `notify.list`. The stream
     // carries only what arrives from now on. Asked when the stream opens, and
     // again whenever the bell is opened, including when the ticket never came.
+    stopBell();
+    const session = token();
+    const mine = listener;
+    const here = () => !!session && token() === session && mine === listener;
     await listenBell({
-      hasToken: () => token() !== null,
+      hasToken: here,
       ticket: () =>
         request(toServer("/api/v1/action"), {
           method: "POST",
@@ -647,6 +694,8 @@ function App() {
           .catch(() => null),
       open: (name) => new EventSource(toServer(`/api/v1/events?ticket=${encodeURIComponent(name)}`)),
       list: () => {
+        if (!here()) return;
+        const turn = bellTurn;
         void request(toServer("/api/v1/action"), {
           method: "POST",
           headers: headers(),
@@ -654,7 +703,7 @@ function App() {
         })
           .then((response) => (response.ok ? response.json() : null))
           .then((page) => {
-            if (Array.isArray(page?.rows)) keep(page.rows as Notice[]);
+            if (here() && turn === bellTurn && Array.isArray(page?.rows)) keep(page.rows as Notice[]);
           })
           .catch(() => {
             // The bell stays as it is; the stream is still open.
@@ -669,11 +718,8 @@ function App() {
       },
       setRefresh: (refreshList) => setRefresh(() => refreshList),
       later: (waitMs, run) => {
-        setTimeout(run, waitMs);
+        reconnect = setTimeout(run, waitMs);
       },
-      // Closed when this client goes away. Registering it here without the owner
-      // would register it nowhere, and the connection would outlive the page.
-      own: (source) => runWithOwner(owner, () => onCleanup(() => source.close())),
       current: () => stream,
       replace: (source) => {
         stream = source as EventSource | null;

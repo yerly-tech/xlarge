@@ -90,7 +90,7 @@ function setLanguage(next: string): void {
 }
 
 export function loadDictionary(next: Dictionary): void {
-  setDictionary({ ...dictionary(), ...next });
+  setDictionary((before) => ({ ...before, ...next }));
 }
 
 /// The screen whose words stand for the shell before a screen is opened: the
@@ -102,6 +102,8 @@ const SHELL = "shell.dashboard";
 /// on their way. A screen someone returns to is not downloaded again (spec
 /// 170); a language change forgets both, because the words are different.
 let readFor = "";
+let languageTurn = 0;
+let loadedTurn = 0;
 const read = new Set<string>();
 const reading = new Map<string, Promise<void>>();
 
@@ -121,10 +123,12 @@ export async function loadScreenWords(
   const chosen = asked_language ?? language();
   const forgot = readFor !== chosen;
   if (forgot) {
+    languageTurn++;
     readFor = chosen;
     read.clear();
     reading.clear();
   }
+  const turn = languageTurn;
   const asked = screen ? bare(screen) : SHELL;
   const key = whole ? "*" : asked;
   if (read.has("*") || read.has(key)) return;
@@ -139,11 +143,14 @@ export async function loadScreenWords(
     // whole dictionary, which covers every screen (spec 170).
     const covers = whole ? "*" : response.headers.get("x-xl-screens");
     const next = (await response.json()) as Dictionary;
-    if (readFor !== chosen) return;
+    if (turn !== languageTurn) return;
     // The previous language's words are not this one's: a module not read
     // yet must show its code, not a Turkish word to an English reader. After
     // the answer, so the write is not made inside the component that asked.
-    if (forgot) setDictionary({});
+    if (loadedTurn !== turn) {
+      loadedTurn = turn;
+      setDictionary({});
+    }
     loadDictionary(next);
     if (covers?.trim() === "*") read.add("*");
     for (const name of (covers ?? asked).split(",")) {

@@ -15,6 +15,8 @@ const [states, setStates] = createSignal<Record<string, string>>({});
 let lastInput = Date.now();
 let timer: ReturnType<typeof setInterval> | null = null;
 let listening = false;
+let turn = 0;
+let listedFor: string | null = null;
 let currentLanguage: string | undefined;
 
 function noteInput(): void {
@@ -36,26 +38,30 @@ async function ask(action: string): Promise<Record<string, unknown> | null> {
   }
 }
 
-async function refresh(): Promise<void> {
+async function refresh(mine: number, session: string): Promise<void> {
   const body = await ask("presence.who");
-  if (!body) return;
+  if (!body || turn !== mine || token() !== session) return;
   const rows = (body.rows as { id?: string; state?: string }[]) ?? [];
   const next: Record<string, string> = {};
   for (const row of rows) {
     if (row.id && row.state) next[row.id] = row.state;
   }
+  listedFor = session;
   setStates(next);
 }
 
 async function beat(): Promise<void> {
-  if (!token()) return;
+  const session = token();
+  if (!session) return;
+  const mine = ++turn;
   if (Date.now() - lastInput < IDLE_MS) await ask("presence.beat");
-  await refresh();
+  if (mine === turn && token() === session) await refresh(mine, session);
 }
 
 /** Online, away or offline for a person, from the last list. */
 export function presenceOf(id: string): string {
-  return states()[id] ?? "offline";
+  const found = states()[id];
+  return listedFor === token() && found ? found : "offline";
 }
 
 /** Start saying this person is here, while the page is open and they are not idle. */
@@ -74,6 +80,8 @@ export function watchPresence(chosen?: string): void {
 export function stopPresence(): void {
   if (!listening) return;
   listening = false;
+  turn++;
+  listedFor = null;
   window.removeEventListener("pointerdown", noteInput);
   window.removeEventListener("keydown", noteInput);
   if (timer !== null) clearInterval(timer);

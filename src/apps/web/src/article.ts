@@ -14,6 +14,10 @@ export function openArticle(id: string): void {
   setAsked((n) => n + 1);
 }
 
+export function clearArticle(): void {
+  setPending(null);
+}
+
 /** The article a mark asked for, and a count so asking again is a new ask. */
 export function articleAsk(): { id: string | null; asked: number } {
   return { id: pending(), asked: asked() };

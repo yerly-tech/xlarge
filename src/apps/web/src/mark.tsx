@@ -45,9 +45,12 @@ export function FieldMark(props: { article: string }): JSX.Element {
   const [paragraph, setParagraph] = createSignal("");
   let root: HTMLSpanElement | undefined;
 
+  let turn = 0;
   const away = (event: Event) => {
     const target = event.target;
     if (target instanceof Node && root?.contains(target)) return;
+    turn++;
+    document.removeEventListener("pointerdown", away);
     setOpen(false);
   };
 
@@ -61,8 +64,15 @@ export function FieldMark(props: { article: string }): JSX.Element {
   onCleanup(() => document.removeEventListener("pointerdown", away));
 
   const show = () => {
-    void firstParagraph(props.article).then((found) => {
-      if (!found) return;
+    const mine = ++turn;
+    document.addEventListener("pointerdown", away);
+    const article = props.article;
+    void firstParagraph(article).then((found) => {
+      if (mine !== turn) return;
+      if (!found || !root?.isConnected || article !== props.article) {
+        if (!open()) document.removeEventListener("pointerdown", away);
+        return;
+      }
       setTitle(found.title);
       setParagraph(found.paragraph);
       setOpen(true);

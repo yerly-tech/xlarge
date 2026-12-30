@@ -432,11 +432,11 @@ function Picture(props: { id: string; alt: string }): JSX.Element {
           made = URL.createObjectURL(blob);
           setUrl(made);
         })
-        .catch(() => setUrl(null));
-      onCleanup(() => {
+        .catch(() => { if (!gone) setUrl(null); });
+      return () => {
         gone = true;
         if (made) URL.revokeObjectURL(made);
-      });
+      };
     },
   );
   return (
@@ -1650,6 +1650,8 @@ function Conversation(props: Props): JSX.Element {
       };
     },
   );
+  let left = false;
+  onCleanup(() => { left = true; });
   async function insertTemplate(id: string): Promise<void> {
     if (id === "") return;
     const about = record();
@@ -1657,7 +1659,7 @@ function Conversation(props: Props): JSX.Element {
       template: id,
       about: typeof about === "string" ? about : undefined,
     });
-    if (typeof answer?.body !== "string") return;
+    if (left || record() !== about || typeof answer?.body !== "string") return;
     const now = text().trim();
     setCompose({ text: now === "" ? answer.body : `${now}\n\n${answer.body}` });
   }
@@ -1691,7 +1693,7 @@ function Conversation(props: Props): JSX.Element {
       tell: tell(),
     });
     setSending(false);
-    if (sent && record() === about) {
+    if (sent && !left && record() === about) {
       // Every edit makes a new draft, even when the words are identical.
       if (compose() === wrote) {
         props.ctx.setDraft(composeKey, {});
@@ -1703,14 +1705,14 @@ function Conversation(props: Props): JSX.Element {
 
   const takeBack = async (id: string): Promise<void> => {
     setAsking(null);
-    if (await props.ctx.send("talk.take_back", { id })) props.ctx.refresh();
+    if (await props.ctx.send("talk.take_back", { id }) && !left) props.ctx.refresh();
   };
 
   const reactOn = async (message: string, emoji: string): Promise<void> => {
     const kind = typeof p().kind === "string" ? p().kind : "";
     const id = record();
     if (kind === "" || typeof id !== "string") return;
-    if (await props.ctx.send("talk.react_on", { kind, id, message, emoji })) props.ctx.refresh();
+    if (await props.ctx.send("talk.react_on", { kind, id, message, emoji }) && !left) props.ctx.refresh();
   };
 
   const toggle = (person: string): void => {
@@ -2392,7 +2394,10 @@ function Preview(props: Props): JSX.Element {
       return key === null ? null : { key, action: p().action, lang: language() };
     },
     (askedFor) => {
-      if (askedFor === null) return;
+      if (askedFor === null) {
+        setDrawing(false);
+        return;
+      }
       let gone = false;
       const pause = setTimeout(() => {
         const [screen, query = ""] = String(askedFor.action).slice("export:".length).split("?");
@@ -2409,7 +2414,8 @@ function Preview(props: Props): JSX.Element {
           .then(async (response) => {
             if (gone) return;
             if (!response.ok) {
-              setRefused((await response.json()) as AppError);
+              const error = (await response.json()) as AppError;
+              if (!gone) setRefused(error);
               return;
             }
             const made = URL.createObjectURL(await response.blob());

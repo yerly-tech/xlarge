@@ -10,7 +10,7 @@
 // previous system required two manual edits per screen with nothing checking
 // that they agreed.
 
-import { createMemo, createSignal } from "solid-js";
+import { createMemo, createSignal, onCleanup } from "solid-js";
 import { Errored, Show, type JSX } from "@solidjs/web";
 import { Page, type RenderContext, type Section } from "./renderer";
 import { Icon } from "./icons";
@@ -264,8 +264,10 @@ export function createSurface(
   /** What was left to be saved and could not be, said until the person goes on. */
   let lost: string[] = [];
   async function notSaved(label: string, refusal: AppError): Promise<void> {
+    const session = token();
     // The words of its module, which may not be this screen's.
     await loadScreenWords(`module:${refusal.code.split(".")[0]}`).catch(() => {});
+    if (session !== token()) return;
     lost.push(`${t(label)}: ${refusalText(refusal.code, refusal.params)}`);
     setNotice({ code: "detail.not_saved", params: { what: lost.join(" ") } });
   }
@@ -435,14 +437,16 @@ export function createSurface(
     }).catch(() => null);
   }
   if (!quiet) {
-    window.addEventListener("popstate", (event) => {
+    const back = (event: PopStateEvent) => {
       const step = event.state as Partial<Step> | null;
       if (step?.xlarge !== 1 || typeof step.screen !== "string") return;
       fromHistory = true;
       void dispatch(step.screen, step.about).finally(() => {
         fromHistory = false;
       });
-    });
+    };
+    window.addEventListener("popstate", back);
+    onCleanup(() => window.removeEventListener("popstate", back));
   }
 
   /** Show a dialog on the screen already open. A guide step that only moves
@@ -479,6 +483,7 @@ export function createSurface(
       if (message.createSurface.surfaceId !== surfaceId() || (!same && answer()?.oneTimeCode)) setAnswer(null);
       setSurfaceId(message.createSurface.surfaceId);
       if (same) return;
+      resetLists();
       setComponents([]);
       setModel({});
       // A form can lead back to this very record. Its conversation was
@@ -521,6 +526,9 @@ export function createSurface(
     }
     if ("deleteSurface" in message) {
       if (message.deleteSurface.surfaceId !== (drawing ?? surfaceId())) return;
+      resetLists();
+      setSearched({});
+      stopFollowing();
       drawing = null;
       drawn = [];
       arrived = [];
@@ -620,6 +628,7 @@ export function createSurface(
     const turn = action.startsWith("screen:") ? ++screenTurn : 0;
     const asRefresh = turn !== 0 && turn === refreshTurn;
     if (turn !== 0 && !asRefresh) {
+      navigating = turn;
       proof()?.finish(false);
       opened += 1;
     }
@@ -643,22 +652,27 @@ export function createSurface(
       setNotice(null);
       setTold(null);
     }
+    if (action === SIGN_IN) events.signedOut?.();
+    const session = token();
+    const current = () => token() === session && generation === opened;
     if (action === "auth.passkey_register" || action === "auth.passkey_start") {
       return runPasskey(action, context, after, from, {
-        ask,
-        send: dispatch,
-        tell: (error) => setNotice(error),
+        ask: async (name, input) => {
+          const answer = await ask(name, input);
+          return current() ? answer : {};
+        },
+        send: (...args) => current() ? dispatch(...args) : Promise.resolve(false),
+        tell: (error) => { if (current()) setNotice(error); },
       });
     }
     // A file to take away is not a message to send: the browser asks the
     // export route for it and saves what comes back.
     if (action.startsWith(EXPORT)) {
-      return download(action, context);
+      return download(action, context).catch(() => {
+        if (current()) setNotice({ code: "shell.failed" });
+        return false;
+      });
     }
-    // Going to the door is leaving. A screen sends a person here when their
-    // session has just ended, as choosing a password does, and the door drawn
-    // inside the shell of a session that no longer exists would be a lie.
-    if (action === SIGN_IN) events.signedOut?.();
     // The words of the screen about to be drawn, never of one that is not
     // opened (spec 170). A dictionary that does not answer leaves what is
     // already here rather than keeping the screen shut.
@@ -669,6 +683,10 @@ export function createSurface(
         // The screen is still asked for; a label it has no word for shows its
         // code, which is what the client does with any word it was not given.
       }
+    }
+    if (turn && (turn !== screenTurn || session !== token())) {
+      if (navigating === turn) navigating = 0;
+      return false;
     }
     // What A2UI describes: a version and an action, with the component that was
     // pressed and the moment it happened.
@@ -706,6 +724,12 @@ export function createSurface(
       : retryHeaders(action, from, context ?? {});
     const read = await askTheDoor({ method: "POST", headers: retry.headers, body: JSON.stringify(payload) }, retry.atTheDoor)
       .catch(() => null);
+    if (turn && navigating === turn) navigating = 0;
+    // Refusals and lost connections belong to the same visit as successes.
+    if (session !== token() || (turn && turn !== screenTurn)) {
+      retry.finish("uncertain");
+      return false;
+    }
     if (!read) {
       // The answer never arrived. The same press sends the same key.
       retry.finish("uncertain");
@@ -766,13 +790,14 @@ export function createSurface(
     if (!response.ok) {
       const error = errorOf(body);
       if (!proved && error.code === "identity.step_up_needed" && opened === generation && action !== "auth.step_up") {
-        if (!await prove()) return false;
+        if (!await prove() || !current()) return false;
         return dispatch(action, context, after, from, fromPalette, refused, review, true);
       }
       // Being told "you may not" is not an error to apologise for in small red
       // text: it is a screen, with what to do about it.
       if (response.status === 403 && action.startsWith("screen:")) {
         for (const message of refusal(error)) apply(message);
+        stopFollowing();
         return false;
       }
       if (turn !== 0) lostTurn = turn;
@@ -787,7 +812,7 @@ export function createSurface(
       // did nothing at all.
       //
       // Nor is a box of another form's, or of a draft that was not sent.
-      const box = mine.left() ? undefined : boxFor(error.field, from);
+      const box = !current() || mine.left() ? undefined : boxFor(error.field, from);
       if (box !== undefined) setErrors({ [box]: error });
       else setNotice(error);
       return false;
@@ -816,7 +841,6 @@ export function createSurface(
       // A screen asked for before another one was is not drawn over it: a
       // refresh of the sample still on its way when the person pressed back
       // drew the sample again on top of the list they went back to.
-      if (turn !== screenTurn) return false;
       shownBy(turn);
       // And this is what that screen is about, until another one is opened.
       // Set here rather than before the request, so a refused screen does not
@@ -849,7 +873,7 @@ export function createSurface(
     // so it cannot be finished from here; the next press is a new intent.
     if (outcome.repeat) {
       const record = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-      setAnswer(record);
+      if (current()) setAnswer(record);
       events.acted?.(action);
       if (!answerKept(action)) {
         setNotice({ code: "shell.failed" });
@@ -868,6 +892,7 @@ export function createSurface(
     const answered = typeof body === "object" && body !== null ? (body as { token?: unknown; next?: unknown }) : {};
     const granted = answered.token;
     const waiting = answered.next;
+    if (typeof granted === "string" && !current()) return false;
     if (typeof granted === "string" && typeof waiting === "string") {
       setToken(granted);
       await dispatch(`screen:${waiting}`);
@@ -879,7 +904,13 @@ export function createSurface(
       setToken(granted);
       // The shell is drawn from what the server says this person may see, so it
       // is asked for before the screen they were going to.
-      await describe();
+      try {
+        await describe();
+      } catch {
+        if (token() === granted) setNotice({ code: "shell.failed" });
+        return false;
+      }
+      if (token() !== granted || opened !== generation) return false;
       // The bell and anything else that needs a session start now, not at the
       // next reload. Before this, a person who signed in heard nothing until
       // they refreshed the page.
@@ -900,7 +931,7 @@ export function createSurface(
     // A program's own address, with its answer in it (spec 036): the person
     // agreed or refused, and the browser goes back to the program that asked.
     // Only `https`, or a program on this machine; the address is not kept.
-    if (record.away === true && typeof record.secretLink === "string") {
+    if (current() && record.away === true && typeof record.secretLink === "string") {
       if (/^(https:\/\/|http:\/\/(localhost|127\.0\.0\.1|\[::1\])[:/])/.test(record.secretLink)) {
         // A single sign-on (spec 074): this tab keeps the sign-in's sealed
         // flow until the provider sends it back, and only this tab can
@@ -945,7 +976,7 @@ export function createSurface(
         tellIfNotShown(await dispatch(after, onwards));
       }
     });
-    if (said && typeof said.code === "string") setTold(said);
+    if (session === token() && said && typeof said.code === "string") setTold(said);
     return true;
   }
 
@@ -1044,20 +1075,26 @@ export function createSurface(
       }
     }
     const generation = opened;
+    const session = token();
+    const current = () => session === token() && generation === opened;
     const requestFile = () => fetch(toServer(`/api/v1/export/${screen}?${asked}`), { headers: headers() });
     let response = await requestFile();
     if (response.status === 403 && opened === generation &&
         errorOf(await response.clone().json()).code === "identity.step_up_needed") {
-      if (!await prove()) return false;
+      if (!current()) return false;
+      if (!await prove() || !current()) return false;
       response = await requestFile();
     }
     if (!response.ok) {
-      setNotice(errorOf(await response.json()));
+      const error = errorOf(await response.json());
+      if (current()) setNotice(error);
       return false;
     }
     const named = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") ?? "");
+    const blob = await response.blob();
+    if (session !== token()) return false;
     const link = document.createElement("a");
-    link.href = URL.createObjectURL(await response.blob());
+    link.href = URL.createObjectURL(blob);
     link.download = named?.[1] ?? `${screen}.pdf`;
     document.body.append(link);
     link.click();
@@ -1106,7 +1143,13 @@ export function createSurface(
   type Page = { rows?: unknown[]; nextCursor?: string | null };
 
   /** The lists whose next page is on its way, so a second click waits. */
-  const fetching = new Set<string>();
+  const fetching = new Set<Stopped>();
+  function resetLists(): void {
+    searching.clear();
+    narrowing.clear();
+    fetching.clear();
+    setLooking({});
+  }
 
   const [looking, setLooking] = createSignal<Record<string, symbol>>({});
   async function findPage(action: string, key: string, input: Record<string, unknown>,
@@ -1129,7 +1172,7 @@ export function createSurface(
   }
 
   /** The newest search asked of each picker. */
-  const searching = new Map<string, number>();
+  const searching = new Map<string, symbol>();
 
   /**
    * One page of a list, asked of its own action through the same door and the
@@ -1142,6 +1185,7 @@ export function createSurface(
     key: string,
     context: Record<string, unknown>,
   ): Promise<{ page: Page } | { error: AppError } | null> {
+    const session = token();
     setNotice(null);
     const payload: ClientMessage = {
       version: PROTOCOL_VERSION,
@@ -1160,6 +1204,7 @@ export function createSurface(
         body: JSON.stringify(payload),
       });
       const body = await response.json();
+      if (session !== token()) return null;
       if (response.status === 401) {
         setToken(null);
         events.signedOut?.();
@@ -1169,6 +1214,7 @@ export function createSurface(
       if (!response.ok) return { error: errorOf(body) };
       return { page: body as Page };
     } catch {
+      if (session !== token()) return null;
       return { error: { code: "list.could_not_ask" } };
     }
   }
@@ -1201,8 +1247,8 @@ export function createSurface(
    */
   async function more(key: string): Promise<void> {
     const next = atPath(bound, `/${MORE}/${key}`) as Stopped | undefined;
-    if (!next || fetching.has(key)) return;
-    fetching.add(key);
+    if (!next || fetching.has(next)) return;
+    fetching.add(next);
     const asked = drawing;
     try {
       const answer = await findPage(next.action, key, next.input ?? {},
@@ -1221,7 +1267,7 @@ export function createSurface(
         page.nextCursor ? { ...next, cursor: page.nextCursor } : null,
       );
     } finally {
-      fetching.delete(key);
+      fetching.delete(next);
     }
   }
 
@@ -1239,7 +1285,7 @@ export function createSurface(
    * the newest question's answer is drawn.
    */
   async function search(action: string, typed: string, about?: Record<string, unknown>): Promise<void> {
-    const turn = (searching.get(action) ?? 0) + 1;
+    const turn = Symbol();
     searching.set(action, turn);
     const asked = drawing;
     const text = typed.trim();
@@ -1286,12 +1332,14 @@ export function createSurface(
     id: unknown,
     made: () => Record<string, unknown>,
   ): Promise<{ error?: AppError; version?: unknown }> {
+    const session = token();
     const before = correcting.get(id);
     let answered!: () => void;
     const turn = new Promise<void>((resolve) => (answered = resolve));
     correcting.set(id, turn);
     try {
       if (before) await before;
+      if (token() !== session) return { error: { code: "shell.failed" } };
       return await corrected(action, made(), answered);
     } finally {
       answered();
@@ -1308,6 +1356,7 @@ export function createSurface(
     if (lost.length === 0) setNotice(null);
     setTold(null);
     const generation = opened;
+    const session = token();
     const retry = retryHeaders(action, "correct", context);
     const payload: ClientMessage = {
       version: PROTOCOL_VERSION,
@@ -1328,6 +1377,7 @@ export function createSurface(
       });
       retry.finish(attemptAfter(response, body, outcome, unmade));
       settled = true;
+      if (session !== token()) return { error: { code: "shell.failed" } };
       if (response.status === 401) {
         setToken(null);
         events.signedOut?.();
@@ -1343,7 +1393,7 @@ export function createSurface(
       events.acted?.(action);
       if (generation !== opened) return made;
       await refresh();
-      if (waits) setTold({ code: whyNotMade(outcome), waits, request: outcome.request });
+      if (waits && generation === opened && session === token()) setTold({ code: whyNotMade(outcome), waits, request: outcome.request });
       return made;
     } finally {
       if (!settled) retry.finish("uncertain");
@@ -1368,6 +1418,7 @@ export function createSurface(
         context,
       },
     };
+    const session = token();
     const retry = retryHeaders(action, "ask", context, lang);
     try {
       const { response, body: read, outcome, unmade } = await askTheDoor({
@@ -1377,6 +1428,7 @@ export function createSurface(
       });
       const body = read as Record<string, unknown>;
       retry.finish(attemptAfter(response, body, outcome, unmade));
+      if (session !== token()) return {};
       if (response.status === 401) {
         setToken(null);
         events.signedOut?.();
@@ -1408,6 +1460,7 @@ export function createSurface(
   let refreshAgain = false;
   /** The number of the newest screen asked for, and of the refresh's own. */
   let screenTurn = 0;
+  let navigating = 0;
   let refreshTurn = 0;
   // The automatic landing request predates any choice in the new menu.
   // Opening the same screen later is a new navigation, even with the same id.
@@ -1424,6 +1477,26 @@ export function createSurface(
   /** A refresh's answer is being drawn: the screen keeps what was typed. */
   let applyingRefresh = false;
 
+  let reconnect: ReturnType<typeof setTimeout> | undefined;
+  let followTurn = 0;
+  function stopFollowing(): void {
+    followTurn++;
+    clearTimeout(reconnect);
+    following?.close();
+    following = null;
+    followed = null;
+  }
+  onCleanup(stopFollowing);
+
+  /** Close an unused panel, including a screen that is still on its way. */
+  function closePanel(): void {
+    screenTurn++;
+    opened++;
+    navigating = 0;
+    if (drawing) apply({ deleteSurface: { surfaceId: drawing } });
+    dropHeld();
+  }
+
   /** Open, keep or close the follow stream for what the screen now says. */
   function followIfAsked(): void {
     const asked = atPath(bound, `/${FOLLOW}`) as
@@ -1436,8 +1509,7 @@ export function createSurface(
     // screen as it now is.
     followSeen = typeof asked?.seen === "string" ? asked.seen : null;
     if (key === followed) return;
-    following?.close();
-    following = null;
+    stopFollowing();
     followed = key;
     if (record && read && key) void listenTo(record, read, key);
   }
@@ -1447,8 +1519,9 @@ export function createSurface(
    *  dropped it, a laptop that slept, a ticket already spent — is opened again
    *  with a new ticket a little later, while the screen still follows it. */
   async function listenTo(record: string, read: string, key: string): Promise<void> {
+    const turn = followTurn;
     const again = () => {
-      setTimeout(() => {
+      reconnect = setTimeout(() => {
         if (followed === key && !following) void listenTo(record, read, key);
       }, FOLLOW_AGAIN_AFTER_MS);
     };
@@ -1459,7 +1532,7 @@ export function createSurface(
     })
       .then((response) => (response.ok ? response.json() : response.status >= 500 ? null : { ticket: undefined }))
       .catch(() => null);
-    if (followed !== key || following) return;
+    if (turn !== followTurn || followed !== key || following) return;
     if (ticket === null) return again();
     if (typeof ticket?.ticket !== "string") return;
     // What the screen saw goes with it: a change made before the stream was
@@ -1470,7 +1543,9 @@ export function createSurface(
         `&ticket=${encodeURIComponent(ticket.ticket)}${seen}`,
     );
     following = opened;
-    opened.addEventListener("changed", () => void refresh());
+    opened.addEventListener("changed", () => {
+      if (following === opened) void refresh();
+    });
     opened.addEventListener("error", () => {
       if (following !== opened) return;
       opened.close();
@@ -1482,6 +1557,9 @@ export function createSurface(
   /** The screen read again because its record changed: once at a time, and
    *  once more if it changed again meanwhile, keeping what was being typed. */
   async function refresh(): Promise<void> {
+    // The old record may still be on display while its replacement loads.
+    if (navigating) return;
+    const generation = opened;
     if (refreshing) {
       refreshAgain = true;
       return;
@@ -1495,14 +1573,14 @@ export function createSurface(
         // The next number `dispatch` gives is this refresh's.
         refreshTurn = screenTurn + 1;
         await dispatch(`screen:${shown}`, about);
-      } while (refreshAgain && surfaceId() === shown);
+      } while (refreshAgain && generation === opened && surfaceId() === shown);
     } finally {
       refreshing = false;
     }
   }
 
   /** The newest narrowing asked of each list on this screen. */
-  const narrowing = new Map<string, number>();
+  const narrowing = new Map<string, symbol>();
 
   function clearFault(key: string): void {
     setFaults((current) => {
@@ -1525,7 +1603,7 @@ export function createSurface(
    * The next keystroke asks again and clears the failure as it goes.
    */
   async function narrow(key: string, action: string, input: Record<string, unknown>): Promise<void> {
-    const turn = (narrowing.get(key) ?? 0) + 1;
+    const turn = Symbol();
     narrowing.set(key, turn);
     clearFault(key);
     const asked = drawing;
@@ -1562,7 +1640,10 @@ export function createSurface(
     listFault: (key) => faults()[key] ?? null,
     surface: () => surfaceId(),
     searchText: (key) => searched()[key],
-    setSearchText: (key, text) => setSearched((current) => ({ ...current, [key]: text })),
+    setSearchText: (key, text) => {
+      narrowing.delete(key);
+      setSearched((current) => ({ ...current, [key]: text }));
+    },
     correct,
     corrections,
     notSaved: (label, refusal) => void notSaved(label, refusal),
@@ -1639,6 +1720,8 @@ export function createSurface(
 
   return {
     apply,
+    closePanel,
+    stopFollowing,
     dispatch,
     send: ctx.send,
     /** The screen on display read again, with what was typed into it kept. */

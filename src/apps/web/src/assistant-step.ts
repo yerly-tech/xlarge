@@ -254,7 +254,10 @@ export function reviewBatch(
   const stop = () => {
     if (!live) return;
     live = false;
-    for (const card of cards.values()) card.cancel();
+    // Disposal closes the gate immediately. Publish cancellations outside the owner.
+    queueMicrotask(() => {
+      for (const card of cards.values()) card.cancel();
+    });
   };
   function complete(step: ReviewStep, made: Made) {
     finished.set(step, made);

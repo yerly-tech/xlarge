@@ -1,0 +1,1 @@
+- Lists keep a pending search across a redraw. Slow replies leave newer searches, edits and conversations intact. Closing a view releases its camera, pictures and live updates.

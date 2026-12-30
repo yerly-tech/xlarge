@@ -39,7 +39,7 @@ import { refusalText, t } from "./i18n";
 import { toServer } from "./door";
 import { PROTOCOL_VERSION, type AppError, type Component } from "./protocol";
 import { request } from "./request";
-import { headers } from "./session";
+import { headers, token } from "./session";
 import type { Outcome } from "./write-key";
 import { isHeld, joinLine, notStored, onQueueChange, onlyHere, queueChanged, storeLine, type Taken } from "./pos-line";
 import {
@@ -142,6 +142,7 @@ export function PosOffline(props: {
   }
 
   let reading = 0;
+  let gone = false;
   async function refresh(): Promise<void> {
     const turn = ++reading;
     try {
@@ -189,7 +190,7 @@ export function PosOffline(props: {
     }, 1_000);
   }
   function settle(): Promise<void> {
-    if (queued) return flushing;
+    if (gone || queued) return flushing;
     queued = true;
     flushing = flushing.then(flushOnce, flushOnce);
     return flushing;
@@ -197,23 +198,30 @@ export function PosOffline(props: {
 
   async function flushOnce(): Promise<void> {
     queued = false;
-    if (!spec()) return;
-    await storeLine(bag());
     const named = spec();
-    if (!named || !lineIsUp()) return;
+    if (!named || gone) return;
+    const session = token();
+    const current = () => !gone && session === token() && spec()?.action === named.action;
     try {
+      await storeLine(bag());
+      if (!current() || !lineIsUp()) return;
       // Leave replay to the current sender. Waiting for a suspended tab
       // here would also block this tab's next storeLine.
-      const flush = () => replay(bag(), (body, key) => send(named.action, body, key));
+      const flush = () => replay(bag(), (body, key) => {
+        // Between batches the person may have left this till.
+        if (!current()) throw new Error("Till closed");
+        return send(named.action, body, key);
+      });
       const sent = await (navigator.locks
         ? navigator.locks.request("pos-offline", { ifAvailable: true }, (lock) => {
+          if (!current()) return 0;
           if (lock) return flush();
           askAgainSoon();
           return 0;
         })
         : flush());
       if (sent) queueChanged();
-      else await refresh();
+      else if (current()) await refresh();
     } catch {
       // A store or a door that fails leaves the sales where they are.
     }
@@ -253,6 +261,8 @@ export function PosOffline(props: {
   window.addEventListener("online", up);
   window.addEventListener("offline", down);
   onCleanup(() => {
+    gone = true;
+    reading++;
     clearInterval(retry);
     clearTimeout(again);
     document.removeEventListener("visibilitychange", shown);

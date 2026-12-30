@@ -822,7 +822,7 @@ function createLogo(): () => string | null {
           current = URL.createObjectURL(blob);
           setAddress(current);
         })
-        .catch(() => setAddress(null));
+        .catch(() => { if (!gone) setAddress(null); });
       return () => {
         gone = true;
         if (current) URL.revokeObjectURL(current);
