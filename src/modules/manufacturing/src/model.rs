@@ -831,6 +831,7 @@ pub struct ProcedureStep {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Procedure {
+    pub releasable: bool,
     #[serde(flatten)]
     pub row: ProcedureRow,
     pub draft: bool,
@@ -898,6 +899,7 @@ pub struct BatchStep {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Batch {
+    pub finishable: bool,
     #[serde(flatten)]
     pub row: BatchRow,
     pub open: bool,

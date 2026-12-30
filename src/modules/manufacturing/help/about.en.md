@@ -27,4 +27,4 @@ A manager or the owner sets up work centres and bills of materials and can creat
 - The product's screen shows the bills that make it and the ones that use it.
 
 ## The batch record
-A batch procedure is a numbered list of steps. Release it, and it takes no further step. On **Batch records**, open a record against a manufacturing order's code: the steps are copied, and the procedure's code and version stay on the record. Record each required step's number. Somebody else verifies a step, and a verified step is kept. The record finishes only when every required step has a number, and it is not deleted.
+A batch procedure is a numbered list of steps. Release appears after the first step. A released procedure takes no more steps. On **Batch records**, open a record against a manufacturing order's code: the steps are copied, and the procedure's code and version stay on the record. Record each required step's number. Somebody else verifies a step, and a verified step is kept. Finish appears once every required step has a number. The record is not deleted.

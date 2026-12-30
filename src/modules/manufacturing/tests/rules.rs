@@ -1853,6 +1853,35 @@ async fn a_min_max_rule_tops_the_proposal_up_to_the_maximum() -> Result<()> {
 /// neither the record nor a cancelled order's record is thrown away.
 #[tokio::test]
 async fn a_batch_record_against_an_order_keeps_its_steps() -> Result<()> {
+    let offered = |source: &str, control: &str, data: serde_json::Value| {
+        let screen = xlarge_catalog::SurfaceDef::parse(source).expect("screen");
+        let path = screen
+            .components
+            .iter()
+            .find(|c| c.id == control)
+            .expect("control")
+            .properties["when"]
+            .as_str()
+            .expect("when");
+        data.pointer(path)
+            .and_then(|v| v.as_bool())
+            .expect("visibility")
+    };
+    let release = |row: &xlarge_module_manufacturing::model::Procedure| {
+        offered(
+            include_str!("../surfaces/procedure.toml"),
+            "release",
+            json!({"procedure":row}),
+        )
+    };
+    let finish = |row: &xlarge_module_manufacturing::model::Batch| {
+        offered(
+            include_str!("../surfaces/batch.toml"),
+            "finish",
+            json!({"batch":row}),
+        )
+    };
+
     use xlarge_module_manufacturing::batch;
     use xlarge_module_manufacturing::model::{
         NewProcedureStep, OpenBatch, RecordedStep, VerifiedStep,
@@ -1867,6 +1896,7 @@ async fn a_batch_record_against_an_order_keeps_its_steps() -> Result<()> {
     )
     .await?;
     assert_eq!(procedure.row.code, "FILL-REC");
+    assert!(!release(&procedure));
     assert!(procedure.draft);
     assert_eq!(procedure.row.version, 1);
 
@@ -1908,6 +1938,7 @@ async fn a_batch_record_against_an_order_keeps_its_steps() -> Result<()> {
     )
     .await?;
     assert_eq!(procedure.steps.len(), 2);
+    assert!(release(&procedure));
     assert_eq!(procedure.steps[0].number, 1);
     assert_eq!(procedure.steps[0].min_value, Some(d("6.5")));
     let procedure = batch::release(
@@ -1919,6 +1950,7 @@ async fn a_batch_record_against_an_order_keeps_its_steps() -> Result<()> {
     )
     .await?;
     assert_eq!(procedure.row.state, "released");
+    assert!(!release(&procedure));
     assert!(!procedure.draft);
     let released = procedure.row.version;
     match batch::add_step(
@@ -2028,6 +2060,7 @@ async fn a_batch_record_against_an_order_keeps_its_steps() -> Result<()> {
     )
     .await?;
     assert!(record.steps[0].verified);
+    assert!(!finish(&record));
     match batch::record(
         &world.owner,
         RecordedStep {
@@ -2068,6 +2101,7 @@ async fn a_batch_record_against_an_order_keeps_its_steps() -> Result<()> {
     )
     .await?;
     assert_eq!(record.steps[1].out_of_spec, Some(false));
+    assert!(finish(&record));
     record = batch::finish(
         &world.owner,
         At {
@@ -2078,6 +2112,7 @@ async fn a_batch_record_against_an_order_keeps_its_steps() -> Result<()> {
     .await?;
     assert_eq!(record.row.state, "done");
     assert!(!record.open);
+    assert!(!finish(&record));
     match world
         .handle
         .guarded("DELETE type::record('mfg_batch', $id);")

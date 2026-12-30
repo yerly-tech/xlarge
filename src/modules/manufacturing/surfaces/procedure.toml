@@ -76,7 +76,7 @@ label = "manufacturing.action.release_procedure"
 action = "manufacturing.release_procedure"
 variant = "primary"
 version = "/procedure/version"
-when = "/procedure/draft"
+when = "/procedure/releasable"
 after = "screen:manufacturing.procedure"
 icon = "check"
 

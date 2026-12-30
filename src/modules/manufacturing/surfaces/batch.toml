@@ -99,7 +99,7 @@ label = "manufacturing.action.finish_batch"
 action = "manufacturing.finish_batch"
 variant = "primary"
 version = "/batch/version"
-when = "/batch/open"
+when = "/batch/finishable"
 after = "screen:manufacturing.batch"
 icon = "check-circle"
 

@@ -94,9 +94,21 @@ async fn procedure_steps(handle: &Handle, id: &str) -> Result<Vec<ProcedureStep>
     response.take(0).map_err(AppError::from)
 }
 
+fn has_steps(steps: &[ProcedureStep]) -> Result<()> {
+    if steps.is_empty() {
+        return Err(AppError::new("manufacturing.no_steps").on_field("instruction"));
+    }
+    Ok(())
+}
+
 fn procedure(row: ProcedureRow, steps: Vec<ProcedureStep>) -> Procedure {
     let draft = row.state == "draft";
-    Procedure { row, draft, steps }
+    Procedure {
+        releasable: draft && has_steps(&steps).is_ok(),
+        row,
+        draft,
+        steps,
+    }
 }
 
 pub async fn procedures(handle: &Handle) -> Result<Vec<ProcedureRow>> {
@@ -214,9 +226,7 @@ pub async fn release(handle: &Handle, at: At) -> Result<Procedure> {
     if was.version != at.version {
         return Err(stale());
     }
-    if procedure_steps(handle, &was.id).await?.is_empty() {
-        return Err(AppError::new("manufacturing.no_steps").on_field("instruction"));
-    }
+    has_steps(&procedure_steps(handle, &was.id).await?)?;
     handle
         .guarded(
             "LET $changed = (UPDATE type::record('mfg_batch_procedure', $id) SET
@@ -288,9 +298,21 @@ async fn batch_steps(handle: &Handle, id: &str) -> Result<Vec<BatchStep>> {
     response.take(0).map_err(AppError::from)
 }
 
+fn missing(steps: &[BatchStep]) -> usize {
+    steps
+        .iter()
+        .filter(|step| step.required && step.value.is_none())
+        .count()
+}
+
 fn batch(row: BatchRow, steps: Vec<BatchStep>) -> Batch {
     let open = row.state == "open";
-    Batch { row, open, steps }
+    Batch {
+        finishable: open && missing(&steps) == 0,
+        row,
+        open,
+        steps,
+    }
 }
 
 pub async fn batches(handle: &Handle) -> Result<Vec<BatchRow>> {
@@ -471,11 +493,7 @@ pub async fn verify(ctx: &Ctx, input: VerifiedStep) -> Result<Batch> {
 pub async fn finish(ctx: &Ctx, at: At) -> Result<Batch> {
     let current = open_batch(ctx.handle(), &at.id, at.version).await?;
     company::write_company(ctx.handle(), Some(&current.row.company))?;
-    let left = current
-        .steps
-        .iter()
-        .filter(|step| step.required && step.value.is_none())
-        .count();
+    let left = missing(&current.steps);
     if left > 0 {
         return Err(AppError::new("manufacturing.steps_open")
             .on_field("step")

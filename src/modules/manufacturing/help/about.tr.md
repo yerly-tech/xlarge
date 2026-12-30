@@ -27,4 +27,4 @@ asks = ["Bir ürünün nelerden yapıldığını nasıl tanımlarım?", "Bileşe
 - Ürünün ekranı, onu üreten ve onu kullanan ürün ağaçlarını gösterir.
 
 ## Parti kaydı
-Parti prosedürü numaralı adımlardan oluşur. Yayınlayınca yeni adım almaz. **Parti kayıtları**'nda bir üretim emrinin koduna karşı kayıt açılır: adımlar kopyalanır, prosedürün kodu ve sürümü kayıtta kalır. Her zorunlu adımın sayısı yazılır. Adımı kaydeden kişiden başkası doğrular; doğrulanan adım olduğu gibi kalır. Kayıt, her zorunlu adımın sayısı yazılınca biter ve silinmez.
+Parti prosedürü numaralı adımlardan oluşur. İlk adımdan sonra yayınlayabilirsiniz. Yayınlayınca yeni adım almaz. **Parti kayıtları**'nda bir üretim emrinin koduna karşı kayıt açılır: adımlar kopyalanır, prosedürün kodu ve sürümü kayıtta kalır. Her zorunlu adımın sayısı yazılır. Adımı kaydeden kişiden başkası doğrular; doğrulanan adım olduğu gibi kalır. Bitirme düğmesi her zorunlu adımın sayısı yazılınca görünür. Kayıt silinmez.
