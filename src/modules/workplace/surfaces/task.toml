@@ -28,7 +28,7 @@ icon = "check"
 title = "workplace.action.done"
 submit = "workplace.done"
 submit_label = "workplace.action.done"
-unless = "/task/doneToday"
+when = "/task/canFinish"
 after = "screen:workplace.task"
 
 [[components]]

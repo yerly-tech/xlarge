@@ -53,6 +53,7 @@ pub(super) async fn shown(ctx: &Ctx, row: AppointmentRow) -> Result<Appointment>
     Ok(Appointment {
         when: when(&row, ctx.timezone()),
         booked: row.state == "booked",
+        can_cancel: false,
         partner_name,
         row,
     })

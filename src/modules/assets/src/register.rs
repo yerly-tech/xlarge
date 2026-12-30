@@ -85,6 +85,10 @@ async fn listed(ctx: &Ctx, row: AssetRow, places: u32) -> Result<Listed> {
     })
 }
 
+fn live(row: &AssetRow) -> bool {
+    row.state != "retired"
+}
+
 /// One asset, with its plan, who held it, and what may be done with it now.
 pub async fn asset(ctx: &Ctx, id: &str) -> Result<Asset> {
     let handle = ctx.handle();
@@ -116,13 +120,16 @@ pub async fn asset(ctx: &Ctx, id: &str) -> Result<Asset> {
     }
     let state = row.state.clone();
     let held = row.holder.is_some();
+    let live = live(&row);
+    let unposted = posted.is_empty();
     Ok(Asset {
-        unposted: posted.is_empty(),
+        unposted,
         plan: months,
         custody,
         active: state == "active",
         in_repair: state == "in_repair",
-        live: state != "retired",
+        live,
+        edit_basis: live && unposted,
         held,
         listed: listed(ctx, row, places).await?,
     })
@@ -236,7 +243,7 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
     let handle = ctx.handle();
     let was = row(handle, &change.id).await?;
     ctx.remember(&was);
-    if was.state == "retired" {
+    if !live(&was) {
         return Err(AppError::new("assets.final").on_field("state"));
     }
     let category = match change.category {
@@ -291,7 +298,7 @@ async fn step(ctx: &Ctx, at: At, from: &[&str], to: &str) -> Result<Asset> {
     if was.version != at.version {
         return Err(stale(&at.id));
     }
-    if was.state == "retired" {
+    if !live(&was) {
         return Err(AppError::new("assets.final").on_field("state"));
     }
     if !from.contains(&was.state.as_str()) {
@@ -334,7 +341,7 @@ pub async fn retire(ctx: &Ctx, retiring: Retiring) -> Result<Asset> {
     if was.version != retiring.version {
         return Err(stale(&retiring.id));
     }
-    if was.state == "retired" {
+    if !live(&was) {
         return Err(AppError::new("assets.final").on_field("state"));
     }
     let day = match tidy(retiring.day) {
@@ -371,7 +378,7 @@ pub async fn retire(ctx: &Ctx, retiring: Retiring) -> Result<Asset> {
 pub async fn hand_over(ctx: &Ctx, input: HandingOver) -> Result<Asset> {
     let handle = ctx.handle();
     let was = row(handle, &input.id).await?;
-    if was.state == "retired" {
+    if !live(&was) {
         return Err(AppError::new("assets.final").on_field("state"));
     }
     if was.version != input.version {

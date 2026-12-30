@@ -513,7 +513,7 @@ pub async fn take(ctx: &Ctx, id: &str) -> Result<Parameter> {
 /// The owner accepts every row in force on some day between two days:
 /// from now on a run of those days works out on them.
 pub async fn accept(ctx: &Ctx, input: Accepting) -> Result<serde_json::Value> {
-    if ctx.role() != Role::Owner {
+    if !ctx.administers_workspace() {
         return Err(AppError::forbidden("payroll.owner_accepts"));
     }
     let from = a_day(&input.from, "from")?;
@@ -839,7 +839,7 @@ pub async fn settings(handle: &Handle) -> Result<Settings> {
 /// Whether the workspace takes the treasury's discount, at the manufacturing
 /// rate or not: the owner's.
 pub async fn set_settings(ctx: &Ctx, change: SettingsChange) -> Result<Settings> {
-    if ctx.role() != Role::Owner {
+    if !ctx.administers_workspace() {
         return Err(AppError::forbidden("payroll.owner_sets_this"));
     }
     let guarded = if change.version == 0 {

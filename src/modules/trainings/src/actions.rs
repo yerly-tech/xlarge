@@ -108,6 +108,23 @@ struct OfYear {
     year: i64,
 }
 
+fn assignment(mut input: serde_json::Value) -> Result<Assign> {
+    if let Some(fields) = input.as_object_mut()
+        && let Some(employee) = fields.remove("employee")
+        && let Some(id) = employee.as_str().map(str::trim).filter(|id| !id.is_empty())
+    {
+        if fields
+            .get("target")
+            .and_then(|v| v.as_str())
+            .is_some_and(|s| !s.trim().is_empty())
+        {
+            return Err(AppError::new("trainings.assignment_target").on_field("target"));
+        }
+        fields.insert("target".into(), format!("person:{id}").into());
+    }
+    read(input)
+}
+
 pub fn definitions() -> Vec<ActionDef> {
     vec![
         ActionDef {
@@ -616,7 +633,7 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let input: Assign = read(input)?;
+                    let input = assignment(input)?;
                     out(&assign::assign(&ctx, input).await?)
                 })
             },

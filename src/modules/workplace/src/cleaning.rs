@@ -68,11 +68,13 @@ async fn shown(ctx: &Ctx, row: TaskRow, done: Vec<Done>) -> Result<Task> {
         }
         _ => None,
     };
+    let done_today = row.last_done.as_deref() == Some(day_text(today).as_str());
     Ok(Task {
         assignee_name,
         due: due.map(day_text),
         standing: standing.into(),
-        done_today: row.last_done.as_deref() == Some(day_text(today).as_str()),
+        done_today,
+        can_finish: !done_today && may_finish(&row).is_ok(),
         done,
         row,
     })
@@ -395,17 +397,22 @@ pub async fn archive_task(ctx: &Ctx, id: &str, version: i64) -> Result<Task> {
     task(ctx, &was.id).await
 }
 
-/// Done today, by whoever did it, with a note: one row a task and a day,
-/// so a second tick today, or two at once, is told it is done already.
-pub async fn done(ctx: &Ctx, input: Doing) -> Result<Task> {
-    let handle = ctx.handle();
-    let was = row(handle, &input.id).await?;
+fn may_finish(was: &TaskRow) -> Result<()> {
     if was.archived {
         return Err(AppError::new("workplace.archived").on_field("id"));
     }
     if was.every == "once" && was.last_done.is_some() {
         return Err(AppError::new("workplace.done_already").on_field("id"));
     }
+    Ok(())
+}
+
+/// Done today, by whoever did it, with a note: one row a task and a day,
+/// so a second tick today, or two at once, is told it is done already.
+pub async fn done(ctx: &Ctx, input: Doing) -> Result<Task> {
+    let handle = ctx.handle();
+    let was = row(handle, &input.id).await?;
+    may_finish(&was)?;
     let note = tidy(input.note);
     if note
         .as_ref()

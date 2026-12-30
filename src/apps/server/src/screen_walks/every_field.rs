@@ -913,6 +913,13 @@ async fn walk_every_field_of_every_form() {
             serde_json::json!({ "id": order["id"], "version": now["version"] }),
         )
         .await;
+        // Ship the confirmed order so the e-despatch picker can search
+        // for a real delivery number. The order is still unbilled.
+        call(
+            "stock.ship_order",
+            serde_json::json!({ "order": order["id"] }),
+        )
+        .await;
         let invoice = call(
             "invoice.create",
             serde_json::json!({ "partner": customer, "currency": "USD" }),

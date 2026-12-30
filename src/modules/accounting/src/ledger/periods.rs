@@ -5,7 +5,6 @@ use xlarge_platform::company::READ_IN;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
-use xlarge_platform::identity::Role;
 use xlarge_platform::ids;
 
 use crate::model::{Closing, Exception, ExceptionGrant, LedgerKind, Period, Reopening};
@@ -83,7 +82,7 @@ fn a_month(text: &str) -> Result<String> {
 }
 
 fn the_owner(ctx: &Ctx) -> Result<()> {
-    if ctx.principal().role != Role::Owner {
+    if !ctx.administers_workspace() {
         return Err(AppError::forbidden("accounting.the_owner_closes"));
     }
     Ok(())
@@ -201,7 +200,7 @@ pub async fn exceptions(handle: &Handle) -> Result<Vec<Exception>> {
 /// The owner grants one person one month, until a date. The row is the log:
 /// it is not changed and not deleted.
 pub async fn grant_exception(ctx: &Ctx, input: ExceptionGrant) -> Result<Exception> {
-    if ctx.principal().role != Role::Owner {
+    if !ctx.administers_workspace() {
         return Err(AppError::forbidden("accounting.the_owner_grants"));
     }
     let handle = ctx.handle();

@@ -43,7 +43,7 @@ async fn settings_in(handle: &Handle, company_id: &str) -> Result<Settings> {
 /// closed: 30 days unless the owner says fewer, never more; longer only by
 /// the applicant's own consent to the pool.
 pub async fn set_settings(ctx: &Ctx, change: SettingsChange) -> Result<Settings> {
-    if ctx.role() != xlarge_platform::identity::Role::Owner {
+    if !ctx.administers_workspace() {
         return Err(AppError::forbidden("recruitment.owner_sets_this"));
     }
     if !(1..=KEEP_AT_MOST).contains(&change.keep_days) {

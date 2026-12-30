@@ -589,7 +589,24 @@ async fn an_archived_product_is_not_found_by_a_search() -> Result<()> {
 
     // And a caller that asks for archived rows still gets it: it is put away,
     // not gone.
-    let all = actions::list(&handle, searching("caustic"), true).await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/list.toml"))
+        .expect("valid screen");
+    let filter = screen
+        .components
+        .iter()
+        .find(|c| c.properties.get("filters").and_then(|v| v.as_str()) == Some("table"))
+        .expect("delivery value");
+    let toggle = screen
+        .components
+        .iter()
+        .find(|c| c.parent.as_ref() == Some(&filter.id))
+        .expect("archive toggle");
+    assert_eq!(toggle.properties["input"].as_str(), Some("flag"));
+    let key = toggle.properties["field"].as_str().expect("input name");
+    let filter: xlarge_module_products::model::Filter =
+        serde_json::from_value(serde_json::json!({(key):true})).expect("list filter");
+    assert!(filter.include_archived);
+    let all = actions::list(&handle, searching("caustic"), filter.include_archived).await?;
     assert_eq!(all.rows.len(), 2);
     Ok(())
 }

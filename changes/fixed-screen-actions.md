@@ -1,0 +1,1 @@
+- Choose a delivery by number to write an e-despatch, an address by name in the portal and a person when assigning a course. The lists of products, equipment and tax rates can include archived records. Settings stay readable when only the owner can change them. Approval buttons, cheque moves and other controls follow the person, record and available modules.

@@ -263,15 +263,19 @@ async fn inspector_for(
 }
 
 /// Whether this account is the inspector, or a manager.
-pub async fn may_do(ctx: &Ctx, row: &InspectionRow) -> Result<()> {
+pub(crate) async fn can_work_on(ctx: &Ctx, row: &InspectionRow) -> Result<bool> {
     if admin(ctx) {
-        return Ok(());
+        return Ok(true);
     }
     let Some(inspector) = row.inspector.as_deref() else {
-        return Err(AppError::forbidden("inspection.not_yours"));
+        return Ok(false);
     };
     let user = xlarge_module_employees::published::user_of(ctx.handle(), inspector).await?;
-    if user.as_deref() == Some(ctx.principal().user.as_str()) {
+    Ok(user.as_deref() == Some(ctx.principal().user.as_str()))
+}
+
+pub async fn may_do(ctx: &Ctx, row: &InspectionRow) -> Result<()> {
+    if can_work_on(ctx, row).await? {
         Ok(())
     } else {
         Err(AppError::forbidden("inspection.not_yours"))

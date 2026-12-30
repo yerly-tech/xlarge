@@ -159,8 +159,12 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let input: ById = read(input)?;
-                    let found = visits::inspection(ctx.handle(), &input.id).await?;
+                    let mut found = visits::inspection(ctx.handle(), &input.id).await?;
                     retention::may_read(&ctx, &found.reports)?;
+                    // The door checks retention permission on the form. The
+                    // reviewer must also be allowed to work on this visit.
+                    found.can_issue =
+                        found.can_issue && visits::can_work_on(&ctx, &found.row).await?;
                     out(&found)
                 })
             },

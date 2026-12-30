@@ -42,7 +42,7 @@ label = "work_orders.action.approve"
 action = "work_orders.approve"
 variant = "primary"
 version = "/job/version"
-when = "/job/waiting"
+when = "/job/canApprove"
 after = "screen:work_orders.order"
 icon = "check-circle"
 

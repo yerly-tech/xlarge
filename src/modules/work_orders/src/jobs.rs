@@ -119,13 +119,15 @@ pub async fn job(ctx: &Ctx, id: &str) -> Result<Job> {
         Vec::new()
     };
     let state = row.state.clone();
+    let waiting = state == "waiting";
     Ok(Job {
+        can_approve: waiting && another_approver(ctx, &row),
         listed: listed(row, &today(ctx)),
         instrument_code,
         named,
         open: state == "open",
         in_progress: state == "in_progress",
-        waiting: state == "waiting",
+        waiting,
         live: !matches!(state.as_str(), "closed" | "cancelled"),
     })
 }
@@ -571,11 +573,15 @@ pub async fn ask_close(ctx: &Ctx, asked: Saying) -> Result<Job> {
     .await
 }
 
+fn another_approver(ctx: &Ctx, job: &JobRow) -> bool {
+    job.asked_by.as_deref() != Some(ctx.actor())
+}
+
 /// The close approved, by somebody other than whoever asked for it (four
 /// eyes, spec 037): a manager closing their own job still asks another.
 pub async fn approve(ctx: &Ctx, at: At) -> Result<Job> {
     let was = row(ctx.handle(), &at.id).await?;
-    if was.asked_by.as_deref() == Some(ctx.actor()) {
+    if !another_approver(ctx, &was) {
         return Err(AppError::forbidden("work_orders.needs_another"));
     }
     step(

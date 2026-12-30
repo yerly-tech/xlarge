@@ -56,6 +56,10 @@ pub(crate) async fn lead_company(handle: &Handle, id: &str) -> Result<String> {
         .ok_or_else(|| AppError::not_found("crm.no_such_lead"))
 }
 
+fn has_sales(ctx: &Ctx) -> bool {
+    ctx.workspace_has("sales")
+}
+
 pub async fn lead(ctx: &Ctx, id: &str) -> Result<Lead> {
     let handle = ctx.handle();
     let row = lead_row(handle, id).await?;
@@ -87,7 +91,7 @@ pub async fn lead(ctx: &Ctx, id: &str) -> Result<Lead> {
         won: row.state == "won" && open,
         decided: row.state != "active" && open,
         needs_partner: open && row.state == "won" && row.partner.is_none(),
-        quotable: open && row.state == "won" && row.partner.is_some(),
+        quotable: open && has_sales(ctx) && row.state == "won" && row.partner.is_some(),
         score,
         tags,
         activities,
@@ -589,7 +593,7 @@ pub async fn make_partner(ctx: &Ctx, at: At) -> Result<LeadRow> {
 /// A quote draft for a won lead's partner, where the workspace has sales.
 /// The lead names the draft, so a second call writes nothing.
 pub async fn quote(ctx: &Ctx, at: At) -> Result<String> {
-    if !ctx.workspace_has("sales") {
+    if !has_sales(ctx) {
         return Err(AppError::new("crm.no_sales"));
     }
     let lead = lead_row(ctx.handle(), &at.id).await?;

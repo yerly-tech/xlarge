@@ -22,6 +22,21 @@ label = "products.action.create"
 action = "screen:products.form"
 
 [[components]]
+id = "filter"
+type = "Form"
+parent = "root"
+filters = "table"
+submit_label = "list.search"
+
+[[components]]
+id = "include_archived"
+type = "Field"
+parent = "filter"
+field = "includeArchived"
+label = "products.archived.true"
+input = "flag"
+
+[[components]]
 id = "table"
 type = "Table"
 parent = "root"

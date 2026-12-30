@@ -435,6 +435,28 @@ async fn a_task_done_once_is_done_and_a_month_is_a_calendar_month() -> Result<()
     );
     let monthly =
         cleaning::create_task(&manager, a_task(&office, "Descale", "monthly", None)).await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/task.toml"))
+        .expect("valid screen");
+    let form = screen
+        .components
+        .iter()
+        .find(|c| c.id == "done")
+        .expect("screen control");
+    let tomorrow = cleaning::task(&next_day, &once.row.id).await?;
+    assert!(!tomorrow.done_today);
+    let archived = cleaning::archive_task(&manager, &monthly.row.id, monthly.row.version).await?;
+    for (task, offered) in [
+        (&once, true),
+        (&done, false),
+        (&tomorrow, false),
+        (&archived, false),
+    ] {
+        let data = serde_json::json!({"task": task});
+        assert_eq!(
+            data.pointer(form.properties["when"].as_str().expect("visibility path")),
+            Some(&serde_json::json!(offered))
+        );
+    }
     assert_eq!(monthly.due.as_deref(), Some("2026-02-28"));
     Ok(())
 }

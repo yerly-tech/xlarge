@@ -8,6 +8,9 @@ use surrealdb::types::SurrealValue;
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct Stage {
+    /// Evaluated only on the individual stage screen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removable: Option<bool>,
     pub id: String,
     /// A name the owner typed, or a dictionary code for one of the four sown.
     pub name: String,

@@ -23,8 +23,10 @@ type = "Field"
 parent = "write"
 field = "id"
 label = "edocument.field.delivery"
-input = "text"
-example = "IRS-2026-0001"
+input = "record"
+from = "stock.deliveries"
+show = "code"
+value = "id"
 checks = ["required"]
 
 [[components]]

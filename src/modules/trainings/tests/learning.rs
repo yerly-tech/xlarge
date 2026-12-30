@@ -1333,7 +1333,48 @@ async fn an_assignment_reaches_a_role_once_and_is_overdue_the_next_day() -> Resu
         .checked_add_signed(chrono::TimeDelta::days(30))
         .expect("a day")
         .to_string();
-    let personal = assign::assign(
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/course_results.toml"))
+        .expect("valid screen");
+    let field = &screen
+        .components
+        .iter()
+        .find(|c| c.id == "assign_person")
+        .expect("person picker")
+        .properties;
+    assert_eq!(field["input"].as_str(), Some("record"));
+    let read = xlarge_module_employees::actions::definitions()
+        .into_iter()
+        .find(|a| Some(a.name) == field["from"].as_str())
+        .expect("delivery value");
+    let options = (read.handler)(mia.clone(), serde_json::json!({"query": "Cem"})).await?;
+    let card = &options["rows"][0];
+    assert_eq!(
+        card[field["show"].as_str().expect("display field")],
+        "Cem Kaya"
+    );
+    let save = xlarge_module_trainings::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "trainings.assign")
+        .expect("registered action");
+    let mut form = serde_json::json!({
+        "course": course.id, "dueOn": later,
+        (field["field"].as_str().expect("input name")): card[field["value"].as_str().expect("stored field")]
+    });
+    form["target"] = "role:operator".into();
+    assert_eq!(
+        (save.handler)(mia.clone(), form.clone())
+            .await
+            .unwrap_err()
+            .code,
+        "trainings.assignment_target"
+    );
+    form["target"] = "".into();
+    let personal = (save.handler)(mia.clone(), form).await?;
+    assert_eq!(personal["target"], format!("person:{cem_card}"));
+    assert_eq!(personal["added"], 1);
+    assert_eq!(personal["skipped"], 0);
+    assert_eq!(personal["enrolled"], 1);
+    let personal_again = assign::assign(
         &mia,
         Assign {
             course: course.id.clone(),
@@ -1343,20 +1384,7 @@ async fn an_assignment_reaches_a_role_once_and_is_overdue_the_next_day() -> Resu
         },
     )
     .await?;
-    assert_eq!(personal.added, 1);
-    assert_eq!(personal.skipped, 0);
-    assert_eq!(personal.enrolled, 1);
-    let personal_again = assign::assign(
-        &mia,
-        Assign {
-            course: course.id.clone(),
-            target: format!("person:{cem_card}"),
-            due_on: personal.due_on.clone(),
-            note: None,
-        },
-    )
-    .await?;
-    assert_eq!(personal_again.id, personal.id);
+    assert_eq!(personal_again.id, personal["id"]);
     assert_eq!(personal_again.added, 0);
     let cem_mine = assign::my_training(&cem).await?;
     assert_eq!(cem_mine.len(), 1);

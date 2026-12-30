@@ -258,6 +258,7 @@ pub struct Task {
     /// `overdue`, `today`, `later` or `done`, read.
     pub standing: String,
     pub done_today: bool,
+    pub can_finish: bool,
     /// Each time it was done, the latest first: on the task's own screen,
     /// empty on the board.
     pub done: Vec<Done>,

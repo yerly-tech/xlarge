@@ -326,6 +326,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          the day (spec 178)",
     ),
     (
+        "modules/bank/src/cheques.rs",
+        "cheque_ways()",
+        "the literal transition map from the cheque movement event in the \
+         embedded bank schema. The cheque state is bound",
+    ),
+    (
         "modules/calibration/src/actions/overview.rs",
         "cursor",
         "one of two literals in `for_each_active`: the comparison with the last \
@@ -345,6 +351,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          own literals (`address CONTAINS $query` and the two cursor \
          comparisons). A `String` built from a request cannot be pushed into \
          that vec. The address and the cursor are bound",
+    ),
+    (
+        "modules/crm/src/pipeline/stages.rs",
+        "occupied()",
+        "the deletion condition in the embedded CRM schema, with the event \
+         record replaced by a fixed record expression. The stage ID is bound",
     ),
     (
         "modules/documents/src/contracts.rs",

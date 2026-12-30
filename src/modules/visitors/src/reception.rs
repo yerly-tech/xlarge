@@ -320,7 +320,7 @@ pub async fn settings(handle: &Handle) -> Result<Settings> {
 /// How many days a visitor is kept once their day has passed: the owner's
 /// alone, 1 to 180.
 pub async fn set_settings(ctx: &Ctx, change: SettingsChange) -> Result<Settings> {
-    if ctx.role() != xlarge_platform::identity::Role::Owner {
+    if !ctx.administers_workspace() {
         return Err(AppError::forbidden("visitors.owner_sets_this"));
     }
     if !(1..=KEEP_AT_MOST).contains(&change.keep_days) {

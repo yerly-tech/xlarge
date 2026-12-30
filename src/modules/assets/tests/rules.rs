@@ -371,6 +371,52 @@ async fn a_month_is_posted_once_by_the_plan_and_none_once_retired() -> Result<()
     .await?;
     assert_eq!(retired.listed.row.state, "retired");
     assert_eq!(retired.plan.len(), 1);
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/asset.toml"))
+        .expect("valid screen");
+    let fresh = a_laptop(&ready, "UNPOSTED").await?;
+    let early = register::retire(
+        &ready.manager,
+        Retiring {
+            id: fresh.listed.row.id.clone(),
+            version: fresh.listed.row.version,
+            day: Some("2026-10-05".into()),
+        },
+    )
+    .await?;
+    for (asset, editable) in [
+        (&fresh, true),
+        (&renamed, true),
+        (&retired, false),
+        (&early, false),
+    ] {
+        let data = serde_json::json!({"asset": asset});
+        let visible: Vec<_> = screen
+            .components
+            .iter()
+            .filter(|c| {
+                let flag = |key: &str| {
+                    c.properties
+                        .get(key)
+                        .and_then(|p| data.pointer(p.as_str().expect("detail condition")))
+                        .and_then(|v| v.as_bool())
+                };
+                c.properties.get("record").and_then(|p| p.as_str()) == Some("/asset")
+                    && flag("when") != Some(false)
+                    && flag("unless") != Some(true)
+            })
+            .collect();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].properties.contains_key("update"), editable);
+        if !editable {
+            assert!(
+                visible[0].properties["rows"]
+                    .as_array()
+                    .expect("screen rows")
+                    .iter()
+                    .all(|r| r.get("edit").is_none())
+            );
+        }
+    }
     refused_with(
         register::to_repair(&ready.manager, at(&retired)).await,
         "assets.final",

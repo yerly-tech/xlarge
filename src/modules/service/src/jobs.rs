@@ -157,6 +157,10 @@ pub fn totals(lines: &[Used], places: u32) -> (Vec<UsedView>, Decimal, Decimal, 
     (views, net, vat, charged)
 }
 
+fn has_invoice(ctx: &Ctx) -> bool {
+    ctx.workspace_has("invoice")
+}
+
 /// A job, its lines and their totals.
 pub async fn job(ctx: &Ctx, id: &str) -> Result<Job> {
     let row = job_row(ctx.handle(), id).await?;
@@ -166,7 +170,8 @@ pub async fn job(ctx: &Ctx, id: &str) -> Result<Job> {
         planned: row.state == "planned",
         in_progress: row.state == "in_progress",
         done: row.state == "done",
-        invoiceable: row.state == "done"
+        invoiceable: has_invoice(ctx)
+            && row.state == "done"
             && row.invoice.is_none()
             && row.used.iter().any(|line| line.chargeable),
         views,
@@ -469,7 +474,7 @@ pub async fn cancel(ctx: &Ctx, input: Cancelling) -> Result<JobRow> {
 /// A done job's chargeable lines as an invoice draft for its customer, once.
 pub async fn invoice(ctx: &Ctx, at: At) -> Result<Invoiced> {
     let handle = ctx.handle();
-    if !ctx.workspace_has("invoice") {
+    if !has_invoice(ctx) {
         return Err(AppError::new("service.no_invoice"));
     }
     let job = job_row(handle, &at.id).await?;

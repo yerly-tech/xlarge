@@ -304,6 +304,29 @@ async fn the_first_stage_is_the_open_one_lowest_in_the_order() -> Result<()> {
     Ok(())
 }
 
+async fn check_stage_removal(world: &World, occupied: &str, empty: &str) -> Result<()> {
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/stage.toml"))
+        .expect("valid screen");
+    let remove = screen
+        .components
+        .iter()
+        .find(|c| c.id == "remove")
+        .expect("screen control");
+    let read = xlarge_module_crm::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "crm.stage")
+        .expect("registered action");
+    for (id, allowed) in [(occupied, false), (empty, true)] {
+        let view = (read.handler)(world.owner.clone(), json!({"id": id})).await?;
+        let data = json!({"stage": view});
+        assert_eq!(
+            data.pointer(remove.properties["when"].as_str().expect("visibility path")),
+            Some(&json!(allowed))
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_stage_with_leads_stays_and_one_without_is_removed() -> Result<()> {
     let world = ready().await?;
@@ -313,6 +336,7 @@ async fn a_stage_with_leads_stays_and_one_without_is_removed() -> Result<()> {
         .iter()
         .find(|stage| stage.id == lead.stage)
         .expect("its stage");
+    check_stage_removal(&world, &in_use.id, &stages.last().expect("empty stage").id).await?;
     let refused = pipeline::remove_stage(
         &world.handle,
         At {
@@ -351,6 +375,7 @@ async fn a_stage_a_deal_is_in_stays() -> Result<()> {
         .iter()
         .find(|stage| stage.id == deal.stage)
         .expect("its stage");
+    check_stage_removal(&world, &in_use.id, &stages.last().expect("empty stage").id).await?;
     let refused = pipeline::remove_stage(
         &world.handle,
         At {
@@ -1378,6 +1403,20 @@ async fn a_won_lead_keeps_one_quote_draft_and_an_open_lead_is_not_quoted() -> Re
     let draft = deal.quote.clone().expect("the win's draft");
     assert_eq!(quote_ids(&world.handle).await?, vec![draft.clone()]);
 
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/lead.toml"))
+        .expect("valid screen");
+    let button = screen
+        .components
+        .iter()
+        .find(|c| c.id == "quote")
+        .expect("screen control");
+    for (ctx, allowed) in [(&world.seller, false), (&seller, true)] {
+        let data = json!({"lead": pipeline::lead(ctx, &won.id).await?});
+        assert_eq!(
+            data.pointer(button.properties["when"].as_str().expect("visibility path")),
+            Some(&json!(allowed))
+        );
+    }
     let quoted = pipeline::quote(&seller, at(&won)).await?;
     let again = pipeline::quote(&seller, at(&won)).await?;
     assert_eq!(quoted, draft);

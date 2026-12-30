@@ -25,6 +25,21 @@ icon = "plus"
 action = "screen:tax.form"
 
 [[components]]
+id = "filter"
+type = "Form"
+parent = "root"
+filters = "table"
+submit_label = "list.search"
+
+[[components]]
+id = "include_archived"
+type = "Field"
+parent = "filter"
+field = "includeArchived"
+label = "tax.archived.true"
+input = "flag"
+
+[[components]]
 id = "table"
 type = "Table"
 parent = "root"

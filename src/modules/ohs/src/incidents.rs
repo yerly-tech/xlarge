@@ -98,7 +98,7 @@ pub async fn readers(handle: &Handle) -> Result<Vec<Reader>> {
 /// A person named a health reader, or taken off the list, by the owner alone:
 /// the chain keeps who did it, whom and when, as it keeps every write.
 pub async fn name_reader(ctx: &Ctx, person: &str, reads: bool) -> Result<Vec<Reader>> {
-    if ctx.role() != xlarge_platform::identity::Role::Owner {
+    if !ctx.administers_workspace() {
         return Err(AppError::forbidden("ohs.owner_names_readers"));
     }
     let handle = ctx.handle();

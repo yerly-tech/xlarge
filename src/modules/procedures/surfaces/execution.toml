@@ -69,7 +69,7 @@ type = "Button"
 parent = "root"
 label = "procedures.action.review"
 action = "procedures.review"
-when = "/execution/completed"
+when = "/execution/canReview"
 after = "screen:procedures.execution"
 
 [[components]]
@@ -79,7 +79,7 @@ parent = "root"
 label = "procedures.action.approve"
 variant = "primary"
 action = "procedures.approve"
-when = "/execution/reviewed"
+when = "/execution/canApprove"
 after = "screen:procedures.execution"
 
 [[components]]

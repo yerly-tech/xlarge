@@ -29,6 +29,7 @@ dialog = true
 icon = "user-check"
 title = "ohs.action.add_health_reader"
 submit = "ohs.add_health_reader"
+owner_only = true
 submit_label = "ohs.action.add_health_reader"
 after = "screen:ohs.readers"
 
@@ -52,6 +53,7 @@ dialog = true
 icon = "user-x"
 title = "ohs.action.remove_health_reader"
 submit = "ohs.remove_health_reader"
+owner_only = true
 submit_label = "ohs.action.remove_health_reader"
 after = "screen:ohs.readers"
 

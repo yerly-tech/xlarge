@@ -75,6 +75,7 @@ pub struct Job {
     pub open: bool,
     pub in_progress: bool,
     pub waiting: bool,
+    pub can_approve: bool,
     pub live: bool,
 }
 

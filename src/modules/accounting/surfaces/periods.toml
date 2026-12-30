@@ -23,6 +23,7 @@ id = "close"
 type = "Form"
 parent = "root"
 submit = "accounting.close_period"
+owner_only = true
 submit_label = "accounting.action.close_period"
 after = "screen:accounting.periods"
 
@@ -41,6 +42,7 @@ id = "reopen"
 type = "Form"
 parent = "root"
 submit = "accounting.reopen_period"
+owner_only = true
 submit_label = "accounting.action.reopen_period"
 after = "screen:accounting.periods"
 
@@ -69,6 +71,7 @@ id = "grant"
 type = "Form"
 parent = "root"
 submit = "accounting.grant_exception"
+owner_only = true
 submit_label = "accounting.action.grant_exception"
 after = "screen:accounting.periods"
 

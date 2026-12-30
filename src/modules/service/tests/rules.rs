@@ -742,6 +742,23 @@ async fn a_price_past_the_currency_s_places_is_stored_rounded_and_invoiced_so() 
         },
     )
     .await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/job.toml"))
+        .expect("valid screen");
+    let button = screen
+        .components
+        .iter()
+        .find(|c| c.id == "invoice")
+        .expect("screen control");
+    xlarge_platform::entitlement::revoke(&world.db, "acme", "invoice").await?;
+    let without = person(&world.db, "acme", "second@example.com", Role::Owner).await?;
+    xlarge_platform::entitlement::grant(&world.db, "acme", "invoice", None, None).await?;
+    for (ctx, allowed) in [(&without, false), (&world.owner, true)] {
+        let data = json!({"job": jobs::job(ctx, &job.id).await?});
+        assert_eq!(
+            data.pointer(button.properties["when"].as_str().expect("visibility path")),
+            Some(&json!(allowed))
+        );
+    }
     let invoiced = jobs::invoice(
         &world.owner,
         At {

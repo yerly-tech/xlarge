@@ -1,5 +1,4 @@
-# Incoming e-document drafts (spec 184). The PDFs are the sheets the product
-# already prints. This build does not send, and it does not write a despatch file.
+# Incoming drafts. Print a PDF from the invoice or delivery itself.
 
 surface = "edocument.drafts"
 title = "edocument.title.drafts"
@@ -13,28 +12,6 @@ page_size = 50
 id = "root"
 type = "Card"
 title = "edocument.title.drafts"
-
-[[components]]
-id = "despatch"
-type = "Text"
-parent = "root"
-code = "stock.despatch_not_written"
-
-[[components]]
-id = "invoice_pdf"
-type = "Button"
-parent = "root"
-label = "edocument.invoice_pdf"
-action = "export:invoice.sheet?shape=pdf"
-icon = "file-text"
-
-[[components]]
-id = "delivery_pdf"
-type = "Button"
-parent = "root"
-label = "edocument.delivery_pdf"
-action = "export:stock.delivery_sheet?shape=pdf"
-icon = "download"
 
 [[components]]
 id = "table"

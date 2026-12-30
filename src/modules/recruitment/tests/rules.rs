@@ -168,6 +168,16 @@ async fn an_opening_for_two_is_filled_by_two_hires_and_closes_itself() -> Result
     .await?;
     assert_eq!(rejected.row.stage, "rejected");
     assert!(!rejected.may_advance && !rejected.may_hire && !rejected.may_reject);
+    let waiting = hiring::add_applicant(&mia, an_applicant(&id, "Dee")).await?;
+    let candidate = &waiting.row.id;
+    let version = to_the_last_stage(&mia, candidate).await?;
+    let screen = include_str!("../surfaces/applicant.toml");
+    let hire = screen
+        .split("[[components]]")
+        .find(|c| c.contains("action = \"recruitment.hire\""))
+        .expect("hire button");
+    assert!(hire.contains("when = \"/applicant/mayHire\""));
+    assert!(hiring::applicant(&mia, candidate).await?.may_hire);
     // Ada and Bob hired, each with a staff card in the opening's position.
     for person in &people[..2] {
         let version = to_the_last_stage(&mia, person).await?;
@@ -191,6 +201,11 @@ async fn an_opening_for_two_is_filled_by_two_hires_and_closes_itself() -> Result
     let filled = hiring::opening(&mia, &id, None).await?;
     assert_eq!((filled.row.hired, filled.row.state.as_str()), (2, "closed"));
     assert_eq!(filled.row.closed_on.as_deref(), Some("2026-10-14"));
+    assert!(!hiring::applicant(&mia, candidate).await?.may_hire);
+    refused_with(
+        hiring::hire(&mia, at(candidate, version)).await,
+        "recruitment.opening_closed",
+    );
     refused_with(
         hiring::add_applicant(&mia, an_applicant(&id, "Dan Brown")).await,
         "recruitment.opening_closed",

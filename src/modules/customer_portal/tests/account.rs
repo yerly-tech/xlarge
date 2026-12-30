@@ -215,14 +215,49 @@ async fn the_customer_sees_their_orders_and_their_addresses() -> Result<()> {
     assert_eq!(listed.rows.len(), 2);
     assert!(listed.rows.iter().all(|row| !row.preferred));
 
-    let chosen = account::prefer_address(
-        &portal,
-        account::PreferAddress {
-            id: office.id.clone(),
-        },
-    )
-    .await?;
-    assert!(chosen.preferred);
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/account.toml"))
+        .expect("valid screen");
+    for id in ["edit", "prefer"] {
+        let form = screen
+            .components
+            .iter()
+            .find(|c| c.id == id)
+            .expect("screen control");
+        let path = form.properties["when"].as_str().expect("visibility path");
+        assert!(serde_json::json!({"addresses":[]}).pointer(path).is_none());
+        assert!(
+            serde_json::json!({"addresses":listed.rows})
+                .pointer(path)
+                .is_some()
+        );
+    }
+    let pick = |id: &str, row: &account::PortalAddress| {
+        let field = &screen
+            .components
+            .iter()
+            .find(|c| c.id == id)
+            .expect("screen control")
+            .properties;
+        assert_eq!(field["input"].as_str(), Some("choice"));
+        assert_eq!(field["options_at"].as_str(), Some("/addresses"));
+        let item = serde_json::json!(row);
+        assert_eq!(
+            item[field["show"].as_str().expect("display field")],
+            row.name
+        );
+        serde_json::json!({(field["field"].as_str().expect("input name")): item[field["value"].as_str().expect("stored field")]})
+    };
+    let handler = |name: &str| {
+        account::definitions()
+            .into_iter()
+            .find(|a| a.name == name)
+            .expect("registered action")
+            .handler
+    };
+    let chosen =
+        handler("customer_portal.prefer_address")(portal.clone(), pick("prefer_id", &office))
+            .await?;
+    assert_eq!(chosen["preferred"], true);
     let listed = account::addresses(&portal).await?;
     let depot_row = listed
         .rows
@@ -237,20 +272,17 @@ async fn the_customer_sees_their_orders_and_their_addresses() -> Result<()> {
     assert!(!depot_row.preferred);
     assert!(office_row.preferred);
 
-    let changed = account::edit_address(
-        &portal,
-        account::AddressChange {
-            id: depot.id.clone(),
-            version: depot.version,
-            name: Some("Depot".into()),
-            street: Some("Rihtim".into()),
-            city: None,
-            zip: None,
-            country: None,
-        },
-    )
-    .await?;
-    assert_eq!(changed.street.as_deref(), Some("Rihtim"));
+    assert!(!screen.components.iter().any(|c| c.id == "edit_version"));
+    let mut change = pick("edit_id", depot_row);
+    change["name"] = "Depot".into();
+    change["street"] = "Rihtim".into();
+    let save = handler("customer_portal.edit_address");
+    let changed = save(portal.clone(), change.clone()).await?;
+    assert_eq!(changed["street"], "Rihtim");
+    assert_eq!(
+        save(portal.clone(), change).await.unwrap_err().code,
+        "partners.stale"
+    );
 
     let theirs = xlarge_module_partners::published::add_place(
         &world.handle,

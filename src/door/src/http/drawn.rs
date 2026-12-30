@@ -206,7 +206,19 @@ pub(crate) async fn drawn_for(
             return Err(AppError::forbidden(code).with("module", module).into());
         }
         let mut left_off = std::collections::HashSet::new();
-        for component in &def.components {
+        let owner_access = |props: &mut toml::Table| {
+            props.remove("owner_only").and_then(|v| v.as_bool()) != Some(true)
+                || ctx.administers_workspace()
+        };
+        for component in &mut def.components {
+            // Keep the values of an owner-only detail. The ordinary
+            // read-only pass below strips its editors and their pickers.
+            if !component.properties.contains_key("update")
+                && !owner_access(&mut component.properties)
+            {
+                left_off.insert(component.id.clone());
+                continue;
+            }
             // A request in words (spec 033) is the door's, not the registry's:
             // anybody signed in may ask, under a set they lent.
             let submit = component
@@ -324,6 +336,7 @@ pub(crate) async fn drawn_for(
         // filled for a box nobody will open. What they send anyway is still
         // refused at the door.
         for component in &mut def.components {
+            let can_edit = owner_access(&mut component.properties);
             let Some(update) = component
                 .properties
                 .get("update")
@@ -331,7 +344,7 @@ pub(crate) async fn drawn_for(
             else {
                 continue;
             };
-            if api.registry.authorize(ctx, update).is_ok() {
+            if can_edit && api.registry.authorize(ctx, update).is_ok() {
                 continue;
             }
             component.properties.remove("update");

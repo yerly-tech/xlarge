@@ -29,6 +29,7 @@ parent = "root"
 dialog = true
 title = "bank.action.print_prenumbered"
 submit = "bank.print_prenumbered"
+when = "/account/prenumberedCheques"
 submit_label = "bank.action.print_prenumbered"
 after = "screen:bank.cheque_book"
 

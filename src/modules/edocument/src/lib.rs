@@ -1,7 +1,7 @@
 //! edocument (spec 184): the community e-document core.
 //!
 //! It checks the UBL-TR 1.2 file `invoice` already writes, keeps an incoming
-//! draft, and shows the invoice and delivery PDFs the product already prints.
+//! draft, and writes a despatch file from a selected delivery.
 //! It owns the provider trait. This build wires no provider, so send is refused.
 //! The live connection stays with the paid add-on and is not in this crate.
 

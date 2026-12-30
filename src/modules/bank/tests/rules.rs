@@ -822,12 +822,56 @@ async fn a_cheque_starts_by_its_kind_and_moves_only_along_its_ways() -> Result<(
     .await
     .expect_err("a received cheque is not cleared from the portfolio");
     assert_eq!(err.code, "bank.cheque_cannot_move");
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/cheque.toml"))
+        .expect("valid screen");
+    let choices = screen
+        .components
+        .iter()
+        .find(|c| c.id == "to")
+        .expect("screen control");
+    let form = screen
+        .components
+        .iter()
+        .find(|c| c.id == "move")
+        .expect("screen control");
+    let read = xlarge_module_bank::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "bank.cheque")
+        .expect("registered action");
+    let view = (read.handler)(world.ctx.clone(), json!({"id": received.id})).await?;
+    assert_eq!(
+        json!({"cheque": view}).pointer(
+            choices.properties["options_at"]
+                .as_str()
+                .expect("choice path")
+        ),
+        Some(&json!(["deposited", "endorsed", "returned"]))
+    );
     let deposited = cheques::move_to(
         &world.ctx,
         moved(&received.id, received.version, "portfolio", "deposited"),
     )
     .await?;
     assert_eq!(deposited.state, "deposited");
+    for (id, expected) in [
+        (&issued.id, json!(["cleared", "bounced"])),
+        (&deposited.id, json!(["cleared", "bounced"])),
+    ] {
+        let view = (read.handler)(world.ctx.clone(), json!({"id": id})).await?;
+        let data = json!({"cheque": view});
+        assert_eq!(
+            data.pointer(
+                choices.properties["options_at"]
+                    .as_str()
+                    .expect("choice path")
+            ),
+            Some(&expected)
+        );
+        assert!(
+            data.pointer(form.properties["when"].as_str().expect("visibility path"))
+                .is_some()
+        );
+    }
     let err = cheques::move_to(
         &world.ctx,
         moved(&received.id, deposited.version, "portfolio", "returned"),
@@ -840,6 +884,21 @@ async fn a_cheque_starts_by_its_kind_and_moves_only_along_its_ways() -> Result<(
         moved(&received.id, deposited.version, "deposited", "cleared"),
     )
     .await?;
+
+    let closed = (read.handler)(world.ctx.clone(), json!({"id": received.id})).await?;
+    let data = json!({"cheque": closed});
+    assert_eq!(
+        data.pointer(
+            choices.properties["options_at"]
+                .as_str()
+                .expect("choice path")
+        ),
+        Some(&json!([]))
+    );
+    assert!(
+        data.pointer(form.properties["when"].as_str().expect("visibility path"))
+            .is_none()
+    );
 
     let totals = cheques::totals(&world.handle).await?;
     let of = |kind: &str, state: &str| {
@@ -1590,6 +1649,21 @@ async fn prenumbered_layout_prints_and_a_void_leaf_is_never_reused() -> Result<(
     let account = banking::account(&world.handle, &world.account).await?;
     let mut settings = cheque_settings(&account);
     settings.prenumbered_cheques = true;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/cheque_book.toml"))
+        .expect("valid screen");
+    let print = screen
+        .components
+        .iter()
+        .find(|c| c.id == "print")
+        .expect("screen control");
+    let offered = |account: &xlarge_module_bank::model::Account| {
+        json!({"account": account})
+            .pointer(print.properties["when"].as_str().expect("visibility path"))
+            .expect("visibility path")
+            .as_bool()
+            .expect("prenumbering flag")
+    };
+    assert!(!offered(&account));
     settings.next_cheque_number = 100;
     settings.cheque_date_top = 11;
     settings.cheque_date_left = 141;
@@ -1603,6 +1677,9 @@ async fn prenumbered_layout_prints_and_a_void_leaf_is_never_reused() -> Result<(
     settings.cheque_memo_left = 25;
     settings.cheque_print_stub = true;
     banking::change_cheque_settings(&world.ctx, settings).await?;
+    assert!(offered(
+        &banking::account(&world.handle, &world.account).await?
+    ));
     let second = issued(&world).await?;
 
     let printed = cheques::print_prenumbered(

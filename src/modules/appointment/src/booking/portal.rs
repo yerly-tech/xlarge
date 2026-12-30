@@ -68,7 +68,11 @@ pub async fn portal_appointment(ctx: &Ctx, id: &str) -> Result<Appointment> {
     if row.partner != partner {
         return Err(AppError::not_found("appointment.no_such_appointment").with("id", id));
     }
-    Ok(for_the_customer(shown(ctx, row).await?))
+    let mut visit = for_the_customer(shown(ctx, row).await?);
+    if visit.booked {
+        visit.can_cancel = in_time(ctx, &visit.row, settings(ctx.handle()).await?.cancel_hours);
+    }
+    Ok(visit)
 }
 
 /// The types a customer may book, while the owner lets them.
@@ -158,6 +162,10 @@ pub async fn portal_book(ctx: &Ctx, id: &str) -> Result<Appointment> {
     Ok(for_the_customer(booked))
 }
 
+fn in_time(ctx: &Ctx, appointment: &AppointmentRow, hours: i64) -> bool {
+    ctx.now() + Duration::hours(hours) <= appointment.starts_at
+}
+
 /// One of the customer's own cancelled, up to the owner's hours before it.
 pub async fn portal_cancel(ctx: &Ctx, at: At) -> Result<Appointment> {
     let partner = customer(ctx)?;
@@ -166,7 +174,7 @@ pub async fn portal_cancel(ctx: &Ctx, at: At) -> Result<Appointment> {
         return Err(AppError::not_found("appointment.no_such_appointment").with("id", &at.id));
     }
     let hours = settings(ctx.handle()).await?.cancel_hours;
-    if ctx.now() + Duration::hours(hours) > was.starts_at {
+    if !in_time(ctx, &was, hours) {
         return Err(AppError::new("appointment.too_late")
             .with("hours", hours.to_string())
             .on_field("state"));

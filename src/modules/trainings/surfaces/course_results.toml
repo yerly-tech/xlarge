@@ -51,7 +51,17 @@ field = "target"
 label = "trainings.field.target"
 input = "text"
 example = "trainings.example.target"
-checks = ["required"]
+
+[[components]]
+id = "assign_person"
+type = "Field"
+parent = "assign"
+field = "employee"
+label = "trainings.field.employee"
+input = "record"
+from = "employees.available"
+show = "name"
+value = "id"
 
 [[components]]
 id = "assign_due"
