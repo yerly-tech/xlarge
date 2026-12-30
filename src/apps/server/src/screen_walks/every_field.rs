@@ -1495,6 +1495,28 @@ async fn walk_every_field_of_every_form() {
             answer
         }
     };
+    // Choices that act on an existing row need one on the screen.
+    call(
+        "employees.add_tag",
+        serde_json::json!({"name":"Field team"}),
+    )
+    .await;
+    call(
+        "attendance.put_on",
+        serde_json::json!({"person":"owner@example.com","day":"2030-06-04","shift":"Day"}),
+    )
+    .await;
+    call(
+        "crm.add_activity",
+        serde_json::json!({"id":lead,"kind":"call","text":"Arrange a visit"}),
+    )
+    .await;
+    call("crm.robot_todo", serde_json::json!({"deal":deal})).await;
+    call(
+        "website.add_redirect",
+        serde_json::json!({"fromPath":"/previous","toPath":"/shop","code":"301"}),
+    )
+    .await;
     // Something the owner asked the assistant to remember, so the picker of
     // its screen has one (spec 095).
     call(
@@ -3378,6 +3400,9 @@ async fn walk_every_field_of_every_form() {
             // sample screen carries the sample its form acts on, the way a
             // table row opens it.
             let mut opening = server.action(&format!("screen:{opened}"));
+            if submit == "attendance.take_off" {
+                opening["context"] = serde_json::json!({"day":"2030-06-05"});
+            }
             if about_one {
                 // The shipping form belongs to a confirmed order with a carrier.
                 let subject = if submit == "stock.ship_order" {
@@ -3451,12 +3476,24 @@ async fn walk_every_field_of_every_form() {
                                         .expect("the screen supplies its choices"),
                                     None => &props["options"],
                                 };
-                                choices[0].clone()
+                                if let Some(key) = props["value"].as_str() {
+                                    choices[0][key].clone()
+                                } else {
+                                    choices[0].clone()
+                                }
                             }
                             // A box that is ticked or not sends a boolean, and
                             // the one this form starts with is the one sent.
                             (None, Some("flag")) => {
                                 serde_json::json!(props["default"].as_bool().unwrap_or(true))
+                            }
+                            (None, Some("records")) => {
+                                let key = props["from"].as_str().expect("list");
+                                let stored = props["value"].as_str().expect("stored field");
+                                let first =
+                                    &messages[2]["updateDataModel"]["value"][key][0][stored];
+                                assert!(first.is_string(), "{surface}: expected a choice");
+                                serde_json::json!([first])
                             }
                             (None, Some("record")) => {
                                 // The rows the server put there for the picker,
@@ -3560,6 +3597,10 @@ async fn walk_every_field_of_every_form() {
                 let read = model.pointer(path).cloned().unwrap_or_default();
                 context.insert("version".into(), read);
             }
+            if submit == "attendance.take_off" {
+                assert_eq!(model["roster"]["monday"], "2030-06-03");
+                context.insert("day".into(), opening["context"]["day"].clone());
+            }
             context.extend(fields.iter().cloned());
             let (status, saved) = server
             .post(
@@ -3568,6 +3609,52 @@ async fn walk_every_field_of_every_form() {
             )
             .await;
             assert_eq!(status, 200, "{surface}: {saved}");
+            // The chosen activity returns its real id and the new version.
+            // Removals return the remaining week or an acknowledgement.
+            match submit {
+                "crm.done_activity" => {
+                    let (id, version) = context["id"]
+                        .as_str()
+                        .and_then(|choice| choice.rsplit_once(':'))
+                        .expect("selected activity and version");
+                    assert_eq!(saved["id"], id);
+                    assert_eq!(
+                        saved["version"],
+                        version.parse::<i64>().expect("version") + 1
+                    );
+                    assert_eq!(saved["done"], true);
+                }
+                "attendance.take_off" => {
+                    let assignment = &context["assignment"];
+                    assert!(assignment.is_string());
+                    assert!(
+                        saved["items"]
+                            .as_array()
+                            .expect("remaining roster")
+                            .iter()
+                            .all(|row| row["id"] != *assignment)
+                    );
+                }
+                "website.remove_redirect" => {
+                    assert_eq!(saved["removed"], true);
+                    let list = call("website.redirects", serde_json::json!({})).await;
+                    assert!(
+                        list["rows"]
+                            .as_array()
+                            .expect("redirects")
+                            .iter()
+                            .all(|row| row["fromPath"] != context["removePath"])
+                    );
+                }
+                _ => {}
+            }
+            if matches!(
+                submit,
+                "crm.done_activity" | "attendance.take_off" | "website.remove_redirect"
+            ) {
+                forms += 1;
+                continue;
+            }
             // Most forms answer with the one row they made, so each field is
             // looked for under its own name. A few answer with several — giving
             // stock out writes two ledger lines, one where it left and one
