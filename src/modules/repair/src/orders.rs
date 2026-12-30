@@ -215,6 +215,7 @@ pub async fn order(ctx: &Ctx, id: &str) -> Result<Order> {
         under_repair: row.state == "under_repair",
         open,
         invoiceable: row.state == "repaired"
+            && invoicing(ctx).is_ok()
             && row.invoice.is_none()
             && row.partner.is_some()
             && row.used.iter().any(|line| line.chargeable),
@@ -820,13 +821,18 @@ fn the_books(named: &'static str) -> String {
     books::statement().replace("$books_", named)
 }
 
+fn invoicing(ctx: &Ctx) -> Result<()> {
+    if !ctx.workspace_has("invoice") {
+        return Err(AppError::new("repair.no_invoice"));
+    }
+    Ok(())
+}
+
 /// A repaired order's chargeable lines as an invoice draft of the order's own
 /// company for its customer, once.
 pub async fn invoice(ctx: &Ctx, at: At) -> Result<Invoiced> {
     let handle = ctx.handle();
-    if !ctx.workspace_has("invoice") {
-        return Err(AppError::new("repair.no_invoice"));
-    }
+    invoicing(ctx)?;
     let order = order_row(ctx, &at.id).await?;
     if order.version != at.version {
         return Err(stale(&at.id));

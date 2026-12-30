@@ -34,6 +34,7 @@
 "repair.field.qty" = "Miktar"
 "repair.field.work" = "Yapılan iş"
 "repair.field.hours" = "Saat"
+"repair.field.price" = "Birim fiyat"
 "repair.field.rate" = "Saat ücreti"
 "repair.field.vat" = "KDV oranı"
 "repair.field.position" = "Satır"

@@ -179,6 +179,25 @@ input = "text"
 example = "repair.example.part_lot"
 
 [[components]]
+id = "part_price"
+type = "Field"
+parent = "add_part"
+field = "price"
+label = "repair.field.price"
+input = "decimal"
+
+[[components]]
+id = "part_vat"
+type = "Field"
+parent = "add_part"
+field = "vat"
+label = "repair.field.vat"
+input = "record"
+from = "tax.for_sale"
+show = "code"
+value = "code"
+
+[[components]]
 id = "add_labour"
 type = "Form"
 parent = "root"

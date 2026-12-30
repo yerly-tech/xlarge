@@ -15,10 +15,10 @@ Eine Reparatur ist ein Produkt, das ein Kunde gebracht hat, und eine Einheit dav
 
 ## Die Reparatur durchführen
 1. **Bestätigen**, dann **Reparatur beginnen**.
-2. **Ersatzteil hinzufügen** mit seinem Code; bei einem Teil, das nach Seriennummer oder Charge geführt wird, deren Code. **Arbeit hinzufügen** mit Stunden und Satz.
+2. **Ersatzteil hinzufügen** mit seinem Code; bei einem Teil, das nach Seriennummer oder Charge geführt wird, deren Code. Fehlen Listenpreis oder Umsatzsteuersatz, ergänzen Sie die Angabe. **Arbeit hinzufügen** mit Stunden und Satz.
 3. Solange sie offen ist, zeigt die Reparatur die erwarteten Teilekosten zum heutigen Durchschnitt.
 4. Klicken Sie auf **Repariert**. Die Teile verlassen das Regal, die Buchhaltung erfährt ihre Kosten, und die Reparatur bleibt danach, wie sie war.
 
 ## Gut zu wissen
-- Nach der Reparatur kann ein Manager oder der Inhaber mit **Rechnung erstellen** einmalig einen Entwurf für die kostenpflichtigen Positionen anlegen. Nur sie können bei einer offenen Reparatur **Reparatur stornieren** wählen.
+- Bei aktiver Rechnungsstellung kann nach der Reparatur ein Manager oder der Inhaber mit **Rechnung erstellen** einmalig einen Entwurf für die kostenpflichtigen Positionen anlegen. Nur sie können bei einer offenen Reparatur **Reparatur stornieren** wählen.
 - Die Seite einer Seriennummer oder Charge listet ihre Reparaturen.

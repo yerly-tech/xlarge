@@ -15,10 +15,10 @@ A repair is a product a customer brought in, and one unit of it where it has a s
 
 ## Doing the repair
 1. **Confirm**, then **Start the repair**.
-2. **Add a spare part** by its code; for a part kept by serial or batch, give its serial or batch. **Add labour** with the hours and the rate.
+2. **Add a spare part** by its code; for a part kept by serial or batch, give its serial or batch. If there is no list price or VAT rate, fill in the missing value. **Add labour** with the hours and the rate.
 3. While it is open, the repair shows what its parts are expected to cost at today's average.
 4. Click **Repaired**. The parts leave the shelf and the books are told what they cost; the repair is then kept as it was.
 
 ## Good to know
-- A manager or the owner can click **Make the invoice** once after the repair. This creates a draft for the chargeable lines. Only they can use **Cancel the repair** on an open repair.
+- With Invoicing enabled, a manager or the owner can click **Make the invoice** once after the repair. This creates a draft for the chargeable lines. Only they can use **Cancel the repair** on an open repair.
 - A serial's or batch's screen lists its repairs.

@@ -15,10 +15,10 @@ Tamir, bir müşterinin getirdiği ürün ve seri ya da partisi varsa onun bir b
 
 ## Tamiri yapmak
 1. **Onayla**, sonra **Tamire başla**.
-2. Kodu ile **Yedek parça ekle**; seri ya da partiyle tutulan bir parçanın serisini ya da partisini yazın. Saat ve ücretle **İşçilik ekle**.
+2. Kodu ile **Yedek parça ekle**; seri ya da partiyle tutulan bir parçanın serisini ya da partisini yazın. Liste fiyatı veya KDV oranı yoksa eksik bilgiyi girin. Saat ve ücretle **İşçilik ekle**.
 3. Açıkken tamir, parçalarının bugünkü ortalamayla beklenen maliyetini gösterir.
 4. **Onarıldı**'ya tıklayın. Parçalar raftan düşer ve muhasebeye maliyetleri bildirilir; tamir artık olduğu gibi kalır.
 
 ## Bilmekte yarar var
-- Tamir bitince yönetici veya çalışma alanı sahibi **Faturayı oluştur** ile ücretli satırlar için bir kez taslak fatura oluşturabilir. Açık bir tamirde **Tamiri iptal et** düğmesini de yalnız onlar kullanabilir.
+- Faturalama açıksa tamir bitince yönetici veya çalışma alanı sahibi **Faturayı oluştur** ile ücretli satırlar için bir kez taslak fatura oluşturabilir. Açık bir tamirde **Tamiri iptal et** düğmesini de yalnız onlar kullanabilir.
 - Bir serinin ya da partinin ekranı tamirlerini listeler.

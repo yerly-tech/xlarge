@@ -34,6 +34,7 @@
 "repair.field.qty" = "Menge"
 "repair.field.work" = "Geleistete Arbeit"
 "repair.field.hours" = "Stunden"
+"repair.field.price" = "Stückpreis"
 "repair.field.rate" = "Stundensatz"
 "repair.field.vat" = "MwSt.-Satz"
 "repair.field.position" = "Zeile"

@@ -34,6 +34,7 @@
 "repair.field.qty" = "Quantity"
 "repair.field.work" = "Work done"
 "repair.field.hours" = "Hours"
+"repair.field.price" = "Unit price"
 "repair.field.rate" = "Hourly rate"
 "repair.field.vat" = "VAT rate"
 "repair.field.position" = "Line"

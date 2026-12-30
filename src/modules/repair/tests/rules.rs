@@ -325,12 +325,34 @@ async fn a_delivered_serial_is_under_warranty_and_its_first_line_is_not_charged(
 
 #[tokio::test]
 async fn an_open_repair_shows_what_its_parts_are_expected_to_cost_today() -> Result<()> {
+    let screen =
+        xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/order.toml")).expect("order");
+    let field = |id: &str| {
+        let c = screen
+            .components
+            .iter()
+            .find(|c| c.id == id)
+            .expect("part field");
+        assert_eq!(c.parent.as_deref(), Some("add_part"));
+        assert!(!c.properties.contains_key("checks"));
+        c.properties["field"].as_str().expect("field")
+    };
+    let price = field("part_price");
+    let vat = field("part_vat");
+    let picker = &screen
+        .components
+        .iter()
+        .find(|c| c.id == "part_vat")
+        .expect("vat")
+        .properties;
+    assert_eq!(picker["from"].as_str(), Some("tax.for_sale"));
+    assert_eq!(picker["value"].as_str(), Some("code"));
     let world = ready().await?;
     let order = an_order(&world).await?;
     let with = orders::add_part(
         &world.owner,
         serde_json::from_value(json!({
-            "id": order.id, "version": order.version, "product": "SEAL", "qty": "1", "price": "15", "vat": "KDV20"
+            "id": order.id, "version": order.version, "product": "SEAL", "qty": "1", (price): "15", (vat): "KDV20"
         }))
         .expect("a part"),
     )
@@ -525,6 +547,26 @@ async fn repaired_takes_the_parts_into_production_and_tells_the_books_their_cost
     let done = orders::repair(&world.owner, at(&with.row)).await?;
     assert_eq!(done.row.state, "repaired");
     assert!(done.row.repaired_at.is_some(), "its moment");
+    let screen =
+        xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/order.toml")).expect("order");
+    let path = screen
+        .components
+        .iter()
+        .find(|c| c.id == "invoice")
+        .expect("invoice")
+        .properties["when"]
+        .as_str()
+        .expect("path");
+    let offered = |order| {
+        json!({"order":order})
+            .pointer(path)
+            .and_then(|v| v.as_bool())
+    };
+    assert_eq!(offered(&done), Some(true));
+    xlarge_platform::entitlement::revoke(&world.db, "acme", "invoice").await?;
+    let without = person(&world.db, "acme", "second@example.com", Role::Owner).await?;
+    let hidden = orders::order(&without, &order.id).await?;
+    assert_eq!(offered(&hidden), Some(false));
     assert_eq!(done.row.parts_cost, Some(d("40.00")));
     assert_eq!(on_the_shelf(&world.handle, "SEAL").await?, d("1"));
     assert_eq!(on_the_shelf(&world.handle, "FILTER").await?, d("1"));
