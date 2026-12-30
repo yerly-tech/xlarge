@@ -198,6 +198,9 @@
         "boxes": {
           "$ref": "common_types.json#/$defs/DataBinding"
         },
+        "boxesField": {
+          "type": "string"
+        },
         "children": {
           "$ref": "common_types.json#/$defs/ChildList"
         },

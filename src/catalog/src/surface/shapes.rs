@@ -392,6 +392,15 @@ impl SurfaceDef {
         // one `{ name, label, input, example, checks }` per box and the client
         // draws a `Field` for each. A path no read fills would draw a form with
         // no boxes and no word said, so it is refused here.
+        if let Some(field) = component.properties.get("boxes_field")
+            && (!component.properties.contains_key("boxes")
+                || field.as_str().is_none_or(|s| s.trim().is_empty()))
+        {
+            return Err(format!(
+                "{}: '{}' needs boxes and a field name to send them as a list",
+                self.surface, component.id
+            ));
+        }
         if let Some(boxes) = component.properties.get("boxes") {
             if component.component_type != crate::component::FORM {
                 return Err(format!(

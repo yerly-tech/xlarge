@@ -7,7 +7,7 @@ use crate::model::{
     KeepingBySerial, KeepingInBatches, LocationChange, Moving, NewLocation, NewLot, NewLotEvent,
 };
 
-use super::adjusting::ask_to_adjust;
+use super::adjusting::ask_to_adjust_variant;
 use super::issuing::issue;
 use super::lot_life::{lot_events, record_lot_event};
 use super::lot_status;
@@ -392,18 +392,21 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let moving: Moving = read(input)?;
+                    let variant = variant_asked(&input);
+                    let mut moving: Moving = read(input)?;
+                    moving.lot = xlarge_platform::wire::tidy(moving.lot);
                     // What was asked for, said back as it was typed, so the
                     // screen can show the person what is now waiting.
                     let asked = serde_json::json!({
                         "sku": moving.sku.trim(),
+                        "variant": variant,
                         "lot": moving.lot,
                         "from": moving.from,
                         "to": moving.to,
                         "qty": moving.qty.to_string(),
                         "unit": moving.unit,
                     });
-                    let request = ask_to_adjust(&ctx, moving).await?;
+                    let request = ask_to_adjust_variant(&ctx, moving, variant).await?;
                     let mut answer = asked;
                     answer["request"] = serde_json::json!(request);
                     Ok(answer)

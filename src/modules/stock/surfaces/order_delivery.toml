@@ -55,8 +55,39 @@ label = "stock.action.ship_order"
 variant = "primary"
 action = "stock.ship_order"
 when = "/delivery/shippable"
+unless = "/delivery/consignment"
 after = "screen:sales.order"
 icon = "upload"
+
+[[components]]
+id = "consignment"
+type = "Form"
+parent = "root"
+title = "stock.action.ship_order"
+submit = "stock.ship_order"
+submit_label = "stock.action.ship_order"
+when = "/delivery/consignment"
+after = "screen:sales.order"
+
+[[components]]
+id = "weight"
+type = "Field"
+parent = "consignment"
+field = "weightKg"
+label = "stock.field.weight_kg"
+input = "decimal"
+example = "1.5"
+checks = ["required"]
+
+[[components]]
+id = "parcels"
+type = "Field"
+parent = "consignment"
+field = "parcels"
+label = "stock.field.parcels"
+input = "number"
+example = "2"
+checks = ["required"]
 
 [[components]]
 id = "lines"

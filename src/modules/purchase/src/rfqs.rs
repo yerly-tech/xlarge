@@ -204,6 +204,18 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Rfq> {
         orderable: row.state == "awarded" && row.purchase_order.is_none(),
         mailable: row.state == "open",
         comparison: compared(&row, &extras, &quotes),
+        price_boxes: extras
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                serde_json::json!({
+                    "name": format!("linePrices.{index}"),
+                    "label": line.name,
+                    "input": "decimal",
+                    "checks": ["required"],
+                })
+            })
+            .collect(),
         quotes,
         row,
     })

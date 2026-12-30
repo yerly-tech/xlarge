@@ -473,6 +473,9 @@ pub struct Rfq {
     /// Each line against each offer: the header product first, then the
     /// further lines. The cheapest of a line is worked out, never stored.
     pub comparison: Vec<LineQuote>,
+    /// A unit price for each further product in request order.
+    #[serde(default)]
+    pub price_boxes: Vec<serde_json::Value>,
     /// The cheapest offer's supplier and price, worked out.
     pub cheapest_name: Option<String>,
     pub cheapest_price: Option<Decimal>,

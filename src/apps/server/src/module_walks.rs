@@ -3,6 +3,7 @@
 
 use crate::walk_helpers::*;
 
+pub(crate) mod forms;
 mod halves;
 mod paid;
 mod terms;

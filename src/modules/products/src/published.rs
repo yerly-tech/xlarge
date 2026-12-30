@@ -31,8 +31,9 @@ pub use crate::gs1::Barcode;
 pub use barcode::{by_sku_or_barcode, read_barcode};
 pub use filters::{FilterAxis, FilterValue, carrying, filter_axes};
 pub use lookup::{
-    Accounts, Brought, ProductRef, accounts_of, bring, by_id, by_sku, catalogue, category_exists,
-    category_of, customs_code_of, kind_of, unit_code,
+    Accounts, Brought, ProductRef, Tracking, accounts_of, bring, by_id, by_sku, catalogue,
+    category_exists, category_of, customs_code_of, kind_of, tracking_fields, tracking_of,
+    unit_code,
 };
 pub use shop::{
     MatrixAxis, MatrixGrid, MatrixValue, ShopAxis, ShopValue, ShopVariant, Showroom, for_shop,

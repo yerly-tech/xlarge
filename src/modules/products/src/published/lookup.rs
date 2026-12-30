@@ -54,6 +54,51 @@ pub async fn by_sku(handle: &Handle, sku: &str) -> Result<Option<ProductRef>> {
     Ok(found.into_iter().next())
 }
 
+/// Stock's tracking flags on a product. Both are absent without stock.
+#[derive(Debug, Deserialize, SurrealValue)]
+pub struct Tracking {
+    pub batches: bool,
+    pub serials: bool,
+    pub service: bool,
+}
+
+pub async fn tracking_of(handle: &Handle, product: &str) -> Result<Option<Tracking>> {
+    handle
+        .conn()
+        .query(
+            "SELECT stock_lot_tracked ?? false AS batches, stock_serial_tracked ?? false AS serials,
+                    kind = 'service' AS service FROM type::record('product', $id)",
+        )
+        .bind(("id", product.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)
+}
+
+/// Only SKUs with a batch or a non-default variant need another box.
+/// The picker can search beyond its first page, so the flags cover those too.
+pub async fn tracking_fields(handle: &Handle) -> Result<serde_json::Value> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE sku FROM product WHERE stock_lot_tracked = true OR stock_serial_tracked = true;
+             SELECT VALUE product.sku FROM product_variant WHERE combination_key != '' AND archived = false",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let batches: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let variants: Vec<String> = response.take(1).map_err(AppError::from)?;
+    let mut fields = serde_json::json!({});
+    for sku in batches {
+        fields[sku]["lot"] = true.into();
+    }
+    for sku in variants {
+        fields[sku]["variant"] = true.into();
+    }
+    Ok(fields)
+}
+
 /// The code of the unit a product is counted in, as a document writes it
 /// beside a quantity: a quote's line (spec 013).
 pub async fn unit_code(handle: &Handle, id: &str) -> Result<Option<String>> {

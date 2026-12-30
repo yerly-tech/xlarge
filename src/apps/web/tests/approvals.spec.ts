@@ -101,6 +101,34 @@ async function countTwoMore(page: Page, sku: string) {
   await page.getByLabel(text("stock.field.qty")).fill("2");
 }
 
+test("a single stocktake difference asks for a batch only for a tracked product", async ({ page }) => {
+  const owner = await signIn(page);
+  const text = await labels(page);
+  const plain = await aShelfOfTen(page, owner);
+  const sku = `BATCH-${unique()}`;
+  for (const call of [
+    { action: "products.create", context: { sku, name: "A batch", unit: "KG" } },
+    { action: "stock.keep_in_batches", context: { sku, batches: true } },
+    { action: "stock.find_or_create_lot", context: { sku, code: "LOT-A" } },
+  ]) {
+    const done = await act(page, owner, call.action, call.context);
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+  }
+  const asker = await aManager(page, owner, "batch");
+  await signInAs(page, asker);
+  await countTwoMore(page, plain);
+  const lot = page.getByLabel(text("stock.field.lot"), { exact: true });
+  await expect(lot).toHaveCount(0);
+  await page.getByLabel(text("stock.field.product")).selectOption({ label: sku });
+  await expect(lot).toBeVisible();
+  await page.getByRole("button", { name: text("action.next") }).click();
+  await expect(page.getByRole("alert")).toContainText(text("field.required"));
+  await lot.fill("LOT-A");
+  await page.getByRole("button", { name: text("action.next") }).click();
+  await page.getByRole("button", { name: text("stock.action.ask_to_adjust") }).click();
+  await expect.poll(async () => (await waitingFrom(page, owner, asker.email)).length).toBe(1);
+});
+
 test("a stocktake difference says it will be asked for, before it is sent", async ({ page }) => {
   const owner = await signIn(page);
   const text = await labels(page);

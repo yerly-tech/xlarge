@@ -625,11 +625,23 @@ function Form(props: {
                 Object.entries(explicit).map(([key, raw]) => [key, value(raw, props.ctx)]),
               )
             : {};
+        const answers = withDefaults(fields, props.ctx.draft(), props.ctx.model());
+        // Some actions take one value per row, in read order. Pack the
+        // checked, localised values, keeping a place even for an empty box.
+        const boxesField = p().boxesField;
+        if (typeof boxesField === "string" && boxesField !== "") {
+          answers[boxesField] = boxes().map((box) => {
+            const key = String(box.properties?.field);
+            const answer = answers[key] ?? null;
+            delete answers[key];
+            return answer;
+          });
+        }
         const held: Record<string, unknown> = {
           ...given,
           ...(typeof subject === "object" && subject !== null ? subject : {}),
           ...(readThen ? { ...readThen, ...ownWrites(readThen) } : readAt(p(), props.ctx)),
-          ...withDefaults(fields, props.ctx.draft(), props.ctx.model()),
+          ...answers,
         };
         // A chosen variant is sold by its own code. The box keeps what was
         // typed, so a second look still shows the product (spec 187).
