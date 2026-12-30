@@ -9,7 +9,7 @@ asks = ["wie erfasse ich eine Reparatur", "ist diese Einheit noch in der Garanti
 Eine Reparatur ist ein Produkt, das ein Kunde gebracht hat, und eine Einheit davon, wenn sie eine Seriennummer oder Charge hat: der Fehler, Ersatzteile und Arbeit, einmal repariert und einmal berechnet.
 
 ## Eine Reparatur eröffnen
-1. Öffnen Sie im Menü unter **Vertrieb** die **Reparaturen** und klicken Sie auf **Neue Reparatur**.
+1. Öffnen Sie unter **Kaufmännisch** die **Reparaturen** und klicken Sie auf **Neue Reparatur**.
 2. Geben Sie den **Produkt**code und die **Seriennummer oder Charge** der Einheit ein, wählen Sie den **Kunden** und beschreiben Sie den Fehler.
 3. Wurde die Einheit an diesen Kunden geliefert, zeigt die Reparatur ihre Garantie: ab dem Liefertag für die Garantiemonate des Produkts. Solange sie in der Garantie ist, beginnen neue Zeilen unberechnet.
 
@@ -20,6 +20,5 @@ Eine Reparatur ist ein Produkt, das ein Kunde gebracht hat, und eine Einheit dav
 4. Klicken Sie auf **Repariert**. Die Teile verlassen das Regal, die Buchhaltung erfährt ihre Kosten, und die Reparatur bleibt danach, wie sie war.
 
 ## Gut zu wissen
-- **Rechnung erstellen** macht aus den berechneten Zeilen einer abgeschlossenen Reparatur einmal einen Rechnungsentwurf für den Kunden.
-- Ein Angebot an den Kunden nennt die berechneten Zeilen und geht einmal hinaus; bis zur Annahme bleibt die Reparatur selbst unverändert. Ein ausgebautes Teil geht zurück ins Regal oder in den Ausschuss. Das Produkt kommt einmal ins Regal und geht einmal zurück.
+- Nach der Reparatur kann ein Manager oder der Inhaber mit **Rechnung erstellen** einmalig einen Entwurf für die kostenpflichtigen Positionen anlegen. Nur sie können bei einer offenen Reparatur **Reparatur stornieren** wählen.
 - Die Seite einer Seriennummer oder Charge listet ihre Reparaturen.

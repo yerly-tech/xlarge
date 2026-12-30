@@ -19,4 +19,4 @@ asks = ["preste koşu başlatmak", "hat neden durdu", "bu haftaki OEE'miz ne", "
 ## Bilmekte yarar var
 - Bir iş merkezinin planlanan dakikası, günlük dakikasının dönemin hafta içi günleriyle çarpımıdır.
 - Durum kaydı hiç değişmez ya da silinmez; bir yanlış, durumu yeniden yazarak düzeltilir.
-- Nedenler sahibinindir, **Duruş ve fire nedenleri**'nde: beşi çalışma alanıyla gelir, diğerleri eklenir ve kaldırılır.
+- Her şirketin nedenleri ayrıdır. Yönetici veya çalışma alanı sahibi **Sistem** altında **Duruş ve fire nedenleri**'ni açarak neden ekleyebilir veya arşivleyebilir.

@@ -12,11 +12,11 @@ Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir ku
 1. **Ticari** altında **Ödeme**'yi açın.
 2. **Demo**'yu yalnızca çalışma alanı denemedeyken **Demoyu kaydet** ile açın.
 3. **Havale**'yi **Havaleyi kaydet** ile açın. Bir **Para birimi** ve şirketinizin banka hesaplarından birinin **IBAN**'ını seçin. Her şirket kendi IBAN'ını, para birimi başına bir tane adlandırır.
-4. **iyzico** için **API anahtarı** ve **Sır** yazın, sonra **iyzico'yu kaydet**. İkisini sonra boş bırakmak, saklı çifti tutar.
-5. **PayTR** için PayTR mağaza panelindeki Bilgi sayfasından **Mağaza no**, **Mağaza parolası** ve **Mağaza gizli anahtarı** değerlerini yazın, sonra **PayTR'yi kaydet**. Parolayı ve gizli anahtarı sonra boş bırakmak, saklı olanları tutar.
+4. **iyzico** için **Açık**'ı işaretleyin. **API anahtarı** ve **Sır** değerlerini girip **iyzico'yu kaydet**'e tıklayın. Sonraki değişikliklerde ikisini boş bırakırsanız kayıtlı değerler korunur.
+5. **PayTR** için **Açık**'ı işaretleyin. PayTR mağaza panelindeki Bilgi sayfasından mağaza numarasını, parolayı ve gizli anahtarı girin. **PayTR'yi kaydet**'e tıklayın. Sonraki değişikliklerde parolayı ve anahtarı boş bırakırsanız kayıtlı değerler korunur.
 6. Aynı ekrandaki **PayTR bildirim adresi**ni PayTR mağaza panelindeki Bildirim URL alanına kopyalayın. PayTR bir ödeme bitince bu adresi çağırır.
 7. **Canlı** kapalıyken bir faturayı kendiniz ödeyin. Sayfa bunun test olduğunu söyler ve para çekilmez. PayTR mağazanızı canlıya geçirince **Canlı**'yı açıp kaydedin.
-8. Tahsilat için faturayı ya da gönderdiğiniz bir teklifi açın, **PayTR ödeme bağlantısı aç** düğmesine basın ve **Ödeyenin sayfası**nı müşterinize gönderin.
+8. Kesilmiş ve borcu kalan bir faturayı veya gönderdiğiniz bir teklifi açın. **PayTR ödeme bağlantısı aç**'a tıklayıp **Ödeyenin sayfası**'nı müşterinize gönderin.
 
 ## Bilmekte fayda var
 - Anahtar, sır ve PayTR gizli anahtarı mühürlenir. Ekran, dışa aktarma ve günlük onları göstermez. **Sır saklı** yalnızca birinin durduğunu söyler.

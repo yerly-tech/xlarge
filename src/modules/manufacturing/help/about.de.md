@@ -9,6 +9,7 @@ asks = ["wie lege ich fest, woraus ein Produkt besteht", "wie fertige ich Ware a
 Eine Stückliste sagt, woraus ein Produkt besteht und wie: seine Komponenten für einen Lauf, der so viele ergibt, und seine Arbeitsgänge, jeder an einem Arbeitsplatz für so viele Minuten. Ein Fertigungsauftrag fertigt so viele des Produkts nach seiner Stückliste.
 
 ## Einrichten
+Manager oder Inhaber richten Arbeitsplätze und Stücklisten ein. Sie können Aufträge anlegen, bestätigen, teilen, zusammenlegen und stornieren.
 1. Öffnen Sie im Menü unter **Tagesgeschäft** die **Arbeitsplätze** und legen Sie jeden mit seinen Kosten je Stunde an.
 2. Öffnen Sie **Stücklisten**, klicken Sie auf **Neue Stückliste** und geben Sie den Code des Produkts, einen Namen und wie viel **Ein Lauf ergibt** an.
 3. Auf der Seite der Stückliste **Komponente hinzufügen** mit Code und wie viel **Ein Lauf braucht**, und **Arbeitsgang hinzufügen** an einem Arbeitsplatz für so viele Minuten.
@@ -22,7 +23,7 @@ Eine Stückliste sagt, woraus ein Produkt besteht und wie: seine Komponenten fü
 - Abschließen nimmt die Komponenten vom Lagerort des Auftrags und legt die gefertigte Ware dorthin, in eigener Charge, wenn das Produkt in Chargen geführt wird, zu ihren Kosten: die Komponenten zu ihrem Durchschnitt plus die Minuten der Arbeitsgänge zu den Kosten ihrer Arbeitsplätze.
 - Die Buchhaltung erfährt, was die Arbeitsgänge hinzugefügt haben. Eine Komponente, die das Regal nicht hat, verhindert den Abschluss, und nichts bewegt sich.
 - Ein fertiger Auftrag kann **zerlegt** werden. Die Ware verlässt das Lager und die Komponenten kehren in den Chargen zurück, aus denen sie kamen. Die Buchung der Arbeitsgänge wird einmal um denselben Betrag zurückgebucht. Die Komponentenbewegungen tragen keinen Wert. Nebenprodukte bleiben, wo sie sind.
-- Ein Entwurf lässt sich in zwei Entwürfe **teilen**, deren Mengen sich addieren, oder zwei Entwürfe derselben Stückliste am selben Lagerort lassen sich **zusammenlegen** und der andere wird storniert. Ein bestätigter Auftrag wird abgelehnt, weil seine Kopie festliegt. Der Auftrag zeigt jede Komponente gegen den Bestand am Lagerort.
+- Mit **Teilen** teilen Sie einen Entwurf, mit **Zusammenlegen** verbinden Sie zwei Entwürfe mit derselben Stückliste am selben Lagerort. Der Auftrag zeigt den Bestand je Komponente.
 - Die Seite des Produkts zeigt die Stücklisten, die es fertigen, und die, die es verwenden.
 
 ## Der Chargenbericht

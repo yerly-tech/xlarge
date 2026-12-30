@@ -20,6 +20,5 @@ A repair is a product a customer brought in, and one unit of it where it has a s
 4. Click **Repaired**. The parts leave the shelf and the books are told what they cost; the repair is then kept as it was.
 
 ## Good to know
-- **Make the invoice** turns a repaired order's charged lines into an invoice draft for the customer, once.
-- A quote to the customer lists the charged lines and is sent once; until they accept it, the repair itself is unchanged. A part taken off goes back to a shelf or to scrap. The product is received onto the shelf once and sent back once.
+- A manager or the owner can click **Make the invoice** once after the repair. This creates a draft for the chargeable lines. Only they can use **Cancel the repair** on an open repair.
 - A serial's or batch's screen lists its repairs.

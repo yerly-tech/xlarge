@@ -12,11 +12,11 @@ A workspace takes a payment on a quote, an invoice, a shop cart or a public cour
 1. Open **Payment** under **Commercial**.
 2. Turn **Demo** on only while the workspace is on a trial, with **Save Demo**.
 3. Turn **Bank transfer** on with **Save bank transfer**. Pick a **Currency** and an **IBAN** of one of your company's bank accounts. Each company names its own IBAN, one per currency.
-4. For **iyzico**, type the **API key** and the **Secret**, then **Save iyzico**. Leave both empty later to keep the pair already stored.
-5. For **PayTR**, type the **Store number**, the **Merchant key** and the **Merchant salt** from the Information page of PayTR's merchant panel, then **Save PayTR**. Leave the key and the salt empty later to keep the ones already stored.
+4. For **iyzico**, tick **On**, enter the **API key** and **Secret**, then click **Save iyzico**. Leave both fields empty later to keep the saved values.
+5. For **PayTR**, tick **On**. Enter the store number, merchant key and salt from the Information page in PayTR’s merchant panel. Click **Save PayTR**. Leave the key and salt empty later to keep them.
 6. Copy the **Address for PayTR's notice** from the same screen into the notification address (Bildirim URL) in PayTR's merchant panel. PayTR calls it when a payment ends.
 7. Pay one invoice yourself while **Live** is off. The page says it is a test and no money is taken. When PayTR has switched your store to live, turn **Live** on and save.
-8. To be paid, open the invoice, or a quote you have sent, press **Open a PayTR pay link** and send the **Page for the payer** to your customer.
+8. Open an issued invoice with money still due or a quote you’ve sent. Click **Open a PayTR pay link** and send the **Page for the payer** to your customer.
 
 ## Good to know
 - The key, the secret and PayTR's salt are sealed. The screen, a takeout and the log do not show them. **Secret kept** says only that one is there.

@@ -20,6 +20,5 @@ Tamir, bir müşterinin getirdiği ürün ve seri ya da partisi varsa onun bir b
 4. **Onarıldı**'ya tıklayın. Parçalar raftan düşer ve muhasebeye maliyetleri bildirilir; tamir artık olduğu gibi kalır.
 
 ## Bilmekte yarar var
-- **Faturayı oluştur**, onarılmış bir tamirin yansıtılan satırlarını müşteri için bir fatura taslağına bir kez çevirir.
-- Müşteriye giden teklif yansıtılan satırları bir kez taşır; kabul edilene kadar tamirin kendisi değişmez. Sökülen parça rafa ya da hurdaya gider. Ürün rafa bir kez alınır ve bir kez geri verilir.
+- Tamir bitince yönetici veya çalışma alanı sahibi **Faturayı oluştur** ile ücretli satırlar için bir kez taslak fatura oluşturabilir. Açık bir tamirde **Tamiri iptal et** düğmesini de yalnız onlar kullanabilir.
 - Bir serinin ya da partinin ekranı tamirlerini listeler.

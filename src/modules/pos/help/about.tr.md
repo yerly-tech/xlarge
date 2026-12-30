@@ -10,11 +10,12 @@ Tezgâh satışı tek adımda yapılır: müşterinin aldıklarını eklersiniz,
 
 ## Nasıl yapılır
 1. Bir kez, yönetici **Ticari** altında **Kasalar**'dan bir kasa ekler: adı ve sattığı raf.
-2. **Tezgâh satışları**'nda **Satış başlat**'a tıklayın ve kasayı seçin; müşteriyi yalnız satış birine yapılıyorsa seçin.
-3. Her ürünün kodunu yazın ya da okutun, miktarını girin ve **Ekle**'ye tıklayın. Fiyat ürünün liste fiyatıdır.
-4. **Ödemeyi al**'a tıklayın, **Nakit**, **Kart** ya da ikisiyle ödeneni yazın ve onaylayın. Satış numaralanır, varsa para üstü gösterilir.
-5. Satıştan **80 mm fişi yazdır** ya da **A4 yazdır**. Sayfada satışın numarası, satırları, orana göre KDV ve ödemeler vardır. Mali fiş değildir.
-6. Faturalama açıkken ve satış bir müşteri adıyla yapılmışsa **Fatura kes**, satışın satırlarıyla e-Arşiv taslağı yazar; satış bunu zaten ödemiştir. Yurt dışındaki ya da e-fatura kullanan müşteri reddedilir: o faturayı fatura ekranından yazın. Satış başına bir fatura.
+2. **Tezgâh satışları**'nda kasanın oturumu kapalıysa **Oturumu aç**'a tıklayın. Kasayı seçip **Açılış nakdi**'ni girin.
+3. **Satış başlat**'a tıklayıp kasayı seçin. Müşteri seçmek isteğe bağlıdır.
+4. Her ürünün kodunu yazın ya da okutun, miktarını girin ve **Ekle**'ye tıklayın. Fiyat ürünün liste fiyatıdır.
+5. **Ödemeyi al**'a tıklayın, **Nakit**, **Kart** ya da ikisiyle ödeneni yazın ve onaylayın. Satış numaralanır, varsa para üstü gösterilir.
+6. Satıştan **80 mm fişi yazdır** ya da **A4 yazdır**. Sayfada satışın numarası, satırları, orana göre KDV ve ödemeler vardır. Mali fiş değildir.
+7. Faturalama açıkken ve satış bir müşteri adıyla yapılmışsa **Fatura kes**, satışın satırlarıyla e-Arşiv taslağı yazar; satış bunu zaten ödemiştir. Yurt dışındaki ya da e-fatura kullanan müşteri reddedilir: o faturayı fatura ekranından yazın. Satış başına bir fatura.
 
 ## Bilmekte fayda var
 - Liste fiyatı ya da KDV oranı olmayan ürün burada satılamaz; önce ürünün üzerinde belirleyin.
@@ -24,9 +25,9 @@ Tezgâh satışı tek adımda yapılır: müşterinin aldıklarını eklersiniz,
 
 - Kasa yalnız bir oturumda açıktır: açılışta sayılan nakit, satışlar, sonra sayılan nakit. Her kasanın tek oturumu olur; kapanan oturumun Z raporu değişmez.
 - Nakit, kart ve havale ödemeyi paylaşabilir; toplamı tutmaları gerekir ve para üstü nakitten verilir.
-- Bir satıra ya da fişin tamamına kasanın kasiyer sınırına kadar indirim verilebilir; üstünde yöneticiye sorulur.
+- Tek satır veya tüm fiş için **İndirim ver**’e tıklayın. Kasa sınırını (yeni kasalarda %0) aşan indirimler onay ister. Çalışma alanı sahibi **Sistem** altında **Onay kademeleri**’nde **Kasa indirimi** için kademe ekleyene kadar bu indirimler reddedilir.
 - PINi olan kasiyer kasaya onunla giriş yapar ve fiş kasiyerin adını yazar. Beş yanlış deneme PINi on beş dakika kilitler.
-- Kasanın hızlı tuşları, düğme olarak tuttuğu ürünlerdir.
-- Fiş çalışma alanının dilinde basılır: Türkçe, İngilizce ya da Almanca.
+- **Hızlı tuşlar** ürün kodlarını ve adlarını listeler. Ürün eklemek için kodu yazın veya tarayın.
+- Fiş ekran dilinizde basılır.
 - Tezgâh kiosku masası olmayan menüdür. Misafir burada ya da paket seçer, ödeme bağıyla ya da kasada öder ve bir sipariş numarası alır. Sipariş personeli bekler. Ekran doksan saniye dokunulmazsa başa döner.
 - Bir satışın ödeme bağı açıkken ya da iptal edilmeden süresi dolmuşken satış bekletilir: satır eklenmez ya da çıkarılmaz, indirim ya da bahşiş verilmez, hesap bölünmez. Misafir bağın gösterdiği tutarı ödüyor. Bağ iptal edilince satış yeniden değiştirilebilir.

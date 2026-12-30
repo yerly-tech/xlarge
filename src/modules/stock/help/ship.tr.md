@@ -12,7 +12,7 @@ Onaylanan bir satış siparişi için stok, raflardaki malı ayırır ve bir top
 1. Siparişi **Satış siparişleri** listesinden açın. **Ayrılan ve sevk edilen** kartında her satırın **Sipariş**, **Ayrılan**, **Sevk edilen** ve **Sevk edilecek** miktarları görünür.
 2. Onaydan sonra rafa yeni mal geldiyse **Boştakini ayır**'a tıklayarak siparişe ayrılanı tamamlayın.
 3. Toplama listesi hangi partiden, hangi raftan ne kadar alınacağını gösterir. Malı buna göre toplayın.
-4. **Toplama listesini sevk et**'e tıklayıp **Evet, devam et** deyin.
+4. Siparişte taşıyıcı varsa **Ağırlık (kg)** ve **Koli** alanlarını doldurun. **Toplama listesini sevk et**'e, ardından **Evet, devam et**'e tıklayın.
 5. Yazılan irsaliye kartta listelenir. Açmak için tıklayın ve **İndir** ile PDF olarak alın.
 6. Bütün irsaliyeler için menüde **Ticari** altında **İrsaliyeler**'i açın.
 
@@ -22,4 +22,4 @@ Onaylanan bir satış siparişi için stok, raflardaki malı ayırır ve bir top
 - Bir satır için kalan ihtiyacından fazlası sevk edilmez. Eksik kalan, mal geldiğinde ayrı bir sevkle gönderilebilir.
 - İrsaliye IRS-2026-0001 gibi numaralanır, bir kez yazılır ve değişmez.
 - Malı sevk edilmiş sipariş iptal edilemez.
-- Taslak bir siparişe taşıyıcı bir nakliye satırı ekler, bir kez. Ücret kuralı yoksa satır o ürünün liste fiyatını alır. Kural sabit ücret, gram olarak ağırlık dilimi, kuruş olarak tutar dilimi ya da bir tutarın üstünde bedavadır: bu fiyat satırdır, tam kuruş, ve sipariş onaylanmadan satırları değişince yeniden hesaplanır. İrsaliye taşıyıcıyı, takip numarasını, ağırlığı ve koli sayısını gösterir. Takip numarası yurt içi taşıyıcı istemcisinden gelir ve bu istemci dışarıya bağlanmaz.
+- Taslakta **Nakliye satırını ekle** taşıma ücretini bir kez ekler. Ücret kuralı yoksa liste fiyatı geçerlidir. Kurallar henüz ekrandan ayarlanamaz. İrsaliyede taşıyıcı, ağırlık, koli sayısı ve deneme amaçlı takip numarası görünür. Taşıyıcıya talep gitmez.

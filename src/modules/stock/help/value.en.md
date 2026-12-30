@@ -19,5 +19,5 @@ The **Stock value** screen lists every product in stock on a day with what is on
 - Goods that arrived with no price are counted at nothing and said so, never shown as free.
 - A delivery note tells the books what it cost at the average of its moment, in the same step that writes it (621 against 153). Goods back from a customer onto a shelf put their cost back.
 - The books hold this from the day this version reached your workspace. Deliveries and receipts before it are not posted after the fact: what was on the shelves then is the opening entry your accountant writes.
-- Stocktake differences, scrap, and goods received by hand from no supplier do not reach the books yet; they wait for the accountant's answer.
+- Approved stocktake differences and scrap are posted at cost. A manual receipt without a supplier or an ordinary issue to scrap makes no entry.
 - The management overview shows the value at the end of its period against the end of the period before.

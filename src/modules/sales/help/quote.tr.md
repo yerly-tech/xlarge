@@ -22,7 +22,7 @@ Teklif, bir müşteriye ne sunduğunuzu satır satır ve tek bir para biriminde 
 - İsteğe bağlı bir satır teklifte görünür ve siz ya da müşteri ekleyene kadar toplama girmez. Sipariş yalnızca toplama giren satırları kopyalar.
 - Bir teklif şablonu taslağın satırlarını doldurur. Notu ve geçerlilik gün sayısı, teklifte henüz boşsa yazılır.
 - Taslağa yüklenen ek PDF sayfaları, belirlediğiniz sırayla basılı teklifin sonuna eklenir. Gönderilmiş teklif, o anki sayfalarını korur.
-- Gönderilmiş ya da reddedilmiş bir teklifi değiştirmek için **Revize et**'e tıklayın: yeni bir taslak açılır, eskisi **Revize edildi** olur. Kabul edilmiş teklif revize edilmez.
+- **Revize et** yeni bir taslak açar. Gönderilmiş teklif **Revize edildi** olur. Reddedilmiş teklif **Reddedildi** olarak kalır. Kabul edilmiş teklif revize edilemez.
 - Teklif kabul edildiğinde sahip ve yöneticilere haber verilir; **Siparişe çevir** onu bir kez satış siparişine çevirir.
 - Bir satış ekibi, lideri ve üyeleriyle birlikte teklife yazılabilir. Teklif ekranı ekibin adını gösterir.
 - Bir satırın marjı, net tutarından maliyeti düşülmüş halidir, para biriminin en küçük biriminin tam sayısı olarak. Maliyet yoksa ya da teklif başka bir para birimindeyse marj Bilinmiyor'dur, asla 0 değil. Sıfır, satırın maliyetine satıldığı anlamına gelir.

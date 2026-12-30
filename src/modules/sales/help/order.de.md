@@ -17,7 +17,7 @@ Ein Kundenauftrag hält fest, was der Kunde geliefert haben möchte. Er entsteht
 6. Für einen Auftrag, der entfällt, klicken Sie auf **Auftrag stornieren**.
 
 ## Gut zu wissen
-- Ein Auftrag ohne Positionen kann nicht bestätigt werden. Danach bleiben Kunde, Währung, Notiz und Verkäufer. Eine neue Zeile kann noch hinzukommen, und deren Umsatzsteuer kann sich ändern. Menge, Preis und der Rest bleiben, wie bestätigt. Ein stornierter Auftrag ändert sich nicht. Ein Auftrag, der schon eine Rechnung hat, behält seine Zeilen, einschließlich der Umsatzsteuer.
+- Ein Auftrag braucht mindestens eine Position zur Bestätigung. Danach können Sie hier keine Position hinzufügen. Bis zur Rechnung können Sie eine Position öffnen und die **MwSt.** ändern. Ein stornierter Auftrag lässt sich nicht ändern.
 - Bei der Bestätigung wird für jedes Lagerprodukt so viel reserviert, wie frei ist; an fehlendem Bestand scheitert die Bestätigung nie. Die Karte **Reserviert und geliefert** zeigt, was reserviert und geliefert ist.
 - Ein Auftrag mit bereits gelieferter Ware kann nicht storniert werden. Die Reservierungen eines stornierten Auftrags werden wieder frei.
 - Ein Angebot wird nur einmal zum Auftrag.
