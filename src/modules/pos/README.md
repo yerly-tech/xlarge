@@ -101,7 +101,8 @@ PIN signs in to the till, and the session and each receipt carry who it was.
 - The customer display is a second screen of the till's current sale, read-only,
   followed so the lines and the total update live.
 - A draft can hold the payment module's pay link for the order total. The till
-  shows that link as a QR code. The sale closes when the payment is paid; a
+  shows the workspace's PayTR page as a QR code. A trial can settle Demo
+  at the counter. The sale closes when the payment is paid. A
   cancelled or expired link leaves the sale open (`pos.open_pay_link`,
   `pos.settle_pay`).
 - A counter kiosk is that menu with no table (`pos.open_kiosk`, `/kiosk/{code}`).

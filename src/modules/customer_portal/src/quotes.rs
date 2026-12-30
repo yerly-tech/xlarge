@@ -60,6 +60,7 @@ pub struct PortalQuote {
     #[serde(flatten)]
     pub quote: QuoteForCustomer,
     pub decidable: bool,
+    pub instructions: Option<String>,
     /// Sent and valid, but nowhere to send a code: ask the laboratory.
     pub ask_the_laboratory: bool,
 }
@@ -136,6 +137,7 @@ async fn portal_quote(ctx: &Ctx, quote: QuoteForCustomer, partner: &str) -> Resu
         .await?
         .is_some();
     Ok(PortalQuote {
+        instructions: None,
         decidable: quote.open && on_file,
         ask_the_laboratory: quote.open && !on_file,
         quote,
@@ -171,7 +173,12 @@ pub async fn quote(ctx: &Ctx, about: AboutQuote) -> Result<PortalQuote> {
         &ctx.today().to_string(),
     )
     .await?;
-    portal_quote(ctx, found, &partner).await
+    let mut view = portal_quote(ctx, found, &partner).await?;
+    if view.quote.state == "accepted" {
+        view.instructions =
+            xlarge_module_sales::published::quote_instructions(ctx, &id, &partner).await?;
+    }
+    Ok(view)
 }
 
 /// Make a code for deciding one quote and mail it to the address on file.

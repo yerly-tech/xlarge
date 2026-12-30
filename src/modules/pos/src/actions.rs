@@ -234,8 +234,11 @@ pub fn definitions() -> Vec<ActionDef> {
                     let sale = counter::sale(&ctx, &at.id).await?;
                     let linked = crate::pay::payable(&ctx).is_ok();
                     let mut value = out(&sale)?;
-                    value["canOpenLink"] =
-                        (linked && sale.draft && !sale.row.lines.is_empty()).into();
+                    let available = crate::pay::available(&ctx, &sale).await?;
+                    value["canOpenLink"] = available.into();
+                    value["noPayment"] =
+                        (sale.draft && !sale.row.lines.is_empty() && !sale.pay_open && !available)
+                            .into();
                     value["canSettle"] = (linked && sale.can_settle).into();
                     value["editable"] = sale.editable.into();
                     value["canSms"] =

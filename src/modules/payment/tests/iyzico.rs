@@ -319,5 +319,57 @@ async fn a_signed_notice_finishes_one_payment_and_another_workspace_cannot_use_t
     assert_eq!(kept.state, "done");
     assert_eq!(kept.refunded_kurus, 0);
     assert_eq!(kept.version, done.version);
+
+    // An older ticket page can finish after its seat has been released.
+    let seat = engine::begin(&a, "iyzico", "event", "old-seat", 1500, "TRY").await?;
+    engine::checkout(&a, &seat.id, payer_of(Fake::buyer()), CALLBACK).await?;
+    let late = NoticeIn {
+        signature: Some(fake.webhook_header("CHECKOUT_FORM_AUTH", "pay-2", &seat.id, "SUCCESS")),
+        event_type: "CHECKOUT_FORM_AUTH".into(),
+        payment_id: "pay-2".into(),
+        token: fake.token_for(&seat.id),
+        conversation_id: seat.id.clone(),
+        status: "SUCCESS".into(),
+    };
+    assert!(
+        xlarge_platform::db::stopped_after(
+            |s| s.contains("provider_payment_id = $payment"),
+            engine::webhook(&a, late)
+        )
+        .await
+        .is_none()
+    );
+    let listed = engine::look_at(&a).await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].order, seat.id);
+    assert_eq!(listed[0].why, "payment.ticket_unconfirmed");
+
+    let booth = engine::begin(&a, "iyzico", "event_booth", "released", 1500, "TRY").await?;
+    engine::checkout(&a, &booth.id, payer_of(Fake::buyer()), CALLBACK).await?;
+    engine::webhook(
+        &a,
+        NoticeIn {
+            signature: Some(fake.webhook_header(
+                "CHECKOUT_FORM_AUTH",
+                "pay-3",
+                &booth.id,
+                "SUCCESS",
+            )),
+            event_type: "CHECKOUT_FORM_AUTH".into(),
+            payment_id: "pay-3".into(),
+            token: fake.token_for(&booth.id),
+            conversation_id: booth.id.clone(),
+            status: "SUCCESS".into(),
+        },
+    )
+    .await?;
+    let listed = engine::look_at(&a).await?;
+    assert!(
+        listed
+            .iter()
+            .any(|row| row.order == booth.id && row.why == "payment.booth_unconfirmed")
+    );
+    engine::dealt_with(&a, &booth.id).await?;
+    assert_eq!(engine::look_at(&a).await?.len(), 1);
     Ok(())
 }

@@ -210,3 +210,24 @@ async fn a_package_nobody_names_is_refused() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn credits_decline_a_provider_without_a_page_before_purchase() -> Result<()> {
+    let (handle, ctx) = ready().await?;
+    handle
+        .conn()
+        .query("CREATE payment_provider:iyzico SET kind='iyzico',enabled=true,live=false")
+        .await?
+        .check()?;
+    let result = credits::buy(
+        &ctx,
+        Buy {
+            credits: xlarge_module_partners::published::PACKAGES[0].credits,
+            provider: "iyzico".into(),
+        },
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(credits::shown(&ctx).await?.purchases.is_empty());
+    Ok(())
+}

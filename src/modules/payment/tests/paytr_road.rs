@@ -640,6 +640,15 @@ async fn money_the_invoice_did_not_take_is_listed_until_it_is_recorded() -> Resu
         ["payment.unrecorded.more_than_open"]
     );
 
+    let input = json!({"invoice":road.invoice});
+    assert!(!engine::offers(road.ctx(), &input).await?.paytr);
+    assert_eq!(
+        engine::open_paytr_link(road.ctx(), &road.invoice)
+            .await
+            .unwrap_err()
+            .code,
+        "payment.invoice_waiting"
+    );
     road.void_what_is_paid().await?;
     assert_eq!(road.told(&fake::paid(&order, AMOUNT)).await?, Said::Before);
     assert!(road.unplaced().await?.is_empty());
@@ -664,12 +673,10 @@ async fn a_test_s_payment_is_voided_on_the_invoice() -> Result<()> {
     assert_eq!(road.told(&fake::paid(&order, AMOUNT)).await?, Said::Before);
     let owed = invoices::get(&road.ready.handle, &road.invoice).await?;
     assert_eq!(owed.open, 1200.into());
-    // The link is this invoice's one, and is used.
+    // A new link collects the balance. The old link stays paid.
     let again = engine::open_paytr_link(road.ctx(), &road.invoice).await?;
-    assert_eq!(
-        (again.id, again.state.as_str()),
-        (road.payment.clone(), "done")
-    );
+    assert_ne!(again.id, road.payment);
+    assert_eq!(again.state, "pending");
     assert_eq!(road.standing().await?, Standing::Paid);
     Ok(())
 }
@@ -904,5 +911,179 @@ async fn a_three_place_invoice_is_answered_as_on_the_card_s_road() -> Result<()>
         .await?;
     let orders: Vec<String> = orders.take(0)?;
     assert!(orders.is_empty(), "no order holds the payment");
+    Ok(())
+}
+
+#[tokio::test]
+async fn retired_invoice_transfer_after_late_card_payment_needs_review() -> Result<()> {
+    let road = Road::open(false).await?;
+    let order = road.start().await?;
+    road.ready
+        .handle
+        .guarded(
+            "UPDATE payment_transaction SET state='failed', version+=1;
+        CREATE payment_transaction:replacement SET provider='transfer', document_kind='invoice',
+        document_id=$invoice,amount_kurus=120000,currency='TRY',link='replacement'",
+        )
+        .bind("invoice", &road.invoice)
+        .run()
+        .await?;
+    road.told(&fake::paid(&order, AMOUNT)).await?;
+    assert_eq!(
+        engine::opened(road.ctx(), "replacement").await?.state,
+        "failed"
+    );
+    engine::confirm(road.ctx(), "replacement").await?;
+    assert!(
+        road.unplaced()
+            .await?
+            .contains(&"payment.transfer_retired".to_string())
+    );
+    assert_eq!(road.payments().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn invoice_reopens_for_the_balance_and_keeps_the_old_notice() -> Result<()> {
+    let road = Road::open(false).await?;
+    let order = road.start().await?;
+    xlarge_module_invoice::published::record_payment(
+        road.ctx(),
+        xlarge_module_invoice::published::NewPayment {
+            id: road.invoice.clone(),
+            paid_on: road.ctx().today().to_string(),
+            amount: 200.into(),
+            method: "cash".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    let open = || engine::open_paytr_link(road.ctx(), &road.invoice);
+    let (a, b) = tokio::join!(open(), open());
+    let next = a?;
+    assert_eq!(next.amount_kurus, 100_000);
+    assert_eq!(next.id, b?.id);
+    assert_ne!(next.id, road.payment);
+    let late = fake::paid(&order, AMOUNT);
+    assert!(
+        xlarge_platform::db::stopped_after(|s| s.contains("LET $unplaced"), road.told(&late))
+            .await
+            .is_none()
+    );
+    assert_eq!(road.told(&late).await?, Said::Before);
+    assert_eq!(road.unplaced().await?.len(), 1);
+    let shown = engine::for_document(road.ctx(), &json!({"invoice":road.invoice})).await?;
+    let replacement = engine::opened(road.ctx(), &next.id).await?;
+    assert_eq!(replacement.state, "failed");
+    assert_eq!(
+        engine::pay_page(road.ctx(), &replacement.link)
+            .await?
+            .standing,
+        Standing::Closed
+    );
+    assert!(shown[0].note.is_some());
+    assert_eq!(
+        engine::open_paytr_link(road.ctx(), &road.invoice)
+            .await
+            .unwrap_err()
+            .code,
+        "payment.invoice_waiting"
+    );
+    engine::dealt_with(road.ctx(), &order).await?;
+    assert_eq!(
+        engine::open_paytr_link(road.ctx(), &road.invoice)
+            .await?
+            .amount_kurus,
+        100_000
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_later_attempt_keeps_the_invoice_warning() -> Result<()> {
+    let road = Road::open(false).await?;
+    let order = road.start().await?;
+    road.told(&fake::paid(&order, AMOUNT)).await?;
+    road.rows("UPDATE payment_transaction SET invoice_payment=NONE, unrecorded='invoice.no_rate_for_the_day',version+=1").await?;
+    road.ready.handle.guarded("CREATE payment_transaction:another SET document_kind='invoice',document_id=$invoice,provider='paytr',link='another',currency='TRY',amount_kurus=120000").bind("invoice",&road.invoice).run().await?;
+    let shown = engine::for_document(road.ctx(), &json!({"invoice":road.invoice})).await?;
+    assert_eq!(shown[0].note.as_deref(), Some("payment.note.unrecorded"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn invoice_reopens_after_failure_and_full_refund() -> Result<()> {
+    let road = Road::open(false).await?;
+    road.rows("UPDATE payment_transaction SET state = 'failed', version += 1")
+        .await?;
+    let again = engine::open_paytr_link(road.ctx(), &road.invoice).await?;
+    assert_eq!(again.state, "pending");
+    let link = engine::opened(road.ctx(), &again.id).await?.link;
+    stand_in_for_this_task(
+        road.paytr.egress(),
+        engine::pay_start(road.ctx(), &link, &payer(), "Invoice", RETURN, "en"),
+    )
+    .await?;
+    let order = road.paytr.opened().last().cloned().unwrap();
+    road.told(&fake::paid(&order, AMOUNT)).await?;
+    // The provider returned the whole payment.
+    road.rows("UPDATE payment_transaction SET state='refunded',refunded_kurus=amount_kurus,version+=1 WHERE state='done'").await?;
+    road.void_what_is_paid().await?;
+    let next = engine::open_paytr_link(road.ctx(), &road.invoice).await?;
+    assert_eq!(next.state, "pending");
+    assert_ne!(again.id, next.id);
+    assert_eq!(next.amount_kurus, AMOUNT);
+    Ok(())
+}
+
+#[tokio::test]
+async fn unused_link_shows_the_remaining_balance_before_start() -> Result<()> {
+    let road = Road::open(false).await?;
+    xlarge_module_invoice::published::record_payment(
+        road.ctx(),
+        xlarge_module_invoice::published::NewPayment {
+            id: road.invoice.clone(),
+            paid_on: road.ctx().today().to_string(),
+            amount: 200.into(),
+            method: "cash".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    let page = engine::pay_page(road.ctx(), &road.link).await?;
+    assert_eq!(page.standing, Standing::Ready);
+    assert_eq!(page.amount, 1000.into());
+    let order = road.start().await?;
+    assert_eq!(road.told(&fake::paid(&order, 100_000)).await?, Said::Paid);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_while_replacing_an_invoice_link_leaves_the_balance_payable() -> Result<()> {
+    let road = Road::open(false).await?;
+    road.start().await?;
+    xlarge_module_invoice::published::record_payment(
+        road.ctx(),
+        xlarge_module_invoice::published::NewPayment {
+            id: road.invoice.clone(),
+            paid_on: road.ctx().today().to_string(),
+            amount: 200.into(),
+            method: "cash".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    assert!(
+        xlarge_platform::db::stopped_after(
+            |body| body.contains("LET $replace"),
+            engine::open_paytr_link(road.ctx(), &road.invoice)
+        )
+        .await
+        .is_none()
+    );
+    let next = engine::open_paytr_link(road.ctx(), &road.invoice).await?;
+    assert_eq!(next.amount_kurus, 100_000);
+    assert_eq!(next.state, "pending");
+    assert_eq!(road.standing().await?, Standing::Closed);
     Ok(())
 }

@@ -69,6 +69,20 @@ after = "screen:sales.order"
 icon = "check"
 
 [[components]]
+id = "awaiting_payment"
+type = "Text"
+parent = "root"
+when = "/order/awaitingPayment"
+code = "sales.awaiting_payment"
+
+[[components]]
+id = "cancelled_awaiting_payment"
+type = "Text"
+parent = "root"
+when = "/order/cancelledAwaitingPayment"
+code = "sales.order_cancelled"
+
+[[components]]
 id = "cancel"
 type = "Button"
 parent = "root"
@@ -513,3 +527,11 @@ label = "audit.field.changed"
 format = "list"
 enum_prefix = ""
 grow = true
+
+[[components]]
+id = "instructions"
+type = "Detail"
+parent = "root"
+record = "/order"
+when = "/order/instructions"
+rows = [{ field = "instructions", label = "sales.field.prepayment_instructions" }]

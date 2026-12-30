@@ -8,15 +8,61 @@ use xlarge_platform::company::{READ_AND, bound};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::{AppError, Result};
 
-use super::rows::enabled;
+use super::rows::{THROUGH_PAYMENT, enabled};
 use super::{Attempt, Standing, begin, existing_document, load, minor_of};
 
+/// Find the payment that needs attention even when a newer link exists.
+/// A late collection on a closed link belongs to its provider order.
+pub(super) async fn waiting(ctx: &Ctx, invoice: &str) -> Result<Option<String>> {
+    let (open, companies) = bound(ctx.handle());
+    let mut found = ctx
+        .handle()
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE link FROM payment_transaction
+             WHERE document_kind = 'invoice' AND document_id = $invoice AND dealt_at = NONE
+               AND (unrecorded != NONE OR (state = 'done' AND (invoice_payment ?? '') = ''))
+               {READ_AND} LIMIT 1"
+        ))
+        .bind(("invoice", invoice.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies.clone()))
+        .await?;
+    let payment: Vec<String> = found.take(0)?;
+    if let Some(link) = payment.into_iter().next() {
+        return Ok(Some(link));
+    }
+    let mut orders = ctx
+        .handle()
+        .conn()
+        .query(format!(
+            "SELECT VALUE payment.link FROM payment_try
+             WHERE payment.document_kind = 'invoice' AND payment.document_id = $invoice
+               AND dealt_at = NONE AND (unplaced != NONE OR returned_at != NONE)
+               AND {THROUGH_PAYMENT} LIMIT 1"
+        ))
+        .bind(("invoice", invoice.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?;
+    let links: Vec<String> = orders.take(0)?;
+    Ok(links.into_iter().next())
+}
+
+pub(super) async fn check_invoice(ctx: &Ctx, id: &str) -> Result<()> {
+    if waiting(ctx, id).await?.is_some() {
+        return Err(AppError::new("payment.invoice_waiting"));
+    }
+    Ok(())
+}
+
 fn invoice_due(invoice: &InvoiceToPay) -> bool {
-    invoice.issued && invoice.open > Decimal::ZERO
+    invoice.issued && !invoice.cancelled && invoice.open > Decimal::ZERO
 }
 
 /// The pay link for one quote or invoice. The amount is what is still owed,
-/// in that document's currency. A link already opened is returned as it is.
+/// in that document's currency. A provider order keeps its original amount.
 pub async fn open_link(
     ctx: &Ctx,
     provider: &str,
@@ -27,8 +73,11 @@ pub async fn open_link(
     if !matches!(document_kind, "quote" | "invoice") || document_id.is_empty() {
         return Err(AppError::new("payment.cannot_move").on_field("documentKind"));
     }
-    if let Some(existing) = existing_document(ctx.handle(), document_kind, document_id).await? {
-        return load(ctx.handle(), &existing).await;
+    let existing = existing_document(ctx.handle(), document_kind, document_id).await?;
+    if document_kind == "quote"
+        && let Some(existing) = existing.as_ref()
+    {
+        return load(ctx.handle(), existing).await;
     }
     let (currency, places, amount) = if document_kind == "quote" {
         let quote = xlarge_module_sales::published::quote_to_pay(ctx.handle(), document_id).await?;
@@ -37,14 +86,56 @@ pub async fn open_link(
         }
         // PayTR's link has a page a customer pays on: not for a draft, nor for
         // a quote that was said no to.
-        if provider == "paytr" && !quote.stands() {
+        if quote.order.is_some() || (provider == "paytr" && !quote.stands()) {
             return Err(AppError::new("payment.quote_not_sent").on_field("documentId"));
         }
         (quote.currency, quote.places, quote.gross)
     } else {
         let invoice = invoice_to_pay(ctx.handle(), document_id).await?;
+        check_invoice(ctx, document_id).await?;
         if !invoice_due(&invoice) {
             return Err(AppError::new("payment.nothing_due"));
+        }
+        if let Some(id) = existing {
+            let pending = load(ctx.handle(), &id).await?;
+            let amount = minor_of(invoice.open, invoice.places)?;
+            if pending.amount_kurus == amount {
+                return Ok(pending);
+            }
+            super::can_be_recorded(ctx, "invoice", document_id, amount).await?;
+            // A provider may still report the original sum. Retire that
+            // attempt, but keep an unused link and refresh it in place.
+            let (open, companies) = bound(ctx.handle());
+            let mut changed = ctx
+                .handle()
+                .guarded(format!(
+                    "LET $tries = (SELECT VALUE id FROM payment_try
+                        WHERE payment = type::record('payment_transaction', $old)
+                          AND {THROUGH_PAYMENT} LIMIT 1);
+                     LET $replace = array::len($tries) > 0;
+                     UPDATE type::record('payment_transaction', $old) SET
+                         state = IF $replace THEN 'failed' ELSE 'pending' END,
+                         amount_kurus = IF $replace THEN amount_kurus ELSE $amount END,
+                         version += 1
+                     WHERE state = 'pending' AND version = $seen {READ_AND} RETURN VALUE state"
+                ))
+                .bind("xl_open", open)
+                .bind("xl_companies", companies)
+                .bind("old", &id)
+                .bind("amount", amount)
+                .bind("seen", pending.version)
+                .run()
+                .await?;
+            let states: Vec<String> = changed.answer()?;
+            if states.iter().any(|s| s == "pending") {
+                return load(ctx.handle(), &id).await;
+            }
+            if states.is_empty() {
+                let current = load(ctx.handle(), &id).await?;
+                if current.state != "failed" {
+                    return Ok(current);
+                }
+            }
         }
         (invoice.currency, invoice.places, invoice.open)
     };
@@ -65,23 +156,29 @@ pub async fn for_document(ctx: &Ctx, input: &serde_json::Value) -> Result<Vec<Li
     let Some((kind, id)) = asked(input) else {
         return Ok(Vec::new());
     };
+    let warning = if kind == "invoice" {
+        waiting(ctx, &id).await?
+    } else {
+        None
+    };
     let (open, companies) = bound(ctx.handle());
     let mut response = ctx
         .handle()
         .company_read()
         .conn()
         .query(format!(
-            "SELECT link, state, provider, id,
+            "SELECT link, state, provider, id, created_at, link = $warning AS attention, state='pending' AS active,
                     IF dealt_at != NONE {{ NONE }}
                     ELSE IF unrecorded != NONE {{ 'payment.note.unrecorded' }}
                     ELSE IF state = 'done' AND document_kind = 'invoice'
                         AND (invoice_payment ?? '') = '' {{ $not_yet }}
                     ELSE {{ NONE }} AS unrecorded
              FROM payment_transaction
-             WHERE document_kind = $kind AND document_id = $id {READ_AND} ORDER BY id LIMIT 1"
+             WHERE document_kind = $kind AND document_id = $id {READ_AND} ORDER BY attention DESC, active DESC, created_at DESC, id DESC LIMIT 1"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
+        .bind(("warning",warning))
         .bind(("kind", kind))
         .bind(("id", id))
         .bind(("not_yet", super::paytr::NOT_YET))
@@ -165,12 +262,22 @@ pub async fn offers(ctx: &Ctx, input: &serde_json::Value) -> Result<Offers> {
         return Ok(Offers::default());
     };
     let paytr = enabled(ctx.handle(), "paytr").await?
-        && existing_document(ctx.handle(), &kind, &id).await?.is_none()
         && if kind == "quote" {
-            quote_stands(ctx, &id).await?
+            existing_document(ctx.handle(), &kind, &id).await?.is_none()
+                && quote_stands(ctx, &id).await?
         } else {
             match invoice_to_pay(ctx.handle(), &id).await {
-                Ok(invoice) => invoice_due(&invoice),
+                Ok(invoice) => {
+                    invoice_due(&invoice)
+                        && waiting(ctx, &id).await?.is_none()
+                        && match existing_document(ctx.handle(), &kind, &id).await? {
+                            None => true,
+                            Some(payment) => {
+                                load(ctx.handle(), &payment).await?.amount_kurus
+                                    != minor_of(invoice.open, invoice.places)?
+                            }
+                        }
+                }
                 Err(err) if err.status == 404 => false,
                 Err(err) => return Err(err),
             }
@@ -180,7 +287,7 @@ pub async fn offers(ctx: &Ctx, input: &serde_json::Value) -> Result<Offers> {
 
 async fn quote_stands(ctx: &Ctx, id: &str) -> Result<bool> {
     match xlarge_module_sales::published::quote_to_pay(ctx.handle(), id).await {
-        Ok(quote) => Ok(quote.stands()),
+        Ok(quote) => Ok(quote.stands() && quote.order.is_none()),
         Err(err) if err.status == 404 => Ok(false),
         Err(err) => Err(err),
     }

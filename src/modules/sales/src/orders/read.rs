@@ -78,6 +78,10 @@ pub(crate) async fn priced(handle: &Handle, id: &str) -> Result<Order> {
         draft: row.state == "draft",
         confirmable: super::write::a_draft(&row).is_ok() && super::state::has_lines(&lines).is_ok(),
         cancellable: super::state::may_cancel(&row).is_ok(),
+        instructions: None,
+        awaiting_payment: row.state == "draft" && row.prepayment_state.as_deref() == Some("due"),
+        cancelled_awaiting_payment: row.state == "cancelled"
+            && row.prepayment_state.as_deref() == Some("due"),
         confirmed: row.state == "confirmed",
         cancelled: row.state == "cancelled",
         row,

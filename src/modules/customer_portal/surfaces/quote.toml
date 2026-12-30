@@ -109,3 +109,11 @@ format = "decimal"
 field = "net"
 label = "customer_portal.field.net"
 format = "decimal"
+
+[[components]]
+id = "instructions"
+type = "Detail"
+parent = "root"
+record = "/quote"
+when = "/quote/instructions"
+rows = [{ field = "instructions", label = "sales.field.prepayment_instructions" }]

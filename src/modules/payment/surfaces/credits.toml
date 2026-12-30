@@ -145,3 +145,14 @@ field = "state"
 label = "payment.field.state"
 enum_prefix = "payment.purchase."
 grow = true
+
+[[components.columns]]
+field = "instructions"
+label = "payment.field.reference"
+
+[[components]]
+id = "no_method"
+type = "Text"
+parent = "root"
+when = "/credits/noMethod"
+code = "payment.no_method"

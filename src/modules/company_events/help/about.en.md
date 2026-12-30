@@ -24,4 +24,4 @@ An **event** is something the company holds: a meeting, a briefing, a day off to
 - An event for a team is answered by its members and its lead; one for a department by the people whose staff card is in it.
 - The calendar leaves out cancelled events.
 - An event is never deleted, only cancelled.
-- The public list shows events for everyone marked **Announced** until they end. Visitors can see exhibitors and book individual booths there. Free booths are booked at once. A paid booth is held for about 15 minutes. If payment is not complete by then, or fails, the booth can be booked again. This also applies to bank transfers: money that arrives later does not reserve the booth again. Check the booth before you confirm a transfer.
+- The public list shows events for everyone marked **Announced** until they end. Visitors can see exhibitors and book individual booths there. Free booths are booked at once. Paid booths are held for about 15 minutes. The form does not offer bank transfers. Check Payments to review for payments without a confirmed booth.

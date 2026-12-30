@@ -293,3 +293,7 @@
 "sales.accrual_bad_cutoff" = "Dönem sonu tarihini YYYY-AA-GG biçiminde yazın."
 "sales.accrual_rate_missing" = "{cutoff} tarihinde {currency} için kayıtlı döviz kuru yok."
 "sales.accrual_legacy_line_ambiguous" = "Eski bir fatura satırı birden fazla sipariş satırıyla eşleşiyor. Önizlemeden önce kaynak satırı açıkça bağlayın."
+"sales.awaiting_payment" = "Ön ödeme henüz gelmedi. Siparişi iptal ederseniz gelen parayı iade edin."
+"sales.order_cancelled" = "Bu sipariş iptal edildi. Havale geldiyse parayı gönderene iade edin."
+"sales.field.prepayment_instructions" = "Ön ödeme bilgileri"
+"sales.no_payment" = "Bu çalışma alanı ödeme almıyor."

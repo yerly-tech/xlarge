@@ -13,7 +13,7 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
-use xlarge_platform::company::{self, READ_IN};
+use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -24,6 +24,23 @@ use crate::orders::Order;
 /// Takes the prepayment for one order. The host implements it with the
 /// payment engine (ADR 0050). Sales does not name that engine.
 pub trait Take: Send + Sync {
+    fn instructions<'a>(
+        &'a self,
+        _ctx: &'a Ctx,
+        _order: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<String>>> + Send + 'a>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    /// Refresh an outstanding request after a draft edit without collecting money.
+    fn refresh<'a>(
+        &'a self,
+        _ctx: &'a Ctx,
+        _order: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+
     fn take<'a>(
         &'a self,
         ctx: &'a Ctx,
@@ -104,6 +121,10 @@ pub fn split_gross(gross_minor: i64, rate_percent: Decimal) -> (i64, i64) {
 /// What an invoice needs of the order the prepayment belongs to.
 #[derive(Debug, Clone)]
 pub struct Head {
+    pub state: String,
+    pub quote: Option<String>,
+    pub gross_minor: i64,
+    pub advance_minor: Option<i64>,
     pub id: String,
     pub partner: String,
     pub currency: String,
@@ -156,7 +177,15 @@ pub async fn head(handle: &Handle, id: &str) -> Result<Head> {
         .map_err(AppError::from)?;
     let who: Option<Who> = response.take(0).map_err(AppError::from)?;
     let who = who.ok_or_else(|| AppError::not_found("sales.order_not_found"))?;
+    let gross_minor = minor_of(order.gross, places)?;
     Ok(Head {
+        gross_minor,
+        advance_minor: order
+            .row
+            .prepayment_percent
+            .map(|percent| prepaid_minor(gross_minor, percent)),
+        quote: order.row.quote,
+        state: order.row.state,
         id: order.row.id,
         partner: order.row.partner,
         currency: order.row.currency,
@@ -262,6 +291,64 @@ pub(crate) async fn resume(ctx: &Ctx, quote: &str) -> Result<()> {
         .run()
         .await?;
     Ok(())
+}
+
+pub(crate) async fn refresh(ctx: &Ctx, order: &str) -> Result<()> {
+    if let Some(port) = PORT.get()
+        && ctx.workspace_has("payment")
+        && !ctx.is_read_only("payment")
+    {
+        port.refresh(ctx, order).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn instructions(ctx: &Ctx, order: &str) -> Result<Option<String>> {
+    match PORT.get() {
+        Some(port) if ctx.workspace_has("payment") => port.instructions(ctx, order).await,
+        _ => Ok(Some(xlarge_platform::i18n::say_from(
+            crate::dictionary,
+            ctx.language(),
+            "sales.no_payment",
+            &[],
+        ))),
+    }
+}
+
+/// A portal quote has already been read for its customer. Only an
+/// outstanding advance on that customer's order has payment instructions.
+pub async fn quote_instructions(ctx: &Ctx, quote: &str, partner: &str) -> Result<Option<String>> {
+    if let Some(order) = crate::orders::of_quote(ctx.handle(), quote).await?.first() {
+        let order = crate::orders::priced(ctx.handle(), &order.id).await?;
+        if order.row.partner == partner
+            && !order.lines.is_empty()
+            && order.draft
+            && order.row.prepayment_state.as_deref() == Some("due")
+        {
+            return instructions(ctx, &order.row.id).await;
+        }
+    }
+    Ok(None)
+}
+
+/// Numbering an advance and cancelling the draft both write the order.
+pub fn require_active_order<'a>(
+    handle: &Handle,
+    write: xlarge_platform::db::Guarded<'a>,
+    order: &str,
+) -> xlarge_platform::db::Guarded<'a> {
+    let (open, companies) = company::bound(handle);
+    write
+        .and(format!(
+            r#"LET $active = (UPDATE type::record('sales_order', $advance_order) SET version += 1
+             WHERE state != 'cancelled' {READ_AND} RETURN VALUE id);
+           IF array::len($active) = 0 {{
+               THROW '{{"code":"sales.order_cancelled","field":"state"}}'
+           }}"#
+        ))
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .bind("advance_order", order)
 }
 
 #[cfg(test)]

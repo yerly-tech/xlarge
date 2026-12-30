@@ -264,7 +264,9 @@ pub async fn webhook(ctx: &Ctx, notice: NoticeIn) -> Result<Attempt> {
     ctx.handle()
         .guarded(
             "UPDATE type::record('payment_transaction', $id) SET
-                 unrecorded = IF state = 'failed' THEN 'payment.iyzico_late' ELSE unrecorded END,
+                 unrecorded = IF state = 'failed' THEN 'payment.iyzico_late'
+                     ELSE IF document_kind = 'event' THEN 'payment.ticket_unconfirmed'
+                     ELSE IF document_kind = 'event_booth' THEN 'payment.booth_unconfirmed' ELSE unrecorded END,
                  provider_ref = IF state = 'failed' THEN NONE ELSE provider_ref END,
                  state = 'done', provider_payment_id = $payment, done_on = $day, checkout_page = NONE,
                  advance_due = IF document_kind = 'order' THEN true ELSE NONE END,

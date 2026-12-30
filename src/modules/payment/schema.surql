@@ -1,5 +1,6 @@
 -- payment, schema version 17: a cart keeps its hosted page until settlement
 -- or a confirmed unpaid end. A verified late payment goes to review.
+-- An invoice keeps past transactions and one pending payment.
 -- Version 16: a payment and a charge on a stored card keep their
 -- company (`company`). A payment's is the company of what it pays: the quote's,
 -- the invoice's, the order's, the till's. A shop cart, a course, an event, a
@@ -170,8 +171,13 @@ DEFINE FIELD OVERWRITE dealt_by ON payment_transaction TYPE option<record<app_us
 DEFINE FIELD OVERWRITE created_at ON payment_transaction TYPE datetime DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON payment_transaction TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE payment_transaction_link ON payment_transaction FIELDS link UNIQUE;
+-- Only an invoice releases its place when a payment ends. Earlier links
+-- and provider notices still address the original transaction.
+DEFINE FIELD OVERWRITE document_slot ON payment_transaction TYPE option<string>
+    VALUE IF $this.document_kind = 'invoice' AND $this.state != 'pending' THEN NONE
+          ELSE string::concat($this.document_kind, ':', $this.document_id) END;
 DEFINE INDEX OVERWRITE payment_transaction_document ON payment_transaction
-    FIELDS document_kind, document_id UNIQUE;
+    FIELDS document_slot UNIQUE;
 DEFINE EVENT OVERWRITE payment_transaction_version_moves ON TABLE payment_transaction
     WHEN $event = "UPDATE" AND $after.version != $before.version + 1
     THEN { THROW '{"code":"payment.stale","field":"version"}' };
@@ -335,3 +341,9 @@ DEFINE FIELD OVERWRITE idempotency_key ON card_charge TYPE option<string>
     ASSERT $value = NONE OR (string::len($value) > 0 AND string::len($value) <= 200);
 DEFINE INDEX OVERWRITE card_charge_card ON card_charge FIELDS card;
 DEFINE INDEX OVERWRITE card_charge_once ON card_charge FIELDS idempotency_key UNIQUE;
+
+-- recompute
+-- Older rows without a company get their place when the company is filled.
+UPDATE payment_transaction SET version += 1
+    WHERE company != NONE AND document_slot = NONE
+      AND (document_kind != 'invoice' OR state = 'pending');

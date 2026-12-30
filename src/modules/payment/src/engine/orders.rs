@@ -7,23 +7,81 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 use super::rows::settled;
-use super::{Attempt, CAN_FINISH, Document, begin_with_key, collect, finish, settle_the_order};
+use super::{
+    Attempt, CAN_FINISH, Document, READ_AND, begin_with_key, collect, finish, settle_the_order,
+};
 
-/// The first enabled provider, in the order demo, transfer, iyzico.
-async fn enabled_provider(ctx: &Ctx) -> Result<String> {
-    let mut response = ctx
-        .handle()
-        .conn()
-        .query("SELECT VALUE record::id(id) FROM payment_provider WHERE enabled = true")
-        .await
-        .map_err(AppError::from)?;
-    let ids: Vec<String> = response.take(0).map_err(AppError::from)?;
-    for kind in ["demo", "transfer", "iyzico"] {
-        if ids.iter().any(|id| id == kind) {
-            return Ok(kind.to_string());
+/// Payment instructions remain on the order while its advance is due.
+pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>> {
+    let head = xlarge_module_sales::published::order_prepay(ctx.handle(), order).await?;
+    let payment = order_payment(ctx, order, head.quote.as_deref()).await?;
+    if let Some(id) = payment {
+        let attempt = super::load(ctx.handle(), &id).await?;
+        if attempt.state == "pending"
+            && head
+                .advance_minor
+                .is_none_or(|amount| amount == attempt.amount_kurus)
+            && super::enabled(ctx.handle(), &attempt.provider).await?
+            && let Ok(Some(text)) = super::instructions(ctx, &id).await
+        {
+            return Ok(Some(text));
         }
     }
-    Err(AppError::new("payment.provider_off").on_field("kind"))
+    if !super::methods(
+        ctx,
+        &head.company,
+        &head.currency,
+        head.advance_minor.unwrap_or(head.gross_minor),
+        true,
+    )
+    .await?
+    .is_empty()
+    {
+        return Ok(None);
+    }
+    Ok(Some(xlarge_platform::i18n::say_from(
+        crate::dictionary,
+        ctx.language(),
+        "payment.no_method",
+        &[],
+    )))
+}
+
+async fn order_payment(ctx: &Ctx, order: &str, quote: Option<&str>) -> Result<Option<String>> {
+    let payment = super::existing_document(ctx.handle(), "order", order).await?;
+    if payment.is_none()
+        && let Some(quote) = quote
+    {
+        return super::existing_document(ctx.handle(), "quote", quote).await;
+    }
+    Ok(payment)
+}
+
+/// Refresh only a request already sent. Editing a line never collects a charge.
+pub async fn refresh_order(ctx: &Ctx, order: &str) -> Result<()> {
+    let head = match xlarge_module_sales::published::order_prepay(ctx.handle(), order).await {
+        Err(err) if err.code == "sales.order_has_no_lines" => return Ok(()),
+        other => other?,
+    };
+    let Some(amount) = head.advance_minor.filter(|amount| *amount > 0) else {
+        return Ok(());
+    };
+    let Some(id) = order_payment(ctx, order, head.quote.as_deref()).await? else {
+        return Ok(());
+    };
+    let payment = super::load(ctx.handle(), &id).await?;
+    if payment.state == "pending" && payment.amount_kurus != amount {
+        let methods = super::methods(ctx, &head.company, &head.currency, amount, true).await?;
+        retire(ctx, &payment).await?;
+        if let Some(provider) = methods
+            .iter()
+            .find(|&&kind| kind == payment.provider)
+            .or(methods.first())
+        {
+            super::begin(ctx, provider, "order", order, amount, &head.currency).await?;
+        }
+    }
+    Ok(())
 }
 
 /// Take a prepayment on an order: begin it, and collect it when it is still
@@ -59,9 +117,52 @@ async fn take_order_inner(
     currency: &str,
     key: Option<&str>,
 ) -> Result<Attempt> {
-    let provider = enabled_provider(ctx).await?;
-    let document = Document::of("order", order);
-    let attempt = begin_with_key(ctx, &provider, document, amount_kurus, currency, key).await?;
+    let head = xlarge_module_sales::published::order_prepay(ctx.handle(), order).await?;
+    if let Some(attempt) = carry_payment(ctx, &head).await? {
+        return Ok(attempt);
+    }
+    // The acceptance intent keeps the quote's original amount across edits.
+    let amount_kurus = head.advance_minor.unwrap_or(amount_kurus);
+    let mut current = None;
+    if let Some(id) = super::existing_document(ctx.handle(), "order", order).await? {
+        let payment = super::load(ctx.handle(), &id).await?;
+        if payment.state == "pending"
+            && (payment.amount_kurus != amount_kurus
+                || !super::enabled(ctx.handle(), &payment.provider).await?)
+        {
+            retire(ctx, &payment).await?;
+        } else {
+            current = Some(payment);
+        }
+    }
+    let attempt = if let Some(payment) = current {
+        payment
+    } else {
+        let company = super::document_company(ctx, "order", order).await?;
+        let provider = super::methods(ctx, &company, currency, amount_kurus, true)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| AppError::new("payment.no_method").on_field("kind"))?;
+        // The original intent key may still identify the retired page.
+        let mut key = key;
+        if let Some(original) = key
+            && let Ok(row) = settled(ctx.handle(), original).await
+            && row.state == "failed"
+            && row.document_id == format!("closed:{order}:{original}")
+        {
+            key = None;
+        }
+        begin_with_key(
+            ctx,
+            provider,
+            Document::of("order", order),
+            amount_kurus,
+            currency,
+            key,
+        )
+        .await?
+    };
     let attempt = match attempt.state.as_str() {
         "pending" => collect(ctx, &attempt.id).await?,
         "done" => finish(ctx, &attempt.id).await?,
@@ -168,4 +269,182 @@ pub async fn release_failed(ctx: &Ctx, id: &str) -> Result<()> {
         return Err(AppError::new("payment.cannot_move").on_field("state"));
     }
     Ok(())
+}
+
+/// Preserve the page and provider orders for any late notice. A retired
+/// order attempt frees its document slot, just like a closed cart page.
+async fn retire(ctx: &Ctx, payment: &Attempt) -> Result<()> {
+    let (open, companies) = super::bound(ctx.handle());
+    let mut changed = ctx
+        .handle()
+        .guarded(format!(
+            "UPDATE type::record('payment_transaction', $id) SET state = 'failed',
+             document_id = IF document_kind = 'order'
+                 THEN string::concat('closed:', document_id, ':', $id) ELSE document_id END,
+             version += 1
+         WHERE state = 'pending' AND version = $seen {READ_AND} RETURN VALUE record::id(id)"
+        ))
+        .bind("id", &payment.id)
+        .bind("seen", payment.version)
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .run()
+        .await?;
+    if changed.answer::<Vec<String>>()?.is_empty() {
+        return Err(AppError::conflict("payment.stale"));
+    }
+    Ok(())
+}
+
+/// Use an accepted quote's money before requesting an advance. The
+/// transaction itself moves, keeping its day, fee and provider order.
+pub(crate) async fn carry_quote(ctx: &Ctx, order: &str) -> Result<Option<Attempt>> {
+    let head = xlarge_module_sales::published::order_prepay(ctx.handle(), order).await?;
+    carry_payment(ctx, &head).await
+}
+
+async fn carry_payment(
+    ctx: &Ctx,
+    head: &xlarge_module_sales::published::OrderPrepay,
+) -> Result<Option<Attempt>> {
+    let Some(quote) = head.quote.as_deref() else {
+        return Ok(None);
+    };
+    let Some(id) = super::existing_document(ctx.handle(), "quote", quote).await? else {
+        return Ok(None);
+    };
+    let payment = settled(ctx.handle(), &id).await?;
+    if payment.can_finish {
+        return finish(ctx, &id).await.map(Some);
+    }
+    if payment.state == "pending" {
+        let attempt = super::load(ctx.handle(), &id).await?;
+        if head
+            .advance_minor
+            .is_some_and(|amount| amount != payment.amount_kurus)
+            || head.currency != payment.currency
+            || !super::enabled(ctx.handle(), &payment.provider).await?
+        {
+            retire(ctx, &attempt).await?;
+            return Ok(None);
+        }
+        return Ok(Some(attempt));
+    }
+    Ok(None)
+}
+
+/// A quote without a matching order stays visible until it is used or
+/// someone reconciles it. A revision has its own identity.
+pub(super) async fn place_quote(ctx: &Ctx, row: &super::Settled, posted: bool) -> Result<bool> {
+    let h = ctx.handle();
+    let quote = xlarge_module_sales::published::quote_to_pay(h, &row.document_id).await?;
+    let review = || AppError::new("payment.quote_review");
+    match quote.state.as_str() {
+        "superseded" => return Err(AppError::new("payment.quote_revised")),
+        "rejected" => return Err(AppError::new("payment.quote_refused")),
+        "sent" | "accepted" => {}
+        _ => return Err(review()),
+    }
+    let id = quote
+        .order
+        .ok_or_else(|| AppError::new("payment.quote_waiting"))?;
+    let order = xlarge_module_sales::published::order_prepay(h, &id).await?;
+    if order.state == "cancelled" {
+        return Err(AppError::new("payment.order_cancelled"));
+    }
+    if order.company != super::transaction_company(ctx, &row.id).await?
+        || order.partner != quote.partner
+        || order.currency != row.currency
+        || quote.currency != row.currency
+        || order.gross_minor < row.amount_kurus
+        || super::minor_of(quote.gross, quote.places)? < row.amount_kurus
+        || super::existing_document(h, "order", &id).await?.is_some()
+    {
+        return Err(review());
+    }
+    if let Some(invoice) = xlarge_module_invoice::published::final_invoice(h, &id).await? {
+        if invoice.currency != row.currency
+            || !invoice.issued
+            || invoice.cancelled
+            || super::minor_of(invoice.open, invoice.places)? < row.amount_kurus
+        {
+            return Err(review());
+        }
+        super::record_the_invoice(ctx, row, &invoice.id, posted).await?;
+        return Ok(true);
+    }
+    if order.state != "draft" {
+        return Err(review());
+    }
+    ctx.refuse_read_only("sales", "payment.settle_order")?;
+    ctx.refuse_read_only("invoice", "payment.settle_order")?;
+    let (open, companies) = super::bound(h);
+    let mut changed = h
+        .guarded(format!(
+            "UPDATE type::record('payment_transaction', $id) SET
+             document_kind = 'order', document_id = $order,
+             advance_due = true, unrecorded = NONE, version += 1
+         WHERE document_kind = 'quote' AND version = $version
+           AND {CAN_FINISH} AND invoice_payment = NONE {READ_AND}
+         RETURN VALUE record::id(id)"
+        ))
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .bind("id", &row.id)
+        .bind("order", &id)
+        .bind("version", row.version)
+        .run()
+        .await?;
+    if changed.answer::<Vec<String>>()?.is_empty() {
+        // Another delivery, refund or review already moved the payment.
+        return Ok(false);
+    }
+    let moved = settled(h, &row.id).await?;
+    if moved.document_kind == "order" && moved.can_finish && moved.advance_due == Some(true) {
+        return super::settle_or_mark(ctx, &moved, posted).await;
+    }
+    Ok(false)
+}
+
+/// A till can finish a trial here or give the customer a PayTR page.
+/// After a stop, the existing payment returns the same page.
+pub async fn till_page(
+    ctx: &Ctx,
+    company: &str,
+    document_kind: &str,
+    reference: &str,
+    amount: i64,
+    currency: &str,
+) -> Result<Opened> {
+    let available = super::methods(ctx, company, currency, amount, false).await?;
+    let unavailable = || AppError::new("payment.no_method");
+    let kind = *available.first().ok_or_else(unavailable)?;
+    let begin = || {
+        super::begin_in(
+            ctx,
+            company,
+            kind,
+            document_kind,
+            reference,
+            amount,
+            currency,
+        )
+    };
+    let mut payment = begin().await?;
+    if payment.state == "failed" {
+        release_failed(ctx, &payment.id).await?;
+        payment = begin().await?;
+    }
+    let mut seen = opened(ctx, &payment.id).await?;
+    if seen.state == "pending" {
+        if !available.contains(&seen.provider.as_str()) {
+            return Err(unavailable());
+        }
+        if seen.provider == "paytr" {
+            seen.link = super::instructions(ctx, &seen.id)
+                .await?
+                .ok_or_else(unavailable)?;
+        }
+    }
+    Ok(seen)
 }

@@ -31,6 +31,7 @@ pub struct Buy {
 pub struct Bought {
     pub purchase: xlarge_module_partners::published::Purchase,
     pub transaction: String,
+    pub instructions: Option<String>,
     pub state: String,
 }
 
@@ -44,6 +45,12 @@ pub async fn buy(ctx: &Ctx, input: Buy) -> Result<Bought> {
         .ok_or_else(|| AppError::new("payment.credit_package").on_field("credits"))?;
     // The purchase is kept before its payment is opened: asked before both.
     crate::engine::ask_before_the_money(ctx, "credit")?;
+    if !crate::engine::credit_providers(ctx)
+        .await?
+        .contains(&input.provider.as_str())
+    {
+        return Err(AppError::new("payment.no_method").on_field("provider"));
+    }
     let purchase = xlarge_module_partners::published::payment::open_purchase(
         ctx.handle(),
         package.credits,
@@ -71,6 +78,7 @@ pub async fn buy(ctx: &Ctx, input: Buy) -> Result<Bought> {
     let purchase = xlarge_module_partners::published::purchase(ctx.handle(), &purchase.id).await?;
     Ok(Bought {
         purchase,
+        instructions: crate::engine::instructions(ctx, &attempt.id).await?,
         transaction: attempt.id,
         state: attempt.state,
     })

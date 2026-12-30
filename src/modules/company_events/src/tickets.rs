@@ -403,7 +403,7 @@ pub async fn confirm(handle: &Handle, id: &str) -> Result<Registration> {
         .bind("id", id.to_string())
         .bind("now", now);
     let write = match was.payment.as_deref() {
-        Some(payment) => xlarge_module_payment::published::require_payment(write, payment, false),
+        Some(payment) => xlarge_module_payment::published::confirm_ticket(handle, write, payment),
         None => write,
     };
     write.run().await?;

@@ -603,16 +603,7 @@ async fn invoice() {
     .await;
 }
 
-#[tokio::test]
-async fn payment() {
-    let s = Shop::start("payment").await;
-    use xlarge_module_payment::port::Door;
-    let ctx = s.owner().await;
-    let code = crate::pay_port::ProcessDoor
-        .cart_has_code(&ctx, "missing")
-        .await;
-    assert_eq!(code.expect_err("no shop").code, "payment.not_wired");
-    let invoice = s.issue("TRY").await;
+async fn enable_transfer(s: &Shop) {
     s.do_it(
         "bank.add_account",
         json!({
@@ -634,6 +625,19 @@ async fn payment() {
         }),
     )
     .await;
+}
+
+#[tokio::test]
+async fn payment() {
+    let s = Shop::start("payment").await;
+    use xlarge_module_payment::port::Door;
+    let ctx = s.owner().await;
+    let code = crate::pay_port::ProcessDoor
+        .cart_has_code(&ctx, "missing")
+        .await;
+    assert_eq!(code.expect_err("no shop").code, "payment.not_wired");
+    let invoice = s.issue("TRY").await;
+    enable_transfer(&s).await;
     let link = s
         .do_it(
             "payment.open_link",
@@ -1098,9 +1102,15 @@ async fn calendar() {
         "paid booths and tickets require Payment"
     );
     s.enable("payment").await;
-    for page in [&path[..], &format!("/events/{id}")] {
-        assert!(visit(&site, page).await.1.contains(r#"name="provider""#));
-    }
+    let (_, before) = visit(&site, &format!("/events/{id}")).await;
+    assert!(!before.contains(r#"name="provider""#));
+    enable_transfer(&s).await;
+    let (_, booths) = visit(&site, &path).await;
+    assert!(!booths.contains(r#"name="provider""#));
+    assert!(booths.contains("This workspace cannot take a payment."));
+    let (_, tickets) = visit(&site, &format!("/events/{id}")).await;
+    assert!(!tickets.contains(r#"name="provider""#));
+    assert!(tickets.contains("This workspace is not taking payment."));
     s.revoke("payment").await;
     for page in [&path[..], &format!("/events/{id}")] {
         let (status, html) = visit(&site, page).await;

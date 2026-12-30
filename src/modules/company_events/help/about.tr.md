@@ -24,4 +24,4 @@ asks = ["ekip toplantısı planlamak", "geleceğimi söylemek", "bir etkinliği 
 - Bir ekip için olan etkinliği ekibin üyeleri ve lideri yanıtlar; bir bölüm için olanı personel kartı o bölümde olanlar.
 - İptal edilen etkinlikler takvimde görünmez.
 - Bir etkinlik asla silinmez, yalnızca iptal edilir.
-- Herkese açık listede, herkese yönelik ve **Duyuruldu** durumundaki etkinlikler bitene kadar görünür. Ziyaretçiler katılımcıları görebilir ve tek tek stand ayırabilir. Ücretsiz stand hemen ayrılır. Ücretli stand, ödeme için yaklaşık 15 dakika bekletilir. Ödeme bu sürede tamamlanmazsa ya da başarısız olursa stand yeniden ayrılabilir. Bu kural havale için de geçerlidir: para sonradan gelse bile stand yeniden ayrılmış olmaz. Havaleyi onaylamadan önce standın durumuna bakın.
+- Herkese açık listede, herkese yönelik ve **Duyuruldu** durumundaki etkinlikler bitene kadar görünür. Ziyaretçiler katılımcıları görebilir ve tek tek stand ayırabilir. Ücretsiz stand hemen ayrılır. Ücretli standlar yaklaşık 15 dakika bekletilir. Formda havale seçeneği yoktur. Standı kesinleşmeyen ödemeleri incelenecek ödemeler listesinde kontrol edin.

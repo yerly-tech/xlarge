@@ -407,6 +407,13 @@ checks = ["required"]
 # A pay link for the order total (spec 178). The QR is the payment module's
 # link. The sale closes only when that payment is paid.
 [[components]]
+id = "no_payment"
+type = "Text"
+parent = "root"
+when = "/sale/noPayment"
+code = "pos.pay_off"
+
+[[components]]
 id = "open_pay_link"
 type = "Button"
 parent = "root"

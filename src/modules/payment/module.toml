@@ -12,7 +12,7 @@ uses = ["accounting"]
 [extends]
 schema = []
 actions = ["payment.settings", "payment.save", "payment.iyzico_webhook", "payment.ask_paytr", "payment.to_deal_with", "payment.dealt_with", "payment.for_document", "payment.offers", "payment.open_link", "payment.open_paytr_link", "payment.confirm", "payment.refund", "payment.cards", "payment.store_card", "payment.charge_card", "payment.delete_card", "payment.terminal_start", "payment.terminal_read", "payment.terminal_reverse", "payment.credits", "payment.buy_credits"]
-hooks = []
+hooks = ["payment.quote_advance"]
 events = []
 approvals = ["payment.save"]  # a change of a transfer IBAN already named waits for a yes
 surfaces = ["payment.settings", "payment.quote_link", "payment.invoice_link", "payment.cards", "payment.credits"]

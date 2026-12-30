@@ -413,9 +413,6 @@ pub struct BoothBooking {
     /// The card page, filled after checkout. Not stored on the booking.
     #[serde(default)]
     pub page_url: Option<String>,
-    /// The transfer reference, filled after a transfer is opened. Not stored.
-    #[serde(default)]
-    pub pay_note: Option<String>,
 }
 
 /// What an exhibitor sends to book a booth. A free booth ignores `provider`,

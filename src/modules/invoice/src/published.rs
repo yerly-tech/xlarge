@@ -700,3 +700,18 @@ pub async fn record_payment(ctx: &Ctx, input: NewPayment) -> Result<String> {
 pub async fn autopost_due(ctx: &Ctx) -> Result<u32> {
     crate::invoices::autopost_due(ctx).await
 }
+
+/// The final invoice, if this order has already reached invoicing.
+pub async fn final_invoice(handle: &Handle, order: &str) -> Result<Option<InvoiceToPay>> {
+    let mut result = handle
+        .conn()
+        .query("SELECT VALUE record::id(invoice) FROM type::record('invoice_of_order',$order)")
+        .bind(("order", order.to_owned()))
+        .await
+        .map_err(AppError::from)?;
+    let ids: Vec<String> = result.take(0).map_err(AppError::from)?;
+    match ids.first() {
+        Some(id) => invoice_to_pay(handle, id).await.map(Some),
+        None => Ok(None),
+    }
+}

@@ -319,7 +319,7 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<OrderLineView> {
     // A carrier's rule follows the goods, while the order is still a draft
     // (spec 178, A35). Unwired, the line keeps the price it was given.
     if order.state == "draft" {
-        reprice_delivery(ctx, &order.id).await?;
+        lines_changed(ctx, &order).await?;
     }
     line(ctx, &line_id).await
 }
@@ -366,6 +366,9 @@ pub async fn line(ctx: &Ctx, id: &str) -> Result<OrderLineView> {
 
 /// An order as a screen reads it: each line's margin filled from the cost port.
 pub(super) async fn shown(ctx: &Ctx, mut order: Order) -> Result<Order> {
+    if order.awaiting_payment && !order.lines.is_empty() {
+        order.instructions = crate::prepay::instructions(ctx, &order.row.id).await?;
+    }
     if order.confirmed {
         let restrictions = crate::billing::restrictions(ctx, &order.row.id).await?;
         order.cancellable &= !restrictions.shipped;
@@ -469,7 +472,7 @@ pub async fn update_line(ctx: &Ctx, change: LineChange) -> Result<Order> {
     let changed: Vec<String> = response.take(0).map_err(AppError::from)?;
     moved(&changed)?;
     if order.state == "draft" {
-        reprice_delivery(ctx, &before.quote).await?;
+        lines_changed(ctx, &order).await?;
     }
     get(ctx, &before.quote).await
 }
@@ -478,7 +481,8 @@ pub async fn update_line(ctx: &Ctx, change: LineChange) -> Result<Order> {
 pub async fn remove_line(ctx: &Ctx, id: &str) -> Result<Order> {
     let handle = ctx.handle();
     let before = line_row(handle, id).await?;
-    a_draft(&row(handle, &before.quote).await?)?;
+    let order = row(handle, &before.quote).await?;
+    a_draft(&order)?;
     handle
         .conn()
         .query("DELETE type::record('sales_order_line', $id)")
@@ -487,8 +491,16 @@ pub async fn remove_line(ctx: &Ctx, id: &str) -> Result<Order> {
         .map_err(AppError::from)?
         .check()
         .map_err(AppError::from)?;
-    reprice_delivery(ctx, &before.quote).await?;
+    lines_changed(ctx, &order).await?;
     get(ctx, &before.quote).await
+}
+
+async fn lines_changed(ctx: &Ctx, order: &OrderRow) -> Result<()> {
+    reprice_delivery(ctx, &order.id).await?;
+    if order.prepayment_state.as_deref() == Some("due") {
+        crate::prepay::refresh(ctx, &order.id).await?;
+    }
+    Ok(())
 }
 
 /// Move the delivery line to the carrier's rule, once, on the line already

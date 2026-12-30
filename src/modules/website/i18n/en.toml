@@ -407,3 +407,4 @@
 "erasure.kind.subscriber" = "Newsletter subscriber"
 "erasure.from.requested_at" = "The day it was requested"
 "erasure.from.touched_at" = "The day it was last touched"
+"website.event.transfer" = "Bank transfer"

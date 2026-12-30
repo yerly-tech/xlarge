@@ -293,3 +293,7 @@
 "sales.accrual_bad_cutoff" = "Geben Sie den Stichtag als JJJJ-MM-TT ein."
 "sales.accrual_rate_missing" = "Für {currency} ist am {cutoff} kein Wechselkurs gespeichert."
 "sales.accrual_legacy_line_ambiguous" = "Eine alte Rechnungsposition passt zu mehreren Auftragspositionen. Verknüpfen Sie sie vor der Vorschau ausdrücklich."
+"sales.awaiting_payment" = "Die Anzahlung steht noch aus. Wenn Sie den Auftrag stornieren, zahlen Sie eingehendes Geld zurück."
+"sales.order_cancelled" = "Dieser Auftrag wurde storniert. Wenn die Überweisung eingegangen ist, überweisen Sie das Geld zurück."
+"sales.field.prepayment_instructions" = "So leisten Sie die Anzahlung"
+"sales.no_payment" = "Dieser Arbeitsbereich nimmt keine Zahlung an."

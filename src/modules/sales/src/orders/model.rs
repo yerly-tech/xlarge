@@ -83,6 +83,9 @@ pub struct Order {
     pub draft: bool,
     pub confirmable: bool,
     pub cancellable: bool,
+    pub awaiting_payment: bool,
+    pub cancelled_awaiting_payment: bool,
+    pub instructions: Option<String>,
     pub confirmed: bool,
     pub cancelled: bool,
     /// Whether the quote it came from can be opened from it: a list, so a

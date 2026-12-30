@@ -138,6 +138,13 @@ async fn a_payment_left_half_way_is_listed_and_finished_once() -> Result<()> {
     let order = road.start().await?;
     left_half_way(&road, &order).await?;
     assert_eq!(road.unplaced().await?, ["payment.unrecorded.not_yet"]);
+    assert_eq!(
+        engine::open_paytr_link(road.ctx(), &road.invoice)
+            .await
+            .unwrap_err()
+            .code,
+        "payment.invoice_waiting"
+    );
 
     let ctx = machine(&road).await?;
     let body = fake::paid(&order, AMOUNT);
@@ -265,6 +272,7 @@ async fn a_marked_payment_is_tried_again_by_the_job() -> Result<()> {
 /// once by the next passes.
 #[tokio::test]
 async fn credits_paid_for_and_not_given_are_given_once() -> Result<()> {
+    xlarge_platform::mail::serve_workspaces_under("example.test");
     let road = Road::open(false).await?;
     let began = Utc::now();
     road.at(began);
@@ -274,6 +282,12 @@ async fn credits_paid_for_and_not_given_are_given_once() -> Result<()> {
     )
     .await?;
     let link = engine::opened(road.ctx(), &bought.transaction).await?.link;
+    assert!(
+        bought
+            .instructions
+            .unwrap()
+            .ends_with(&format!("//acme.example.test/pay/{link}"))
+    );
     let amount = road
         .rows("SELECT amount_kurus FROM payment_transaction WHERE document_kind = 'credit'")
         .await?[0]["amount_kurus"]

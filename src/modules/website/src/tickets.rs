@@ -2,8 +2,7 @@
 //! and registers with a name and an e-mail. A free ticket is confirmed by
 //! the registration itself. A paid ticket opens one attempt on the payment
 //! engine (spec 185) and is confirmed only when that attempt is done: Demo
-//! is collected in the request that opened it, and iyzico only by its signed
-//! notice. Coming back to the page confirms nothing. A failed or abandoned
+//! is collected in the request that opened it. A failed or abandoned
 //! attempt frees the seat after [`HOLD`].
 //!
 //! Nothing on this page is a withdrawal, a distance-sales contract or a
@@ -48,7 +47,7 @@ pub struct Page {
     pub title: String,
     pub place: Option<String>,
     pub offers: Vec<EventOffer>,
-    pub can_pay: bool,
+    pub providers: Vec<&'static str>,
     pub agenda: Vec<Agenda>,
     pub sponsors: Vec<xlarge_module_company_events::published::Sponsor>,
     pub booths: Vec<xlarge_module_company_events::published::BoothType>,
@@ -147,7 +146,16 @@ pub async fn load(ctx: &Ctx, event: &str) -> Result<Option<Page>> {
         id: row.id,
         title: row.title,
         place: row.place,
-        can_pay: ctx.workspace_has("payment"),
+        providers: if let Some(offer) = offers.iter().find(|o| o.price_kurus > 0) {
+            xlarge_module_payment::published::ticket_methods(
+                ctx,
+                &currency_of(ctx).await?,
+                offer.price_kurus,
+            )
+            .await?
+        } else {
+            vec![]
+        },
         offers: offers
             .into_iter()
             .map(|kind| EventOffer {
@@ -218,6 +226,9 @@ pub async fn submit(ctx: &Ctx, event: &str, input: SignUp, ask: PayAsk) -> Resul
     if offer.price_kurus == 0 {
         let row = register(ctx.handle(), input).await?;
         return Ok(outcome_of(&row, None));
+    }
+    if !page.providers.contains(&ask.provider.trim()) {
+        return Err(AppError::new("website.event.no_payment").on_field("provider"));
     }
     pay(ctx, offer.price_kurus, input, ask).await
 }
@@ -307,6 +318,9 @@ async fn pay(ctx: &Ctx, price_kurus: i64, input: SignUp, ask: PayAsk) -> Result<
     // The seat is held before its payment is opened: asked before both.
     xlarge_module_payment::published::ask_before_the_money(ctx, "event")?;
     let row = register(ctx.handle(), input).await?;
+    if row.state == "waiting" {
+        return Ok(outcome_of(&row, None));
+    }
     let currency = currency_of(ctx).await?;
     let attempt = xlarge_module_payment::published::begin(
         ctx,
@@ -319,19 +333,8 @@ async fn pay(ctx: &Ctx, price_kurus: i64, input: SignUp, ask: PayAsk) -> Result<
     .await?;
     xlarge_module_company_events::published::remember_payment(ctx.handle(), &row.id, &attempt.id)
         .await?;
-    let mut page_url = None;
     if attempt.provider == "demo" && attempt.state == "pending" {
-        // The engine's answer, in the request that opened the attempt. The
-        // visitor coming back to the page does not reach this.
         xlarge_module_payment::published::collect(ctx, &attempt.id).await?;
-    } else if attempt.provider == "iyzico"
-        && attempt.state == "pending"
-        && let (Some(payer), Some(callback)) = (ask.payer, ask.callback.as_deref())
-        && !callback.trim().is_empty()
-    {
-        let started =
-            xlarge_module_payment::published::checkout(ctx, &attempt.id, payer, callback).await?;
-        page_url = Some(started.url);
     }
     let opened = xlarge_module_payment::published::opened(ctx, &attempt.id).await?;
     let row = if opened.can_finish {
@@ -339,7 +342,7 @@ async fn pay(ctx: &Ctx, price_kurus: i64, input: SignUp, ask: PayAsk) -> Result<
     } else {
         row
     };
-    Ok(outcome_of(&row, page_url))
+    Ok(outcome_of(&row, None))
 }
 
 async fn register(
@@ -461,12 +464,8 @@ pub fn html(
             id: page.id.clone(),
             title: page.title.clone(),
             place: page.place.clone(),
-            offers: page
-                .offers
-                .iter()
-                .filter(|offer| offer.price_kurus == 0 || page.can_pay)
-                .cloned()
-                .collect(),
+            offers: page.offers.clone(),
+            providers: page.providers.clone(),
             agenda: page
                 .agenda
                 .iter()

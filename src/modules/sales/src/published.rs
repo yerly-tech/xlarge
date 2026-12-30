@@ -15,7 +15,8 @@ pub use crate::delivery_fee::{DeliveryFee, DeliveryPrice};
 pub use crate::levels::{LevelGroup, NamedPartner, groups_html, partner_groups};
 pub use crate::orders::settle_prepayment_checked;
 pub use crate::prepay::{
-    Head as OrderPrepay, checked, minor_of, money_of, prepaid_minor, split_gross,
+    Head as OrderPrepay, checked, minor_of, money_of, prepaid_minor, quote_instructions,
+    split_gross,
 };
 /// What a company set for a person and a month, and that month weighed
 /// against it.
@@ -604,3 +605,5 @@ pub async fn document_company(handle: &Handle, kind: &str, id: &str) -> Result<O
 pub fn loyalty_discount_statement(kind: &str) -> Option<&'static str> {
     crate::actions::loyalty_discount_statement(kind)
 }
+
+pub use crate::prepay::require_active_order;

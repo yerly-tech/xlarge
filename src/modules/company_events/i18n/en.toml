@@ -328,7 +328,6 @@
 "company_events.booths.payer_country" = "Country"
 "company_events.booths.payer_zip" = "Postcode"
 "company_events.booths.payer_ip" = "Network address"
-"company_events.booths.transfer" = "Transfer the amount with this reference."
 "company_events.booths.payer_needed" = "A card payment needs the buyer's details."
 "audit.action.company_events.add_booth_spot" = "Booth added"
 "audit.kind.event_booth" = "Booth"
@@ -355,3 +354,4 @@
 "erasure.from.booked_at" = "The day it was booked"
 "erasure.from.counted_at" = "The day they were counted"
 "erasure.from.registered_at" = "The day they registered"
+"company_events.booths.cancelled" = "This event was cancelled. Return any transfer you received."

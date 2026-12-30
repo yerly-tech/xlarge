@@ -551,6 +551,32 @@ pub fn definitions() -> Vec<ActionDef> {
                         .filter(|_| !providers.is_empty())
                         .map(|p| p.credits)
                         .collect();
+                    if let Some(purchases) = data["purchases"].as_array_mut() {
+                        for purchase in purchases {
+                            if purchase["state"] != "pending" {
+                                continue;
+                            }
+                            // A stop after opening the payment may have left
+                            // the purchase without its transaction id.
+                            let id = match purchase["transaction"].as_str() {
+                                Some(id) => Some(id.to_owned()),
+                                None => {
+                                    crate::engine::existing_document(
+                                        ctx.handle(),
+                                        "credit",
+                                        purchase["id"].as_str().unwrap_or_default(),
+                                    )
+                                    .await?
+                                }
+                            };
+                            if let Some(id) = id
+                                && let Ok(Some(text)) = crate::engine::instructions(&ctx, &id).await
+                            {
+                                purchase["instructions"] = text.into();
+                            }
+                        }
+                    }
+                    data["noMethod"] = providers.is_empty().into();
                     data["amounts"] = serde_json::json!(amounts);
                     data["providers"] = serde_json::json!(providers);
                     Ok(data)

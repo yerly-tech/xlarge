@@ -293,3 +293,7 @@
 "sales.accrual_bad_cutoff" = "Write the cutoff date as YYYY-MM-DD."
 "sales.accrual_rate_missing" = "No exchange rate is recorded for {currency} on {cutoff}."
 "sales.accrual_legacy_line_ambiguous" = "An old invoice line matches more than one order line. Link it explicitly before previewing."
+"sales.awaiting_payment" = "The prepayment is still due. If you cancel this order, return any money that arrives."
+"sales.order_cancelled" = "This order is cancelled. If the transfer arrived, return the money to the sender."
+"sales.field.prepayment_instructions" = "How to pay the advance"
+"sales.no_payment" = "This workspace is not taking payment."

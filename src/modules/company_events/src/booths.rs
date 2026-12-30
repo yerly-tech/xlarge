@@ -3,9 +3,9 @@
 //! A booth type says the price and how many there are. Each booth is its own
 //! record: a name, that type, and free, reserved or booked. A free price is
 //! booked at once. A paid one is reserved and paid through the payment engine
-//! (spec 185) the way a ticket is: Demo is collected in this request, and any
-//! other provider leaves the booth reserved until that attempt is done. A
-//! failed attempt frees the booth. Two active bookings cannot hold one booth:
+//! (spec 185). Demo is collected in this request. A
+//! card payment holds the booth for about fifteen minutes. A failed attempt
+//! frees the booth. Two active bookings cannot hold one booth:
 //! the hold key serializes them and the table refuses the second.
 
 use serde::Deserialize;
@@ -23,7 +23,7 @@ const SPOT_FIELDS: &str = "record::id(id) AS id, record::id(event) AS event, \
 
 const BOOKING_FIELDS: &str = "record::id(id) AS id, record::id(event) AS event, \
      record::id(booth) AS booth, name, email, price_kurus, state, payment, \
-     NONE AS page_url, NONE AS pay_note";
+     NONE AS page_url";
 
 /// The booths of an event, the one added first first.
 pub async fn spots(handle: &Handle, event: &str) -> Result<Vec<BoothSpot>> {
@@ -85,9 +85,9 @@ pub async fn add_spot(ctx: &Ctx, input: NewBoothSpot) -> Result<BoothSpot> {
 /// Book a free booth. A free price is booked at once. A paid one is reserved
 /// and taken through the payment engine.
 pub async fn book(ctx: &Ctx, booth: &str, ask: BookAsk) -> Result<BoothBooking> {
-    // A booth with a price is held first and its payment opened after.
-    if one(ctx.handle(), booth).await?.price_kurus > 0 {
-        if !ctx.workspace_has("payment") {
+    let spot = one(ctx.handle(), booth).await?;
+    if spot.price_kurus > 0 {
+        if !ctx.workspace_has("payment") || ask.provider.trim().eq_ignore_ascii_case("transfer") {
             return Err(AppError::new("company_events.booths.no_payment").on_field("provider"));
         }
         xlarge_module_payment::published::ask_before_the_money(ctx, "event_booth")?;
@@ -104,6 +104,22 @@ pub async fn book(ctx: &Ctx, booth: &str, ask: BookAsk) -> Result<BoothBooking> 
 /// bookings.
 pub async fn claim(handle: &Handle, booth: &str, name: &str, email: &str) -> Result<BoothBooking> {
     let spot = one(handle, booth).await?;
+    let id = ids::new_id();
+    reserve(handle, spot, name, email, &id, None)
+        .await?
+        .run()
+        .await?;
+    booking(handle, &id).await
+}
+
+async fn reserve<'a>(
+    handle: &'a Handle,
+    spot: BoothSpot,
+    name: &str,
+    email: &str,
+    id: &str,
+    payment: Option<&str>,
+) -> Result<xlarge_platform::db::Guarded<'a>> {
     let event = crate::agenda::row(handle, &spot.event).await?;
     if !crate::agenda::is_open(&event.state) {
         return Err(AppError::new("company_events.while_planned").on_field("booth"));
@@ -118,7 +134,6 @@ pub async fn claim(handle: &Handle, booth: &str, name: &str, email: &str) -> Res
     if !email_ok(&email) {
         return Err(AppError::new("company_events.bad_email").on_field("email"));
     }
-    let id = ids::new_id();
     let next = if spot.price_kurus == 0 {
         "booked"
     } else {
@@ -130,7 +145,7 @@ pub async fn claim(handle: &Handle, booth: &str, name: &str, email: &str) -> Res
         "pending_payment"
     };
     let now = handle.now();
-    handle
+    Ok(handle
         .guarded(
             "UPSERT type::record('event_booth_hold', $booth) SET at = <datetime>$now;
              LET $moved = (UPDATE type::record('event_booth', $booth) SET state = $next
@@ -138,13 +153,14 @@ pub async fn claim(handle: &Handle, booth: &str, name: &str, email: &str) -> Res
              IF array::len($moved) = 0 {
                  THROW '{\"code\":\"company_events.booth_held\",\"field\":\"booth\"}'
              };
-             CREATE type::record('event_booth_booking', $id) SET
+             CREATE type::record('event_booth_booking', $booking_id) SET payment=$booking_payment ?? NONE,
                  event = type::record('event', $event),
                  booth = type::record('event_booth', $booth),
                  name = $name, email = $email, price_kurus = $price, state = $booking,
                  booked_at = <datetime>$now;",
         )
-        .bind("id", &id)
+        .bind("booking_id", id)
+        .bind("booking_payment", payment)
         .bind("booth", spot.id)
         .bind("event", spot.event)
         .bind("name", name)
@@ -152,10 +168,7 @@ pub async fn claim(handle: &Handle, booth: &str, name: &str, email: &str) -> Res
         .bind("price", spot.price_kurus)
         .bind("next", next)
         .bind("booking", booking_state)
-        .bind("now", now)
-        .run()
-        .await?;
-    booking(handle, &id).await
+        .bind("now", now))
 }
 
 async fn settle(ctx: &Ctx, made: BoothBooking, ask: &BookAsk) -> Result<BoothBooking> {
@@ -165,7 +178,7 @@ async fn settle(ctx: &Ctx, made: BoothBooking, ask: &BookAsk) -> Result<BoothBoo
         return Err(AppError::new("company_events.booths.provider_needed").on_field("provider"));
     }
     let currency = currency_of(ctx).await?;
-    let attempt = match xlarge_module_payment::published::begin(
+    let result = xlarge_module_payment::published::begin(
         ctx,
         provider,
         "event_booth",
@@ -173,17 +186,18 @@ async fn settle(ctx: &Ctx, made: BoothBooking, ask: &BookAsk) -> Result<BoothBoo
         made.price_kurus,
         &currency,
     )
-    .await
-    {
+    .await;
+    let attempt = match result {
         Ok(attempt) => attempt,
         Err(err) => {
-            release(ctx.handle(), &made.id).await?;
+            if err.code != "db.outcome_unknown" {
+                release(ctx.handle(), &made.id).await?;
+            }
             return Err(err);
         }
     };
     remember(ctx.handle(), &made.id, &attempt.id).await?;
     let mut page_url = None;
-    let mut pay_note = None;
     if attempt.provider == "demo" && attempt.state == "pending" {
         xlarge_module_payment::published::collect(ctx, &attempt.id).await?;
     } else if attempt.provider == "iyzico" && attempt.state == "pending" {
@@ -203,11 +217,6 @@ async fn settle(ctx: &Ctx, made: BoothBooking, ask: &BookAsk) -> Result<BoothBoo
                 return Err(err);
             }
         }
-    } else if attempt.provider == "transfer"
-        && attempt.state == "pending"
-        && let Ok(note) = xlarge_module_payment::published::notice(ctx, &attempt.id).await
-    {
-        pay_note = Some(format!("{} {}", note.iban, note.reference));
     }
     let opened = xlarge_module_payment::published::opened(ctx, &attempt.id).await?;
     let mut row = if opened.can_finish {
@@ -219,8 +228,15 @@ async fn settle(ctx: &Ctx, made: BoothBooking, ask: &BookAsk) -> Result<BoothBoo
         booking(ctx.handle(), &made.id).await?
     };
     row.page_url = page_url;
-    row.pay_note = pay_note;
     Ok(row)
+}
+
+pub(crate) async fn check_event(handle: &Handle, id: &str) -> Result<()> {
+    let booking = booking(handle, id).await?;
+    if crate::agenda::row(handle, &booking.event).await?.state == "cancelled" {
+        return Err(AppError::new("company_events.booths.cancelled"));
+    }
+    Ok(())
 }
 
 /// A paid booking whose payment is done becomes booked, and the booth with it.
@@ -230,42 +246,70 @@ pub async fn confirm_paid(handle: &Handle, id: &str) -> Result<BoothBooking> {
     if was.state == "booked" {
         return Ok(was);
     }
-    if was.state != "pending_payment" {
-        return Err(AppError::new("company_events.booth_not_now").on_field("state"));
-    }
-    let write = handle
-        .guarded(
-            "UPDATE type::record('event_booth_booking', $id) SET state = 'booked'
-                 WHERE state = 'pending_payment';
-             UPDATE type::record('event_booth', $booth) SET state = 'booked'
-                 WHERE state = 'reserved';",
+    // A released booking is final. A late transfer can take a new booking
+    // only through the same free-booth check as any other exhibitor.
+    let replacement;
+    let (booking_id, write) = match was.state.as_str() {
+        "pending_payment" => (id, handle.guarded("")),
+        "cancelled" if was.payment.is_some() => {
+            replacement = ids::new_id();
+            let spot = one(handle, &was.booth).await?;
+            let write = reserve(
+                handle,
+                spot,
+                &was.name,
+                &was.email,
+                &replacement,
+                was.payment.as_deref(),
+            )
+            .await?;
+            (replacement.as_str(), write)
+        }
+        _ => return Err(AppError::new("company_events.booth_not_now").on_field("state")),
+    };
+    let write = write.and(
+            r#"LET $booked = (UPDATE type::record('event_booth_booking', $confirmed) SET state = 'booked'
+                 WHERE state = 'pending_payment' RETURN VALUE id);
+             LET $spot = (UPDATE type::record('event_booth', $spot_id) SET state = 'booked'
+                 WHERE state = 'reserved' RETURN VALUE id);
+             IF array::len($booked) = 0 OR array::len($spot) = 0 {
+                 THROW '{"code":"company_events.booth_not_now","field":"state"}'
+             }"#,
         )
-        .bind("id", id.to_string())
-        .bind("booth", was.booth);
+        .bind("confirmed", booking_id)
+        .bind("spot_id", was.booth);
     let write = match was.payment.as_deref() {
-        Some(payment) => xlarge_module_payment::published::require_payment(write, payment, false),
+        Some(payment) => {
+            xlarge_module_payment::published::confirm_booth(handle, write, payment, id, booking_id)
+        }
         None => write,
     };
     write.run().await?;
-    booking(handle, id).await
+    booking(handle, booking_id).await
 }
 
 async fn release(handle: &Handle, id: &str) -> Result<BoothBooking> {
     let was = booking(handle, id).await?;
-    if was.state != "pending_payment" {
+    release_with(handle, id, was.payment.as_deref()).await
+}
+
+async fn release_with(handle: &Handle, id: &str, expected: Option<&str>) -> Result<BoothBooking> {
+    let was = booking(handle, id).await?;
+    if was.state != "pending_payment" || was.payment.as_deref() != expected {
         return Ok(was);
     }
-    handle
+    let write = handle
         .guarded(
-            "UPDATE type::record('event_booth_booking', $id) SET state = 'cancelled'
-                 WHERE state = 'pending_payment';
-             UPDATE type::record('event_booth', $booth) SET state = 'free'
-                 WHERE state = 'reserved';",
+            "LET $released = (UPDATE type::record('event_booth_booking', $id) SET state = 'cancelled'
+                 WHERE state = 'pending_payment' AND payment = ($expected ?? NONE) RETURN VALUE id);
+             IF array::len($released) > 0 {
+                 UPDATE type::record('event_booth', $booth) SET state = 'free' WHERE state = 'reserved';
+             };",
         )
         .bind("id", id.to_string())
         .bind("booth", was.booth)
-        .run()
-        .await?;
+        .bind("expected", expected);
+    write.run().await?;
     booking(handle, id).await
 }
 
@@ -293,20 +337,30 @@ pub async fn listed(ctx: &Ctx, event: &str) -> Result<Option<BoothList>> {
     if row.state == "cancelled" {
         return Ok(None);
     }
+    let spots = spots(handle, &row.id).await?;
+    let providers = if let Some(spot) = spots.iter().find(|s| s.price_kurus > 0) {
+        xlarge_module_payment::published::booth_methods(
+            ctx,
+            &currency_of(ctx).await?,
+            spot.price_kurus,
+        )
+        .await?
+    } else {
+        vec![]
+    };
     Ok(Some(BoothList {
         id: row.id.clone(),
         title: row.title,
         open: crate::agenda::is_open(&row.state),
-        can_pay: ctx.workspace_has("payment"),
-        spots: spots(handle, &row.id).await?,
+        providers,
+        spots,
         page_url: None,
-        pay_note: None,
     }))
 }
 
 /// Pending bookings whose hold started before `cutoff`. A payment that is
-/// already done confirms the booth. Anything else frees it. Returns how many
-/// booths were freed.
+/// already done confirms the booth. Releasing a hold leaves its payment
+/// available for a late confirmation.
 pub async fn release_before(ctx: &Ctx, cutoff: chrono::DateTime<chrono::Utc>) -> Result<i64> {
     let payments = ctx.workspace_keeps_records("payment").await?;
     let live = ctx.workspace_has("payment");
@@ -322,7 +376,7 @@ pub async fn release_before(ctx: &Ctx, cutoff: chrono::DateTime<chrono::Utc>) ->
             if let Some(payment) = row.payment.as_deref() {
                 let opened = xlarge_module_payment::published::opened(ctx, payment).await?;
                 // While Payment is off, an outstanding charge can still settle.
-                if opened.state == "pending" && !live {
+                if opened.state == "pending" && !live && opened.provider != "transfer" {
                     return Ok(false);
                 }
                 if opened.can_finish {
@@ -330,8 +384,10 @@ pub async fn release_before(ctx: &Ctx, cutoff: chrono::DateTime<chrono::Utc>) ->
                     return Ok(false);
                 }
             }
-            release(ctx.handle(), &row.id).await?;
-            Ok(true)
+            Ok(release_with(ctx.handle(), &row.id, row.payment.as_deref())
+                .await?
+                .state
+                == "cancelled")
         }
         .await;
         match release {
@@ -354,12 +410,10 @@ pub struct BoothList {
     pub id: String,
     pub title: String,
     pub open: bool,
-    pub can_pay: bool,
+    pub providers: Vec<&'static str>,
     pub spots: Vec<BoothSpot>,
     /// A card page from the booking just made. None on a plain list.
     pub page_url: Option<String>,
-    /// A transfer reference from the booking just made. None on a plain list.
-    pub pay_note: Option<String>,
 }
 
 /// The booth page. `notice` is an error code or a result code, drawn as words.
@@ -382,11 +436,6 @@ pub fn list_html(language: &str, page: &BoothList, notice: Option<&str>) -> Stri
         let pay = escape(&word(language, "company_events.booths.pay"));
         body.push_str(&format!("<p><a href=\"{href}\">{pay}</a></p>"));
     }
-    if let Some(note) = page.pay_note.as_deref() {
-        let lead = escape(&word(language, "company_events.booths.transfer"));
-        let note = escape(note);
-        body.push_str(&format!("<p>{lead} {note}</p>"));
-    }
     body.push_str("<ul>");
     for spot in &page.spots {
         let name = escape(&spot.name);
@@ -399,8 +448,12 @@ pub fn list_html(language: &str, page: &BoothList, notice: Option<&str>) -> Stri
             },
         ));
         body.push_str(&format!("<li><span>{name}</span> <span>{state}</span>"));
-        if page.open && spot.state == "free" && (spot.price_kurus == 0 || page.can_pay) {
-            body.push_str(&form(language, page, spot));
+        if page.open && spot.state == "free" {
+            if spot.price_kurus > 0 && page.providers.is_empty() {
+                body.push_str(&escape(&word(language, "company_events.booths.no_payment")));
+            } else {
+                body.push_str(&form(language, page, spot));
+            }
         }
         body.push_str("</li>");
     }
@@ -439,10 +492,15 @@ fn form(language: &str, page: &BoothList, spot: &BoothSpot) -> String {
     );
     if spot.price_kurus > 0 {
         let provider = escape(&word(language, "company_events.booths.provider"));
-        form.push_str(&format!(
-            "<label>{provider} <select name=\"provider\"><option value=\"demo\">Demo</option><option value=\"transfer\">Transfer</option><option value=\"iyzico\">iyzico</option></select></label> "
-        ));
-        form.push_str(&payer_fields(language));
+        form.push_str(&format!(r#"<label>{provider} <select name="provider">"#));
+        for kind in &page.providers {
+            let label = if *kind == "demo" { "Demo" } else { "iyzico" };
+            form.push_str(&format!(r#"<option value="{kind}">{label}</option>"#));
+        }
+        form.push_str("</select></label> ");
+        if page.providers.contains(&"iyzico") {
+            form.push_str(&payer_fields(language));
+        }
     }
     form.push_str(&format!("<button type=\"submit\">{book}</button></form>"));
     form
@@ -534,7 +592,7 @@ async fn due_bookings(
     let mut found = handle
         .conn()
         .query(
-            "SELECT record::id(id) AS id, payment FROM event_booth_booking
+            "SELECT record::id(id) AS id, payment, booked_at FROM event_booth_booking
              WHERE state = 'pending_payment' AND booked_at < $before
              ORDER BY booked_at, id",
         )

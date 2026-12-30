@@ -47,8 +47,10 @@ taken, each registration carrying a secret ticket code for its QR. The public li
 - A booth is one record: a name, a type, and free, reserved or booked. Two
   bookings at once take it once, and a second active booking written
   straight into the table is refused. A free price is booked at once. A
-  paid one stays reserved until the payment is done, then booked, or free
-  again when the payment fails. A cancelled booking frees the booth.
+  paid one is reserved for about 15 minutes. The form does not offer
+  bank transfers. When an earlier transfer arrives after release, it
+  books the booth only if still free. Payments without a confirmed
+  booth appear in Payments to review.
 - A ticket type's seat limit holds: two registrations at once take one seat,
   and a seat held by a registration written straight into the table counts
   too. A full ticket puts the next person on the waiting list, and a

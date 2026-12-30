@@ -291,3 +291,23 @@ fn the_manifest_names_the_numbers_the_schema_stores() {
             .any(|q| q == "payment_transaction.fee_kurus")
     );
 }
+
+#[tokio::test]
+async fn an_upgrade_keeps_one_pending_invoice_and_releases_a_finished_one() -> Result<()> {
+    let h = ready().await?;
+    ran(&h, &row("first", "pending-invoice", "pending", 100, 0, 0)).await?;
+    ran(&h, &row("second", "finished-invoice", "done", 100, 0, 0)).await?;
+    ran(&h,"REMOVE INDEX payment_transaction_document ON payment_transaction;
+        REMOVE FIELD document_slot ON payment_transaction;
+        DEFINE INDEX payment_transaction_document ON payment_transaction FIELDS document_kind,document_id UNIQUE;
+        UPDATE _schema_version:payment SET version=16,fingerprint=NONE").await?;
+    xlarge_module_payment::migrate(&h).await?;
+    assert_eq!(
+        refused(&h, &row("third", "pending-invoice", "pending", 100, 0, 0))
+            .await
+            .code,
+        "db.duplicate"
+    );
+    ran(&h, &row("fourth", "finished-invoice", "pending", 100, 0, 0)).await?;
+    Ok(())
+}

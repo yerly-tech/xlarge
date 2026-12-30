@@ -1,0 +1,1 @@
+- Orders awaiting a transfer show a reminder about returning the money on cancellation. Cancelled orders refuse confirmation.

@@ -1,0 +1,1 @@
+- Invoice links follow the unpaid balance. A transfer above the balance or received after its request closed appears in Payments to review. The invoice waits for recording or review before offering another link.

@@ -146,7 +146,6 @@ async fn booths_at(
     };
     let mut notice: Option<String> = None;
     let mut pay_url = None;
-    let mut pay_note = None;
     if text_field(&fields, "booth").is_some() {
         let mut payer = iyzico_payer(&fields);
         if let Some(payer) = payer.as_mut() {
@@ -177,7 +176,6 @@ async fn booths_at(
             {
                 Ok(done) => {
                     pay_url = done.page_url;
-                    pay_note = done.pay_note;
                     notice = Some(
                         if done.state == "booked" {
                             "company_events.booths.done"
@@ -202,7 +200,6 @@ async fn booths_at(
         return missing_page(&headers);
     };
     page.page_url = pay_url;
-    page.pay_note = pay_note;
     let html = xlarge_module_company_events::published::booths_html(
         language_of(&headers),
         &page,

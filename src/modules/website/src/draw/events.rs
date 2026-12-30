@@ -72,6 +72,7 @@ pub struct EventTickets {
     pub title: String,
     pub place: Option<String>,
     pub offers: Vec<EventOffer>,
+    pub providers: Vec<&'static str>,
     pub agenda: Vec<AgendaLine>,
     pub sponsors: Vec<SponsorLine>,
     pub booths: Vec<BoothLine>,
@@ -240,9 +241,12 @@ pub fn event_tickets(theme: &str, language: &str, page: &EventTickets) -> String
                     a href=(href) { (word(language, "website.event.see")) }
                 }
             }
+            @if page.providers.is_empty() && page.offers.iter().any(|o| o.price_kurus > 0) {
+                p { (word(language, "website.event.no_payment")) }
+            }
             @if page.offers.is_empty() {
                 p { (word(language, "website.event.closed")) }
-            } @else {
+            } @else if !page.providers.is_empty() || page.offers.iter().any(|o| o.price_kurus == 0) {
                 form method="post" action=(action) {
                     p {
                         label {
@@ -264,7 +268,7 @@ pub fn event_tickets(theme: &str, language: &str, page: &EventTickets) -> String
                             " "
                             select name="ticket" {
                                 @for offer in &page.offers {
-                                    option value=(offer.id) {
+                                    option value=(offer.id) disabled[offer.price_kurus > 0 && page.providers.is_empty()] {
                                         (offer.name)
                                         " "
                                         @if offer.price_kurus == 0 {
@@ -277,12 +281,12 @@ pub fn event_tickets(theme: &str, language: &str, page: &EventTickets) -> String
                             }
                         }
                     }
-                    @if page.offers.iter().any(|offer| offer.price_kurus > 0) {
+                    @if !page.providers.is_empty() {
                         p {
                             select name="provider" {
-                                option value="demo" { "Demo" }
-                                option value="transfer" { "Transfer" }
-                                option value="iyzico" { "iyzico" }
+                                @for kind in &page.providers {
+                                    option value=(kind) { "Demo" }
+                                }
                             }
                         }
                     }
