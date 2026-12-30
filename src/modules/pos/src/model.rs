@@ -218,6 +218,10 @@ pub struct Sale {
     /// Whether the till is waiting on that link.
     #[serde(default, skip_serializing_if = "is_false")]
     pub pay_open: bool,
+    #[serde(skip)]
+    pub(crate) editable: bool,
+    #[serde(skip)]
+    pub(crate) can_settle: bool,
     /// The attempt to check when handing over a numbered link sale.
     #[serde(skip)]
     pub(crate) paid_by: Option<String>,

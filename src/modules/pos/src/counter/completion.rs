@@ -348,12 +348,29 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
     Ok(())
 }
 
+// The same state is bound in the atomic reversal. Older sales have no session.
+const REVERSIBLE_SESSION: &str = "open";
+
+pub(crate) async fn can_reverse(handle: &Handle, sale: &Sale) -> Result<bool> {
+    if !sale.reversible {
+        return Ok(false);
+    }
+    let Some(id) = &sale.row.session else {
+        return Ok(true);
+    };
+    match session_row(handle, id).await {
+        Ok(session) => Ok(session.state == REVERSIBLE_SESSION),
+        Err(error) if error.code == "pos.no_such_session" => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
 /// Undo a completed sale: its goods back on the shelf (their cost back in the
 /// books), and its revenue, VAT and money taken out of them.
 pub async fn reverse(ctx: &Ctx, reversing: Reversing) -> Result<Sale> {
     let handle = ctx.handle();
     let now = sale(ctx, &reversing.id).await?;
-    if now.row.state != "completed" {
+    if !now.reversible {
         return Err(AppError::new("pos.not_completed"));
     }
     if now.row.version != reversing.version {
@@ -381,7 +398,7 @@ pub async fn reverse(ctx: &Ctx, reversing: Reversing) -> Result<Sale> {
             "-- A sale from before the till had sessions belongs to none.
              IF ($rung_in ?? NONE) != NONE {{
                  LET $own = (UPDATE type::record('pos_session', $rung_in) SET version += 1
-                     WHERE state = 'open'{READ_AND} RETURN VALUE id);
+                     WHERE state = $session_open{READ_AND} RETURN VALUE id);
                  IF array::len($own) = 0 {{
                      THROW '{{\"code\":\"pos.session_closed\"}}'
                  }};
@@ -394,6 +411,7 @@ pub async fn reverse(ctx: &Ctx, reversing: Reversing) -> Result<Sale> {
              }};",
         ))
         .bind("rung_in", now.row.session.clone())
+        .bind("session_open", REVERSIBLE_SESSION)
         .bind("id", &reversing.id)
         .bind("version", reversing.version)
         .bind("reason", &reason)

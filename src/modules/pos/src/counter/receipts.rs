@@ -206,15 +206,20 @@ pub async fn receipt(ctx: &Ctx, id: &str) -> Result<serde_json::Value> {
     }))
 }
 
+pub(crate) fn communication(ctx: &Ctx) -> Result<()> {
+    if !ctx.workspace_has("communication") {
+        return Err(AppError::new("pos.sms_not_configured"));
+    }
+    Ok(())
+}
+
 /// Send a completed sale's receipt to a phone (spec 192). It is one text, and
 /// a workspace without communication has no SMS settings: that is said, not
 /// worked around.
 pub async fn sms_receipt(ctx: &Ctx, asked: &crate::model::SmsReceipt) -> Result<serde_json::Value> {
-    if !ctx.workspace_has("communication") {
-        return Err(AppError::new("pos.sms_not_configured"));
-    }
+    communication(ctx)?;
     let sale = sale(ctx, &asked.id).await?;
-    if sale.draft || sale.row.state != "completed" {
+    if sale.draft || !sale.reversible {
         return Err(AppError::new("pos.sms_only_completed").on_field("id"));
     }
     let code = sale.row.code.clone().unwrap_or_default();

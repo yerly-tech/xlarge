@@ -1185,9 +1185,21 @@ async fn a_session_closes_from_a_screen_older_than_its_last_sale() -> Result<()>
         },
     )
     .await?;
+    sale_buttons(
+        &world.owner,
+        &sale.row.id,
+        &[("reverse", true), ("sms", false)],
+    )
+    .await?;
     let unread = counter::close_session(&world.owner, closing(screen.row.version + 9)).await;
     assert_eq!(unread.expect_err("no such version").code, "pos.stale");
     let z = counter::close_session(&world.owner, closing(screen.row.version)).await?;
+    sale_buttons(
+        &world.owner,
+        &sale.row.id,
+        &[("reverse", false), ("receipt", true), ("receipt_a4", true)],
+    )
+    .await?;
     assert_eq!((z.z.receipts, z.z.gross), (1, d("120.00")));
     assert_eq!(z.z.difference, d("0.00"));
     let again = counter::close_session(&world.owner, closing(screen.row.version)).await;
@@ -2600,4 +2612,31 @@ async fn tip_places_kwd() -> Result<()> {
 #[tokio::test]
 async fn tip_places_try() -> Result<()> {
     tip_places("TRY", "4.56").await
+}
+
+pub(crate) async fn sale_buttons(ctx: &Ctx, id: &str, buttons: &[(&str, bool)]) -> Result<()> {
+    use serde_json::json;
+    let screen =
+        xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/sale.toml")).expect("sale");
+    let read = xlarge_module_pos::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == screen.surface)
+        .expect("sale read");
+    let data = json!({"sale":(read.handler)(ctx.clone(),json!({"id":id})).await?});
+    for &(button, expected) in buttons {
+        let path = screen
+            .components
+            .iter()
+            .find(|c| c.id == button)
+            .expect("control")
+            .properties["when"]
+            .as_str()
+            .expect("path");
+        assert_eq!(
+            data.pointer(path).and_then(|v| v.as_bool()),
+            Some(expected),
+            "{button}"
+        );
+    }
+    Ok(())
 }

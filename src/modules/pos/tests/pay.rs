@@ -288,6 +288,13 @@ async fn a_pay_link_closes_the_sale_only_when_paid_run() -> Result<()> {
     pay::wire(&DEMO);
 
     let draft = a_sale_of(&world, "1").await?;
+    crate::rules::sale_buttons(&world.clerk, &draft.row.id, &[("open_pay_link", false)]).await?;
+    crate::rules::sale_buttons(
+        &clerk,
+        &draft.row.id,
+        &[("open_pay_link", true), ("settle_pay", false)],
+    )
+    .await?;
     assert_eq!(draft.due, d("120.00"));
     let opened = pay::open(&clerk, &draft.row.id).await?;
     assert!(opened.draft);
@@ -319,6 +326,7 @@ async fn a_pay_link_closes_the_sale_only_when_paid_run() -> Result<()> {
     let still = xlarge_module_pos::counter::sale(&clerk, &draft.row.id).await?;
     assert!(still.draft);
     assert!(!still.pay_open);
+    crate::rules::sale_buttons(&clerk, &draft.row.id, &[("settle_pay", false)]).await?;
     assert!(still.pay_link.is_empty());
     assert_eq!(on_the_shelf(&world.handle).await?, d("5"));
 
@@ -383,6 +391,7 @@ async fn a_pay_link_closes_the_sale_only_when_paid_run() -> Result<()> {
     let left = xlarge_module_pos::counter::sale(&clerk, &second.row.id).await?;
     assert!(left.draft);
     assert!(!left.pay_open);
+    crate::rules::sale_buttons(&clerk, &second.row.id, &[("settle_pay", true)]).await?;
     assert_eq!(engine::scripted(), 1);
     assert_eq!(on_the_shelf(&world.handle).await?, d("4"));
     engine::clear_script();
@@ -585,6 +594,17 @@ async fn a_draft_under_an_open_pay_link_is_not_changed_run() -> Result<()> {
     let id = opened.row.id.clone();
     let version = opened.row.version;
 
+    let changes = |allowed| {
+        [
+            ("add_line", allowed),
+            ("remove_line", allowed),
+            ("split", allowed),
+            ("tip", allowed),
+            ("discount", allowed),
+        ]
+    };
+    crate::rules::sale_buttons(&clerk, &id, &changes(false)).await?;
+    crate::rules::sale_buttons(&clerk, &id, &[("settle_pay", true)]).await?;
     let refusals = held_changes(&clerk, &id, version).await;
     assert_eq!(
         refusals,
@@ -637,6 +657,7 @@ async fn a_draft_under_an_open_pay_link_is_not_changed_run() -> Result<()> {
     .expect_err("held by the expired link");
     assert_eq!(code(&refused), "pos.pay_open");
 
+    crate::rules::sale_buttons(&clerk, &id, &changes(false)).await?;
     // The link is shown again, the payment fails, and the link is cancelled.
     let again = pay::open(&clerk, &id).await?;
     assert!(again.pay_open);
@@ -658,6 +679,7 @@ async fn a_draft_under_an_open_pay_link_is_not_changed_run() -> Result<()> {
 
     let free = counter::sale(&clerk, &id).await?;
     assert!(!free.pay_open);
+    crate::rules::sale_buttons(&clerk, &id, &changes(true)).await?;
     let added = counter::add_line(
         &clerk,
         NewLine {

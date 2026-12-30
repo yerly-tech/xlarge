@@ -67,7 +67,7 @@ parent = "root"
 submit = "pos.add_line"
 submit_label = "pos.action.add_line"
 version = "/sale/version"
-when = "/sale/draft"
+when = "/sale/editable"
 after = "screen:pos.sale"
 # A product that varies is chosen here. The choices depend on the code just
 # typed, so a field of the screen cannot list them (spec 187). The client
@@ -172,7 +172,7 @@ title = "pos.action.remove_line"
 submit = "pos.remove_line"
 submit_label = "pos.action.remove_line"
 version = "/sale/version"
-when = "/sale/draft"
+when = "/sale/editable"
 after = "screen:pos.sale"
 
 [[components]]
@@ -260,7 +260,7 @@ title = "pos.action.tip"
 submit = "pos.tip"
 submit_label = "pos.action.tip"
 version = "/sale/version"
-when = "/sale/draft"
+when = "/sale/editable"
 after = "screen:pos.sale"
 
 [[components]]
@@ -283,7 +283,7 @@ title = "pos.action.split_bill"
 submit = "pos.split_bill"
 submit_label = "pos.action.split_bill"
 version = "/sale/version"
-when = "/sale/draft"
+when = "/sale/editable"
 after = "screen:pos.sale"
 
 [[components]]
@@ -306,7 +306,7 @@ title = "pos.action.reverse"
 submit = "pos.reverse"
 submit_label = "pos.action.reverse"
 version = "/sale/version"
-when = "/sale/reversible"
+when = "/sale/canReverse"
 after = "screen:pos.sale"
 
 [[components]]
@@ -348,7 +348,7 @@ title = "pos.action.discount"
 submit = "pos.discount"
 submit_label = "pos.action.discount"
 version = "/sale/version"
-when = "/sale/draft"
+when = "/sale/editable"
 after = "screen:pos.sale"
 
 [[components]]
@@ -391,7 +391,7 @@ icon = "inbox"
 title = "pos.action.sms_receipt"
 submit = "pos.sms_receipt"
 submit_label = "pos.action.sms_receipt"
-when = "/sale/reversible"
+when = "/sale/canSms"
 after = "screen:pos.sale"
 
 [[components]]
@@ -413,7 +413,7 @@ parent = "root"
 label = "pos.action.open_pay_link"
 action = "pos.open_pay_link"
 icon = "link"
-when = "/sale/draft"
+when = "/sale/canOpenLink"
 version = "/sale/version"
 after = "screen:pos.sale"
 
@@ -453,7 +453,7 @@ parent = "root"
 label = "pos.action.settle_pay"
 action = "pos.settle_pay"
 icon = "check"
-when = "/sale/payOpen"
+when = "/sale/canSettle"
 version = "/sale/version"
 after = "screen:pos.sale"
 

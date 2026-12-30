@@ -94,7 +94,7 @@ pub(crate) fn port() -> Result<&'static dyn OnlinePay> {
         .ok_or_else(|| AppError::new("pos.pay_not_wired"))
 }
 
-/// The order total in whole kuruş, half up. An amount that does not fit is
+/// The order total in whole kurus, half up. An amount that does not fit is
 /// refused rather than truncated.
 fn kurus(amount: Decimal, places: u32) -> Result<i64> {
     let rounded = amount.round_dp_with_strategy(places, RoundingStrategy::MidpointAwayFromZero);
@@ -239,7 +239,7 @@ fn may_ask_for_money(ctx: &Ctx) -> Result<()> {
     ctx.ask_before_the_money("pos.open_pay_link", &["payment", "pos", "stock"])
 }
 
-fn payable(ctx: &Ctx) -> Result<()> {
+pub(crate) fn payable(ctx: &Ctx) -> Result<()> {
     if !ctx.workspace_has("payment") {
         return Err(AppError::new("pos.pay_off"));
     }
@@ -276,7 +276,7 @@ async fn close(ctx: &Ctx, sale: &Sale, amount_kurus: i64) -> Result<Sale> {
 pub async fn open(ctx: &Ctx, id: &str) -> Result<Sale> {
     payable(ctx)?;
     let sale = counter::sale(ctx, id).await?;
-    if sale.row.state != "draft" {
+    if !sale.draft {
         return Err(AppError::new("pos.not_a_draft"));
     }
     if sale.row.lines.is_empty() {
@@ -305,6 +305,22 @@ pub async fn open(ctx: &Ctx, id: &str) -> Result<Sale> {
     counter::sale(ctx, &sale.row.id).await
 }
 
+// An expiry is only the till's clock. Both states still hold the
+// draft and allow a check with the provider.
+fn settlement(state: &str) -> Result<Settlement> {
+    match state {
+        "paid" => Ok(Settlement::Close),
+        "cancelled" => Err(AppError::new("pos.pay_cancelled")),
+        "open" | "expired" => Ok(Settlement::Check),
+        _ => Err(AppError::new("pos.pay_none")),
+    }
+}
+
+enum Settlement {
+    Close,
+    Check,
+}
+
 /// Close the sale when the link's payment is paid. A cancelled or expired
 /// link, or one still waiting, leaves the draft open.
 pub async fn settle(ctx: &Ctx, ask: PayAsk) -> Result<Sale> {
@@ -323,18 +339,14 @@ pub async fn settle(ctx: &Ctx, ask: PayAsk) -> Result<Sale> {
     if sale.row.state == "completed" {
         return Ok(sale);
     }
-    if sale.row.state != "draft" {
+    if !sale.draft {
         return Err(AppError::new("pos.not_a_draft"));
     }
     let Some(row) = held(ctx, &ask.id).await? else {
         return Err(AppError::new("pos.pay_none"));
     };
-    match row.state.as_str() {
-        "paid" => return close(ctx, &sale, row.amount_kurus).await,
-        "cancelled" => return Err(AppError::new("pos.pay_cancelled")),
-        // An expiry is only the till's clock: the customer may have paid since.
-        "open" | "expired" => {}
-        _ => return Err(AppError::new("pos.pay_none")),
+    if let Settlement::Close = settlement(&row.state)? {
+        return close(ctx, &sale, row.amount_kurus).await;
     }
     // A payment that is already paid closes the sale even after the clock
     // we stored has passed. Asking again would be a second collection.
@@ -365,10 +377,15 @@ pub async fn show(ctx: &Ctx, sale: &mut Sale) -> Result<()> {
     sale.pay_link.clear();
     sale.pay_qr.clear();
     sale.pay_open = false;
+    sale.editable = sale.draft;
+    sale.can_settle = false;
     sale.paid_by = None;
     let Some(row) = held(ctx, &sale.row.id).await? else {
         return Ok(());
     };
+    let next = settlement(&row.state);
+    sale.editable = sale.draft && !matches!(next, Ok(Settlement::Check));
+    sale.can_settle = sale.draft && next.is_ok();
     if sale.row.state == "completing" || row.state != "open" {
         // A stop after numbering leaves the finish button, without asking
         // the customer to scan an already paid code. An earlier version
@@ -376,6 +393,7 @@ pub async fn show(ctx: &Ctx, sale: &mut Sale) -> Result<()> {
         // half-finished sale never stands here.
         sale.pay_open = row.state == "paid" && sale.row.state == "completing";
         sale.paid_by = sale.pay_open.then_some(row.payment);
+        sale.can_settle |= sale.paid_by.is_some();
         return Ok(());
     }
     sale.pay_link.clone_from(&row.link);

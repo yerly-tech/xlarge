@@ -14,14 +14,14 @@ Ein Tresenverkauf geschieht in einem Schritt: Sie fügen hinzu, was der Kunde ka
 3. Klicken Sie auf **Verkauf beginnen** und wählen Sie die Kasse. Ein Kunde ist optional.
 4. Tippen oder scannen Sie den Code jedes Produkts, seine Menge, und klicken Sie auf **Hinzufügen**. Der Preis ist der Listenpreis des Produkts.
 5. Klicken Sie auf **Zahlung annehmen**, tippen Sie, was **Bar**, mit **Karte** oder beides gezahlt wurde, und bestätigen Sie. Der Verkauf wird nummeriert, das Wechselgeld angezeigt.
-6. Vom Verkauf aus **80-mm-Beleg drucken** oder **Auf A4 drucken**. Die Seite trägt die Nummer, die Zeilen, die Umsatzsteuer je Satz und die Zahlungen. Sie ist kein Fiskalbeleg.
+6. Vom Verkauf aus **80-mm-Beleg drucken** oder **Auf A4 drucken**. Die Seite trägt die Nummer, die Zeilen, die Umsatzsteuer je Satz und die Zahlungen. Sie ist kein Fiskalbeleg. Der SMS-Versand erfordert Kommunikation.
 7. Wo die Rechnungsstellung an ist und der Verkauf einen Kunden nennt, schreibt **Rechnung erstellen** einen e-Archiv-Entwurf mit den Zeilen des Verkaufs, bereits durch den Verkauf bezahlt. Ein Kunde im Ausland oder ein E-Rechnungsnutzer wird abgelehnt: schreiben Sie diese Rechnung im Rechnungsbildschirm. Eine Rechnung je Verkauf.
 
 ## Gut zu wissen
 - Ein Produkt ohne Listenpreis oder Umsatzsteuersatz kann hier nicht verkauft werden; legen Sie beides zuerst am Produkt fest.
 - Zu einem anderen Preis als dem der Liste verkauft nur ein Manager oder der Inhaber.
 - Hat das Regal die Menge einer Zeile nicht, wird der Verkauf nicht abgeschlossen und nichts verlässt das Regal.
-- Ein abgeschlossener Verkauf wird nie geändert. Ein Manager oder der Inhaber macht ihn mit einem Grund rückgängig: die Ware geht ins Regal zurück, das Geld aus den Büchern.
+- Ein abgeschlossener Verkauf wird nie geändert. Vor dem Sitzungsende kann ein Manager oder der Inhaber ihn mit einem Grund rückgängig machen: die Ware geht ins Regal zurück, das Geld aus den Büchern.
 
 - Eine Kasse ist nur in einer Sitzung offen: das gezählte Anfangsgeld, die Verkäufe, dann das gezählte Schlussgeld. Eine Sitzung je Kasse; der Z-Bericht einer geschlossenen Sitzung ändert sich nie.
 - Bar, Karte und Überweisung können sich die Zahlung teilen; sie müssen den Gesamtbetrag ergeben, und das Wechselgeld kommt aus dem Bargeld.
@@ -30,4 +30,4 @@ Ein Tresenverkauf geschieht in einem Schritt: Sie fügen hinzu, was der Kunde ka
 - **Schnelltasten** zeigt Produktcodes und Namen. Tippen oder scannen Sie den Code, um das Produkt hinzuzufügen.
 - Der Beleg wird in Ihrer Anzeigesprache gedruckt.
 - Ein Thekenkiosk ist die Karte ohne Tisch. Der Gast wählt hier essen oder mitnehmen, zahlt mit dem Zahlungslink oder an der Kasse und erhält eine Bestellnummer. Die Bestellung wartet auf das Personal. Der Bildschirm kehrt nach neunzig Sekunden zum Ruhebild zurück.
-- Solange der Zahlungslink eines Verkaufs offen ist oder abgelaufen, aber nicht storniert, ist der Verkauf festgehalten: Keine Zeile kommt hinzu oder fällt weg, kein Rabatt und kein Trinkgeld wird gegeben, und die Rechnung wird nicht geteilt. Der Gast zahlt den Betrag, den der Link zeigt. Ist der Link storniert, lässt sich der Verkauf wieder ändern.
+- Solange der Zahlungslink eines Verkaufs offen ist oder abgelaufen, aber nicht storniert, ist der Verkauf festgehalten: Keine Zeile kommt hinzu oder fällt weg, kein Rabatt und kein Trinkgeld wird gegeben, und die Rechnung wird nicht geteilt. Der Gast zahlt den Betrag, den der Link zeigt. Bei verbundenem Zahlungsmodul prüft **Zahlung ist da** auch einen abgelaufenen Link. Ist der Link storniert, lässt sich der Verkauf wieder ändern.

@@ -14,14 +14,14 @@ Tezgâh satışı tek adımda yapılır: müşterinin aldıklarını eklersiniz,
 3. **Satış başlat**'a tıklayıp kasayı seçin. Müşteri seçmek isteğe bağlıdır.
 4. Her ürünün kodunu yazın ya da okutun, miktarını girin ve **Ekle**'ye tıklayın. Fiyat ürünün liste fiyatıdır.
 5. **Ödemeyi al**'a tıklayın, **Nakit**, **Kart** ya da ikisiyle ödeneni yazın ve onaylayın. Satış numaralanır, varsa para üstü gösterilir.
-6. Satıştan **80 mm fişi yazdır** ya da **A4 yazdır**. Sayfada satışın numarası, satırları, orana göre KDV ve ödemeler vardır. Mali fiş değildir.
+6. Satıştan **80 mm fişi yazdır** ya da **A4 yazdır**. Sayfada satışın numarası, satırları, orana göre KDV ve ödemeler vardır. Mali fiş değildir. SMS ile göndermek için İletişim gerekir.
 7. Faturalama açıkken ve satış bir müşteri adıyla yapılmışsa **Fatura kes**, satışın satırlarıyla e-Arşiv taslağı yazar; satış bunu zaten ödemiştir. Yurt dışındaki ya da e-fatura kullanan müşteri reddedilir: o faturayı fatura ekranından yazın. Satış başına bir fatura.
 
 ## Bilmekte fayda var
 - Liste fiyatı ya da KDV oranı olmayan ürün burada satılamaz; önce ürünün üzerinde belirleyin.
 - Liste fiyatından başka fiyatla yalnız yönetici ya da sahip satar.
 - Raf bir satırın miktarını karşılamıyorsa satış tamamlanmaz ve raftan hiçbir şey çıkmaz.
-- Tamamlanmış satış değiştirilmez. Yönetici ya da sahip gerekçesiyle geri alır: mal rafa döner, para defterlerden çıkar.
+- Tamamlanmış satış değiştirilmez. Oturum kapanmadan yönetici ya da sahip gerekçesiyle geri alır: mal rafa döner, para defterlerden çıkar.
 
 - Kasa yalnız bir oturumda açıktır: açılışta sayılan nakit, satışlar, sonra sayılan nakit. Her kasanın tek oturumu olur; kapanan oturumun Z raporu değişmez.
 - Nakit, kart ve havale ödemeyi paylaşabilir; toplamı tutmaları gerekir ve para üstü nakitten verilir.
@@ -30,4 +30,4 @@ Tezgâh satışı tek adımda yapılır: müşterinin aldıklarını eklersiniz,
 - **Hızlı tuşlar** ürün kodlarını ve adlarını listeler. Ürün eklemek için kodu yazın veya tarayın.
 - Fiş ekran dilinizde basılır.
 - Tezgâh kiosku masası olmayan menüdür. Misafir burada ya da paket seçer, ödeme bağıyla ya da kasada öder ve bir sipariş numarası alır. Sipariş personeli bekler. Ekran doksan saniye dokunulmazsa başa döner.
-- Bir satışın ödeme bağı açıkken ya da iptal edilmeden süresi dolmuşken satış bekletilir: satır eklenmez ya da çıkarılmaz, indirim ya da bahşiş verilmez, hesap bölünmez. Misafir bağın gösterdiği tutarı ödüyor. Bağ iptal edilince satış yeniden değiştirilebilir.
+- Bir satışın ödeme bağı açıkken ya da iptal edilmeden süresi dolmuşken satış bekletilir: satır eklenmez ya da çıkarılmaz, indirim ya da bahşiş verilmez, hesap bölünmez. Misafir bağın gösterdiği tutarı ödüyor. Ödeme bağlıysa **Ödeme geldi** ile süresi dolmuş bağı da kontrol edebilirsiniz. Bağ iptal edilince satış yeniden değiştirilebilir.

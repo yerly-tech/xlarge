@@ -14,14 +14,14 @@ A counter sale is sold in one step: you add what the customer buys, take the pay
 3. Click **Start a sale** and choose the till. The customer is optional.
 4. Type or scan each product's code, its quantity, and click **Add**. The price is the product's list price.
 5. Click **Take payment**, type what was paid in **Cash**, by **Card**, or both, and confirm. The sale is numbered and the change, if any, is shown.
-6. From the sale, **Print the 80 mm receipt** or **Print on A4**. The page carries the sale's number, its lines, the VAT by rate and the payments. It is not a fiscal receipt.
+6. From the sale, **Print the 80 mm receipt** or **Print on A4**. The page carries the sale's number, its lines, the VAT by rate and the payments. It is not a fiscal receipt. Sending it by SMS requires Communication.
 7. Where invoicing is on and the sale names a customer, **Make an invoice** writes an e-Archive draft with the sale's lines, already paid by the sale. A customer abroad or an e-invoice user is refused: write that invoice from the invoice screen. One invoice per sale.
 
 ## Good to know
 - A product with no list price or VAT rate cannot be sold here; set them on the product first.
 - Only a manager or the owner sells at another price than the list's.
 - If the shelf does not have a line's quantity, the sale is not completed and nothing leaves the shelf.
-- A completed sale is never changed. A manager or the owner reverses it with a reason: the goods go back on the shelf and the money comes out of the books.
+- A completed sale is never changed. Before the session closes, a manager or the owner can reverse it with a reason: the goods go back on the shelf and the money comes out of the books.
 
 - A till is open only in a session: the cash counted in, the sales, then the cash counted out. One session per till, and a closed session's Z report never changes.
 - Cash, card and transfer may share the payment; they must add up to the total, and the change comes out of the cash.
@@ -30,4 +30,4 @@ A counter sale is sold in one step: you add what the customer buys, take the pay
 - **Quick keys** lists product codes and names. Enter or scan the code to add a product.
 - The receipt prints in your screen language.
 - A counter kiosk is the menu with no table. The guest chooses eat in or take away, pays by the pay-link code or at the counter, and is given an order number. The order waits for staff. The screen returns to idle after ninety seconds.
-- While a sale's pay link is open, or has expired without being cancelled, the sale is held: no line is added or taken off, no discount or tip is given, and the bill is not split. The guest is paying the amount the link shows. Once the link is cancelled, the sale can be changed again.
+- While a sale's pay link is open, or has expired without being cancelled, the sale is held: no line is added or taken off, no discount or tip is given, and the bill is not split. The guest is paying the amount the link shows. With Payment connected, **Payment received** checks even an expired link. Once the link is cancelled, the sale can be changed again.

@@ -81,6 +81,8 @@ async fn a_completed_sale_receipt_goes_by_sms() -> Result<()> {
         },
     )
     .await?;
+    crate::rules::sale_buttons(&world.clerk, &sold.row.id, &[("sms", false)]).await?;
+    crate::rules::sale_buttons(&clerk, &sold.row.id, &[("sms", true)]).await?;
     let code = sold.row.code.clone().expect("a sale code");
     FAKE.script([Ok("P-1".to_string())]);
     let sent = counter::sms_receipt(

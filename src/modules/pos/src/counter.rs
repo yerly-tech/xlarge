@@ -203,6 +203,7 @@ mod receipts;
 mod sessions;
 mod till_setup;
 
+pub(crate) use completion::can_reverse;
 pub use completion::{complete, reverse};
 pub(crate) use completion::{complete_paid, finish_sale};
 pub(crate) use drafts::{Queued, open_queued};
@@ -211,6 +212,7 @@ pub use drafts::{
     totals_with, variant_choices,
 };
 pub use quick::{add_quick_key, quick_keys, remove_quick_key};
+pub(crate) use receipts::communication;
 pub use receipts::{day, receipt, sales, sms_receipt};
 pub use sessions::{
     cashiers, close_session, current_session, enroll_cashier, open_session, session, session_row,
