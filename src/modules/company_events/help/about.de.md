@@ -24,4 +24,4 @@ Eine **Veranstaltung** ist etwas, das das Unternehmen abhält: eine Besprechung,
 - Eine Veranstaltung für ein Team beantworten seine Mitglieder und seine Leitung; eine für eine Abteilung die Personen, deren Mitarbeiterkarte in ihr ist.
 - Abgesagte Veranstaltungen erscheinen nicht im Kalender.
 - Eine Veranstaltung wird nie gelöscht, nur abgesagt.
-- Die öffentliche Liste zeigt Veranstaltungen für alle mit dem Stand **Angekündigt** bis zum Ende. Besucher können dort Aussteller ansehen und einzelne Stände buchen. Kostenlose Stände sind sofort gebucht. Kostenpflichtige Stände bleiben bis zur Zahlung reserviert. Schlägt die Zahlung fehl, wird der Stand wieder frei.
+- Die öffentliche Liste zeigt Veranstaltungen für alle mit dem Stand **Angekündigt** bis zum Ende. Besucher können dort Aussteller ansehen und einzelne Stände buchen. Kostenlose Stände sind sofort gebucht. Kostenpflichtige Stände bleiben reserviert, bis die Zahlung eingeht. Schlägt die Zahlung fehl, wird der Stand wieder frei.
