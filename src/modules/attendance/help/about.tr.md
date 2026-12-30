@@ -12,7 +12,7 @@ Kendi izinlerinizi, vardiyalarınızı ve mesai kayıtlarınızı görebilirsini
 1. Giriş yapmak için **Ana iş süreçleri** grubundan **Mesaim**'i açın ve **Giriş yap**'a basın. **Molaya çık**, **Moladan dön** ve **Çıkış yap** günü izler; bugün ve bu hafta çalışılan dakikalar sizin için sayılır.
 2. **Hesap** grubunda **İznim**'i açıp **İzin iste**'ye basın. **Tür**, **Başlangıç** ve **Bitiş** bilgilerini seçin. Tam ve yarım günlerde yalnızca çalışma günleri sayılır. Saatlik izin için iki tarihi de aynı seçip başlangıç ve bitiş saatlerini yazın.
 3. Yöneticiler ve çalışma alanı sahibi **Kurumsal** grubunda **İzinler**'i açıp **Bugün izinde** listesini görebilir. İsteği açıp **Onayla**'ya basın ya da **Gerekçe** yazıp **Reddet**'e basın. Bazı izinler iki onay gerektirir. Yıllık izin için **İzin günü tanımla**'yı, çalışma takvimi için **Çalışma günleri ve tatiller**'i kullanın.
-4. **Vardiya planı**'nda yöneticiler ve çalışma alanı sahibi **Yeni vardiya** ile vardiya oluşturabilir. **Vardiyaya yaz**'a basıp kişiyi, tarihi ve vardiyayı seçin. Tabloda bu hafta görünse de gelecek haftanın tarihlerini girebilirsiniz.
+4. **Vardiya planı**'nda yöneticiler ve çalışma alanı sahibi **Yeni vardiya** ile vardiya oluşturabilir. **Vardiyaya yaz**'a basıp kişiyi, tarihi ve vardiyayı seçin. Haftayı görmek için bir gün seçin. **Vardiyadan çıkar** altında kişinin gününü ve vardiyasını seçin.
 5. Yöneticiler ve çalışma alanı sahibi **Mesai kayıtları**'nda eksik kaydı ekleyebilir. **Mesaiyi düzelt**'e basıp **Gerekçe** yazın.
 
 ## Bilmekte yarar var

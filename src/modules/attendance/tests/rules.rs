@@ -1636,6 +1636,66 @@ async fn a_week_s_roster_one_shift_a_day_and_a_handover_acknowledged_once() -> R
         "a night is eight hours across midnight"
     );
 
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/roster.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    assert_eq!(
+        screen.query.as_ref().expect("week").about.as_deref(),
+        Some("day")
+    );
+    assert_eq!(control("week")["submit"], "screen:attendance.roster");
+    assert_eq!(control("week_day")["field"], "day");
+    let action = |name: &str| {
+        actions::definitions()
+            .into_iter()
+            .find(|a| a.name == name)
+            .expect("action")
+    };
+    let read = action("attendance.roster");
+    let remove = control("take_off");
+    let field = control("assignment");
+    for (day, count) in [("2027-03-10", 0), ("2027-03-04", 25)] {
+        let data = serde_json::json!({"roster":(read.handler)(manager.clone(),serde_json::json!({"day":day})).await?});
+        let choices = data
+            .pointer(field["options_at"].as_str().expect("choices"))
+            .and_then(|a| a.as_array())
+            .expect("assignments");
+        assert_eq!(choices.len(), count);
+        assert_eq!(
+            data.pointer(remove["when"].as_str().expect("visibility"))
+                .is_some(),
+            count != 0
+        );
+        if count > 0 {
+            let pick = choices
+                .iter()
+                .find(|c| c["id"] == ada_monday[0]["id"])
+                .expect("Monday");
+            let sent = serde_json::json!({"day":day,(field["field"].as_str().expect("field")):pick[field["value"].as_str().expect("assignment")]});
+            let mut invalid = sent.clone();
+            invalid["extra"] = true.into();
+            assert!(
+                (action("attendance.take_off").handler)(manager.clone(), invalid)
+                    .await
+                    .is_err()
+            );
+            let after =
+                (action(remove["submit"].as_str().expect("remove")).handler)(manager.clone(), sent)
+                    .await?;
+            let kept = after["items"].as_array().expect("remaining shifts");
+            assert_eq!(kept.len(), 24);
+            assert!(kept.iter().all(|row| row["id"] != pick["id"]));
+        }
+    }
     let handed = roster::hand_over(
         &manager,
         HandingOver {

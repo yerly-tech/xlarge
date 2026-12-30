@@ -12,7 +12,7 @@ Sie sehen Ihren Urlaub, Ihre Schichten und Ihre Stempelzeiten. Führungskräfte 
 1. Zum Einstempeln öffnen Sie **Meine Stempeluhr** in der Gruppe **Tagesgeschäft** und drücken **Einstempeln**. **Pause beginnen**, **Pause beenden** und **Ausstempeln** folgen dem Tag; die heute und diese Woche gearbeiteten Minuten werden für Sie gezählt.
 2. Öffnen Sie unter **Konto** den Punkt **Mein Urlaub** und klicken Sie auf **Urlaub beantragen**. Wählen Sie **Art**, **Von** und **Bis**. Bei ganzen und halben Tagen zählen nur Arbeitstage. Für Stunden geben Sie zweimal dasselbe Datum und beide Uhrzeiten an.
 3. Führungskräfte und der Inhaber finden **Heute im Urlaub** unter **Organisation** im Menü **Urlaub**. Öffnen Sie den Antrag und klicken Sie auf **Genehmigen** oder geben Sie einen **Grund** an und klicken Sie auf **Ablehnen**. Manche Arten brauchen zwei Genehmigungen. Nutzen Sie **Urlaubstage gewähren** für den Jahresurlaub und **Arbeitstage und Feiertage** für den Arbeitskalender.
-4. Im **Dienstplan** legen Führungskräfte und der Inhaber mit **Neue Schicht** Schichten an. Klicken Sie auf **In eine Schicht eintragen** und wählen Sie Person, Datum und Schicht. Sie können schon die nächste Woche planen. Die Tabelle zeigt die laufende Woche.
+4. Im **Dienstplan** legen Führungskräfte und der Inhaber mit **Neue Schicht** Schichten an. Klicken Sie auf **In eine Schicht eintragen** und wählen Sie Person, Datum und Schicht. Wählen Sie einen Tag, um die Woche zu sehen. Wählen Sie unter **Aus Schicht austragen** den Eintrag der Person.
 5. Führungskräfte und der Inhaber können unter **Stempelzeiten** einen fehlenden Eintrag ergänzen. Klicken Sie auf **Stempelzeit berichtigen** und geben Sie einen **Grund** an.
 
 ## Gut zu wissen

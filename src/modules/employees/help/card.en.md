@@ -15,7 +15,7 @@ Everybody who works here has a card; laboratory results, calibrations and mainte
 4. For a position that is not in the list, press **Add position** under **Positions**, fill in **Code**, **Name** and **Collar**, and save.
 
 ## Good to know
-- The card shows work details, skills and résumé entries. **Tags** lets you add tags, but the screens do not yet let you assign them or filter employees by tag.
+- The card shows work details, skills and résumé entries. Use **Set tags** on the card. Existing tags start selected. Filter the employee list by **Tag**.
 - Nobody can be their own manager, and a reporting line cannot loop back on itself.
 - The change history records that the work phone changed, never the number itself.
 - A position code is in capitals, unique and never changed. A new workspace comes with ready positions.

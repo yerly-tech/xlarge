@@ -30,6 +30,7 @@
 "attendance.action.set_balance" = "Urlaubstage gewähren"
 "attendance.action.set_settings" = "Arbeitstage und Feiertage"
 "attendance.action.add_shift" = "Neue Schicht"
+"attendance.action.take_off" = "Aus Schicht austragen"
 "attendance.action.put_on" = "In eine Schicht eintragen"
 "attendance.action.hand_over" = "Übergabe schreiben"
 "attendance.action.acknowledge" = "Übergabe bestätigen"

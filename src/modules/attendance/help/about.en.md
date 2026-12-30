@@ -12,7 +12,7 @@ You can see your own leave, shifts and clock entries. Managers and the owner can
 1. To clock in, open **My clock** in the **Daily work** group and press **Clock in**. **Start a break**, **Back from the break** and **Clock out** follow the day; the minutes worked today and this week are counted for you.
 2. Under **Account**, open **My leave** and click **Ask for leave**. Choose **Kind**, **From** and **To**. For whole or half days, only working days count. For hours, use the same date twice and enter both times.
 3. Managers and the owner can open **Leave** under **Organisation** to see **On leave today**. Open a request and click **Approve** or give a **Reason** and click **Refuse**. Some types need two approvals. Use **Grant leave days** for annual leave and **Working days and holidays** for the work calendar.
-4. In **Roster**, managers and the owner create shifts with **New shift**. Click **Put on a shift** and choose the person, date and shift. You can enter next week's dates even though the table shows this week.
+4. In **Roster**, managers and the owner create shifts with **New shift**. Click **Put on a shift** and choose the person, date and shift. Choose a day to see its week. To take someone off a shift, select their entry under **Take off a shift**.
 5. Managers and the owner can add a missing entry in **Clock lines**. Click **Correct the clock** and give a **Reason**.
 
 ## Good to know

@@ -30,6 +30,7 @@
 "attendance.action.set_balance" = "İzin günü tanımla"
 "attendance.action.set_settings" = "Çalışma günleri ve tatiller"
 "attendance.action.add_shift" = "Yeni vardiya"
+"attendance.action.take_off" = "Vardiyadan çıkar"
 "attendance.action.put_on" = "Vardiyaya yaz"
 "attendance.action.hand_over" = "Devir notu yaz"
 "attendance.action.acknowledge" = "Devir notunu onayla"

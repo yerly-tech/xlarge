@@ -56,6 +56,32 @@ action = "screen:identity.person"
 context = { id = "/employee/openAccount" }
 when = "/employee/openAccount"
 
+[[components]]
+id = "set_tags"
+type = "Form"
+parent = "root"
+when = "/employees.tags/0/id"
+dialog = true
+title = "employees.action.set_tags"
+submit = "employees.set_tags"
+submit_label = "employees.action.set_tags"
+version = "/employee/version"
+after = "screen:employees.card"
+
+[[components]]
+id = "tags"
+type = "Field"
+parent = "set_tags"
+field = "tags"
+label = "employees.field.tags"
+input = "records"
+# Keep the whole catalogue in the multi-select, including every chosen tag.
+option_prefix = ""
+from = "employees.tags"
+show = "name"
+value = "id"
+default = "/employee/tags"
+
 # Where they work. A workplace is an office, a branch or a home. Before leaving,
 # so a card that is still open can name one.
 [[components]]
