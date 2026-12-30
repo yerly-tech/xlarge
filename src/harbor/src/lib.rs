@@ -59,10 +59,19 @@ pub use update::{
 };
 
 /// The folder `xlarge` installs into when nothing else is said.
-pub const DEFAULT_INSTALL_DIR: &str = "/opt/yerly-xl";
+pub const DEFAULT_INSTALL_DIR: &str = if cfg!(windows) {
+    windows_native::INSTALL_DIR
+} else {
+    "/opt/yerly-xl"
+};
 
 /// The folder backups are written to when nothing else is said.
-pub const DEFAULT_BACKUP_DIR: &str = "/var/backups/yerly-xl";
+pub const DEFAULT_BACKUP_DIR: &str = if cfg!(windows) {
+    // Keep backups outside both trees that a native uninstall can purge.
+    r"C:\ProgramData\Yerly XL Backups"
+} else {
+    "/var/backups/yerly-xl"
+};
 
 /// The address the wizard starts from. A person replaces it with their own.
 pub const DEFAULT_DOMAIN: &str = "xl.example.com";

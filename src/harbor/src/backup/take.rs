@@ -15,6 +15,14 @@ use super::verify::seal;
 /// Take the backup a plan describes: the database's export and the data
 /// folder, together in one folder that only appears when it is whole.
 pub fn backup(plan: &BackupPlan, docker: &dyn Docker) -> Result<Backup, Error> {
+    compose_backup(plan, docker, false)
+}
+
+pub(crate) fn compose_backup(
+    plan: &BackupPlan,
+    docker: &dyn Docker,
+    moves_store: bool,
+) -> Result<Backup, Error> {
     let request = &plan.request;
     let id = plan.id();
     crate::install::private_folder(&request.backup_dir)?;
@@ -36,33 +44,135 @@ pub fn backup(plan: &BackupPlan, docker: &dyn Docker) -> Result<Backup, Error> {
     crate::install::private_folder(&part)?;
 
     let result = write_backup(plan, docker, &part, &id);
-    match result {
-        Ok(taken) => {
-            std::fs::rename(&part, &plan.folder).map_err(|source| Error::Io {
-                path: part.clone(),
-                source,
+    publish(plan, &part, result, |folder, taken| {
+        if moves_store {
+            crate::erasure_move::save(folder, taken.clone(), |query| {
+                docker.platform_sql(&request.install_dir, query)
             })?;
-            // The count in the file is what `backup list` reads, so it is
-            // written once more with what the folder holds. Native seals a
-            // backup the same way, so the checksum means the same thing.
-            let taken = seal(&plan.folder, taken)?;
-            restrict_tree(&plan.folder)?;
-            for old in &plan.prune {
-                let folder = request.backup_dir.join(old);
-                if folder.is_dir() {
-                    std::fs::remove_dir_all(&folder).map_err(|source| Error::Io {
-                        path: folder.clone(),
-                        source,
-                    })?;
-                }
-            }
-            Ok(taken)
         }
-        Err(error) => {
-            std::fs::remove_dir_all(&part).ok();
-            Err(error)
+        Ok(())
+    })
+}
+
+/// Both runtimes add the platform ledger only for a store move. On Windows
+/// its final checksum must also be in place before the directory is renamed.
+pub(crate) fn publish(
+    plan: &BackupPlan,
+    part: &Path,
+    copied: Result<Backup, Error>,
+    finish: impl FnOnce(&Path, &Backup) -> Result<(), Error>,
+) -> Result<Backup, Error> {
+    let taken = copied.inspect_err(|_| {
+        std::fs::remove_dir_all(part).ok();
+    })?;
+    if cfg!(windows) {
+        let taken =
+            publish_staged(part, &plan.folder, taken, finish, sync_file).inspect_err(|_| {
+                std::fs::remove_dir_all(part).ok();
+            })?;
+        prune(plan)?;
+        return Ok(taken);
+    }
+
+    move_into_place(part, &plan.folder).map_err(|source| Error::Io {
+        path: part.to_path_buf(),
+        source,
+    })?;
+    let taken = seal(&plan.folder, taken)?;
+    restrict_tree(&plan.folder)?;
+    prune(plan)?;
+    finish(&plan.folder, &taken)?;
+    Ok(taken)
+}
+
+pub(super) fn publish_staged(
+    part: &Path,
+    folder: &Path,
+    taken: Backup,
+    finish: impl FnOnce(&Path, &Backup) -> Result<(), Error>,
+    flush: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<Backup, Error> {
+    if !part.join("database.xlarge").is_file() || !part.join("files").is_dir() {
+        return Err(Error::Plan(format!(
+            "{} is missing the export or data folder",
+            part.display()
+        )));
+    }
+    let taken = seal(part, taken)?;
+    finish(part, &taken)?;
+    // Windows cannot sync a directory like a file. Flush and close each file before the move.
+    restrict_tree_with(part, flush)?;
+    move_into_place(part, folder).map_err(|source| Error::Io {
+        path: part.to_path_buf(),
+        source,
+    })?;
+    Ok(taken)
+}
+
+pub(super) fn sync_file(path: &Path) -> std::io::Result<()> {
+    // FlushFileBuffers needs a writable handle. Never truncate the copy.
+    #[cfg(windows)]
+    {
+        // CopyFileEx preserves the read-only attribute. Restore it on the
+        // staged copy before syncing through the handle we already opened.
+        let original = path.metadata()?.permissions();
+        if original.readonly() {
+            let mut writable = original.clone();
+            writable.set_readonly(false);
+            std::fs::set_permissions(path, writable)?;
+            let file = std::fs::File::options().write(true).open(path);
+            std::fs::set_permissions(path, original)?;
+            return file?.sync_all();
         }
     }
+    std::fs::File::options().write(true).open(path)?.sync_all()
+}
+
+#[cfg(not(windows))]
+fn move_into_place(part: &Path, folder: &Path) -> std::io::Result<()> {
+    std::fs::rename(part, folder)
+}
+
+#[cfg(windows)]
+// unsafe_code: std::fs::rename does not expose MOVEFILE_WRITE_THROUGH.
+#[allow(unsafe_code)]
+fn move_into_place(part: &Path, folder: &Path) -> std::io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+
+    const MOVEFILE_WRITE_THROUGH: u32 = 8;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
+    }
+    let wide = |path: &Path| -> std::io::Result<Vec<u16>> {
+        let mut name: Vec<_> = path.as_os_str().encode_wide().collect();
+        if name.contains(&0) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+        name.push(0);
+        Ok(name)
+    };
+    let from = wide(part)?;
+    let to = wide(folder)?;
+    // SAFETY: both terminated buffers live through this synchronous call.
+    // No replacement and no copy across volumes.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+fn prune(plan: &BackupPlan) -> Result<(), Error> {
+    for old in &plan.prune {
+        let folder = plan.request.backup_dir.join(old);
+        if folder.is_dir() {
+            std::fs::remove_dir_all(&folder).map_err(|source| Error::Io {
+                path: folder,
+                source,
+            })?;
+        }
+    }
+    Ok(())
 }
 
 fn write_backup(
@@ -129,7 +239,14 @@ pub(super) fn write_metadata(folder: &Path, backup: &Backup) -> Result<(), Error
 }
 
 /// Keep every copied export and uploaded file as private as the folder itself.
-pub(crate) fn restrict_tree(folder: &Path) -> Result<(), Error> {
+pub(super) fn restrict_tree(folder: &Path) -> Result<(), Error> {
+    restrict_tree_with(folder, |_| Ok(()))
+}
+
+fn restrict_tree_with(
+    folder: &Path,
+    mut after_file: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<(), Error> {
     let mut paths = vec![folder.to_path_buf()];
     while let Some(path) = paths.pop() {
         let metadata = std::fs::symlink_metadata(&path).map_err(|source| Error::Io {
@@ -156,6 +273,7 @@ pub(crate) fn restrict_tree(folder: &Path) -> Result<(), Error> {
             }
         } else {
             crate::install::private_file(&path)?;
+            after_file(&path).map_err(|source| Error::Io { path, source })?;
         }
     }
     Ok(())

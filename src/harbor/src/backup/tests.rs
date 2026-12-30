@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::model::written_out;
 #[cfg(unix)]
-use super::take::with_server_read_access;
+use super::take::{restrict_tree, with_server_read_access};
 use super::*;
 use crate::Error;
 use crate::fake::{FakeDocker, FakeSystem, WorkspaceBytes, at};
@@ -129,20 +129,51 @@ fn a_backup_writes_the_export_and_the_data_folder_under_one_name() {
     std::fs::remove_dir_all(&folder).ok();
 }
 
-#[cfg(unix)]
 #[test]
 fn a_backup_and_everything_in_it_is_private_even_when_the_folder_already_exists() {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     let folder = temp_folder("private");
     let request = stack(&folder);
     std::fs::create_dir_all(&request.backup_dir).expect("backup folder");
+    #[cfg(unix)]
     std::fs::set_permissions(&request.backup_dir, std::fs::Permissions::from_mode(0o777))
         .expect("world-readable backup folder");
     let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
     backup(&plan, &FakeDocker::default()).expect("backup");
 
+    #[cfg(windows)]
+    {
+        // Check actual SIDs, independent of translated account names.
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .env("BACKUP_ROOT", &request.backup_dir)
+            .arg(r#"
+                $ErrorActionPreference = 'Stop'
+                $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+                $items = @(Get-Item -LiteralPath $env:BACKUP_ROOT)
+                $items += Get-ChildItem -LiteralPath $env:BACKUP_ROOT -Force -Recurse
+                foreach ($item in $items) {
+                    $acl = Get-Acl -LiteralPath $item.FullName
+                    $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+                    if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or
+                        $rules[0].IdentityReference.Value -ne $me.Value -or
+                        $rules[0].AccessControlType -ne 'Allow') { throw $item.FullName }
+                }
+            "#)
+            .output()
+            .expect("inspect Windows permissions");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(unix)]
     let mut paths = vec![request.backup_dir.clone()];
+    #[cfg(unix)]
     while let Some(path) = paths.pop() {
         let metadata = std::fs::metadata(&path).expect("metadata");
         let expected = if metadata.is_dir() { 0o700 } else { 0o600 };
@@ -158,7 +189,105 @@ fn a_backup_and_everything_in_it_is_private_even_when_the_folder_already_exists(
             }
         }
     }
-    std::fs::remove_dir_all(&folder).ok();
+    std::fs::remove_dir_all(&folder).expect("the account can remove the private tree");
+}
+
+#[test]
+fn staged_publication_flushes_the_whole_backup_before_rename() {
+    let root = temp_folder("staging");
+    let request = stack(&root);
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    let part = request.backup_dir.join(format!(".{}.part", plan.id()));
+    crate::install::private_folder(&request.backup_dir).unwrap();
+    crate::install::private_folder(&part).unwrap();
+    std::fs::create_dir_all(part.join("files/nested")).unwrap();
+    std::fs::write(part.join("files/nested/note"), "kept").unwrap();
+    let taken = Backup {
+        id: plan.id(),
+        time: written_out(&plan.id()),
+        tenant: TENANT.into(),
+        version: None,
+        bytes: 0,
+        files: 0,
+    };
+    let missing = take::publish_staged(
+        &part,
+        &plan.folder,
+        taken.clone(),
+        |_, _| Ok(()),
+        take::sync_file,
+    )
+    .expect_err("a missing export stops the move");
+    assert!(matches!(missing, Error::Plan(_)));
+    assert!(!plan.folder.exists());
+    std::fs::write(part.join("database.xlarge"), "rows").unwrap();
+    let error = take::publish_staged(
+        &part,
+        &plan.folder,
+        taken.clone(),
+        |_, _| Ok(()),
+        |path| {
+            if path.ends_with("note") {
+                return Err(std::io::Error::other("flush failed"));
+            }
+            take::sync_file(path)
+        },
+    )
+    .expect_err("a failed file flush stops the move");
+    assert!(matches!(error, Error::Io { path, .. } if path.ends_with("note")));
+    assert!(!plan.folder.exists());
+    assert!(list(&request.backup_dir).unwrap().is_empty());
+
+    #[cfg(windows)]
+    {
+        let note = part.join("files/nested/note");
+        let mut permissions = note.metadata().unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(note, permissions).unwrap();
+    }
+    let mut flushed = Vec::new();
+    take::publish_staged(
+        &part,
+        &plan.folder,
+        taken,
+        |folder, backup| {
+            assert_eq!(folder, part);
+            crate::erasure_move::save(folder, backup.clone(), |_| Ok("[[]]".into()))
+        },
+        |path| {
+            assert!(!plan.folder.exists());
+            flushed.push(path.strip_prefix(&part).unwrap().to_path_buf());
+            take::sync_file(path)
+        },
+    )
+    .expect("publish");
+    flushed.sort();
+    assert_eq!(
+        flushed,
+        [
+            Path::new("backup.json"),
+            Path::new(CHECKSUM_FILE),
+            Path::new("database.xlarge"),
+            Path::new("files/nested/note"),
+            Path::new("platform-erasures.json"),
+        ]
+    );
+    assert!(!part.exists());
+    verify(&plan.folder).expect("the final checksum includes the ledger");
+    #[cfg(windows)]
+    assert!(
+        plan.folder
+            .join("files/nested/note")
+            .metadata()
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    assert_eq!(
+        std::fs::read(plan.folder.join("files/nested/note")).unwrap(),
+        b"kept"
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(unix)]

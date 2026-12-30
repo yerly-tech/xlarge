@@ -252,7 +252,7 @@ pub(crate) fn private_folder(path: &Path) -> Result<(), Error> {
         )?;
     }
     #[cfg(windows)]
-    restrict_to_current_user(path).map_err(|source| Error::Io {
+    restrict_to_current_user(path, true).map_err(|source| Error::Io {
         path: path.to_path_buf(),
         source,
     })?;
@@ -272,7 +272,10 @@ pub(crate) fn private_file(path: &Path) -> Result<(), Error> {
         )?;
     }
     #[cfg(windows)]
-    restrict_secret(path)?;
+    restrict_to_current_user(path, false).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
     Ok(())
 }
 
@@ -316,20 +319,12 @@ pub(crate) fn write(path: &Path, text: &str, secret: bool) -> Result<(), Error> 
     Ok(())
 }
 
-/// The current user may read and write `path`. Nobody else has an ACE, and
-/// the parent folder's ACEs are not inherited. Service accounts are task 5.
-#[cfg(windows)]
-fn restrict_secret(path: &Path) -> Result<(), Error> {
-    restrict_to_current_user(path).map_err(|source| Error::Io {
-        path: path.to_path_buf(),
-        source,
-    })
-}
-
+/// Replace inherited rights with a single grant to the process user.
+/// Children inherit it from creation, including files made by the exporter.
 #[cfg(windows)]
 // unsafe_code: a file's ACL is set through Win32 (advapi32) calls; std has no ACL API.
 #[allow(unsafe_code)]
-fn restrict_to_current_user(path: &Path) -> std::io::Result<()> {
+fn restrict_to_current_user(path: &Path, directory: bool) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;
     let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
     name.push(0);
@@ -340,9 +335,22 @@ fn restrict_to_current_user(path: &Path) -> std::io::Result<()> {
     const SE_FILE_OBJECT: i32 = 1;
     const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
     const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
-    // FILE_GENERIC_READ | FILE_GENERIC_WRITE. AddAccessAllowedAce does not
-    // map GENERIC_READ, so these are the specific rights 0600 names.
+    // Generic read and write alone cannot rename a staged directory or
+    // remove private files during pruning and purge.
     const FILE_READ_WRITE: u32 = 0x0012_0089 | 0x0012_0116;
+    const DELETE: u32 = 0x0001_0000;
+    const FILE_TRAVERSE: u32 = 0x0020;
+    const FILE_DELETE_CHILD: u32 = 0x0040;
+    const OBJECT_INHERIT_ACE: u32 = 1;
+    const CONTAINER_INHERIT_ACE: u32 = 2;
+    let (flags, access) = if directory {
+        (
+            OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
+            FILE_READ_WRITE | DELETE | FILE_TRAVERSE | FILE_DELETE_CHILD,
+        )
+    } else {
+        (0, FILE_READ_WRITE | DELETE)
+    };
 
     unsafe extern "system" {
         fn GetCurrentProcess() -> *mut std::ffi::c_void;
@@ -364,9 +372,10 @@ fn restrict_to_current_user(path: &Path) -> std::io::Result<()> {
         ) -> i32;
         fn GetLengthSid(sid: *mut std::ffi::c_void) -> u32;
         fn InitializeAcl(acl: *mut u8, length: u32, revision: u32) -> i32;
-        fn AddAccessAllowedAce(
+        fn AddAccessAllowedAceEx(
             acl: *mut u8,
             revision: u32,
+            flags: u32,
             access: u32,
             sid: *mut std::ffi::c_void,
         ) -> i32;
@@ -418,7 +427,7 @@ fn restrict_to_current_user(path: &Path) -> std::io::Result<()> {
         if InitializeAcl(acl.as_mut_ptr(), acl_len, ACL_REVISION) == 0 {
             return Err(std::io::Error::last_os_error());
         }
-        if AddAccessAllowedAce(acl.as_mut_ptr(), ACL_REVISION, FILE_READ_WRITE, sid) == 0 {
+        if AddAccessAllowedAceEx(acl.as_mut_ptr(), ACL_REVISION, flags, access, sid) == 0 {
             return Err(std::io::Error::last_os_error());
         }
         let status = SetNamedSecurityInfoW(

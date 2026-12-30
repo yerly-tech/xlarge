@@ -73,6 +73,7 @@
 "harbor.error.domain.invalid" = "just the name, such as xl.example.com"
 "harbor.error.email.invalid" = "an address such as name@example.com"
 "harbor.error.path.relative" = "a full path, beginning with /"
+"harbor.error.path.windows" = 'a full path with a drive letter, such as C:\Backups'
 
 "harbor.logs" = "Logs"
 "harbor.logs.title" = "Log: {service}"

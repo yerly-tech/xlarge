@@ -903,10 +903,14 @@ fn empty_rollback_recovers_erasures_before_reopening() {
                 native(&world).perform("update", &world.env).expect("move");
             } else {
                 set_halt(Some("start"));
-                let _stopped = native(&world)
+                let stopped = native(&world)
                     .perform("update", &world.env)
                     .expect_err("failed move");
                 set_halt(None);
+                assert!(
+                    matches!(&stopped, Error::Plan(step) if step == "stopped after start"),
+                    "{stopped}"
+                );
             }
             write_on_41(&world);
             std::fs::remove_dir_all(world.places.data.join("database-0.1.0")).unwrap();
@@ -1523,10 +1527,14 @@ fn healthy_update_finishes_history_once_through_either_command() {
     for command in ["update", "rollback"] {
         let world = on_3x(&format!("healthy-tail-{command}"));
         set_halt(Some("health"));
-        let _ = native(&world)
+        let stopped = native(&world)
             .perform("update", &world.env)
             .expect_err("stop");
         set_halt(None);
+        assert!(
+            matches!(&stopped, Error::Plan(step) if step == "stopped after health"),
+            "{stopped}"
+        );
         let backup = journal_of(&world)["backup"].clone();
         let before = imports(&world);
         assert!(world.places.data.join("files/maintenance").exists());

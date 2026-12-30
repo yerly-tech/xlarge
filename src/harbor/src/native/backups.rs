@@ -4,13 +4,13 @@ use super::*;
 use crate::backup::Stack;
 
 impl Native<'_> {
-    pub(super) fn backup(&self, env: &Env) -> Result<Backup, Error> {
+    pub(super) fn backup(&self, env: &Env, moves_store: bool) -> Result<Backup, Error> {
         let request = BackupRequest::new(self.places.install.clone(), env.backup_dir.clone());
         let plan = BackupPlan::new(&request, self.system)?;
-        self.write_backup(&plan)
+        self.write_backup(&plan, moves_store)
     }
 
-    fn write_backup(&self, plan: &BackupPlan) -> Result<Backup, Error> {
+    fn write_backup(&self, plan: &BackupPlan, moves_store: bool) -> Result<Backup, Error> {
         let id = plan.id();
         install::private_folder(&plan.request.backup_dir)?;
         let part = plan.request.backup_dir.join(format!(".{id}.part"));
@@ -28,30 +28,14 @@ impl Native<'_> {
         }
         install::private_folder(&part)?;
         let result = self.copy_backup(&part, &id);
-        match result {
-            Ok(taken) => {
-                std::fs::rename(&part, &plan.folder).map_err(|source| Error::Io {
-                    path: part.clone(),
-                    source,
+        backup::publish(plan, &part, result, |folder, taken| {
+            if moves_store {
+                crate::erasure_move::save(folder, taken.clone(), |query| {
+                    self.host.platform_sql(&self.places.install, query)
                 })?;
-                let taken = backup::seal(&plan.folder, taken)?;
-                backup::restrict_tree(&plan.folder)?;
-                for old in &plan.prune {
-                    let folder = plan.request.backup_dir.join(old);
-                    if folder.is_dir() {
-                        std::fs::remove_dir_all(&folder).map_err(|source| Error::Io {
-                            path: folder,
-                            source,
-                        })?;
-                    }
-                }
-                Ok(taken)
             }
-            Err(error) => {
-                std::fs::remove_dir_all(&part).ok();
-                Err(error)
-            }
-        }
+            Ok(())
+        })
     }
 
     fn copy_backup(&self, folder: &Path, id: &str) -> Result<Backup, Error> {
@@ -170,7 +154,7 @@ impl Stack for Native<'_> {
     }
 
     fn back_up(&self, plan: &BackupPlan) -> Result<Backup, Error> {
-        self.write_backup(plan)
+        self.write_backup(plan, false)
     }
 
     fn copy_in(&self, entry: &Path) -> Result<(), Error> {

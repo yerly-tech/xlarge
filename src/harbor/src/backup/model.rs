@@ -144,11 +144,7 @@ pub struct BackupPlan {
 impl BackupPlan {
     /// Plan a backup for the moment `system`'s clock says.
     pub fn new(request: &BackupRequest, system: &dyn System) -> Result<Self, Error> {
-        if !request.backup_dir.is_absolute() || !request.install_dir.is_absolute() {
-            return Err(Error::Plan(
-                "the install and backup folders must be full paths".into(),
-            ));
-        }
+        crate::plan::check_folders(&request.install_dir, &request.backup_dir)?;
         let id = moment(system);
         let mut older: Vec<String> = list(&request.backup_dir)?
             .entries

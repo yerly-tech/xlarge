@@ -1,0 +1,1 @@
+- On Windows, the installer now uses full paths with drive letters. It keeps backups private to the account running the command and flushes each file before renaming the complete backup. Updates, restores and rollbacks can take their safety copies again.

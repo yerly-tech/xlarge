@@ -73,6 +73,7 @@
 "harbor.error.domain.invalid" = "sadece ad, örneğin xl.example.com"
 "harbor.error.email.invalid" = "name@example.com gibi bir adres"
 "harbor.error.path.relative" = "/ ile başlayan tam bir yol"
+"harbor.error.path.windows" = 'C:\Yedekler gibi sürücü harfiyle başlayan tam bir yol'
 
 "harbor.logs" = "Kayıt"
 "harbor.logs.title" = "Kayıt: {service}"

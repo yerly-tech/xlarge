@@ -41,16 +41,17 @@ xlarge install --manifest release.json \
   --domain "${domain:?}" --email "${owner:?}"
 ```
 
-`install` writes the stack under `/opt/yerly-xl` (change it with
-`--install-dir`), creates the database and admin secrets in
-the mode-0700 folder `/opt/yerly-xl/secrets`, and starts the Compose project.
+`install` writes the stack under `/opt/yerly-xl` on Unix or
+`C:\Program Files\Yerly XL` on Windows (change it with `--install-dir`).
+It creates the database and admin secrets in the private `secrets` folder
+and starts the Compose project.
 It waits for a healthy database, provisions the owner in a
 temporary container without HTTP and then starts the server and Caddy.
 
 The admin command creates the `acme` workspace and makes the install's e-mail
 address its owner, then prints the initial password (also in `secrets/admin_password`). Open the `https://`
-address and sign in with the e-mail address and password. Backup folders are
-mode 0700 and their files mode 0600, including folders an earlier install left
+address and sign in with the e-mail address and password. On Unix, the secrets
+and backup folders are mode 0700 and their files mode 0600, including folders an earlier install left
 more open. The command prints the firewall rules it would add and applies them
 only with `--yes`.
 
@@ -242,7 +243,15 @@ one folder named by the moment it was taken (`20260601T120000Z`), and the newest
 fourteen are kept (`--keep N` changes that). It is written under a temporary
 name and moved into place only when both parts are there, so a list or a
 restore never picks up half a backup. The folder is the wizard's fourth answer
-(`--backup-dir`, `/var/backups/yerly-xl` when nothing is said).
+(`--backup-dir`). It defaults to `/var/backups/yerly-xl` on Unix and
+`C:\ProgramData\Yerly XL Backups` on Windows, outside the folders removed
+by a native uninstall with `--purge`.
+
+On Windows, use a drive and a root for both folders, for example
+`D:\Backups`. Run backups and restores under the same account. Only that
+account gets access to the backup tree. Before renaming the temporary folder,
+the installer writes the final checksum and flushes each file. It requests
+a write-through move. Windows provides no equivalent directory flush here.
 
 A restore replaces the existing workspace. For an empty server see
 [self-host](self-host.md#5-backups). It deletes nothing until the backup is proved good: its checksum and file

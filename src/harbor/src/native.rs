@@ -282,12 +282,16 @@ pub struct Native<'a> {
 
 impl Runtime for Native<'_> {
     fn perform(&self, action: &str, env: &Env) -> Result<serde_json::Value, Error> {
+        // Check before an install creates folders or an update enters maintenance.
+        if cfg!(windows) && matches!(action, "install" | "update" | "restore" | "backup") {
+            crate::plan::check_folders(&self.places.install, &env.backup_dir)?;
+        }
         match action {
             "check" => stamped(&self.check(env)?),
             "install" => stamped(&self.install(env)?),
             "status" => stamped(&self.status_report()?),
             "logs" => stamped(&self.logs(env)?),
-            "backup" => stamped(&self.backup(env)?),
+            "backup" => stamped(&self.backup(env, false)?),
             "restore" => self.restore(env),
             "update" => self.update(env),
             "rollback" => self.rollback(env),

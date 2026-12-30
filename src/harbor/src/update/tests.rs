@@ -58,6 +58,7 @@ fn prepared_with(
     let plan = crate::InstallPlan::new(
         crate::Answers {
             install_dir: install.clone(),
+            backup_dir: folder.join("backups"),
             ..crate::Answers::default()
         },
         old,

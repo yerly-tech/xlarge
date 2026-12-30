@@ -383,12 +383,7 @@ fn take_backup(journal: &Journal, docker: &dyn Docker) -> Result<(), Error> {
         folder: journal.backup_folder.clone(),
         prune: journal.prune.clone(),
     };
-    let taken = backup::backup(&plan, docker)?;
-    if journal.moves_store {
-        crate::erasure_move::save(&plan.folder, taken, |query| {
-            docker.platform_sql(&journal.install_dir, query)
-        })?;
-    }
+    backup::compose_backup(&plan, docker, journal.moves_store)?;
     Ok(())
 }
 

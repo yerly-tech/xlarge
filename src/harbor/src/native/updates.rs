@@ -48,15 +48,7 @@ impl Native<'_> {
             self.step(&mut journal, "drain", env, |this| this.stop_writer())?;
         }
         let backup = self.step(&mut journal, "backup", env, |this| {
-            let backup = this.backup(env)?;
-            if moves_store {
-                crate::erasure_move::save(
-                    &backup.folder(&env.backup_dir),
-                    backup.clone(),
-                    |query| this.host.platform_sql(&this.places.install, query),
-                )?;
-            }
-            Ok(backup)
+            this.backup(env, moves_store)
         })?;
         journal.backup = backup.id.clone();
         journal.save()?;
