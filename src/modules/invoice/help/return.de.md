@@ -9,7 +9,7 @@ asks = ["Kunde hat Ware zurückgeschickt", "Retoure zu einer Rechnung buchen", "
 Schickt ein Kunde einen Teil des Berechneten zurück, erfassen Sie die Rückgabe mit ihrem Beleg auf dieser Rechnung. Eine Rückgabe senkt den offenen Betrag der Rechnung.
 
 ## So geht es
-1. Öffnen Sie die ausgestellte Rechnung, zu der die Rückgabe gehört, über **Rechnungen** oder **Offene Posten**.
+1. Öffnen Sie die ausgestellte Kundenrechnung, zu der die Rückgabe gehört, über **Rechnungen** oder **Offene Posten**.
 2. Klicken Sie auf **Rückgabe erfassen**.
 3. Wählen Sie unter **Beleg** **Rückgaberechnung des Kunden**, **Ausgabenbeleg** oder **Rückgabeformular**. Bei einer Rückgaberechnung tragen Sie deren Nummer unter **Nummer der Rückgaberechnung des Kunden** ein. Geben Sie das **Belegdatum** ein und klicken Sie erneut auf **Rückgabe erfassen**.
 4. Klicken Sie auf der Seite der Rückgabe auf **Zurückgegebene Position hinzufügen** und geben Sie die **Nr.** der Position auf der Rechnung und die zurückgekommene **Menge** ein.

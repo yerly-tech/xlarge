@@ -323,6 +323,24 @@ pub async fn presented(handle: &Handle, id: &str) -> Result<serde_json::Value> {
     let invoice = get(handle, id).await?;
     let mut answer =
         serde_json::to_value(&invoice).map_err(|_| AppError::internal("action.bad_output"))?;
+    answer["issuable"] = issuing::ready_to_issue(&invoice).is_ok().into();
+    answer["cancellable"] = match issuing::can_cancel(handle, &invoice).await {
+        Ok(()) => true,
+        Err(err)
+            if matches!(
+                err.code.as_str(),
+                "invoice.cannot_move" | "invoice.has_payments" | "invoice.has_a_price_note"
+            ) =>
+        {
+            false
+        }
+        Err(err) => return Err(err),
+    }
+    .into();
+    answer["returnable"] = crate::collections::receivable(&invoice).is_ok().into();
+    answer["debitable"] = (crate::notes::sale_for_note(&invoice).is_ok()
+        && invoice.lines.iter().any(crate::notes::debit_line))
+    .into();
     if let Some(picture) = emv_picture(handle, &invoice).await?
         && let Some(object) = answer.as_object_mut()
     {

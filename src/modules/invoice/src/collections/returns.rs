@@ -139,12 +139,7 @@ pub async fn get_return(handle: &Handle, id: &str) -> Result<Return> {
 pub async fn start_return(ctx: &Ctx, input: NewReturn) -> Result<Return> {
     let handle = ctx.handle();
     let invoice = crate::invoices::get(handle, &input.id).await?;
-    if !invoice.issued {
-        return Err(AppError::new("invoice.not_issued").on_field("id"));
-    }
-    if invoice.row.kind == "return" {
-        return Err(AppError::new("invoice.return_is_not_a_receivable").on_field("id"));
-    }
+    super::receivable(&invoice)?;
     let kind = input.document_kind.trim().to_string();
     let document_on = day(&input.document_on, "documentOn")?;
     if document_on > ctx.today().to_string() {

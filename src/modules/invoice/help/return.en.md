@@ -9,7 +9,7 @@ asks = ["customer sent some goods back", "record returned items on an invoice", 
 When a customer sends back part of what you invoiced, you record the return on that invoice together with its document. A return lowers what is still open on the invoice.
 
 ## How to do it
-1. Open the issued invoice the return belongs to, from **Invoices** or **Receivables**.
+1. Open the issued customer invoice the return belongs to, from **Invoices** or **Receivables**.
 2. Click **Record a return**.
 3. Under **Document**, choose **The customer's return invoice**, **Expense voucher** or **Return form**. For the customer's return invoice, type its number into **Their return invoice number**. Enter the **Document date** and click **Record a return** again.
 4. On the return's screen, click **Add a returned line** and type the line's **No.** on the invoice and the **Quantity** that came back.

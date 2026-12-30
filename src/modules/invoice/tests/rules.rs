@@ -1254,6 +1254,51 @@ async fn a_country_position_wins_over_export_and_a_partner_one_wins_at_home() ->
         },
     )
     .await?;
+    let unused = positions::save(
+        &world.handle,
+        PositionInput {
+            id: None,
+            version: None,
+            name: "Unused".into(),
+            country: None,
+            abroad: None,
+            exemption_code: None,
+            archived: Some(true),
+        },
+    )
+    .await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/partner_fiscal.toml"))
+        .expect("partner card");
+    let detail = screen
+        .components
+        .iter()
+        .find(|c| c.id == "fiscal")
+        .expect("fiscal detail");
+    let rows = serde_json::json!(detail.properties["rows"]);
+    let edit = &rows
+        .as_array()
+        .expect("rows")
+        .iter()
+        .find(|row| row["edit"]["field"] == "fiscalPosition")
+        .expect("position")["edit"];
+    assert_eq!(edit["input"], "choice");
+    let action = xlarge_module_invoice::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "invoice.partner_fiscal")
+        .expect("read");
+    let data = serde_json::json!({"fiscal":(action.handler)(world.ctx.clone(),serde_json::json!({"id":world.customer})).await?});
+    let options = data
+        .pointer(edit["options_at"].as_str().expect("positions"))
+        .and_then(|v| v.as_array())
+        .expect("choices");
+    let value = edit["value"].as_str().expect("key");
+    let label = edit["show"].as_str().expect("label");
+    assert!(
+        options
+            .iter()
+            .any(|row| row[value] == germany.id && row[label] == "Germany")
+    );
+    assert!(!options.iter().any(|row| row[value] == unused.id));
     positions::map_tax(
         &world.handle,
         TaxMapInput {

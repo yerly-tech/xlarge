@@ -411,6 +411,7 @@ async fn a_price_credit_lowers_what_is_open_and_stops_at_the_invoice() -> Result
     .await
     .expect_err("a note stands against it");
     assert_eq!(err.code, "invoice.has_a_price_note");
+    super::collections::controls(&world.ctx, &invoice.row.id, &[("cancel", false)]).await?;
 
     let draft = invoices::create(
         &world.ctx,

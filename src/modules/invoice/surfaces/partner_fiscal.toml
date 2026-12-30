@@ -41,5 +41,5 @@ rows = [
   { field = "e_despatch", label = "invoice.field.e_despatch_user", format = "flag", edit = { input = "flag", field = "eDespatch" } },
   { field = "tax_office", label = "invoice.field.tax_office", edit = { input = "text", field = "taxOffice", example = "invoice.example.tax_office" } },
   { field = "country", label = "invoice.field.country", edit = { input = "text", example = "TR" } },
-  { field = "fiscal_position", label = "invoice.field.fiscal_position", edit = { input = "text", field = "fiscalPosition" } },
+  { field = "position_name", label = "invoice.field.fiscal_position", edit = { input = "choice", field = "fiscalPosition", options_at = "/fiscal/positions", show = "name", value = "id" } },
 ]

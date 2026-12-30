@@ -646,6 +646,20 @@ fn invoice_named(input: &NewNote) -> String {
         .to_string()
 }
 
+pub(crate) fn sale_for_note(invoice: &crate::model::Invoice) -> Result<()> {
+    if !invoice.issued || invoice.row.number.is_none() {
+        return Err(AppError::new("invoice.not_issued").on_field("invoice"));
+    }
+    if invoice.row.kind != "sale" {
+        return Err(AppError::new("invoice.note_on_a_sale").on_field("invoice"));
+    }
+    Ok(())
+}
+
+pub(crate) fn debit_line(line: &crate::model::Line) -> bool {
+    line.row.line_kind != "down_payment" && line.net > Decimal::ZERO
+}
+
 async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     let handle = ctx.handle();
     let invoice_id = invoice_named(&input);
@@ -653,12 +667,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         return Err(AppError::new("field.required").on_field("invoice"));
     }
     let invoice = crate::invoices::get(handle, &invoice_id).await?;
-    if !invoice.issued || invoice.row.number.is_none() {
-        return Err(AppError::new("invoice.not_issued").on_field("invoice"));
-    }
-    if invoice.row.kind != "sale" {
-        return Err(AppError::new("invoice.note_on_a_sale").on_field("invoice"));
-    }
+    sale_for_note(&invoice)?;
     let invoice_places = u32::try_from(invoice.row.places).unwrap_or(2);
     let places = crate::invoices::file_places(invoice_places, &invoice.row.base_currency);
     // A debit form names the day and the reason. The lines are the sale's,
@@ -667,7 +676,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         invoice
             .lines
             .iter()
-            .filter(|line| line.row.line_kind != "down_payment" && line.net > Decimal::ZERO)
+            .filter(|line| debit_line(line))
             .map(|line| NewNoteLine {
                 position: line.row.position,
                 net: Rounding::HalfUp.apply(line.net, places),

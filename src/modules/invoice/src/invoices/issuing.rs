@@ -1,5 +1,15 @@
 use super::*;
 
+pub(super) fn ready_to_issue(found: &Invoice) -> Result<()> {
+    if found.row.state != "draft" {
+        return Err(AppError::new("invoice.not_a_draft").on_field("state"));
+    }
+    if found.row.kind != "down_payment" && found.lines.is_empty() {
+        return Err(AppError::new("invoice.empty").on_field("lines"));
+    }
+    Ok(())
+}
+
 /// Issue a draft: its profile, its number from that profile's series, its day,
 /// and for another currency the Central Bank's buying rate typed in.
 /// The event an issued invoice writes, in the same transaction, for whoever
@@ -59,13 +69,8 @@ pub(crate) async fn issue_checked<'a>(
     let handle = ctx.handle();
     let found = get(handle, &input.id).await?;
     stale(&found.row, input.version)?;
-    if found.row.state != "draft" {
-        return Err(AppError::new("invoice.not_a_draft").on_field("state"));
-    }
+    ready_to_issue(&found)?;
     if found.row.kind != "down_payment" {
-        if found.lines.is_empty() {
-            return Err(AppError::new("invoice.empty").on_field("lines"));
-        }
         crate::fiscal::apply_draft(handle, &found).await?;
     }
     // From here on the draft is the one these lines are: whatever is checked
@@ -629,12 +634,8 @@ pub(crate) async fn the_series(handle: &Handle, key: &str) -> Result<()> {
     .map(|_| ())
 }
 
-/// Cancel an issued invoice before it is sent, keeping its number (397, 398).
-pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
-    let handle = ctx.handle();
-    let whole = get(handle, &at.id).await?;
+pub(super) async fn can_cancel(handle: &Handle, whole: &Invoice) -> Result<()> {
     let found = &whole.row;
-    stale(found, at.version)?;
     if found.state != "issued" {
         return Err(AppError::new("invoice.cannot_move").on_field("state"));
     }
@@ -652,6 +653,16 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
     if crate::notes::stands_against(handle, &found.id).await? {
         return Err(AppError::new("invoice.has_a_price_note").on_field("state"));
     }
+    Ok(())
+}
+
+/// Cancel an issued invoice before it is sent, keeping its number (397, 398).
+pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
+    let handle = ctx.handle();
+    let whole = get(handle, &at.id).await?;
+    let found = &whole.row;
+    stale(found, at.version)?;
+    can_cancel(handle, &whole).await?;
     let today = ctx.today().to_string();
     let standing = crate::allocation::standing(handle, &whole, None).await?;
     let differences = standing.closing_fx(

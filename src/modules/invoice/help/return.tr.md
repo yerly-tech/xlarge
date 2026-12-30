@@ -9,7 +9,7 @@ asks = ["müşteri malı geri gönderdi", "iade faturası girmek", "gider pusula
 Müşteri faturaladığınız malın bir kısmını geri gönderdiğinde iadeyi belgesiyle birlikte o faturaya kaydedersiniz. İade, faturada açık kalan tutarı düşürür.
 
 ## Nasıl yapılır
-1. İadenin ait olduğu kesilmiş faturayı **Faturalar** ya da **Tahsilat takibi** listesinden açın.
+1. İadenin ait olduğu kesilmiş müşteri faturasını **Faturalar** ya da **Tahsilat takibi** listesinden açın.
 2. **İade kaydet**'e tıklayın.
 3. **Belge** alanında **Müşterinin iade faturası**, **Gider pusulası** ya da **İade formu**'nu seçin. Müşterinin iade faturasıysa numarasını **Müşterinin iade faturası numarası** alanına yazın. **Belge tarihi**'ni girip yine **İade kaydet**'e tıklayın.
 4. Açılan iade ekranında **İade satırı ekle**'ye tıklayın; faturadaki satırın **Sıra** numarasını ve geri gelen **Miktar**'ı yazın.

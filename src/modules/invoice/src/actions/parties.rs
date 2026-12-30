@@ -46,7 +46,19 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&identity::partner_fiscal(ctx.handle(), &at.id).await?)
+                    let partner = identity::partner_fiscal(ctx.handle(), &at.id).await?;
+                    let positions = crate::fiscal::positions(ctx.handle()).await?;
+                    let mut shown = out(&partner)?;
+                    shown["positionName"] = out(&positions
+                        .iter()
+                        .find(|p| Some(&p.id) == partner.fiscal_position.as_ref())
+                        .map(|p| &p.name))?;
+                    shown["positions"] = positions
+                        .into_iter()
+                        .filter(|p| crate::fiscal::available(p.archived))
+                        .map(|p| serde_json::json!({"id":p.id, "name":p.name}))
+                        .collect();
+                    Ok(shown)
                 })
             },
         },

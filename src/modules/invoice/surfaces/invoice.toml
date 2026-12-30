@@ -159,7 +159,7 @@ parent = "root"
 label = "invoice.action.cancel"
 action = "invoice.cancel"
 version = "/invoice/version"
-when = "/invoice/issued"
+when = "/invoice/cancellable"
 after = "screen:invoice.invoice"
 icon = "x"
 
@@ -405,6 +405,14 @@ show = "sku"
 value = "sku"
 
 [[components]]
+id = "line_description"
+type = "Field"
+parent = "add_line"
+field = "description"
+label = "invoice.field.description"
+input = "text"
+
+[[components]]
 id = "qty"
 type = "Field"
 parent = "add_line"
@@ -514,7 +522,7 @@ title = "invoice.action.issue"
 submit = "invoice.issue"
 submit_label = "invoice.action.issue"
 version = "/invoice/version"
-when = "/invoice/draft"
+when = "/invoice/issuable"
 after = "screen:invoice.invoice"
 
 [[components]]
@@ -677,7 +685,7 @@ icon = "file-text"
 title = "invoice.action.debit_note"
 submit = "invoice.debit_note"
 submit_label = "invoice.action.debit_note"
-when = "/invoice/issued"
+when = "/invoice/debitable"
 after = "screen:invoice.invoice"
 
 [[components]]
@@ -711,7 +719,7 @@ icon = "history"
 title = "invoice.action.start_return"
 submit = "invoice.start_return"
 submit_label = "invoice.action.start_return"
-when = "/invoice/issued"
+when = "/invoice/returnable"
 
 [[components]]
 id = "document_kind"

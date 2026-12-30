@@ -96,12 +96,7 @@ pub(crate) const PAYMENT_RECORDED: &str =
 pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<PaymentWrite> {
     let handle = ctx.handle();
     let invoice = crate::invoices::get(handle, &input.id).await?;
-    if !invoice.issued {
-        return Err(AppError::new("invoice.not_issued").on_field("id"));
-    }
-    if invoice.row.kind == "return" {
-        return Err(AppError::new("invoice.return_is_not_a_receivable").on_field("id"));
-    }
+    super::receivable(&invoice)?;
     let places = u32::try_from(invoice.row.places).unwrap_or(2);
     if input.amount <= Decimal::ZERO {
         return Err(AppError::new("invoice.amount_must_be_positive").on_field("amount"));

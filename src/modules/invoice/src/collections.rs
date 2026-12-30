@@ -286,6 +286,16 @@ pub async fn alert_rules(handle: &Handle) -> Result<()> {
     Ok(())
 }
 
+pub(crate) fn receivable(invoice: &crate::model::Invoice) -> Result<()> {
+    if !invoice.issued {
+        return Err(AppError::new("invoice.not_issued").on_field("id"));
+    }
+    if invoice.row.kind == "return" {
+        return Err(AppError::new("invoice.return_is_not_a_receivable").on_field("id"));
+    }
+    Ok(())
+}
+
 mod book;
 mod month;
 mod payments;

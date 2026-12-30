@@ -22,6 +22,26 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
+pub(super) async fn controls(ctx: &Ctx, id: &str, expected: &[(&str, bool)]) -> Result<()> {
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/invoice.toml"))
+        .expect("invoice screen");
+    let data = json!({"invoice": invoices::presented(ctx.handle(),id).await?});
+    for &(name, visible) in expected {
+        let control = screen
+            .components
+            .iter()
+            .find(|c| c.id == name)
+            .expect("invoice control");
+        let path = control.properties["when"].as_str().expect("visibility");
+        assert_eq!(
+            data.pointer(path),
+            Some(&json!(visible)),
+            "{name} at {path}"
+        );
+    }
+    Ok(())
+}
+
 const TODAY: &str = "2026-09-30T09:00:00Z";
 
 struct World {
@@ -139,6 +159,37 @@ async fn on(world: &World, instant: &str) -> Result<Ctx> {
     acting(&then, &world.handle, "owner@example.com").await
 }
 
+#[tokio::test]
+async fn a_description_in_place_of_a_product_on_the_invoice_screen() -> Result<()> {
+    let world = ready().await?;
+    let draft = invoices::create(
+        &world.ctx,
+        NewInvoice {
+            partner: world.customer,
+            currency: None,
+            payment_days: None,
+            note: None,
+        },
+    )
+    .await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/invoice.toml"))
+        .expect("invoice screen");
+    let field = screen
+        .components
+        .iter()
+        .find(|c| {
+            c.parent.as_deref() == Some("add_line")
+                && c.properties.get("field").and_then(|v| v.as_str()) == Some("description")
+        })
+        .expect("description box");
+    let mut input = json!({"id":draft.row.id,"qty":"1","unitPrice":"100","vatCode":"KDV20"});
+    input[field.properties["field"].as_str().expect("wire field")] = json!("Analysis");
+    let line = xlarge_platform::wire::read(input)?;
+    invoices::add_line(&world.ctx, line).await?;
+    controls(&world.ctx, &draft.row.id, &[("issue", true)]).await?;
+    Ok(())
+}
+
 /// An invoice issued by `ctx` for `partner`: lines of (qty, price, VAT code).
 async fn issued(
     ctx: &Ctx,
@@ -250,6 +301,12 @@ async fn a_payment_never_takes_more_than_is_open_and_is_voided_never_deleted() -
         },
     )
     .await?;
+    controls(
+        &world.ctx,
+        &draft.row.id,
+        &[("issue", false), ("cancel", false)],
+    )
+    .await?;
     let err = collections::record_payment(&world.ctx, paying(&draft.row.id, "10", "2026-09-30"))
         .await
         .expect_err("a draft is not paid");
@@ -259,6 +316,17 @@ async fn a_payment_never_takes_more_than_is_open_and_is_voided_never_deleted() -
     assert_eq!(invoice.gross, d("1200.00"));
     assert_eq!(invoice.open, d("1200.00"));
     assert_eq!(invoice.payment_state, "open");
+    controls(
+        &world.ctx,
+        &invoice.row.id,
+        &[
+            ("issue", false),
+            ("cancel", true),
+            ("start_return", true),
+            ("debit_note", true),
+        ],
+    )
+    .await?;
     assert!(invoice.payable);
     for (amount, on, code) in [
         ("0", "2026-09-30", "invoice.amount_must_be_positive"),
@@ -283,6 +351,7 @@ async fn a_payment_never_takes_more_than_is_open_and_is_voided_never_deleted() -
         collections::record_payment(&world.ctx, paying(&invoice.row.id, "500", "2026-09-29"))
             .await?;
     assert!(first.live);
+    controls(&world.ctx, &invoice.row.id, &[("cancel", false)]).await?;
     assert_eq!(first.invoice_number, invoice.row.number);
     let now = invoices::get(&world.handle, &invoice.row.id).await?;
     assert_eq!(now.open, d("700.00"));
@@ -607,6 +676,7 @@ async fn a_return_comes_with_its_document_and_lowers_what_is_open() -> Result<()
     )
     .await?;
     assert_eq!(theirs.row.document_number, "ABC2026000000012");
+    controls(&world.ctx, &invoice.row.id, &[("cancel", false)]).await?;
     assert!(!theirs.printable);
     let err = collections::start_return(
         &world.ctx,
@@ -1476,6 +1546,12 @@ async fn a_supplier_return_is_not_a_receivable_or_aged_or_payable() -> Result<()
     // Screen and database agree: the document's own gross is 120.00, while
     // what a customer owes on it is nought.
     assert_eq!(back.row.kind, "return");
+    controls(
+        &then,
+        &back.row.id,
+        &[("start_return", false), ("debit_note", false)],
+    )
+    .await?;
     assert_eq!(back.gross, d("120.00"));
     assert_eq!(back.open, d("0.00"), "screen open amount");
     assert_eq!(back.credit, d("0.00"), "screen credit");

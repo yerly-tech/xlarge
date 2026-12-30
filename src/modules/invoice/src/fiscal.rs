@@ -371,7 +371,7 @@ pub async fn apply_draft(handle: &Handle, invoice: &Invoice) -> Result<()> {
     Ok(())
 }
 
-pub async fn list(handle: &Handle, page: &Page) -> Result<Listing<PositionRow>> {
+pub(crate) async fn positions(handle: &Handle) -> Result<Vec<PositionRow>> {
     ensure(handle).await?;
     let mut response = handle
         .conn()
@@ -381,6 +381,15 @@ pub async fn list(handle: &Handle, page: &Page) -> Result<Listing<PositionRow>> 
         .await
         .map_err(AppError::from)?;
     let rows: Vec<PositionRow> = response.take(0).map_err(AppError::from)?;
+    Ok(rows)
+}
+
+pub(crate) fn available(archived: bool) -> bool {
+    !archived
+}
+
+pub async fn list(handle: &Handle, page: &Page) -> Result<Listing<PositionRow>> {
+    let rows = positions(handle).await?;
     let wanted = page.searched().map(import::fold);
     let rows = rows
         .into_iter()
@@ -561,7 +570,7 @@ pub(crate) async fn known(handle: &Handle, id: &str) -> Result<String> {
     let found = load(handle, id).await?.ok_or_else(|| {
         AppError::not_found("invoice.no_such_fiscal_position").on_field("fiscalPosition")
     })?;
-    if found.archived {
+    if !available(found.archived) {
         return Err(
             AppError::not_found("invoice.no_such_fiscal_position").on_field("fiscalPosition")
         );
