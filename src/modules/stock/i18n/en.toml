@@ -10,6 +10,7 @@
 "stock.nav.receive" = "Receive stock"
 "stock.title.receive" = "Receive stock"
 "stock.action.receive" = "Receive"
+"stock.field.serials" = "Serial numbers"
 "stock.field.lot" = "Batch"
 "stock.field.from" = "From"
 "stock.field.to" = "To"

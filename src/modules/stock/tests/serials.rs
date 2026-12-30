@@ -83,6 +83,21 @@ async fn units(handle: &Handle, serial: &str) -> Result<Decimal> {
 
 #[tokio::test]
 async fn three_units_come_in_on_three_serials_and_none_twice() -> Result<()> {
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/receive.toml"))
+        .expect("receive");
+    let component = screen
+        .components
+        .iter()
+        .find(|c| c.id == "serials")
+        .expect("one per unit");
+    let field = &component.properties;
+    assert_eq!(field["input"].as_str(), Some("note"));
+    assert_eq!(component.parent.as_deref(), Some("root"));
+    assert!(!field.contains_key("checks"));
+    let key = field["field"].as_str().expect("field");
+    let typed: xlarge_module_stock::actions::SerialsTyped =
+        xlarge_platform::wire::read(serde_json::json!({(key):"SN-1\nSN-2\nSN-3"}))?;
+
     let (handle, by) = ready().await?;
     // Three units ask for three serials.
     let refused = receive_with_serials(
@@ -111,7 +126,7 @@ async fn three_units_come_in_on_three_serials_and_none_twice() -> Result<()> {
         &handle,
         &by,
         receipt("PUMP-1", "3", "STOCK"),
-        Some("SN-1\nSN-2\nSN-3".into()),
+        typed.serials,
         "2026-10-13",
         None,
     )

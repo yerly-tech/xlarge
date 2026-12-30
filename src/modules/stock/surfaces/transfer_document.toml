@@ -67,7 +67,7 @@ parent = "root"
 label = "stock.action.send_transfer"
 variant = "primary"
 action = "stock.send_transfer"
-when = "/transfer/draft"
+when = "/transfer/sendable"
 after = "screen:stock.transfer_document"
 icon = "upload"
 

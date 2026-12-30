@@ -7,6 +7,7 @@
 "stock.nav.receive" = "Mal kabul"
 "stock.title.receive" = "Mal kabul"
 "stock.action.receive" = "Kabul et"
+"stock.field.serials" = "Seri numaraları"
 "stock.field.lot" = "Parti"
 "stock.field.from" = "Nereden"
 "stock.field.to" = "Nereye"

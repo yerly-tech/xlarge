@@ -22,4 +22,4 @@ Für einen bestätigten Kundenauftrag reserviert das Lager, was in den Regalen l
 - Eine Position liefert nie mehr, als sie noch braucht. Was fehlt, kann später mit einer weiteren Lieferung folgen, sobald die Ware da ist.
 - Ein Lieferschein wird wie IRS-2026-0001 nummeriert, einmal geschrieben und nie geändert.
 - Ein Auftrag mit bereits gelieferter Ware kann nicht storniert werden.
-- Im Entwurf fügt **Versandzeile hinzufügen** die Frachtkosten einmal hinzu. Ohne Preisregel gilt der Listenpreis. Preisregeln lassen sich hier noch nicht einrichten. Der Lieferschein zeigt Frachtführer, Gewicht, Paketanzahl und eine Testnummer zur Sendungsverfolgung. Der Frachtführer erhält keinen Auftrag.
+- Wählen Sie im Entwurf in der Währung des Arbeitsbereichs unter **Versandzeile hinzufügen** einen Frachtführer. Die Frachtkosten lassen sich einmal hinzufügen. Ohne Preisregel gilt der Listenpreis. Preisregeln lassen sich hier noch nicht einrichten. Der Lieferschein zeigt Frachtführer, Gewicht, Paketanzahl und eine Testnummer zur Sendungsverfolgung. Der Frachtführer erhält keinen Auftrag.

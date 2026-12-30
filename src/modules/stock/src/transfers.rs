@@ -55,8 +55,9 @@ pub struct Transfer {
     pub note: Option<String>,
     pub sent_on: Option<String>,
     pub received_on: Option<String>,
-    /// Lines can be added, and it can be sent or cancelled.
+    /// Lines can be added and the transfer can be cancelled.
     pub draft: bool,
+    pub sendable: bool,
     /// On its way: it can be received.
     pub sent: bool,
     pub lines: Vec<TransferLine>,
@@ -305,6 +306,13 @@ struct Moving {
     qty: Decimal,
 }
 
+fn has_lines<T>(lines: &[T]) -> Result<()> {
+    if lines.is_empty() {
+        return Err(AppError::new("stock.nothing_to_send"));
+    }
+    Ok(())
+}
+
 /// What a transfer moves, and the unit each product is counted in, which every
 /// move carries and the ledger checks.
 async fn its_lines(handle: &Handle, id: &str) -> Result<Vec<serde_json::Value>> {
@@ -320,9 +328,7 @@ async fn its_lines(handle: &Handle, id: &str) -> Result<Vec<serde_json::Value>> 
         .await
         .map_err(AppError::from)?;
     let lines: Vec<Moving> = response.take(0).map_err(AppError::from)?;
-    if lines.is_empty() {
-        return Err(AppError::new("stock.nothing_to_send"));
-    }
+    has_lines(&lines)?;
     let mut units: BTreeMap<String, String> = BTreeMap::new();
     for line in &lines {
         if !units.contains_key(&line.product) {
@@ -531,8 +537,10 @@ pub async fn transfer(handle: &Handle, id: &str) -> Result<Transfer> {
     let head: Option<Head> = response.take(0).map_err(AppError::from)?;
     let head = head.ok_or_else(|| AppError::not_found("stock.no_such_transfer").on_field("id"))?;
     let lines: Vec<TransferLine> = response.take(1).map_err(AppError::from)?;
+    let draft = head.state == "draft";
     Ok(Transfer {
-        draft: head.state == "draft",
+        draft,
+        sendable: draft && has_lines(&lines).is_ok(),
         sent: head.state == "sent",
         id: head.id,
         code: head.code,

@@ -12,7 +12,7 @@ A transfer moves goods from one shelf to another in two steps: you send it, and 
 1. In the menu, under **Commercial**, open **Transfers** and click **New transfer**.
 2. Choose the shelf it leaves in **From** and the other shelf in **To**, add a **Note** if you like, and click **New transfer** again. The transfer, numbered like TRF-2026-0001, opens as a **Draft**.
 3. For each product, click **Add a line** and enter the **Product**, its **Batch** if it is kept in batches, and **How much**.
-4. When the list is complete, click **Send**, then **Yes, go ahead**. The goods leave the first shelf and the transfer reads **On its way**.
+4. **Send** appears after the first line. When the list is complete, click **Send**, then **Yes, go ahead**. The goods leave the first shelf and the transfer reads **On its way**.
 5. When the goods arrive, open the transfer from **Transfers** and click **Receive**, then **Yes, go ahead**. The goods reach the second shelf and the transfer reads **Received**.
 
 ## Good to know

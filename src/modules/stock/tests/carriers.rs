@@ -179,6 +179,46 @@ async fn draft(world: &World) -> Result<String> {
     Ok(order.row.id)
 }
 
+async fn shipping_choices(world: &World, order: &str, expected: bool) -> Result<()> {
+    use serde_json::json;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/order_delivery.toml"))
+        .expect("delivery");
+    let props = |id: &str| {
+        json!(
+            screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("control")
+                .properties
+        )
+    };
+    let read = delivery::definitions()
+        .into_iter()
+        .find(|a| a.name == screen.surface)
+        .expect("read");
+    let data = json!({"delivery":(read.handler)(world.ctx.clone(),json!({"order":order})).await?});
+    assert_eq!(
+        data.pointer(props("charge")["when"].as_str().expect("when")),
+        Some(&json!(expected))
+    );
+    let picker = props("carrier");
+    assert_eq!(picker["input"], "choice");
+    let choices = data
+        .pointer(picker["options_at"].as_str().expect("options"))
+        .and_then(|v| v.as_array())
+        .expect("carriers");
+    assert_eq!(choices.len(), usize::from(expected));
+    if expected {
+        assert_eq!(choices[0][picker["value"].as_str().expect("code")], "YK");
+        assert_eq!(
+            choices[0][picker["show"].as_str().expect("label")],
+            "Domestic carrier"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_carrier_adds_its_list_price_and_the_note_carries_the_tracking_number() -> Result<()> {
     let world = ready().await?;
@@ -193,8 +233,19 @@ async fn a_carrier_adds_its_list_price_and_the_note_carries_the_tracking_number(
     .await?;
     assert!(carrier.domestic);
     assert_eq!(carrier.product, "POST");
+    let foreign = orders::create(
+        &world.ctx,
+        NewOrder {
+            partner: world.customer.clone(),
+            currency: Some("USD".into()),
+            note: None,
+        },
+    )
+    .await?;
+    shipping_choices(&world, &foreign.row.id, false).await?;
 
     let order = draft(&world).await?;
+    shipping_choices(&world, &order, true).await?;
     let charged = carriers::charge(
         &world.ctx,
         Charge {
@@ -205,6 +256,7 @@ async fn a_carrier_adds_its_list_price_and_the_note_carries_the_tracking_number(
     .await?;
     assert_eq!(charged.unit_price, d("2500"));
     assert_eq!(charged.carrier, "YK");
+    shipping_choices(&world, &order, false).await?;
     let written = orders::get(&world.handle, &order).await?;
     let line = written
         .lines
@@ -255,6 +307,7 @@ async fn a_carrier_adds_its_list_price_and_the_note_carries_the_tracking_number(
         },
     )
     .await?;
+    shipping_choices(&world, &other, true).await?;
     let unpriced = carriers::charge(
         &world.ctx,
         Charge {
@@ -516,7 +569,7 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
         },
     )
     .await?;
-    // Quantity 2 at 10.00 is 2000 kuruş, under the 5000 band.
+    // Quantity 2 at 10.00 is 2000 kurus, under the 5000 band.
     assert_eq!(
         shipping_price(&orders::get(&world.handle, &priced).await?),
         d("20.00")
@@ -542,7 +595,7 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
         },
     )
     .await?;
-    // Quantity 2 at 30.00 is 6000 kuruş, the band from 5000.
+    // Quantity 2 at 30.00 is 6000 kurus, the band from 5000.
     assert_eq!(shipping_price(&raised), d("5.00"));
 
     carriers::save(
@@ -564,13 +617,13 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
         },
     )
     .await?;
-    // Quantity 2 at 10.00 is 2000 kuruş, under 3000.
+    // Quantity 2 at 10.00 is 2000 kurus, under 3000.
     assert_eq!(
         shipping_price(&orders::get(&world.handle, &free).await?),
         d("40.00")
     );
     let freed = set_qty(&world, &free, "ACID", d("4")).await?;
-    // Quantity 4 at 10.00 is 4000 kuruş, free.
+    // Quantity 4 at 10.00 is 4000 kurus, free.
     assert_eq!(shipping_price(&freed), d("0.00"));
 
     let now = orders::get(&world.handle, &order).await?;

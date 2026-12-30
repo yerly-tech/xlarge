@@ -272,6 +272,98 @@ pub async fn save(handle: &Handle, input: Save) -> Result<Carrier> {
     })?))
 }
 
+async fn uncharged(handle: &Handle, state: &str, id: &str) -> Result<()> {
+    if state != "draft" {
+        return Err(AppError::new("stock.shipping_on_draft").on_field("order"));
+    }
+    if hired(handle, id).await?.is_some() {
+        return Err(AppError::new("stock.shipping_already").on_field("carrier"));
+    }
+    Ok(())
+}
+
+fn service(kind: Option<&str>) -> Result<()> {
+    if kind != Some("service") {
+        return Err(AppError::new("stock.shipping_is_a_service").on_field("carrier"));
+    }
+    Ok(())
+}
+
+async fn local_currency(ctx: &Ctx, id: &str) -> Result<()> {
+    let currency = xlarge_module_sales::published::order_currency(ctx.handle(), id)
+        .await?
+        .unwrap_or_default();
+    let base = xlarge_platform::tenant::get_by_handle(ctx)
+        .await?
+        .base_currency;
+    if currency != base {
+        return Err(AppError::new("stock.shipping_currency").on_field("order"));
+    }
+    Ok(())
+}
+
+fn shipping_price<T>(rule: Option<T>, list: Option<T>) -> Result<T> {
+    rule.or(list)
+        .ok_or_else(|| AppError::new("stock.no_shipping_price").on_field("carrier"))
+}
+
+#[derive(Serialize, SurrealValue)]
+pub(crate) struct Choice {
+    code: String,
+    name: String,
+    #[serde(skip)]
+    id: String,
+    #[serde(skip)]
+    product: String,
+    #[serde(skip)]
+    kind: Option<String>,
+}
+
+/// Fetch the whole set of bands and list entries in batches. Actual
+/// pricing, including weights and rounding, remains with the charge.
+pub(crate) async fn choices(ctx: &Ctx, state: &str, order: &str) -> Result<Vec<Choice>> {
+    let handle = ctx.handle();
+    if let Err(error) = async {
+        uncharged(handle, state, order).await?;
+        local_currency(ctx, order).await
+    }
+    .await
+    {
+        return match error.code.as_str() {
+            "stock.shipping_on_draft" | "stock.shipping_already" | "stock.shipping_currency" => {
+                Ok(Vec::new())
+            }
+            _ => Err(error),
+        };
+    }
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT record::id(id) AS id, code, name, record::id(product) AS product,
+                product.kind AS kind FROM stock_carrier ORDER BY name;
+         SELECT VALUE record::id(carrier) FROM stock_carrier_band",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let mut rows: Vec<Choice> = response.take(0).map_err(AppError::from)?;
+    let rules: Vec<String> = response.take(1).map_err(AppError::from)?;
+    let rules: std::collections::BTreeSet<_> = rules.into_iter().collect();
+    rows.retain(|row| service(row.kind.as_deref()).is_ok());
+    if !rows.is_empty() {
+        let prices = xlarge_module_sales::published::shipping_products(
+            handle,
+            rows.iter().map(|row| row.product.clone()).collect(),
+        )
+        .await?;
+        rows.retain(|row| {
+            prices.get(&row.product).is_some_and(|priced| {
+                shipping_price(rules.contains(&row.id).then_some(()), priced.then_some(())).is_ok()
+            })
+        });
+    }
+    Ok(rows)
+}
+
 /// Add the carrier's shipping line to a draft order, once. A rule on the
 /// carrier is the price; without one, the product's list price is. A second
 /// charge, a confirmed order, a stocked product, a missing price, or another
@@ -281,12 +373,7 @@ pub async fn charge(ctx: &Ctx, input: Charge) -> Result<ShippingLine> {
     let order = xlarge_module_sales::published::order_to_deliver(handle, input.order.trim())
         .await?
         .ok_or_else(|| AppError::not_found("stock.no_such_order").on_field("order"))?;
-    if order.state != "draft" {
-        return Err(AppError::new("stock.shipping_on_draft").on_field("order"));
-    }
-    if hired(handle, &order.id).await?.is_some() {
-        return Err(AppError::new("stock.shipping_already").on_field("carrier"));
-    }
+    uncharged(handle, &order.state, &order.id).await?;
     let carrier = by_code(handle, input.carrier.trim())
         .await?
         .ok_or_else(|| AppError::not_found("stock.no_such_carrier").on_field("carrier"))?;
@@ -294,24 +381,11 @@ pub async fn charge(ctx: &Ctx, input: Charge) -> Result<ShippingLine> {
         .await?
         .ok_or_else(|| AppError::not_found("stock.no_such_product").on_field("carrier"))?;
     let kind = xlarge_module_products::published::kind_of(handle, &product.id).await?;
-    if kind.as_deref() != Some("service") {
-        return Err(AppError::new("stock.shipping_is_a_service").on_field("carrier"));
-    }
-    let currency = xlarge_module_sales::published::order_currency(handle, &order.id)
-        .await?
-        .unwrap_or_default();
-    let base = xlarge_platform::tenant::get_by_handle(ctx)
-        .await?
-        .base_currency;
-    if currency != base {
-        return Err(AppError::new("stock.shipping_currency").on_field("order"));
-    }
+    service(kind.as_deref())?;
+    local_currency(ctx, &order.id).await?;
     let (list, vat) = xlarge_module_sales::published::list_price(handle, &product.id).await?;
     // The shipping line is not on the order yet, so every line is goods.
-    let price = match rule_price(handle, &order.id, &carrier.id, "").await? {
-        Some(ruled) => ruled,
-        None => list.ok_or_else(|| AppError::new("stock.no_shipping_price").on_field("carrier"))?,
-    };
+    let price = shipping_price(rule_price(handle, &order.id, &carrier.id, "").await?, list)?;
     let (line, unit_price) = xlarge_module_sales::published::add_priced_line(
         ctx,
         xlarge_module_sales::published::PricedLine {

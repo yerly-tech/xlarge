@@ -22,4 +22,4 @@ Onaylanan bir satış siparişi için stok, raflardaki malı ayırır ve bir top
 - Bir satır için kalan ihtiyacından fazlası sevk edilmez. Eksik kalan, mal geldiğinde ayrı bir sevkle gönderilebilir.
 - İrsaliye IRS-2026-0001 gibi numaralanır, bir kez yazılır ve değişmez.
 - Malı sevk edilmiş sipariş iptal edilemez.
-- Taslakta **Nakliye satırını ekle** taşıma ücretini bir kez ekler. Ücret kuralı yoksa liste fiyatı geçerlidir. Kurallar henüz ekrandan ayarlanamaz. İrsaliyede taşıyıcı, ağırlık, koli sayısı ve deneme amaçlı takip numarası görünür. Taşıyıcıya talep gitmez.
+- Çalışma alanının para birimindeki taslakta **Nakliye satırını ekle** ile taşıyıcı seçin. Ücret bir kez eklenir. Ücret kuralı yoksa liste fiyatı geçerlidir. Kurallar henüz ekrandan ayarlanamaz. İrsaliyede taşıyıcı, ağırlık, koli sayısı ve deneme amaçlı takip numarası görünür. Taşıyıcıya talep gitmez.

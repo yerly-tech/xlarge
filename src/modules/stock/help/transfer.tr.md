@@ -12,7 +12,7 @@ Transfer, malı bir raftan başka bir rafa iki adımda taşır: siz gönderirsin
 1. Menüde **Ticari** altında **Transferler**'i açın ve **Yeni transfer**'e tıklayın.
 2. **Nereden**'de malın çıkacağı rafı, **Nereye**'de diğer rafı seçin, isterseniz **Not** yazın ve yine **Yeni transfer**'e basın. TRF-2026-0001 gibi numaralı transfer **Taslak** olarak açılır.
 3. Her ürün için **Satır ekle**'ye tıklayın; **Ürün**, parti ile tutuluyorsa **Parti** ve **Miktar** girin.
-4. Liste tamamlanınca **Gönder**'e tıklayıp **Evet, devam et** deyin. Mal ilk raftan çıkar ve transfer **Yolda** görünür.
+4. İlk satırdan sonra **Gönder** görünür. Liste tamamlanınca **Gönder**'e tıklayıp **Evet, devam et** deyin. Mal ilk raftan çıkar ve transfer **Yolda** görünür.
 5. Mal varınca transferi **Transferler**'den açın, **Teslim al**'a tıklayıp **Evet, devam et** deyin. Mal ikinci rafa girer ve transfer **Teslim alındı** görünür.
 
 ## Bilmeniz gerekenler

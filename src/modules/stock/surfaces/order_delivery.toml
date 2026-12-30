@@ -34,7 +34,7 @@ parent = "root"
 title = "stock.action.charge_shipping"
 submit = "stock.charge_shipping"
 submit_label = "stock.action.charge_shipping"
-when = "/delivery/draft"
+when = "/delivery/canCharge"
 after = "screen:sales.order"
 
 [[components]]
@@ -43,8 +43,10 @@ type = "Field"
 parent = "charge"
 field = "carrier"
 label = "stock.field.carrier"
-input = "text"
-example = "YK"
+input = "choice"
+options_at = "/delivery/carriers"
+show = "name"
+value = "code"
 checks = ["required"]
 
 [[components]]

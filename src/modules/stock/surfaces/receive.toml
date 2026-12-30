@@ -60,6 +60,15 @@ scan = true
 example = "L-2026-001"
 
 [[components]]
+id = "serials"
+type = "Field"
+parent = "root"
+field = "serials"
+label = "stock.field.serials"
+input = "note"
+example = "SN-2026-001"
+
+[[components]]
 id = "from"
 type = "Field"
 parent = "root"

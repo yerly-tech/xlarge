@@ -6,9 +6,9 @@ title = "Seriennummern"
 screens = ["stock.lot", "stock.receive"]
 asks = ["wie führe ich ein Produkt nach Seriennummer", "warum wird eine Seriennummer abgelehnt", "wie nehme ich Einheiten mit Seriennummern an"]
 +++
-Jede Einheit hat eine eigene Seriennummer. Die Seriennummernverfolgung lässt sich hier noch nicht einschalten. Auch mehrere Seriennummern auf einmal lassen sich noch nicht erfassen.
+Jede Einheit hat eine eigene Seriennummer. Die Seriennummernverfolgung lässt sich hier noch nicht einschalten. Für mehrere Einheiten lassen Sie **Charge** leer und tragen unter **Seriennummern** für jede Einheit eine Nummer pro Zeile ein.
 
 ## Eine Einheit annehmen
 1. Geben Sie im **Wareneingang** die Menge 1 ein.
-2. Tragen Sie die Seriennummer unter **Charge** ein. Der **Wareneingang** nimmt nur eine bereits erfasste Nummer an, und keine, die schon in einem Regal liegt.
+2. Tragen Sie die Seriennummer unter **Charge** ein. Das Feld **Charge** nimmt nur eine bereits erfasste Nummer an, und keine, die schon in einem Regal liegt.
 3. Ist die Nummer neu, nehmen Sie die Einheit über die Zeile der Bestellung an und tragen die Nummer unter **Lieferantencharge** ein.

@@ -10,6 +10,7 @@
 "stock.nav.receive" = "Wareneingang"
 "stock.title.receive" = "Wareneingang"
 "stock.action.receive" = "Einnehmen"
+"stock.field.serials" = "Seriennummern"
 "stock.field.lot" = "Charge"
 "stock.field.from" = "Von"
 "stock.field.to" = "Nach"

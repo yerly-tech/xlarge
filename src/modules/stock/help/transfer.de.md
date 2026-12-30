@@ -12,7 +12,7 @@ Eine Umlagerung bringt Ware in zwei Schritten von einem Regal zu einem anderen: 
 1. Öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Umlagerungen** und klicken Sie auf **Neue Umlagerung**.
 2. Wählen Sie bei **Von** das Regal, aus dem die Ware kommt, bei **Nach** das andere Regal, schreiben Sie bei Bedarf eine **Notiz** und klicken Sie erneut auf **Neue Umlagerung**. Die Umlagerung, etwa TRF-2026-0001, öffnet sich als **Entwurf**.
 3. Klicken Sie für jedes Produkt auf **Zeile hinzufügen** und geben Sie **Produkt**, bei chargenweiser Führung die **Charge** und **Wie viel** ein.
-4. Ist die Liste vollständig, klicken Sie auf **Versenden** und dann auf **Ja, fortfahren**. Die Ware verlässt das erste Regal, und die Umlagerung steht auf **Unterwegs**.
+4. **Versenden** erscheint nach der ersten Zeile. Ist die Liste vollständig, klicken Sie auf **Versenden** und dann auf **Ja, fortfahren**. Die Ware verlässt das erste Regal, und die Umlagerung steht auf **Unterwegs**.
 5. Kommt die Ware an, öffnen Sie die Umlagerung unter **Umlagerungen**, klicken Sie auf **Empfangen** und dann auf **Ja, fortfahren**. Die Ware erreicht das zweite Regal, und die Umlagerung steht auf **Empfangen**.
 
 ## Gut zu wissen

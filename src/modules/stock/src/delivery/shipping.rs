@@ -478,11 +478,13 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let of: OfOrder = xlarge_platform::wire::read(input)?;
-                    crate::actions::with_places(
-                        &ctx,
-                        out(&view(ctx.handle(), &of.order, &ctx.today().to_string()).await?)?,
-                    )
-                    .await
+                    let delivery = view(ctx.handle(), &of.order, &ctx.today().to_string()).await?;
+                    let choices =
+                        crate::carriers::choices(&ctx, &delivery.state, &delivery.order).await?;
+                    let mut value = out(&delivery)?;
+                    value["canCharge"] = (!choices.is_empty()).into();
+                    value["carriers"] = out(&choices)?;
+                    crate::actions::with_places(&ctx, value).await
                 })
             },
         },

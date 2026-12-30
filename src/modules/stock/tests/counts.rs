@@ -817,13 +817,33 @@ async fn a_transfer_goes_from_draft_to_sent_to_received() -> Result<()> {
     )
     .await?;
     assert!(transfer.code.starts_with("TRF-"), "{}", transfer.code);
+    let screen =
+        xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/transfer_document.toml"))
+            .expect("transfer");
+    let when = screen
+        .components
+        .iter()
+        .find(|c| c.id == "send")
+        .expect("send")
+        .properties["when"]
+        .as_str()
+        .expect("when");
+    let sendable = |row: &transfers::Transfer| {
+        serde_json::json!({"transfer":row})
+            .pointer(when)
+            .and_then(|v| v.as_bool())
+            .expect("send flag")
+    };
+    assert!(!sendable(&transfer));
     let refused = transfers::send(&keeper, &transfer.id)
         .await
         .expect_err("an empty transfer was sent");
     assert_eq!(code_of(refused), "stock.nothing_to_send");
     transfers::add_line(&keeper, line(&transfer.id, "ACID", "4")).await?;
+    assert!(sendable(&transfers::transfer(&handle, &transfer.id).await?));
 
     let sent = transfers::send(&keeper, &transfer.id).await?;
+    assert!(!sendable(&sent));
     assert_eq!(sent.state, "sent");
     assert_eq!(on_hand(&handle, "ACID", "STOCK").await?, d("6"));
     assert_eq!(on_hand(&handle, "ACID", "TRANSIT").await?, d("4"));

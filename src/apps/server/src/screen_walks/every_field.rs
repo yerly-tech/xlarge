@@ -3426,7 +3426,7 @@ async fn walk_every_field_of_every_form() {
                     "{opened}: what it saw changed with nothing written"
                 );
             }
-            let fields: Vec<(String, serde_json::Value)> =
+            let mut fields: Vec<(String, serde_json::Value)> =
                 messages[1]["updateComponents"]["components"]
                     .as_array()
                     .expect("components")
@@ -3600,6 +3600,21 @@ async fn walk_every_field_of_every_form() {
             if submit == "attendance.take_off" {
                 assert_eq!(model["roster"]["monday"], "2030-06-03");
                 context.insert("day".into(), opening["context"]["day"].clone());
+            }
+            // A serial stands for one unit and supplies its own batch.
+            // Exercise it separately from the fractional batch receipt below.
+            if submit == "stock.receive" {
+                let mut unit: serde_json::Map<_, _> = fields.iter().cloned().collect();
+                unit.remove("lot");
+                unit.insert("qty".into(), serde_json::json!("1"));
+                let serial = unit.get("serials").expect("serial numbers");
+                let (status, moves) = server.post(
+                    serde_json::json!({ "surfaceId": opened, "action": submit, "context": unit }),
+                    Some(&owner),
+                ).await;
+                assert_eq!(status, 200, "{surface}: {moves}");
+                assert_eq!(&moves[0]["lotCode"], serial);
+                fields.retain(|(name, _)| name != "serials");
             }
             context.extend(fields.iter().cloned());
             let (status, saved) = server

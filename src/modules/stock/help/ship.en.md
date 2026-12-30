@@ -22,4 +22,4 @@ For a confirmed sales order, stock sets aside what is on the shelves and draws u
 - A line never ships more than it still needs. What is missing can go in a later shipment once the goods arrive.
 - A delivery note is numbered like IRS-2026-0001, written once and never changed.
 - An order whose goods have been shipped cannot be cancelled.
-- On a draft, **Add the shipping line** adds the carrier’s charge once. It uses the list price unless a price rule applies. You can’t set these rules on screen yet. The delivery note shows the carrier, weight, parcel count and a test tracking number. No booking goes to the carrier.
+- On a draft in the workspace currency, choose a carrier under **Add the shipping line**. You can add the charge once. It uses the list price unless a price rule applies. You can’t set these rules on screen yet. The delivery note shows the carrier, weight, parcel count and a test tracking number. No booking goes to the carrier.
