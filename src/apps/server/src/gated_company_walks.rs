@@ -801,6 +801,12 @@ async fn gated_writes_named_by_a_number_or_a_job_are_decided_in_its_company() {
             .await,
         ["south"]
     );
+    // The lead's card names the activity and its version in one choice.
+    let card = two.asks("crm.lead", json!({ "id": lead["id"] })).await;
+    let choice = json!({ "id": card["unfinished"][0]["selection"] });
+    two.decided_in_south("crm.done_activity", choice).await;
+    let card = two.asks("crm.lead", json!({ "id": lead["id"] })).await;
+    assert_eq!(card["unfinished"], json!([]), "{card}");
 
     // The rows of a file started in the first company are the account's.
     let job = two.asks("imports.start", job).await;
