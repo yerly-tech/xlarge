@@ -11,7 +11,7 @@ Manager und Inhaber können die **Planung** öffnen. Sie schlägt vor, was zu fe
 ## So geht es
 1. Legen Sie beim Produkt unter **Bestand** den **Meldebestand** fest.
 2. Öffnen Sie unter **Tagesgeschäft** die **Planung** und klicken Sie auf **Planung einstellen**. Geben Sie **Sicherheitsbestand** und **Losvielfaches** an. Wählen Sie **Gemacht** oder **Gekauft**.
-3. Die Planung addiert den Sicherheitsbestand zur Fehlmenge und rundet auf das nächste Losvielfache auf. Liegen Bestand und Bestellungen zusammen unter dem Firmenminimum, schlägt sie mindestens die Menge vor, die bis zum Maximum fehlt.
+3. Die Planung addiert den Sicherheitsbestand zur Fehlmenge und rundet auf das nächste Losvielfache auf. Liegen Bestand und Bestellungen zusammen unter dem Firmenminimum, schlägt sie mindestens die Menge vor, die bis zum Maximum fehlt. Diese Grenzen lassen sich hier noch nicht einstellen.
 4. **In Auftrag oder Anforderung umwandeln**: ein gemachtes Produkt wird ein Fertigungsauftrag im Entwurf nach seiner Stückliste, ein gekauftes eine Materialanforderung. Danach ist es bestellt, und der Vorschlag verschwindet.
 
 ## Gut zu wissen

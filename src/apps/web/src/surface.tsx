@@ -959,7 +959,7 @@ export function createSurface(
     const named = (form ? drawnUnder(sender.id) : drawn).some(
       (component) => component.componentType === "Field" && component.properties?.field === field,
     );
-    if (named) return field;
+    if (named || readBoxNames(sender).includes(field)) return field;
     const cell = typeof sender?.properties?.matrix === "string" && /^(qty|cells)\b/.test(field);
     return cell ? GRID : undefined;
   }
@@ -971,12 +971,22 @@ export function createSurface(
       .flatMap((component) => [component, ...drawnUnder(component.id)]);
   }
 
+  /** The boxes a form takes from what its screen read: the form draws them
+   *  itself, so they are not among what arrived. */
+  function readBoxNames(form: Component | undefined): string[] {
+    const path = form?.properties?.boxes;
+    const rows = typeof path === "string" ? atPath(model(), path) : undefined;
+    if (!Array.isArray(rows)) return [];
+    return rows.map((row: { name?: unknown } | null) => row?.name).filter((name) => typeof name === "string");
+  }
+
   /** What was sent is saved: its boxes start again, except one typed in since. */
   function emptyWhatWasSent(from: string | undefined, typed: Record<string, unknown>, context: unknown): void {
     if (from === undefined) return;
     const names = new Set<string>([
       ...Object.keys((context ?? {}) as Record<string, unknown>),
       ...drawnUnder(from).filter((component) => component.componentType === "Field").map(draftKey),
+      ...readBoxNames(drawn.find((component) => component.id === from)),
     ]);
     const now = draft();
     const next = { ...now };

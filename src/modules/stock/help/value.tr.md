@@ -19,5 +19,5 @@ asks = ["Stoğum ne kadar ediyor?", "Belli bir gündeki stok değeri", "Deponun 
 - Fiyatsız gelen mal sıfırla sayılır ve bu söylenir; asla bedava gösterilmez.
 - İrsaliye, kesildiği adımda maliyetini o anın ortalamasıyla deftere bildirir (621 borç, 153 alacak). Müşteriden rafa dönen mal maliyetini geri koyar.
 - Defter bunu bu sürümün çalışma alanınıza geldiği günden itibaren tutar. Daha önceki irsaliye ve mal kabulleri geriye dönük kaydedilmez: o gün raflarda olan, mali müşavirinizin yapacağı açılış kaydıdır.
-- Onaylanan sayım farkları ve hurda kayıtları maliyet bedeliyle deftere geçer. Tedarikçisiz elle mal kabulünde ve hurdaya normal stok çıkışında kayıt oluşmaz.
+- Onaylanan sayım farkları ve hurda kayıtları maliyet bedeliyle deftere geçer. Tedarikçisiz elle mal kabulünde ve hurdaya normal stok çıkışında kayıt oluşmaz. Stok ekranlarından henüz hurda kaydı yapılamaz.
 - Yönetim özeti, dönem sonundaki değeri bir önceki dönemin sonuyla karşılaştırarak gösterir.

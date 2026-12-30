@@ -23,7 +23,7 @@ asks = ["Bir ürünün nelerden yapıldığını nasıl tanımlarım?", "Bileşe
 - Tamamlamak bileşenleri emrin stok yerinden düşer, üretilen malı oraya koyar; ürün partiyle tutuluyorsa kendi partisinde, maliyetiyle: bileşenlerin ortalaması artı operasyonların dakikaları kendi merkezlerinin maliyetiyle.
 - Muhasebeye operasyonların eklediği bildirilir. Rafta olmayan bir bileşen tamamlamayı reddettirir ve hiçbir şey hareket etmez.
 - Bitmiş bir emir **sökülebilir**. Üretilen mal raftan çıkar, bileşenler kullanıldıkları partilerle rafa döner. Operasyonların muhasebe kaydı aynı tutarla bir kez tersine yazılır. Bileşen hareketleri tutar taşımaz. Yan ürünler yerinde kalır.
-- Taslağı ikiye ayırmak için **Böl**'ü, aynı ürün ağacı ve raftaki iki taslağı bir araya getirmek için **Birleştir**'i kullanın. Emir her bileşenden ne kadar kaldığını gösterir.
+- Taslağı ikiye ayırmak için **Böl**'ü, aynı ürün ağacı ve raftaki iki taslağı bir araya getirmek için **Birleştir**'i kullanın. Emir, her bileşenden rafta ne kadar olduğunu gösterir.
 - Ürünün ekranı, onu üreten ve onu kullanan ürün ağaçlarını gösterir.
 
 ## Parti kaydı

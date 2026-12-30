@@ -16,7 +16,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart or a public cour
 5. For **PayTR**, tick **On**. Enter the store number, merchant key and salt from the Information page in PayTR’s merchant panel. Click **Save PayTR**. Leave the key and salt empty later to keep them.
 6. Copy the **Address for PayTR's notice** from the same screen into the notification address (Bildirim URL) in PayTR's merchant panel. PayTR calls it when a payment ends.
 7. Pay one invoice yourself while **Live** is off. The page says it is a test and no money is taken. When PayTR has switched your store to live, turn **Live** on and save.
-8. Open an issued invoice with money still due or a quote you’ve sent. Click **Open a PayTR pay link** and send the **Page for the payer** to your customer.
+8. Open an issued invoice with money still due or a quote you’ve sent. Click **Open a PayTR pay link** and send the **Page for the payer** to your customer. The button isn’t shown if a payment was already started for this document.
 
 ## Good to know
 - The key, the secret and PayTR's salt are sealed. The screen, a takeout and the log do not show them. **Secret kept** says only that one is there.

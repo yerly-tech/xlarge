@@ -16,7 +16,7 @@ Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir ku
 5. **PayTR** için **Açık**'ı işaretleyin. PayTR mağaza panelindeki Bilgi sayfasından mağaza numarasını, parolayı ve gizli anahtarı girin. **PayTR'yi kaydet**'e tıklayın. Sonraki değişikliklerde parolayı ve anahtarı boş bırakırsanız kayıtlı değerler korunur.
 6. Aynı ekrandaki **PayTR bildirim adresi**ni PayTR mağaza panelindeki Bildirim URL alanına kopyalayın. PayTR bir ödeme bitince bu adresi çağırır.
 7. **Canlı** kapalıyken bir faturayı kendiniz ödeyin. Sayfa bunun test olduğunu söyler ve para çekilmez. PayTR mağazanızı canlıya geçirince **Canlı**'yı açıp kaydedin.
-8. Kesilmiş ve borcu kalan bir faturayı veya gönderdiğiniz bir teklifi açın. **PayTR ödeme bağlantısı aç**'a tıklayıp **Ödeyenin sayfası**'nı müşterinize gönderin.
+8. Kesilmiş ve borcu kalan bir faturayı veya gönderdiğiniz bir teklifi açın. **PayTR ödeme bağlantısı aç**'a tıklayıp **Ödeyenin sayfası**'nı müşterinize gönderin. Bu belge için daha önce ödeme başlatıldıysa düğme görünmez.
 
 ## Bilmekte fayda var
 - Anahtar, sır ve PayTR gizli anahtarı mühürlenir. Ekran, dışa aktarma ve günlük onları göstermez. **Sır saklı** yalnızca birinin durduğunu söyler.

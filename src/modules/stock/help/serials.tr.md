@@ -10,4 +10,5 @@ Her birimin ayrı seri numarası vardır. Seri takibini açmak ve birden çok se
 
 ## Bir birim teslim almak
 1. **Mal kabul** ekranında miktarı 1 girin.
-2. **Parti** alanına seri numarasını yazın. Bu numara ürünün partisi olarak önceden kaydedilmiş olmalı. Rafta bulunan bir seri tekrar alınamaz.
+2. **Parti** alanına seri numarasını yazın. **Mal kabul** yalnız kayıtlı numarayı kabul eder; rafta bulunan bir seri tekrar alınamaz.
+3. Numara yeniyse birimi satın alma siparişinin satırından teslim alın ve numarayı **Tedarikçi partisi** alanına yazın.

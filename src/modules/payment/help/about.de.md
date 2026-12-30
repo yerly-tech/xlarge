@@ -16,7 +16,7 @@ Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Ware
 5. Aktivieren Sie für **PayTR** das Kästchen **An**. Übernehmen Sie Händlernummer, Händlerschlüssel und Salt von der Seite Information im PayTR-Händlerbereich. Klicken Sie auf **PayTR speichern**. Lassen Sie Schlüssel und Salt später leer, um sie zu behalten.
 6. Kopieren Sie die **Adresse für die Meldung von PayTR** vom selben Bildschirm in das Feld Bildirim URL im PayTR-Händlerbereich. PayTR ruft sie auf, wenn eine Zahlung endet.
 7. Bezahlen Sie bei ausgeschaltetem **Live** selbst eine Rechnung. Die Seite sagt, dass es ein Test ist, und es wird kein Geld eingezogen. Wenn PayTR Ihr Geschäft auf live gestellt hat, schalten Sie **Live** ein und speichern.
-8. Öffnen Sie eine ausgestellte Rechnung mit Restbetrag oder ein gesendetes Angebot. Klicken Sie auf **PayTR-Zahlungs-Link öffnen** und senden Sie dem Kunden die **Seite für den Zahler**.
+8. Öffnen Sie eine ausgestellte Rechnung mit Restbetrag oder ein gesendetes Angebot. Klicken Sie auf **PayTR-Zahlungs-Link öffnen** und senden Sie dem Kunden die **Seite für den Zahler**. Wurde für diesen Beleg schon eine Zahlung begonnen, erscheint die Schaltfläche nicht.
 
 ## Gut zu wissen
 - Schlüssel, Geheimnis und das Salt von PayTR werden versiegelt. Der Bildschirm, eine Mitnahme und das Protokoll zeigen sie nicht. **Geheimnis hinterlegt** sagt nur, dass eines da ist.

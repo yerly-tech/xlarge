@@ -10,4 +10,5 @@ Jede Einheit hat eine eigene Seriennummer. Die Seriennummernverfolgung lässt si
 
 ## Eine Einheit annehmen
 1. Geben Sie im **Wareneingang** die Menge 1 ein.
-2. Tragen Sie die Seriennummer unter **Charge** ein. Sie muss für dieses Produkt als Charge erfasst sein und darf noch in keinem Regal liegen.
+2. Tragen Sie die Seriennummer unter **Charge** ein. Der **Wareneingang** nimmt nur eine bereits erfasste Nummer an, und keine, die schon in einem Regal liegt.
+3. Ist die Nummer neu, nehmen Sie die Einheit über die Zeile der Bestellung an und tragen die Nummer unter **Lieferantencharge** ein.

@@ -21,4 +21,4 @@ Sayım, bir raftakini defterdekiyle karşılaştırır. Çıkan fark stoğa heme
 - Çalışma alanı başka türlü belirlemedikçe farka bir yönetici karar verir. Farkı isteyen kişi kendi talebine karar veremez. Karar beklerken stok kıpırdamaz.
 - Sayım, saydığı rafın şirketine aittir. Onu yalnız o şirketin kişileri görür, sayar, kapatır ya da iptal eder; siz de yalnız çalıştığınız bir şirketin rafında sayım açabilirsiniz.
 - Kapanan ya da iptal edilen sayım değişmez; yeniden saymak için yeni bir sayım açın. Açık bir sayım **Sayımı iptal et** ile bırakılabilir.
-- Tek fark için **Sayım farkı**'nı açın. Ürünü, iki yeri ve miktarı girin. Görünüyorsa **Parti** alanına parti veya seri numarasını yazın ve saydığınız **Varyant**'ı seçin. **İleri**'ye, ardından **Onaya gönder**'e tıklayın.
+- Tek fark için **Sayım farkı**'nı açın. Ürünü, iki yeri ve miktarı girin. Görünüyorsa **Parti** alanına parti veya seri numarasını yazın ve saydığınız **Varyant**'ı seçin. **Varyant**'ı boş bırakırsanız fark bedene değil, ürünün kendisine yazılır. **İleri**'ye, ardından **Onaya gönder**'e tıklayın.

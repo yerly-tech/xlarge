@@ -11,7 +11,7 @@ asks = ["ne sipariş etmeliyiz", "kitten ne kadar üretmeli", "emniyet stoku bel
 ## Nasıl yapılır
 1. Üründe **Stok** altında **Yeniden sipariş noktası**'nı ayarlayın.
 2. **Ana iş süreçleri** altında **Planlama**'yı açıp **Planlamayı ayarla**'ya tıklayın. **Emniyet stoku** ve **Parti katı** değerlerini girin. **Üretilir** veya **Alınır** seçin.
-3. Planlama açığa emniyet stokunu ekleyip sonucu parti katına yuvarlar. Eldeki ve yoldaki toplam miktar şirketin alt sınırının altındaysa en az üst sınıra ulaşacak kadar önerir.
+3. Planlama açığa emniyet stokunu ekleyip sonucu parti katına yuvarlar. Eldeki ve yoldaki toplam miktar şirketin alt sınırının altındaysa en az üst sınıra ulaşacak kadar önerir. Bu sınırlar henüz ekrandan ayarlanamaz.
 4. **Emre ya da talebe çevir**: üretilen ürün ağacına göre taslak üretim emri, alınan ürün malzeme talebi olur. Böylece yolda sayılır ve öneri gider.
 
 ## Bilmekte yarar var

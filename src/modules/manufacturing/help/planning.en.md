@@ -11,7 +11,7 @@ Managers and the owner can open **Planning**. It suggests what to make or buy wh
 ## How to do it
 1. Set the **Reorder point** under **Stock** on the product.
 2. Under **Daily work**, open **Planning** and click **Set the planning**. Set **Safety stock** and **Lot multiple**. Choose **Made** or **Bought**.
-3. Planning adds safety stock to the shortfall and rounds up to the lot multiple. Below the company’s minimum, it suggests at least enough to reach the maximum.
+3. Planning adds safety stock to the shortfall and rounds up to the lot multiple. Below the company’s minimum, it suggests at least enough to reach the maximum. These limits can’t be set on screen yet.
 4. **Turn into an order or a request**: a made product becomes a draft manufacturing order by its bill; a bought one a material request. Either is then on order, and the suggestion goes.
 
 ## Good to know

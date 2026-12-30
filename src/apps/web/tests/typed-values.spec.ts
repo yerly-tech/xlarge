@@ -739,6 +739,43 @@ test("a form left while it is sent is empty once it is saved, and whole when it 
   await expect(box("worth")).toHaveValue("");
 });
 
+test("an offer left while it is saved takes no price into the next supplier's", async ({ page }) => {
+  const token = await signIn(page);
+  const text = await labels(page);
+  const call = caller(page, token);
+  const [first, second, supplier] = [`A-${unique()}`, `B-${unique()}`, "Supplier " + unique()];
+  for (const sku of [first, second]) await call("products.create", { sku, name: sku, unit: "KG" });
+  await call("partners.create", { name: supplier, kind: "supplier" });
+  let rfq = await call("purchase.add_rfq", { product: first, qty: "2" });
+  rfq = await call("purchase.add_rfq_line", { id: rfq.id, version: rfq.version, product: second, qty: "1" });
+  await call("purchase.open_rfq", { id: rfq.id, version: rfq.version });
+  await openEntry(page, text("purchase.nav.rfqs"));
+  await page.getByRole("main").getByText(rfq.code, { exact: true }).click();
+  const open = page.getByRole("button", { name: text("purchase.action.add_quote"), exact: true }).first();
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  const price = dialog.getByLabel(text("purchase.field.unit_price"), { exact: true });
+  const further = dialog.getByLabel(second, { exact: true });
+  const from = dialog.getByLabel(text("purchase.field.supplier"), { exact: true });
+  await from.selectOption({ label: supplier });
+  await price.fill("8");
+  await further.fill("-1");
+  await further.press("Enter");
+  await expect(further).toHaveAttribute("aria-invalid", "true");
+  await further.fill("3,25");
+  const saving = await hold(page, "purchase.add_quote");
+  await further.press("Enter");
+  await saving.reached;
+  await page.keyboard.press("Escape");
+  saving.release();
+  await expect.poll(async () => (await call("purchase.rfq", { id: rfq.id })).quotes.length).toBe(1);
+  await expect(page.getByRole("main").getByRole("cell", { name: supplier, exact: true }).first()).toBeVisible();
+  await page.waitForTimeout(500);
+  await open.click();
+  await expect(price).toHaveValue("");
+  await expect(further).toHaveValue("");
+});
+
 test("a dialog's late answer leaves the box opened since", async ({ page }) => {
   const { text, edit, box, worth } = await lead(page, { worth: "100" });
   await page.getByRole("button", { name: text("crm.action.tag"), exact: true }).click();
