@@ -248,6 +248,34 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
          asked for a search. What was typed travels as the bound `$query`",
     ),
     (
+        "modules/attendance/src/accrual.rs",
+        "search",
+        "one of two fixed `&'static str` literals, an empty string or the fold-key \
+         predicate on the person, the giver and the anniversary, chosen by whether the page asked for a search. What was \
+         typed travels as the bound `$query`",
+    ),
+    (
+        "modules/recruitment/src/depth.rs",
+        "search",
+        "one of two fixed `&'static str` literals, an empty string or the fold-key \
+         predicate on the entry's name, chosen by whether the page asked for a search. What was \
+         typed travels as the bound `$query`",
+    ),
+    (
+        "modules/vehicles/src/fleet/catalogue.rs",
+        "search",
+        "one of two fixed `&'static str` literals, an empty string or the fold-key \
+         predicate on the brand, the model and the category, chosen by whether the page asked for a search. What was \
+         typed travels as the bound `$query`",
+    ),
+    (
+        "modules/vehicles/src/fleet/costs.rs",
+        "search",
+        "an empty string or `MATCHES`, this module's own `const &str` over a vehicle's \
+         words, chosen by whether the page asked for a search. What was typed travels \
+         as the bound `$query`",
+    ),
+    (
         "modules/accounting/src/ledger.rs",
         "base_count",
         "the first fixed SELECT from journal_counts, with no input",

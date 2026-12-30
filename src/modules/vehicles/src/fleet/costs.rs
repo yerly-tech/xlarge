@@ -14,14 +14,14 @@ use crate::model::VehicleCost;
 /// the workspace keeps.
 pub async fn costs(ctx: &Ctx, page: &Page) -> Result<Vec<VehicleCost>> {
     // The screen has a search box: by what its rows name a vehicle with.
-    let searched = if page.searched().is_some() {
+    let search = if page.searched().is_some() {
         format!("AND {MATCHES}")
     } else {
         String::new()
     };
     let mut asked = ctx.handle().conn().query(format!(
         "SELECT record::id(id) AS id, plate, make, model FROM vehicle
-         WHERE state != 'retired' {searched} ORDER BY plate;
+         WHERE state != 'retired' {search} ORDER BY plate;
          SELECT record::id(vehicle) AS vehicle, kind, amount FROM vehicle_log
          WHERE amount != NONE;
          SELECT record::id(vehicle) AS vehicle, amount FROM vehicle_contract;"
