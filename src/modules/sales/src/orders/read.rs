@@ -70,7 +70,6 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Order> {
     Ok(Order {
         draft: row.state == "draft",
         confirmable: super::write::a_draft(&row).is_ok() && super::state::has_lines(&lines).is_ok(),
-        takes_lines: super::write::takes_a_line(&row).is_ok(),
         cancellable: super::state::may_cancel(&row).is_ok(),
         confirmed: row.state == "confirmed",
         cancelled: row.state == "cancelled",

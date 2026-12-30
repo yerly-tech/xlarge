@@ -218,7 +218,6 @@ async fn a_confirmed_order_opens_where_invoicing_is_off() {
     let (status, read) = call("sales.order", serde_json::json!({ "id": order["id"] })).await;
     assert_eq!(status, 200, "{read}");
     assert_eq!(read["cancellable"], true, "{read}");
-    assert_eq!(read["takesLines"], true, "{read}");
     let (status, one) = call(
         "sales.order_line",
         serde_json::json!({ "id": read["lines"][0]["id"] }),

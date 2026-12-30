@@ -82,7 +82,6 @@ pub struct Order {
     pub places: i64,
     pub draft: bool,
     pub confirmable: bool,
-    pub takes_lines: bool,
     pub cancellable: bool,
     pub confirmed: bool,
     pub cancelled: bool,

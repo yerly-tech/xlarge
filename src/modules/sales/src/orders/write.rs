@@ -225,7 +225,7 @@ pub async fn update(ctx: &Ctx, change: OrderChange) -> Result<Order> {
 
 /// A draft takes a line, and so does a confirmed order (spec 178, A40: a
 /// re-invoiced expense). A cancelled order does not.
-pub(super) fn takes_a_line(row: &OrderRow) -> Result<()> {
+fn takes_a_line(row: &OrderRow) -> Result<()> {
     if row.state == "draft" || row.state == "confirmed" {
         Ok(())
     } else {
@@ -364,7 +364,6 @@ pub async fn line(handle: &Handle, id: &str) -> Result<OrderLineView> {
 pub(super) async fn shown(ctx: &Ctx, mut order: Order) -> Result<Order> {
     if order.confirmed {
         let restrictions = crate::billing::restrictions(ctx, &order.row.id).await?;
-        order.takes_lines &= !restrictions.invoiced;
         order.cancellable &= !restrictions.shipped;
     }
     crate::cost::fill(ctx, &order.row.currency, &mut order.lines).await?;
