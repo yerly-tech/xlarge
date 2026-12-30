@@ -594,27 +594,25 @@ pub(crate) mod on_windows {
                 return;
             }
         }
-        let shut = Command::new("icacls.exe")
-            .arg(native(&closed))
-            .args(["/inheritance:r", "/grant:r", "*S-1-5-18:(F)"])
-            .args(["/remove:g", "*S-1-5-32-544"])
-            .output()
-            .expect("icacls");
-        assert!(shut.status.success(), "{shut:?}");
-        // An account that carries the right to back up everything looks past any
-        // list. A machine that tests for others may run with it switched on.
-        let privileges = Command::new("whoami.exe")
-            .args(["/priv", "/fo", "csv", "/nh"])
-            .output()
-            .expect("whoami");
-        let privileges = String::from_utf8_lossy(&privileges.stdout);
-        let looks_past_lists = privileges
-            .lines()
-            .any(|line| line.contains("SeBackupPrivilege") && line.contains("Enabled"));
-        assert!(
-            looks_past_lists || std::fs::read_dir(&closed).is_err(),
-            "nobody looks into it: {privileges}"
-        );
+        // Administrators last: until then this account may still change the list.
+        for change in [
+            ["/inheritance:r", "/grant:r", "*S-1-5-18:(F)"].as_slice(),
+            &["/remove:g", "*S-1-5-32-544"],
+        ] {
+            let shut = Command::new("icacls.exe")
+                .arg(native(&closed))
+                .args(change)
+                .output()
+                .expect("icacls");
+            assert!(shut.status.success(), "{shut:?}");
+        }
+        if std::fs::read_dir(&closed).is_ok() {
+            let list = Command::new("icacls.exe")
+                .arg(native(&closed))
+                .output()
+                .expect("icacls");
+            panic!("nobody looks into it: {list:?}");
+        }
 
         let others = [&folder, &theirs, &inner, &note, &target];
         let before = others.map(|path| rights(path, "$true"));
