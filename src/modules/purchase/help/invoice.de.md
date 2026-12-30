@@ -9,7 +9,7 @@ asks = ["Wie erfasse ich eine Lieferantenrechnung?", "Der Rechnungspreis weicht 
 Eine Lieferantenrechnung wird auf der Bestellung erfasst, deren Ware sie abrechnet. Sie rechnet alles ab, was auf die Bestellung eingegangen und noch nicht abgerechnet ist, und meldet den Büchern ihre Umsatzsteuer und eine Preisdifferenz.
 
 ## So geht es
-1. Öffnen Sie die Bestellung. Sobald Ware dafür eingegangen ist, erscheint **Lieferantenrechnung erfassen**.
+1. Öffnen Sie die Bestellung. Sobald Ware dafür eingegangen ist, erscheint **Lieferantenrechnung erfassen**. Für Rechnungen mit künftigem Datum muss der Lieferant zum Vormerken die automatische Buchung erlauben.
 2. Geben Sie **Nummer** und **Datum** der Rechnung so ein, wie sie auf dem Papier stehen.
 3. Lassen Sie **Ware, ohne Umsatzsteuer** und **Umsatzsteuer** leer, wenn das Papier sagt, was die Bestellung sagte: die eingegangene Ware zu den Preisen der Bestellung und die Steuersätze der Zeilen. Wo es abweicht, tragen Sie die Zahlen des Papiers ein.
 4. Speichern. Die Rechnung steht unter **Lieferantenrechnungen** auf der Bestellung, mit dem, was sie über den Wert des Eingangs hinaus verlangt, und mit dem, was noch offen ist.

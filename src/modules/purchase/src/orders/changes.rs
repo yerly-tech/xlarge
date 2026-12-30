@@ -21,9 +21,7 @@ pub async fn set_billing(ctx: &Ctx, input: crate::model::NewBilling) -> Result<O
     let found = row(handle, &input.id).await?;
     stale(&found, input.version)?;
     refused_while_locked(&found)?;
-    if found.state == "cancelled" {
-        return Err(AppError::new("purchase.order_not_open").on_field("state"));
-    }
+    super::not_cancelled(&found.state)?;
     if !matches!(input.billing.as_str(), "ordered" | "received") {
         return Err(AppError::new("purchase.bad_billing").on_field("billing"));
     }
@@ -59,9 +57,7 @@ async fn hold(ctx: &Ctx, at: At, locked: bool) -> Result<Order> {
     let handle = ctx.handle();
     let found = row(handle, &at.id).await?;
     stale(&found, at.version)?;
-    if found.state == "cancelled" {
-        return Err(AppError::new("purchase.order_not_open").on_field("state"));
-    }
+    super::not_cancelled(&found.state)?;
     if found.locked == locked {
         return Err(AppError::new(if locked {
             "purchase.locked"
@@ -363,7 +359,7 @@ pub async fn note_despatch(ctx: &Ctx, order_id: &str, number: &str) -> Result<Or
 pub async fn submit(ctx: &Ctx, at: At) -> Result<Order> {
     let order = get(ctx.handle(), &at.id).await?;
     stale(&order.row, at.version)?;
-    if order.row.state != "draft" {
+    if !order.draft {
         return Err(AppError::new("purchase.order_not_draft").on_field("state"));
     }
     ask_for_approval(ctx, &order).await?;

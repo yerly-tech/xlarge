@@ -15,6 +15,10 @@ use super::{base_of, line, money, places_of, row, tidy};
 use crate::model::{LateLine, Receiving};
 use crate::wall::ORDER_IN;
 
+pub(super) fn outstanding(line: &crate::model::OrderLine) -> Option<Decimal> {
+    (line.left > Decimal::ZERO).then_some(line.left)
+}
+
 /// Goods arriving for one line: onto a shelf, into the supplier's batch, on
 /// the line's variant (the default is stored as none), at what the line was
 /// priced, in the workspace's currency at the rate of today. Never more than is left of the line (docs/invariants.md 327).
@@ -42,7 +46,7 @@ pub async fn receive(ctx: &Ctx, input: Receiving) -> Result<crate::model::Receiv
     if !found.receivable {
         return Err(AppError::new("purchase.order_not_approved").on_field("state"));
     }
-    if input.qty > found.line.left {
+    if outstanding(&found.line).is_none_or(|left| input.qty > left) {
         return Err(AppError::new("purchase.receives_more_than_ordered")
             .with("ordered", found.line.qty.to_string())
             .with("received", found.line.received.to_string())

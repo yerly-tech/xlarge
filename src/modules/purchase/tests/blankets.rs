@@ -136,6 +136,7 @@ async fn agree(
     )
     .await?;
     let draft = blankets::get(&world.handle, &draft.id).await?;
+    super::rules::offered(&world.buyer, &draft.id, "open", true).await?;
     blankets::open(
         &world.buyer,
         At {
@@ -198,6 +199,7 @@ async fn blanket_sets_the_price_and_the_remaining_drops() -> Result<()> {
     )
     .await?;
     assert!(empty.code.starts_with("CZV-"), "{}", empty.code);
+    super::rules::offered(&world.buyer, &empty.id, "open", false).await?;
     let err = blankets::open(
         &world.buyer,
         At {

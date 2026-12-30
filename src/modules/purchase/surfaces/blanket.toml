@@ -37,7 +37,7 @@ parent = "root"
 label = "purchase.action.open_blanket"
 action = "purchase.open_blanket"
 version = "/blanket/version"
-when = "/blanket/draft"
+when = "/blanket/openable"
 after = "screen:purchase.blanket"
 icon = "check"
 

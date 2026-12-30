@@ -194,7 +194,15 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Blanket> {
     Ok(shown(header, lines))
 }
 
+fn has_lines<T>(lines: &[T]) -> Result<()> {
+    if lines.is_empty() {
+        return Err(AppError::new("purchase.blanket_empty").on_field("lines"));
+    }
+    Ok(())
+}
+
 fn shown(header: Header, lines: Vec<LineRow>) -> Blanket {
+    let draft = header.state == "draft";
     Blanket {
         id: header.id,
         code: header.code,
@@ -206,7 +214,8 @@ fn shown(header: Header, lines: Vec<LineRow>) -> Blanket {
         to_on: header.to_on,
         state: header.state.clone(),
         version: header.version,
-        draft: header.state == "draft",
+        draft,
+        openable: draft && has_lines(&lines).is_ok(),
         closable: header.state == "open",
         lines: lines
             .into_iter()
@@ -357,8 +366,8 @@ async fn move_state(ctx: &Ctx, at: At, from: &str, to: &str, wrong: &str) -> Res
     if found.state != from {
         return Err(AppError::new(wrong).on_field("state"));
     }
-    if to == "open" && found.lines.is_empty() {
-        return Err(AppError::new("purchase.blanket_empty").on_field("lines"));
+    if to == "open" {
+        has_lines(&found.lines)?;
     }
     let (open, companies) = company::bound(handle);
     handle

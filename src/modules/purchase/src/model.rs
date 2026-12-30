@@ -105,6 +105,8 @@ pub struct Order {
     pub qty_warns: bool,
     /// Its terms can still be changed.
     pub unlocked: bool,
+    pub unlockable: bool,
+    pub submittable: bool,
     /// It may be e-mailed to its supplier: approved, and not cancelled.
     pub sendable: bool,
     /// A supplier's invoice was entered on it.
@@ -264,6 +266,7 @@ pub struct LineChange {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LineView {
+    pub can_receive: bool,
     #[serde(flatten)]
     pub line: OrderLine,
     pub order: String,
@@ -833,6 +836,7 @@ pub struct Blanket {
     pub version: i64,
     /// Lines may still be added.
     pub draft: bool,
+    pub openable: bool,
     /// It can be closed: it is open, and new lines no longer draw it.
     pub closable: bool,
     pub lines: Vec<BlanketLine>,

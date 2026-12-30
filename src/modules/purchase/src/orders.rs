@@ -25,6 +25,20 @@ use xlarge_platform::page::{Cursor, Listing, Page};
 
 use crate::model::{Order, OrderFilter, OrderLine, OrderRow, OrderSummary};
 
+fn has_lines(lines: &[OrderLine]) -> Result<()> {
+    if lines.is_empty() {
+        return Err(AppError::new("purchase.empty_order").on_field("lines"));
+    }
+    Ok(())
+}
+
+fn not_cancelled(state: &str) -> Result<()> {
+    if state == "cancelled" {
+        return Err(AppError::new("purchase.order_not_open").on_field("state"));
+    }
+    Ok(())
+}
+
 mod changes;
 mod lines;
 mod receiving;
@@ -296,6 +310,8 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Order> {
     } else {
         arrived
     };
+    let draft = state == "draft";
+    let active = not_cancelled(state).is_ok();
     Ok(Order {
         invoiced: !invoices.is_empty(),
         invoices,
@@ -305,9 +321,11 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Order> {
             && row.billing == "ordered"
             && arrived > Decimal::ZERO
             && arrived != ordered,
-        unlocked: !row.locked && state != "cancelled",
+        unlocked: !row.locked && active,
+        unlockable: row.locked && active,
+        submittable: draft && has_lines(&lines).is_ok(),
         sendable: matches!(state, "approved" | "partly_received" | "received"),
-        draft: state == "draft",
+        draft,
         waiting: state == "waiting",
         needs_role: match row.request.as_deref() {
             Some(id) if state == "waiting" => approval::current_role(handle, id).await?,
@@ -421,9 +439,7 @@ async fn net_in_base(ctx: &Ctx, order: &Order) -> Result<Decimal> {
 /// tier covers it (docs/invariants.md 162, 326, 335).
 async fn ask_for_approval(ctx: &Ctx, order: &Order) -> Result<()> {
     let handle = ctx.handle();
-    if order.lines.is_empty() {
-        return Err(AppError::new("purchase.empty_order").on_field("lines"));
-    }
+    has_lines(&order.lines)?;
     let amount = net_in_base(ctx, order).await?;
     let (open, companies) = company::bound(handle);
     if !approval::applies(handle, SUBJECT, None, amount).await? {

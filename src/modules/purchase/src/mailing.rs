@@ -142,7 +142,7 @@ async fn asked(handle: &Handle, rfq: &Rfq) -> Result<Vec<AskedLine>> {
     Ok(lines)
 }
 
-async fn supplier_address(handle: &Handle, partner: &str) -> Result<String> {
+pub(crate) async fn supplier_address(handle: &Handle, partner: &str) -> Result<String> {
     let kind = xlarge_module_partners::published::kind_of(handle, partner)
         .await?
         .ok_or_else(|| AppError::not_found("purchase.no_such_partner").on_field("partner"))?;

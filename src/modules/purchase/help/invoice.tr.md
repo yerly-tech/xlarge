@@ -9,7 +9,7 @@ asks = ["Tedarikçi faturası nasıl girilir?", "Fatura fiyatı siparişten fark
 Tedarikçi faturası, faturaladığı malların satın alma siparişine girilir. Siparişte gelmiş ve daha önce faturalanmamış her şeyi faturalar; KDV'sini ve varsa fiyat farkını deftere bildirir.
 
 ## Nasıl yapılır
-1. Satın alma siparişini açın. Sipariş için mal geldiyse **Tedarikçi faturasını gir** görünür.
+1. Satın alma siparişini açın. Sipariş için mal geldiyse **Tedarikçi faturasını gir** görünür. İleri tarihli faturayı bekletmek için tedarikçinin otomatik kayda izin vermesi gerekir.
 2. Faturanın **numarasını** ve **tarihini** kâğıtta yazdığı gibi girin.
 3. Kâğıt siparişle aynıysa **Mal bedeli** ve **KDV** kutularını boş bırakın: gelen mal sipariş fiyatlarıyla, KDV satırların oranlarıyla hesaplanır. Farklıysa kâğıttaki rakamları yazın.
 4. Kaydedin. Fatura, siparişte **Tedarikçi faturaları** altında, kabul değerinden farkı ve açık kalanıyla listelenir.

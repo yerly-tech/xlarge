@@ -43,7 +43,21 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&orders::get(ctx.handle(), &at.id).await?)
+                    let order = orders::get(ctx.handle(), &at.id).await?;
+                    let mut value = out(&order)?;
+                    value["canMail"] = (order.sendable
+                        && crate::mailing::supplier_address(ctx.handle(), &order.row.partner)
+                            .await
+                            .is_ok())
+                    .into();
+                    value["canHold"] = (order.billable
+                        && xlarge_module_partners::published::auto_post(
+                            ctx.handle(),
+                            &order.row.partner,
+                        )
+                        .await?)
+                        .into();
+                    Ok(value)
                 })
             },
         },

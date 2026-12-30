@@ -65,7 +65,7 @@ parent = "root"
 title = "purchase.action.receive"
 submit = "purchase.receive"
 submit_label = "purchase.action.receive"
-when = "/line/receivable"
+when = "/line/canReceive"
 after = "screen:purchase.order_line"
 
 [[components]]

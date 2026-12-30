@@ -9,7 +9,7 @@ asks = ["how do I enter a supplier invoice", "the invoice price differs from the
 A supplier's invoice is entered on the purchase order whose goods it bills. It bills everything that arrived on the order and was not billed before, and tells the books its VAT and any difference in price.
 
 ## How to do it
-1. Open the purchase order. Once goods have arrived for it, **Enter the supplier's invoice** appears.
+1. Open the purchase order. Once goods have arrived for it, **Enter the supplier's invoice** appears. To hold a future invoice, the supplier must allow automatic posting.
 2. Type the invoice's **number** and **day** as the paper says.
 3. Leave **Goods, without VAT** and **VAT** empty when the paper says what the order did: the goods that arrived at the order's prices, and the lines' VAT rates. Type the paper's figures where they differ.
 4. Save. The invoice is listed under **Supplier's invoices** on the order, with what it asks above what was received and what is still open.

@@ -174,6 +174,7 @@ pub async fn line(handle: &Handle, id: &str) -> Result<LineView> {
         .cloned()
         .ok_or_else(|| AppError::not_found("purchase.no_such_line").on_field("id"))?;
     Ok(LineView {
+        can_receive: found.receivable && super::receiving::outstanding(&line).is_some(),
         line,
         order: found.row.id,
         order_code: found.row.code,

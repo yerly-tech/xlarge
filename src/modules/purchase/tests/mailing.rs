@@ -218,6 +218,7 @@ async fn waiting(world: &World) -> Result<usize> {
 async fn an_order_and_a_request_are_mailed_once_as_a_pdf() -> Result<()> {
     let world = ready().await?;
     let draft = order_for(&world, &world.supplier).await?;
+    super::rules::offered(&world.buyer, &draft.row.id, "mail", false).await?;
     let early = mailing::send_order(&world.buyer, &draft.row.id)
         .await
         .expect_err("a draft is not mailed");
@@ -235,6 +236,7 @@ async fn an_order_and_a_request_are_mailed_once_as_a_pdf() -> Result<()> {
     approve(&world, &sent.row.id).await?;
     let approved = orders::get(&world.handle, &sent.row.id).await?;
     assert!(approved.sendable);
+    super::rules::offered(&world.buyer, &approved.row.id, "mail", true).await?;
     let mailed = mailing::send_order(&world.buyer, &approved.row.id).await?;
     assert_eq!(mailed.document, approved.row.id);
     assert_eq!(mailed.partner, world.supplier);
@@ -254,6 +256,7 @@ async fn an_order_and_a_request_are_mailed_once_as_a_pdf() -> Result<()> {
     )
     .await?;
     approve(&world, &quiet.row.id).await?;
+    super::rules::offered(&world.buyer, &quiet.row.id, "mail", false).await?;
     let missing = mailing::send_order(&world.buyer, &quiet.row.id)
         .await
         .expect_err("Reagent Co has no e-mail");

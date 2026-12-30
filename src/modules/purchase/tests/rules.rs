@@ -3523,6 +3523,7 @@ async fn a_future_bill_is_entered_on_its_day() -> Result<()> {
         net: Some(Some(d("100"))),
         vat: Some(Some(d("20"))),
     };
+    offered(&world.buyer, &order.row.id, "hold_bill", false).await?;
     let refused = bill_hold::hold(&world.buyer, ahead.clone())
         .await
         .expect_err("the supplier has not opted in");
@@ -3535,6 +3536,7 @@ async fn a_future_bill_is_entered_on_its_day() -> Result<()> {
         true,
     )
     .await?;
+    offered(&world.buyer, &order.row.id, "hold_bill", true).await?;
     let held = bill_hold::hold(&world.buyer, ahead).await?;
     assert_eq!(held.day, "2026-12-01");
     assert_eq!(bill_hold::post_due(&world.buyer).await?, 0);
@@ -4531,5 +4533,99 @@ async fn the_request_names_its_order_only_as_the_reader_may_see_it() -> Result<(
         assert!(!item["label"].as_str().unwrap_or_default().contains("50.00"));
         assert!(item["amount"].is_null());
     }
+    Ok(())
+}
+
+pub(super) async fn offered(ctx: &Ctx, id: &str, button: &str, expected: bool) -> Result<()> {
+    use serde_json::json;
+    let (source, key) = match button {
+        "open" => (include_str!("../surfaces/blanket.toml"), "blanket"),
+        "receive" => (include_str!("../surfaces/order_line.toml"), "line"),
+        _ => (include_str!("../surfaces/order.toml"), "order"),
+    };
+    let screen = xlarge_catalog::SurfaceDef::parse(source).expect("purchase screen");
+    let read = xlarge_module_purchase::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == screen.surface)
+        .expect("read");
+    let data = json!({(key):(read.handler)(ctx.clone(),json!({"id":id})).await?});
+    let path = screen
+        .components
+        .iter()
+        .find(|c| c.id == button)
+        .expect("button")
+        .properties["when"]
+        .as_str()
+        .expect("path");
+    assert_eq!(
+        data.pointer(path).and_then(|flag| flag.as_bool()),
+        Some(expected),
+        "{button} on {id}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn order_controls_follow_the_lines_and_the_lock() -> Result<()> {
+    let world = ready().await?;
+    let order = orders::create(
+        &world.buyer,
+        NewOrder {
+            partner: world.supplier.clone(),
+            currency: None,
+            note: None,
+        },
+    )
+    .await?;
+
+    offered(&world.buyer, &order.row.id, "submit", false).await?;
+    for _ in 0..2 {
+        orders::add_line(
+            &world.buyer,
+            NewLine {
+                id: order.row.id.clone(),
+                product: "ACID".into(),
+                variant: None,
+                qty: d("1"),
+                unit: Some("KG".into()),
+                unit_price: d("12"),
+                discount: None,
+                expected_on: None,
+                vat_code: "KDV20A".into(),
+                description: None,
+            },
+        )
+        .await?;
+    }
+    let order = orders::get(&world.handle, &order.row.id).await?;
+    offered(&world.buyer, &order.row.id, "submit", true).await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    offered(&world.buyer, &order.row.id, "submit", false).await?;
+    decide(&world, &world.manager, &order.row.id).await?;
+    let id = &order.lines[0].id;
+    offered(&world.buyer, id, "receive", true).await?;
+    let receipt = || Receiving {
+        id: id.clone(),
+        qty: d("1"),
+        place: "STOCK".into(),
+        lot: None,
+        produced_on: None,
+        expires_on: None,
+    };
+    orders::receive(&world.buyer, receipt()).await?;
+    offered(&world.buyer, id, "receive", false).await?;
+    offered(&world.buyer, &order.lines[1].id, "receive", true).await?;
+    assert_eq!(
+        orders::receive(&world.buyer, receipt())
+            .await
+            .expect_err("already received")
+            .code,
+        "purchase.receives_more_than_ordered"
+    );
+    let draft = an_order(&world, "1", "KG", "5").await?;
+    let locked = orders::lock(&world.buyer, at(&draft)).await?;
+    offered(&world.buyer, &locked.row.id, "unlock", true).await?;
+    orders::cancel(&world.buyer, at(&locked)).await?;
+    offered(&world.buyer, &locked.row.id, "unlock", false).await?;
     Ok(())
 }
