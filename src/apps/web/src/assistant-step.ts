@@ -254,7 +254,7 @@ export function reviewBatch(
   const stop = () => {
     if (!live) return;
     live = false;
-    // Disposal closes the gate immediately. Publish cancellations outside the owner.
+    // A replaced review stops accepting confirmations before its cards close.
     queueMicrotask(() => {
       for (const card of cards.values()) card.cancel();
     });

@@ -7,7 +7,7 @@ import { reviewBatch } from "../src/assistant-step.ts";
 import { listenBell } from "../src/bell.ts";
 import * as protocol from "../src/protocol.ts";
 import * as writes from "../src/write-key.ts";
-import { draftsOf } from "../src/drafts.ts";
+import { asBefore, draftsOf } from "../src/drafts.ts";
 import { fileShelf } from "../src/files.ts";
 
 const { createRoot, createMemo, createSignal, flush, onCleanup } = solid;
@@ -56,7 +56,7 @@ function box(ctx, extra) {
 }
 
 for (const change of ["redraw", "record", "filter"]) {
-  test("typing just before a " + change, async () => {
+  test("typing just before a " + change + (change === "redraw" ? " keeps the search" : " change leaves the new rows alone"), async () => {
     const calls = [];
     const [, clearFault] = createSignal(false);
     let text;
@@ -77,7 +77,7 @@ for (const change of ["redraw", "record", "filter"]) {
   });
 }
 
-test("replacing a waiting review inside a memo stops it without a reactive write", async () => {
+test("replacing a waiting review closes the old confirmation", async () => {
   const [step, replace] = createSignal({ outcome: "waiting" });
   const batch = createRoot(() => createMemo(() => {
     const group = reviewBatch({ steps: [step()] }, () => assert.fail("sent"), () => true, () => {});
@@ -90,7 +90,7 @@ test("replacing a waiting review inside a memo stops it without a reactive write
   assert.equal(await card.take(), false);
 });
 
-test("a picture releases its object URL on disposal", async () => {
+test("closing a picture releases its download", async () => {
   const released = [];
   const view = setup("renderer.tsx", "  const [url, setUrl]", "  return (\n    <Show", "url", {
     props: { id: "file" }, fetch: async () => new Response("picture"),
@@ -180,7 +180,7 @@ test("a late draft preserves a person's later words", async () => {
   view.dispose();
 });
 
-test("the bell drops a ticket after sign-out", async () => {
+test("the bell stays silent after sign-out", async () => {
   let here = true;
   const ticket = pending();
   const listening = listenBell({
@@ -192,7 +192,7 @@ test("the bell drops a ticket after sign-out", async () => {
   await listening;
 });
 
-test("survey transport failure leaves a reason and allows retry", async () => {
+test("a lost survey reply shows a reason and allows retry", async () => {
   const view = setup("survey.tsx", "  const [answers, setAnswers]", "  return (\n    <div", "send,fault,busy", {
     props: {}, request: async () => { throw new Error("offline"); },
   });
@@ -223,20 +223,20 @@ test("the latest country wins even if the first price body is still loading", as
 // Quiet surfaces are the panels beside a screen.
 function screen(inputs) {
   return setup("surface.tsx", "  const [surfaceId, setSurfaceId]", "  const view =",
-    "apply,ctx,dispatch,model,notice,search,narrow,refresh,navigation,surfaceId,told,opening: () => navigating !== 0", {
+    "apply,ctx,dispatch,model,notice,search,narrow,more,refresh,navigation,surfaceId,told,opening: () => navigating !== 0", {
       writeAt: (model, path, value) => ({ ...model, [path.slice(1)]: value }),
-      ...protocol, ...writes, draftsOf, fileShelf, quiet: true, section: () => null,
+      ...protocol, ...writes, asBefore, draftsOf, fileShelf, quiet: true, section: () => null,
       home: () => "screen:home", events: {}, t: (key) => key, workspace: () => null,
       loadScreenWords: async () => {}, isRead: () => true, SIGN_IN: "screen:auth.sign-in",
       EXPORT: "export:", PICKER_PAGE: 200, wayIn: () => "", token: () => null,
-      screenNext: () => null, throughEmpty: (read) => read(),
+      screenNext: () => null, throughEmpty: (read, _, cursor) => read(cursor),
       ...inputs,
     });
 }
 
 const drawn = { createSurface: { surfaceId: "people" } };
 for (const method of ["search", "narrow"]) {
-  test(method + " cannot supply the same screen for another record", async () => {
+  test("a late " + (method === "search" ? "picker search" : "filter") + " cannot fill another record", async () => {
     const reply = pending();
     const view = screen({ request: () => reply.promise });
     view.apply(drawn);
@@ -368,7 +368,7 @@ test("the bell cannot bring read notices back from an older list", async () => {
   view.dispose();
 });
 
-test("a rejected browser permission settles the push request", async () => {
+test("a blocked permission prompt reports that notifications could not be enabled", async () => {
   const view = setup("push.ts", "export async function subscribeHere", "async function ask(", "subscribeHere", {
     navigator: { serviceWorker: {} }, window: { PushManager: {}, Notification: {} },
     Notification: { requestPermission: async () => { throw new Error("blocked"); } },
@@ -394,7 +394,7 @@ test("a sign-up code does not advance a different email to verification", async 
   view.dispose();
 });
 
-test("switching twice serializes the writes and keeps the last choice", async () => {
+test("switching companies twice leaves the last company selected", async () => {
   const { switchedCompany } = await import("../src/switch_company.ts");
   const first = pending();
   const calls = [];
@@ -457,7 +457,7 @@ test("leaving a record while inserting a ready text keeps the new draft untouche
   assert.deepEqual(writes, []);
 });
 
-test("closing the chart cancels its queued measurement", () => {
+test("a closed chart stops resizing", () => {
   let resize;
   const frames = new Set();
   const view = setup("components/chart.tsx", "  const [wide, setWide]", "  const [focused, setFocused]",
@@ -500,7 +500,7 @@ test("a refresh from the old record cannot overtake navigation", async () => {
   view.dispose();
 });
 
-test("a saved grouping uses its own search even before the signal commits", () => {
+test("a saved grouping immediately shows its own search", () => {
   const [typed, update] = createSignal("old");
   const inputs = [];
   const props = {
@@ -520,7 +520,7 @@ test("a saved grouping uses its own search even before the signal commits", () =
   view.dispose();
 });
 
-test("the next message stays in the box when its predecessor is sent", async () => {
+test("the next message stays in the box when the first is sent", async () => {
   const sent = pending();
   const [current, setCurrent] = createSignal({ talk: "one", other: { id: "other" } });
   const view = setup("chat.tsx", "  const [rule, setRule]", "  const back =", "post,setRule,setDraft,draft", {
@@ -540,7 +540,7 @@ test("the next message stays in the box when its predecessor is sent", async () 
   view.dispose();
 });
 
-test("the latest help keystroke retires an old answer before the pause ends", async () => {
+test("typing more in Help keeps earlier results out", async () => {
   const first = pending();
   let fire;
   const [found, setFound] = createSignal(null);
@@ -649,7 +649,7 @@ test("a preview error arriving after the fields were cleared stays hidden", asyn
   view.dispose();
 });
 
-test("a removed wizard stops waiting for focus to leave another field", () => {
+test("leaving a field cannot advance a closed wizard", () => {
   const box = new EventTarget();
   box.matches = () => true;
   const document = new EventTarget();
@@ -679,7 +679,7 @@ test("a dismissed field explanation cannot pop back open", async () => {
   view.dispose();
 });
 
-test("a lost workspace description after sign-in reaches the notice", async () => {
+test("signing in shows a notice if the menu cannot load", async () => {
   let session = null;
   const view = screen({
     request: async () => Response.json({ token: "new" }),
@@ -695,14 +695,14 @@ test("a lost workspace description after sign-in reaches the notice", async () =
 function support(send, ask = async () => null) {
   const [thread, setThread] = createSignal(null);
   return setup("helper.tsx", "  const [threads, setThreads]", "  // The list, asked",
-    "post,draft,setDraft,refused,leaveMessages,thread,openThread,startWriting", {
+    "post,draft,setDraft,refused,leaveMessages,thread,openThread,startWriting,listThreads,listSent,threads,sent", {
       thread, setThread, composing: () => true, setComposing() {}, setTab() {}, props: { screen: () => null, tell() {} },
       send, ask, open: () => true, tab: () => "messages",
     });
 }
 
 for (const ok of [true, false]) {
-  test("leaving Messages still settles a team message " + (ok ? "sent" : "refused"), async () => {
+  test("leaving Messages " + (ok ? "clears a sent team draft" : "keeps a refused team draft"), async () => {
     const answer = pending();
     const reads = [];
     const view = support(() => answer.promise, async (name) => { reads.push(name); });
@@ -715,7 +715,7 @@ for (const ok of [true, false]) {
     flush();
     assert.equal(view.draft(), ok ? "" : "hello");
     assert.equal(view.refused(), ok ? null : "shell.failed");
-    assert.deepEqual(reads, ok ? ["support.threads"] : []);
+    assert.deepEqual(reads, ok ? ["support.threads", "support.thread"] : []);
     view.dispose();
   });
 }
@@ -788,7 +788,7 @@ for (const edit of ["", "next"]) {
 }
 
 for (const method of ["takeBack", "reactOn"]) {
-  test("a comment " + method + " refreshes the redrawn record only", async () => {
+  test("a comment " + (method === "takeBack" ? "withdrawal" : "reaction") + " updates the same record only", async () => {
     for (const same of [true, false]) {
       const result = pending();
       let id = "one";
@@ -813,7 +813,7 @@ function chats(send, extra = {}) {
   const alerts = [];
   const props = { shown: () => false, tell: (code) => alerts.push(code) };
   const chat = setup("chat.tsx", "  const [rule, setRule]", "  const back =",
-    "post,postChannel,joinChannel,reactTo,accept,takeBack,load,changeConversation,openOne,openChannel,setOpenChannel,rule,setRule,draft,setDraft,refused",
+    "post,postChannel,joinChannel,reactTo,accept,takeBack,load,changeConversation,openOne,openChannel,setOpenChannel,list,channelsOf,channels,rule,setRule,draft,setDraft,refused",
     { ...state, props, send, mineOf: (v) => v ?? [], ...extra });
   chat.setRule({ accepted: true });
   flush();
@@ -887,7 +887,7 @@ for (const channel of [false, true]) {
 }
 
 for (const method of ["joinChannel", "reactTo", "takeBack", "accept"]) {
-  test("Back still reports a refused " + method, async () => {
+  test("Back still reports a refused " + ({ joinChannel: "channel join", reactTo: "reaction", takeBack: "withdrawal", accept: "rule acceptance" })[method], async () => {
     const answer = pending();
     const chat = chats(() => answer.promise);
     if (method === "takeBack") chat.setCurrent(person);
@@ -1130,7 +1130,7 @@ test("a demo refusal stays available after a visitor changes page", async () => 
 });
 
 for (const action of ["save", "correction", "save without a destination"]) {
-  test("a late " + action + " rereads the new screen and reports the result there", async () => {
+  test("a late " + action + " reports its result without touching the new screen", async () => {
     const reply = pending();
     const calls = [];
     const view = screen({
@@ -1157,7 +1157,7 @@ for (const action of ["save", "correction", "save without a destination"]) {
     if (done) assert.equal(view.told()?.code, "saved");
     else assert.equal(view.told()?.request, "pending");
     assert.deepEqual(calls, [
-      ["screen:people", "one"], ["update", "one"], ["screen:people", "two"], ["screen:people", "two"],
+      ["screen:people", "one"], ["update", "one"], ["screen:people", "two"],
     ]);
     view.dispose();
   });
@@ -1273,7 +1273,7 @@ test("a code request reports which address received it after the field changes",
   form.dispose();
 });
 
-test("a queued flush belongs to the person who asked before the store opens", async () => {
+test("a queued sale cannot start sending for the next seller", async () => {
   let session = "first";
   const sent = [];
   const view = setup("pos-offline.tsx", "  let reading = 0;", "  createEffect(", "settle", {
@@ -1289,7 +1289,7 @@ test("a queued flush belongs to the person who asked before the store opens", as
 });
 
 for (const ok of [true, false]) {
-  test("reopening the bubble before a first message is " + (ok ? "sent" : "refused"), async () => {
+  test("reopening the bubble shows " + (ok ? "the first message once sent" : "the refused first message and its draft"), async () => {
     const answer = pending();
     const send = async (name) => {
       if (name === "talk.write_to") return answer.promise;
@@ -1321,7 +1321,7 @@ for (const ok of [true, false]) {
   });
 }
 
-test("a late language choice cannot replace the one chosen since", async () => {
+test("the page stays in the last language chosen", async () => {
   const words = pending();
   let lang = "en";
   const reads = [];
@@ -1358,7 +1358,7 @@ test("leaving a channel still refreshes its list after joining", async () => {
   chat.dispose();
 });
 
-test("a late chat send cannot report to the next person or clear their text", async () => {
+test("a late chat refusal leaves the next person’s message alone", async () => {
   const answer = pending();
   let session = "first";
   const chat = chats(() => answer.promise, { token: () => session });
@@ -1381,4 +1381,218 @@ test("a late chat send cannot report to the next person or clear their text", as
   assert.equal(chat.refused(), null);
   assert.deepEqual(chat.alerts, []);
   chat.dispose();
+});
+
+const pageOf = (value) => [drawn, { updateDataModel: { surfaceId: "people", path: "/", value } }];
+
+test("a refresh keeps the search, extra pages, filter and picker while updating the record", async () => {
+  let version = 0;
+  const view = screen({ request: async (_, init) => {
+    const { name, context } = JSON.parse(init.body).action;
+    if (name.startsWith("screen:")) return Response.json(pageOf({
+      version: ++version, people: ["Ada", "Bob"], orders: ["all"], picker: ["all"],
+      pages: ["first"], _more: { pages: { action: "pages", cursor: "second" } },
+    }));
+    return Response.json({ rows: [context.cursor ?? context.query ?? context.status], nextCursor: "third" });
+  } });
+  await view.dispatch("screen:people");
+  flush();
+  view.ctx.setSearchText("people", "Ada");
+  await view.narrow("people", "people", { query: "Ada" });
+  await view.more("people");
+  await view.more("pages");
+  await view.narrow("orders", "orders", { status: "due" });
+  await view.search("picker", "pencil");
+  flush();
+  const before = view.model();
+  await view.refresh();
+  flush();
+  const table = box(view.ctx);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(view.ctx.searchText("people"), "Ada");
+  table.dispose();
+  assert.deepEqual(view.model(), { ...before, version: 2 });
+  await view.more("pages");
+  flush();
+  assert.deepEqual(view.model().pages, ["first", "second", "third"]);
+  view.dispose();
+});
+
+test("a save landing while the next list opens asks for that list once", async () => {
+  const page = pending(), saved = pending();
+  let reads = 0;
+  const view = screen({ request: async (_, init) => {
+    if (JSON.parse(init.body).action.name === "save") return saved.promise;
+    reads++;
+    return page.promise;
+  } });
+  const writing = view.dispatch("save", {}, "screen:old");
+  const opening = view.dispatch("screen:people");
+  await tick();
+  saved.resolve(Response.json({ said: { code: "saved" } }));
+  await writing;
+  page.resolve(Response.json([drawn]));
+  await opening;
+  await tick();
+  assert.equal(reads, 1);
+  assert.equal(view.told().code, "saved");
+  view.dispose();
+});
+
+test("leaving the sign-in form before the answer still starts the session", async () => {
+  const reply = pending(), bells = [];
+  let landed = false;
+  let session = null;
+  const view = screen({
+    start: () => { landed = true; }, token: () => session, setToken: (next) => { session = next; }, describe: async () => true,
+    events: { signedIn: () => bells.push(session) },
+    request: async (_, init) => JSON.parse(init.body).action.name === "auth.sign_in"
+      ? reply.promise : Response.json([drawn]),
+  });
+  const signing = view.dispatch("auth.sign_in");
+  await view.dispatch("screen:people");
+  reply.resolve(Response.json({ token: "new" }));
+  await signing;
+  assert.equal(session, "new");
+  assert.deepEqual(bells, ["new"]);
+  assert.ok(landed);
+  view.dispose();
+});
+
+for (const action of ["sending", "joining", "reacting twice"]) {
+  test("a chat chosen in the bell opens while " + action + " in a channel", async () => {
+    const answer = pending(), choice = pending();
+    const chat = chats(async (name, { emoji }) => {
+      if (name === "talk.one") return choice.promise;
+      if (name === "talk.channel_write" || name === "talk.join_channel" || emoji === "first") return answer.promise;
+      return yes();
+    });
+    chat.setOpenChannel({ ...room, joined: action !== "joining" });
+    flush();
+    chat.setDraft("hello");
+    flush();
+    const writing = action === "sending" ? chat.postChannel() :
+      action === "joining" ? chat.joinChannel() : chat.reactTo("note", "first");
+    if (action === "reacting twice") await chat.reactTo("note", "second");
+    chat.setAsked("two");
+    await tick();
+    answer.resolve(yes());
+    await writing;
+    choice.resolve(yes({ other: { id: "b" } }));
+    await tick();
+    assert.equal(chat.current()?.talk, "two");
+    assert.equal(chat.openChannel(), null);
+    chat.dispose();
+  });
+}
+
+test("a successful reaction clears the earlier refusal even after reopening", async () => {
+  const chat = chats(async (_, { emoji }) => emoji === "first" ? no : yes());
+  chat.setOpenChannel(room);
+  flush();
+  await chat.reactTo("note", "first");
+  flush();
+  assert.equal(chat.refused(), no.body.code);
+  await chat.reactTo("note", "second");
+  flush();
+  assert.equal(chat.refused(), null);
+  await chat.reactTo("note", "first");
+  flush();
+  const reacting = chat.reactTo("note", "second");
+  chat.back();
+  await reacting;
+  chat.setOpenChannel(room);
+  flush();
+  assert.equal(chat.refused(), null);
+  chat.dispose();
+});
+
+test("reopening Messages shows the first team conversation sent while closed", async () => {
+  const reply = pending();
+  const view = support(() => reply.promise, async (_, { id }) => ({ id, messages: ["hello"] }));
+  view.setDraft("hello");
+  flush();
+  const posting = view.post();
+  view.leaveMessages();
+  reply.resolve(yes({ id: "one" }));
+  await posting;
+  flush();
+  assert.deepEqual(view.thread()?.messages, ["hello"]);
+  view.dispose();
+});
+
+for (const kind of ["chat", "channel", "team thread", "chat list", "channel list", "team list", "inbox"]) {
+  test("after a refresh fails, the " + kind + " still shows the latest messages", async () => {
+    const earlier = pending();
+    let result;
+    const chat = chats(async (name) => {
+      if (name === "talk.write_to") return yes({ talk: "one" });
+      if (name === "talk.mine" && kind === "chat") return yes();
+      return result;
+    });
+    const team = support(null, async () => (await result).body ?? null);
+    const [read, rows] = {
+      chat: [() => chat.load("one", undefined, () => true), () => chat.current().rows],
+      channel: [() => chat.openOne("one", "office"), () => chat.openChannel().rows],
+      "team thread": [() => team.openThread("one"), () => team.thread().rows],
+      "chat list": [chat.list, chat.state.mine], "channel list": [chat.channelsOf, chat.channels],
+      "team list": [team.listThreads, team.threads], inbox: [team.listSent, team.sent],
+    }[kind];
+    if (kind === "chat") chat.setCurrent(person);
+    if (kind === "channel") chat.setOpenChannel(room);
+    flush();
+    const good = (text) => yes({ id: "one", other: person.other, rows: [{ text }] });
+    result = good("first");
+    await read();
+    flush();
+    result = earlier.promise;
+    if (kind === "chat") chat.setDraft("sent");
+    flush();
+    const waiting = kind === "chat" ? chat.post() : read();
+    await tick();
+    result = { ok: false };
+    await read();
+    flush();
+    assert.equal(rows()[0]?.text, "first");
+    earlier.resolve(good("sent"));
+    await waiting;
+    flush();
+    assert.equal(rows()[0]?.text, "sent");
+    if (kind === "chat") assert.equal(chat.draft(), "");
+    const slow = pending();
+    result = slow.promise;
+    const stale = read();
+    result = good("latest");
+    await read();
+    slow.resolve(good("old"));
+    await stale;
+    flush();
+    assert.equal(rows()[0]?.text, "latest");
+    chat.dispose();
+    team.dispose();
+  });
+}
+
+test("a failed follow-up read leaves the new comment on the record", async () => {
+  const first = pending();
+  let reads = 0;
+  const notes = (rows) => [...pageOf({ notes: rows, _more: { notes: { action: "earlier", cursor: "prev" } } }),
+    { updateComponents: { surfaceId: "people", components: [
+      { id: "comments", component: "Conversation", rows: { "@path": "/notes" } },
+    ] } }];
+  const view = screen({ request: async (_, init) => {
+    if (JSON.parse(init.body).action.name === "earlier") return Response.json({ rows: ["previous"] });
+    return ++reads === 1 ? first.promise : Response.json({}, { status: 500 });
+  } });
+  for (const message of notes(["first"])) view.apply(message);
+  flush();
+  await view.more("notes");
+  const reading = view.refresh();
+  view.ctx.refresh();
+  first.resolve(Response.json(notes(["first", "sent"])));
+  await reading;
+  flush();
+  assert.equal(reads, 2);
+  assert.deepEqual(view.model().notes, ["first", "sent"]);
+  view.dispose();
 });

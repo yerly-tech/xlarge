@@ -3,7 +3,7 @@
 // slice) reached from the keyboard in order with the focus ring, and named for
 // a screen reader by its label and its value. Styled in styles/chart.css.
 
-import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import { createMemo, createSignal, onCleanup } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { toneOf, type Tone } from "../look";
 import { type Props, value, shown } from "../renderer";
@@ -173,9 +173,6 @@ function Chart(props: Props): JSX.Element {
     cancelAnimationFrame(frame);
   };
   onCleanup(stop);
-  createEffect(() => points().length, (count) => {
-    if (!count) stop();
-  });
   const measured = (box: HTMLDivElement) => {
     stop();
     // The width is taken on the next frame: bars that lie down make the box

@@ -7,7 +7,7 @@
 // alone (A33; a rule of use, never called a consent). Everything is asked of
 // this server as the person, as the rest of the bubble is.
 
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { language, t } from "./i18n";
 import { headers, token } from "./session";
@@ -84,7 +84,7 @@ const [current, setCurrent] = createSignal<Open | null>(null);
 
 // Closing the bubble unmounts the tab. A send and its answer belong to
 // the recipient until sign-out, even across another opening of the tab.
-type Box = { draft?: { text: string }; error?: string };
+type Box = { draft?: { text: string }; error?: string; reaction?: string };
 const [boxes, setBoxes] = createSignal<Record<string, Box>>({});
 const [sending, setSending] = createSignal(false);
 type Change = { person?: string; talk?: string; channel?: string };
@@ -147,14 +147,14 @@ export function Chats(props: { shown: () => boolean; tell: (code: string) => voi
     return person ? "person:" + person : channel ? "channel:" + channel : "rule";
   }
   const draft = () => boxes()[recipient()]?.draft?.text ?? "";
-  const refused = () => boxes()[recipient()]?.error ?? null;
+  const refused = () => boxes()[recipient()]?.reaction ?? boxes()[recipient()]?.error ?? null;
   function setDraft(text: string): void {
     const key = recipient();
     setBoxes((all) => ({ ...all, [key]: { draft: { text } } }));
   }
-  function refuse(key: string, body: Record<string, unknown>): void {
+  function refuse(key: string, body: Record<string, unknown>, field: "error" | "reaction" = "error"): void {
     const error = typeof body.code === "string" ? body.code : "shell.failed";
-    setBoxes((all) => ({ ...all, [key]: { ...all[key], error } }));
+    setBoxes((all) => ({ ...all, [key]: { ...all[key], [field]: error } }));
     if (left || key !== recipient() || !props.shown() || (key === "rule" && view() !== "rule")) props.tell(error);
   }
   function clearSent(key: string, sent: Box["draft"]): void {
@@ -166,8 +166,11 @@ export function Chats(props: { shown: () => boolean; tell: (code: string) => voi
   let left = false;
   let visit = 0;
   let reading = 0;
-  let listing = 0;
-  let listingChannels = 0;
+  // The last choice wins. For refreshes, keep the newest successful answer.
+  let requested = 0;
+  let listed = 0;
+  let channelsListed = 0;
+  let updated = 0;
   const here = () => !left && session === token();
   // A replacement tab may have read the lists before the write landed.
   function refreshMessages(change: Change): void {
@@ -183,24 +186,25 @@ export function Chats(props: { shown: () => boolean; tell: (code: string) => voi
     setAskingBack(null);
   }
   async function list(lang?: string): Promise<void> {
-    const turn = ++listing;
+    const turn = ++requested;
     const { ok, body } = await send("talk.mine", {}, lang);
-    if (!ok || !here() || turn !== listing) return;
+    if (!ok || !here() || turn < listed) return;
+    listed = turn;
     setMine((body.rows as Mine[]) ?? []);
     if (body.rule) setRule(body.rule as Rule);
   }
 
-  let updating = 0;
   /** A conversation read again: its messages, and read up to now. Not drawn
    *  when it is no longer `wanted` by the time it comes. */
   async function load(talk: string, lang?: string, wanted?: () => boolean): Promise<void> {
     // An event on the open stream cannot cancel a choice made in the bell.
-    const turn = wanted ? reading : ++reading;
-    const update = ++updating;
+    const turn = wanted ? visit : ++reading;
+    const update = ++requested;
     const { ok, body } = await send("talk.one", { id: talk, limit: 50 }, lang);
-    if (!ok || !here() || turn !== reading || (wanted && !wanted())) return;
-    if (update !== updating && current()?.talk === talk) return;
-    if (current()?.talk !== talk) {
+    if (!ok || !here() || (wanted ? turn !== visit || !wanted() : turn !== reading)) return;
+    if (update < updated && current()?.talk === talk) return;
+    updated = update;
+    if (!wanted && current()?.talk !== talk) {
       changeConversation();
       setOpenChannel(null);
       setView("list");
@@ -235,9 +239,9 @@ export function Chats(props: { shown: () => boolean; tell: (code: string) => voi
     setChanges([]);
     if (pending.some((change) => change.channel)) void channelsOf();
     if (pending.some((change) => !change.channel)) void list();
-    const channel = openChannel();
+    const channel = untrack(openChannel);
     if (channel && pending.some((change) => change.channel === channel.id)) void openOne(channel.id, channel.name);
-    const person = current()?.other.id;
+    const person = untrack(current)?.other.id;
     const talk = person && pending.find((change) => change.person === person && change.talk)?.talk;
     if (talk) void load(talk, undefined, () => current()?.other.id === person);
   });
@@ -311,9 +315,10 @@ export function Chats(props: { shown: () => boolean; tell: (code: string) => voi
   );
 
   async function channelsOf(lang?: string): Promise<void> {
-    const turn = ++listingChannels;
+    const turn = ++requested;
     const { ok, body } = await send("talk.channels", {}, lang);
-    if (!ok || !here() || turn !== listingChannels) return;
+    if (!ok || !here() || turn < channelsListed) return;
+    channelsListed = turn;
     setChannels((body.rows as ChannelRow[]) ?? []);
   }
 
@@ -338,15 +343,18 @@ export function Chats(props: { shown: () => boolean; tell: (code: string) => voi
   /** One channel: its messages, paged by the cursor the previous page named. */
   async function openOne(id: string, name: string, cursor?: string): Promise<void> {
     if (cursor && earlier()) return;
-    const turn = ++reading;
-    setEarlier(!!cursor);
+    const refresh = untrack(openChannel)?.id === id;
+    const turn = refresh ? visit : ++reading;
+    const update = ++requested;
+    if (cursor) setEarlier(true);
     const context: Record<string, unknown> = { id, limit: 50 };
     if (cursor) context.cursor = cursor;
     const { ok, body } = await send("talk.channel", context);
-    if (!here() || turn !== reading) return;
-    const held = openChannel();
+    if (!here() || turn !== (refresh ? visit : reading)) return;
     if (cursor) setEarlier(false);
-    if (!ok) return;
+    if (!ok || (refresh && update < updated)) return;
+    updated = update;
+    const held = openChannel();
     const incoming = asMessages(body);
     const kept = cursor && held && held.id === id ? held.rows : null;
     const seen = new Set((kept ?? []).map((row) => row.id));
@@ -368,8 +376,7 @@ export function Chats(props: { shown: () => boolean; tell: (code: string) => voi
     setSending(true);
     const key = recipient();
     const sent = boxes()[key]?.draft;
-    const text = draft();
-    const { ok, body } = await send("talk.channel_write", { id: open.id, text });
+    const { ok, body } = await send("talk.channel_write", { id: open.id, text: draft() });
     if (session !== token()) return;
     setSending(false);
     if (!ok) return refuse(key, body);
@@ -383,10 +390,15 @@ export function Chats(props: { shown: () => boolean; tell: (code: string) => voi
     const open = openChannel();
     if (!open || !open.joined) return;
     const turn = Symbol();
+    const key = "channel:" + open.id;
+    const before = boxes()[key];
     reactions.set(message, turn);
     const { ok, body } = await send("talk.react", { id: open.id, message, emoji });
     if (session !== token()) return;
-    if (!ok) refuse("channel:" + open.id, body);
+    if (!ok) refuse(key, body, "reaction");
+    else if (reactions.get(message) === turn || boxes()[key] === before) {
+      setBoxes((all) => ({ ...all, [key]: { ...all[key], reaction: undefined } }));
+    }
     if (left) return refreshMessages({ channel: open.id });
     if (reactions.get(message) !== turn) {
       if (ok && openChannel()?.id === open.id) await openOne(open.id, open.name);
@@ -441,16 +453,16 @@ export function Chats(props: { shown: () => boolean; tell: (code: string) => voi
   }
 
   async function accept(): Promise<void> {
-    const at = visit;
+    const at = reading;
     const { ok, body } = await send("talk.accept_rule", { version: rule()?.version ?? 1 });
     if (session !== token()) return;
     if (!ok) return refuse("rule", body);
     if (left) return refreshMessages({});
-    listing++;
+    listed = ++requested;
     // What was set is read on the next turn, not this one (Solid 2): the
     // answer itself says the rule is accepted.
     setRule((body.rule as Rule) ?? null);
-    if (at === visit) await choosing();
+    if (at === reading) await choosing();
     else void list();
   }
 
@@ -475,8 +487,7 @@ export function Chats(props: { shown: () => boolean; tell: (code: string) => voi
     setSending(true);
     const key = recipient();
     const sent = boxes()[key]?.draft;
-    const text = draft();
-    const { ok, body } = await send("talk.write_to", { to: open.other.id, text });
+    const { ok, body } = await send("talk.write_to", { to: open.other.id, text: draft() });
     if (session !== token()) return;
     setSending(false);
     if (!ok) return refuse(key, body);
@@ -680,11 +691,7 @@ export function Chats(props: { shown: () => boolean; tell: (code: string) => voi
                   <button
                     type="button"
                     class="flex w-full cursor-pointer items-start gap-2 rounded-lg px-3 py-2.5 text-start hover:bg-xl-field"
-                    onClick={() => {
-                      changeConversation();
-                      setOpenChannel(null);
-                      void load(row.id);
-                    }}
+                    onClick={() => void load(row.id)}
                   >
                     {face(row.other.name, row.other.id)}
                     <span

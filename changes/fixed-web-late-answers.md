@@ -1,1 +1,1 @@
-- Lists keep a pending search across a redraw. Slow replies leave newer searches, edits and conversations intact. Closing a view releases its camera, pictures and live updates.
+- Late saves report their result without resetting another screen. Refreshing a list keeps its search, filters and open pages. A failed refresh leaves the last messages visible, and channel updates no longer interrupt opening a chat from the bell.

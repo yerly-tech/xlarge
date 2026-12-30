@@ -264,7 +264,6 @@ export function PosOffline(props: {
   window.addEventListener("offline", down);
   onCleanup(() => {
     gone = true;
-    reading++;
     clearInterval(retry);
     clearTimeout(again);
     document.removeEventListener("visibilitychange", shown);

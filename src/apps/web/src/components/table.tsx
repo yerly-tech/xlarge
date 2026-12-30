@@ -410,29 +410,19 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
   // it. A list that fits is not one more stop for the Tab key.
   const [wide, setWide] = createSignal(false);
   let watch: ResizeObserver | undefined;
-  let frame = 0;
-  onCleanup(() => {
-    watch?.disconnect();
-    cancelAnimationFrame(frame);
-  });
+  onCleanup(() => watch?.disconnect());
   const scroller = (box: HTMLDivElement) => {
     watch?.disconnect();
     setWide(false);
     // In the next frame: a box that starts to scroll changes its own height,
     // which an observer may not do to what it watches.
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
+    watch = new ResizeObserver(() =>
+      requestAnimationFrame(() => {
         if (box.isConnected) setWide(box.scrollWidth > box.clientWidth + 1);
-      });
-    });
-    watch = observer;
-    observer.observe(box);
-    queueMicrotask(() => {
-      if (box.isConnected && watch === observer) {
-        box.querySelectorAll("table").forEach((table) => observer.observe(table));
-      }
-    });
+      }),
+    );
+    watch.observe(box);
+    queueMicrotask(() => box.querySelectorAll("table").forEach((table) => watch?.observe(table)));
   };
   const name = () => {
     const title = props.ctx.find(String(p().parent ?? ""))?.properties?.title;
@@ -453,7 +443,6 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
     props.ctx.searchText(key()) ??
     (typeof p().searchText === "string" ? String(p().searchText) : "");
   const list = untrack(key);
-  // A replacement box asks for the retained words itself.
   const box = Symbol();
   context.searchBoxes.set(list, box);
   const stillHere = (text: string) =>
@@ -480,11 +469,9 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
       ask(text);
     }, TYPING_PAUSE_MS);
   };
-  // The same screen read again brings the whole list, while the box keeps the
-  // words already asked for: ask for them again once the answer is in place, or
-  // the box would say one thing and the rows another.
-  const kept = untrack(() => (searchable() ? props.ctx.searchText(key()) : undefined));
-  if (kept?.trim()) {
+  // A replacement table asks only for words that still need a first page.
+  const kept = untrack(() => searchable() ? context.searchText(list, true) : undefined);
+  if (kept !== undefined) {
     pending = kept;
     pause = setTimeout(() => {
       pending = undefined;

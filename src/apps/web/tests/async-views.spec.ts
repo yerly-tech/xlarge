@@ -22,7 +22,7 @@ async function messages(page: Page, text: (code: string) => string) {
   return bubble;
 }
 
-test("a team message sent before closing the bubble cannot be sent twice", async ({ page }) => {
+test("reopening the bubble shows the sent team message once and an empty reply box", async ({ page }) => {
   await signIn(page);
   const text = await labels(page);
   const bubble = await messages(page, text);
@@ -37,6 +37,9 @@ test("a team message sent before closing the bubble cannot be sent twice", async
     await held.wait;
     await route.fulfill({ json: { id: "sent" } });
   });
+  await intercept(page, "support.thread", (route) => route.fulfill({ json: {
+    id: "sent", state: "open", messages: [{ side: "person", text: words, at: new Date().toISOString() }],
+  } }));
   await box.fill(words);
   await send.click();
   await expect.poll(() => writes).toBe(1);
@@ -46,7 +49,8 @@ test("a team message sent before closing the bubble cannot be sent twice", async
   held.release();
   await answered;
   await page.getByRole("button", { name: text("helper.open"), exact: true }).click();
-  await expect(box).toHaveValue("");
+  await expect(bubble.getByText(words, { exact: true })).toHaveCount(1);
+  await expect(bubble.getByRole("textbox", { name: text("helper.reply") })).toHaveValue("");
   await expect(send).toBeDisabled();
   expect(writes).toBe(1);
 });
@@ -146,6 +150,8 @@ test("changing language while a screen opens reads that screen in the new langua
 });
 
 test("a failed read from the bell leaves the open chat following new messages", async ({ page }) => {
+  // The bell and its first notice must both be above the open chat.
+  await page.setViewportSize({ width: 1280, height: 1024 });
   await signIn(page);
   const text = await labels(page);
   const changed = gate();

@@ -16,7 +16,7 @@
 // drawn from them. No markup crosses, so nothing an article says can become
 // part of the page.
 
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { REFERENCE, wordLabel, type ReferenceLabel } from "./helper_words";
 import { language, t } from "./i18n";
@@ -355,34 +355,43 @@ export function Helper(props: {
   // What other people sent this person.
   const [sent, setSent] = createSignal<Sent[] | null>(null);
 
+  let requested = 0;
   let sentTurn = 0;
   let threadsTurn = 0;
   let threadTurn = 0;
   const leaveMessages = () => {
-    sentTurn++;
-    threadsTurn++;
     threadTurn++;
   };
   onCleanup(leaveMessages);
   async function listSent(lang?: string): Promise<void> {
-    const turn = ++sentTurn;
+    const turn = ++requested;
     const answer = await ask<{ rows: Sent[] }>("notify.messages", { limit: 20 }, lang);
-    if (turn === sentTurn) setSent(answer?.rows ?? []);
+    if (!answer || turn < sentTurn) return;
+    sentTurn = turn;
+    setSent(answer.rows);
   }
 
   async function listThreads(lang?: string): Promise<void> {
-    const turn = ++threadsTurn;
+    const turn = ++requested;
     const answer = await ask<{ rows: Conversation[] }>("support.threads", {}, lang);
-    if (turn === threadsTurn) setThreads(answer?.rows ?? []);
+    if (!answer || turn < threadsTurn) return;
+    threadsTurn = turn;
+    setThreads(answer.rows);
   }
 
-  async function openThread(id: string): Promise<void> {
-    const turn = ++threadTurn;
+  let displayed = 0;
+  async function openThread(id: string, first = false): Promise<void> {
+    const session = token();
+    const refresh = untrack(thread)?.id === id;
+    const turn = refresh ? threadTurn : ++threadTurn;
+    const update = ++requested;
     const read = await ask<Thread>("support.thread", { id });
-    if (read && turn === threadTurn) {
-      setComposing(false);
-      setThread(read);
-    }
+    if (!read || session !== token()) return;
+    if (refresh && (thread()?.id !== id || update < displayed)) return;
+    if (first ? !composing() || draft() !== "" : turn !== threadTurn) return;
+    displayed = update;
+    setComposing(false);
+    setThread(read);
   }
 
   /** A new conversation, or more in the one open, with the screen on display. */
@@ -394,9 +403,8 @@ export function Helper(props: {
     setSending(true);
     const turn = threadTurn;
     const going = thread();
-    const text = message.text;
     const { ok, body } = await send("support.write", {
-      text,
+      text: message.text,
       screen: props.screen() ?? undefined,
       thread: going?.id,
     });
@@ -413,8 +421,8 @@ export function Helper(props: {
     void listThreads();
     if (going && thread()?.id === id && open() && tab() === "messages") {
       await openThread(id);
-    } else if (!going && unchanged && turn === threadTurn && composing()) {
-      await openThread(String(body.id));
+    } else if (!going && unchanged && composing()) {
+      await openThread(String(body.id), true);
     }
   }
 
@@ -436,7 +444,7 @@ export function Helper(props: {
       void listSent(lang);
       if (team) {
         void listThreads(lang);
-        const id = thread()?.id;
+        const id = untrack(thread)?.id;
         if (id) void openThread(id);
       }
     },
@@ -552,13 +560,13 @@ export function Helper(props: {
     // its own is answering. The company's model, and a draft that names its
     // set, ask under a lending.
     if (rights === undefined && !company()) return null;
-    const known = route();
     const lent = await ask<{ rights?: string }[] | { rows?: { rights?: string }[] }>(
       "agents.lent",
       {},
     );
     const rows = Array.isArray(lent) ? lent : (lent?.rows ?? []);
     const held = new Set(rows.flatMap((row) => (typeof row.rights === "string" ? [row.rights] : [])));
+    const known = route();
     const lower = words.toLowerCase();
     const quoted =
       (rights !== undefined && known.quote !== undefined && rights === known.quote) ||
@@ -615,14 +623,11 @@ export function Helper(props: {
     if (asking()) return;
     const mine = generation;
     const words = question().trim();
-    setAsking(true);
     const rights = await rightsFor(words);
-    if (!rights || mine !== generation || words !== question().trim()) {
-      setAsking(false);
-      return;
-    }
+    if (!rights || asking() || mine !== generation || words !== question().trim()) return;
     const picked = [...chosen(), candidate.id];
     setChosen(picked);
+    setAsking(true);
     setFailed(null);
     const { ok, body } = await send("agents.ask", {
       words,

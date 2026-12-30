@@ -87,7 +87,7 @@ export type RenderContext = {
   searchBoxes: Map<string, symbol>;
   filterLists: Set<() => Promise<void>>;
   /** What was typed into the list under this key, while its screen is open. */
-  searchText: (key: string) => string | undefined;
+  searchText: (key: string, pendingOnly?: boolean) => string | undefined;
   setSearchText: (key: string, text: string) => void;
   /** Save one corrected value through the action a detail names (spec 009),
    *  and read the screen again when it went through; answers the refusal,

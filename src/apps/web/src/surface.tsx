@@ -437,16 +437,14 @@ export function createSurface(
     }).catch(() => null);
   }
   if (!quiet) {
-    const back = (event: PopStateEvent) => {
+    window.addEventListener("popstate", (event) => {
       const step = event.state as Partial<Step> | null;
       if (step?.xlarge !== 1 || typeof step.screen !== "string") return;
       fromHistory = true;
       void dispatch(step.screen, step.about).finally(() => {
         fromHistory = false;
       });
-    };
-    window.addEventListener("popstate", back);
-    onCleanup(() => window.removeEventListener("popstate", back));
+    });
   }
 
   /** Show a dialog on the screen already open. A guide step that only moves
@@ -641,10 +639,7 @@ export function createSurface(
     /** Where the answer leads, on this screen still. What was begun meanwhile
      *  stays: the screen is read again under it, and only what was sent goes. */
     const goOnwards = async (onwards: () => Promise<unknown>): Promise<void> => {
-      if (opened !== generation) {
-        await refresh(true);
-        return;
-      }
+      if (opened !== generation) return;
       if (mine.alone()) return void (await onwards());
       if (!mine.again()) emptyWhatWasSent(from, typed, context);
       await refresh();
@@ -749,7 +744,7 @@ export function createSurface(
       return false;
     }
     const { response, body, outcome, unmade } = read;
-    if (response.ok && (!unmade || outcome.became === "waiting") && !refused && (after || screenNext(body))) {
+    if (response.ok && (!unmade || outcome.became === "waiting") && !refused && opened === generation && (after || screenNext(body))) {
       // The page is read again after this, and the write is over once it is.
       unshown.push({ turn: screenTurn, settle: () => retry.finish("landed") });
     } else {
@@ -860,7 +855,20 @@ export function createSurface(
       applyingRefresh = asRefresh;
       openedFromPalette = fromPalette;
       try {
+        const previous = bound;
         for (const message of body as ServerMessage[]) apply(message);
+        // A screen brings first pages. Keep the pages the person chose,
+        // including their cursors. Comments always show the latest messages.
+        if (asRefresh) {
+          for (const key of changedLists) {
+            const path = `/${key}`;
+            if (drawn.some((c) => c.componentType === "Conversation" && c.properties?.rows === path)) continue;
+            const rows = atPath(previous, path);
+            if (!Array.isArray(rows) || !Array.isArray(atPath(bound, path))) continue;
+            const next = atPath(previous, `/${MORE}${path}`) as Stopped | undefined;
+            settle(key, rows, next ?? null);
+          }
+        }
       } finally {
         applyingRefresh = false;
         openedFromPalette = false;
@@ -903,7 +911,6 @@ export function createSurface(
     const answered = typeof body === "object" && body !== null ? (body as { token?: unknown; next?: unknown }) : {};
     const granted = answered.token;
     const waiting = answered.next;
-    if (typeof granted === "string" && !current()) return false;
     if (typeof granted === "string" && typeof waiting === "string") {
       setToken(granted);
       await dispatch(`screen:${waiting}`);
@@ -913,6 +920,7 @@ export function createSurface(
     // whatever it was trying to reach.
     if (typeof granted === "string") {
       setToken(granted);
+      const signedInAt = opened;
       // The shell is drawn from what the server says this person may see, so it
       // is asked for before the screen they were going to.
       try {
@@ -928,7 +936,7 @@ export function createSurface(
       events.signedIn?.();
       const going = pending;
       pending = null;
-      if (opened !== generation) return true;
+      if (opened !== signedInAt) return true;
       replaceNext = true;
       await (going ? dispatch(going.screen, going.about) : start());
       return true;
@@ -968,7 +976,7 @@ export function createSurface(
     noteWritten(context, record);
     const next = screenNext(record);
     // Nowhere to go is nothing drawn, unless what was sent has to be emptied.
-    if (next || after || mine.left() || (opened !== generation && !isRead(action))) await goOnwards(async () => {
+    if (next || after || mine.left()) await goOnwards(async () => {
       if (next) {
         tellIfNotShown(await dispatch(next.screen, next.about));
       } else if (after === BACK) {
@@ -1156,7 +1164,9 @@ export function createSurface(
 
   /** The lists whose next page is on its way, so a second click waits. */
   const fetching = new Set<Stopped>();
+  const changedLists = new Set<string>();
   function resetLists(): void {
+    changedLists.clear();
     searching.clear();
     narrowing.clear();
     fetching.clear();
@@ -1234,6 +1244,7 @@ export function createSurface(
   /** The rows under `key`, and where their list now stops — or that it does
    *  not, which is what takes the "more" button away. */
   function settle(key: string, rows: unknown[], stopped: Stopped | null): void {
+    changedLists.add(key);
     let model = writeAt(bound, `/${key}`, rows);
     const remaining = { ...((atPath(model, `/${MORE}`) as Record<string, unknown>) ?? {}) };
     if (stopped) remaining[key] = stopped;
@@ -1345,6 +1356,7 @@ export function createSurface(
     made: () => Record<string, unknown>,
   ): Promise<{ error?: AppError; version?: unknown }> {
     const session = token();
+    const generation = opened;
     const before = correcting.get(id);
     let answered!: () => void;
     const turn = new Promise<void>((resolve) => (answered = resolve));
@@ -1352,7 +1364,7 @@ export function createSurface(
     try {
       if (before) await before;
       if (token() !== session) return { error: { code: "shell.failed" } };
-      return await corrected(action, made(), answered);
+      return await corrected(action, made(), answered, generation);
     } finally {
       answered();
       if (correcting.get(id) === turn) correcting.delete(id);
@@ -1364,6 +1376,7 @@ export function createSurface(
     action: string,
     context: Record<string, unknown>,
     answered: () => void,
+    generation: number,
   ): Promise<{ error?: AppError; version?: unknown }> {
     if (lost.length === 0) setNotice(null);
     setTold(null);
@@ -1402,7 +1415,7 @@ export function createSurface(
       drafts.wrote(context.id, context.version, made.version);
       answered();
       events.acted?.(action);
-      await refresh(true);
+      if (generation === opened) await refresh();
       if (waits && session === token()) setTold({ code: whyNotMade(outcome), waits, request: outcome.request });
       return made;
     } finally {
@@ -1569,8 +1582,7 @@ export function createSurface(
   /** The screen read again because its record changed: once at a time, and
    *  once more if it changed again meanwhile, keeping what was being typed. */
   async function refresh(afterNavigation = false): Promise<void> {
-    // A change of language or a completed write applies to the destination.
-    // A notification for the record being left does not.
+    // Only a language change follows a navigation to its destination.
     if (navigating) {
       if (afterNavigation) refreshOnArrival = true;
       return;
@@ -1657,7 +1669,7 @@ export function createSurface(
     surface: () => surfaceId(),
     searchBoxes: new Map(),
     filterLists: new Set(),
-    searchText: (key) => searched()[key],
+    searchText: (key, pendingOnly) => pendingOnly && narrowing.has(key) ? undefined : searched()[key],
     setSearchText: (key, text) => {
       narrowing.delete(key);
       setSearched((current) => ({ ...current, [key]: text }));
@@ -1668,7 +1680,7 @@ export function createSurface(
     ask,
     tell: (error) => setNotice(error),
     again: () => void again(),
-    refresh: () => void refresh(true),
+    refresh: () => void refresh(),
     began: drafts.began,
     left: drafts.left,
     since: drafts.since,

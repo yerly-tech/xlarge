@@ -114,7 +114,6 @@ export function FrontPage(props: { door: Door; onLanguage: (chosen: string) => v
   }
 
   async function open(kind: string): Promise<void> {
-    if (busy()) return;
     const page = place();
     setBusy(true);
     setRefusal(null);

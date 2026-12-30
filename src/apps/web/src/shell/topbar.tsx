@@ -310,7 +310,6 @@ function Bell(props: {
 }) {
   const [open, setOpen] = createSignal(false);
   const [pushNote, setPushNote] = createSignal<string | null>(null);
-  let subscribing = false;
   return (
     <div class="relative">
       <button
@@ -368,11 +367,8 @@ function Bell(props: {
             type="button"
             class="w-full shrink-0 rounded-lg border-t border-xl-stroke px-3 py-2 text-start text-xs font-semibold text-xl-blue hover:bg-xl-field"
             onClick={() => {
-              if (subscribing) return;
-              subscribing = true;
               setPushNote(t("shell.push.working"));
               void subscribeHere().then((result) => {
-                subscribing = false;
                 if (result === "done") setPushNote(t("shell.push.done"));
                 else if (result === "refused") setPushNote(t("shell.push.refused"));
                 else if (result === "unsupported") setPushNote(t("shell.push.unsupported"));

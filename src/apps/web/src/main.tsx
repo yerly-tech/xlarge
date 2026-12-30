@@ -336,11 +336,8 @@ function App() {
 
   /** The front page in another language: it has no screen to redraw. */
   async function speak(chosen: string): Promise<void> {
-    setFailed(null);
     setLanguage(chosen);
-    await words(chosen).catch(() => {
-      if (chosen === language()) setFailed(t("shell.failed"));
-    });
+    await words(chosen);
   }
 
   /** The company changed. The screen is about the company's own records, so
@@ -624,7 +621,6 @@ function App() {
     stopPresence();
     stopBell();
     setBell([]);
-    setRefresh(() => () => {});
   }
 
   /** The bell as the server has it now: what this person has not read, and
@@ -658,15 +654,14 @@ function App() {
 
   /** Add notices to the bell, newest first, each once. */
   function keep(arrived: Notice[]): void {
-    setBell((latest) => {
-      const seen = new Set<string>();
-      return [...arrived, ...latest].filter((notice) => {
-        const key = noticeKey(notice);
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-      }).slice(0, 20);
+    const seen = new Set<string>();
+    const merged = [...arrived, ...bell()].filter((notice) => {
+      const key = noticeKey(notice);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
     });
+    setBell(merged.slice(0, 20));
   }
 
   /** The bell, filling by itself. */
