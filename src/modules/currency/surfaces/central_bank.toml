@@ -23,7 +23,7 @@ parent = "root"
 label = "currency.action.fetch_rates"
 variant = "primary"
 action = "currency.fetch_rates"
-when = "/source/url"
+when = "/source/canFetch"
 after = "screen:currency.central_bank"
 icon = "download"
 

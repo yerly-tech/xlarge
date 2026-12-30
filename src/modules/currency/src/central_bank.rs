@@ -182,6 +182,15 @@ pub async fn set_source(ctx: &Ctx, egress: &Egress, input: SettingSource) -> Res
     source(handle).await
 }
 
+pub(crate) async fn check_base(ctx: &Ctx) -> Result<()> {
+    // The bank's rates are lira for one of a currency: a workspace that keeps
+    // its books in another has no use for them.
+    if crate::actions::base_of(ctx).await? != "TRY" {
+        return Err(AppError::new("currency.central_bank_needs_lira"));
+    }
+    Ok(())
+}
+
 /// Today's bulletin read, and each currency the workspace offers given the
 /// bank's rate for its day. Nothing is called while no address is set; an
 /// answer that does not read changes no rate and is kept as the last error.
@@ -193,11 +202,7 @@ pub async fn fetch(ctx: &Ctx, egress: &Egress) -> Result<Fetched> {
             ..Fetched::default()
         });
     };
-    // The bank's rates are lira for one of a currency: a workspace that keeps
-    // its books in another has no use for them.
-    if crate::actions::base_of(ctx).await? != "TRY" {
-        return Err(AppError::new("currency.central_bank_needs_lira"));
-    }
+    check_base(ctx).await?;
     let read = match egress.call("GET", &url, Vec::new(), Vec::new()).await {
         Ok(answer) if answer.status == 200 => String::from_utf8(answer.body)
             .map_err(|_| AppError::new("currency.central_bank_unreadable"))

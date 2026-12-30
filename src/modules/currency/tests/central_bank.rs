@@ -33,6 +33,10 @@ const BULLETIN: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </Tarih_Date>"#;
 
 async fn ready() -> Result<Ctx> {
+    ready_in("TRY").await
+}
+
+async fn ready_in(currency: &str) -> Result<Ctx> {
     let db = Db::in_memory().await?;
     tenant::create(
         &db,
@@ -40,7 +44,7 @@ async fn ready() -> Result<Ctx> {
             key: "acme".into(),
             name: "Acme".into(),
             timezone: Some("Europe/Istanbul".into()),
-            base_currency: None,
+            base_currency: Some(currency.into()),
             state: None,
         },
     )
@@ -119,6 +123,26 @@ async fn nothing_is_called_until_an_address_is_set_and_one_inside_is_refused() -
 
 #[tokio::test]
 async fn the_bulletin_is_read_into_each_offered_currency_s_rate_for_its_day() -> Result<()> {
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/central_bank.toml"))
+        .expect("central bank");
+    let path = screen
+        .components
+        .iter()
+        .find(|c| c.id == "fetch")
+        .expect("fetch")
+        .properties["when"]
+        .as_str()
+        .expect("when");
+    let read = actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "currency.source")
+        .expect("source");
+    let visible = |source: serde_json::Value| {
+        let data = serde_json::json!({"source":source});
+        let flag = data.pointer(path).expect("flag");
+        flag.as_bool()
+            .unwrap_or_else(|| flag.as_str().is_some_and(|s| !s.is_empty()))
+    };
     let ctx = ready().await?;
     let (egress, calls) = network("93.184.216.34", (200, BULLETIN));
     central_bank::set_source(
@@ -129,6 +153,29 @@ async fn the_bulletin_is_read_into_each_offered_currency_s_rate_for_its_day() ->
         },
     )
     .await?;
+    let other = ready_in("USD").await?;
+    central_bank::set_source(
+        &other,
+        &egress,
+        SettingSource {
+            url: Some(central_bank::SUGGESTED.into()),
+        },
+    )
+    .await?;
+    for (who, expected) in [(&ctx, true), (&other, false)] {
+        assert_eq!(
+            visible((read.handler)(who.clone(), serde_json::json!({})).await?),
+            expected
+        );
+    }
+    assert_eq!(
+        central_bank::fetch(&other, &egress)
+            .await
+            .expect_err("lira only")
+            .code,
+        "currency.central_bank_needs_lira"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
     let fetched = central_bank::fetch(&ctx, &egress).await?;
     assert_eq!(calls.load(Ordering::SeqCst), 1);
     assert_eq!(fetched.day.as_deref(), Some("2026-10-02"));

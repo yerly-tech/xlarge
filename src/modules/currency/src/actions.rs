@@ -383,7 +383,14 @@ pub fn definitions() -> Vec<ActionDef> {
             summary: "Where the Central Bank's daily rates are read from, and the bulletin last read",
             personal: &[],
             handler: |ctx, _input| {
-                Box::pin(async move { out(crate::central_bank::source(ctx.handle()).await?) })
+                Box::pin(async move {
+                    let source = crate::central_bank::source(ctx.handle()).await?;
+                    let can_fetch =
+                        source.url.is_some() && crate::central_bank::check_base(&ctx).await.is_ok();
+                    let mut value = out(source)?;
+                    value["canFetch"] = can_fetch.into();
+                    Ok(value)
+                })
             },
         },
         ActionDef {

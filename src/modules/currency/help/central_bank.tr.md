@@ -12,7 +12,7 @@ Döviz kurlarını tek tek girmek yerine Merkez Bankası'nın günlük bültenin
 1. Menüde **Sistem** altında **TCMB kurları**'nı açın.
 2. **Bankanın kendi adresi** satırında önerilen adresi görürsünüz. Bu adresi ya da kullanmak istediğiniz adresi **Adres** alanına yazın.
 3. **Adresi kaydet**'e tıklayın.
-4. Kurları hemen almak için **Şimdi oku**'ya tıklayın.
+4. Ana para biriminiz liraysa adresi kaydettikten sonra **Şimdi oku**'ya tıklayın.
 5. En son neyin okunduğunu **Son bülten** ve **Okunma zamanı** satırlarında görün. Bir sorun olduysa **Son seferde** satırı ne olduğunu söyler.
 
 ## Bilmeniz gerekenler

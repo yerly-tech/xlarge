@@ -12,7 +12,7 @@ Instead of typing exchange rates one by one, you can have them read from the Cen
 1. In the menu, under **System**, open **Central Bank rates**.
 2. The **The bank's own address** row shows a suggested address. Type it, or the address you want to use, into **Address**.
 3. Click **Save the address**.
-4. To get the rates straight away, click **Read now**.
+4. If your base currency is lira, click **Read now** after saving the address.
 5. The **Last bulletin** and **Read at** rows show what was read last. If something went wrong, the **Last time** row says what.
 
 ## Good to know

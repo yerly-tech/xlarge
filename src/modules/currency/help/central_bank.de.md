@@ -12,7 +12,7 @@ Statt Wechselkurse einzeln einzugeben, können Sie sie aus dem täglichen Bullet
 1. Öffnen Sie im Menü unter **System** den Eintrag **Zentralbankkurse**.
 2. In der Zeile **Adresse der Bank** sehen Sie eine vorgeschlagene Adresse. Tragen Sie diese oder die gewünschte Adresse unter **Adresse** ein.
 3. Klicken Sie auf **Adresse speichern**.
-4. Um die Kurse sofort zu holen, klicken Sie auf **Jetzt lesen**.
+4. Ist Lira die Basiswährung, klicken Sie nach dem Speichern der Adresse auf **Jetzt lesen**.
 5. Die Zeilen **Letztes Bulletin** und **Gelesen um** zeigen, was zuletzt gelesen wurde. Ging etwas schief, sagt die Zeile **Beim letzten Mal**, was.
 
 ## Gut zu wissen
