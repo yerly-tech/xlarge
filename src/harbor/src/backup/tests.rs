@@ -149,13 +149,15 @@ fn a_backup_and_everything_in_it_is_private_even_when_the_folder_already_exists(
         let output = std::process::Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command"])
             .env("BACKUP_ROOT", &request.backup_dir)
+            // Started from PowerShell 7 it would look for its modules there.
+            .env_remove("PSModulePath")
             .arg(r#"
                 $ErrorActionPreference = 'Stop'
                 $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
                 $items = @(Get-Item -LiteralPath $env:BACKUP_ROOT)
                 $items += Get-ChildItem -LiteralPath $env:BACKUP_ROOT -Force -Recurse
                 foreach ($item in $items) {
-                    $acl = Get-Acl -LiteralPath $item.FullName
+                    $acl = $item.GetAccessControl()
                     $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
                     if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or
                         $rules[0].IdentityReference.Value -ne $me.Value -or
