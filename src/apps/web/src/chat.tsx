@@ -82,7 +82,18 @@ const [mine, setMine] = createSignal<Mine[] | null>(null);
 const [view, setView] = createSignal<"list" | "rule" | "people">("list");
 const [current, setCurrent] = createSignal<Open | null>(null);
 
+// Closing the bubble unmounts the tab. A send and its answer belong to
+// the recipient until sign-out, even across another opening of the tab.
+type Box = { draft?: { text: string }; error?: string };
+const [boxes, setBoxes] = createSignal<Record<string, Box>>({});
+const [sending, setSending] = createSignal(false);
+type Change = { person?: string; talk?: string; channel?: string };
+const [changes, setChanges] = createSignal<Change[]>([]);
+
 export function forgetChats(): void {
+  setBoxes({});
+  setChanges([]);
+  setSending(false);
   setAsked(null);
   setMine(null);
   setView("list");
@@ -124,15 +135,31 @@ async function send(
   }
 }
 
-export function Chats(props: { shown: () => boolean }): JSX.Element {
+export function Chats(props: { shown: () => boolean; tell: (code: string) => void }): JSX.Element {
   const [rule, setRule] = createSignal<Rule | null>(null);
   const [people, setPeople] = createSignal<Person[] | null>(null);
   const [channels, setChannels] = createSignal<ChannelRow[] | null>(null);
   const [openChannel, setOpenChannel] = createSignal<OpenChannel | null>(null);
   const [earlier, setEarlier] = createSignal(false);
-  const [draft, setDraft] = createSignal("");
-  const [sending, setSending] = createSignal(false);
-  const [refused, setRefused] = createSignal<string | null>(null);
+  function recipient(): string {
+    const person = current()?.other.id;
+    const channel = openChannel()?.id;
+    return person ? "person:" + person : channel ? "channel:" + channel : "rule";
+  }
+  const draft = () => boxes()[recipient()]?.draft?.text ?? "";
+  const refused = () => boxes()[recipient()]?.error ?? null;
+  function setDraft(text: string): void {
+    const key = recipient();
+    setBoxes((all) => ({ ...all, [key]: { draft: { text } } }));
+  }
+  function refuse(key: string, body: Record<string, unknown>): void {
+    const error = typeof body.code === "string" ? body.code : "shell.failed";
+    setBoxes((all) => ({ ...all, [key]: { ...all[key], error } }));
+    if (left || key !== recipient() || !props.shown() || (key === "rule" && view() !== "rule")) props.tell(error);
+  }
+  function clearSent(key: string, sent: Box["draft"]): void {
+    setBoxes((all) => all[key]?.draft === sent ? { ...all, [key]: {} } : all);
+  }
   const [askingBack, setAskingBack] = createSignal<string | null>(null);
 
   const session = token();
@@ -142,6 +169,10 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
   let listing = 0;
   let listingChannels = 0;
   const here = () => !left && session === token();
+  // A replacement tab may have read the lists before the write landed.
+  function refreshMessages(change: Change): void {
+    setChanges((pending) => [...pending, change]);
+  }
   const reactions = new Map<string, symbol>();
   function changeConversation(): void {
     visit++;
@@ -149,8 +180,6 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
     reactions.clear();
     stop();
     setEarlier(false);
-    setDraft("");
-    setRefused(null);
     setAskingBack(null);
   }
   async function list(lang?: string): Promise<void> {
@@ -158,25 +187,35 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
     const { ok, body } = await send("talk.mine", {}, lang);
     if (!ok || !here() || turn !== listing) return;
     setMine((body.rows as Mine[]) ?? []);
-    setRule((body.rule as Rule) ?? null);
+    if (body.rule) setRule(body.rule as Rule);
   }
 
+  let updating = 0;
   /** A conversation read again: its messages, and read up to now. Not drawn
    *  when it is no longer `wanted` by the time it comes. */
-  async function load(talk: string, lang?: string, wanted = () => true): Promise<void> {
-    const turn = ++reading;
+  async function load(talk: string, lang?: string, wanted?: () => boolean): Promise<void> {
+    // An event on the open stream cannot cancel a choice made in the bell.
+    const turn = wanted ? reading : ++reading;
+    const update = ++updating;
     const { ok, body } = await send("talk.one", { id: talk, limit: 50 }, lang);
-    if (!ok || !here() || turn !== reading || !wanted()) return;
+    if (!ok || !here() || turn !== reading || (wanted && !wanted())) return;
+    if (update !== updating && current()?.talk === talk) return;
+    if (current()?.talk !== talk) {
+      changeConversation();
+      setOpenChannel(null);
+      setView("list");
+    }
     const rows = ((body.rows as Said[]) ?? []).slice().reverse();
     setCurrent({
       talk,
-      other: (body.other as Person) ?? { id: "" },
+      other: (body.other as Person) ?? (current()?.talk === talk ? current()?.other : null) ?? { id: "" },
       open: body.open === true,
       rows,
     });
     if (body.unread === true) {
       await send("talk.seen", { id: talk });
       if (here()) void list();
+      else if (session === token()) refreshMessages({});
     }
   }
 
@@ -191,15 +230,24 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
     },
   );
 
+  createEffect(changes, (pending) => {
+    if (!pending.length) return;
+    setChanges([]);
+    if (pending.some((change) => change.channel)) void channelsOf();
+    if (pending.some((change) => !change.channel)) void list();
+    const channel = openChannel();
+    if (channel && pending.some((change) => change.channel === channel.id)) void openOne(channel.id, channel.name);
+    const person = current()?.other.id;
+    const talk = person && pending.find((change) => change.person === person && change.talk)?.talk;
+    if (talk) void load(talk, undefined, () => current()?.other.id === person);
+  });
+
   // The bell asked for one conversation.
   createEffect(
     () => [asked(), language()] as const,
     ([talk, lang]) => {
       if (!talk) return;
       setAsked(null);
-      changeConversation();
-      setOpenChannel(null);
-      setView("list");
       void load(talk, lang);
     },
   );
@@ -318,18 +366,17 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
     const open = openChannel();
     if (!open || !open.joined || sending() || draft().trim() === "") return;
     setSending(true);
-    setRefused(null);
-    const at = visit;
+    const key = recipient();
+    const sent = boxes()[key]?.draft;
     const text = draft();
     const { ok, body } = await send("talk.channel_write", { id: open.id, text });
+    if (session !== token()) return;
     setSending(false);
-    if (!here() || at !== visit) return;
-    if (!ok) {
-      setRefused(typeof body.code === "string" ? body.code : "shell.failed");
-      return;
-    }
-    if (draft() === text) setDraft("");
-    await openOne(open.id, open.name);
+    if (!ok) return refuse(key, body);
+    clearSent(key, sent);
+    if (left) return refreshMessages({ channel: open.id });
+    void channelsOf();
+    if (openChannel()?.id === open.id) await openOne(open.id, open.name);
   }
 
   async function reactTo(message: string, emoji: string): Promise<void> {
@@ -338,12 +385,16 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
     const turn = Symbol();
     reactions.set(message, turn);
     const { ok, body } = await send("talk.react", { id: open.id, message, emoji });
-    if (!here() || reactions.get(message) !== turn) return;
-    reactions.delete(message);
-    if (!ok) {
-      setRefused(typeof body.code === "string" ? body.code : "shell.failed");
+    if (session !== token()) return;
+    if (!ok) refuse("channel:" + open.id, body);
+    if (left) return refreshMessages({ channel: open.id });
+    if (reactions.get(message) !== turn) {
+      if (ok && openChannel()?.id === open.id) await openOne(open.id, open.name);
+      else if (ok) void channelsOf();
       return;
     }
+    reactions.delete(message);
+    if (!ok) return;
     const counts = Array.isArray(body.counts) ? (body.counts as Reaction[]) : [];
     const mine = mineOf(body.mine);
     const now = openChannel();
@@ -359,14 +410,15 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
   async function joinChannel(): Promise<void> {
     const open = openChannel();
     if (!open || open.joined) return;
-    const at = visit;
     const { ok, body } = await send("talk.join_channel", { id: open.id });
-    if (!here() || at !== visit) return;
+    if (session !== token()) return;
     if (!ok) {
-      setRefused(typeof body.code === "string" ? body.code : "shell.failed");
+      props.tell(typeof body.code === "string" ? body.code : "shell.failed");
       return;
     }
-    await openOne(open.id, open.name);
+    if (left) return refreshMessages({ channel: open.id });
+    void channelsOf();
+    if (openChannel()?.id === open.id) await openOne(open.id, open.name);
   }
 
   async function startWriting(): Promise<void> {
@@ -391,15 +443,15 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
   async function accept(): Promise<void> {
     const at = visit;
     const { ok, body } = await send("talk.accept_rule", { version: rule()?.version ?? 1 });
-    if (!here() || at !== visit) return;
-    if (!ok) {
-      setRefused(typeof body.code === "string" ? body.code : "shell.failed");
-      return;
-    }
+    if (session !== token()) return;
+    if (!ok) return refuse("rule", body);
+    if (left) return refreshMessages({});
+    listing++;
     // What was set is read on the next turn, not this one (Solid 2): the
     // answer itself says the rule is accepted.
     setRule((body.rule as Rule) ?? null);
-    await choosing();
+    if (at === visit) await choosing();
+    else void list();
   }
 
   /** A colleague chosen: the conversation with them, or a new one. */
@@ -421,32 +473,30 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
       return;
     }
     setSending(true);
-    setRefused(null);
-    const at = visit;
+    const key = recipient();
+    const sent = boxes()[key]?.draft;
     const text = draft();
     const { ok, body } = await send("talk.write_to", { to: open.other.id, text });
+    if (session !== token()) return;
     setSending(false);
-    if (!here() || at !== visit) return;
-    if (!ok) {
-      setRefused(typeof body.code === "string" ? body.code : "shell.failed");
-      return;
-    }
-    if (draft() === text) setDraft("");
-    await load(String(body.talk));
-    if (here()) void list();
+    if (!ok) return refuse(key, body);
+    clearSent(key, sent);
+    if (left) return refreshMessages({ person: open.other.id, talk: String(body.talk) });
+    void list();
+    if (recipient() === key) await load(String(body.talk), undefined, () => recipient() === key);
   }
 
   async function takeBack(id: string): Promise<void> {
     setAskingBack(null);
-    const at = visit;
+    const key = recipient();
     const talk = current()?.talk;
+    const person = current()?.other.id;
     const { ok, body } = await send("talk.take_back", { id });
-    if (!here() || at !== visit) return;
-    if (!ok) {
-      setRefused(typeof body.code === "string" ? body.code : "shell.failed");
-      return;
-    }
-    if (talk) await load(talk);
+    if (session !== token()) return;
+    if (!ok) return refuse(key, body);
+    if (left) return refreshMessages({ person, talk: talk ?? undefined });
+    void list();
+    if (talk && current()?.talk === talk) await load(talk, undefined, () => current()?.talk === talk);
   }
 
   const back = (): JSX.Element => (
@@ -457,7 +507,6 @@ export function Chats(props: { shown: () => boolean }): JSX.Element {
         changeConversation();
         setCurrent(null);
         setView("list");
-        setRefused(null);
         void list();
       }}
     >

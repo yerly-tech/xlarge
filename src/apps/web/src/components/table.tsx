@@ -453,8 +453,11 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
     props.ctx.searchText(key()) ??
     (typeof p().searchText === "string" ? String(p().searchText) : "");
   const list = untrack(key);
+  // A replacement box asks for the retained words itself.
+  const box = Symbol();
+  context.searchBoxes.set(list, box);
   const stillHere = (text: string) =>
-    context.surface() === drawnOn && context.searchText(list) === text;
+    context.searchBoxes.get(list) === box && context.surface() === drawnOn && context.searchText(list) === text;
   let pause: ReturnType<typeof setTimeout> | undefined;
   // What was typed and not yet asked for. Cleared once the ask has gone out.
   let pending: string | undefined;
@@ -500,7 +503,10 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
     const text = pending;
     pending = undefined;
     // Start outside disposal, after the surface has committed its new record.
-    if (text !== undefined) queueMicrotask(() => ask(text));
+    queueMicrotask(() => {
+      if (text !== undefined) ask(text);
+      if (context.searchBoxes.get(list) === box) context.searchBoxes.delete(list);
+    });
   });
 
   const opens = () => String((p().rowAction ?? p().rowOpens) || "");

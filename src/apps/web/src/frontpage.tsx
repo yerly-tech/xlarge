@@ -125,16 +125,16 @@ export function FrontPage(props: { door: Door; onLanguage: (chosen: string) => v
         body: JSON.stringify({ kind, language: language() }),
       });
       const body = await response.json();
-      if (page !== place()) return;
       if (!response.ok) {
         setRefusal(body);
         return;
       }
+      if (page !== place()) return;
       const made = body as { host: string; session: string };
       const port = window.location.port ? `:${window.location.port}` : "";
       window.location.assign(`${window.location.protocol}//${made.host}${port}/#session=${made.session}`);
     } catch {
-      if (page === place()) setRefusal({ code: "db.unreachable" });
+      setRefusal({ code: "db.unreachable" });
     } finally {
       setBusy(false);
     }

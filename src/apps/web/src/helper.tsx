@@ -250,6 +250,7 @@ export function Helper(props: {
   screen: () => string | null;
   /** Whether a person may write to the team on this server. */
   team: boolean;
+  tell: (code: string) => void;
   /** Open a notice as the bell does: read, and taken where it points. */
   openNotice: (id: string) => void;
   /** The lent rights an ask in words runs under, when this build offers one
@@ -342,9 +343,14 @@ export function Helper(props: {
 
   // Writing to the team.
   const [threads, setThreads] = createSignal<Conversation[] | null>(null);
-  const [draft, setDraft] = createSignal("");
+  // A reply and a new message can both be waiting for the team.
+  const [outgoing, setOutgoing] = createSignal<Record<string, { text: string; error?: string }>>({});
+  const destination = () => thread()?.id ?? "";
+  const draft = () => outgoing()[destination()]?.text ?? "";
+  const refused = () => outgoing()[destination()]?.error ?? null;
+  const setDraftFor = (id: string, text: string) => setOutgoing((all) => ({ ...all, [id]: { text } }));
+  const setDraft = (text: string) => setDraftFor(destination(), text);
   const [sending, setSending] = createSignal(false);
-  const [refused, setRefused] = createSignal<string | null>(null);
 
   // What other people sent this person.
   const [sent, setSent] = createSignal<Sent[] | null>(null);
@@ -381,32 +387,40 @@ export function Helper(props: {
 
   /** A new conversation, or more in the one open, with the screen on display. */
   async function post(): Promise<void> {
-    if (sending()) return;
+    const id = destination();
+    const message = outgoing()[id];
+    if (sending() || !message?.text.trim()) return;
+    const session = token();
     setSending(true);
-    setRefused(null);
     const turn = threadTurn;
     const going = thread();
-    const text = draft();
+    const text = message.text;
     const { ok, body } = await send("support.write", {
       text,
       screen: props.screen() ?? undefined,
       thread: going?.id,
     });
     setSending(false);
-    if (turn !== threadTurn) return;
+    if (session !== token()) return;
     if (!ok) {
-      setRefused(typeof body.code === "string" ? body.code : "shell.failed");
+      const error = typeof body.code === "string" ? body.code : "shell.failed";
+      setOutgoing((all) => ({ ...all, [id]: { ...all[id]!, error } }));
+      if (turn !== threadTurn || (!thread() && !composing())) props.tell(error);
       return;
     }
-    if (draft() === text) setDraft("");
+    const unchanged = outgoing()[id] === message;
+    if (unchanged) setDraftFor(id, "");
     void listThreads();
-    await openThread(String(body.id));
+    if (going && thread()?.id === id && open() && tab() === "messages") {
+      await openThread(id);
+    } else if (!going && unchanged && turn === threadTurn && composing()) {
+      await openThread(String(body.id));
+    }
   }
 
   function startWriting(): void {
     threadTurn++;
     setThread(null);
-    setRefused(null);
     setComposing(true);
     setTab("messages");
   }
@@ -420,7 +434,11 @@ export function Helper(props: {
         return;
       }
       void listSent(lang);
-      if (team) void listThreads(lang);
+      if (team) {
+        void listThreads(lang);
+        const id = thread()?.id;
+        if (id) void openThread(id);
+      }
     },
   );
 
@@ -1124,7 +1142,7 @@ export function Helper(props: {
               </>
             }
           >
-            <Chats shown={() => open() && tab() === "messages"} />
+            <Chats shown={() => open() && tab() === "messages"} tell={props.tell} />
             <Show when={!chatting()}>
             <Show when={(sent() ?? []).length > 0}>
               <p class="text-xs font-semibold text-xl-muted">{t("helper.from_people")}</p>

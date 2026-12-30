@@ -359,21 +359,20 @@ function App() {
     setFailed(null);
     setLanguage(chosen);
     const session = token();
-    const shown = surface.navigation();
     try {
       await words(chosen, surface.surfaceId() ?? undefined);
     } catch {
       if (session === token() && chosen === language()) setFailed(t("shell.failed"));
       return;
     }
-    if (session !== token() || chosen !== language() || shown !== surface.navigation()) return;
+    if (session !== token() || chosen !== language()) return;
     // The screen is drawn from codes, so it has to be asked for again to be
     // read in the new language — about the record it was about. Asked for
     // bare, a sample's screen refused itself (the phase-3 audit, spec 010).
     // Read again rather than opened again: what somebody was typing stays in
     // its boxes, and is still in the language it was typed in.
-    if (surface.surfaceId()) {
-      await surface.refresh();
+    if (surface.surfaceId() || surface.opening()) {
+      await surface.refresh(true);
     } else {
       await surface.dispatch(home());
     }
@@ -933,6 +932,7 @@ function App() {
                     send={surface.send}
                     screen={() => surface.surfaceId()}
                     team={helper().team}
+                    tell={(code) => surface.tell({ code })}
                     openNotice={(id) => void surface.dispatch("notify.open", { id })}
                     onOpened={showOpened}
                     onPanels={showPanels}

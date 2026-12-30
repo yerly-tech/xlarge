@@ -641,7 +641,10 @@ export function createSurface(
     /** Where the answer leads, on this screen still. What was begun meanwhile
      *  stays: the screen is read again under it, and only what was sent goes. */
     const goOnwards = async (onwards: () => Promise<unknown>): Promise<void> => {
-      if (opened !== generation) return;
+      if (opened !== generation) {
+        await refresh(true);
+        return;
+      }
       if (mine.alone()) return void (await onwards());
       if (!mine.again()) emptyWhatWasSent(from, typed, context);
       await refresh();
@@ -724,8 +727,16 @@ export function createSurface(
       : retryHeaders(action, from, context ?? {});
     const read = await askTheDoor({ method: "POST", headers: retry.headers, body: JSON.stringify(payload) }, retry.atTheDoor)
       .catch(() => null);
-    if (turn && navigating === turn) navigating = 0;
-    // Refusals and lost connections belong to the same visit as successes.
+    if (turn && navigating === turn) {
+      navigating = 0;
+      if (refreshOnArrival) {
+        refreshOnArrival = false;
+        queueMicrotask(() => {
+          if (current()) void refresh();
+        });
+      }
+    }
+    // Only screen reads expire when the person opens another screen.
     if (session !== token() || (turn && turn !== screenTurn)) {
       retry.finish("uncertain");
       return false;
@@ -738,7 +749,7 @@ export function createSurface(
       return false;
     }
     const { response, body, outcome, unmade } = read;
-    if (response.ok && (!unmade || outcome.became === "waiting") && !refused && opened === generation && (after || screenNext(body))) {
+    if (response.ok && (!unmade || outcome.became === "waiting") && !refused && (after || screenNext(body))) {
       // The page is read again after this, and the write is over once it is.
       unshown.push({ turn: screenTurn, settle: () => retry.finish("landed") });
     } else {
@@ -910,13 +921,14 @@ export function createSurface(
         if (token() === granted) setNotice({ code: "shell.failed" });
         return false;
       }
-      if (token() !== granted || opened !== generation) return false;
+      if (token() !== granted) return false;
       // The bell and anything else that needs a session start now, not at the
       // next reload. Before this, a person who signed in heard nothing until
       // they refreshed the page.
       events.signedIn?.();
       const going = pending;
       pending = null;
+      if (opened !== generation) return true;
       replaceNext = true;
       await (going ? dispatch(going.screen, going.about) : start());
       return true;
@@ -956,7 +968,7 @@ export function createSurface(
     noteWritten(context, record);
     const next = screenNext(record);
     // Nowhere to go is nothing drawn, unless what was sent has to be emptied.
-    if (next || after || mine.left()) await goOnwards(async () => {
+    if (next || after || mine.left() || (opened !== generation && !isRead(action))) await goOnwards(async () => {
       if (next) {
         tellIfNotShown(await dispatch(next.screen, next.about));
       } else if (after === BACK) {
@@ -1355,7 +1367,6 @@ export function createSurface(
   ): Promise<{ error?: AppError; version?: unknown }> {
     if (lost.length === 0) setNotice(null);
     setTold(null);
-    const generation = opened;
     const session = token();
     const retry = retryHeaders(action, "correct", context);
     const payload: ClientMessage = {
@@ -1391,9 +1402,8 @@ export function createSurface(
       drafts.wrote(context.id, context.version, made.version);
       answered();
       events.acted?.(action);
-      if (generation !== opened) return made;
-      await refresh();
-      if (waits && generation === opened && session === token()) setTold({ code: whyNotMade(outcome), waits, request: outcome.request });
+      await refresh(true);
+      if (waits && session === token()) setTold({ code: whyNotMade(outcome), waits, request: outcome.request });
       return made;
     } finally {
       if (!settled) retry.finish("uncertain");
@@ -1456,7 +1466,8 @@ export function createSurface(
   /** What the screen last drawn saw of what it follows (spec 140). */
   let followSeen: string | null = null;
   /** A refresh is under way; another change asked for one more after it. */
-  let refreshing = false;
+  let refreshing: number | undefined;
+  let refreshOnArrival = false;
   let refreshAgain = false;
   /** The number of the newest screen asked for, and of the refresh's own. */
   let screenTurn = 0;
@@ -1493,6 +1504,7 @@ export function createSurface(
     screenTurn++;
     opened++;
     navigating = 0;
+    refreshOnArrival = false;
     if (drawing) apply({ deleteSurface: { surfaceId: drawing } });
     dropHeld();
   }
@@ -1556,17 +1568,21 @@ export function createSurface(
 
   /** The screen read again because its record changed: once at a time, and
    *  once more if it changed again meanwhile, keeping what was being typed. */
-  async function refresh(): Promise<void> {
-    // The old record may still be on display while its replacement loads.
-    if (navigating) return;
+  async function refresh(afterNavigation = false): Promise<void> {
+    // A change of language or a completed write applies to the destination.
+    // A notification for the record being left does not.
+    if (navigating) {
+      if (afterNavigation) refreshOnArrival = true;
+      return;
+    }
     const generation = opened;
-    if (refreshing) {
+    if (refreshing === generation) {
       refreshAgain = true;
       return;
     }
-    const shown = surfaceId();
+    const shown = drawing;
     if (!shown) return;
-    refreshing = true;
+    refreshing = generation;
     try {
       do {
         refreshAgain = false;
@@ -1575,7 +1591,7 @@ export function createSurface(
         await dispatch(`screen:${shown}`, about);
       } while (refreshAgain && generation === opened && surfaceId() === shown);
     } finally {
-      refreshing = false;
+      if (refreshing === generation) refreshing = undefined;
     }
   }
 
@@ -1639,6 +1655,8 @@ export function createSurface(
     looking: (key) => !!looking()[key],
     listFault: (key) => faults()[key] ?? null,
     surface: () => surfaceId(),
+    searchBoxes: new Map(),
+    filterLists: new Set(),
     searchText: (key) => searched()[key],
     setSearchText: (key, text) => {
       narrowing.delete(key);
@@ -1650,7 +1668,7 @@ export function createSurface(
     ask,
     tell: (error) => setNotice(error),
     again: () => void again(),
-    refresh: () => void refresh(),
+    refresh: () => void refresh(true),
     began: drafts.began,
     left: drafts.left,
     since: drafts.since,
@@ -1728,8 +1746,10 @@ export function createSurface(
     refresh,
     start,
     navigation,
+    opening: () => navigating !== 0,
     view,
     notice,
+    tell: ctx.tell,
     proof,
     verify,
     told,

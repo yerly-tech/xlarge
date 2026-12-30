@@ -158,12 +158,12 @@ export function PosOffline(props: {
     }
   }
 
-  async function send(action: string, body: { till: string; sales: unknown[] }, key: string): Promise<Outcome> {
+  async function send(action: string, surfaceId: string, body: { till: string; sales: unknown[] }, key: string): Promise<Outcome> {
     const payload = {
       version: PROTOCOL_VERSION,
       action: {
         name: action,
-        surfaceId: props.screen() ?? "",
+        surfaceId,
         sourceComponentId: OFFLINE_QUEUE,
         timestamp: new Date().toISOString(),
         context: body,
@@ -191,37 +191,39 @@ export function PosOffline(props: {
   }
   function settle(): Promise<void> {
     if (gone || queued) return flushing;
+    const named = spec();
+    if (!named) return flushing;
+    const session = token();
+    const surfaceId = props.screen() ?? "";
+    const flush = () => flushOnce(named.action, session, surfaceId);
     queued = true;
-    flushing = flushing.then(flushOnce, flushOnce);
+    flushing = flushing.then(flush, flush);
     return flushing;
   }
 
-  async function flushOnce(): Promise<void> {
+  async function flushOnce(action: string, session: string | null, surfaceId: string): Promise<void> {
     queued = false;
-    const named = spec();
-    if (!named || gone) return;
-    const session = token();
-    const current = () => !gone && session === token() && spec()?.action === named.action;
+    const current = () => !!session && session === token();
     try {
       await storeLine(bag());
       if (!current() || !lineIsUp()) return;
       // Leave replay to the current sender. Waiting for a suspended tab
       // here would also block this tab's next storeLine.
       const flush = () => replay(bag(), (body, key) => {
-        // Between batches the person may have left this till.
-        if (!current()) throw new Error("Till closed");
-        return send(named.action, body, key);
+        // Leaving the till keeps the same seller. Signing out ends the flush.
+        if (!current()) return Promise.resolve(false);
+        return send(action, surfaceId, body, key);
       });
       const sent = await (navigator.locks
         ? navigator.locks.request("pos-offline", { ifAvailable: true }, (lock) => {
           if (!current()) return 0;
           if (lock) return flush();
-          askAgainSoon();
+          if (!gone) askAgainSoon();
           return 0;
         })
         : flush());
       if (sent) queueChanged();
-      else if (current()) await refresh();
+      else if (!gone && current()) await refresh();
     } catch {
       // A store or a door that fails leaves the sales where they are.
     }

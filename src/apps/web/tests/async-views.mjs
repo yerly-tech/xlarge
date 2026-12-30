@@ -38,7 +38,17 @@ function setup(file, start, end, expose, inputs = {}) {
   return { ...result, dispose };
 }
 
+function chatState() {
+  const start = "const [asked, setAsked]";
+  const end = "/** Whether a conversation";
+  const chat = source("chat.tsx");
+  const globals = chat.slice(chat.indexOf(start), chat.indexOf(end));
+  const names = [...globals.matchAll(/const \[(\w+, \w+)\] = createSignal/g)].map((m) => m[1]);
+  return setup("chat.tsx", start, end, [...names, "forgetChats"].join(","));
+}
+
 function box(ctx, extra) {
+  ctx.searchBoxes ??= new Map();
   return setup("components/table.tsx", "  const drawnOn =", "  const opens =", "lookFor", {
     props: { ctx }, p: () => ({ searchAction: "people.list" }), key: () => "people",
     searchable: () => true, ...extra,
@@ -95,7 +105,7 @@ test("a picture releases its object URL on disposal", async () => {
 test("clearing a group wins over its late answer", async () => {
   const group = pending();
   const props = {
-    ctx: { surface: () => null, ask: () => group.promise },
+    ctx: { filterLists: new Set(), surface: () => null, ask: () => group.promise },
     listInput: () => ({}), listAction: () => "items", typed: () => "", columns: () => [],
     onArranged: () => {},
   };
@@ -213,7 +223,7 @@ test("the latest country wins even if the first price body is still loading", as
 // Quiet surfaces are the panels beside a screen.
 function screen(inputs) {
   return setup("surface.tsx", "  const [surfaceId, setSurfaceId]", "  const view =",
-    "apply,ctx,dispatch,model,notice,search,narrow,refresh", {
+    "apply,ctx,dispatch,model,notice,search,narrow,refresh,navigation,surfaceId,told,opening: () => navigating !== 0", {
       writeAt: (model, path, value) => ({ ...model, [path.slice(1)]: value }),
       ...protocol, ...writes, draftsOf, fileShelf, quiet: true, section: () => null,
       home: () => "screen:home", events: {}, t: (key) => key, workspace: () => null,
@@ -293,7 +303,7 @@ test("the last chosen chat wins and the first is never marked read", async () =>
   const [current, setCurrent] = createSignal(null);
   const seen = [];
   const view = setup("chat.tsx", "  const [rule, setRule]", "  const back =", "load", {
-    current, setCurrent, asked: () => null, setMine() {}, props: { shown: () => false },
+    ...chatState(), current, setCurrent, asked: () => null, setMine() {}, setView() {}, props: { shown: () => false },
     send: async (action, { id }) => {
       if (action === "talk.one") return reads[id].promise;
       if (action === "talk.seen") seen.push(id);
@@ -497,7 +507,7 @@ test("a saved grouping uses its own search even before the signal commits", () =
     typed, listKey: () => "list", listInput: () => ({}), listAction: () => "list",
     columns: () => [], searchable: () => true, onArranged() {},
     ctx: {
-      surface: () => null, setSearchText: (_, value) => update(value),
+      filterLists: new Set(), surface: () => null, setSearchText: (_, value) => update(value),
       narrow: (_, __, input) => inputs.push(input),
       ask: async (_, { input }) => { inputs.push(input); return {}; },
     },
@@ -514,7 +524,7 @@ test("the next message stays in the box when its predecessor is sent", async () 
   const sent = pending();
   const [current, setCurrent] = createSignal({ talk: "one", other: { id: "other" } });
   const view = setup("chat.tsx", "  const [rule, setRule]", "  const back =", "post,setRule,setDraft,draft", {
-    current, setCurrent, asked: () => null, setMine() {}, props: { shown: () => false },
+    ...chatState(), current, setCurrent, asked: () => null, setMine() {}, setView() {}, props: { shown: () => false },
     send: async (action) => action === "talk.write_to" ? sent.promise : { ok: true, body: {} },
   });
   view.setRule({ accepted: true });
@@ -605,12 +615,13 @@ test("a queued till cannot start replay as someone else", async () => {
   let person = "one";
   const stored = pending();
   const calls = [];
-  const view = setup("pos-offline.tsx", "  let reading = 0;", "  createEffect(", "flushOnce", {
-    spec: () => ({ action: "flush" }), token: () => person, bag: () => ({}), navigator: {},
+  const view = setup("pos-offline.tsx", "  let reading = 0;", "  createEffect(", "settle", {
+    props: { screen: () => "till" }, spec: () => ({ action: "flush" }), token: () => person, bag: () => ({}), navigator: {},
     storeLine: () => stored.promise, lineIsUp: () => true,
     replay: async () => { calls.push(person); return 1; }, queueChanged() {},
   });
-  const flushing = view.flushOnce();
+  const flushing = view.settle();
+  await tick();
   person = "two";
   stored.resolve();
   await flushing;
@@ -679,4 +690,695 @@ test("a lost workspace description after sign-in reaches the notice", async () =
   flush();
   assert.equal(view.notice().code, "shell.failed");
   view.dispose();
+});
+
+function support(send, ask = async () => null) {
+  const [thread, setThread] = createSignal(null);
+  return setup("helper.tsx", "  const [threads, setThreads]", "  // The list, asked",
+    "post,draft,setDraft,refused,leaveMessages,thread,openThread,startWriting", {
+      thread, setThread, composing: () => true, setComposing() {}, setTab() {}, props: { screen: () => null, tell() {} },
+      send, ask, open: () => true, tab: () => "messages",
+    });
+}
+
+for (const ok of [true, false]) {
+  test("leaving Messages still settles a team message " + (ok ? "sent" : "refused"), async () => {
+    const answer = pending();
+    const reads = [];
+    const view = support(() => answer.promise, async (name) => { reads.push(name); });
+    view.setDraft("hello");
+    flush();
+    const posted = view.post();
+    view.leaveMessages();
+    answer.resolve({ ok, body: { id: "one", code: "shell.failed" } });
+    await posted;
+    flush();
+    assert.equal(view.draft(), ok ? "" : "hello");
+    assert.equal(view.refused(), ok ? null : "shell.failed");
+    assert.deepEqual(reads, ok ? ["support.threads"] : []);
+    view.dispose();
+  });
+}
+
+test("a team reply cannot open over the next thread or clear its draft", async () => {
+  const sent = pending();
+  const view = support(() => sent.promise, async (_, { id }) => ({ id }));
+  await view.openThread("one");
+  flush();
+  view.setDraft("hello");
+  flush();
+  const post = view.post();
+  await view.openThread("two");
+  flush();
+  view.setDraft("next");
+  flush();
+  sent.resolve({ ok: true, body: { id: "one" } });
+  await post;
+  flush();
+  assert.equal(view.thread().id, "two");
+  assert.equal(view.draft(), "next");
+  view.dispose();
+});
+
+function comments(ctx) {
+  return setup("renderer.tsx", "  const composeKey =", "  const toggle = (person:",
+    "post,takeBack,reactOn,text,setCompose", {
+      props: { ctx, component: { id: "notes" } }, p: () => ({ kind: "partner" }),
+      value: () => "", around: () => ({}),
+    });
+}
+
+for (const edit of ["", "next"]) {
+  test("a repeated comment after a redraw " + (edit ? "preserves edits" : "clears the sent draft"), async () => {
+    let pages = 0;
+    const keys = [];
+    const view = screen({
+      isRead: (name) => name !== "talk.write", typedInto: (d, k, v) => ({ ...d, [k]: v }),
+      request: async (_, init) => {
+        if (JSON.parse(init.body).action.name === "talk.write") {
+          keys.push(init.headers["idempotency-key"]);
+          if (keys.length === 1) throw new Error("lost");
+          return Response.json({}, { headers: { "x-xl-outcome": "done; repeat" } });
+        }
+        if (JSON.parse(init.body).action.name === "mail.templates") return Response.json({});
+        if (++pages === 2) note.dispose();
+        return Response.json([drawn]);
+      },
+    });
+    await view.dispatch("screen:people", { id: "one" });
+    flush();
+    const note = comments(view.ctx);
+    note.setCompose({ text: "once" });
+    flush();
+    await note.post();
+    flush();
+    assert.equal(note.text(), "once");
+    const sending = note.post();
+    if (edit) note.setCompose({ text: edit });
+    flush();
+    await sending;
+    await tick();
+    assert.ok(keys[0]);
+    assert.equal(keys[0], keys[1]);
+    assert.equal(note.text(), edit);
+    assert.ok(pages >= 2);
+    note.dispose();
+    view.dispose();
+  });
+}
+
+for (const method of ["takeBack", "reactOn"]) {
+  test("a comment " + method + " refreshes the redrawn record only", async () => {
+    for (const same of [true, false]) {
+      const result = pending();
+      let id = "one";
+      let reads = 0;
+      const note = comments({
+        about: () => ({ id }), surface: () => "people", send: () => result.promise,
+        refresh: () => reads++, ask: async () => ({}),
+      });
+      const posting = note[method]("message", "emoji");
+      note.dispose();
+      if (!same) id = "two";
+      result.resolve(true);
+      await posting;
+      assert.equal(reads, Number(same));
+    }
+  });
+}
+
+function chats(send, extra = {}) {
+  const state = extra.state ?? chatState();
+  const { current, setCurrent, setAsked, view, setView } = state;
+  const alerts = [];
+  const props = { shown: () => false, tell: (code) => alerts.push(code) };
+  const chat = setup("chat.tsx", "  const [rule, setRule]", "  const back =",
+    "post,postChannel,joinChannel,reactTo,accept,takeBack,load,changeConversation,openOne,openChannel,setOpenChannel,rule,setRule,draft,setDraft,refused",
+    { ...state, props, send, mineOf: (v) => v ?? [], ...extra });
+  chat.setRule({ accepted: true });
+  flush();
+  return { ...chat, state, current, setCurrent, setAsked, alerts, view, back() {
+    chat.changeConversation();
+    setCurrent(null);
+    chat.setOpenChannel(null);
+    setView("list");
+    flush();
+  } };
+}
+
+const person = { talk: "one", other: { id: "a" } };
+const room = { id: "one", name: "office", joined: true, rows: [] };
+const yes = (body = {}) => ({ ok: true, body });
+const no = { ok: false, body: { code: "shell.failed" } };
+
+for (const channel of [false, true]) {
+  const label = channel ? "channel" : "personal";
+  const write = channel ? "talk.channel_write" : "talk.write_to";
+  test("Back keeps a refused " + label + " message for its recipient alone", async () => {
+    const answer = pending();
+    const chat = chats(async (name) => name === write ? answer.promise : yes());
+    const open = () => channel ? chat.setOpenChannel(room) : chat.setCurrent(person);
+    open();
+    flush();
+    chat.setDraft("hello");
+    flush();
+    const posting = channel ? chat.postChannel() : chat.post();
+    chat.back();
+    chat.setCurrent({ talk: "two", other: { id: "b" } });
+    flush();
+    assert.equal(chat.draft(), "");
+    chat.setDraft("next");
+    flush();
+    answer.resolve(no);
+    await posting;
+    flush();
+    assert.equal(chat.draft(), "next");
+    chat.back();
+    open();
+    flush();
+    assert.equal(chat.draft(), "hello");
+    assert.equal(chat.refused(), no.body.code);
+    chat.dispose();
+  });
+
+  test("Back updates the " + label + " list without reopening a sent message", async () => {
+    const answer = pending();
+    const reads = [];
+    const chat = chats(async (name) => {
+      if (name === write) return answer.promise;
+      reads.push(name);
+      return yes();
+    });
+    if (channel) chat.setOpenChannel(room);
+    else chat.setCurrent(person);
+    flush();
+    chat.setDraft("hello");
+    flush();
+    const posting = channel ? chat.postChannel() : chat.post();
+    chat.back();
+    answer.resolve(yes({ talk: "one" }));
+    await posting;
+    flush();
+    assert.ok(reads.includes(channel ? "talk.channels" : "talk.mine"));
+    assert.equal(chat.current(), null);
+    assert.equal(chat.openChannel(), null);
+    chat.dispose();
+  });
+}
+
+for (const method of ["joinChannel", "reactTo", "takeBack", "accept"]) {
+  test("Back still reports a refused " + method, async () => {
+    const answer = pending();
+    const chat = chats(() => answer.promise);
+    if (method === "takeBack") chat.setCurrent(person);
+    else if (method !== "accept") chat.setOpenChannel({ ...room, joined: method !== "joinChannel" });
+    flush();
+    const writing = chat[method]("note", "emoji");
+    chat.back();
+    answer.resolve(no);
+    await writing;
+    flush();
+    assert.deepEqual(chat.alerts, [no.body.code]);
+    chat.dispose();
+  });
+}
+
+test("accepting the rule and going Back updates it without opening the people list", async () => {
+  const answer = pending();
+  const chat = chats(async (name) => name === "talk.accept_rule" ? answer.promise : yes());
+  chat.setRule({ accepted: false });
+  flush();
+  const accepting = chat.accept();
+  chat.back();
+  answer.resolve(yes({ rule: { accepted: true } }));
+  await accepting;
+  flush();
+  assert.ok(chat.rule().accepted);
+  assert.equal(chat.view(), "list");
+  chat.dispose();
+});
+
+test("the bell keeps an open chat and its draft when the read fails", async () => {
+  const streams = new Set();
+  class Stream extends EventTarget {
+    constructor() { super(); streams.add(this); }
+    close() { streams.delete(this); }
+  }
+  let fail = true;
+  const chat = chats(async (name) => {
+    if (name === "notify.ticket") return yes({ ticket: "one" });
+    if (name === "talk.one") return fail ? no : yes({ ...person, rows: [{ text: "later" }] });
+    return yes();
+  }, { EventSource: Stream, props: { shown: () => true } });
+  chat.setCurrent(person);
+  await tick();
+  chat.setDraft("keep");
+  await tick();
+  const [stream] = streams;
+  assert.ok(stream);
+  chat.setAsked("one");
+  await tick();
+  assert.ok(streams.has(stream));
+  assert.equal(chat.draft(), "keep");
+  fail = false;
+  stream.dispatchEvent(new Event("changed"));
+  await tick();
+  assert.equal(chat.current().rows[0].text, "later");
+  chat.dispose();
+  assert.equal(streams.size, 0);
+});
+
+for (const first of ["screen first", "words first", "words before the first screen"]) {
+  test("a language change follows navigation with " + first, async () => {
+    let lang = "en";
+    const page = pending();
+    const words = pending();
+    const calls = [];
+    const dictionaries = [];
+    const surface = screen({
+      language: () => lang, loadScreenWords: async (name) => dictionaries.push([name, lang]),
+      request: async (_, init) => {
+        const { name, context } = JSON.parse(init.body).action;
+        calls.push([name, context.id, lang]);
+        return calls.length === 1 ? page.promise : Response.json([drawn]);
+      },
+    });
+    if (first !== "words before the first screen") surface.apply({ createSurface: { surfaceId: "home" } });
+    flush();
+    const shell = setup("main.tsx", "  async function switchTo(", "  /** Open a screen from", "switchTo", {
+      surface, language: () => lang, setLanguage: (next) => { lang = next; }, setFailed() {},
+      home: () => "screen:home", words: () => words.promise,
+    });
+    const opening = surface.dispatch("screen:people", { id: "a" });
+    await tick();
+    const switching = shell.switchTo("de");
+    if (first !== "screen first") {
+      words.resolve();
+      await tick();
+    }
+    page.resolve(Response.json([drawn]));
+    await opening;
+    await tick();
+    words.resolve();
+    await switching;
+    await tick();
+    assert.deepEqual(calls, [["screen:people", "a", "en"], ["screen:people", "a", "de"]]);
+    assert.deepEqual(dictionaries.at(-1), ["screen:people", "de"]);
+    assert.equal(surface.surfaceId(), "people");
+    shell.dispose();
+    surface.dispose();
+  });
+}
+
+test("a redraw asks once for the search typed just before it", async () => {
+  let text;
+  const calls = [];
+  const ctx = {
+    surface: () => "people", searchText: () => text, setSearchText: (_, next) => { text = next; },
+    narrow: (_, __, input) => calls.push(input),
+  };
+  const old = box(ctx);
+  old.lookFor("Ada");
+  old.dispose();
+  const next = box(ctx);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(calls, [{ query: "Ada" }]);
+  next.dispose();
+});
+
+for (const change of ["Back", "sign-out"]) {
+  test(change + " during the workspace read starts the bell only for the signed-in person", async () => {
+    let session = null;
+    const workspace = pending();
+    const bells = [];
+    const view = screen({
+      token: () => session, setToken: (next) => { session = next; }, describe: () => workspace.promise,
+      events: { signedIn: () => bells.push(session) },
+      request: async (_, init) => JSON.parse(init.body).action.name === "auth.sign_in"
+        ? Response.json({ token: "new" }) : Response.json([drawn]),
+    });
+    const signIn = view.dispatch("auth.sign_in");
+    await tick();
+    assert.equal(session, "new");
+    await view.dispatch("screen:people");
+    if (change === "sign-out") session = null;
+    workspace.resolve(true);
+    await signIn;
+    flush();
+    assert.deepEqual(bells, change === "Back" ? ["new"] : []);
+    assert.equal(view.surfaceId(), "people");
+    view.dispose();
+  });
+}
+
+for (const change of ["leaving", "switching accounts"]) {
+  test(change + " between two batches continues only for the same seller", async () => {
+    const queue = await import("../src/pos-queue.ts");
+    const store = queue.memoryStore();
+    for (const till of ["one", "two"]) await queue.enqueue(store, { till, lines: [] });
+    let session = "one";
+    let spec = { action: "flush" };
+    const calls = [];
+    const view = setup("pos-offline.tsx", "  let reading = 0;", "  createEffect(", "settle", {
+      spec: () => spec, token: () => session, bag: () => store, navigator: {}, ...queue,
+      props: { screen: () => spec ? "till" : "other" }, OFFLINE_QUEUE: "queue", PROTOCOL_VERSION: "1.0",
+      storeLine: async () => {}, lineIsUp: () => true, queueChanged() {},
+      request: async (_, init) => {
+        const { context, surfaceId } = JSON.parse(init.body).action;
+        calls.push([context.till, surfaceId]);
+        if (change === "leaving") spec = null;
+        else session = "two";
+        return Response.json({}, { headers: { "x-xl-outcome": "done" } });
+      },
+    });
+    await view.settle();
+    assert.deepEqual(calls, change === "leaving" ? [["one", "till"], ["two", "till"]] : [["one", "till"]]);
+    assert.equal((await store.list()).length, 2 - calls.length);
+    view.dispose();
+  });
+}
+
+for (const method of ["save", "publish", "drop"]) {
+  test("a redrawn list learns the result of a filter " + method, async () => {
+    for (const refused of [undefined, no.body]) {
+      const reply = pending();
+      const alerts = [];
+      let written = false;
+      const ctx = {
+        surface: () => "people", tell: (error) => alerts.push(error), filterLists: new Set(),
+        ask: async (name) => name === "filters.read"
+          ? { answer: { filters: written && method === "drop" ? [] : [{ id: "one", name: written ? "after" : "before" }] } }
+          : reply.promise,
+      };
+      const list = () => setup("components/list_arrange.tsx", "  const [first, setFirst]", "  const select =",
+        "save,publish,drop,setFilterName,setChosen,kept", {
+          asFilters: (rows) => rows, props: { ctx, typed: () => "" },
+        });
+      const old = list();
+      old.setFilterName("after");
+      old.setChosen("one");
+      await tick();
+      const posting = old[method]();
+      old.dispose();
+      const next = list();
+      await tick();
+      written = true;
+      reply.resolve({ refused });
+      await posting;
+      await tick();
+      if (refused) assert.deepEqual(alerts, [refused]);
+      else assert.equal(next.kept()[0]?.name, method === "drop" ? undefined : "after");
+      next.dispose();
+    }
+  });
+}
+
+test("a company switch still refreshes after the select is redrawn", async () => {
+  const { switchedCompany } = await import("../src/switch_company.ts");
+  const first = pending();
+  const calls = [];
+  const view = setup("company.tsx", "  const [current, setCurrent]", "  return (", "choose", {
+    switchedCompany, workspace: () => ({ currentCompany: "a" }), props: { onSwitched: () => calls.push("refresh") },
+    request: async (_, init) => {
+      const { company } = JSON.parse(init.body).context;
+      calls.push(company);
+      return company === "b" ? first.promise : { ok: true };
+    },
+  });
+  const b = view.choose("b");
+  await view.choose("c");
+  view.dispose();
+  first.resolve({ ok: true });
+  await b;
+  assert.deepEqual(calls, ["b", "c", "refresh"]);
+});
+
+test("a demo refusal stays available after a visitor changes page", async () => {
+  const reply = pending();
+  let page = "first";
+  const errors = [];
+  const view = setup("frontpage.tsx", "  async function open(kind:", "  return (\n    <div", "open", {
+    fetch: () => reply.promise, setBusy() {}, busy: () => false, setRefusal: (error) => errors.push(error),
+    place: () => page,
+  });
+  const opening = view.open("first");
+  page = "other";
+  reply.resolve(Response.json(no.body, { status: 400 }));
+  await opening;
+  assert.deepEqual(errors.at(-1), no.body);
+  view.dispose();
+});
+
+for (const action of ["save", "correction", "save without a destination"]) {
+  test("a late " + action + " rereads the new screen and reports the result there", async () => {
+    const reply = pending();
+    const calls = [];
+    const view = screen({
+      isRead: (name) => name.startsWith("screen:"),
+      request: async (_, init) => {
+        const { name, context } = JSON.parse(init.body).action;
+        calls.push([name, context.id]);
+        if (name === "update") return reply.promise;
+        return Response.json([drawn]);
+      },
+    });
+    await view.dispatch("screen:people", { id: "one" });
+    flush();
+    const writing = action === "correction" ? view.ctx.correct("update", "one", () => ({ id: "one" }))
+      : view.dispatch("update", { id: "one" }, action === "save" ? "screen:old" : undefined);
+    await view.dispatch("screen:people", { id: "two" });
+    flush();
+    const done = action === "save without a destination";
+    reply.resolve(done
+      ? Response.json({ said: { code: "saved" } }, { headers: { "x-xl-outcome": "done" } })
+      : Response.json({}, { headers: { "x-xl-outcome": "waiting", "x-xl-approval": "pending" } }));
+    await writing;
+    await tick();
+    if (done) assert.equal(view.told()?.code, "saved");
+    else assert.equal(view.told()?.request, "pending");
+    assert.deepEqual(calls, [
+      ["screen:people", "one"], ["update", "one"], ["screen:people", "two"], ["screen:people", "two"],
+    ]);
+    view.dispose();
+  });
+}
+
+test("a late save refusal is told on the page without marking a new record", async () => {
+  const reply = pending();
+  const view = screen({
+    request: async (_, init) => JSON.parse(init.body).action.name === "update" ? reply.promise : Response.json([drawn]),
+  });
+  const save = view.dispatch("update");
+  await view.dispatch("screen:people", { id: "two" });
+  reply.resolve(Response.json({ code: "shell.failed", field: "name" }, { status: 400 }));
+  await save;
+  flush();
+  assert.equal(view.notice()?.code, "shell.failed");
+  assert.deepEqual(view.ctx.errors(), {});
+  view.dispose();
+});
+
+test("a newer reaction cannot swallow a refusal of the first", async () => {
+  const first = pending();
+  const chat = chats(async (_, { emoji }) => emoji === "first" ? first.promise : yes({ mine: ["next"] }));
+  chat.setOpenChannel({ ...room, rows: [{ id: "note" }] });
+  flush();
+  const before = chat.reactTo("note", "first");
+  await chat.reactTo("note", "next");
+  first.resolve(no);
+  await before;
+  flush();
+  assert.equal(chat.refused(), "shell.failed");
+  assert.deepEqual(chat.openChannel().rows[0].myReactions, ["next"]);
+  chat.dispose();
+});
+
+test("a reply to the team clears only the draft in its own thread", async () => {
+  const answer = pending();
+  const view = support(() => answer.promise, async (_, { id }) => ({ id }));
+  await view.openThread("one");
+  flush();
+  view.setDraft("same");
+  flush();
+  const post = view.post();
+  await view.openThread("two");
+  flush();
+  assert.equal(view.draft(), "");
+  view.setDraft("same");
+  flush();
+  answer.resolve(yes({ id: "one" }));
+  await post;
+  flush();
+  assert.equal(view.draft(), "same");
+  await view.openThread("one");
+  flush();
+  assert.equal(view.draft(), "");
+  view.dispose();
+});
+
+test("a newly typed team message survives even when the words are the same", async () => {
+  const answer = pending();
+  const view = support(() => answer.promise, async (_, { id }) => ({ id }));
+  view.setDraft("same");
+  flush();
+  const post = view.post();
+  view.setDraft("same");
+  flush();
+  answer.resolve(yes({ id: "one" }));
+  await post;
+  flush();
+  assert.equal(view.draft(), "same");
+  assert.equal(view.thread(), null);
+  view.dispose();
+});
+
+test("a change on the old chat stream cannot cancel a choice in the bell", async () => {
+  let stream;
+  const choice = pending();
+  class Stream extends EventTarget {
+    constructor() { super(); stream = this; }
+    close() {}
+  }
+  const chat = chats(async (name, { id }) => {
+    if (name === "notify.ticket") return yes({ ticket: "one" });
+    if (name === "talk.one" && id === "two") return choice.promise;
+    return yes(person);
+  }, { EventSource: Stream, props: { shown: () => true } });
+  chat.setCurrent(person);
+  await tick();
+  chat.setAsked("two");
+  await tick();
+  stream.dispatchEvent(new Event("changed"));
+  await tick();
+  choice.resolve(yes({ other: { id: "b" } }));
+  await tick();
+  assert.equal(chat.current().talk, "two");
+  chat.dispose();
+});
+
+test("a code request reports which address received it after the field changes", async () => {
+  const reply = pending();
+  const form = setup("signup.tsx", "  const [email, setEmail]", "  return (\n    <", "askForCode,setEmail,said", {
+    props: { about: {} }, fetch: () => reply.promise,
+  });
+  form.setEmail("first");
+  flush();
+  const asking = form.askForCode();
+  form.setEmail("other");
+  flush();
+  reply.resolve(Response.json({ minutes: 5 }));
+  await asking;
+  flush();
+  assert.equal(form.said()?.params.email, "first");
+  form.dispose();
+});
+
+test("a queued flush belongs to the person who asked before the store opens", async () => {
+  let session = "first";
+  const sent = [];
+  const view = setup("pos-offline.tsx", "  let reading = 0;", "  createEffect(", "settle", {
+    props: { screen: () => "till" }, spec: () => ({ action: "flush" }), token: () => session,
+    bag: () => ({}), navigator: {}, storeLine: async () => {}, lineIsUp: () => true,
+    replay: async () => { sent.push(session); return 1; }, queueChanged() {},
+  });
+  const queued = view.settle();
+  session = "second";
+  await queued;
+  assert.deepEqual(sent, []);
+  view.dispose();
+});
+
+for (const ok of [true, false]) {
+  test("reopening the bubble before a first message is " + (ok ? "sent" : "refused"), async () => {
+    const answer = pending();
+    const send = async (name) => {
+      if (name === "talk.write_to") return answer.promise;
+      if (name === "talk.one") return yes({ ...person, rows: [{ text: "hello" }] });
+      return yes();
+    };
+    const chat = chats(send);
+    chat.setCurrent({ ...person, talk: null });
+    flush();
+    chat.setDraft("hello");
+    flush();
+    const posting = chat.post();
+    chat.dispose();
+    const next = chats(send, { state: chat.state });
+    assert.equal(next.draft(), "hello");
+    answer.resolve(ok ? yes({ talk: "one" }) : no);
+    await posting;
+    await tick();
+    assert.equal(next.draft(), ok ? "" : "hello");
+    if (ok) assert.equal(next.current().rows[0].text, "hello");
+    else assert.equal(next.refused(), no.body.code);
+    next.state.forgetChats();
+    flush();
+    next.setCurrent(person);
+    flush();
+    assert.equal(next.draft(), "");
+    next.dispose();
+    next.state.dispose();
+  });
+}
+
+test("a late language choice cannot replace the one chosen since", async () => {
+  const words = pending();
+  let lang = "en";
+  const reads = [];
+  const shell = setup("main.tsx", "  async function switchTo(", "  /** Open a screen from", "switchTo", {
+    surface: { navigation: () => 1, surfaceId: () => "people", refresh: () => reads.push(lang) },
+    language: () => lang, setLanguage: (next) => { lang = next; }, setFailed() {},
+    words: async (name) => name === "de" ? words.promise : undefined,
+  });
+  const first = shell.switchTo("de");
+  await shell.switchTo("en");
+  words.resolve();
+  await first;
+  assert.deepEqual(reads, ["en"]);
+  shell.dispose();
+});
+
+test("leaving a channel still refreshes its list after joining", async () => {
+  const result = pending();
+  const reads = [];
+  const chat = chats(async (action) => {
+    if (action === "talk.join_channel") return result.promise;
+    reads.push(action);
+    return yes();
+  });
+  chat.setOpenChannel({ ...room, joined: false });
+  flush();
+  const joining = chat.joinChannel();
+  chat.back();
+  result.resolve(yes());
+  await joining;
+  flush();
+  assert.deepEqual(reads, ["talk.channels"]);
+  assert.equal(chat.openChannel(), null);
+  chat.dispose();
+});
+
+test("a late chat send cannot report to the next person or clear their text", async () => {
+  const answer = pending();
+  let session = "first";
+  const chat = chats(() => answer.promise, { token: () => session });
+  chat.setCurrent(person);
+  flush();
+  chat.setDraft("hello");
+  flush();
+  const posting = chat.post();
+  session = "second";
+  chat.state.forgetChats();
+  flush();
+  chat.setCurrent(person);
+  flush();
+  chat.setDraft("hello");
+  flush();
+  answer.resolve(no);
+  await posting;
+  flush();
+  assert.equal(chat.draft(), "hello");
+  assert.equal(chat.refused(), null);
+  assert.deepEqual(chat.alerts, []);
+  chat.dispose();
 });

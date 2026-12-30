@@ -83,6 +83,9 @@ export type RenderContext = {
   /** The surface drawn right now, so a box can tell whether it is still on
    *  the screen it was drawn for. */
   surface: () => string | null;
+  /** The tables currently asking for a search or showing saved filters. */
+  searchBoxes: Map<string, symbol>;
+  filterLists: Set<() => Promise<void>>;
   /** What was typed into the list under this key, while its screen is open. */
   searchText: (key: string) => string | undefined;
   setSearchText: (key: string, text: string) => void;
@@ -1693,7 +1696,7 @@ function Conversation(props: Props): JSX.Element {
       tell: tell(),
     });
     setSending(false);
-    if (sent && !left && record() === about) {
+    if (sent && record() === about) {
       // Every edit makes a new draft, even when the words are identical.
       if (compose() === wrote) {
         props.ctx.setDraft(composeKey, {});
@@ -1705,14 +1708,15 @@ function Conversation(props: Props): JSX.Element {
 
   const takeBack = async (id: string): Promise<void> => {
     setAsking(null);
-    if (await props.ctx.send("talk.take_back", { id }) && !left) props.ctx.refresh();
+    const about = record();
+    if (await props.ctx.send("talk.take_back", { id }) && record() === about) props.ctx.refresh();
   };
 
   const reactOn = async (message: string, emoji: string): Promise<void> => {
     const kind = typeof p().kind === "string" ? p().kind : "";
     const id = record();
     if (kind === "" || typeof id !== "string") return;
-    if (await props.ctx.send("talk.react_on", { kind, id, message, emoji }) && !left) props.ctx.refresh();
+    if (await props.ctx.send("talk.react_on", { kind, id, message, emoji }) && record() === id) props.ctx.refresh();
   };
 
   const toggle = (person: string): void => {

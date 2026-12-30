@@ -8,7 +8,7 @@
 // detached the element a person was aiming at.
 
 import { For, Show, untrack } from "@solidjs/web";
-import { createSignal, onCleanup } from "solid-js";
+import { createSignal } from "solid-js";
 import { toServer } from "./door";
 import { t } from "./i18n";
 import { request } from "./request";
@@ -27,8 +27,6 @@ export function CompanySwitcher(props: { onSwitched?: () => void }) {
   let confirmed = untrack(current);
   let last = "";
   let switching = false;
-  let left = false;
-  onCleanup(() => { left = true; });
   async function choose(company: string): Promise<void> {
     if (!company) return;
     last = company;
@@ -38,7 +36,7 @@ export function CompanySwitcher(props: { onSwitched?: () => void }) {
     switching = true;
     try {
       const before = confirmed;
-      while (!left && token() === session && last !== confirmed) {
+      while (token() === session && last !== confirmed) {
         const company = last;
         const outcome = await switchedCompany(company, confirmed, () =>
           request(toServer("/api/v1/action"), {
@@ -54,7 +52,7 @@ export function CompanySwitcher(props: { onSwitched?: () => void }) {
         confirmed = outcome.current;
         if (company === last) break;
       }
-      if (left || token() !== session) return;
+      if (token() !== session) return;
       setCurrent(confirmed);
       if (confirmed !== before) props.onSwitched?.();
     } finally {

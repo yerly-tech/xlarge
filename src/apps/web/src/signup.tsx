@@ -228,8 +228,8 @@ function Form(props: { about: About }): JSX.Element {
       // list's, and a price on this request is ignored.
       ...(props.about.plans ? { apps: apps(), language: language() } : {}),
     });
-    if (answer && !left && address === email()) {
-      setSent(true);
+    if (answer) {
+      if (!left && address === email()) setSent(true);
       setSaid({ code: "sign_up.page.sent", params: { email: address, minutes: String(answer.minutes ?? "") } });
     }
   }

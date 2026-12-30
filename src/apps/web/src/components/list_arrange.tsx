@@ -6,6 +6,7 @@ import { createSignal, onCleanup, untrack } from "solid-js";
 import { For, Show, type JSX } from "@solidjs/web";
 import { refusalText } from "../i18n";
 import { Icon } from "../icons";
+import { token } from "../session";
 import { minorUnits, workspace } from "../workspace";
 import { type RenderContext } from "../renderer";
 import { type Column } from "./table";
@@ -169,22 +170,39 @@ function ListArrange(props: {
   };
   let arranging = 0;
   let reading = 0;
-  let left = false;
+  const session = token();
+  const context = untrack(() => props.ctx);
+  const surface = untrack(context.surface);
   onCleanup(() => {
-    left = true;
+    context.filterLists.delete(load);
     arranging++;
     reading++;
   });
   const load = async () => {
     const turn = ++reading;
-    const surface = props.ctx.surface();
     if (!surface) return;
     const { answer } = await props.ctx.ask("filters.read", { surface });
     if (turn === reading) setKept(asFilters(answer?.filters));
   };
+  context.filterLists.add(load);
   untrack(() => {
     void load();
   });
+  // A write can finish after the list has been drawn again.
+  const saved = (refused?: { code: string }) => {
+    if (session !== token()) return false;
+    const here = context.filterLists.has(load);
+    if (refused) {
+      if (here) setFault(refused.code);
+      else context.tell(refused);
+      return false;
+    }
+    if (here) setFault("");
+    if (surface === context.surface()) {
+      for (const read of context.filterLists) void read();
+    }
+    return true;
+  };
   const show = (rows: GroupRow[] | null, part: boolean) => {
     setGroups(rows);
     if (rows != null) {
@@ -297,7 +315,6 @@ function ListArrange(props: {
     void apply(by, asked);
   };
   const save = async () => {
-    const surface = props.ctx.surface();
     const name = filterName().trim();
     if (!surface || !name) return;
     const spec: Record<string, unknown> = {};
@@ -309,40 +326,20 @@ function ListArrange(props: {
       spec.pivot = { row: rowField(), column: columnField(), measure: measure() };
     }
     const { refused } = await props.ctx.ask("filters.save", { surface, name, spec });
-    if (left) return;
-    if (refused) {
-      setFault(refused.code);
-      return;
-    }
-    setFault("");
-    if (filterName().trim() === name) setFilterName("");
-    await load();
+    if (saved(refused) && filterName().trim() === name) setFilterName("");
   };
   const chosenRow = () => kept().find((row) => row.id === chosen());
   const publish = async () => {
     const found = chosenRow();
     if (!found) return;
     const { refused } = await props.ctx.ask("filters.publish", { id: found.id, version: found.version });
-    if (left) return;
-    if (refused) {
-      setFault(refused.code);
-      return;
-    }
-    setFault("");
-    await load();
+    saved(refused);
   };
   const drop = async () => {
     const found = chosenRow();
     if (!found) return;
     const { refused } = await props.ctx.ask("filters.drop", { id: found.id, version: found.version });
-    if (left) return;
-    if (refused) {
-      setFault(refused.code);
-      return;
-    }
-    setFault("");
-    if (chosen() === found.id) setChosen("");
-    await load();
+    if (saved(refused) && chosen() === found.id) setChosen("");
   };
   const labelOf = (field: string) => {
     const column = props.columns().find((each) => each.field === field);
