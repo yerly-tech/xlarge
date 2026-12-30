@@ -17,12 +17,12 @@ Bir müşteriye, kendi numunelerini, raporlarını, tekliflerini, faturalarını
 
 ## Bilmeniz gerekenler
 - Müşteri **PDF olarak indir** seçeneğiyle raporun en son yayımlanan sürümünü, laboratuvarın yayımladığı dosyanın aynısı olarak alır. Dosya adında rapor numarası ve revizyon numarası yer alır. Henüz rapor yayımlanmadıysa numune sayfasında bunu belirten bir mesaj görünür.
-- Hesabım, müşterinin siparişlerini ve her birinin gönderilip gönderilmediğini, bir de adreslerini listeler. Müşteri adres ekleyebilir, birini değiştirebilir ve birini varsayılan yapabilir. Teklifler ve faturalar kendi sayfalarında kalır.
+- **Hesabım** ekranında siparişler, teslimat durumu ve adresler görünür. Müşteriler **Adres ekle** ile adres ekleyebilir. Adresi değiştirmek veya varsayılan yapmak için gereken bilgiler listede yok. **Teklifleriniz** ve **Faturalarınız** ayrı ekranlardır.
 - Bağlantı yalnız bir kez gösterilir, sonra yeniden gösterilemez. Kaybolursa yeni bir bağlantı verin.
-- Her müşterinin tek bir geçerli bağlantısı olur. Yenisi verildiğinde eskisi geri alınır ve onunla açılmış sayfalar kapanır.
+- Her şirkette müşteri başına tek bir etkin bağlantı olabilir. Yeni bağlantı eskisinin yerini alır ve eski bağlantıdan erişimi sonlandırır.
 - Bağlantı doksan gün geçerlidir; sonra yenisini verin.
 - Geri alınan bağlantı tabloda kalır, silinmez.
 - Bağlantıyla açılan sayfa sekiz saat açık kalır ve laboratuvarın başka hiçbir ekranını göstermez.
 - Bağlantı vermek ve geri almak için müşterilere portal bağlantısı verme yetkisi gerekir.
-- Müşteriyle paylaşılan bir proje, görevlerini ve kaçının bittiğini gösterir. Saat ücreti ve yazılan saatler o sayfada durmaz.
+- Paylaşılan projeler henüz portal ekranlarında görünmüyor.
 - Müşteri portalı ya da Cariler yalnızca okunur durumdayken siteden kimse kayıt olamaz ve e-posta gönderilmez. Daha önce gönderilmiş bir bağlantı kullanılmış sayılmaz: uygulama yeniden açılınca, bir günlük süresi içinde yine çalışır.

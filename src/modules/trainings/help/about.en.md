@@ -9,13 +9,13 @@ asks = ["record that someone finished a training", "whose certificates expire so
 The **training catalogue** lists what people are trained in; **Trainings and certificates** records who completed which training, or holds which certificate, and when it expires.
 
 ## How to do it
-1. Open **Training catalogue** in the **Organisation** group and press **Add a training**: a **Code**, a **Title**, its **Kind**, the **Hours** and how many months it is **Good for** (empty if it never expires).
-2. Open **Trainings and certificates** and press **Record a training or certificate**: the **Person**, the **Training** (or, for a licence that is no training, the **Certificate** by name), the day **Completed**, and the **Certificate file**. The expiry is the day plus the training's months, unless you type another.
+1. Under **Organisation**, a manager or the owner can open **Training catalogue** and press **Add a training**. Enter **Code**, **Title** and **Kind**. Add **Hours** if known. Leave **Good for (months)** blank for no expiry.
+2. Under **Trainings and certificates**, press **Record a training or certificate**. Choose the **Person** and either select **Training** or enter the licence name under **Certificate (not a training)**. Enter **Completed** and attach the **Certificate file** if available. The training's validity sets the expiry unless you enter another date.
 3. **Standing** narrows the list to those **Due within 30 days**, **Expired** or **Valid**.
-4. Open **Badges** to add the workspace's badges and **Award a badge** to somebody, with a note.
+4. Under **Badges**, a manager or the owner can use **Add a badge** and **Award a badge**.
 
 ## Good to know
-- Thirty days before a certificate expires, and once it has, the person and their manager are told on their bell, once each.
-- A record is never changed: a wrong one is corrected by recording it again, which replaces the old.
+- The person and their manager are notified when expiry is within thirty days and again after expiry.
+- Recording it again adds another entry. There is no way to replace an incorrect record on screen yet.
 - A staff card shows the person's trainings, certificates and badges.
-- Somebody holds a badge once; a badge's new name shows on every award.
+- A person can hold the same badge only once.

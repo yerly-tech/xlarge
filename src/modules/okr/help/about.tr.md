@@ -6,10 +6,10 @@ title = "Hedefler ve anahtar sonuçlar: bir hedef nerede"
 screens = ["okr.list", "okr.objective", "okr.key_result"]
 asks = ["çeyrek için bir hedef koy", "hedefimizde ne kadar ilerledik", "bir anahtar sonucun bu haftaki değerini yaz"]
 +++
-**Hedef**, bir yılın ya da çeyreğin amacıdır ve bir **Sahibi** vardır. **Anahtar sonuçlar** onu ölçer: her birinin bir **Başlangıç**, bir **Hedef değer** ve **Şimdi** değeri vardır.
+Hedef bir yıl veya çeyrek için belirlenir. **Sahibi** seçimi isteğe bağlıdır. Her anahtar sonucun **Başlangıç**, **Hedef değer** ve **Şimdi** değerleri vardır.
 
 ## Nasıl yapılır
-1. **Organizasyon** grubunda **Hedefler**'i açıp **Yeni hedef**'e basın: ne olduğu, **Dönem** (2026 ya da 2026-Q4) ve **Sahibi**.
+1. **Kurumsal** grubunda **Hedefler**'i açıp **Yeni hedef**'e basın: ne olduğu, **Dönem** (2026 ya da 2026-Q4) ve **Sahibi**.
 2. Hedefte her ölçü için **Yeni anahtar sonuç**: **Başlangıç**, **Hedef değer** ve varsa **Şimdi** değeri.
 3. Bir anahtar sonucu açıp her ölçüldüğünde **Değer yaz**; her değer günüyle saklanır.
 4. Ulaşılınca **Ulaşıldı olarak işaretle** (erken olduysa **Yeniden etkin**) ya da **Arşivle**.

@@ -11,12 +11,11 @@ Alle, die sich anmelden, melden einen **Vorfall** — eine Verletzung, einen Bei
 ## So geht es
 1. Öffnen Sie **Vorfall melden** in der Gruppe **Tagesgeschäft** und drücken Sie **Melden**: die Art, **Wann**, die **Abteilung** und **Wo**, **Was geschah** und, wenn jemand verletzt wurde, **Wer verletzt wurde** und **Die Verletzung**, mit einem Foto. Er wird wie ISG-2026-0001 nummeriert, und die Führungskräfte erfahren es.
 2. Eine Führungskraft öffnet ihn unter **Vorfälle** (Gruppe **Qualität**) und drückt **Untersuchung beginnen**, mit der Person, die untersucht.
-3. Wer untersucht, drückt **Ursachen eintragen** und dann **Maßnahme hinzufügen** für alles, was richtigzustellen ist: jede wird ein Arbeitsauftrag an eine Person.
+3. Die untersuchende Person oder eine Führungskraft wählt **Ursachen eintragen**. Nutzt der Betrieb Arbeitsaufträge, legt **Maßnahme hinzufügen** jeweils einen an. Die Zuweisung an eine Person ist freiwillig.
 4. Sind alle Arbeitsaufträge abgeschlossen oder storniert, drückt eine Führungskraft **Abschließen**. **Wieder öffnen** holt ihn mit einem Grund zurück.
-5. Unter **Gefährdungsbeurteilung** trägt **Neue Gefährdung** eine Gefahr mit Wahrscheinlichkeit und Schwere von 1 bis 5 vor und nach ihren Maßnahmen ein, mit der verantwortlichen Person und wie oft sie überprüft wird. **Überprüfen** hält die Überprüfung fest und setzt die nächste einen Zeitraum weiter.
+5. Unter **Gefährdungsbeurteilung** bewertet eine Führungskraft oder der Inhaber mit **Neue Gefährdung** Wahrscheinlichkeit und Schwere vor und nach den Maßnahmen von 1 bis 5. Die verantwortliche Person oder eine Führungskraft kann mit **Überprüfen** die Prüfung erfassen und den nächsten Termin festlegen.
 
 ## Gut zu wissen
 - Wer wie verletzt wurde, sind Gesundheitsdaten. Nur die **Leser der Gesundheitsdaten** sehen sie: Personen, die der Inhaber unter **Gesundheitsdaten-Leser** (Gruppe **System**) einzeln benennt. Eine Führungskraft sieht sie nicht, der Inhaber nur, wenn er sich selbst benennt. Jede Benennung und Entfernung bleibt im Änderungsprotokoll; das Protokoll hält nie eine Verletzung, nur die Nummer des Vorfalls.
 - Solange niemand benannt ist, können die Angaben eingetragen werden, und niemand liest sie; der Vorfall sagt es.
-- Der Wert einer Gefährdung ist Wahrscheinlichkeit mal Schwere: bis 4 niedrig, bis 12 mittel, darüber hoch. Eine Woche vor der Überprüfung erfährt es die verantwortliche Person einmal über die Glocke.
-- Zahlen der Vorfälle nach Art und Monat zeigen nie einen Namen.
+- Der Wert ist Wahrscheinlichkeit mal Schwere. Bis 4 ist er niedrig, bis 12 mittel und darüber hoch. Wählen Sie unter **Überprüfung** die Option **Binnen einer Woche fällig** und klicken Sie auf **Anzeigen**. Überfällige Risiken sind enthalten. Die verantwortliche Person erhält eine Meldung je Termin.

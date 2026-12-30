@@ -13,7 +13,7 @@ Customer and supplier contracts are kept here with their dates, value and how th
 2. Fill in **Title**, **Counterparty**, **Kind** and **Starts**; if needed **Ends**, **Value**, **Currency**, **Renewal** and **Document with its wording**, and save. It opens as a **Draft**.
 3. Once signed, press **Put in force** on the contract's screen.
 4. When it runs out, press **Mark as expired**, and **Renew** if it is extended. If it ends early, press **Terminate**.
-5. To see the ones ending within thirty days, choose **Ending within 30 days** under **Ending soon** in the list and press **Show**.
+5. Under **Ending soon**, select **Ending within 30 days** and press **Show**. This includes contracts still in force past their end date.
 
 ## Good to know
 - A contract is a Draft, In force, Expired or Terminated. A step does not change its dates or value by itself.
@@ -21,4 +21,4 @@ Customer and supplier contracts are kept here with their dates, value and how th
 - Only a draft can be deleted, with **Throw the draft away**.
 - Only an Owner or a Manager can terminate a contract.
 - A partner's contracts are also listed on that partner's own screen.
-- Thirty days before a contract ends, the managers are warned.
+- Managers get a warning for contracts in force ending in 30 days or less, including overdue ones.

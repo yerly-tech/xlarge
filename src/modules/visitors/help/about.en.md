@@ -10,10 +10,10 @@ A **visit** is somebody coming: their **Name**, **Company**, **Purpose**, whom t
 
 ## How to do it
 1. Open **Visitors** in the **Organisation** group and press **Expect a visitor**.
-2. When they arrive, open the visit and **Check in**; whom they visit is told. When they leave, **Check out**. The times are the server's.
+2. Open the visit and press **Check in** on arrival and **Check out** on departure. The times are recorded automatically. Check-in alerts the host if someone else checks the visitor in.
 3. A visit that will not happen is cancelled with **Cancel the visit**, while it is expected.
 
 ## Good to know
 - **In the building** lists who has checked in and not out.
-- A visitor's name, company, purpose and note are erased at night the days set under **How long visitors are kept** after their day (90 unless the owner says otherwise, 180 at most).
+- The nightly cleanup skips visitors still in the building. It clears the name, company, purpose and note once the expected day is more than 90 days past. The owner can change this under **How long visitors are kept** (maximum 180 days).
 - No copy of an identity card is taken, nor its number.

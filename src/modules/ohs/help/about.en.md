@@ -11,12 +11,11 @@ Anybody who signs in reports an **incident** — an injury, a near miss or damag
 ## How to do it
 1. Open **Report an incident** in the **Daily work** group and press **Report**: what kind, **When**, the **Department** and **Where**, **What happened**, and, if somebody was hurt, **Who was hurt** and **The injury**, with a photo. It is numbered like ISG-2026-0001 and the managers are told.
 2. A manager opens it in **Incidents** (the **Quality** group) and presses **Start the investigation**, naming who investigates.
-3. The investigator presses **Write the causes**, then **Add an action** for each thing to put right: each becomes a work order given to a person.
+3. The investigator or a manager chooses **Write the causes**. If the business uses work orders, **Add an action** opens one for each action. Assigning a person is optional.
 4. When every action's work order is closed or cancelled, a manager presses **Close**. **Reopen** brings it back, with a reason.
-5. In **Risk register**, **New risk** writes a hazard with its likelihood and severity from 1 to 5 before and after its controls, its owner and how often it is reviewed. **Review** keeps the review and moves the next one a cycle on.
+5. In **Risk register**, a manager or the owner uses **New risk** to rate likelihood and severity from 1 to 5 before and after controls. The risk owner or a manager can press **Review** to record the review and set the next date.
 
 ## Good to know
 - Who was hurt and how is health data. Only the **health readers** see it: people the owner names one by one in **Health readers** (the **System** group). A manager does not see it, nor does the owner unless they name themself. Every name added or taken off is kept in the record of changes; the record never holds anybody's injury, only the incident's number.
 - While nobody is named, the details can be written and nobody reads them; the incident says so.
-- A risk's score is likelihood times severity: low up to 4, medium up to 12, high above. A week before its review the owner is told on their bell, once.
-- Counts of incidents by kind and month never show a name.
+- Scores are likelihood times severity. Low is up to 4, medium up to 12 and high above 12. Under **Review**, select **Due within a week** and press **Show**. Overdue risks are included. The risk owner gets one alert per due date.

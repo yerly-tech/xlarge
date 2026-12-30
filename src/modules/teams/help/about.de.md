@@ -4,9 +4,9 @@ module = "teams"
 lang = "de"
 title = "Teams: Menschen, die zusammenarbeiten, mit einer Leitung"
 screens = ["teams.list", "teams.team"]
-asks = ["ein Team anlegen", "wer ist in der Nachtschicht", "jemanden einem Team hinzufügen"]
+asks = ["ein Team anlegen", "wer ist im Team", "jemanden einem Team hinzufügen"]
 +++
-Ein **Team** ist eine Gruppe von Personen, die sich anmelden, mit einer **Leitung**. Eine Veranstaltung oder ein Auftrag kann für ein Team sein.
+Ein Team besteht aus Personen, die sich anmelden. Die **Leitung** ist optional. Eine Führungskraft oder der Inhaber kann Teams anlegen und ändern. Öffnen Sie ein Team, um die Mitglieder zu sehen.
 
 ## So geht es
 1. Öffnen Sie **Teams** in der Gruppe **Organisation** und drücken Sie **Neues Team**. Geben Sie einen **Name** und, wenn Sie möchten, eine **Leitung** an und drücken Sie **Neues Team**.

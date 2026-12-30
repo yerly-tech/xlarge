@@ -2,14 +2,10 @@
 id = "lunch.about"
 module = "lunch"
 lang = "en"
-title = "Lunch orders"
+title = "Today’s lunch and balance"
 screens = ["lunch.day"]
-asks = ["how do I order lunch", "who is the lunch supplier", "what is my lunch balance"]
+asks = ["what is for lunch today", "where is my lunch balance", "can I order lunch"]
 +++
-The lunch screen shows the day's menu, each dish with its price in kuruş.
+Open **Lunch** to see today's dishes, prices and your balance in kuruş.
 
-1. Choose the dishes you want and confirm before the cut-off time.
-2. Your balance is charged when the order is placed.
-3. Cancel before the cut-off and the balance comes back.
-
-A workspace admin writes the menu, sets the cut-off, tops up balances and sends the day's order to the supplier after the cut-off.
+Ordering, cancelling and managing lunch are not on the screens yet.

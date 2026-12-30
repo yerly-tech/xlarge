@@ -6,10 +6,10 @@ title = "Sadakat nasıl işler"
 screens = ["loyalty.programs", "loyalty.cards", "loyalty.codes"]
 asks = ["müşteri puanı nasıl kazanır", "hediye kartı nasıl verilir", "kod nerede kullanılır"]
 +++
-Bir sadakat programı müşteriye ne verileceğini söyler: her kuruş için puan, alınan miktara karşılık bedava miktar, yüzde indirim, hediye kartı veya e-cüzdan bakiyesi.
+**Sadakat programları** ekranında **Program ekle** düğmesine basın. Hediye kartı için **Hediye kartı** seçin.
 
-Müşteri katılınca **Sadakat kartları** ekranından kart ver. Puan kartı müşteriyi izler ve onaylanan her siparişte, tamamlanan her kasa satışında kazanır. Hediye kartı veya e-cüzdan tam kuruşla yüklenir ve kasada öder.
+**Sadakat kartları** ekranında **Kart ver** düğmesine basın. **Kod** girip **Program** seçin. **Kart türü** programla aynı olmalıdır. Hediye kartı veya e-cüzdan için başlangıç bakiyesini tam kuruş olarak girin. Ekrandan henüz ek yükleme yapılamıyor.
 
-Kampanya başlarken **Sadakat kodları** ekranından kod ver. Bir kez denilen kod bir kez harcanır: iki kasa aynı anda bassa bile veritabanı ikinci kullanımı reddeder.
+Puan kartı için müşteriyi seçin. Müşterinin onaylanan siparişleri ve tamamlanan kasa satışları o şirketteki en eski etkin puan kartına puan kazandırır.
 
-Kodu teklifte, siparişte veya kasa satışında `loyalty.apply` ile sun. İndirimi belgenin kendi modülü yazar, kartın geçmişi ne olduğunu tutar.
+**Sadakat kodları** ekranında **Kod ver** düğmesine basın. **Yalnız bir kez** işaretli kod tek kullanımlıktır. Açık kasa satışında kodu veya bakiyeli kartın kodunu girip **Uygula** düğmesine basın.

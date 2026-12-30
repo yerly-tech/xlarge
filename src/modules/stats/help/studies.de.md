@@ -9,10 +9,10 @@ asks = ["eine Messsystemanalyse öffnen", "einen Fähigkeitsindex lesen", "die E
 Eine **Messsystemanalyse** misst dieselben Teile, von denselben Prüfern, mehr als einmal. Eine **Fähigkeitsstudie** vergleicht ein Merkmal mit seinen Grenzen. Ein **Versuch** ist ein volles Faktoriell: jede Kombination der Faktoren, gleich oft.
 
 ## So geht es
-1. **Studie öffnen** drücken. Einen Messwert je Zeile schreiben: Prüfer, Teil, Wiederholung, Wert. Zum Beispiel `A, 1, 1, 0.29`.
-2. Die Studie öffnen. %GRR und die Zahl der unterscheidbaren Kategorien lesen. Unter 10 ist annehmbar, bis 30 bedingt, darüber nicht.
-3. Für die Fähigkeit die Grenzen schreiben und einen Wert je Zeile. Cp, Cpk, Pp, Ppk und das Histogramm lesen.
-4. Für einen Versuch die Faktoren schreiben, etwa `A, B, C`, und einen Lauf je Zeile: die Antwort, dann −1 oder 1 je Faktor. Mittelwert und Effekte lesen.
+1. Wählen Sie unter **Messsystemanalysen** die Schaltfläche **Studie öffnen**. Geben Sie **Name** und **Merkmal** ein. Schreiben Sie je Zeile Prüfer, Teil, Wiederholung und Wert, etwa A, 1, 1, 0.29. Verwenden Sie für jeden Prüfer und jedes Teil dieselben Wiederholungen.
+2. Öffnen Sie die Studie. Für **%GRR** gilt unter 10 als annehmbar, 10 bis 30 als bedingt annehmbar und über 30 als nicht annehmbar. **Unterschiedbare Kategorien** ist eine eigene Anzahl.
+3. Klicken Sie unter **Prozessfähigkeit** auf **Fähigkeitsstudie öffnen**. Geben Sie Name, Merkmal, mindestens eine Grenze und je Zeile einen Messwert ein. Öffnen Sie die Studie für Cpk, Ppk und das Histogramm. Cp und Pp brauchen beide Grenzen.
+4. Klicken Sie unter **Faktorielle Versuche** auf **Versuch öffnen**. Geben Sie einen Namen und die Faktoren ein, etwa A, B, C. Schreiben Sie je Zeile die Antwort und dann jede Faktorstufe (-1 oder 1), durch Kommas getrennt. Öffnen Sie den Versuch für Mittelwert und Effekte.
 
 ## Gut zu wissen
 - Die Zahlen werden berechnet, wenn Sie die Studie öffnen. Sie werden nicht gespeichert.

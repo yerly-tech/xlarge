@@ -6,7 +6,7 @@ title = "Ziele und Schlüsselergebnisse: wo ein Ziel steht"
 screens = ["okr.list", "okr.objective", "okr.key_result"]
 asks = ["ein Ziel für das Quartal setzen", "wie weit sind wir mit unserem Ziel", "den Wert dieser Woche für ein Schlüsselergebnis erfassen"]
 +++
-Ein **Ziel** gilt für ein Jahr oder ein Quartal und hat jemanden, der **Verantwortlich** ist. Seine **Schlüsselergebnisse** messen es: jedes hat einen **Start**, einen **Zielwert** und den Wert **Jetzt**.
+Ein Ziel gilt für ein Jahr oder Quartal. **Verantwortlich** ist optional. Jedes Schlüsselergebnis hat einen **Start**, einen **Zielwert** und den Wert **Jetzt**.
 
 ## So geht es
 1. Öffnen Sie **Ziele** in der Gruppe **Organisation** und klicken Sie auf **Neues Ziel**: was es ist, der **Zeitraum** (2026 oder 2026-Q4) und wer **Verantwortlich** ist.

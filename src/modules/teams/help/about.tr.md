@@ -4,9 +4,9 @@ module = "teams"
 lang = "tr"
 title = "Ekipler: birlikte çalışan kişiler ve liderleri"
 screens = ["teams.list", "teams.team"]
-asks = ["ekip kurmak", "gece vardiyasında kimler var", "birini ekibe eklemek"]
+asks = ["ekip kurmak", "ekipte kimler var", "birini ekibe eklemek"]
 +++
-**Ekip**, oturum açan kişilerden oluşan ve bir **Lider**i olan bir gruptur. Bir etkinlik ya da bir iş bir ekip için olabilir.
+Ekip, oturum açan kişilerden oluşur. **Lider** seçimi isteğe bağlıdır. Yönetici veya çalışma alanı sahibi ekip kurabilir ve değiştirebilir. Üyeleri görmek için ekibi açın.
 
 ## Nasıl yapılır
 1. **Kurumsal** grubundan **Ekipler**'i açın ve **Yeni ekip**'e basın. Bir **Ad** ve isterseniz bir **Lider** verip **Yeni ekip**'e basın.

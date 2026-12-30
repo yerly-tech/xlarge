@@ -2,14 +2,10 @@
 id = "lunch.about"
 module = "lunch"
 lang = "tr"
-title = "Yemek siparişleri"
+title = "Bugünün menüsü ve yemek bakiyesi"
 screens = ["lunch.day"]
-asks = ["yemek nasıl sipariş ederim", "yemek tedarikçisi kim", "yemek bakiyem ne"]
+asks = ["bugün yemekte ne var", "yemek bakiyemi nerede görürüm", "yemek siparişi verebilir miyim"]
 +++
-Yemek ekranı günün menüsünü, her yemeğin kuruş cinsinden fiyatıyla gösterir.
+Günün yemeklerini, fiyatlarını ve kuruş cinsinden bakiyenizi görmek için **Yemek** ekranını açın.
 
-1. İstediğiniz yemekleri seçin ve kesim saatinden önce onaylayın.
-2. Sipariş verildiğinde bakiyenizden düşülür.
-3. Kesim saatinden önce iptal ederseniz bakiye geri gelir.
-
-Çalışma alanı yöneticisi menüyü yazar, kesim saatini ayarlar, bakiye yükler ve kesim saatinden sonra günün siparişini tedarikçiye gönderir.
+Ekranlarda henüz sipariş verme, iptal ve yemek yönetimi yok.

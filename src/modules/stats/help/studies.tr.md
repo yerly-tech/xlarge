@@ -9,10 +9,10 @@ asks = ["ölçüm çalışması açmak", "yeterlilik göstergesini okumak", "bir
 Bir **ölçüm çalışması** aynı parçaları, aynı operatörlerle, birden çok kez ölçer. Bir **yeterlilik çalışması** bir özelliği sınırlarıyla karşılaştırır. Bir **deney** tam faktöriyeldir: faktörlerin her kombinasyonu, aynı sayıda.
 
 ## Nasıl yapılır
-1. **Çalışma aç** düğmesine basın. Her satıra bir okuma yazın: operatör, parça, tekrar, değer. Örneğin `A, 1, 1, 0.29`.
-2. Çalışmayı açın. %GRR değerini ve ayrı kategori sayısını okuyun. 10'un altı kabul, 30'a kadar koşullu, üstü kabul edilmez.
-3. Yeterlilik için sınırları yazın ve her satıra bir değer. Cp, Cpk, Pp, Ppk ve histogramı okuyun.
-4. Deney için faktörleri yazın, örneğin `A, B, C`, ve her satıra bir koşu: yanıt, sonra her faktör için −1 ya da 1. Ortalamayı ve etkileri okuyun.
+1. **Ölçüm çalışmaları** altında **Çalışma aç**'a basın. **Ad** ve **Özellik** girin. Her satıra sırasıyla operatör, parça, tekrar ve değeri yazın. Örneğin A, 1, 1, 0.29. Her operatör ve parça için aynı tekrarları kullanın.
+2. Çalışmayı açın. Sınırlar **%GRR** için geçerlidir. 10'un altı kabul edilir, 10 ile 30 arası koşullu kabul edilir, 30'un üstü kabul edilmez. **Ayrı kategori** ayrı bir sayıdır.
+3. **Proses yeterliliği** altında **Yeterlilik çalışması aç**'a basın. Adı, özelliği, en az bir sınırı ve her satıra bir ölçüm değeri girin. Cpk, Ppk ve histogram için çalışmayı açın. Cp ve Pp için iki sınır da gerekir.
+4. **Faktöriyel deneyler** altında **Deney aç**'a basın. Adı ve faktörleri girin, örneğin A, B, C. Her satıra önce yanıtı, sonra her faktörün düzeyini (-1 veya 1) virgülle ayırarak yazın. Ortalama ve etkileri görmek için deneyi açın.
 
 ## Bilmekte yarar var
 - Rakamlar çalışmayı açtığınızda hesaplanır. Saklanmaz.

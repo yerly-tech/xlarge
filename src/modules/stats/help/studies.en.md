@@ -9,10 +9,10 @@ asks = ["open a gauge study", "read a capability index", "read a factorial's eff
 A **gauge study** measures the same parts, by the same operators, more than once. A **capability study** compares a characteristic with its limits. An **experiment** is a full factorial: every combination of the factors, the same number of times.
 
 ## How to do it
-1. Press **Open a study**. Write one reading on each line: operator, part, repeat, value. Such as `A, 1, 1, 0.29`.
-2. Open the study. Read %GRR and the number of distinct categories. Under 10 is acceptable, up to 30 is conditional, and above that is not.
-3. For capability, write the limits and one value on each line. Read Cp, Cpk, Pp, Ppk and the histogram.
-4. For an experiment, write the factors, such as `A, B, C`, and one run on each line: the response, then −1 or 1 for each factor. Read the mean and the effects.
+1. Under **Gauge studies**, press **Open a study**. Enter **Name** and **Characteristic**. Give one reading per line in this order — operator, part, repeat, value. For example, A, 1, 1, 0.29. Use the same repeats for each operator and part.
+2. Open the study. The limits apply to **%GRR**. Below 10 is acceptable, 10 to 30 conditional and above 30 unacceptable. **Distinct categories** is a separate count.
+3. Under **Process capability**, press **Open a capability study**. Enter the name, characteristic, at least one limit and one value per line. Open the study for Cpk, Ppk and the histogram. Cp and Pp need both limits.
+4. Under **Factorial experiments**, press **Open an experiment**. Enter a name and the factors, for example A, B, C. Enter one run per line, with commas between the response and each factor level (-1 or 1). Open the experiment for the mean and effects.
 
 ## Good to know
 - The figures are worked out when you open the study. They are not stored.
