@@ -276,6 +276,9 @@ pub async fn view(handle: &Handle, id: &str, today: &str) -> Result<OrderDeliver
                 line.kind.as_deref() == Some("stocked") && line.reserved < line.to_ship
             }),
         shippable: confirmed && !picks.is_empty(),
+        consignment: confirmed
+            && !picks.is_empty()
+            && crate::carriers::hired(handle, &order.id).await?.is_some(),
         draft: order.state == "draft",
         placed: order.state != "draft",
         deliveries: deliveries_of(handle, &order.id).await?,

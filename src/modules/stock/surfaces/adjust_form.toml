@@ -6,6 +6,15 @@ surface = "stock.adjust_form"
 title = "stock.title.adjust"
 profile = "full"
 
+[[reads]]
+action = "stock.levels"
+key = "tracking"
+with = { tracking = true }
+
+[[reads]]
+action = "products.variants"
+key = "products.variants"
+
 [[components]]
 id = "root"
 type = "Wizard"
@@ -29,6 +38,31 @@ input = "record"
 from = "products.list"
 show = "sku"
 value = "sku"
+checks = ["required"]
+
+[[components]]
+id = "variant"
+type = "Field"
+parent = "difference"
+field = "variant"
+label = "stock.field.variant"
+input = "record"
+from = "products.variants"
+show = "code"
+value = "id"
+when = "/tracking/{sku}/variant"
+
+[[components]]
+id = "lot"
+type = "Field"
+parent = "difference"
+field = "lot"
+label = "stock.field.lot"
+input = "text"
+scan = true
+example = "L-2026-001"
+checks = ["required"]
+when = "/tracking/{sku}/lot"
 
 [[components]]
 id = "from"
@@ -40,6 +74,7 @@ input = "record"
 from = "stock.locations"
 show = "label"
 value = "code"
+checks = ["required"]
 
 [[components]]
 id = "to"
@@ -51,6 +86,7 @@ input = "record"
 from = "stock.locations"
 show = "label"
 value = "code"
+checks = ["required"]
 
 [[components]]
 id = "qty"
@@ -60,6 +96,7 @@ field = "qty"
 label = "stock.field.qty"
 input = "decimal"
 example = "2"
+checks = ["required"]
 
 [[components]]
 id = "asked"

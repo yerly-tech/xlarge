@@ -22,7 +22,7 @@ Ein Angebot sagt einem Kunden Position für Position und in einer Währung, was 
 - Eine optionale Position steht auf dem Angebot und bleibt aus der Summe, bis Sie oder der Kunde sie hinzufügen. Der Auftrag übernimmt nur die Positionen, die in der Summe stehen.
 - Eine Angebotsvorlage füllt die Positionen eines Entwurfs. Notiz und Gültigkeitstage werden nur übernommen, wenn sie auf dem Angebot noch leer sind.
 - Zusätzliche PDF-Seiten, die auf einem Entwurf hochgeladen werden, werden in der gesetzten Reihenfolge an das gedruckte Angebot angehängt. Ein gesendetes Angebot behält die Seiten, die es hatte.
-- Um ein gesendetes oder abgelehntes Angebot zu ändern, klicken Sie auf **Überarbeiten**: Ein neuer Entwurf entsteht, das alte wird **Überarbeitet**. Ein angenommenes wird nicht überarbeitet.
+- **Überarbeiten** öffnet einen neuen Entwurf. Ein gesendetes Angebot erhält den Status **Überarbeitet**. Ein abgelehntes bleibt **Abgelehnt**. Angenommene Angebote lassen sich nicht überarbeiten.
 - Bei einer Annahme werden Inhaber und Manager benachrichtigt; **Auftrag anlegen** macht daraus einmal einen Kundenauftrag.
 - Ein Verkaufsteam, mit Leitung und Mitgliedern, kann auf dem Angebot stehen. Der Angebotsbildschirm zeigt den Namen des Teams.
 - Die Marge einer Position ist ihr Netto abzüglich der Kosten, eine ganze Zahl der kleinsten Währungseinheit. Ohne Kosten, oder bei einem Angebot in einer anderen Währung, steht Unbekannt, nie 0. Null heißt, die Position wurde zum Einstand verkauft.

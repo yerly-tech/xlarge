@@ -430,6 +430,14 @@ boxes = "{boxes}"
         serde_json::json!({ "@path": "/inputs" }),
         "a form names the read as a path into the data model"
     );
+    let grouped = format!("{}\nboxes_field = 'readings'", screen("/inputs"));
+    let def = SurfaceDef::parse(&grouped).unwrap();
+    def.validate().unwrap();
+    assert_eq!(components_of(&def)[0].properties["boxesField"], "readings");
+    assert!(
+        refused(&grouped.replace("boxes_field = 'readings'", "boxes_field = ''"))
+            .contains("field name")
+    );
     let complaint = refused(&screen("/nowhere"));
     assert!(complaint.contains("fills only"), "{complaint}");
     assert!(complaint.contains("/nowhere"), "{complaint}");

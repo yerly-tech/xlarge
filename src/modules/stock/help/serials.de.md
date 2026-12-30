@@ -3,19 +3,12 @@ id = "stock.serials"
 module = "stock"
 lang = "de"
 title = "Seriennummern"
-screens = ["stock.lot"]
+screens = ["stock.lot", "stock.receive"]
 asks = ["wie führe ich ein Produkt nach Seriennummer", "warum wird eine Seriennummer abgelehnt", "wie nehme ich Einheiten mit Seriennummern an"]
 +++
-Ein nach Seriennummer geführtes Produkt hat für jede Einheit eine Seriennummer, und eine Seriennummer liegt höchstens in einem Regal.
+Jede Einheit hat eine eigene Seriennummer. Die Seriennummernverfolgung lässt sich hier noch nicht einschalten. Auch mehrere Seriennummern auf einmal lassen sich noch nicht erfassen.
 
-## Ein Produkt nach Seriennummer führen
-1. Entscheiden Sie es, bevor das Produkt zum ersten Mal angenommen wird, oder wenn jede Einheit in den Regalen schon ihre eigene Seriennummer hat.
-2. Ein nach Seriennummer geführtes Produkt wird auch in Chargen geführt: Jede Seriennummer ist eine Charge von einer Einheit.
-
-## Einheiten annehmen
-1. Nehmen Sie die Einheiten mit einer Seriennummer je Zeile an, getippt, eingefügt oder gescannt: Drei Einheiten verlangen drei Seriennummern.
-2. Eine Seriennummer, die schon in einem Regal liegt, wird abgelehnt, wo immer sie liegt.
-
-## Gut zu wissen
-- Ein nach Seriennummer geführtes Produkt bewegt sich Stück für Stück.
-- Eine Seriennummer zu scannen öffnet die Seite ihrer Charge: wo sie ist, ihre Tage und woraus sie gefertigt wurde.
+## Eine Einheit annehmen
+1. Geben Sie im **Wareneingang** die Menge 1 ein.
+2. Tragen Sie die Seriennummer unter **Charge** ein. Der **Wareneingang** nimmt nur eine bereits erfasste Nummer an, und keine, die schon in einem Regal liegt.
+3. Ist die Nummer neu, nehmen Sie die Einheit über die Zeile der Bestellung an und tragen die Nummer unter **Lieferantencharge** ein.

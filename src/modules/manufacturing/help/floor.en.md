@@ -19,4 +19,4 @@ A **run** is an order's work on a work centre, from the moment it starts to the 
 ## Good to know
 - A centre's planned minutes are its minutes a day over the period's weekdays.
 - The state log is never changed or deleted; a mistake is put right by writing the state again.
-- The reasons are the owner's, in **Down time and scrap reasons**: five come with the workspace, others are added and put away.
+- Each company has its own reasons. A manager or the owner can add or archive reasons under **System**, **Down time and scrap reasons**.

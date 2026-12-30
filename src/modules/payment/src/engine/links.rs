@@ -3,12 +3,17 @@
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_module_invoice::published::{InvoiceToPay, invoice_to_pay};
 use xlarge_platform::company::{READ_AND, bound};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::{AppError, Result};
 
 use super::rows::enabled;
 use super::{Attempt, Standing, begin, existing_document, load, minor_of};
+
+fn invoice_due(invoice: &InvoiceToPay) -> bool {
+    invoice.issued && invoice.open > Decimal::ZERO
+}
 
 /// The pay link for one quote or invoice. The amount is what is still owed,
 /// in that document's currency. A link already opened is returned as it is.
@@ -37,9 +42,8 @@ pub async fn open_link(
         }
         (quote.currency, quote.places, quote.gross)
     } else {
-        let invoice =
-            xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), document_id).await?;
-        if !invoice.issued || invoice.open <= Decimal::ZERO {
+        let invoice = invoice_to_pay(ctx.handle(), document_id).await?;
+        if !invoice_due(&invoice) {
             return Err(AppError::new("payment.nothing_due"));
         }
         (invoice.currency, invoice.places, invoice.open)
@@ -150,7 +154,7 @@ async fn viewed(ctx: &Ctx, row: Row) -> Result<LinkView> {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Offers {
     /// PayTR is on, and this document has no payment yet. A quote is one its
-    /// customer was sent and has not said no to.
+    /// customer was sent and has not said no to. An invoice still has money due.
     pub paytr: bool,
 }
 
@@ -162,7 +166,15 @@ pub async fn offers(ctx: &Ctx, input: &serde_json::Value) -> Result<Offers> {
     };
     let paytr = enabled(ctx.handle(), "paytr").await?
         && existing_document(ctx.handle(), &kind, &id).await?.is_none()
-        && (kind != "quote" || quote_stands(ctx, &id).await?);
+        && if kind == "quote" {
+            quote_stands(ctx, &id).await?
+        } else {
+            match invoice_to_pay(ctx.handle(), &id).await {
+                Ok(invoice) => invoice_due(&invoice),
+                Err(err) if err.status == 404 => false,
+                Err(err) => return Err(err),
+            }
+        };
     Ok(Offers { paytr })
 }
 
@@ -184,7 +196,7 @@ pub async fn open_paytr_link(ctx: &Ctx, id: &str) -> Result<Attempt> {
 /// Which of the two documents this id is. One that is neither, or is another
 /// company's, is refused as the quote that is not there.
 pub(crate) async fn kind_on_screen(ctx: &Ctx, id: &str) -> Result<&'static str> {
-    match xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), id).await {
+    match invoice_to_pay(ctx.handle(), id).await {
         Ok(_) => return Ok("invoice"),
         Err(err) if err.status == 404 => {}
         Err(err) => return Err(err),

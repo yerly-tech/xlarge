@@ -22,4 +22,4 @@ Giving stock out moves a product from one place to another: from a shelf to prod
 - An expired batch is not issued to production or to a customer; it can still be scrapped.
 - Stock reaches or leaves the stocktake place only through an approved stocktake difference. A service has no stock.
 - A recorded movement never changes; correct a wrong one with a new movement the other way.
-- Give a product a **Reorder point** on the **Stock** card of its screen, and the managers are told each day it is at or below it.
+- Set the **Reorder point** under **Stock** on the product. Managers get one alert when stock reaches or falls below it. They get another only after stock rises above it and falls again.

@@ -1,0 +1,1 @@
+- Updated Turkish, English and German help for stock, purchasing, manufacturing, repairs, counter sales, sales orders, quotes, invoices and payments. The steps now match the controls and explain when a choice is unavailable.

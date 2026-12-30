@@ -6,12 +6,12 @@ title = "Planlama: bitmeden neyin üretileceği ya da alınacağı"
 screens = ["manufacturing.planning"]
 asks = ["ne sipariş etmeliyiz", "kitten ne kadar üretmeli", "emniyet stoku belirlemek", "bu ürün neden öneriliyor"]
 +++
-**Planlama**, yeniden sipariş noktası olan her ürüne bakar ve şimdi neyin üretileceğini ya da alınacağını söyler: eldeki ve yoldaki miktarı noktanın altında olanlar.
+**Planlama** ekranını yöneticiler ve çalışma alanı sahibi açabilir. Eldeki ve yoldaki toplam miktar yeniden sipariş noktasının altına düşünce ne üretileceğini veya alınacağını gösterir.
 
 ## Nasıl yapılır
-1. Ürünün stok kartında **yeniden sipariş noktası**'nı verin.
-2. **Ana iş süreçleri** grubundan **Planlama**'da bir ürün için **Planlamayı ayarla**: noktanın üstündeki **Emniyet stoku**, önerinin yukarı yuvarlandığı **Parti katı**, ve **Üretilir** mi **Alınır** mı (aksini söylemedikçe etkin ürün ağacı olan üretilir).
-3. Öneriler, noktanın altındaki her ürünü hesabıyla listeler: eldeki, yoldaki, nokta, gereken (nokta artı emniyet, eksi eldeki ve yoldaki) ve önerilen (gerekenin kata yuvarlanmışı).
+1. Üründe **Stok** altında **Yeniden sipariş noktası**'nı ayarlayın.
+2. **Ana iş süreçleri** altında **Planlama**'yı açıp **Planlamayı ayarla**'ya tıklayın. **Emniyet stoku** ve **Parti katı** değerlerini girin. **Üretilir** veya **Alınır** seçin.
+3. Planlama açığa emniyet stokunu ekleyip sonucu parti katına yuvarlar. Eldeki ve yoldaki toplam miktar şirketin alt sınırının altındaysa en az üst sınıra ulaşacak kadar önerir. Bu sınırlar henüz ekrandan ayarlanamaz.
 4. **Emre ya da talebe çevir**: üretilen ürün ağacına göre taslak üretim emri, alınan ürün malzeme talebi olur. Böylece yolda sayılır ve öneri gider.
 
 ## Bilmekte yarar var

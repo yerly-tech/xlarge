@@ -6,12 +6,12 @@ title = "Planung: was zu machen oder zu kaufen ist, bevor es ausgeht"
 screens = ["manufacturing.planning"]
 asks = ["was sollten wir bestellen", "wie viel vom Kit machen", "einen Sicherheitsbestand setzen", "warum wird dieses Produkt vorgeschlagen"]
 +++
-Die **Planung** sieht jedes Produkt mit Meldebestand an und sagt, was jetzt zu machen oder zu kaufen ist: die, deren Bestand und Bestellung unter dem Meldebestand liegen.
+Manager und Inhaber können die **Planung** öffnen. Sie schlägt vor, was zu fertigen oder zu kaufen ist, wenn Bestand und Bestellungen zusammen unter dem Meldebestand liegen.
 
 ## So geht es
-1. Geben Sie einem Produkt seinen **Meldebestand** auf der Lagerkarte des Produkts.
-2. In **Planung** (Gruppe **Tagesgeschäft**) **Planung einstellen** für ein Produkt: der **Sicherheitsbestand** über dem Meldebestand, das **Losvielfache**, auf das ein Vorschlag aufgerundet wird, und ob es **Gemacht** oder **Gekauft** wird (gemacht, wo es eine aktive Stückliste hat, wenn Sie nichts sagen).
-3. Die Vorschläge listen jedes Produkt unter seinem Meldebestand mit der Rechnung: Bestand, bestellt, der Meldebestand, der Bedarf (Meldebestand plus Sicherheit, weniger Bestand und Bestellung) und der Vorschlag (der Bedarf aufgerundet auf das Vielfache).
+1. Legen Sie beim Produkt unter **Bestand** den **Meldebestand** fest.
+2. Öffnen Sie unter **Tagesgeschäft** die **Planung** und klicken Sie auf **Planung einstellen**. Geben Sie **Sicherheitsbestand** und **Losvielfaches** an. Wählen Sie **Gemacht** oder **Gekauft**.
+3. Die Planung addiert den Sicherheitsbestand zur Fehlmenge und rundet auf das nächste Losvielfache auf. Liegen Bestand und Bestellungen zusammen unter dem Firmenminimum, schlägt sie mindestens die Menge vor, die bis zum Maximum fehlt. Diese Grenzen lassen sich hier noch nicht einstellen.
 4. **In Auftrag oder Anforderung umwandeln**: ein gemachtes Produkt wird ein Fertigungsauftrag im Entwurf nach seiner Stückliste, ein gekauftes eine Materialanforderung. Danach ist es bestellt, und der Vorschlag verschwindet.
 
 ## Gut zu wissen

@@ -22,4 +22,4 @@ Eine Ausgabe bewegt ein Produkt von einem Ort an einen anderen: vom Regal in die
 - Eine abgelaufene Charge geht weder in die Produktion noch an einen Kunden; aussondern lässt sie sich noch.
 - Der Inventurort wird nur über eine freigegebene Inventurdifferenz erreicht oder verlassen. Eine Dienstleistung hat keinen Bestand.
 - Eine erfasste Bewegung ändert sich nie; korrigieren Sie eine falsche mit einer Gegenbewegung.
-- Tragen Sie auf der Produktseite in der Karte **Bestand** einen **Meldebestand** ein, werden die Manager täglich benachrichtigt, solange das Produkt darauf oder darunter liegt.
+- Legen Sie beim Produkt unter **Bestand** den **Meldebestand** fest. Manager erhalten eine Meldung, wenn der Bestand diesen Wert erreicht oder unterschreitet. Erst wenn er darüber steigt und wieder sinkt, folgt die nächste Meldung.

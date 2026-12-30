@@ -204,6 +204,18 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Rfq> {
         orderable: row.state == "awarded" && row.purchase_order.is_none(),
         mailable: row.state == "open",
         comparison: compared(&row, &extras, &quotes),
+        price_boxes: extras
+            .iter()
+            .enumerate()
+            .map(|(index, line)| {
+                serde_json::json!({
+                    "name": format!("linePrices.{index}"),
+                    "label": line.name,
+                    "input": "decimal",
+                    "checks": ["required"],
+                })
+            })
+            .collect(),
         quotes,
         row,
     })
@@ -367,8 +379,13 @@ pub async fn add_quote(ctx: &Ctx, input: NewQuote) -> Result<Quote> {
     if input.line_prices.len() != extras.len() {
         return Err(AppError::new("purchase.quote_lines").on_field("linePrices"));
     }
-    if input.line_prices.iter().any(|price| *price < Decimal::ZERO) {
-        return Err(AppError::new("purchase.price_below_zero").on_field("linePrices"));
+    if let Some(at) = input
+        .line_prices
+        .iter()
+        .position(|price| *price < Decimal::ZERO)
+    {
+        // The box of that product on the offer form (`price_boxes`).
+        return Err(AppError::new("purchase.price_below_zero").on_field(format!("linePrices.{at}")));
     }
     let prices: Vec<String> = input.line_prices.iter().map(ToString::to_string).collect();
     let partner = crate::orders::supplier_named(handle, &input.partner).await?;

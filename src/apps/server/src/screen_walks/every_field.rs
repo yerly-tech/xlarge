@@ -3372,7 +3372,13 @@ async fn walk_every_field_of_every_form() {
             // table row opens it.
             let mut opening = server.action(&format!("screen:{opened}"));
             if about_one {
-                opening["context"] = serde_json::json!({ "id": subject_of(&opened) });
+                // The shipping form belongs to a confirmed order with a carrier.
+                let subject = if submit == "stock.ship_order" {
+                    crate::module_walks::forms::order_to_ship(&server, &owner, true).await
+                } else {
+                    serde_json::json!(subject_of(&opened))
+                };
+                opening["context"] = serde_json::json!({ "id": subject });
             }
             let (status, messages) = server.post(opening.clone(), Some(&owner)).await;
             assert_eq!(status, 200, "{surface}: {messages}");
@@ -3534,7 +3540,7 @@ async fn walk_every_field_of_every_form() {
             // (`renderer.tsx`): the sample screen's hand-over is one box and a
             // button, not a box and the sample's number typed again.
             if about_one {
-                context.insert("id".into(), serde_json::json!(subject_of(&opened)));
+                context.insert("id".into(), opening["context"]["id"].clone());
             }
             // A form that changes its record sends the version the screen
             // read, from where the screen says it holds it, as the

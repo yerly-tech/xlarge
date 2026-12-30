@@ -1,0 +1,1 @@
+- Shipping with a carrier now asks for weight and parcel count. Supplier offers take a price for every product. A single stocktake difference names the batch and variant and checks them before approval. Invoices offer a PayTR link only while money is due.

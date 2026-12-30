@@ -9,6 +9,7 @@ asks = ["Bir ürünün nelerden yapıldığını nasıl tanımlarım?", "Bileşe
 Ürün ağacı bir ürünün nelerden ve nasıl yapıldığını söyler: belli sayıda veren bir parti için bileşenlerini ve her biri bir iş merkezinde belli dakika süren operasyonlarını. Üretim emri, ürünü ağacına göre belli sayıda üretir.
 
 ## Kurmak
+İş merkezlerini ve ürün ağaçlarını yönetici veya çalışma alanı sahibi kurar. Üretim emirlerini de onlar açar, onaylar, böler, birleştirir veya iptal eder.
 1. Menüde **Ana iş süreçleri** altında **İş merkezleri**'ni açın ve her birini saatlik maliyetiyle ekleyin.
 2. **Ürün ağaçları**'nı açın, **Yeni ürün ağacı**'na tıklayın; ürünün kodunu, bir ad ve **Bir parti verir** miktarını yazın.
 3. Ağacın ekranında **Bileşen ekle** ile kodunu ve **Bir parti kullanır** miktarını, **Operasyon ekle** ile bir iş merkezini ve dakikasını yazın.
@@ -22,7 +23,7 @@ asks = ["Bir ürünün nelerden yapıldığını nasıl tanımlarım?", "Bileşe
 - Tamamlamak bileşenleri emrin stok yerinden düşer, üretilen malı oraya koyar; ürün partiyle tutuluyorsa kendi partisinde, maliyetiyle: bileşenlerin ortalaması artı operasyonların dakikaları kendi merkezlerinin maliyetiyle.
 - Muhasebeye operasyonların eklediği bildirilir. Rafta olmayan bir bileşen tamamlamayı reddettirir ve hiçbir şey hareket etmez.
 - Bitmiş bir emir **sökülebilir**. Üretilen mal raftan çıkar, bileşenler kullanıldıkları partilerle rafa döner. Operasyonların muhasebe kaydı aynı tutarla bir kez tersine yazılır. Bileşen hareketleri tutar taşımaz. Yan ürünler yerinde kalır.
-- Bir taslak, miktarları toplanınca aynı kalan iki taslağa **bölünebilir**. Aynı ürün ağacının aynı raftaki iki taslağı **birleşir** ve diğeri iptal olur. Onaylı emir reddedilir, çünkü kopyası dondurulmuştur. Emir her bileşeni rafın elindekine karşı gösterir.
+- Taslağı ikiye ayırmak için **Böl**'ü, aynı ürün ağacı ve raftaki iki taslağı bir araya getirmek için **Birleştir**'i kullanın. Emir, her bileşenden rafta ne kadar olduğunu gösterir.
 - Ürünün ekranı, onu üreten ve onu kullanan ürün ağaçlarını gösterir.
 
 ## Parti kaydı

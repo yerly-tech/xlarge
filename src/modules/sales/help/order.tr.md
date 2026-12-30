@@ -17,7 +17,7 @@ Satış siparişi, müşterinin teslim edilmesini istediği şeyleri tutar. Kabu
 6. Vazgeçilen sipariş için **Siparişi iptal et**'e tıklayın.
 
 ## Bilmeniz gerekenler
-- Satırı olmayan sipariş onaylanamaz. Onaylanınca müşterisi, para birimi, notu ve satışçısı kalır. Yeni bir satır yine eklenebilir ve o satırın KDV'si değişebilir. Miktar, fiyat ve gerisi onaylandığı gibi kalır. İptal edilen sipariş değişmez. Faturası kesilmiş bir siparişin satırları, KDV'siyle birlikte, olduğu gibi kalır.
+- Siparişi onaylamak için en az bir satır gerekir. Onaydan sonra ekrandan satır ekleyemezsiniz. Fatura oluşana kadar bir satırı açıp **KDV**'yi değiştirebilirsiniz. İptal edilen sipariş değiştirilemez.
 - Onaylanınca stoklu ürünler için raflarda boşta olan kadar mal ayrılır; stok yetmese de onay reddedilmez. Ayrılan ve sevk edilen, siparişin **Ayrılan ve sevk edilen** kartında görünür.
 - Malı sevk edilmiş sipariş iptal edilemez. İptal edilen siparişin ayırdığı mal rafta serbest kalır.
 - Bir teklif yalnızca bir kez siparişe çevrilir.

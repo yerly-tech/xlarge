@@ -493,6 +493,10 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
+                    if input["tracking"] == true {
+                        return xlarge_module_products::published::tracking_fields(ctx.handle())
+                            .await;
+                    }
                     let product = match input["sku"].as_str() {
                         Some(sku) => {
                             Some(crate::actions::product_named(ctx.handle(), sku).await?.id)

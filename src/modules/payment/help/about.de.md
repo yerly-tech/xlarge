@@ -12,11 +12,11 @@ Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Ware
 1. Öffnen Sie **Zahlung** unter **Kaufmännisch**.
 2. Schalten Sie **Demo** nur ein, solange der Arbeitsbereich in der Probe ist, mit **Demo speichern**.
 3. Schalten Sie **Überweisung** mit **Überweisung speichern** ein. Wählen Sie eine **Währung** und die **IBAN** eines Bankkontos Ihrer Firma. Jede Firma nennt ihre eigene IBAN, eine je Währung.
-4. Für **iyzico** tippen Sie den **API-Schlüssel** und das **Geheimnis**, dann **iyzico speichern**. Beide später leer lassen behält das hinterlegte Paar.
-5. Für **PayTR** tippen Sie die **Händlernummer**, den **Händlerschlüssel** und das **Händler-Salt** von der Seite Information des PayTR-Händlerbereichs, dann **PayTR speichern**. Schlüssel und Salt später leer lassen behält die hinterlegten.
+4. Aktivieren Sie für **iyzico** das Kästchen **An**. Geben Sie **API-Schlüssel** und **Geheimnis** ein und klicken Sie auf **iyzico speichern**. Lassen Sie beide Felder später leer, um die Werte zu behalten.
+5. Aktivieren Sie für **PayTR** das Kästchen **An**. Übernehmen Sie Händlernummer, Händlerschlüssel und Salt von der Seite Information im PayTR-Händlerbereich. Klicken Sie auf **PayTR speichern**. Lassen Sie Schlüssel und Salt später leer, um sie zu behalten.
 6. Kopieren Sie die **Adresse für die Meldung von PayTR** vom selben Bildschirm in das Feld Bildirim URL im PayTR-Händlerbereich. PayTR ruft sie auf, wenn eine Zahlung endet.
 7. Bezahlen Sie bei ausgeschaltetem **Live** selbst eine Rechnung. Die Seite sagt, dass es ein Test ist, und es wird kein Geld eingezogen. Wenn PayTR Ihr Geschäft auf live gestellt hat, schalten Sie **Live** ein und speichern.
-8. Um bezahlt zu werden, öffnen Sie die Rechnung oder ein gesendetes Angebot, drücken **PayTR-Zahlungs-Link öffnen** und senden die **Seite für den Zahler** an Ihren Kunden.
+8. Öffnen Sie eine ausgestellte Rechnung mit Restbetrag oder ein gesendetes Angebot. Klicken Sie auf **PayTR-Zahlungs-Link öffnen** und senden Sie dem Kunden die **Seite für den Zahler**. Wurde für diesen Beleg schon eine Zahlung begonnen, erscheint die Schaltfläche nicht.
 
 ## Gut zu wissen
 - Schlüssel, Geheimnis und das Salt von PayTR werden versiegelt. Der Bildschirm, eine Mitnahme und das Protokoll zeigen sie nicht. **Geheimnis hinterlegt** sagt nur, dass eines da ist.

@@ -76,7 +76,7 @@ pub async fn ask_to_adjust_variant(
     input: Moving,
     variant: Option<String>,
 ) -> Result<String> {
-    let difference = difference(ctx, input, variant).await?;
+    let difference = resolve(ctx, input, variant, true).await?;
     approval::ask_in(ctx, difference.asking(), Some(&difference.company)).await
 }
 
@@ -114,10 +114,25 @@ pub(crate) async fn difference(
     input: Moving,
     variant: Option<String>,
 ) -> Result<Difference> {
+    // A full count already recorded the shelf as it was at counting time.
+    resolve(ctx, input, variant, false).await
+}
+
+async fn resolve(
+    ctx: &Ctx,
+    input: Moving,
+    variant: Option<String>,
+    single: bool,
+) -> Result<Difference> {
     if input.qty <= Decimal::ZERO {
         return Err(AppError::new("stock.quantity_must_be_positive").on_field("qty"));
     }
     let handle = ctx.handle();
+    let movement = named(handle, &input).await?;
+    let variant = return_variant(handle, &movement.product, variant.as_deref()).await?;
+    if single {
+        check_tracking(ctx, &movement, &input, variant.as_deref()).await?;
+    }
     let Named {
         product,
         from,
@@ -125,8 +140,7 @@ pub(crate) async fn difference(
         lot,
         qty,
         unit,
-    } = named(handle, &input).await?;
-    let variant = return_variant(handle, &product, variant.as_deref()).await?;
+    } = movement;
     // The lines land in the shelf's company when somebody approves. A person
     // who is not in that company does not get to ask (spec 189).
     let shelf_company = shelf_company(handle, &from, &to).await?;
@@ -161,4 +175,125 @@ pub(crate) async fn difference(
         input: asked,
         company,
     })
+}
+
+/// Catch an impossible count while the person can still correct the boxes.
+/// Approval checks the ledger again because the shelf can change meanwhile.
+async fn check_tracking(
+    ctx: &Ctx,
+    movement: &Named,
+    input: &Moving,
+    variant: Option<&str>,
+) -> Result<()> {
+    let handle = ctx.handle();
+    let tracking = xlarge_module_products::published::tracking_of(handle, &movement.product)
+        .await?
+        .ok_or_else(|| AppError::not_found("stock.no_such_product").on_field("sku"))?;
+    if tracking.service {
+        return Err(AppError::new("stock.service_has_no_stock").on_field("sku"));
+    }
+    if tracking.serials {
+        if movement.lot.is_none() {
+            return Err(AppError::new("stock.serials_needed")
+                .with("qty", movement.qty)
+                .on_field("lot"));
+        }
+        if movement.qty != Decimal::ONE {
+            return Err(AppError::new("stock.serial_is_one_unit").on_field("qty"));
+        }
+    }
+    if tracking.batches && movement.lot.is_none() {
+        return Err(AppError::new("stock.lot_required").on_field("lot"));
+    }
+    let from = super::location(handle, &movement.from).await?;
+    let to = super::location(handle, &movement.to).await?;
+    for (place, field) in [(&from, "from"), (&to, "to")] {
+        if place.kind == "transit" {
+            return Err(AppError::new("stock.transit_moves_only_by_a_transfer").on_field(field));
+        }
+    }
+    if from.kind == "internal"
+        && to.kind == "internal"
+        && place_company(handle, &from.id).await? != place_company(handle, &to.id).await?
+    {
+        return Err(AppError::new("stock.other_company").on_field("to"));
+    }
+    if to.issues_to_work
+        && let Some(lot) = &movement.lot
+    {
+        let status = super::lot_status(handle, lot, &ctx.today().to_string()).await?;
+        if status.status == "expired" {
+            return Err(AppError::new("stock.lot_expired")
+                .with("lot", status.code)
+                .with("expiredOn", status.expires_on.unwrap_or_default())
+                .on_field("lot"));
+        }
+    }
+    if from.kind == "internal" {
+        check_available(handle, movement, input, variant).await?;
+    } else if tracking.serials && to.kind == "internal" {
+        check_serial_free(handle, movement, input).await?;
+    }
+    Ok(())
+}
+
+async fn check_available(
+    handle: &Handle,
+    movement: &Named,
+    input: &Moving,
+    variant: Option<&str>,
+) -> Result<()> {
+    let available: Option<Decimal> = handle
+        .conn()
+        .query(
+            "SELECT VALUE qty FROM stock_on_hand
+             WHERE product = type::record('product', $product)
+               AND location = type::record('stock_location', $place)
+               AND owner = NONE
+               AND lot = (IF $lot THEN type::record('stock_lot', $lot) ELSE NONE END)
+               AND variant = (IF $variant THEN type::record('product_variant', $variant) ELSE NONE END)",
+        )
+        .bind(("product", movement.product.clone()))
+        .bind(("place", movement.from.clone()))
+        .bind(("lot", movement.lot.clone()))
+        .bind(("variant", variant.map(str::to_string)))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    let available = available.unwrap_or_default();
+    if available < movement.qty {
+        let short = match &input.lot {
+            Some(code) => AppError::new("stock.lot_would_go_negative").with("lot", code),
+            None => AppError::new("stock.would_go_negative"),
+        };
+        return Err(short
+            .with("place", &input.from)
+            .with("asked", movement.qty)
+            .with("available", available)
+            .on_field("qty"));
+    }
+    Ok(())
+}
+
+async fn check_serial_free(handle: &Handle, movement: &Named, input: &Moving) -> Result<()> {
+    let present: Vec<Decimal> = handle
+        .conn()
+        .query(
+            "SELECT VALUE qty FROM stock_on_hand WHERE product = type::record('product', $product)
+                 AND lot = type::record('stock_lot', $lot) AND location.kind = 'internal'
+                 AND qty > 0dec LIMIT 1",
+        )
+        .bind(("product", movement.product.clone()))
+        .bind(("lot", movement.lot.clone()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    if !present.is_empty() {
+        return Err(AppError::new("stock.serial_on_a_shelf")
+            .with("serial", input.lot.as_deref().unwrap_or_default())
+            .on_field("lot"));
+    }
+    Ok(())
 }

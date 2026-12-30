@@ -21,4 +21,4 @@ A stocktake compares a shelf with the books. A difference reaches the stock only
 - Unless the workspace says otherwise, a manager decides a difference. Whoever asked for it cannot decide it. Nothing moves while it waits.
 - A stocktake belongs to the company of the shelf it counts. Only people of that company see, count, close or cancel it, and you can open one only on a shelf of a company you work in.
 - A closed or cancelled stocktake does not change; open a new one to count again. An open one can be dropped with **Cancel the stocktake**.
-- For a single difference you can also use the **Stocktake difference** form in the menu: enter the product, the two places and how much, then click **Ask for it**.
+- For one difference, open **Stocktake difference**. Enter the product, both places and the quantity. Where shown, enter the batch or serial number in **Batch** and choose the **Variant** you counted. If you leave **Variant** empty, the difference goes to the product itself, not to a size. Click **Next**, then **Ask for it**.

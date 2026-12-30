@@ -13,7 +13,7 @@ Mit einer Angebotsanfrage bitten Sie mehrere Lieferanten um Preise für dieselbe
 2. Geben Sie **Produkt** und **Menge** ein, wenn Sie möchten auch **Benötigt bis** und eine **Notiz**, und klicken Sie erneut auf **Neue Angebotsanfrage**. Ein Entwurf öffnet sich.
 3. Für ein weiteres Produkt klicken Sie auf **Zeile hinzufügen** und geben **Produkt**, **Menge** und **Einheit** ein.
 4. Klicken Sie auf **Für Angebote öffnen**. Soll ein Lieferant sie sehen, klicken Sie auf **Anfrage per E-Mail senden**, wählen den **Lieferant** und senden für jeden weiteren Lieferanten erneut.
-5. Antwortet ein Lieferant, klicken Sie auf **Angebot hinzufügen**. Wählen Sie den **Lieferant**, geben Sie **Einzelpreis**, **Lieferzeit (Tage)** und eine **Notiz** ein und klicken Sie erneut auf **Angebot hinzufügen**. Jedes Angebot erscheint in der Liste; **Zeile für Zeile** zeigt sie nebeneinander, in der Spalte **Günstigstes** ist das niedrigste markiert.
+5. Klicken Sie auf **Angebot hinzufügen** und wählen Sie unter **Lieferant** den Anbieter. Geben Sie den **Einzelpreis** für das erste Produkt ein, dann den Preis unter jedem weiteren Produktnamen. **Lieferzeit (Tage)** und **Notiz** sind freiwillig. Klicken Sie erneut auf **Angebot hinzufügen**. Unter **Zeile für Zeile** zeigt **Günstigstes** den niedrigsten Preis je Produkt.
 6. Klicken Sie auf ein Angebot und dann auf **Dieses Angebot wählen**. Die Anfrage wird **Vergeben**, und das Angebot erscheint als **Gewählt**.
 7. Klicken Sie zurück in der Anfrage auf **Bestellung anlegen**. Für den gewählten Lieferanten öffnet sich ein Bestellentwurf, in dessen Notiz die Nummer der Anfrage steht.
 8. Eine Anfrage, die Sie nicht mehr brauchen, wird mit **Schließen** geschlossen.
@@ -21,9 +21,9 @@ Mit einer Angebotsanfrage bitten Sie mehrere Lieferanten um Preise für dieselbe
 ## Gut zu wissen
 - Die Liste zeigt die neueste zuerst und lässt Anfragen im Status **Geschlossen** weg. Um sie zu sehen, wählen Sie einen **Status** (**Entwurf**, **Offen für Angebote**, **Vergeben**, **Geschlossen** oder **Alle**) und klicken auf **Anzeigen**.
 - Weitere Zeilen werden nur hinzugefügt, solange die Anfrage ein Entwurf ist.
-- Angebote werden nur angenommen, solange die Anfrage **Offen für Angebote** ist. Ein Angebot bepreist auch jede weitere Zeile. Preis und Tage dürfen nicht unter null liegen.
+- Angebote können Sie nur im Status **Offen für Angebote** hinzufügen. Preise und Tage dürfen nicht negativ sein.
 - Statt des ersten Angebots kann ein anderes gewählt werden, solange die Bestellung nicht angelegt ist; die Wahl geht dann auf dieses über. Ist sie angelegt, bleibt die Wahl. Ohne gewähltes Angebot wird die Bestellung abgelehnt.
-- Die Bestellung wird nur einmal und nur aus einer Anfrage im Status **Vergeben** angelegt. Sie ist ein Entwurf; ihre Zeilen tragen die Preise des gewählten Angebots, und sie geht wie jede Bestellung zur Freigabe.
+- Prüfen Sie den Entwurf vor der Freigabe. Zuerst gilt der passende Rahmenvertrag, dann die Preisliste des Lieferanten, zuletzt das Angebot. Fehlt der übliche MwSt.-Satz für Einkäufe, können Zeilen fehlen.
 - Eine Angebotsanfrage wird aufbewahrt, nie gelöscht. Sie wird stattdessen geschlossen. Eine geschlossene Anfrage nimmt keine Angebote mehr an und lässt sich nicht wieder öffnen.
 - **Anfrage per E-Mail senden** geht nur, solange die Anfrage **Offen für Angebote** ist.
 - Hat jemand die Anfrage geändert, während Sie sie ansahen, sollen Sie sie erneut öffnen.

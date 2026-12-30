@@ -178,6 +178,16 @@ export function PosOffline(props: {
   // the next one, and not in a second batch beside the first.
   let flushing: Promise<void> = Promise.resolve();
   let queued = false;
+  // Another tab was sending. It may have read the store before this sale, and
+  // say nothing when it is done, so this tab asks again soon. It never waits in
+  // line for the lock: a tab the browser stopped would be given it and keep it.
+  let again: number | undefined;
+  function askAgainSoon(): void {
+    again ??= window.setTimeout(() => {
+      again = undefined;
+      if (lineIsUp()) void settle();
+    }, 1_000);
+  }
   function settle(): Promise<void> {
     if (queued) return flushing;
     queued = true;
@@ -196,7 +206,11 @@ export function PosOffline(props: {
       // here would also block this tab's next storeLine.
       const flush = () => replay(bag(), (body, key) => send(named.action, body, key));
       const sent = await (navigator.locks
-        ? navigator.locks.request("pos-offline", { ifAvailable: true }, lock => lock ? flush() : 0)
+        ? navigator.locks.request("pos-offline", { ifAvailable: true }, (lock) => {
+          if (lock) return flush();
+          askAgainSoon();
+          return 0;
+        })
         : flush());
       if (sent) queueChanged();
       else await refresh();
@@ -240,6 +254,7 @@ export function PosOffline(props: {
   window.addEventListener("offline", down);
   onCleanup(() => {
     clearInterval(retry);
+    clearTimeout(again);
     document.removeEventListener("visibilitychange", shown);
     window.removeEventListener("online", up);
     window.removeEventListener("offline", down);

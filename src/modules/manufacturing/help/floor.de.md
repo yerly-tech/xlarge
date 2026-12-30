@@ -19,4 +19,4 @@ Ein **Lauf** ist die Arbeit eines Auftrags an einem Arbeitsplatz, vom Start bis 
 ## Gut zu wissen
 - Die geplanten Minuten eines Arbeitsplatzes sind seine Minuten am Tag über die Werktage des Zeitraums.
 - Das Zustandsprotokoll wird nie geändert oder gelöscht; ein Fehler wird durch einen neuen Eintrag richtiggestellt.
-- Die Gründe gehören dem Inhaber, unter **Gründe für Stillstand und Ausschuss**: fünf kommen mit dem Arbeitsbereich, weitere werden hinzugefügt und abgelegt.
+- Jede Firma hat ihre eigenen Gründe. Manager oder Inhaber können unter **System**, **Gründe für Stillstand und Ausschuss** Gründe hinzufügen oder archivieren.

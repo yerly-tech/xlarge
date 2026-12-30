@@ -22,4 +22,4 @@ Stok çıkışı, bir ürünü bir yerden başka bir yere verir: raftan üretime
 - Tarihi geçmiş parti üretime ya da müşteriye verilemez; hurdaya ayrılabilir.
 - Sayım yerine stok yalnızca onaylanmış bir sayım farkıyla girer ya da oradan çıkar. Hizmet türündeki ürünlerin stoğu yoktur.
 - Kaydedilmiş bir hareket değiştirilmez; yanlışsa ters yönde yeni bir hareketle düzeltin.
-- Ürün ekranındaki **Stok** kartına bir **Yeniden sipariş noktası** yazarsanız, ürün o seviyeye inince yöneticilere her gün haber verilir.
+- Üründe **Stok** altında **Yeniden sipariş noktası**'nı ayarlayın. Stok bu seviyeye veya altına inince yöneticilere bir kez haber verilir. Yeni bir uyarı için stok önce bu seviyeyi aşmalı, sonra tekrar düşmelidir.

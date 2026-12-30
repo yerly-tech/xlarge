@@ -739,6 +739,43 @@ test("a form left while it is sent is empty once it is saved, and whole when it 
   await expect(box("worth")).toHaveValue("");
 });
 
+test("an offer left while it is saved takes no price into the next supplier's", async ({ page }) => {
+  const token = await signIn(page);
+  const text = await labels(page);
+  const call = caller(page, token);
+  const [first, second, supplier] = [`A-${unique()}`, `B-${unique()}`, "Supplier " + unique()];
+  for (const sku of [first, second]) await call("products.create", { sku, name: sku, unit: "KG" });
+  await call("partners.create", { name: supplier, kind: "supplier" });
+  let rfq = await call("purchase.add_rfq", { product: first, qty: "2" });
+  rfq = await call("purchase.add_rfq_line", { id: rfq.id, version: rfq.version, product: second, qty: "1" });
+  await call("purchase.open_rfq", { id: rfq.id, version: rfq.version });
+  await openEntry(page, text("purchase.nav.rfqs"));
+  await page.getByRole("main").getByText(rfq.code, { exact: true }).click();
+  const open = page.getByRole("button", { name: text("purchase.action.add_quote"), exact: true }).first();
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  const price = dialog.getByLabel(text("purchase.field.unit_price"), { exact: true });
+  const further = dialog.getByLabel(second, { exact: true });
+  const from = dialog.getByLabel(text("purchase.field.supplier"), { exact: true });
+  await from.selectOption({ label: supplier });
+  await price.fill("8");
+  await further.fill("-1");
+  await further.press("Enter");
+  await expect(further).toHaveAttribute("aria-invalid", "true");
+  await further.fill("3,25");
+  const saving = await hold(page, "purchase.add_quote");
+  await further.press("Enter");
+  await saving.reached;
+  await page.keyboard.press("Escape");
+  saving.release();
+  await expect.poll(async () => (await call("purchase.rfq", { id: rfq.id })).quotes.length).toBe(1);
+  await expect(page.getByRole("main").getByRole("cell", { name: supplier, exact: true }).first()).toBeVisible();
+  await page.waitForTimeout(500);
+  await open.click();
+  await expect(price).toHaveValue("");
+  await expect(further).toHaveValue("");
+});
+
 test("a dialog's late answer leaves the box opened since", async ({ page }) => {
   const { text, edit, box, worth } = await lead(page, { worth: "100" });
   await page.getByRole("button", { name: text("crm.action.tag"), exact: true }).click();
@@ -1429,6 +1466,64 @@ test("full localStorage leaves the other tab free to book its sale", async ({ pa
   await expect.poll(a.booked).toBe(2);
   await expect(a.waiting).toHaveCount(0);
   expect(await a.booked()).toBe(2);
+});
+
+test("a reconnect sends the sale when a busy sender lets go without a word", async ({ page, context }) => {
+  const a = await openSession(page);
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
+  });
+  await ringSale(a, a.sku);
+  await expect(a.waiting).toHaveAttribute("data-pos-waiting", "1");
+
+  // Stand in for a sender that took its snapshot before this sale. Release
+  // only after the browser has handled the reconnect's request for the lock.
+  await page.evaluate(() => new Promise<void>(ready => {
+    const locks = navigator.locks;
+    void locks.request("pos-offline", () => new Promise<void>(release => {
+      locks.request = new Proxy(locks.request, {
+        apply(request, target, args) {
+          const asked = Reflect.apply(request, target, args);
+          if (args[0] === "pos-offline") {
+            Reflect.deleteProperty(locks, "request");
+            void locks.query().then(() => release());
+          }
+          return asked;
+        },
+      });
+      ready();
+    }));
+  }));
+  await context.setOffline(false);
+  await expect.poll(a.booked).toBe(1);
+  await expect(a.waiting).toHaveCount(0);
+  expect(await a.kept()).toEqual([]);
+  expect(await a.booked()).toBe(1);
+});
+
+test("a tab that finds another one sending keeps no place in line, and sends its own within seconds", async ({ page, context }) => {
+  const a = await openSession(page);
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
+  });
+  await ringSale(a, a.sku);
+  await expect(a.waiting).toHaveAttribute("data-pos-waiting", "1");
+  // Somebody else is sending: the lock is taken, and let go when told.
+  const release = await page.evaluateHandle(() => new Promise<{ now: () => void }>((ready) => {
+    void navigator.locks.request("pos-offline", () => new Promise<void>((now) => ready({ now })));
+  }));
+  await context.setOffline(false);
+  // A tab in line could be stopped by the browser, be given the lock and keep
+  // it from everybody, so nobody is ever in line.
+  for (let look = 0; look < 15; look += 1) {
+    await page.waitForTimeout(100);
+    expect(await page.evaluate(async () => (await navigator.locks.query()).pending?.length)).toBe(0);
+  }
+  expect(await a.booked()).toBe(0);
+  await release.evaluate((held) => held.now());
+  await expect.poll(a.booked).toBe(1);
+  await expect(a.waiting).toHaveCount(0);
+  expect(await a.kept()).toEqual([]);
 });
 
 test("an online tab finishes a handover interrupted by close within half a minute", async ({ page, context }) => {

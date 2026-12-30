@@ -273,8 +273,7 @@ What the laboratory buys, and what people ask for (spec 019).
   a line is worked out, and one offer is still picked for the whole request.
   The order it raises has one line per product at that offer's price. A
   matching supplier price still replaces the quoted figure on the order. The
-  offer form prices the request's own product; further prices travel on the
-  offer itself.
+  offer form asks for one price per product of the request.
 
 ## Screens
 
