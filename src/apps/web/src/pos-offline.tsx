@@ -177,8 +177,13 @@ export function PosOffline(props: {
   // Store one line at a time, even while another tab holds the send lock.
   let flushing: Promise<void> = Promise.resolve();
   let queued = false;
-  let waitingForLock = false;
-  const sender = new AbortController();
+  // This tab's place in the line for the send lock, and whether the till left.
+  let turn: AbortController | undefined;
+  let gone = false;
+  function giveUpTurn(): void {
+    turn?.abort();
+    turn = undefined;
+  }
   function settle(): Promise<void> {
     if (queued) return flushing;
     queued = true;
@@ -190,18 +195,30 @@ export function PosOffline(props: {
     queued = false;
     if (!spec()) return;
     await storeLine(bag());
-    if (!lineIsUp() || waitingForLock) return;
+    if (!lineIsUp() || turn || gone) return;
     if (!navigator.locks) return sendStored();
+    // A hidden tab may be put to sleep, and one asleep would keep its turn
+    // from every tab behind it. It sends only when nobody else is sending.
+    if (document.hidden) {
+      await navigator.locks.request("pos-offline", { ifAvailable: true }, (lock) => (lock ? sendStored() : refresh()));
+      return;
+    }
     // The current sender may have read the queue before our sale and
     // release the lock without announcing a change. Keep one turn in line
-    // without making the next storeLine wait for a suspended tab.
-    waitingForLock = true;
-    void navigator.locks.request("pos-offline", { signal: sender.signal }, sendStored)
-      .catch(() => { waitingForLock = false; });
+    // without making the next storeLine wait for it.
+    const mine = (turn = new AbortController());
+    const over = () => {
+      if (turn === mine) turn = undefined;
+    };
+    void navigator.locks
+      .request("pos-offline", { signal: mine.signal }, () => {
+        over();
+        return sendStored();
+      })
+      .catch(over);
   }
 
   async function sendStored(): Promise<void> {
-    waitingForLock = false;
     const named = spec();
     if (!named || !lineIsUp()) return;
     try {
@@ -237,7 +254,10 @@ export function PosOffline(props: {
     void settle();
   };
   const down = () => setOnline(false);
-  const shown = () => !document.hidden && lineIsUp() && settle();
+  const shown = () => {
+    if (document.hidden) giveUpTurn();
+    else if (lineIsUp()) void settle();
+  };
   // Whatever this page last read: a till that closed may have left a sale in
   // the store without a word to the others.
   const retry = window.setInterval(() => {
@@ -247,7 +267,8 @@ export function PosOffline(props: {
   window.addEventListener("online", up);
   window.addEventListener("offline", down);
   onCleanup(() => {
-    sender.abort();
+    gone = true;
+    giveUpTurn();
     clearInterval(retry);
     document.removeEventListener("visibilitychange", shown);
     window.removeEventListener("online", up);

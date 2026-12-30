@@ -1464,6 +1464,41 @@ test("a reconnect sends the sale when a busy sender lets go without a word", asy
   expect(await a.booked()).toBe(1);
 });
 
+test("a tab that is hidden leaves the line for sending, and joins it again when it is shown", async ({ page, context }) => {
+  const a = await openSession(page);
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
+  });
+  await ringSale(a, a.sku);
+  await expect(a.waiting).toHaveAttribute("data-pos-waiting", "1");
+  // Somebody else is sending: the lock is taken, and let go when told.
+  const release = await page.evaluateHandle(() => new Promise<{ now: () => void }>((ready) => {
+    void navigator.locks.request("pos-offline", () => new Promise<void>((now) => ready({ now })));
+  }));
+  const inLine = () => page.evaluate(async () =>
+    (await navigator.locks.query()).pending?.filter((lock) => lock.name === "pos-offline").length);
+  const show = (hidden: boolean) => page.evaluate((hidden) => {
+    Object.defineProperty(document, "hidden", { configurable: true, value: hidden });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+  await context.setOffline(false);
+  await expect.poll(inLine).toBe(1);
+  // A tab asleep would hold up every tab behind it, so a hidden one waits for
+  // nobody, whatever it is told meanwhile.
+  await show(true);
+  await expect.poll(inLine).toBe(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("online")));
+  await page.waitForTimeout(500);
+  expect(await inLine()).toBe(0);
+  expect(await a.booked()).toBe(0);
+  await show(false);
+  await expect.poll(inLine).toBe(1);
+  await release.evaluate((held) => held.now());
+  await expect.poll(a.booked).toBe(1);
+  await expect(a.waiting).toHaveCount(0);
+  expect(await a.kept()).toEqual([]);
+});
+
 test("an online tab finishes a handover interrupted by close within half a minute", async ({ page, context }) => {
   await page.clock.install();
   const b = await openSession(page);
