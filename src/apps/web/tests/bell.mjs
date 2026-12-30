@@ -42,9 +42,6 @@ function harness(ticket) {
       calls.push(`later:${waitMs}`);
       sourceLater = run;
     },
-    own() {
-      calls.push("own");
-    },
     current: () => current,
     replace(source) {
       current = source;
@@ -73,7 +70,7 @@ const live = harness(async () => ({ ticket: "t1" }));
 await listenBell(live.hooks);
 if (live.opened[0]?.name !== "t1") throw new Error("the stream was not opened with the ticket");
 if (!live.calls.includes("list")) throw new Error("the bell did not ask for what it missed");
-if (!live.calls.includes("own")) throw new Error("the stream is not closed when the page goes away");
+if (live.hooks.current() !== live.opened[0]) throw new Error("the shell did not receive the open stream");
 
 live.opened[0].fail();
 if (!live.calls.includes("close:t1")) throw new Error("a dead stream was left open");

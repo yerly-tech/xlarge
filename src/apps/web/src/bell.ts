@@ -21,8 +21,6 @@ export type BellHooks = {
   onNotice(data: string): void;
   setRefresh(list: () => void): void;
   later(waitMs: number, run: () => void): void;
-  /** Close this stream when the page goes away. */
-  own?(source: BellSource): void;
   current(): BellSource | null;
   replace(source: BellSource | null): void;
 };
@@ -74,5 +72,4 @@ export async function listenBell(hooks: BellHooks): Promise<void> {
     hooks.replace(null);
     again();
   });
-  hooks.own?.(opened);
 }
