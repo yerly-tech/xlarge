@@ -4,7 +4,7 @@ module = "departments"
 lang = "de"
 title = "Eine Abteilung anlegen und schließen"
 screens = ["departments.list", "departments.form", "departments.department", "departments.closed"]
-asks = ["eine Abteilung anlegen", "Abteilungscode ändern", "eine Abteilung schließen"]
+asks = ["neues Team oder neuen Bereich anlegen", "Kürzel einer Abteilung ändern", "aufgelöste Abteilung entfernen"]
 +++
 Abteilungen sind Bereiche eines Betriebs wie Qualität, Produktion oder Labor.
 
@@ -18,6 +18,6 @@ Abteilungen sind Bereiche eines Betriebs wie Qualität, Produktion oder Labor.
 ## Gut zu wissen
 - Ein Code hat höchstens 24 Zeichen, ist im Arbeitsbereich eindeutig und wird in Großbuchstaben gespeichert; „qa“ und „QA“ sind derselbe Code.
 - Ein vergebener Code lässt sich nicht ändern. Ist er falsch, schließen Sie die Abteilung und legen eine neue an; auch der Code einer geschlossenen Abteilung bleibt vergeben.
-- Geschlossene Abteilungen bleiben gespeichert. **Mit geschlossenen** zeigt sie in der Liste.
+- Eine Abteilung wird nie gelöscht, nur geschlossen, und bleibt gespeichert. **Mit geschlossenen** zeigt sie in der Liste.
 - Ändern zwei Personen dieselbe Abteilung gleichzeitig, wird das spätere Speichern abgelehnt; öffnen Sie die Seite neu und versuchen Sie es erneut.
 - Unten auf der Seite steht, wer wann was geändert hat.

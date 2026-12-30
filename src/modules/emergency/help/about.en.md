@@ -4,7 +4,7 @@ module = "emergency"
 lang = "en"
 title = "Emergencies: plans, drills, contacts and the crisis centre"
 screens = ["emergency.plans", "emergency.plan", "emergency.contacts", "emergency.board"]
-asks = ["write a fire plan", "log this morning's evacuation drill", "where do I record the fire brigade's number", "what is wrong right now"]
+asks = ["write a fire plan", "log this morning's evacuation drill", "the fire brigade's number", "what is wrong right now"]
 +++
 An **emergency plan** is what to do for one **Hazard** (a fire, an earthquake, a chemical spill): **What to do**, the **Assembly point** and **Who leads it**, with a drill every so many months.
 

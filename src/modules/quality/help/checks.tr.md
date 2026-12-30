@@ -4,7 +4,7 @@ module = "quality"
 lang = "tr"
 title = "Kontrol noktaları ve kontrol listeleri"
 screens = ["quality.points", "quality.point", "quality.templates", "quality.template", "quality.run"]
-asks = ["Mal kabulde sıcaklık kontrolü nereye kaydedilir?", "Günlük kontrol listesi nasıl oluşturulur?", "Kontrol listesi nasıl doldurulur?"]
+asks = ["Mal kabulde sıcaklık kontrolü nereye kaydedilir?", "Günlük kontrol listesi nasıl oluşturulur?", "Checklist nasıl doldurulur?"]
 +++
 Kontrol noktası, sınırlarını belirlediğiniz bir ölçümdür. Kontrol listesindeki maddeleri istediğiniz sırayla işaretleyebilirsiniz.
 

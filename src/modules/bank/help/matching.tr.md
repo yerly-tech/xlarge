@@ -4,7 +4,7 @@ module = "bank"
 lang = "tr"
 title = "Banka ekstresini faturalarla eşleştirmek"
 screens = ["bank.accounts", "bank.lines", "bank.line", "bank.suggestion", "bank.rules"]
-asks = ["bankaya gelen havaleyi faturayla eşlemek", "havaleye uyan açık faturayı bulmak", "yeni banka hesabı tanımlamak"]
+asks = ["bankaya gelen havaleyi faturayla eşlemek", "banka hareketinden hangi faturanın ödendiğini bulmak", "yeni banka hesabı tanımlamak"]
 +++
 Gelen parayı müşteri faturasıyla eşleştirin. Satın alma işlemlerini de burada tutuyorsanız giden parayı tedarikçi faturasıyla eşleştirebilirsiniz.
 

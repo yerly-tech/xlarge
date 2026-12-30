@@ -4,7 +4,7 @@ module = "bank"
 lang = "en"
 title = "Matching a bank statement to invoices"
 screens = ["bank.accounts", "bank.lines", "bank.line", "bank.suggestion", "bank.rules"]
-asks = ["reconcile bank transactions with invoices", "which open invoice matches this transfer", "add our company bank account and IBAN"]
+asks = ["reconcile bank transactions with invoices", "which invoice did this transfer pay", "add our company bank account and IBAN"]
 +++
 Match incoming payments to customer invoices. If you use purchasing, match outgoing payments to supplier invoices too.
 

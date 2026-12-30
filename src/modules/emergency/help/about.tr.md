@@ -4,7 +4,7 @@ module = "emergency"
 lang = "tr"
 title = "Acil durum: planlar, tatbikatlar, rehber ve kriz merkezi"
 screens = ["emergency.plans", "emergency.plan", "emergency.contacts", "emergency.board"]
-asks = ["bir yangın planı yaz", "bu sabahki tahliye tatbikatını kaydet", "itfaiyenin numarasını nereye yazabilirim", "şu anda ne ters gidiyor"]
+asks = ["bir yangın planı yaz", "bu sabahki tahliye tatbikatını kaydet", "itfaiyenin numarası", "şu anda ne ters gidiyor"]
 +++
 **Acil durum planı**, bir **Tehlike** (yangın, deprem, kimyasal döküntü) için ne yapılacağıdır: **Ne yapılır**, **Toplanma yeri** ve **Sorumlu**; her şu kadar ayda bir tatbikatla.
 

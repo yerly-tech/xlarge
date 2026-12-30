@@ -4,7 +4,7 @@ module = "emergency"
 lang = "de"
 title = "Notfälle: Pläne, Übungen, Kontakte und das Krisenzentrum"
 screens = ["emergency.plans", "emergency.plan", "emergency.contacts", "emergency.board"]
-asks = ["einen Brandschutzplan schreiben", "die Räumungsübung von heute Morgen erfassen", "wo trage ich die Nummer der Feuerwehr ein", "was ist gerade nicht in Ordnung"]
+asks = ["einen Brandschutzplan schreiben", "die Räumungsübung von heute Morgen erfassen", "die Nummer der Feuerwehr", "was ist gerade nicht in Ordnung"]
 +++
 Ein **Notfallplan** sagt, was bei einer **Gefahr** (Brand, Erdbeben, Chemikalienaustritt) zu tun ist: **Was zu tun ist**, der **Sammelplatz** und die **Leitung**, mit einer Übung alle so viele Monate.
 

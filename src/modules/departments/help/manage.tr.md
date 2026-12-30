@@ -4,7 +4,7 @@ module = "departments"
 lang = "tr"
 title = "Departman eklemek ve kapatmak"
 screens = ["departments.list", "departments.form", "departments.department", "departments.closed"]
-asks = ["departman eklemek", "departman kodunu değiştirebilir miyim", "departman kapatmak"]
+asks = ["yeni bölüm oluşturmak", "bölüm kodunu değiştirmek mümkün mü", "kullanılmayan bölümü silmek"]
 +++
 Departmanlar kalite, üretim veya laboratuvar gibi bölümlerdir.
 
@@ -18,6 +18,6 @@ Departmanlar kalite, üretim veya laboratuvar gibi bölümlerdir.
 ## Bilmeniz gerekenler
 - Kod en çok 24 karakterdir, çalışma alanında tektir ve büyük harfle saklanır; "qa" ile "QA" aynı koddur.
 - Kod verildikten sonra değiştirilemez. Kod yanlışsa departmanı kapatıp yenisini açın; kapalı departmanın kodu da tekrar kullanılamaz.
-- Kapatılan departmanın kaydı saklanır. **Kapalılar dahil** ile listede görebilirsiniz.
+- Departman silinmez, kapatılır ve kaydı saklanır. **Kapalılar dahil** ile listede görebilirsiniz.
 - Aynı departmanı iki kişi aynı anda değiştirirse sonraki kayıt reddedilir; ekranı yeniden açıp tekrar deneyin.
 - Ekranın altında kimin neyi ne zaman değiştirdiği görünür.
