@@ -62,6 +62,7 @@
 "harbor.backups.empty" = "Henüz yedek yok. Çalıştırın: xlarge backup"
 "harbor.backups.row" = "{id}  {version}  {files} dosya  {bytes}"
 "harbor.backups.left_alone" = "Dokunulmadı, bu aracın yedeği değil: {names}"
+"harbor.backups.unreadable" = "Kullanılmadı, backup.json dosyası okunamıyor: {names}"
 "harbor.backups.confirm" = "{id} yedeğini yığının üzerine geri koymak için bir kez daha Enter'a basın. Önce şu anki yığının yedeği alınır."
 "harbor.backups.done" = "{id} geri yüklendi. Ondan önceki yığın {safety}."
 "harbor.backups.failed" = "Geri yükleme tamamlanmadı: {error}"
@@ -75,7 +76,8 @@
 "harbor.error.email.invalid" = "name@example.com gibi bir adres"
 "harbor.error.path.relative" = "/ ile başlayan tam bir yol"
 "harbor.error.path.windows" = 'C:\Yedekler gibi sürücü harfiyle başlayan tam bir yol'
-"harbor.error.folder.owner" = "{path} kullanılmadı: bu komutu çalıştıran hesaba, Administrators grubuna ya da SYSTEM hesabına ait değil. İçine hiçbir şey yazılmadı. Onu başka bir yere taşıyıp komutu yeniden çalıştırın ya da başka bir klasör seçin."
+"harbor.error.folder.owner" = "{path} kullanılmadı: ne bu komutu çalıştıran hesaba ne de bu bilgisayarın bir yöneticisine (Administrators, SYSTEM ya da root) ait. İçine hiçbir şey yazılmadı. İçinde geri yüklemek istediğiniz yedekler varsa onları yeni bir klasöre kopyalayıp o klasörü verin ya da bu klasörün sahipliğini üzerinize alın. Yoksa onu başka bir yere taşıyıp komutu yeniden çalıştırın ya da başka bir klasör seçin."
+"harbor.error.folder.shared" = "{path} kullanılmadı: içinde başka şeyler de var ve başka hesaplar içindekilerin adını değiştirebiliyor ya da onları silebiliyor. İçine hiçbir şey yazılmadı. İçinde yalnız yedekler için bir klasör açın, yedekleri oraya taşıyın ve o klasörü verin."
 "harbor.error.folder.link" = "{path} kullanılmadı: bir klasör değil, bağlantı ya da kavşak (junction). Üzerinden hiçbir şey yazılmadı. Gerçek klasörün tam yolunu verin ya da bağlantıyı kaldırıp komutu yeniden çalıştırın."
 "harbor.error.folder.file" = "{path} kullanılmadı: klasör değil, dosya. İçine hiçbir şey yazılmadı. Onu başka bir yere taşıyıp komutu yeniden çalıştırın ya da başka bir klasör seçin."
 "harbor.error.folder.closed" = "{path} kullanılmadı: bu hesap sahibini okuyamıyor ya da izinlerini değiştiremiyor. İçine hiçbir şey yazılmadı. Komutu yönetici olarak ya da onu oluşturan hesapla çalıştırın veya başka bir klasör seçin."

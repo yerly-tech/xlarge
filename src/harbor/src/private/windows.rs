@@ -35,6 +35,9 @@ const ONLY_THIS_LIST: u32 = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_
 const READ_CONTROL: u32 = 0x0002_0000;
 const WRITE_DAC: u32 = 0x0004_0000;
 const FILE_READ_ATTRIBUTES: u32 = 0x0080;
+const FILE_LIST_DIRECTORY: u32 = 0x0001;
+const FILE_SHARE_READ: u32 = 0x0001;
+const FILE_SHARE_WRITE: u32 = 0x0002;
 /// Enough to read what something is and whose.
 const LOOK: u32 = READ_CONTROL | FILE_READ_ATTRIBUTES;
 /// Enough to give it another access list as well.
@@ -151,11 +154,29 @@ pub(super) fn take(path: &Path, holds: Holds) -> Result<(), Error> {
 /// What [`take`] would say, with nothing created and nothing changed.
 pub(super) fn look(path: &Path, holds: Holds) -> Result<(), Error> {
     let me = this_account(path)?;
-    match opened(path, LOOK, &me) {
+    let top = holds == Holds::Backups && super::is_root(path);
+    match opened(path, LOOK, &me, top) {
         Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
         Ok(_) => inside(path, holds, &me),
     }
+}
+
+/// Whether one backup, and what is directly in it, may be believed.
+pub(super) fn one(backup: &Path) -> Result<(), Error> {
+    ours(backup, &this_account(backup)?)
+}
+
+/// The folder, open so that nobody can rename it or a folder it is in while
+/// this lives. Only an opening that reads the content keeps others from that,
+/// and only when it does not share the right to delete.
+pub(super) fn hold(folder: &Path) -> Result<File, Error> {
+    File::options()
+        .access_mode(LOOK | FILE_LIST_DIRECTORY)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(folder)
+        .map_err(|source| unread(folder, source))
 }
 
 /// Whether everything in a backup is this account's, Administrators' or
@@ -180,12 +201,16 @@ fn private_folder(path: &Path, holds: Option<Holds>) -> Result<(), Error> {
         Some(code) => refused(path, code),
         None => unread(path, source),
     };
-    let private = Private::folder().map_err(failed)?;
+    let private = match holds {
+        Some(Holds::Data) => Private::data(),
+        _ => Private::folder(),
+    }
+    .map_err(failed)?;
     make(&std::path::absolute(path).map_err(failed)?, &private).map_err(failed)?;
     let me = private.account.sid_bytes();
     // A folder made just now is checked too: a drive that keeps no owners
     // accepts the call above and forgets what it was given.
-    let folder = opened(path, CHANGE, &me)?;
+    let folder = opened(path, CHANGE, &me, false)?;
     let look_inside = || holds.map_or(Ok(()), |holds| inside(path, holds, &me));
     // Before the list is set, so that a refusal leaves the folder as it was.
     look_inside()?;
@@ -194,8 +219,9 @@ fn private_folder(path: &Path, holds: Option<Holds>) -> Result<(), Error> {
     look_inside()
 }
 
-/// The folder at this path, open, when it may be used.
-fn opened(path: &Path, access: u32, me: &[u8]) -> Result<File, Error> {
+/// The folder at this path, open, when it may be used. `top` says that it is
+/// the top of a disk and only what is in it will be made private.
+fn opened(path: &Path, access: u32, me: &[u8], top: bool) -> Result<File, Error> {
     let failed = |source| unread(path, source);
     let folder = match open(path, access) {
         Ok(folder) => folder,
@@ -213,20 +239,32 @@ fn opened(path: &Path, access: u32, me: &[u8]) -> Result<File, Error> {
         what: what(&folder, path).map_err(failed)?,
         owner: &owner,
     };
-    match rule::refusal_on(found, drive(&folder, path), me) {
+    match rule::refusal_on(found, drive(&folder, path, top), me) {
         Some(code) => Err(refused(path, code)),
         None => Ok(folder),
     }
 }
 
-/// Look at what is in a folder: at each entry, and in a backup folder at each
-/// entry of each folder in it. Never at every file below.
+/// Look at what is in a folder: at each entry. In a backup folder only at what
+/// has a name this tool gives, and at each entry of that. Never at every file
+/// below.
 fn inside(folder: &Path, holds: Holds, me: &[u8]) -> Result<(), Error> {
-    let deeper = match holds {
-        Holds::Backups => 1,
-        Holds::Secrets | Holds::Data => 0,
-    };
-    each(folder, deeper, &|found| rule::refusal_in(found, holds, me))
+    if holds != Holds::Backups {
+        return each(folder, 0, &|found| rule::refusal_in(found, holds, me));
+    }
+    for path in super::own_in(folder).map_err(|source| unlisted(folder, source))? {
+        ours(&path, me)?;
+    }
+    Ok(())
+}
+
+/// Look at one entry of a backup folder, and at each entry of that.
+fn ours(path: &Path, me: &[u8]) -> Result<(), Error> {
+    let decide = |found: Found<'_>| rule::refusal_in(found, Holds::Backups, me);
+    if let Some(What::Folder) = checked(path, &decide)? {
+        each(path, 0, &decide)?;
+    }
+    Ok(())
 }
 
 /// Ask `decide` about each entry, and about those of the real folders among
@@ -237,10 +275,7 @@ fn each(
     deeper: usize,
     decide: &dyn Fn(Found<'_>) -> Option<&'static str>,
 ) -> Result<(), Error> {
-    let failed = |source: io::Error| match source.kind() {
-        io::ErrorKind::PermissionDenied => refused(folder, rule::CLOSED),
-        _ => unread(folder, source),
-    };
+    let failed = |source: io::Error| unlisted(folder, source);
     for entry in std::fs::read_dir(folder).map_err(failed)? {
         let path = entry.map_err(failed)?.path();
         if checked(&path, decide)? == Some(What::Folder) && deeper > 0 {
@@ -277,6 +312,13 @@ fn refused(path: &Path, code: &'static str) -> Error {
     Error::Folder {
         path: path.to_path_buf(),
         code,
+    }
+}
+
+fn unlisted(folder: &Path, source: io::Error) -> Error {
+    match source.kind() {
+        io::ErrorKind::PermissionDenied => refused(folder, rule::CLOSED),
+        _ => unread(folder, source),
     }
 }
 
@@ -380,7 +422,7 @@ fn what(file: &File, path: &Path) -> io::Result<What> {
 /// is taken to keep them, and the owner it then names decides.
 // unsafe_code: std does not read a volume's flags.
 #[allow(unsafe_code)]
-fn drive(folder: &File, path: &Path) -> Drive {
+fn drive(folder: &File, path: &Path, top: bool) -> Drive {
     let mut flags = 0u32;
     // SAFETY: the handle is open for as long as `folder` lives and `flags` is a
     // live local. Every other answer is declined with a null pointer, and the
@@ -400,6 +442,7 @@ fn drive(folder: &File, path: &Path) -> Drive {
     Drive {
         keeps_owners: said == 0 || flags & FILE_PERSISTENT_ACLS != 0,
         network: on_network(path),
+        top,
     }
 }
 
@@ -550,10 +593,18 @@ impl Private {
     /// Children inherit the grant from creation, including files made by the
     /// exporter.
     pub(super) fn folder() -> io::Result<Self> {
-        Self::new(
-            OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE,
-            FILE_READ_WRITE | DELETE | FILE_TRAVERSE | FILE_DELETE_CHILD,
-        )
+        Self::inherited(FILE_READ_WRITE | DELETE | FILE_TRAVERSE | FILE_DELETE_CHILD)
+    }
+
+    /// The same for the data, with the right to change a list. The services own
+    /// what they wrote in it, only an owner has that right without being given
+    /// it, and `icacls` needs it on each file to let its service in again.
+    pub(super) fn data() -> io::Result<Self> {
+        Self::inherited(FILE_READ_WRITE | DELETE | FILE_TRAVERSE | FILE_DELETE_CHILD | WRITE_DAC)
+    }
+
+    fn inherited(access: u32) -> io::Result<Self> {
+        Self::new(OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE, access)
     }
 
     fn file() -> io::Result<Self> {

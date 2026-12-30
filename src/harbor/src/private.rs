@@ -4,8 +4,12 @@
 //! list with one account in it is only as good as the owner of the folder and
 //! of what is in it. The decisions are here, apart from Windows, so every
 //! system tests them; the calls that read an owner and set a list are in
-//! `windows.rs`. On other systems a folder's mode says who may use it, and
-//! only [`take`] does anything.
+//! `windows.rs`. On other systems a folder's mode says who may use it.
+//!
+//! A backup folder can be more than ours: a whole disk, or a folder somebody
+//! keeps other things in. Then its own list or mode stays as it is, and so does
+//! everything in it that this tool did not name; each backup in it is private
+//! by itself.
 
 #[cfg(windows)]
 pub(crate) mod windows;
@@ -13,17 +17,19 @@ pub(crate) mod windows;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::Error;
+use crate::backup::is_own;
 
 /// What a private folder holds, which says who may own it and how far to look.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Holds {
     /// What this tool writes: secrets.
     Secrets,
-    /// A folder for each backup. The files directly in one are looked at too:
-    /// its record, its checksum and its export are what this tool goes by.
+    /// A folder for each backup. Only what has a name this tool gives is looked
+    /// at. The files directly in a backup are looked at too: its record, its
+    /// checksum and its export are what this tool goes by.
     Backups,
     /// What the three services write, each as an account of its own.
     Data,
@@ -32,6 +38,9 @@ pub(crate) enum Holds {
 /// Create a private folder, or take the one that is there, before anything is
 /// written into it or believed of what it holds.
 pub(crate) fn take(path: &Path, holds: Holds) -> Result<(), Error> {
+    if holds == Holds::Backups && shared(path) {
+        return take_shared(path);
+    }
     #[cfg(windows)]
     return windows::take(path, holds);
     #[cfg(not(windows))]
@@ -47,9 +56,151 @@ pub(crate) fn look(path: &Path, holds: Holds) -> Result<(), Error> {
     #[cfg(windows)]
     return windows::look(path, holds);
     #[cfg(not(windows))]
+    match holds {
+        Holds::Backups => unix::look(path),
+        Holds::Secrets | Holds::Data => Ok(()),
+    }
+}
+
+/// Whether one backup may be believed: what [`look`] asks of it, asked again
+/// where it is read. In a shared folder another account can add one at any
+/// time.
+pub(crate) fn one(backup: &Path) -> Result<(), Error> {
+    #[cfg(windows)]
+    return windows::one(backup);
+    #[cfg(not(windows))]
+    unix::one(backup)
+}
+
+/// A folder that stays where it is.
+pub(crate) struct Held {
+    #[cfg(windows)]
+    _folder: std::fs::File,
+}
+
+impl Held {
+    /// Let it be renamed or removed again.
+    pub(crate) fn release(self) {}
+}
+
+/// Keep a folder in its place while it is written or read back: on Windows
+/// nobody can rename it, or a folder it is in, until this is released.
+/// Elsewhere [`look`] has refused a folder where others could.
+pub(crate) fn hold(folder: &Path) -> Result<Held, Error> {
+    #[cfg(windows)]
+    return Ok(Held {
+        _folder: windows::hold(folder)?,
+    });
+    #[cfg(not(windows))]
     {
-        let _ = (path, holds);
+        let _ = folder;
+        Ok(Held {})
+    }
+}
+
+/// Whether a backup folder is used for other things too: it is a whole disk, or
+/// it holds something under a name this tool does not give.
+fn shared(path: &Path) -> bool {
+    is_root(path)
+        || std::fs::read_dir(path).is_ok_and(|entries| {
+            entries
+                .flatten()
+                .any(|entry| !is_own(&entry.file_name().to_string_lossy()))
+        })
+}
+
+/// Whether this is the top of a disk.
+fn is_root(path: &Path) -> bool {
+    #[cfg(windows)]
+    return std::path::absolute(path).is_ok_and(|full| full.parent().is_none());
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (path.metadata(), path.join("..").metadata()) {
+            (Ok(here), Ok(above)) => here.dev() != above.dev() || here.ino() == above.ino(),
+            _ => false,
+        }
+    }
+}
+
+/// What in a backup folder has a name this tool gives.
+fn own_in(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
+    let mut own = Vec::new();
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        if is_own(&entry.file_name().to_string_lossy()) {
+            own.push(entry.path());
+        }
+    }
+    Ok(own)
+}
+
+/// Make each backup in a shared folder private, and nothing else in it.
+fn take_shared(path: &Path) -> Result<(), Error> {
+    look(path, Holds::Backups)?;
+    let own = own_in(path).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    for entry in own {
+        // A link is not followed: Windows has refused it, and elsewhere it is
+        // left alone.
+        match entry.symlink_metadata() {
+            Ok(found) if found.is_dir() => take(&entry, Holds::Secrets)?,
+            Ok(found) if found.is_file() => crate::install::private_file(&entry)?,
+            _ => {}
+        }
+    }
+    look(path, Holds::Backups)
+}
+
+/// Who else may change what is in a backup folder, by its mode.
+#[cfg(not(windows))]
+mod unix {
+    use super::{own_in, rule, shared};
+    use crate::Error;
+    use std::os::unix::fs::MetadataExt;
+    use std::path::Path;
+
+    /// A folder of ours alone is closed when it is taken. A shared one is not,
+    /// so nobody else may be able to rename or remove what is in it.
+    pub(super) fn look(path: &Path) -> Result<(), Error> {
+        let Ok(folder) = path.metadata() else {
+            return Ok(());
+        };
+        if rule::anybody_moves(folder.mode()) && shared(path) {
+            return Err(Error::Folder {
+                path: path.to_path_buf(),
+                code: rule::SHARED,
+            });
+        }
+        for entry in own_in(path).unwrap_or_default() {
+            one(&entry)?;
+        }
         Ok(())
+    }
+
+    pub(super) fn one(path: &Path) -> Result<(), Error> {
+        let folder = path.parent().and_then(|folder| folder.metadata().ok());
+        let (Some(folder), Ok(found)) = (folder, path.symlink_metadata()) else {
+            return Ok(());
+        };
+        if rule::added_by_another(folder.mode(), found.uid(), this_account()) {
+            return Err(Error::Folder {
+                path: path.to_path_buf(),
+                code: rule::OWNER,
+            });
+        }
+        Ok(())
+    }
+
+    // unsafe_code: std does not say which account a process runs as.
+    #[allow(unsafe_code)]
+    fn this_account() -> u32 {
+        unsafe extern "C" {
+            safe fn geteuid() -> u32;
+        }
+        geteuid()
     }
 }
 
@@ -76,8 +227,8 @@ pub(crate) fn entry(path: &Path) -> Result<(), Error> {
     }
 }
 
-/// The decisions, on every system that builds or tests them.
-#[cfg(any(windows, test))]
+/// The decisions, on every system. Each uses its own half; the tests use both.
+#[cfg_attr(not(test), allow(dead_code))]
 mod rule {
     use super::Holds;
     use std::path::Path;
@@ -91,12 +242,33 @@ mod rule {
     pub(super) const ELEVATE: &str = "harbor.error.folder.administrators";
     pub(super) const DRIVE: &str = "harbor.error.folder.drive";
     pub(super) const NETWORK: &str = "harbor.error.folder.network";
+    pub(super) const SHARED: &str = "harbor.error.folder.shared";
+
+    /// Whether a mode lets others rename and remove what is in the folder: they
+    /// may write in it, and it does not keep each entry for its owner, as
+    /// `/tmp` does.
+    pub(super) fn anybody_moves(mode: u32) -> bool {
+        mode & 0o022 != 0 && mode & 0o1000 == 0
+    }
+
+    /// Whether an entry of a folder where everybody may add, and only an owner
+    /// may remove, was added by another account than this one or root.
+    pub(super) fn added_by_another(folder: u32, owner: u32, me: u32) -> bool {
+        folder & 0o022 != 0 && folder & 0o1000 != 0 && owner != 0 && owner != me
+    }
 
     /// `S-1-5-32-544`, the Administrators group, as Windows stores it.
     pub(super) const ADMINISTRATORS: [u8; 16] = [1, 2, 0, 0, 0, 0, 0, 5, 32, 0, 0, 0, 32, 2, 0, 0];
 
     /// `S-1-5-18`, the SYSTEM account.
     pub(super) const SYSTEM: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 5, 18, 0, 0, 0];
+
+    /// Windows' own installer, `NT SERVICE\TrustedInstaller`, which owns the top
+    /// of the disk Windows is on.
+    pub(super) const TRUSTED_INSTALLER: [u8; 32] = [
+        1, 6, 0, 0, 0, 0, 0, 5, 80, 0, 0, 0, 181, 137, 251, 56, 25, 132, 194, 203, 92, 108, 35,
+        109, 87, 0, 119, 110, 192, 2, 100, 135,
+    ];
 
     /// The accounts of the three services, `NT SERVICE\<name>`. Windows makes
     /// each from its service's name alone: `S-1-5-80` and the SHA-1 of the
@@ -153,6 +325,8 @@ mod rule {
         pub(super) keeps_owners: bool,
         /// It is another machine's.
         pub(super) network: bool,
+        /// The folder is the top of it, and is asked about to keep backups in.
+        pub(super) top: bool,
     }
 
     /// Why what was found is not used, or `None` when it is. `me` is the SID of
@@ -174,6 +348,7 @@ mod rule {
             Some(code) if code != OWNER => Some(code),
             foreign if drive.network && (foreign.is_some() || !drive.keeps_owners) => Some(NETWORK),
             _ if !drive.keeps_owners => Some(DRIVE),
+            Some(_) if drive.top && found.owner == TRUSTED_INSTALLER => None,
             other => other,
         }
     }

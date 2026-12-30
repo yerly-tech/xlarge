@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::Error;
 use crate::docker::Docker;
-use crate::private::{self, Holds};
+use crate::private::{self, Held, Holds};
 
 use super::model::Backup;
 use super::model::BackupPlan;
@@ -37,10 +37,10 @@ pub(crate) fn compose_backup(
             plan.folder.display()
         )));
     }
-    start(&part)?;
+    let held = start(&part)?;
 
     let result = write_backup(plan, docker, &part, &id);
-    publish(plan, &part, result, |folder, taken| {
+    publish(plan, &part, held, result, |folder, taken| {
         if moves_store {
             crate::erasure_move::save(folder, taken.clone(), |query| {
                 docker.platform_sql(&request.install_dir, query)
@@ -51,16 +51,32 @@ pub(crate) fn compose_backup(
 }
 
 /// A new private folder under the temporary name, in place of what a run that
-/// was stopped left there.
-pub(crate) fn start(part: &Path) -> Result<(), Error> {
-    if part.exists() {
+/// was stopped left there. It stays where it is while what is returned is kept.
+pub(crate) fn start(part: &Path) -> Result<Held, Error> {
+    if part.symlink_metadata().is_ok() {
         private::whole(part)?;
         std::fs::remove_dir_all(part).map_err(|source| Error::Io {
             path: part.to_path_buf(),
             source,
         })?;
     }
-    crate::install::private_folder(part)
+    // Made by this call: one that is there again by now is somebody else's. On
+    // Windows its owner says so, below.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(part)
+            .map_err(|source| Error::Io {
+                path: part.to_path_buf(),
+                source,
+            })?;
+    }
+    crate::install::private_folder(part)?;
+    let held = private::hold(part)?;
+    private::whole(part)?;
+    Ok(held)
 }
 
 /// Both runtimes add the platform ledger only for a store move. On Windows
@@ -68,20 +84,27 @@ pub(crate) fn start(part: &Path) -> Result<(), Error> {
 pub(crate) fn publish(
     plan: &BackupPlan,
     part: &Path,
+    held: Held,
     copied: Result<Backup, Error>,
     finish: impl FnOnce(&Path, &Backup) -> Result<(), Error>,
 ) -> Result<Backup, Error> {
-    let taken = copied.inspect_err(|_| {
-        std::fs::remove_dir_all(part).ok();
-    })?;
+    let taken = match copied {
+        Ok(taken) => taken,
+        Err(error) => {
+            held.release();
+            std::fs::remove_dir_all(part).ok();
+            return Err(error);
+        }
+    };
     if cfg!(windows) {
-        let taken =
-            publish_staged(part, &plan.folder, taken, finish, sync_file).inspect_err(|_| {
+        let taken = publish_staged(part, &plan.folder, held, taken, finish, sync_file)
+            .inspect_err(|_| {
                 std::fs::remove_dir_all(part).ok();
             })?;
         prune(plan)?;
         return Ok(taken);
     }
+    held.release();
 
     move_into_place(part, &plan.folder).map_err(|source| Error::Io {
         path: part.to_path_buf(),
@@ -97,6 +120,7 @@ pub(crate) fn publish(
 pub(super) fn publish_staged(
     part: &Path,
     folder: &Path,
+    held: Held,
     taken: Backup,
     finish: impl FnOnce(&Path, &Backup) -> Result<(), Error>,
     flush: impl FnMut(&Path) -> std::io::Result<()>,
@@ -111,6 +135,7 @@ pub(super) fn publish_staged(
     finish(part, &taken)?;
     // Windows cannot sync a directory like a file. Flush and close each file before the move.
     restrict_tree_with(part, flush)?;
+    held.release();
     move_into_place(part, folder).map_err(|source| Error::Io {
         path: part.to_path_buf(),
         source,
@@ -163,8 +188,13 @@ fn move_into_place(part: &Path, folder: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Remove what falls past `keep`, chosen from what the folder holds now. It was
+/// taken before this backup was written, so nobody else's changes are in the
+/// choice; what the plan foresaw may have been.
 fn prune(plan: &BackupPlan) -> Result<(), Error> {
-    remove(&plan.request.backup_dir, &plan.prune)
+    let dir = &plan.request.backup_dir;
+    let there = read(dir)?.backups.into_iter().map(|(_, backup)| backup.id);
+    remove(dir, &plan.past_keep(there))
 }
 
 /// Remove the backups called `ids`. What is removed is what reading the folder
@@ -173,11 +203,7 @@ pub(crate) fn remove(backup_dir: &Path, ids: &[String]) -> Result<(), Error> {
     if ids.is_empty() {
         return Ok(());
     }
-    let found = read(backup_dir).map_err(|source| Error::Io {
-        path: backup_dir.to_path_buf(),
-        source,
-    })?;
-    for (folder, backup) in found.backups {
+    for (folder, backup) in read(backup_dir)?.backups {
         if ids.contains(&backup.id) {
             private::whole(&folder)?;
             std::fs::remove_dir_all(&folder).map_err(|source| Error::Io {
@@ -249,7 +275,7 @@ fn write_backup(
 pub(super) fn write_metadata(folder: &Path, backup: &Backup) -> Result<(), Error> {
     let path = folder.join("backup.json");
     let text = serde_json::to_string_pretty(backup)? + "\n";
-    crate::install::write(&path, &text, true)
+    crate::install::replace_private(&path, text.as_bytes())
 }
 
 /// Keep every copied export and uploaded file as private as the folder itself.
@@ -348,7 +374,10 @@ pub(super) fn with_server_read_access<T>(
 /// a folder with no backups, which is what a first `backup list` should say.
 pub fn list(backup_dir: &Path) -> Result<Backups, Error> {
     private::look(backup_dir, Holds::Backups)?;
-    let found = read(backup_dir).unwrap_or_default();
+    let found = match read(backup_dir) {
+        Err(refused @ Error::Folder { .. }) => return Err(refused),
+        read => read.unwrap_or_default(),
+    };
     let mut entries: Vec<Backup> = found
         .backups
         .into_iter()
@@ -359,20 +388,13 @@ pub fn list(backup_dir: &Path) -> Result<Backups, Error> {
         folder: backup_dir.to_path_buf(),
         entries,
         left_alone: found.left_alone,
+        unreadable: found.unreadable,
     })
 }
 
 /// The folder of the backup called `id`, when the backup folder has it.
 pub(crate) fn folder_of(backup_dir: &Path, id: &str) -> Result<PathBuf, Error> {
-    list(backup_dir)?
-        .find(id)
-        .map(|backup| backup.folder(backup_dir))
-        .ok_or_else(|| {
-            Error::Plan(format!(
-                "{} has no backup called {id}",
-                backup_dir.display()
-            ))
-        })
+    Ok(list(backup_dir)?.named(id)?.folder(backup_dir))
 }
 
 /// What reading a backup folder finds.
@@ -382,15 +404,21 @@ struct Found {
     backups: Vec<(PathBuf, Backup)>,
     /// The names of the folders and links that are not one, in order.
     left_alone: Vec<String>,
+    /// The names of those that have a record nobody can read, in order.
+    unreadable: Vec<String>,
 }
 
 /// The one place that says what a backup is: a real folder directly in the
 /// backup folder, named by a moment, whose `backup.json` carries that name.
-/// A name that begins with a dot is this tool's own work in progress, and a
-/// file is neither.
-fn read(backup_dir: &Path) -> std::io::Result<Found> {
+/// A name that begins with a dot is not one, and neither is a file. In a folder
+/// that is used for other things too, whose it is is asked here, each time.
+fn read(backup_dir: &Path) -> Result<Found, Error> {
     let mut found = Found::default();
-    for entry in std::fs::read_dir(backup_dir)?.flatten() {
+    let entries = std::fs::read_dir(backup_dir).map_err(|source| Error::Io {
+        path: backup_dir.to_path_buf(),
+        source,
+    })?;
+    for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
         // The entry's own kind: a link is not followed to see what it names.
         let Ok(kind) = entry.file_type() else {
@@ -400,16 +428,26 @@ fn read(backup_dir: &Path) -> std::io::Result<Found> {
             continue;
         }
         let path = entry.path();
-        let recorded = (kind.is_dir() && is_name(&name))
-            .then(|| std::fs::read_to_string(path.join("backup.json")).ok())
-            .flatten()
-            .and_then(|text| serde_json::from_str::<Backup>(&text).ok())
-            .filter(|backup| backup.is_in(&name));
+        if !kind.is_dir() || !is_name(&name) {
+            found.left_alone.push(name);
+            continue;
+        }
+        private::one(&path)?;
+        let recorded = match std::fs::read(path.join("backup.json")) {
+            Ok(text) => serde_json::from_slice::<Backup>(&text).ok(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                found.left_alone.push(name);
+                continue;
+            }
+            Err(_) => None,
+        };
         match recorded {
-            Some(backup) => found.backups.push((path, backup)),
-            None => found.left_alone.push(name),
+            Some(backup) if backup.is_in(&name) => found.backups.push((path, backup)),
+            Some(_) => found.left_alone.push(name),
+            None => found.unreadable.push(name),
         }
     }
     found.left_alone.sort_unstable();
+    found.unreadable.sort_unstable();
     Ok(found)
 }

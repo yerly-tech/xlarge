@@ -25,7 +25,12 @@ pub fn verify(folder: &Path) -> Result<(), Error> {
             path: folder.join("backup.json"),
             source,
         })?;
-    let backup: Backup = serde_json::from_str(&metadata)?;
+    let backup: Backup = serde_json::from_str(&metadata).map_err(|error| {
+        Error::Plan(format!(
+            "{} cannot be read: {error}",
+            folder.join("backup.json").display()
+        ))
+    })?;
     if !folder
         .file_name()
         .is_some_and(|name| backup.is_in(&name.to_string_lossy()))
@@ -60,7 +65,7 @@ fn write_checksum(folder: &Path, files: u64) -> Result<(), Error> {
         )));
     }
     let path = folder.join(CHECKSUM_FILE);
-    crate::install::write(&path, &format!("{hex} {count}\n"), true)
+    crate::install::replace_private(&path, format!("{hex} {count}\n").as_bytes())
 }
 
 fn parse_checksum(text: &str) -> Option<(String, u64)> {

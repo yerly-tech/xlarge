@@ -93,6 +93,7 @@ fn replay(
     run: impl Fn(&str) -> Result<String, String>,
     rollback: bool,
 ) -> Result<(), Error> {
+    let _held = crate::private::hold(folder)?;
     backup::verify(folder)?;
     let path = folder.join(FILE);
     let rows: Vec<Value> = serde_json::from_slice(

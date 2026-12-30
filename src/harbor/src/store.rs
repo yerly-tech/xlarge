@@ -314,8 +314,9 @@ pub fn verify_into(backup_dir: &Path, id: &str, workspace: &Path) -> Result<Dril
 pub fn verify_beside(backup_dir: &Path, id: &str) -> Result<Drill, Error> {
     backup::folder_of(backup_dir, id)?;
     let workspace = backup_dir.join(format!(".verify-{id}"));
-    backup::start(&workspace)?;
+    let held = backup::start(&workspace)?;
     let drill = verify_into(backup_dir, id, &workspace);
+    held.release();
     let _ = std::fs::remove_dir_all(&workspace);
     drill
 }
@@ -479,6 +480,10 @@ pub fn apply_retention(
     policy: Retention,
     yes: bool,
 ) -> Result<Vec<String>, Error> {
+    // Chosen from what is there once nobody else can change it.
+    if yes && backup_dir.is_dir() {
+        private::take(backup_dir, private::Holds::Backups)?;
+    }
     let listed = backup::list(backup_dir)?;
     let ids: Vec<String> = listed.entries.into_iter().map(|backup| backup.id).collect();
     let drop = prune(&ids, policy);

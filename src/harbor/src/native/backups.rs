@@ -20,9 +20,9 @@ impl Native<'_> {
                 plan.folder.display()
             )));
         }
-        backup::start(&part)?;
+        let held = backup::start(&part)?;
         let result = self.copy_backup(&part, &id);
-        backup::publish(plan, &part, result, |folder, taken| {
+        backup::publish(plan, &part, held, result, |folder, taken| {
             if moves_store {
                 crate::erasure_move::save(folder, taken.clone(), |query| {
                     self.host.platform_sql(&self.places.install, query)
@@ -125,17 +125,21 @@ impl Native<'_> {
         if cfg!(windows) {
             private::take(backup_dir, Holds::Backups)?;
         }
-        let path = backup_dir.join(".rollback-check.xlarge");
-        let file = owned_path(&path)?;
-        // The older release writes this export, under a second name first, and
-        // it writes into a file that is there. Leave it none.
-        for left in [file.clone(), format!("{file}.part")] {
-            install::take_away(Path::new(&left))?;
+        private::look(backup_dir, Holds::Backups)?;
+        // What an earlier version left there.
+        for left in backup::ROLLBACK_CHECK_FILES {
+            install::take_away(&backup_dir.join(left))?;
         }
+        // The older release writes this export, under a second name first, with
+        // the rights of the folder it is in. So it gets a new one of its own.
+        let path = backup_dir.join(backup::ROLLBACK_CHECK);
+        let held = backup::start(&path)?;
+        let file = owned_path(&path.join("database.xlarge"))?;
         let checked = self
             .admin_tenant(&["export", "--tenant", backup::TENANT, "--out", &file])
             .and_then(|_| self.admin_tenant(&["restore-check", "--file", &file]));
-        let removed = std::fs::remove_file(&path);
+        held.release();
+        let removed = std::fs::remove_dir_all(&path);
         checked?;
         removed.map_err(|source| Error::Io { path, source })?;
         self.give_the_data_to_the_service()

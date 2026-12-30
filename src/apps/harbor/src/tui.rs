@@ -358,6 +358,13 @@ fn draw_backups(frame: &mut Frame, app: &App, area: Rect) {
             &[("names", &names)],
         )));
     }
+    if let Some(names) = app.backups.unreadable_names() {
+        lines.push(Line::from(say(
+            language,
+            "harbor.backups.unreadable",
+            &[("names", &names)],
+        )));
+    }
     if app.confirmed > 0
         && let Some(backup) = app.backups.entries.get(app.selected)
     {

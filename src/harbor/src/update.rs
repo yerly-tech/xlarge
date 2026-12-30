@@ -382,6 +382,7 @@ fn take_backup(journal: &Journal, docker: &dyn Docker) -> Result<(), Error> {
         },
         folder: journal.backup_folder.clone(),
         prune: journal.prune.clone(),
+        spare: None,
     };
     backup::compose_backup(&plan, docker, journal.moves_store)?;
     Ok(())

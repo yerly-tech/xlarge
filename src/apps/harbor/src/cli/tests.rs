@@ -734,12 +734,17 @@ fn an_empty_backup_folder_says_so() {
             files: 3,
         }],
         left_alone: vec!["holiday photos".into(), "red\u{1b}[31m".into()],
+        unreadable: vec!["20260602T120000Z".into()],
     };
     let text = render_backup_list(&one);
     assert!(text.contains("20260601T120000Z"));
     assert!(text.contains("2.0 KiB"));
     assert!(
         text.contains("left alone, not a backup of this tool: holiday photos, red\\u{1b}[31m\n"),
+        "{text}"
+    );
+    assert!(
+        text.contains("not used, backup.json cannot be read: 20260602T120000Z\n"),
         "{text}"
     );
 }
@@ -767,6 +772,7 @@ fn a_restore_plan_names_its_steps_and_says_nothing_changed() {
             ),
             folder: PathBuf::from("/var/backups/yerly-xl/20260602T120000Z"),
             prune: Vec::new(),
+            spare: None,
         },
     };
     let text = render_restore_plan(&plan);

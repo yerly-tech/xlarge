@@ -62,6 +62,7 @@
 "harbor.backups.empty" = "No backups yet. Run: xlarge backup"
 "harbor.backups.row" = "{id}  {version}  {files} files  {bytes}"
 "harbor.backups.left_alone" = "Left alone, not a backup of this tool: {names}"
+"harbor.backups.unreadable" = "Not used, backup.json cannot be read: {names}"
 "harbor.backups.confirm" = "Press Enter once more to put {id} back over the stack. A backup of the stack as it is now is taken first."
 "harbor.backups.done" = "Restored {id}. The stack before it is {safety}."
 "harbor.backups.failed" = "The restore did not finish: {error}"
@@ -75,7 +76,8 @@
 "harbor.error.email.invalid" = "an address such as name@example.com"
 "harbor.error.path.relative" = "a full path, beginning with /"
 "harbor.error.path.windows" = 'a full path with a drive letter, such as C:\Backups'
-"harbor.error.folder.owner" = "{path} was not used: it does not belong to the account running this command, to Administrators or to SYSTEM. Nothing was written into it. Move it away and run the command again, or choose another folder."
+"harbor.error.folder.owner" = "{path} was not used: it does not belong to the account running this command or to an administrator of this computer (Administrators, SYSTEM or root). Nothing was written into it. If it holds backups you want to read back, copy them into a new folder and give that one, or take ownership of it. Otherwise move it away and run the command again, or choose another folder."
+"harbor.error.folder.shared" = "{path} was not used: it holds other things too, and other accounts may rename or remove what is in it. Nothing was written into it. Make a folder in it for the backups alone, move them there and give that folder."
 "harbor.error.folder.link" = "{path} was not used: it is a link or a junction, not a folder. Nothing was written through it. Give the full path of the real folder, or remove the link and run the command again."
 "harbor.error.folder.file" = "{path} was not used: it is a file, not a folder. Nothing was written into it. Move it away and run the command again, or choose another folder."
 "harbor.error.folder.closed" = "{path} was not used: this account may not read its owner or change its permissions. Nothing was written into it. Run the command as administrator or with the account that made it, or choose another folder."

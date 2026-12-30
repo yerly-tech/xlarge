@@ -32,6 +32,18 @@ pub(super) const RESTORE_DIR: &str = "/tmp/xlarge-restore";
 /// Where a restore's file is copied in before it is replayed.
 pub const RESTORE_IN_CONTAINER: &str = "/tmp/xlarge-restore/database.xlarge";
 
+/// Left in the backup folder while a workspace is being replaced, naming the
+/// copy taken first. A restore that finds it, after a power cut say, does not
+/// take the half workspace for the one that copy holds.
+pub(super) const RESTORING: &str = ".restoring";
+
+/// The private folder a rollback writes the live workspace into, to prove it.
+pub(crate) const ROLLBACK_CHECK: &str = ".rollback-check";
+
+/// What an earlier version wrote that export into, under its two names.
+pub(crate) const ROLLBACK_CHECK_FILES: [&str; 2] =
+    [".rollback-check.xlarge", ".rollback-check.xlarge.part"];
+
 /// The timer's and the unit's name, so `systemctl` can be named by hand.
 pub const TIMER: &str = "xlarge-backup";
 
@@ -129,6 +141,10 @@ pub struct Backups {
     /// this tool: never restored, never counted and never removed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub left_alone: Vec<String>,
+    /// Folders named by a moment whose `backup.json` is there and cannot be
+    /// read. They are not restored, counted or removed either.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unreadable: Vec<String>,
 }
 
 impl Backups {
@@ -142,25 +158,47 @@ impl Backups {
         self.entries.iter().find(|backup| backup.id == id)
     }
 
+    /// The backup with this id, or why it cannot be used.
+    pub(crate) fn named(&self, id: &str) -> Result<&Backup, Error> {
+        self.find(id).ok_or_else(|| {
+            Error::Plan(if self.unreadable.iter().any(|name| name == id) {
+                format!(
+                    "{} cannot be read, so this backup was not used",
+                    self.folder.join(id).join("backup.json").display()
+                )
+            } else {
+                format!("{} has no backup called {id}", self.folder.display())
+            })
+        })
+    }
+
     /// The first few names left alone, for a screen, or `None` when there are
     /// none. Whoever made the folder chose its name, so a character a terminal
     /// would act on is written out.
     pub fn left_alone_names(&self) -> Option<String> {
-        const SHOWN: usize = 5;
-        if self.left_alone.is_empty() {
-            return None;
-        }
-        let mut names: Vec<String> = self
-            .left_alone
-            .iter()
-            .take(SHOWN)
-            .map(|name| name.escape_debug().to_string())
-            .collect();
-        if self.left_alone.len() > SHOWN {
-            names.push(format!("… ({})", self.left_alone.len()));
-        }
-        Some(names.join(", "))
+        first_few(&self.left_alone)
     }
+
+    /// The same for those whose `backup.json` cannot be read.
+    pub fn unreadable_names(&self) -> Option<String> {
+        first_few(&self.unreadable)
+    }
+}
+
+fn first_few(all: &[String]) -> Option<String> {
+    const SHOWN: usize = 5;
+    if all.is_empty() {
+        return None;
+    }
+    let mut names: Vec<String> = all
+        .iter()
+        .take(SHOWN)
+        .map(|name| name.escape_debug().to_string())
+        .collect();
+    if all.len() > SHOWN {
+        names.push(format!("… ({})", all.len()));
+    }
+    Some(names.join(", "))
 }
 
 /// What a backup is about to do, before it does it. A face that writes asks
@@ -171,8 +209,13 @@ pub struct BackupPlan {
     pub request: BackupRequest,
     /// The folder this backup will be, named by the moment it starts.
     pub folder: PathBuf,
-    /// The older backups this one pushes past `keep`, oldest first.
+    /// The older backups this one pushes past `keep`, as the folder is now.
+    /// What is removed is chosen again once the new backup is in place.
     pub prune: Vec<String>,
+    /// A backup that is not removed whatever its turn: the one a restore is
+    /// putting back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spare: Option<String>,
 }
 
 impl BackupPlan {
@@ -180,21 +223,28 @@ impl BackupPlan {
     pub fn new(request: &BackupRequest, system: &dyn System) -> Result<Self, Error> {
         crate::plan::check_folders(&request.install_dir, &request.backup_dir)?;
         let id = moment(system);
-        let mut older: Vec<String> = list(&request.backup_dir)?
-            .entries
-            .into_iter()
-            .map(|backup| backup.id)
-            .filter(|existing| existing != &id)
-            .collect();
-        // Newest first, so what falls past `keep` is the tail.
-        older.sort_unstable_by(|a, b| b.cmp(a));
-        let room = request.keep.saturating_sub(1);
-        let prune = older.into_iter().skip(room).collect();
-        Ok(Self {
+        let there = list(&request.backup_dir)?.entries;
+        let mut plan = Self {
             request: request.clone(),
             folder: request.backup_dir.join(&id),
-            prune,
-        })
+            prune: Vec::new(),
+            spare: None,
+        };
+        plan.prune = plan.past_keep(there.into_iter().map(|backup| backup.id));
+        Ok(plan)
+    }
+
+    /// Which of the backups that are `there` this one pushes past `keep`.
+    pub(super) fn past_keep(&self, there: impl Iterator<Item = String>) -> Vec<String> {
+        let id = self.id();
+        let mut older: Vec<String> = there.filter(|existing| *existing != id).collect();
+        // Newest first, so what falls past `keep` is the tail.
+        older.sort_unstable_by(|a, b| b.cmp(a));
+        older
+            .into_iter()
+            .skip(self.request.keep.saturating_sub(1))
+            .filter(|old| self.spare.as_ref() != Some(old))
+            .collect()
     }
 
     /// What this backup is called.
@@ -217,6 +267,23 @@ pub fn moment(system: &dyn System) -> String {
 pub fn is_name(name: &str) -> bool {
     NaiveDateTime::parse_from_str(name, MOMENT)
         .is_ok_and(|time| time.format(MOMENT).to_string() == name)
+}
+
+/// Whether `name` is one this tool gives in a backup folder: a backup's, or
+/// that of its own work in progress. Nothing else there is this tool's. A
+/// backup is called exactly that; the others are opened by their names, and
+/// Windows and macOS open them in any case.
+pub(crate) fn is_own(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let of_a_moment = |rest: &str| is_name(&rest.to_ascii_uppercase());
+    is_name(name)
+        || [RESTORING, ".restoring.part", ROLLBACK_CHECK].contains(&lower.as_str())
+        || ROLLBACK_CHECK_FILES.contains(&lower.as_str())
+        || lower.strip_prefix(".verify-").is_some_and(of_a_moment)
+        || lower
+            .strip_prefix('.')
+            .and_then(|rest| rest.strip_suffix(".part"))
+            .is_some_and(of_a_moment)
 }
 
 /// The same moment as a person reads it. A name that is not one is shown as it

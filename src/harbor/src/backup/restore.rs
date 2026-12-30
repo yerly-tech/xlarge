@@ -15,6 +15,7 @@ use super::model::BackupRequest;
 use super::model::DATA_DIR;
 use super::model::RESTORE_DIR;
 use super::model::RESTORE_IN_CONTAINER;
+use super::model::RESTORING;
 use super::take::backup;
 use super::take::list;
 use super::take::with_server_read_access;
@@ -35,12 +36,7 @@ impl RestorePlan {
     /// Find one backup and plan its restore. Nothing is changed here.
     pub fn new(request: &BackupRequest, id: &str, system: &dyn System) -> Result<Self, Error> {
         let backups = list(&request.backup_dir)?;
-        let backup = backups.find(id).cloned().ok_or_else(|| {
-            Error::Plan(format!(
-                "{} has no backup called {id}",
-                request.backup_dir.display()
-            ))
-        })?;
+        let backup = backups.named(id)?.clone();
         let folder = backup.folder(&request.backup_dir);
         if !folder.join("database.xlarge").is_file() {
             return Err(Error::Plan(format!(
@@ -51,6 +47,7 @@ impl RestorePlan {
         let mut safety = BackupPlan::new(request, system)?;
         // The copy taken first must not push out the backup being restored.
         safety.prune.retain(|old| old != id);
+        safety.spare = Some(id.to_string());
         Ok(Self {
             request: request.clone(),
             backup,
@@ -121,11 +118,6 @@ pub(crate) trait Stack {
 /// the server's to change, and every later upload would be refused.
 const THE_SERVERS_OWN: [&str; 3] = ["tenants", "takeouts", "maintenance"];
 
-/// Left in the backup folder while a workspace is being replaced, naming the
-/// copy taken first. A restore that finds it, after a power cut say, does not
-/// take the half workspace for the one that copy holds.
-const RESTORING: &str = ".restoring";
-
 /// What a restore says in place of a safety copy when the workspace was already
 /// deleted: there was nothing to copy.
 const NO_COPY: &str = "-";
@@ -143,6 +135,8 @@ fn prove(stack: &dyn Stack, folder: &Path) -> Result<(), Error> {
 
 /// Delete the workspace and put a backup in its place.
 fn swap(stack: &dyn Stack, folder: &Path, tenant: &str) -> Result<(), Error> {
+    let _held = private::hold(folder)?;
+    private::whole(folder)?;
     let file = stack.stage(&folder.join("database.xlarge"))?;
     // A workspace that is not there is nothing to delete, and one that could
     // not be deleted is refused by the import.
@@ -204,6 +198,8 @@ pub(crate) fn restore_stack(plan: &RestorePlan, stack: &dyn Stack) -> Result<Res
     if cfg!(windows) {
         private::take(&plan.request.backup_dir, Holds::Backups)?;
     }
+    // From the proof until it is back, it is the same folder.
+    let _held = private::hold(&folder)?;
     prove(stack, &folder)?;
 
     let state = state_of(stack, tenant)?;
@@ -221,10 +217,7 @@ pub(crate) fn restore_stack(plan: &RestorePlan, stack: &dyn Stack) -> Result<Res
             .map(|taken| taken.id),
     };
     let ready = copied.and_then(|safety| {
-        std::fs::write(&marker, &safety).map_err(|source| Error::Io {
-            path: marker.clone(),
-            source,
-        })?;
+        crate::install::replace_private(&marker, safety.as_bytes())?;
         Ok(safety)
     });
     let safety = match ready {
@@ -400,9 +393,11 @@ pub(crate) fn verify_live(
 }
 
 pub(crate) fn put_back_on(stack: &dyn Stack, folder: &Path, tenant: &str) -> Result<(), Error> {
+    let _held = private::hold(folder)?;
     prove(stack, folder)?;
     swap(stack, folder, tenant)
 }
+
 /// Put a backup back, after proving it and taking one of the stack as it is.
 pub fn restore(
     plan: &RestorePlan,

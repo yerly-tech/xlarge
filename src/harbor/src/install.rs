@@ -323,6 +323,26 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
         })
 }
 
+/// Write a private file in one step: under a name beside it, flushed, then
+/// renamed. Whoever is stopped half way leaves the file that was there.
+pub(crate) fn replace_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    let beside = path.with_file_name(name);
+    let mut file = new_private_file(&beside)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    written
+        .and_then(|()| std::fs::rename(&beside, path))
+        .map_err(|source| {
+            std::fs::remove_file(&beside).ok();
+            Error::Io {
+                path: path.to_path_buf(),
+                source,
+            }
+        })
+}
+
 /// Take away what is under a name this tool is about to write. A folder is
 /// not taken away, and nothing there is nothing to do.
 pub(crate) fn take_away(path: &Path) -> Result<(), Error> {

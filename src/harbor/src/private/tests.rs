@@ -18,6 +18,7 @@ const EVERYONE: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0];
 const NTFS: Drive = Drive {
     keeps_owners: true,
     network: false,
+    top: false,
 };
 const HOLDS: [Holds; 3] = [Holds::Secrets, Holds::Backups, Holds::Data];
 
@@ -121,6 +122,7 @@ fn a_drive_that_keeps_no_owners_or_not_ours_is_named_as_the_reason() {
     let drive = |keeps_owners, network| Drive {
         keeps_owners,
         network,
+        top: false,
     };
     for (owner, on, code) in [
         (&me[..], NTFS, None),
@@ -147,6 +149,69 @@ fn a_drive_that_keeps_no_owners_or_not_ours_is_named_as_the_reason() {
     for error in [Some(112), Some(123), None] {
         assert_eq!(not_kept(error, true), None);
     }
+}
+
+/// Windows' own installer owns the top of the disk Windows is on, and is at home
+/// nowhere else.
+#[test]
+fn the_top_of_a_disk_may_belong_to_windows_itself() {
+    let me = account(10);
+    let top = Drive { top: true, ..NTFS };
+    let windows = found(What::Folder, &TRUSTED_INSTALLER);
+    assert_eq!(refusal_on(windows, top, &me), None);
+    assert_eq!(refusal_on(windows, NTFS, &me), Some(OWNER));
+    for holds in HOLDS {
+        assert_eq!(refusal_in(windows, holds, &me), Some(OWNER));
+    }
+    let another = account(11);
+    let code = refusal_on(found(What::Folder, &another), top, &me);
+    assert_eq!(code, Some(OWNER));
+    let fat = Drive {
+        keeps_owners: false,
+        ..top
+    };
+    assert_eq!(refusal_on(windows, fat, &me), Some(DRIVE));
+}
+
+#[test]
+fn a_mode_says_whether_others_can_move_or_add_what_is_in_a_folder() {
+    for (mode, moves) in [
+        (0o700, false),
+        (0o755, false),
+        (0o775, true),
+        (0o777, true),
+        (0o1777, false),
+    ] {
+        assert_eq!(anybody_moves(mode), moves, "{mode:o}");
+    }
+    let (root, me, another) = (0, 501, 502);
+    for (mode, owner, theirs) in [
+        (0o1777, another, true),
+        (0o1777, me, false),
+        (0o1777, root, false),
+        (0o755, another, false),
+        (0o1755, another, false),
+    ] {
+        assert_eq!(
+            added_by_another(mode, owner, me),
+            theirs,
+            "{mode:o} {owner}"
+        );
+    }
+}
+
+#[test]
+fn the_top_of_a_disk_is_never_ours_alone() {
+    let root = std::env::temp_dir();
+    let top = root.ancestors().last().expect("a root");
+    assert!(is_root(top) && shared(top), "{}", top.display());
+    let folder = root.join(format!("harbor-not-a-root-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("folder");
+    assert!(!is_root(&folder) && !shared(&folder));
+    std::fs::write(folder.join("20260601T120000Z.txt"), "theirs").expect("file");
+    assert!(shared(&folder));
+    std::fs::remove_dir_all(&folder).expect("clean up");
+    assert!(!shared(&folder), "one that is not there");
 }
 
 #[test]
@@ -184,7 +249,9 @@ fn a_mounted_disk_is_told_from_a_junction() {
 #[test]
 fn a_refusal_names_the_folder_in_both_languages() {
     let mut said = std::collections::BTreeSet::new();
-    let codes = [LINK, DISK, FILE, OWNER, CLOSED, ELEVATE, DRIVE, NETWORK];
+    let codes = [
+        LINK, DISK, FILE, OWNER, CLOSED, ELEVATE, DRIVE, NETWORK, SHARED,
+    ];
     for code in codes {
         let error = Error::Folder {
             path: r"C:\ProgramData\Kept".into(),
@@ -207,6 +274,8 @@ fn a_refusal_names_the_folder_in_both_languages() {
     assert!(words(ELEVATE).contains("Run as administrator"));
     assert!(words(DISK).contains(r"such as D:\Backups\Backups"));
     assert!(words(DRIVE).contains("NTFS"));
+    assert!(words(OWNER).contains("copy them into a new folder"));
+    assert!(words(OWNER).contains("take ownership"));
 }
 
 #[cfg(windows)]
@@ -218,7 +287,7 @@ pub(crate) mod on_windows {
     use crate::install::{private_file, private_folder, take_away};
     use crate::private::rule::{DISK, LINK, OWNER, SERVICES};
     use crate::private::windows::{Private, make};
-    use crate::private::{Holds, look, take, whole};
+    use crate::private::{Holds, hold, look, take, whole};
 
     fn temp_folder(name: &str) -> PathBuf {
         let folder =
@@ -231,13 +300,19 @@ pub(crate) mod on_windows {
     /// Run a check on one path in Windows' own shell. `$acl`, `$rules` and
     /// `$me` are the path's rights, their entries and this account.
     fn holds(path: &Path, check: &str) {
+        rights(path, check);
+    }
+
+    /// The same, and what the rights are, as Windows writes them.
+    fn rights(path: &Path, check: &str) -> String {
         let script = format!(
             "$ErrorActionPreference = 'Stop'
              $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
              $acl = (Get-Item -LiteralPath $env:CHECKED -Force).GetAccessControl()
              $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value
              $rules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
-             if (!({check})) {{ throw ($owner + ' ' + $acl.Sddl) }}"
+             if (!({check})) {{ throw ($owner + ' ' + $acl.Sddl) }}
+             $acl.Sddl"
         );
         let output = Command::new("powershell.exe")
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
@@ -252,6 +327,7 @@ pub(crate) mod on_windows {
             path.display(),
             String::from_utf8_lossy(&output.stderr)
         );
+        String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
     const ONLY_ME: &str = "$rules.Count -eq 1 -and $rules[0].IdentityReference.Value -eq $me \
@@ -289,6 +365,12 @@ pub(crate) mod on_windows {
             .args(["/grant", "*S-1-5-32-544:(F)"])
             .output()
             .expect("icacls");
+        set_owner(path, sid)
+    }
+
+    /// The same where Administrators are let in already: nothing is added to
+    /// the list.
+    fn set_owner(path: &Path, sid: &str) -> bool {
         let given = Command::new("icacls.exe")
             .arg(native(path))
             .args(["/setowner", &format!("*{sid}")])
@@ -455,7 +537,6 @@ pub(crate) mod on_windows {
     #[test]
     fn what_another_account_owns_in_our_folder_is_named_and_left_as_it_is() {
         for (name, inner) in [
-            ("child-file", "20990101T000000Z.txt"),
             ("child-folder", "20990101T000000Z"),
             ("child-part", ".20990101T000000Z.part"),
             ("in-backup", "20260601T120000Z/backup.json"),
@@ -483,6 +564,101 @@ pub(crate) mod on_windows {
             holds(&theirs, "$owner -eq 'S-1-5-32-546'");
             std::fs::remove_dir_all(&root).expect("clean up");
         }
+    }
+
+    /// A folder others keep things in, the way the top of a disk is: another
+    /// account's folder and file, one nobody may look into, and a junction. They
+    /// and the folder stay as they are, and every action on the backups works.
+    #[test]
+    fn what_is_not_ours_beside_the_backups_is_left_as_it_is() {
+        let root = temp_folder("shared");
+        let folder = root.join("disk");
+        let backup = folder.join("20260601T120000Z");
+        a_backup(&backup);
+        let record = r#"{"id":"20260601T120000Z","time":"","version":null,"tenant":"acme","bytes":0,"files":0}"#;
+        std::fs::write(backup.join("backup.json"), record).expect("record");
+        let theirs = folder.join("photos");
+        std::fs::create_dir(&theirs).expect("folder");
+        let inner = theirs.join("one");
+        std::fs::write(&inner, "theirs").expect("file");
+        let note = folder.join("20990101T000000Z.txt");
+        std::fs::write(&note, "theirs").expect("file");
+        let target = root.join("target");
+        std::fs::create_dir(&target).expect("target");
+        junction(&folder.join("elsewhere"), &target);
+        let closed = folder.join("System Volume Information");
+        std::fs::create_dir(&closed).expect("folder");
+        for path in [&inner, &theirs, &note, &closed] {
+            if !give(path, GUESTS) {
+                std::fs::remove_dir_all(&root).ok();
+                return;
+            }
+        }
+        let shut = Command::new("icacls.exe")
+            .arg(native(&closed))
+            .args(["/inheritance:r", "/grant:r", "*S-1-5-18:(F)"])
+            .args(["/remove:g", "*S-1-5-32-544"])
+            .output()
+            .expect("icacls");
+        assert!(shut.status.success(), "{shut:?}");
+        assert!(std::fs::read_dir(&closed).is_err(), "nobody looks into it");
+
+        let others = [&folder, &theirs, &inner, &note, &target];
+        let before = others.map(|path| rights(path, "$true"));
+        look(&folder, Holds::Backups).expect("looked at");
+        take(&folder, Holds::Backups).expect("taken");
+        take(&folder, Holds::Backups).expect("taken again");
+        assert_eq!(others.map(|path| rights(path, "$true")), before);
+        holds(&backup, "$acl.AreAccessRulesProtected");
+        for path in [&backup, &backup.join("database.xlarge")] {
+            holds(path, ONLY_ME);
+        }
+        let listed = crate::backup::list(&folder).expect("list");
+        assert_eq!(listed.entries.len(), 1);
+        assert_eq!(
+            listed.left_alone,
+            ["System Volume Information", "elsewhere", "photos"]
+        );
+        let ids = ["20260601T120000Z".to_string()];
+        crate::backup::remove(&folder, &ids).expect("removed");
+        assert!(!backup.exists() && inner.exists() && note.exists());
+
+        // One that has a name of ours is judged, whatever is beside it.
+        let planted = folder.join("20990101T000000Z");
+        a_backup(&planted);
+        if give(&planted, GUESTS) {
+            says(crate::backup::list(&folder).map(|_| ()), &planted, OWNER);
+            says(take(&folder, Holds::Backups), &planted, OWNER);
+        }
+        // Empty, so its own list does not matter: the folder it is in allows it.
+        std::fs::remove_dir(&closed).ok();
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// The disk Windows is on: its top is not this account's, and Windows keeps
+    /// folders in it that nobody may look into.
+    #[test]
+    fn the_top_of_the_system_disk_can_be_looked_at() {
+        let top = std::env::var("SystemDrive").unwrap_or("C:".into()) + r"\";
+        look(Path::new(&top), Holds::Backups).expect("only names of ours are judged");
+    }
+
+    #[test]
+    fn a_folder_that_is_held_stays_in_its_place() {
+        let root = temp_folder("held");
+        let folder = root.join("backups");
+        let backup = folder.join("20260601T120000Z");
+        a_backup(&backup);
+        let held = hold(&backup).expect("held");
+        std::fs::rename(&backup, folder.join("moved")).expect_err("the folder");
+        std::fs::rename(&folder, root.join("moved")).expect_err("the one it is in");
+        // The holder goes on working in it.
+        take(&folder, Holds::Backups).expect("taken");
+        std::fs::write(backup.join("new"), "kept").expect("written");
+        std::fs::rename(backup.join("new"), backup.join("checksum")).expect("replaced");
+        held.release();
+        std::fs::rename(&backup, folder.join("moved")).expect("free again");
+        std::fs::remove_dir_all(&root).expect("clean up");
     }
 
     /// Deeper than the files a folder is judged by. It is found when that one
@@ -537,11 +713,7 @@ pub(crate) mod on_windows {
     fn the_services_accounts_are_theirs_and_their_files_stay_usable() {
         let _services = Services::made();
         for (name, sid) in SERVICES {
-            let mut text = "S-1-5".to_string();
-            for part in sid[8..].chunks(4) {
-                let part = u32::from_le_bytes(part.try_into().expect("four bytes"));
-                text.push_str(&format!("-{part}"));
-            }
+            let text = written(&sid);
             let output = Command::new("sc.exe")
                 .args(["showsid", name])
                 .output()
@@ -552,14 +724,98 @@ pub(crate) mod on_windows {
             let root = temp_folder(name);
             let folder = root.join("database");
             std::fs::create_dir(&folder).expect("folder");
-            let written = folder.join("store");
-            std::fs::write(&written, "rows").expect("file");
-            if give(&written, &text) {
+            let store = folder.join("store");
+            std::fs::write(&store, "rows").expect("file");
+            if give(&store, &text) {
                 take(&folder, Holds::Data).expect("a service's own file");
-                says(take(&folder, Holds::Secrets), &written, OWNER);
+                says(take(&folder, Holds::Secrets), &store, OWNER);
             }
             std::fs::remove_dir_all(&root).expect("clean up");
         }
+    }
+
+    /// A service account's SID as Windows writes it.
+    fn written(sid: &[u8; 32]) -> String {
+        let mut text = "S-1-5".to_string();
+        for part in sid[8..].chunks(4) {
+            let part = u32::from_le_bytes(part.try_into().expect("four bytes"));
+            text.push_str(&format!("-{part}"));
+        }
+        text
+    }
+
+    /// An update takes the data folders, which leaves this account alone on the
+    /// lists, and then runs `icacls` to let the services in again. Each has to
+    /// come back onto the files it owns, at every depth: only this account can
+    /// put it there, and it does not own them.
+    #[test]
+    fn icacls_lets_each_service_back_into_the_files_it_owns() {
+        let _services = Services::made();
+        let root = native(&temp_folder("icacls"));
+        let data = root.join("data");
+        let folders = [("database", 0), ("files", 1), ("caddy", 2)];
+        let take_all = || {
+            take(&data, Holds::Data).expect("the data");
+            for (name, _) in folders {
+                take(&data.join(name), Holds::Data).expect(name);
+            }
+        };
+        let let_in = || {
+            let steps = crate::windows_native::acl_steps(&root.join("install"), &data);
+            let own = data.display().to_string();
+            let steps: Vec<_> = steps
+                .iter()
+                .filter(|step| step.args[0].starts_with(&own))
+                .collect();
+            assert_eq!(steps.len(), folders.len(), "{steps:?}");
+            for step in steps {
+                let ran = Command::new(step.program)
+                    .args(&step.args)
+                    .output()
+                    .expect("icacls");
+                assert!(ran.status.success(), "{step:?}: {ran:?}");
+            }
+        };
+        // An installation, and then its services write.
+        take_all();
+        let_in();
+        let mut theirs = Vec::new();
+        for (name, service) in folders {
+            let sid = written(&SERVICES[service].1);
+            let inner = data.join(name).join("inner");
+            std::fs::create_dir(&inner).expect("folder");
+            for path in [data.join(name).join("store"), inner.join("log")] {
+                std::fs::write(&path, "rows").expect("file");
+                theirs.push((path, sid.clone()));
+            }
+            theirs.push((inner, sid));
+        }
+        let lets_in = |sid: &str| {
+            format!(
+                "$owner -eq '{sid}' -and @($rules | Where-Object {{ \
+                 $_.IdentityReference.Value -eq '{sid}' -and $_.AccessControlType -eq 'Allow' \
+                 -and ([int]$_.FileSystemRights -band 0x1301BF) -eq 0x1301BF }}).Count -gt 0"
+            )
+        };
+        for (path, sid) in &theirs {
+            if !set_owner(path, sid) {
+                std::fs::remove_dir_all(&root).ok();
+                return;
+            }
+            holds(path, &lets_in(sid));
+        }
+        // An update, twice: the second starts from what the first left.
+        for _ in 0..2 {
+            take_all();
+            for (path, _) in &theirs {
+                holds(path, ONLY_ME);
+            }
+            let_in();
+            for (path, sid) in &theirs {
+                holds(path, &lets_in(sid));
+            }
+        }
+        std::fs::remove_dir_all(&root).expect("clean up");
     }
 
     /// Past the 260 characters a path may have without its prefix: made, taken

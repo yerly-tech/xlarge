@@ -127,6 +127,9 @@ pub fn render_backup_list(backups: &xlarge_harbor::Backups) -> String {
     if let Some(names) = backups.left_alone_names() {
         out.push_str(&format!("left alone, not a backup of this tool: {names}\n"));
     }
+    if let Some(names) = backups.unreadable_names() {
+        out.push_str(&format!("not used, backup.json cannot be read: {names}\n"));
+    }
     out
 }
 

@@ -264,8 +264,10 @@ pub fn dispatch(
                             taken.files,
                             human_bytes(taken.bytes)
                         );
-                        if !plan.prune.is_empty() {
-                            println!("removed {} older backup(s)", plan.prune.len());
+                        let gone = |id: &&String| !request.backup_dir.join(id).exists();
+                        let removed = plan.prune.iter().filter(gone).count();
+                        if removed > 0 {
+                            println!("removed {removed} older backup(s)");
                         }
                     }
                     Ok(0)
