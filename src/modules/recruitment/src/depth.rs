@@ -99,7 +99,7 @@ async fn names(handle: &Handle, kind: Kind, page: &Page) -> Result<Vec<Catalogue
     // The table is written out three times. A name filled in later is invisible
     // to the boundary scan, which then cannot tell the table is this module's.
     let (open, companies) = company::bound(handle);
-    let searched = if page.searched().is_some() {
+    let search = if page.searched().is_some() {
         "AND fn::fold_key(name) CONTAINS fn::fold_key($query)"
     } else {
         ""
@@ -107,13 +107,13 @@ async fn names(handle: &Handle, kind: Kind, page: &Page) -> Result<Vec<Catalogue
     let scoped = handle.company_read();
     let mut asked = match kind {
         Kind::Source => scoped.conn().query(format!(
-            "SELECT {ROW} FROM applicant_source WHERE archived = false {READ_AND} {searched} ORDER BY name"
+            "SELECT {ROW} FROM applicant_source WHERE archived = false {READ_AND} {search} ORDER BY name"
         )),
         Kind::Tag => scoped.conn().query(format!(
-            "SELECT {ROW} FROM applicant_tag WHERE archived = false {READ_AND} {searched} ORDER BY name"
+            "SELECT {ROW} FROM applicant_tag WHERE archived = false {READ_AND} {search} ORDER BY name"
         )),
         Kind::Degree => scoped.conn().query(format!(
-            "SELECT {ROW} FROM applicant_degree WHERE archived = false {READ_AND} {searched} ORDER BY name"
+            "SELECT {ROW} FROM applicant_degree WHERE archived = false {READ_AND} {search} ORDER BY name"
         )),
     }
     .bind(("xl_open", open))
