@@ -356,6 +356,9 @@
         "suggest": {
           "type": "string"
         },
+        "unless": {
+          "$ref": "common_types.json#/$defs/DataBinding"
+        },
         "value": {
           "$ref": "common_types.json#/$defs/DynamicValue"
         },

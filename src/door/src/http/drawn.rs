@@ -207,7 +207,10 @@ pub(crate) async fn drawn_for(
         }
         let mut left_off = std::collections::HashSet::new();
         let owner_access = |props: &mut toml::Table| {
-            props.remove("owner_only").and_then(|v| v.as_bool()) != Some(true)
+            props
+                .remove(xlarge_catalog::surface::OWNER_ONLY)
+                .and_then(|v| v.as_bool())
+                != Some(true)
                 || ctx.administers_workspace()
         };
         for component in &mut def.components {

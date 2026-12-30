@@ -31,6 +31,24 @@ code = "hello.mark"
 "#;
 
 #[test]
+fn whose_control_it_is_stays_with_the_door() {
+    let written = |only: &str| {
+        format!(
+            "{MARK}\n[[components]]\nid = \"send\"\ntype = \"Form\"\nparent = \"root\"\nsubmit = \"hello.send\"\nowner_only = {only}\n"
+        )
+    };
+    let def = SurfaceDef::parse(&written("true")).expect("a screen");
+    let sent = serde_json::to_string(&def.to_messages(serde_json::json!({}))).expect("it is sent");
+    assert!(sent.contains("hello.send"), "{sent}");
+    assert!(!sent.to_lowercase().contains("owner"), "{sent}");
+    let refused = SurfaceDef::parse(&written("\"yes\""))
+        .expect("a file")
+        .validate()
+        .expect_err("not a yes or no");
+    assert!(refused.contains("owner_only"), "{refused}");
+}
+
+#[test]
 fn a_path_into_the_data_is_camel_case_after_its_key() {
     let written = |path: &str| {
         format!(

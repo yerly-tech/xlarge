@@ -478,6 +478,16 @@ impl SurfaceDef {
             self.check_box(&component.id, &component.properties)?;
         }
 
+        // The door reads anything but `true` as nothing asked.
+        if let Some(only) = component.properties.get(super::OWNER_ONLY)
+            && only.as_bool().is_none()
+        {
+            return Err(format!(
+                "{}: '{}' has `owner_only = {only}`; it is true or false",
+                self.surface, component.id
+            ));
+        }
+
         // What a screen about one record reads decides what is offered on it
         // (spec 009): leaving is offered to somebody who is here, coming back
         // to somebody who has left. `when` shows a component while the value
