@@ -776,6 +776,101 @@ test("an offer left while it is saved takes no price into the next supplier's", 
   await expect(further).toHaveValue("");
 });
 
+/** An open request for quotation with this many further products, its offer
+ *  form filled in: 8 for its own product, then `prices` for the others. */
+async function offer(page: Page, prices: string[]) {
+  const token = await signIn(page);
+  const text = await labels(page);
+  const call = caller(page, token);
+  const supplier = "Supplier " + unique();
+  await call("partners.create", { name: supplier, kind: "supplier" });
+  const request = async () => {
+    const skus = [];
+    for (let at = 0; at <= prices.length; at += 1) {
+      const sku = `P${at}-${unique()}`;
+      await call("products.create", { sku, name: sku, unit: "KG" });
+      skus.push(sku);
+    }
+    let rfq = await call("purchase.add_rfq", { product: skus[0], qty: "2" });
+    for (const product of skus.slice(1)) {
+      rfq = await call("purchase.add_rfq_line", { id: rfq.id, version: rfq.version, product, qty: "1" });
+    }
+    await call("purchase.open_rfq", { id: rfq.id, version: rfq.version });
+    return { id: String(rfq.id), code: String(rfq.code), further: skus.slice(1) };
+  };
+  const dialog = page.getByRole("dialog");
+  const price = dialog.getByLabel(text("purchase.field.unit_price"), { exact: true });
+  const box = (name: string) => dialog.getByLabel(name, { exact: true });
+  const open = () => page.getByRole("button", { name: text("purchase.action.add_quote"), exact: true }).first().click();
+  const visit = async (code: string) => {
+    await openEntry(page, text("purchase.nav.rfqs"));
+    await page.getByRole("main").getByText(code, { exact: true }).click();
+    await expect(page.getByRole("heading", { name: code }).first()).toBeVisible();
+  };
+  const rfq = await request();
+  const other = await request();
+  await visit(rfq.code);
+  await open();
+  await box(text("purchase.field.supplier")).selectOption({ label: supplier });
+  await price.fill("8");
+  for (const [at, value] of prices.entries()) await box(rfq.further[at]!).fill(value);
+  const quotes = async (id: string) => (await call("purchase.rfq", { id })).quotes.length;
+  return { rfq, other, price, box, open, visit, quotes };
+}
+
+test("an offer refused after its form was left keeps every price", async ({ page }) => {
+  const { rfq, price, box, open, quotes } = await offer(page, ["-1"]);
+  const refusing = await hold(page, "purchase.add_quote");
+  await price.press("Enter");
+  await refusing.reached;
+  await page.keyboard.press("Escape");
+  await expect(price).toHaveCount(0);
+  refusing.release();
+  await expect(page.getByRole("alert").first()).toBeVisible();
+  await open();
+  await expect(price).toHaveValue("8");
+  await expect(box(rfq.further[0]!)).toHaveValue("-1");
+  await expect(box(rfq.further[0]!)).not.toHaveAttribute("aria-invalid", "true");
+  expect(await quotes(rfq.id)).toBe(0);
+});
+
+test("a price typed while the offer before it is saved stays, here and on another request", async ({ page }) => {
+  const { rfq, other, price, box, open, visit, quotes } = await offer(page, ["3"]);
+  const saving = await hold(page, "purchase.add_quote");
+  await price.press("Enter");
+  await saving.reached;
+  await page.keyboard.press("Escape");
+  await open();
+  await box(rfq.further[0]!).fill("9");
+  saving.release();
+  await expect.poll(() => quotes(rfq.id)).toBe(1);
+  await page.waitForTimeout(1000);
+  await expect(box(rfq.further[0]!)).toHaveValue("9");
+  const again = await hold(page, "purchase.add_quote");
+  await price.press("Enter");
+  await again.reached;
+  await page.keyboard.press("Escape");
+  await visit(other.code);
+  await open();
+  await expect(price).toHaveValue("");
+  await expect(box(other.further[0]!)).toHaveValue("");
+  await box(other.further[0]!).fill("9");
+  again.release();
+  await expect.poll(() => quotes(rfq.id)).toBe(2);
+  await page.waitForTimeout(1000);
+  await expect(box(other.further[0]!)).toHaveValue("9");
+  expect(await quotes(other.id)).toBe(0);
+});
+
+test("a price below nought is said at its own product's box", async ({ page }) => {
+  const { rfq, price, box } = await offer(page, ["1", "-2", "3"]);
+  await price.press("Enter");
+  await expect(box(rfq.further[1]!)).toHaveAttribute("aria-invalid", "true");
+  await expect(price).not.toHaveAttribute("aria-invalid", "true");
+  await expect(box(rfq.further[0]!)).not.toHaveAttribute("aria-invalid", "true");
+  await expect(box(rfq.further[2]!)).not.toHaveAttribute("aria-invalid", "true");
+});
+
 test("a dialog's late answer leaves the box opened since", async ({ page }) => {
   const { text, edit, box, worth } = await lead(page, { worth: "100" });
   await page.getByRole("button", { name: text("crm.action.tag"), exact: true }).click();
