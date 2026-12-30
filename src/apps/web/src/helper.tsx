@@ -380,12 +380,12 @@ export function Helper(props: {
   }
 
   let displayed = 0;
-  async function openThread(id: string, first = false): Promise<void> {
+  async function openThread(id: string, first = false, lang?: string): Promise<void> {
     const session = token();
     const refresh = untrack(thread)?.id === id;
     const turn = refresh ? threadTurn : ++threadTurn;
     const update = ++requested;
-    const read = await ask<Thread>("support.thread", { id });
+    const read = await ask<Thread>("support.thread", { id }, lang);
     if (!read || session !== token()) return;
     if (refresh && (thread()?.id !== id || update < displayed)) return;
     if (first ? !composing() || draft() !== "" : turn !== threadTurn) return;
@@ -445,7 +445,7 @@ export function Helper(props: {
       if (team) {
         void listThreads(lang);
         const id = untrack(thread)?.id;
-        if (id) void openThread(id);
+        if (id) void openThread(id, false, lang);
       }
     },
   );
