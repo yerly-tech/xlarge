@@ -11,7 +11,7 @@ Sayım, bir raftakini defterdekiyle karşılaştırır. Çıkan fark stoğa heme
 ## Nasıl yapılır
 1. Menüde **Ticari** altında **Sayımlar**'ı açın ve **Sayım aç**'a tıklayın.
 2. Sayılacak **Raf**'ı seçip yine **Sayım aç**'a basın. SAY-2026-0001 gibi numaralı sayım, defterde o rafta ve içindeki yerlerde olanları listeleyerek açılır.
-3. Saydığınız her şey için **Satır say**'a tıklayın; **Ürün**, bir bedense **Varyant**, gerekiyorsa **Parti**, **Raf** ve **Sayılan** miktarı girin.
+3. Saydığınız her şey için **Satır say**'a tıklayın; **Ürün**, bir bedense **Varyant**, gerekiyorsa **Parti**, bu sayımdaki **Raf** ve **Sayılan** miktarı girin.
 4. Bitince **Kapat ve farkları iste**'ye tıklayıp **Evet, devam et** deyin. Farklı çıkan her satır için bir sayım farkı onaya gönderilir.
 5. Karar verecek kişi **Ana iş süreçleri** altındaki **Onaylar**'ı açar, **Karar ver**'e tıklar, talebi ve **Onayla** ya da **Reddet** kararını seçer.
 

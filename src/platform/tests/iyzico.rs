@@ -1,6 +1,6 @@
 //! The iyzico port and its fake (spec 171): IYZWSv2, initialize and
 //! retrieve, the webhook V3 header, sandbox and live hosts. Amounts are
-//! whole kuruş.
+//! whole minor units.
 
 use xlarge_platform::error::Result;
 use xlarge_platform::iyzico::{self, LIVE_HOST, SANDBOX_HOST, fake::Fake, webhook_ok};
@@ -57,13 +57,20 @@ fn iyzws_v2_signs_the_random_key_the_path_and_the_body() {
 #[test]
 fn a_webhook_with_a_wrong_or_missing_header_is_refused() {
     let secret = b"webhook-secret";
-    let header =
-        iyzico::webhook_signature(secret, "CHECKOUT_FORM_AUTH", "pay-1", "ord-1", "SUCCESS");
+    let header = iyzico::webhook_signature(
+        secret,
+        "CHECKOUT_FORM_AUTH",
+        "pay-1",
+        "tok-1",
+        "ord-1",
+        "SUCCESS",
+    );
     assert!(webhook_ok(
         secret,
         Some(&header),
         "CHECKOUT_FORM_AUTH",
         "pay-1",
+        "tok-1",
         "ord-1",
         "SUCCESS"
     ));
@@ -73,6 +80,7 @@ fn a_webhook_with_a_wrong_or_missing_header_is_refused() {
             None,
             "CHECKOUT_FORM_AUTH",
             "pay-1",
+            "tok-1",
             "ord-1",
             "SUCCESS"
         ),
@@ -84,6 +92,7 @@ fn a_webhook_with_a_wrong_or_missing_header_is_refused() {
             Some(""),
             "CHECKOUT_FORM_AUTH",
             "pay-1",
+            "tok-1",
             "ord-1",
             "SUCCESS"
         ),
@@ -95,6 +104,7 @@ fn a_webhook_with_a_wrong_or_missing_header_is_refused() {
             Some("deadbeef"),
             "CHECKOUT_FORM_AUTH",
             "pay-1",
+            "tok-1",
             "ord-1",
             "SUCCESS"
         ),
@@ -105,6 +115,7 @@ fn a_webhook_with_a_wrong_or_missing_header_is_refused() {
         Some(&header),
         "CHECKOUT_FORM_AUTH",
         "pay-1",
+        "tok-1",
         "ord-1",
         "FAILURE"
     ));
@@ -154,6 +165,7 @@ async fn the_fake_initializes_and_retrieves_a_month() -> Result<()> {
         Some(&header),
         "CHECKOUT_FORM_AUTH",
         "pay-1",
+        &started.token,
         "ord-month",
         "SUCCESS"
     ));
@@ -173,5 +185,126 @@ async fn the_fake_refuses_a_wrong_signature() -> Result<()> {
     .await
     .expect_err("wrong secret");
     assert_eq!(err.code, "iyzico.refused");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_incomplete_initialization_is_not_a_definite_refusal() -> Result<()> {
+    use std::sync::Arc;
+    use xlarge_platform::egress::{Answer, Egress};
+
+    let keys = Fake::new("api-key", "secret")?.keys();
+    for body in ["", "{}", r#"{"status":"success","token":"first"}"#] {
+        let egress = Egress::stand_in(
+            Arc::new(|_| Box::pin(async { Ok(vec![[93, 184, 216, 34].into()]) })),
+            Arc::new(move |_| {
+                Box::pin(async move {
+                    Ok(Answer {
+                        status: 200,
+                        body: body.as_bytes().to_vec(),
+                    })
+                })
+            }),
+        );
+        let err = iyzico::initialize(&egress, &keys, false, &Fake::checkout("cart", 100))
+            .await
+            .expect_err("unknown page");
+        assert_eq!(err.code, "iyzico.unreachable");
+    }
+    Ok(())
+}
+
+/// iyzico words a page nobody has paid on as a failure, with the code as text
+/// or as a number.
+#[tokio::test]
+async fn a_page_nobody_paid_on_is_told_from_one_that_is_gone() -> Result<()> {
+    use std::sync::Arc;
+    use xlarge_platform::egress::{Answer, Egress};
+
+    let keys = Fake::new("api-key", "secret")?.keys();
+    for (body, expected) in [
+        (
+            r#"{"status":"failure","errorCode":"5122"}"#,
+            Some("PENDING"),
+        ),
+        (r#"{"status":"failure","errorCode":5122}"#, Some("PENDING")),
+        (
+            r#"{"status":"failure","errorCode":"5124"}"#,
+            Some("EXPIRED"),
+        ),
+        (
+            r#"{"status":"failure","errorCode":"10051"}"#,
+            Some("PENDING"),
+        ),
+        (r#"{"status":"failure","errorCode":"1000"}"#, None),
+        (r#"{"status":"failure"}"#, None),
+    ] {
+        let egress = Egress::stand_in(
+            Arc::new(|_| Box::pin(async { Ok(vec![[93, 184, 216, 34].into()]) })),
+            Arc::new(move |_| {
+                Box::pin(async move {
+                    Ok(Answer {
+                        status: 200,
+                        body: body.as_bytes().to_vec(),
+                    })
+                })
+            }),
+        );
+        let said = iyzico::retrieve(&egress, &keys, false, "token", "cart").await;
+        match expected {
+            Some(status) => {
+                let said = said?;
+                assert_eq!(said.payment_status, status);
+                assert_eq!(
+                    (said.paid_kurus, said.conversation_id.as_str()),
+                    (0, "cart")
+                );
+            }
+            None => assert_eq!(said.expect_err("refused").code, "iyzico.refused"),
+        }
+    }
+    Ok(())
+}
+
+/// The answer iyzico documents for a paid form has its amount as a number.
+#[tokio::test]
+async fn a_paid_amount_is_read_as_a_number_or_as_text() -> Result<()> {
+    use std::sync::Arc;
+    use xlarge_platform::egress::{Answer, Egress};
+
+    let keys = Fake::new("api-key", "secret")?.keys();
+    for (paid, kurus) in [
+        ("6", Some(600)),
+        ("65.5", Some(6_550)),
+        ("29990.01", Some(2_999_001)),
+        ("349.00", Some(34_900)),
+        ("\"349.00\"", Some(34_900)),
+        ("0.2094", None),
+        ("-6", None),
+        ("1e30", None),
+        ("null", None),
+    ] {
+        let egress = Egress::stand_in(
+            Arc::new(|_| Box::pin(async { Ok(vec![[93, 184, 216, 34].into()]) })),
+            Arc::new(move |_| {
+                Box::pin(async move {
+                    Ok(Answer {
+                        status: 200,
+                        body: format!(
+                            r#"{{"status":"success","conversationId":"cart","price":6,
+                                "paidPrice":{paid},"paymentId":"24478123","token":"token",
+                                "paymentStatus":"SUCCESS"}}"#
+                        )
+                        .into_bytes(),
+                    })
+                })
+            }),
+        );
+        let said = iyzico::retrieve(&egress, &keys, false, "token", "cart").await;
+        match kurus {
+            Some(kurus) => assert_eq!(said?.paid_kurus, kurus, "{paid}"),
+            None => assert!(said.is_err(), "{paid}"),
+        }
+    }
     Ok(())
 }

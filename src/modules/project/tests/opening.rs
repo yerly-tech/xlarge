@@ -122,7 +122,7 @@ impl World {
             },
         )
         .await?;
-        xlarge_module_sales::orders::get(&self.handle, &id).await
+        xlarge_module_sales::orders::get(&self.ctx, &id).await
     }
 
     async fn call(&self, action: &str, input: Value) -> Result<Value> {
@@ -341,5 +341,21 @@ async fn an_arm_taken_while_opening_keeps_neither_project_nor_link() -> Result<(
     assert_eq!(link.len(), 1, "{link:?}");
     assert!(link[0]["project_id"].is_null(), "{link:?}");
     assert!(link[0]["project_task"].is_null(), "{link:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn sales_must_be_on_to_arm_another_service_line() -> Result<()> {
+    let world = ready().await?;
+    let order = world
+        .order_with(vec![line("VISIT", "Install"), line("VISIT", "Inspect")])
+        .await?;
+    xlarge_module_project::work::arm(&world.ctx, &order.lines[0].row.id).await?;
+    xlarge_platform::entitlement::revoke(world.ctx.db(), "acme", "sales").await?;
+    let off = Ctx::system(world.ctx.db(), world.ctx.files(), "acme").await?;
+    let error = xlarge_module_project::work::arm(&off, &order.lines[1].row.id)
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "project.no_sales");
     Ok(())
 }

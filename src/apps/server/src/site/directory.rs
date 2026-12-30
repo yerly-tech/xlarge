@@ -228,22 +228,22 @@ async fn portal_leads_page(
     let Some(tenant) = tenant else {
         return missing_page(headers);
     };
-    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
+    let Ok(visitor) =
+        xlarge_platform::context::Ctx::stranger(&api.db, &api.files, tenant.0.as_str()).await
+    else {
         return missing_page(headers);
     };
-    let Ok(live) = xlarge_platform::entitlement::live(&api.db, tenant.0.as_str()).await else {
-        return missing_page(headers);
-    };
-    if !live.contains("dealers") {
+    let handle = visitor.handle();
+    if !visitor.workspace_has("dealers") {
         return missing_page(headers);
     }
     let Some(token) = presented_token(headers, fields) else {
         return missing_page(headers);
     };
-    let Some(subject) = portal_subject(&handle, &token).await else {
+    let Some(subject) = portal_subject(handle, &token).await else {
         return missing_page(headers);
     };
-    if xlarge_module_dealers::cards::get(&handle, &subject)
+    if xlarge_module_dealers::cards::get(handle, &subject)
         .await
         .is_err()
     {
@@ -258,7 +258,7 @@ async fn portal_leads_page(
                 .and_then(|text| text.parse().ok())
                 .unwrap_or(0);
             let _ = xlarge_module_dealers::assign::answer(
-                &handle,
+                &visitor,
                 &subject,
                 lead,
                 version,
@@ -267,7 +267,7 @@ async fn portal_leads_page(
             .await;
         }
     }
-    let Ok(offers) = xlarge_module_dealers::assign::offers(&handle, &subject).await else {
+    let Ok(offers) = xlarge_module_dealers::assign::offers(&visitor, &subject).await else {
         return missing_page(headers);
     };
     document(

@@ -257,7 +257,7 @@ async fn a_carrier_adds_its_list_price_and_the_note_carries_the_tracking_number(
     assert_eq!(charged.unit_price, d("2500"));
     assert_eq!(charged.carrier, "YK");
     shipping_choices(&world, &order, false).await?;
-    let written = orders::get(&world.handle, &order).await?;
+    let written = orders::get(&world.ctx, &order).await?;
     let line = written
         .lines
         .iter()
@@ -319,7 +319,7 @@ async fn a_carrier_adds_its_list_price_and_the_note_carries_the_tracking_number(
     .expect_err("no list price");
     assert_eq!(unpriced.code, "stock.no_shipping_price");
 
-    let now = orders::get(&world.handle, &order).await?;
+    let now = orders::get(&world.ctx, &order).await?;
     orders::confirm(
         &world.ctx,
         At {
@@ -382,14 +382,14 @@ fn shipping_price(order: &xlarge_module_sales::orders::Order) -> Decimal {
 }
 
 async fn set_qty(world: &World, order: &str, sku: &str, qty: Decimal) -> Result<orders::Order> {
-    let now = orders::get(&world.handle, order).await?;
+    let now = orders::get(&world.ctx, order).await?;
     let line = now
         .lines
         .iter()
         .find(|line| line.row.product.as_deref() == Some(sku))
         .expect(sku);
     orders::update_line(
-        &world.handle,
+        &world.ctx,
         LineChange {
             id: line.row.id.clone(),
             version: line.row.version,
@@ -471,7 +471,7 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
     )
     .await?;
     assert_eq!(charged.unit_price, d("15.00"));
-    let written = orders::get(&world.handle, &order).await?;
+    let written = orders::get(&world.ctx, &order).await?;
     assert_eq!(shipping_price(&written), d("15.00"));
     let again = carriers::charge(
         &world.ctx,
@@ -491,7 +491,7 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
         .iter()
         .find(|line| line.row.product.as_deref() == Some("POST"))
         .expect("the delivery line");
-    let cleared = orders::remove_line(&world.handle, &postage.row.id).await?;
+    let cleared = orders::remove_line(&world.ctx, &postage.row.id).await?;
     assert!(
         cleared
             .lines
@@ -508,7 +508,7 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
     .await?;
     assert_eq!(charged.unit_price, d("15.00"));
     assert_eq!(
-        shipping_price(&orders::get(&world.handle, &order).await?),
+        shipping_price(&orders::get(&world.ctx, &order).await?),
         d("15.00")
     );
 
@@ -538,7 +538,7 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
     .await?;
     // 2 kg each, quantity 2: 4000 g, the band that starts at nothing.
     assert_eq!(
-        shipping_price(&orders::get(&world.handle, &heavy).await?),
+        shipping_price(&orders::get(&world.ctx, &heavy).await?),
         d("10.00")
     );
     let heavier = set_qty(&world, &heavy, "ACID", d("3")).await?;
@@ -571,17 +571,17 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
     .await?;
     // Quantity 2 at 10.00 is 2000 kurus, under the 5000 band.
     assert_eq!(
-        shipping_price(&orders::get(&world.handle, &priced).await?),
+        shipping_price(&orders::get(&world.ctx, &priced).await?),
         d("20.00")
     );
-    let now = orders::get(&world.handle, &priced).await?;
+    let now = orders::get(&world.ctx, &priced).await?;
     let goods = now
         .lines
         .iter()
         .find(|line| line.row.product.as_deref() == Some("ACID"))
         .expect("the goods");
     let raised = orders::update_line(
-        &world.handle,
+        &world.ctx,
         LineChange {
             id: goods.row.id.clone(),
             version: goods.row.version,
@@ -619,14 +619,14 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
     .await?;
     // Quantity 2 at 10.00 is 2000 kurus, under 3000.
     assert_eq!(
-        shipping_price(&orders::get(&world.handle, &free).await?),
+        shipping_price(&orders::get(&world.ctx, &free).await?),
         d("40.00")
     );
     let freed = set_qty(&world, &free, "ACID", d("4")).await?;
     // Quantity 4 at 10.00 is 4000 kurus, free.
     assert_eq!(shipping_price(&freed), d("0.00"));
 
-    let now = orders::get(&world.handle, &order).await?;
+    let now = orders::get(&world.ctx, &order).await?;
     orders::confirm(
         &world.ctx,
         At {
@@ -636,12 +636,12 @@ async fn a_carriers_rule_is_one_delivery_line_and_it_moves_while_the_order_is_a_
     )
     .await?;
     assert!(
-        xlarge_module_sales::delivery_fee::ask(&world.handle, &order)
+        xlarge_module_sales::delivery_fee::ask(&world.ctx, &order)
             .await?
             .is_none()
     );
     assert_eq!(
-        shipping_price(&orders::get(&world.handle, &order).await?),
+        shipping_price(&orders::get(&world.ctx, &order).await?),
         d("15.00")
     );
     Ok(())
@@ -723,7 +723,7 @@ async fn the_shipping_line_waits_for_its_carrier_record() -> Result<()> {
         charge().await.expect_err("already recorded").code,
         "stock.shipping_already"
     );
-    let after = orders::get(&world.handle, &order).await?;
+    let after = orders::get(&world.ctx, &order).await?;
     assert_eq!(
         after
             .lines
@@ -732,5 +732,104 @@ async fn the_shipping_line_waits_for_its_carrier_record() -> Result<()> {
             .count(),
         1
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_shipping_line_keeps_its_rule_when_stock_is_off() -> Result<()> {
+    use xlarge_module_sales::delivery_fee;
+    delivery_fee::wire(&carriers::RULE);
+    let world = ready().await?;
+    carriers::save(
+        &world.handle,
+        Save {
+            code: "YK".into(),
+            name: "Domestic carrier".into(),
+            product: "POST".into(),
+        },
+    )
+    .await?;
+    carriers::set_rule(&world.handle, "YK", vec![band("fixed", 0, 1500)]).await?;
+    let order = draft(&world).await?;
+    carriers::charge(
+        &world.ctx,
+        Charge {
+            order: order.clone(),
+            carrier: "YK".into(),
+        },
+    )
+    .await?;
+    let before = delivery_fee::ask(&world.ctx, &order).await?.unwrap();
+    assert_eq!(before.unit_price, d("15"));
+    xlarge_platform::entitlement::revoke(world.ctx.db(), "acme", "stock").await?;
+    let off = Ctx::system(world.ctx.db(), world.ctx.files(), "acme").await?;
+    let after = delivery_fee::ask(&off, &order).await?.unwrap();
+    assert_eq!(after.line, before.line);
+    assert_eq!(after.unit_price, before.unit_price);
+    Ok(())
+}
+
+/// Hears which orders were asked to put their advance right.
+struct Advances(std::sync::Mutex<Vec<String>>);
+
+impl xlarge_module_sales::prepay::Take for Advances {
+    fn refresh<'a>(
+        &'a self,
+        _ctx: &'a Ctx,
+        order: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+        self.0.lock().expect("the list").push(order.to_string());
+        Box::pin(async { Ok(()) })
+    }
+
+    fn take<'a>(
+        &'a self,
+        _ctx: &'a Ctx,
+        _order: &'a str,
+        _amount_minor: i64,
+        _currency: &'a str,
+        _idempotency_key: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+static ADVANCES: Advances = Advances(std::sync::Mutex::new(Vec::new()));
+
+#[tokio::test]
+async fn a_shipping_line_puts_the_advance_of_its_order_right() -> Result<()> {
+    xlarge_module_sales::prepay::wire(&ADVANCES);
+    let world = ready().await?;
+    carriers::save(
+        &world.handle,
+        Save {
+            code: "YK".into(),
+            name: "Domestic carrier".into(),
+            product: "POST".into(),
+        },
+    )
+    .await?;
+    carriers::set_rule(&world.handle, "YK", vec![band("fixed", 0, 1500)]).await?;
+    let order = draft(&world).await?;
+    world
+        .handle
+        .conn()
+        .query("UPDATE type::record('sales_order', $id) SET prepayment_state = 'due', version = version + 1")
+        .bind(("id", order.clone()))
+        .await
+        .expect("the order")
+        .check()
+        .expect("its advance is asked for");
+    xlarge_platform::entitlement::grant(world.ctx.db(), "acme", "payment", None, None).await?;
+    let ctx = Ctx::system(world.ctx.db(), world.ctx.files(), "acme").await?;
+    carriers::charge(
+        &ctx,
+        Charge {
+            order: order.clone(),
+            carrier: "YK".into(),
+        },
+    )
+    .await?;
+    assert!(ADVANCES.0.lock().expect("the list").contains(&order));
     Ok(())
 }

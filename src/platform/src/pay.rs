@@ -784,7 +784,7 @@ pub async fn ask_transfer(
     })
 }
 
-// The transfer key pairs the printed reference with the currency of its quote.
+// The transfer key pairs the printed reference with the currency it was asked in.
 // Before that pair was kept, the database assigned a string id.
 const TRANSFER_FIELDS: &str = "tenant, reference, period, amount_kurus, asked_on, expires_on, \
     state, iban, holder, IF type::is_array(record::id(id)) THEN record::id(id)[1] ELSE NONE END AS currency";

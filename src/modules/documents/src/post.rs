@@ -588,6 +588,9 @@ pub struct Printing {
 
 /// Forward one confirmed sales order to the printer.
 pub async fn print_order(ctx: &xlarge_platform::context::Ctx, input: Printing) -> Result<Dispatch> {
+    if !ctx.workspace_has("sales") {
+        return Err(AppError::new("documents.print_order_missing").on_field("order"));
+    }
     let order = xlarge_module_sales::published::order_to_deliver(ctx.handle(), &input.order)
         .await?
         .ok_or_else(|| AppError::new("documents.print_order_missing").on_field("order"))?;

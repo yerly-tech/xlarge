@@ -89,6 +89,22 @@ pub trait Cards: Send + Sync {
         base: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Charged>> + Send + 'a>>;
 
+    /// Replay only on a port that deduplicates by charge key. Other
+    /// ports must look up the answer without making a new charge.
+    fn recover<'a>(
+        &'a self,
+        provider: &'a str,
+        token: Option<&'a str>,
+        charge: &'a Charge,
+        key: Option<&'a str>,
+        base: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Charged>> + Send + 'a>> {
+        match token {
+            Some(token) => self.charge(provider, token, charge, key, base),
+            None => Box::pin(async { Err(AppError::new("payment.charge_in_flight")) }),
+        }
+    }
+
     fn forget<'a>(
         &'a self,
         provider: &'a str,
@@ -134,6 +150,17 @@ impl Cards for Ref {
         base: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Charged>> + Send + 'a>> {
         self.0.charge(provider, token, charge, key, base)
+    }
+
+    fn recover<'a>(
+        &'a self,
+        provider: &'a str,
+        token: Option<&'a str>,
+        charge: &'a Charge,
+        key: Option<&'a str>,
+        base: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Charged>> + Send + 'a>> {
+        self.0.recover(provider, token, charge, key, base)
     }
 
     fn forget<'a>(
@@ -347,7 +374,7 @@ impl Cards for Providers {
                     let price = counted(provider, charge)?.words();
                     let body = serde_json::json!({
                         "locale": "tr",
-                        "conversationId": charge.description,
+                        "conversationId": charge.idempotency_key.as_deref().unwrap_or(&charge.description),
                         "price": price,
                         "paidPrice": price,
                         "currency": charge.currency,
@@ -420,6 +447,14 @@ impl Cards for Providers {
                             body.into_bytes(),
                         )
                         .await?;
+                    if answer.status == 402
+                        && let Ok(body) = serde_json::from_slice::<serde_json::Value>(&answer.body)
+                        && stripe_declined(&body)
+                    {
+                        return Err(
+                            AppError::new("payment.card_declined").with("provider", "stripe")
+                        );
+                    }
                     if !(200..300).contains(&answer.status) {
                         return Err(AppError::new("payment.card_refused")
                             .with("provider", "stripe")
@@ -427,14 +462,14 @@ impl Cards for Providers {
                     }
                     let paid: StripeCharge = serde_json::from_slice(&answer.body)
                         .map_err(|_| AppError::new("payment.card_bad_answer"))?;
-                    if paid.status.as_deref() == Some("requires_payment_method") {
+                    if paid.status == "requires_payment_method" {
                         return Err(
                             AppError::new("payment.card_declined").with("provider", "stripe")
                         );
                     }
                     Ok(Charged {
                         reference: paid.id,
-                        state: paid.status.unwrap_or_else(|| "succeeded".into()),
+                        state: paid.status,
                         amount_kurus: charge.amount_kurus,
                     })
                 }
@@ -442,6 +477,23 @@ impl Cards for Providers {
                     .with("provider", other.to_string())),
             }
         })
+    }
+
+    fn recover<'a>(
+        &'a self,
+        provider: &'a str,
+        token: Option<&'a str>,
+        charge: &'a Charge,
+        key: Option<&'a str>,
+        base: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Charged>> + Send + 'a>> {
+        if provider == "iyzico" {
+            return Box::pin(self.inquire(charge, key, base));
+        }
+        match token {
+            Some(token) => self.charge(provider, token, charge, key, base),
+            None => Box::pin(async { Err(AppError::new("payment.charge_in_flight")) }),
+        }
     }
 
     fn forget<'a>(
@@ -525,11 +577,41 @@ struct ChargedIyzico {
     status: Option<String>,
 }
 
+// Stripe, Error codes (https://docs.stripe.com/error-codes), checked 2026-12-30.
+// Only explicit card or payment failures end a claim. Processing errors
+// can leave the outcome unknown.
+fn stripe_declined(body: &serde_json::Value) -> bool {
+    matches!(
+        body["error"]["code"].as_str(),
+        Some(
+            "authentication_failure"
+                | "card_declined"
+                | "expired_card"
+                | "expired_payment_method"
+                | "incorrect_address"
+                | "incorrect_cvc"
+                | "incorrect_number"
+                | "incorrect_postal_code"
+                | "incorrect_zip"
+                | "insufficient_funds"
+                | "invalid_cvc"
+                | "invalid_expiry_month"
+                | "invalid_expiry_year"
+                | "invalid_number"
+                | "payment_intent_authentication_failure"
+                | "payment_intent_payment_attempt_expired"
+                | "payment_intent_payment_attempt_failed"
+                | "payment_method_customer_decline"
+                | "payment_method_provider_decline"
+                | "payment_method_restricted"
+        )
+    )
+}
+
 #[derive(Deserialize)]
 struct StripeCharge {
     id: String,
-    #[serde(default)]
-    status: Option<String>,
+    status: String,
 }
 
 fn tail(digits: &str) -> String {
@@ -727,6 +809,9 @@ async fn charge_by_key(
 }
 
 fn answered(row: KeptCharge) -> Result<Charged> {
+    if row.state == "review" {
+        return Err(AppError::new("payment.charge_unknown"));
+    }
     if row.state == "held" {
         return Err(AppError::new("payment.charge_in_flight"));
     }
@@ -783,17 +868,11 @@ pub async fn charge(ctx: &xlarge_platform::context::Ctx, asking: Charging) -> Re
         }),
         idempotency_key: None,
     };
-    let claimed = if let Some(idem) = once.clone() {
-        Some(claim(ctx, &made_in, &card, &charge, &idem).await?)
-    } else {
-        None
-    };
-    if let Some(already) = claimed.as_ref().and_then(|claim| claim.finished.clone()) {
+    let claim = claim(ctx, &made_in, &card, &charge, once.as_deref()).await?;
+    if let Some(already) = claim.finished {
         return Ok(already);
     }
-    charge.idempotency_key = claimed
-        .as_ref()
-        .map(|claim| format!("xlarge-card-charge-{}", claim.id));
+    charge.idempotency_key = Some(format!("xlarge-card-charge-{}", claim.id));
     let charged = match cards()
         .charge(
             &card.provider,
@@ -806,53 +885,190 @@ pub async fn charge(ctx: &xlarge_platform::context::Ctx, asking: Charging) -> Re
     {
         Ok(charged) => charged,
         Err(err) => {
-            if let Some(claim) = &claimed
-                && took_nothing(&err)
-            {
+            if took_nothing(&err) {
                 let _ = release(ctx, &claim.id).await;
             }
             return Err(err);
         }
     };
-    if let Some(claim) = claimed {
-        ctx.handle()
-            .guarded(
-                "UPDATE type::record('card_charge', $id) SET
-                     reference = $reference, state = $state
-                 WHERE state = 'held'",
-            )
-            .bind("id", claim.id)
-            .bind("reference", charged.reference.clone())
-            .bind("state", charged.state.clone())
-            .run()
-            .await?;
-        return Ok(charged);
-    }
-    let id = xlarge_platform::ids::new_id();
-    ctx.handle()
-        .conn()
-        .query(
-            "CREATE type::record('card_charge', $id) SET
-                 company = type::record('company', $company),
-                 card = type::record('stored_card', $card), provider = $provider,
-                 reference = $reference, state = $state,
-                 amount_kurus = $amount, currency = $currency,
-                 created_by = type::record('app_user', $by)",
-        )
-        .bind(("id", id))
-        .bind(("company", made_in))
-        .bind(("card", card.id))
-        .bind(("provider", card.provider))
-        .bind(("reference", charged.reference.clone()))
-        .bind(("state", charged.state.clone()))
-        .bind(("amount", charged.amount_kurus))
-        .bind(("currency", charge.currency))
-        .bind(("by", ctx.principal().user.clone()))
-        .await
-        .map_err(AppError::from)?
-        .check()
-        .map_err(AppError::from)?;
+    save_answer(ctx, &claim.id, &charged.reference, &charged.state).await?;
     Ok(charged)
+}
+
+async fn save_answer(
+    ctx: &xlarge_platform::context::Ctx,
+    id: &str,
+    reference: &str,
+    state: &str,
+) -> Result<()> {
+    let (open, companies) = company::bound(ctx.handle());
+    ctx.handle()
+        .guarded(format!(
+            "UPDATE type::record('card_charge', $id) SET reference = $reference, state = $state
+             WHERE state = 'held' {READ_AND}"
+        ))
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .bind("id", id)
+        .bind("reference", reference)
+        .bind("state", state)
+        .run()
+        .await?;
+    Ok(())
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct HeldCharge {
+    id: String,
+    card: String,
+    provider: String,
+    amount_kurus: i64,
+    currency: String,
+    reference: String,
+    created_at: chrono::DateTime<chrono::Utc>,
+}
+
+/// One snapshot per pass. An uncertain reply keeps the claim, including
+/// its original key, for a later pass.
+pub(crate) async fn recover(ctx: &xlarge_platform::context::Ctx) -> Result<()> {
+    let h = ctx.handle();
+    let (open, companies) = company::bound(h);
+    let mut response = h
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT record::id(id) AS id, record::id(card) AS card, provider,
+                    amount_kurus, currency, reference, created_at
+             FROM card_charge WHERE state = 'held' {READ_AND}"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?;
+    let held: Vec<HeldCharge> = response.take(0).map_err(AppError::from)?;
+    for row in held {
+        xlarge_platform::gate::reached(xlarge_platform::gate::Gate::Money)?;
+        // Stripe may forget the key after 24 hours. Do not submit a fresh
+        // charge after that, or invent a description for an older claim.
+        let input = row
+            .reference
+            .split_once(':')
+            .and_then(|(places, description)| Some((places.parse().ok()?, description)));
+        if ctx.now() >= row.created_at + chrono::Duration::hours(24) {
+            save_answer(ctx, &row.id, &row.reference, "review").await?;
+            continue;
+        }
+        let Some((places, description)) = input else {
+            continue;
+        };
+        let request = Charge {
+            amount_kurus: row.amount_kurus,
+            places,
+            currency: row.currency,
+            description: description.to_owned(),
+            idempotency_key: Some(format!("xlarge-card-charge-{}", row.id)),
+        };
+        let Ok((key, base)) = provider_settings(&row.provider) else {
+            continue;
+        };
+        let token = one(h, &row.card)
+            .await
+            .ok()
+            .filter(|card| card.provider == row.provider)
+            .map(|card| card.card_token);
+        let outcome = cards()
+            .recover(
+                &row.provider,
+                token.as_deref(),
+                &request,
+                key.as_deref(),
+                &base,
+            )
+            .await;
+        match outcome {
+            Ok(answer)
+                if matches!(answer.state.as_str(), "success" | "succeeded" | "paid")
+                    && answer.amount_kurus == request.amount_kurus =>
+            {
+                save_answer(ctx, &row.id, &answer.reference, &answer.state).await?
+            }
+            Ok(answer)
+                if matches!(answer.state.as_str(), "declined" | "not_found")
+                    && answer.amount_kurus == request.amount_kurus =>
+            {
+                save_answer(ctx, &row.id, &answer.reference, "failed").await?
+            }
+            Err(e) if e.code == "payment.card_declined" => {
+                save_answer(ctx, &row.id, "", "failed").await?
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+impl Providers {
+    async fn inquire(&self, charge: &Charge, key: Option<&str>, base: &str) -> Result<Charged> {
+        let key = required_key("iyzico", key)?;
+        let keys = xlarge_platform::iyzico::Keys::new(
+            key,
+            std::env::var("XLARGE_CARD_IYZICO_SECRET").unwrap_or_default(),
+        )?;
+        self.payment_detail(charge, &keys, base).await
+    }
+
+    async fn payment_detail(
+        &self,
+        charge: &Charge,
+        keys: &xlarge_platform::iyzico::Keys,
+        base: &str,
+    ) -> Result<Charged> {
+        let body = serde_json::json!({"paymentConversationId":charge.idempotency_key}).to_string();
+        let random = xlarge_platform::ids::new_id();
+        let path = "/payment/detail";
+        let auth = xlarge_platform::iyzico::authorization(keys, &random, path, body.as_bytes());
+        let response = self
+            .egress
+            .call(
+                "POST",
+                &format!("{base}{path}"),
+                vec![
+                    ("content-type".into(), "application/json".into()),
+                    ("authorization".into(), auth),
+                    ("x-iyzi-rnd".into(), random),
+                ],
+                body.into_bytes(),
+            )
+            .await?;
+        let unknown = || AppError::new("payment.card_bad_answer");
+        let value: serde_json::Value =
+            serde_json::from_slice(&response.body).map_err(|_| unknown())?;
+        if response.status != 200
+            || value["status"] != "success"
+            || value
+                .get("paymentConversationId")
+                .is_some_and(|id| id.as_str() != charge.idempotency_key.as_deref())
+            || value["currency"] != charge.currency
+            || xlarge_platform::iyzico::amount_kurus(
+                value["paidPrice"].to_string().trim_matches('"'),
+            )? != charge.amount_kurus
+        {
+            return Err(unknown());
+        }
+        match value["fraudStatus"].as_i64() {
+            Some(1) => Ok(Charged {
+                reference: value["paymentId"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or_else(unknown)?
+                    .into(),
+                state: "success".into(),
+                amount_kurus: charge.amount_kurus,
+            }),
+            Some(-1) => Err(AppError::new("payment.card_declined")),
+            _ => Err(unknown()),
+        }
+    }
 }
 
 struct Claim {
@@ -868,7 +1084,7 @@ async fn claim(
     made_in: &str,
     card: &StoredCard,
     charge: &Charge,
-    key: &str,
+    key: Option<&str>,
 ) -> Result<Claim> {
     let id = xlarge_platform::ids::new_id();
     let inserted = ctx
@@ -877,22 +1093,32 @@ async fn claim(
             "CREATE type::record('card_charge', $id) SET
                  company = type::record('company', $company),
                  card = type::record('stored_card', $card), provider = $provider,
-                 reference = '', state = 'held', idempotency_key = $key,
+                 reference = $request, state = 'held', idempotency_key = $key ?? NONE,
+                 created_at = <datetime>$at,
                  amount_kurus = $amount, currency = $currency,
                  created_by = type::record('app_user', $by)",
         )
         .bind("id", id.clone())
+        // Until the provider supplies its reference, keep the exact input
+        // needed to repeat the request. A legacy empty reference cannot be replayed.
+        .bind(
+            "request",
+            format!("{}:{}", charge.places, charge.description),
+        )
+        .bind("at", ctx.now())
         .bind("company", made_in)
         .bind("card", card.id.clone())
         .bind("provider", card.provider.clone())
-        .bind("key", key.to_string())
+        .bind("key", key)
         .bind("amount", charge.amount_kurus)
         .bind("currency", charge.currency.clone())
         .bind("by", ctx.principal().user.clone())
         .run()
         .await;
     if let Err(err) = inserted {
-        if err.code == "db.duplicate" {
+        if err.code == "db.duplicate"
+            && let Some(key) = key
+        {
             let found = charge_by_key(ctx.handle(), key)
                 .await?
                 .ok_or_else(|| err.clone())?;
@@ -927,7 +1153,9 @@ fn took_nothing(err: &AppError) -> bool {
             .params
             .get("status")
             .and_then(|status| status.parse::<u16>().ok())
-            .is_some_and(|status| (400..500).contains(&status) && status != 408 && status != 409),
+            .is_some_and(|status| {
+                (400..500).contains(&status) && !matches!(status, 408 | 409 | 429)
+            }),
         _ => false,
     }
 }
@@ -1018,6 +1246,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_replayed_charge_requires_an_explicit_result() -> Result<()> {
+        let request = Charge {
+            amount_kurus: 12345,
+            currency: "TRY".into(),
+            places: 2,
+            description: "An order".into(),
+            idempotency_key: Some("xlarge-card-charge-1".into()),
+        };
+        for code in [
+            "card_declined",
+            "expired_card",
+            "incorrect_cvc",
+            "invalid_number",
+            "authentication_failure",
+            "payment_method_provider_decline",
+            "payment_method_restricted",
+        ] {
+            let body = serde_json::json!({"error":{"code":code}}).to_string();
+            let port = at(402, &body, Default::default());
+            let result = port
+                .recover("stripe", Some("pm_1"), &request, Some("sk"), DEFAULT_STRIPE)
+                .await;
+            let error = result.unwrap_err();
+            assert_eq!(error.code, "payment.card_declined", "{code}");
+            assert!(took_nothing(&error));
+        }
+        for (status, body, code) in [
+            (200, r#"{"id":"pi_1"}"#, "payment.card_bad_answer"),
+            (
+                402,
+                r#"{"error":{"code":"processing_error"}}"#,
+                "payment.card_refused",
+            ),
+            (
+                500,
+                r#"{"error":{"code":"expired_card"}}"#,
+                "payment.card_refused",
+            ),
+            (
+                401,
+                r#"{"error":{"code":"invalid_api_key"}}"#,
+                "payment.card_refused",
+            ),
+        ] {
+            let port = at(status, body, Default::default());
+            let result = port
+                .recover("stripe", Some("pm_1"), &request, Some("sk"), DEFAULT_STRIPE)
+                .await;
+            assert_eq!(result.unwrap_err().code, code);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_charge_crosses_as_whole_kurus() -> Result<()> {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let port = at(200, r#"{"id":"pi_1","status":"succeeded"}"#, seen.clone());
@@ -1086,6 +1368,62 @@ mod tests {
         let body: serde_json::Value = serde_json::from_slice(&calls[0].body).expect("json");
         assert_eq!(body["price"], "9.99");
         assert_eq!(body["cardToken"], "iyz-token");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_different_conversation_cannot_decline_a_held_charge() -> Result<()> {
+        let port = at(
+            200,
+            r#"{"status":"success","currency":"TRY","paidPrice":9.99,
+            "paymentConversationId":"another","fraudStatus":-1,"paymentId":"pay-1"}"#,
+            Default::default(),
+        );
+        let keys = xlarge_platform::iyzico::Keys::new("example", "example")?;
+        let request = Charge {
+            amount_kurus: 999,
+            currency: "TRY".into(),
+            places: 2,
+            description: "Coffee".into(),
+            idempotency_key: Some("one".into()),
+        };
+        assert_eq!(
+            port.payment_detail(&request, &keys, DEFAULT_IYZICO)
+                .await
+                .unwrap_err()
+                .code,
+            "payment.card_bad_answer"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_stored_card_inquiry_uses_the_original_conversation() -> Result<()> {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let port = at(
+            200,
+            r#"{"status":"success","currency":"TRY","paidPrice":9.99,
+            "fraudStatus":1,"paymentId":"pay-1"}"#,
+            seen.clone(),
+        );
+        let keys = xlarge_platform::iyzico::Keys::new("example", "example")?;
+        let request = Charge {
+            amount_kurus: 999,
+            currency: "TRY".into(),
+            places: 2,
+            description: "Coffee".into(),
+            idempotency_key: Some("xlarge-card-charge-1".into()),
+        };
+        let paid = port.payment_detail(&request, &keys, DEFAULT_IYZICO).await?;
+        assert_eq!(paid.reference, "pay-1");
+        let calls = seen.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].url.ends_with("/payment/detail"));
+        let body: serde_json::Value = serde_json::from_slice(&calls[0].body).unwrap();
+        assert_eq!(
+            body,
+            serde_json::json!({"paymentConversationId":"xlarge-card-charge-1"})
+        );
         Ok(())
     }
 

@@ -388,7 +388,7 @@
 "invoice.field.price_included" = "Fiyatlar vergiyi içerir"
 "invoice.rounding.line" = "Satırda"
 "invoice.rounding.total" = "Belgede"
-"invoice.intercompany_unwired" = "Diğer şirketin faturası yazılamadı."
+"invoice.intercompany_unwired" = "Diğer şirketin faturasını güncellemek için Satın alma modülünü açın."
 "invoice.company_has_no_partner" = "Bu şirketin cari kartı yok."
 "invoice.line.down_payment" = "Avans"
 "invoice.down_payment_deducted" = "Bu avans zaten düşülmüş."

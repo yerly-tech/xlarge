@@ -1,0 +1,1 @@
+- Ticket forms offer immediate payment during a trial. A payment without a confirmed place appears in Payments to review. Orders, till QR codes and credit purchases show usable payment choices and instructions.

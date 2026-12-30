@@ -263,7 +263,13 @@ pub(crate) struct Customer {
 /// Whether this partner kind may be invoiced: `customer` or `both`.
 pub(crate) fn customer_kind(kind: Option<&str>) -> Result<()> {
     match kind {
-        Some("customer") | Some("both") => Ok(()),
+        Some(k)
+            if xlarge_module_partners::published::Party::Customer
+                .kinds()
+                .contains(&k) =>
+        {
+            Ok(())
+        }
         Some(_) => Err(AppError::new("invoice.not_a_customer").on_field("partner")),
         None => Err(AppError::not_found("invoice.no_such_partner").on_field("partner")),
     }

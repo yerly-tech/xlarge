@@ -155,8 +155,8 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
 
 /// Every document the ledger posts: issued invoices, payments, their refunds
 /// and customers' returns, in the workspace's currency, standing or undone (spec 027).
-pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
-    crate::posting::to_post(handle, timezone).await
+pub async fn to_post(ctx: &Ctx, timezone: &str) -> Result<Vec<ToPost>> {
+    crate::posting::to_post(ctx, timezone).await
 }
 
 /// Account codes a partner's fiscal position replaces, as `(from, to)`.
@@ -309,6 +309,38 @@ pub struct DraftInvoice {
     pub partner: String,
     pub note: Option<String>,
     pub lines: Vec<DraftLine>,
+}
+
+/// Preview the same routing check as counter_draft. The unique index on
+/// pos_sale remains the final check when two people invoice at once.
+pub async fn can_invoice_sale(ctx: &Ctx, sale: &str, partner: &str) -> Result<bool> {
+    use xlarge_platform::company::{self, READ_IN};
+    match crate::invoices::counter_customer(ctx, partner).await {
+        Ok(()) => {}
+        Err(e)
+            if matches!(
+                e.code.as_str(),
+                "invoice.not_earsiv" | "invoice.not_a_customer" | "invoice.no_such_partner"
+            ) =>
+        {
+            return Ok(false);
+        }
+        Err(e) => return Err(e),
+    }
+    let handle = ctx.handle();
+    let (open, companies) = company::bound(handle);
+    let rows: Vec<String> = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(id) FROM invoice WHERE pos_sale = $sale AND {READ_IN} LIMIT 1"
+        ))
+        .bind(("sale", sale.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?;
+    Ok(rows.is_empty())
 }
 
 /// An e-Archive draft for a counter sale (spec 088). A customer abroad or an
@@ -667,4 +699,19 @@ pub async fn record_payment(ctx: &Ctx, input: NewPayment) -> Result<String> {
 /// Drafts whose day has arrived and whose partner opted in (spec 196).
 pub async fn autopost_due(ctx: &Ctx) -> Result<u32> {
     crate::invoices::autopost_due(ctx).await
+}
+
+/// The final invoice, if this order has already reached invoicing.
+pub async fn final_invoice(handle: &Handle, order: &str) -> Result<Option<InvoiceToPay>> {
+    let mut result = handle
+        .conn()
+        .query("SELECT VALUE record::id(invoice) FROM type::record('invoice_of_order',$order)")
+        .bind(("order", order.to_owned()))
+        .await
+        .map_err(AppError::from)?;
+    let ids: Vec<String> = result.take(0).map_err(AppError::from)?;
+    match ids.first() {
+        Some(id) => invoice_to_pay(handle, id).await.map(Some),
+        None => Ok(None),
+    }
 }

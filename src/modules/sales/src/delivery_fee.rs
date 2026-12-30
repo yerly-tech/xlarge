@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::sync::OnceLock;
 
 use rust_decimal::Decimal;
-use xlarge_platform::db::Handle;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::error::Result;
 
 /// The shipping line and the unit price the rule now comes to, in the order's
@@ -27,7 +27,7 @@ pub struct DeliveryPrice {
 pub trait DeliveryFee: Send + Sync {
     fn quote<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         order: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Option<DeliveryPrice>>> + Send + 'a>>;
 }
@@ -48,9 +48,9 @@ pub fn is_wired() -> bool {
 }
 
 /// The wired answer, or nothing when the host wired none.
-pub async fn ask(handle: &Handle, order: &str) -> Result<Option<DeliveryPrice>> {
+pub async fn ask(ctx: &Ctx, order: &str) -> Result<Option<DeliveryPrice>> {
     match PORT.get().copied() {
-        Some(port) => port.quote(handle, order).await,
+        Some(port) => port.quote(ctx, order).await,
         None => Ok(None),
     }
 }

@@ -7,19 +7,24 @@
 use std::future::Future;
 use std::pin::Pin;
 use xlarge_module_payment::port::Door;
-use xlarge_platform::db::Handle;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::egress::Egress;
 use xlarge_platform::error::Result;
 
-struct ProcessDoor;
+pub(super) struct ProcessDoor;
 
 impl Door for ProcessDoor {
     fn cart_has_code<'a>(
         &self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         cart: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> {
-        Box::pin(xlarge_module_website::cart::has_code(handle, cart))
+        Box::pin(async move {
+            if !ctx.workspace_has("website") {
+                return Err(xlarge_platform::error::AppError::new("payment.not_wired"));
+            }
+            xlarge_module_website::cart::has_code(ctx.handle(), cart).await
+        })
     }
 
     fn egress(&self) -> Egress {

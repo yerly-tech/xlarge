@@ -14,7 +14,7 @@ impl Advance {
         let db = Db::in_memory().await?;
         let (handle, ctx) = workspace(&db, "acme").await?;
         let customer = books(&db, &handle).await?;
-        let order = e_invoice_order(&ctx, &handle, &customer).await?;
+        let order = e_invoice_order(&ctx, &customer).await?;
         district(&handle, &customer, Some("Konak")).await?;
         let id = xlarge_platform::ids::new_id();
         handle
@@ -99,7 +99,7 @@ async fn a_lost_receipt_reply_and_two_confirmations_leave_one_linked_transfer() 
     let bill = a.invoice().await?;
     assert_eq!(bill.open, Decimal::ZERO);
     assert!(!bill.payable);
-    let page = invoices::sheet(a.ctx.handle(), &bill.row.id, None).await?;
+    let page = invoices::sheet(&a.ctx, &bill.row.id, None).await?;
     assert!(page["printed"].get("qr").is_none());
     assert_eq!(bill.payments.len(), 1);
     assert_eq!(bill.payments[0].method, "transfer");
@@ -123,7 +123,7 @@ async fn a_missing_rate_leaves_the_order_confirmed_and_the_pass_uses_the_origina
     assert!(stopped_after(numbered, a.confirm()).await.is_none());
     h.conn().query("DELETE exchange_rate").await?.check()?;
     let waiting = a.confirm().await?;
-    assert_eq!(orders::get(h, &a.order).await?.row.state, "confirmed");
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
     assert_eq!(
         waiting.unrecorded.as_deref(),
         Some("invoice.no_rate_for_the_day")
@@ -209,7 +209,7 @@ async fn only_new_money_is_recovered_after_confirmation() -> Result<()> {
             assert_eq!(a.confirm().await?.version, 2);
             let bill = a.invoice().await?;
             assert!(bill.payable);
-            let page = invoices::sheet(a.ctx.handle(), &bill.row.id, None).await?;
+            let page = invoices::sheet(&a.ctx, &bill.row.id, None).await?;
             assert_eq!(page["printed"]["qrLabel"], "invoice.qr.emv");
             a.manual("36").await?;
             engine::refund(&a.ctx, &a.id, 3600).await?;
@@ -236,7 +236,7 @@ async fn an_order_the_version_before_left_unconfirmed_is_confirmed_and_nothing_i
         .await?
         .check()?;
     assert_eq!(engine::paytr_ask(&a.ctx).await?.finished, 1);
-    assert_eq!(orders::get(h, &a.order).await?.row.state, "confirmed");
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
     let marks: Vec<Option<String>> = h
         .conn()
         .query("SELECT VALUE unrecorded FROM payment_transaction")
@@ -306,10 +306,13 @@ async fn the_paytr_link_job_and_notice_share_one_card_receipt_and_fee() -> Resul
         .token;
     let ctx = Ctx::open(&ready.db, &Store::in_memory(), "acme", &token).await?;
     let customer = books(&ready.db, h).await?;
-    let order = e_invoice_order(&ctx, h, &customer).await?;
+    let order = e_invoice_order(&ctx, &customer).await?;
     district(h, &customer, Some("Konak")).await?;
-    let taken = engine::begin(&ctx, "paytr", "order", &order, 3600, "TRY").await?;
+    xlarge_platform::mail::serve_workspaces_under("example.test");
+    let taken = engine::take_order(&ctx, &order, 3600, "TRY").await?;
     let link = engine::opened(&ctx, &taken.id).await?.link;
+    let instructions = engine::order_instructions(&ctx, &order).await?.unwrap();
+    assert!(instructions.ends_with(&format!("//acme.example.test/pay/{link}")));
     h.conn()
         .query(
             "CREATE type::record('posting_profile', 'payment.fee') SET lines = [
@@ -359,7 +362,7 @@ async fn the_paytr_link_job_and_notice_share_one_card_receipt_and_fee() -> Resul
     assert_eq!(bill.payments[0].method, "card");
     assert_eq!(bill.payments[0].reference, Some(format!("TEST {}", a.id)));
     assert_eq!(a.link().await?, Some(bill.payments[0].id.clone()));
-    let posting = xlarge_module_invoice::published::to_post(h, "UTC")
+    let posting = xlarge_module_invoice::published::to_post(&a.ctx, "UTC")
         .await?
         .into_iter()
         .find(|item| item.document == format!("payment:{}", bill.payments[0].id))
@@ -379,3 +382,166 @@ async fn the_paytr_link_job_and_notice_share_one_card_receipt_and_fee() -> Resul
 }
 
 mod recovery;
+
+#[tokio::test]
+async fn cancelled_order_refuses_a_transfer_and_recovery_ends() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    let h = a.ctx.handle();
+    let order = orders::get(&a.ctx, &a.order).await?;
+    assert!(order.awaiting_payment);
+    h.guarded(
+        "CREATE payment_provider:transfer SET kind='transfer',enabled=true;
+        UPDATE payment_transaction SET iban = $iban, reference = 'ADVANCE', version += 1",
+    )
+    .bind("iban", "TR330006100519786457841326")
+    .run()
+    .await?;
+    let instructions = engine::order_instructions(&a.ctx, &a.order).await?.unwrap();
+    assert!(instructions.contains("36 TRY") && instructions.contains("ADVANCE"));
+    assert!(instructions.contains("TR330006100519786457841326"));
+    let cancelled = orders::cancel(
+        &a.ctx,
+        At {
+            id: a.order.clone(),
+            version: order.row.version,
+        },
+    )
+    .await?;
+    assert_eq!(cancelled.row.state, "cancelled");
+    assert!(cancelled.cancelled_awaiting_payment);
+    assert!(!cancelled.awaiting_payment);
+    assert_eq!(
+        a.confirm().await.expect_err("return the transfer").code,
+        "payment.order_cancelled"
+    );
+    h.conn()
+        .query("UPDATE payment_transaction SET state='done', advance_due=true, version+=1")
+        .await?
+        .check()?;
+    engine::paytr_ask(&a.ctx).await?;
+    let first = engine::opened(&a.ctx, &a.id).await?;
+    engine::paytr_ask(&a.ctx).await?;
+    assert_eq!(first.version, engine::opened(&a.ctx, &a.id).await?.version);
+    let bills: Vec<String> = h
+        .conn()
+        .query("SELECT VALUE state FROM invoice")
+        .await?
+        .take(0)?;
+    assert!(bills.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn retry_asks_for_the_edited_advance() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    let h = a.ctx.handle();
+    xlarge_module_bank::migrate(h).await?;
+    h.guarded("CREATE bank_account SET name='Lira', bank='Bank', iban='TR330006100519786457841326', currency='TRY', ledger_account='102';
+        UPDATE sales_order_line SET qty=2dec, version+=1;
+        CREATE payment_provider:transfer SET kind='transfer',enabled=true,live=false;
+        CREATE payment_iban SET currency='TRY',iban='TR330006100519786457841326', company=company:the").run().await?;
+    let take = || engine::take_order_keyed(&a.ctx, &a.order, 7200, "TRY", &a.id);
+    let taken = take().await?;
+    assert_eq!(taken.amount_kurus, 7200);
+    assert_eq!(taken.id, take().await?.id);
+    // A resumed acceptance can still carry the original quote amount.
+    let resumed = engine::take_order_keyed(&a.ctx, &a.order, 3600, "TRY", &a.id).await?;
+    assert_eq!(resumed.amount_kurus, 7200);
+    assert_eq!(resumed.id, taken.id);
+    assert!(
+        engine::order_instructions(&a.ctx, &a.order)
+            .await?
+            .unwrap()
+            .starts_with("72")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn retired_order_transfer_is_confirmed_once_for_review() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    assert!(
+        engine::take_order(&a.ctx, &a.order, 3600, "TRY")
+            .await
+            .is_err()
+    );
+    assert_eq!(engine::opened(&a.ctx, &a.id).await?.state, "failed");
+    a.confirm().await?;
+    a.confirm().await?;
+    let listed = engine::look_at(&a.ctx).await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].order, a.id);
+    assert_eq!(listed[0].why, "payment.transfer_retired");
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    engine::dealt_with(&a.ctx, &a.id).await?;
+    a.confirm().await?;
+    assert!(engine::look_at(&a.ctx).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn disabled_order_provider_leaves_the_advance_payable() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    let h = a.ctx.handle();
+    xlarge_module_bank::migrate(h).await?;
+    h.guarded("CREATE bank_account SET name='Lira', bank='Bank', iban='TR330006100519786457841326', currency='TRY', ledger_account='102';
+        UPDATE payment_transaction SET provider='paytr', version+=1;
+        CREATE payment_provider:transfer SET kind='transfer',enabled=true,live=false;
+        CREATE payment_iban SET currency='TRY',iban='TR330006100519786457841326', company=company:the").run().await?;
+    let take = || engine::take_order_keyed(&a.ctx, &a.order, 3600, "TRY", &a.id);
+    assert!(
+        stopped_after(|s| s.contains("state = 'failed'"), take())
+            .await
+            .is_none()
+    );
+    let taken = take().await?;
+    assert_eq!(taken.provider, "transfer");
+    assert_eq!(taken.amount_kurus, 3600);
+    assert_eq!(engine::opened(&a.ctx, &a.id).await?.state, "failed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn order_with_only_a_card_without_a_page_does_not_start() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    a.ctx.handle().conn().query("DELETE payment_transaction; CREATE payment_provider:iyzico SET kind='iyzico', enabled=true, live=false").await?.check()?;
+    assert!(
+        engine::take_order(&a.ctx, &a.order, 3600, "TRY")
+            .await
+            .is_err()
+    );
+    assert!(attempts(a.ctx.handle()).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancellation_after_a_transfer_stop_leaves_the_money_for_review() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    assert!(
+        stopped_after(|sql| sql.contains("done_on = $day"), a.confirm())
+            .await
+            .is_none()
+    );
+    let order = orders::get(&a.ctx, &a.order).await?;
+    orders::cancel(
+        &a.ctx,
+        At {
+            id: a.order,
+            version: order.row.version,
+        },
+    )
+    .await?;
+    engine::paytr_ask(&a.ctx).await?;
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].why, "payment.order_cancelled");
+    let invoices: Vec<String> = a
+        .ctx
+        .handle()
+        .conn()
+        .query("SELECT VALUE state FROM invoice")
+        .await?
+        .take(0)?;
+    assert!(invoices.is_empty());
+    Ok(())
+}

@@ -4,7 +4,7 @@ name = "Website"
 # laboratory (docs/module-contract.md).
 group = "commercial"
 edition = "community"
-schema_version = 23
+schema_version = 24
 depends_on = ["products", "uom"]
 # A customer's back-in-stock notice asks the shelves (stock) and writes to the
 # customer's address (partners) where the workspace has them (gap B19).

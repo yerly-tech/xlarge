@@ -63,7 +63,7 @@ pub async fn send(ctx: &Ctx, id: &str) -> Result<Sent> {
     let seller = crate::identity::of_invoice(handle, &invoice.row.id).await?;
     let xml = crate::ubl::file(handle, &invoice, &seller).await?;
     let mut table = page(ctx, &invoice, &number);
-    if let Some(text) = crate::epc::for_invoice(handle, &invoice).await? {
+    if let Some(text) = crate::epc::for_invoice(ctx, &invoice).await? {
         let label = xlarge_platform::i18n::say_from(
             crate::dictionary,
             ctx.language(),

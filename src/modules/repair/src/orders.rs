@@ -374,6 +374,10 @@ async fn the_series(handle: &Handle) -> Result<()> {
     .map(|_| ())
 }
 
+pub(crate) async fn default_shelf(handle: &Handle) -> Result<Option<String>> {
+    xlarge_module_stock::published::first_shelf(handle).await
+}
+
 /// The unit's batch or serial: of the product brought in, or refused.
 async fn a_unit(handle: &Handle, sku: &str, lot: Option<String>) -> Result<Option<String>> {
     let Some(code) = tidy(lot) else {
@@ -420,7 +424,7 @@ pub async fn open(ctx: &Ctx, input: NewOrder) -> Result<OrderRow> {
         Some(code) => xlarge_module_stock::published::shelf(handle, &code)
             .await?
             .ok_or_else(|| AppError::not_found("repair.no_such_shelf").on_field("shelf"))?,
-        None => xlarge_module_stock::published::first_shelf(handle)
+        None => default_shelf(handle)
             .await?
             .ok_or_else(|| AppError::new("repair.no_shelf").on_field("shelf"))?,
     };

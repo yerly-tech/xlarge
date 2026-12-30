@@ -22,6 +22,14 @@ pub struct Host;
 pub static HOST: Host = Host;
 
 impl Fulfil for Host {
+    fn available(&self, ctx: &Ctx, kind: &str) -> bool {
+        match kind {
+            "purchase" | "dropship" => ctx.workspace_has("purchase"),
+            "manufacture" => ctx.workspace_has("manufacturing"),
+            _ => false,
+        }
+    }
+
     fn fulfil<'a>(
         &'a self,
         ctx: &'a Ctx,
@@ -47,7 +55,7 @@ async fn answer(
     origin: &str,
 ) -> Result<Option<String>> {
     let product = product.trim();
-    if product.is_empty() || qty <= Decimal::ZERO {
+    if product.is_empty() || qty <= Decimal::ZERO || !HOST.available(ctx, kind) {
         return Ok(None);
     }
     match kind {

@@ -1,0 +1,1 @@
+- Pay returns to the same card page and starts a new one after the provider confirms the previous page ended unpaid. Late payments appear for review. Returning customers see their order number and can shop again. Pay keeps the saved discount and resumes matching earlier payments.

@@ -56,6 +56,12 @@ pub async fn priced_lines<'a>(
     Ok((crate::orders::add_lines(ctx.handle(), &prepared), prices))
 }
 
+/// What an order does once a transaction of [`priced_lines`] added to it: a
+/// draft's delivery fee and the advance it already asked for follow its lines.
+pub async fn lines_added(ctx: &xlarge_platform::context::Ctx, order: &str) -> Result<()> {
+    crate::orders::lines_added(ctx, order).await
+}
+
 fn order_line(line: PricedLine) -> Result<crate::model::NewLine> {
     let order = line
         .order
@@ -123,7 +129,7 @@ async fn write_draft_order(
     resumable: bool,
 ) -> Result<String> {
     let expected = draft.lines.len();
-    let order = match crate::orders::get(ctx.handle(), &id).await {
+    let order = match crate::orders::get(ctx, &id).await {
         Ok(order) => order,
         Err(err) if err.code == "sales.order_not_found" => match crate::orders::create_with_id(
             ctx,
@@ -137,7 +143,7 @@ async fn write_draft_order(
         .await
         {
             Ok(order) => order,
-            Err(err) => match crate::orders::get(ctx.handle(), &id).await {
+            Err(err) => match crate::orders::get(ctx, &id).await {
                 Ok(order) => order,
                 Err(_) => return Err(err),
             },
@@ -167,7 +173,7 @@ async fn write_draft_order(
         .await;
         if let Err(err) = written {
             if !resumable {
-                let now = crate::orders::get(ctx.handle(), &order.row.id).await?;
+                let now = crate::orders::get(ctx, &order.row.id).await?;
                 if let Err(cancelled) = crate::orders::cancel(
                     ctx,
                     crate::model::At {
@@ -189,7 +195,7 @@ async fn write_draft_order(
 /// Cancel a draft another module wrote and could not use (spec 089): a bill
 /// whose hours were billed meanwhile leaves no order behind.
 pub async fn cancel_draft(ctx: &xlarge_platform::context::Ctx, id: &str) -> Result<()> {
-    let now = crate::orders::get(ctx.handle(), id).await?;
+    let now = crate::orders::get(ctx, id).await?;
     if now.row.state != "draft" {
         return Ok(());
     }

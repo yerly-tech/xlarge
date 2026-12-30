@@ -389,6 +389,7 @@ pub async fn arm(ctx: &Ctx, line: &str) -> Result<SaleLineArm> {
     if line.is_empty() {
         return Err(AppError::new("field.required").on_field("line"));
     }
+    require_sales(ctx)?;
     if let Some(existing) = arm_of(ctx.handle(), line).await? {
         return Ok(existing);
     }

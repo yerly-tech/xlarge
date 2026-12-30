@@ -64,7 +64,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = xlarge_platform::wire::read(input)?;
-                    out(shown(&ctx, get(ctx.handle(), &at.id).await?).await?)
+                    out(shown(&ctx, get(&ctx, &at.id).await?).await?)
                 })
             },
         },
@@ -79,7 +79,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = xlarge_platform::wire::read(input)?;
-                    out(shown_line(&ctx, line(ctx.handle(), &at.id).await?).await?)
+                    out(shown_line(&ctx, line(&ctx, &at.id).await?).await?)
                 })
             },
         },
@@ -156,7 +156,7 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let change: LineChange = xlarge_platform::wire::read(input)?;
                     ctx.remember(&line_row(ctx.handle(), &change.id).await?);
-                    out(shown(&ctx, update_line(ctx.handle(), change).await?).await?)
+                    out(shown(&ctx, update_line(&ctx, change).await?).await?)
                 })
             },
         },
@@ -172,7 +172,7 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let at: ById = xlarge_platform::wire::read(input)?;
                     ctx.remember(&line_row(ctx.handle(), &at.id).await?);
-                    leading_to(&shown(&ctx, remove_line(ctx.handle(), &at.id).await?).await?)
+                    leading_to(&shown(&ctx, remove_line(&ctx, &at.id).await?).await?)
                 })
             },
         },

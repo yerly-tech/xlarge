@@ -479,13 +479,15 @@ impl SurfaceDef {
         }
 
         // The door reads anything but `true` as nothing asked.
-        if let Some(only) = component.properties.get(super::OWNER_ONLY)
-            && only.as_bool().is_none()
-        {
-            return Err(format!(
-                "{}: '{}' has `owner_only = {only}`; it is true or false",
-                self.surface, component.id
-            ));
+        for key in [super::OWNER_ONLY, super::ACCEPTS_CODE] {
+            if let Some(only) = component.properties.get(key)
+                && only.as_bool().is_none()
+            {
+                return Err(format!(
+                    "{}: '{}' has `{key} = {only}`; it is true or false",
+                    self.surface, component.id
+                ));
+            }
         }
 
         // What a screen about one record reads decides what is offered on it

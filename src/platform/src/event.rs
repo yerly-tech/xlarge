@@ -71,6 +71,7 @@ pub const RAISED: &[&str] = &[
     "lab_results.out_of_spec",
     "sales.quote_accepted",
     "stock.received",
+    "website.discount_unspent",
 ];
 
 /// How many events one pass of the drain takes at a time. A pass that took the

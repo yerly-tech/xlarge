@@ -31,7 +31,7 @@ impl cards::Cards for Fake {
         _base: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Token>> + Send + 'a>> {
         Box::pin(async move {
-            assert_eq!(card.provider, "iyzico");
+            assert!(matches!(card.provider.as_str(), "iyzico" | "stripe"));
             Ok(Token {
                 token: "token-1".into(),
                 brand: "VISA".into(),
@@ -49,6 +49,53 @@ impl cards::Cards for Fake {
         _base: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Charged>> + Send + 'a>> {
         Box::pin(async move {
+            if provider == "stripe" {
+                let mut calls = REPLAYS.lock().expect("charge history");
+                let count = calls
+                    .iter()
+                    .filter(|c| c.description == charge.description)
+                    .count();
+                calls.push(charge.clone());
+                if charge.description.starts_with("after") {
+                    DEBITS
+                        .lock()
+                        .expect("charge history")
+                        .insert(charge.idempotency_key.clone().expect("provider key"));
+                }
+                if count == 0 || (count == 1 && charge.description.starts_with("before")) {
+                    return Err(AppError::new("egress.unreachable"));
+                }
+                if charge.description.starts_with("refused") {
+                    return Err(AppError::new("payment.card_declined"));
+                }
+                if let Some(status) = charge.description.strip_prefix("status-") {
+                    return Err(AppError::new("payment.card_refused").with("status", status));
+                }
+                if charge.description == "absent" {
+                    return Ok(Charged {
+                        reference: "".into(),
+                        state: "not_found".into(),
+                        amount_kurus: charge.amount_kurus,
+                    });
+                }
+                if charge.description == "unknown" {
+                    return Ok(Charged {
+                        reference: "pending".into(),
+                        state: "unknown".into(),
+                        amount_kurus: charge.amount_kurus,
+                    });
+                }
+                // The provider remembers a debit under the request key.
+                DEBITS
+                    .lock()
+                    .expect("charge history")
+                    .insert(charge.idempotency_key.clone().expect("provider key"));
+                return Ok(Charged {
+                    reference: "stripe-1".into(),
+                    state: "succeeded".into(),
+                    amount_kurus: charge.amount_kurus,
+                });
+            }
             assert_eq!(provider, "iyzico");
             assert_eq!(token, "token-1");
             assert_eq!(charge.amount_kurus, 12345);
@@ -564,5 +611,225 @@ async fn the_terminal_is_asked_for_lira_alone() -> Result<()> {
         let (_handle, ctx) = ready_in(currency).await?;
         terminal_controls(&ctx, currency, true).await?;
     }
+    Ok(())
+}
+
+static REPLAYS: Mutex<Vec<Charge>> = Mutex::new(Vec::new());
+static DEBITS: LazyLock<Mutex<std::collections::HashSet<String>>> = LazyLock::new(Default::default);
+
+#[tokio::test]
+async fn lost_card_answers_before_and_after_the_debit_use_one_key() -> Result<()> {
+    wired();
+    let (handle, ctx) = ready().await?;
+    let stored = cards::store(
+        &ctx,
+        CardIn {
+            provider: "stripe".into(),
+            ..card()
+        },
+    )
+    .await?;
+    for when in ["after", "before", "refused"] {
+        let request = cards::Charging {
+            card: stored.id.clone(),
+            amount_kurus: 12345,
+            currency: None,
+            description: Some(when.into()),
+            idempotency_key: Some(format!("key-{when}")),
+        };
+        assert_eq!(
+            cards::charge(&ctx, request.clone())
+                .await
+                .expect_err("answer lost")
+                .code,
+            "egress.unreachable"
+        );
+        for expected in 2..=if when == "before" { 3 } else { 2 } {
+            xlarge_module_payment::engine::paytr_ask(&ctx).await?;
+            let calls = REPLAYS.lock().expect("charge history");
+            let calls = calls
+                .iter()
+                .filter(|c| c.description == when)
+                .collect::<Vec<_>>();
+            assert_eq!(calls.len(), expected);
+            assert!(calls.iter().all(|c| **c == *calls[0]));
+        }
+        xlarge_module_payment::engine::paytr_ask(&ctx).await?;
+        let states: Vec<String> = handle
+            .conn()
+            .query("SELECT VALUE state FROM card_charge WHERE idempotency_key=$key")
+            .bind(("key", request.idempotency_key.clone().expect("charge key")))
+            .await?
+            .take(0)?;
+        assert_eq!(
+            states,
+            [if when == "refused" {
+                "failed"
+            } else {
+                "succeeded"
+            }]
+        );
+        assert_eq!(
+            REPLAYS
+                .lock()
+                .expect("charge history")
+                .iter()
+                .filter(|c| c.description == when)
+                .count(),
+            if when == "before" { 3 } else { 2 }
+        );
+    }
+    let stopped = cards::Charging {
+        card: stored.id,
+        amount_kurus: 12345,
+        currency: None,
+        description: Some("stopped".into()),
+        idempotency_key: None,
+    };
+    assert!(
+        xlarge_platform::db::stopped_after(
+            |body| body.contains("CREATE type::record('card_charge'"),
+            cards::charge(&ctx, stopped)
+        )
+        .await
+        .is_none()
+    );
+    for _ in 0..3 {
+        xlarge_module_payment::engine::paytr_ask(&ctx).await?;
+    }
+    assert_eq!(
+        REPLAYS
+            .lock()
+            .expect("charge history")
+            .iter()
+            .filter(|c| c.description == "stopped")
+            .count(),
+        2
+    );
+    assert_eq!(DEBITS.lock().expect("charge history").len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn only_a_charge_answer_can_end_recovery() -> Result<()> {
+    wired();
+    let (handle, ctx) = ready().await?;
+    let stored = cards::store(
+        &ctx,
+        CardIn {
+            provider: "stripe".into(),
+            ..card()
+        },
+    )
+    .await?;
+    for description in [
+        "status-401",
+        "status-403",
+        "status-429",
+        "status-500",
+        "unknown",
+    ] {
+        let request = cards::Charging {
+            card: stored.id.clone(),
+            amount_kurus: 12345,
+            currency: None,
+            description: Some(description.into()),
+            idempotency_key: Some(description.into()),
+        };
+        assert_eq!(
+            cards::charge(&ctx, request).await.unwrap_err().code,
+            "egress.unreachable"
+        );
+    }
+    xlarge_module_payment::engine::paytr_ask(&ctx).await?;
+    let states: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE state FROM card_charge")
+        .await?
+        .take(0)?;
+    assert_eq!(states, ["held"; 5]);
+    let absent = cards::Charging {
+        card: stored.id,
+        amount_kurus: 12345,
+        currency: None,
+        description: Some("absent".into()),
+        idempotency_key: Some("absent".into()),
+    };
+    assert_eq!(
+        cards::charge(&ctx, absent.clone()).await.unwrap_err().code,
+        "egress.unreachable"
+    );
+    xlarge_module_payment::engine::paytr_ask(&ctx).await?;
+    assert_eq!(cards::charge(&ctx, absent).await?.state, "failed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_expired_charge_is_never_submitted_as_a_new_payment() -> Result<()> {
+    wired();
+    let (handle, ctx) = ready().await?;
+    let stored = cards::store(
+        &ctx,
+        CardIn {
+            provider: "stripe".into(),
+            ..card()
+        },
+    )
+    .await?;
+    handle
+        .guarded(
+            "CREATE card_charge:older SET card = type::record('stored_card', $card),
+             provider = 'stripe', amount_kurus = 12345, currency = 'TRY',
+             reference = '2:old', state = 'held', idempotency_key = 'old',
+             created_at = <datetime>$day, created_by = type::record('app_user', $by)",
+        )
+        .bind("day", ctx.now() - chrono::Duration::hours(24))
+        .bind("card", stored.id)
+        .bind("by", &ctx.principal().user)
+        .run()
+        .await?;
+    handle
+        .guarded(
+            "CREATE card_charge:other SET card = stored_card:gone, provider = 'iyzico',
+             amount_kurus = 12345, currency = 'TRY', reference = '2:old', state = 'held',
+             created_at = <datetime>$day, created_by = type::record('app_user', $by)",
+        )
+        .bind("day", ctx.now() - chrono::Duration::hours(24))
+        .bind("by", &ctx.principal().user)
+        .run()
+        .await?;
+    xlarge_module_payment::engine::paytr_ask(&ctx).await?;
+    let states: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE state FROM card_charge")
+        .await?
+        .take(0)?;
+    assert_eq!(states, ["review"; 2]);
+    let listed = xlarge_module_payment::engine::look_at(&ctx).await?;
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].why, "payment.charge_unknown");
+    assert_eq!(
+        cards::charge(
+            &ctx,
+            cards::Charging {
+                card: "ignored".into(),
+                amount_kurus: 12345,
+                currency: None,
+                description: None,
+                idempotency_key: Some("old".into())
+            }
+        )
+        .await
+        .unwrap_err()
+        .code,
+        "payment.charge_unknown"
+    );
+    assert!(
+        REPLAYS
+            .lock()
+            .expect("charge history")
+            .iter()
+            .all(|c| c.description != "old")
+    );
     Ok(())
 }

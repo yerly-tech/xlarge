@@ -238,11 +238,24 @@ pub async fn list(
     page: Page,
     include_archived: bool,
 ) -> Result<Listing<Equipment>> {
+    list_except(handle, page, include_archived, Vec::new()).await
+}
+
+pub(super) async fn list_except(
+    handle: &Handle,
+    page: Page,
+    include_archived: bool,
+    excluded: Vec<String>,
+) -> Result<Listing<Equipment>> {
     let mut filter = vec![READ_IN];
     if !include_archived {
         filter.push("archived = false");
     }
     let mut binds = Vec::new();
+    if !excluded.is_empty() {
+        filter.push("record::id(id) NOT IN $kept");
+        binds.push(("kept", serde_json::json!(excluded)));
+    }
     company::extend_binds(handle, &mut binds);
     if let Some(text) = page.query.as_deref() {
         filter.push(

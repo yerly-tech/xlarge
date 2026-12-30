@@ -642,6 +642,7 @@ async fn an_invoice_from_a_sale_is_a_paid_e_archive_draft_posted_once() -> Resul
     let owner = Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token).await?;
     assert!(counter::sale(&owner, &sold.row.id).await?.invoiceable);
 
+    sale_buttons(&owner, &sold.row.id, &[("invoice", true)]).await?;
     let made = counter::invoice(&owner, &sold.row.id).await?;
     assert_eq!(made.profile, "earsiv");
     assert!(made.paid);
@@ -707,6 +708,7 @@ async fn an_invoice_from_a_sale_is_a_paid_e_archive_draft_posted_once() -> Resul
         1
     );
 
+    sale_buttons(&owner, &sold.row.id, &[("invoice", false)]).await?;
     let again = counter::invoice(&owner, &sold.row.id).await;
     assert_eq!(
         again.expect_err("one invoice").code,
@@ -754,6 +756,7 @@ async fn an_invoice_from_a_sale_is_a_paid_e_archive_draft_posted_once() -> Resul
     )
     .await?;
     assert!(!counter::sale(&owner, &bare.row.id).await?.invoiceable);
+    sale_buttons(&owner, &bare.row.id, &[("invoice", false)]).await?;
     let no_customer = counter::invoice(&owner, &bare.row.id).await;
     assert_eq!(no_customer.expect_err("a customer").code, "pos.no_customer");
 
@@ -809,6 +812,7 @@ async fn an_invoice_from_a_sale_is_a_paid_e_archive_draft_posted_once() -> Resul
         },
     )
     .await?;
+    sale_buttons(&owner, &marked.row.id, &[("invoice", false)]).await?;
     let not_archive = counter::invoice(&owner, &marked.row.id).await;
     assert_eq!(
         not_archive.expect_err("e-invoice").code,
@@ -2636,6 +2640,94 @@ pub(crate) async fn sale_buttons(ctx: &Ctx, id: &str, buttons: &[(&str, bool)]) 
             data.pointer(path).and_then(|v| v.as_bool()),
             Some(expected),
             "{button}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn partner_choices_match_the_form() {
+    let source = include_str!("../surfaces/sale_form.toml");
+    let screen = xlarge_catalog::SurfaceDef::parse(source).expect("valid screen");
+    let pickers = screen.pickers();
+    let picker = pickers
+        .iter()
+        .find(|p| p.from == "partners.list")
+        .expect("partner picker");
+    assert!(
+        !screen
+            .reads
+            .iter()
+            .any(|r| r.key() == picker.key && r.with.is_some()),
+        "all partner kinds are eligible"
+    );
+}
+
+#[tokio::test]
+async fn tills_on_both_screens_page_by_session() -> Result<()> {
+    let w = ready().await?;
+    for n in 0..12 {
+        let till = counter::add_till(
+            &w.handle,
+            serde_json::from_value(json!({"name":format!("Station {n:02}"),"shelf":"STOCK"}))
+                .expect("valid input"),
+        )
+        .await?;
+        if n % 2 == 0 {
+            counter::open_session(
+                &w.owner,
+                NewSession {
+                    till: till.id.clone(),
+                    opening_cash: None,
+                    pin: None,
+                },
+            )
+            .await?;
+        }
+        if n < 2 {
+            counter::change_till(
+                &w.handle,
+                serde_json::from_value(json!({"id":till.id,"active":false})).expect("valid input"),
+            )
+            .await?;
+        }
+    }
+    for (source, start) in [
+        (include_str!("../surfaces/sales.toml"), 3),
+        (include_str!("../surfaces/sale_form.toml"), 2),
+    ] {
+        let screen = xlarge_catalog::SurfaceDef::parse(source).expect("valid screen");
+        let picker = screen
+            .pickers()
+            .into_iter()
+            .find(|p| p.from == "pos.tills")
+            .expect("matching component");
+        let read = screen
+            .reads
+            .iter()
+            .find(|r| r.key() == picker.key)
+            .expect("till read");
+        let action = xlarge_module_pos::actions::definitions()
+            .into_iter()
+            .find(|a| a.name == read.action)
+            .expect("registered action");
+        let mut input = serde_json::to_value(&read.with).expect("picker filters");
+        input["limit"] = json!(4);
+        input["query"] = json!("stat");
+        let mut names = Vec::new();
+        for _ in 0..2 {
+            let page = (action.handler)(w.owner.clone(), input.clone()).await?;
+            for row in page["rows"].as_array().expect("array of choices") {
+                names.push(row["name"].as_str().expect("text value").to_string());
+            }
+            input["cursor"] = page["nextCursor"].clone();
+        }
+        assert!(input["cursor"].is_null());
+        assert_eq!(
+            names,
+            (0..5)
+                .map(|n| format!("Station {:02}", start + 2 * n))
+                .collect::<Vec<_>>()
         );
     }
     Ok(())

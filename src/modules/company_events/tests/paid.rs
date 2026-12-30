@@ -130,6 +130,7 @@ async fn signed(
                 "signature": header,
                 "eventType": "CHECKOUT_FORM_AUTH",
                 "paymentId": payment_id,
+                "token": fake.token_for(attempt),
                 "conversationId": attempt,
                 "status": "SUCCESS",
             }),

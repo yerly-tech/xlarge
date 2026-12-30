@@ -41,6 +41,11 @@ pub struct Found {
 /// Look one company up. The future is boxed so the host can hold one
 /// implementation behind a function pointer, as every other port does.
 pub trait Lookup: Send + Sync {
+    /// A host adapter can be ready without the built-in registry's key.
+    fn available(&self) -> bool {
+        true
+    }
+
     fn lookup<'a>(
         &'a self,
         asked: &'a Asked,
@@ -65,6 +70,10 @@ pub fn lookup() -> Box<dyn Lookup> {
 struct Ref(&'static dyn Lookup);
 
 impl Lookup for Ref {
+    fn available(&self) -> bool {
+        self.0.available()
+    }
+
     fn lookup<'a>(
         &'a self,
         asked: &'a Asked,
@@ -106,11 +115,14 @@ impl Registry {
         }
     }
 
+    fn required_key(&self) -> Result<&str> {
+        self.key
+            .as_deref()
+            .ok_or_else(|| AppError::new("partners.company_data_no_key"))
+    }
+
     async fn ask(&self, asked: &Asked) -> Result<Option<Found>> {
-        let Some(key) = &self.key else {
-            // No call is made, and the screen says why.
-            return Err(AppError::new("partners.company_data_no_key"));
-        };
+        let key = self.required_key()?;
         let (name, value) = match asked {
             Asked::TaxNumber(value) => ("tax_number", value),
             Asked::Name(value) => ("name", value),
@@ -161,6 +173,10 @@ impl Default for Registry {
 }
 
 impl Lookup for Registry {
+    fn available(&self) -> bool {
+        self.required_key().is_ok()
+    }
+
     fn lookup<'a>(
         &'a self,
         asked: &'a Asked,
@@ -232,6 +248,10 @@ pub fn domain_of(email: &str) -> Option<String> {
 pub struct Filling {
     pub id: String,
     pub version: i64,
+}
+
+pub(crate) fn fill_control(card: &mut serde_json::Value, port: &dyn Lookup) {
+    card["canFill"] = port.available().into();
 }
 
 /// Fill one partner from the registry, at the version this person read.
@@ -350,6 +370,7 @@ mod tests {
     #[tokio::test]
     async fn the_request_carries_the_tax_number_and_the_key() -> Result<()> {
         let seen = Arc::new(Mutex::new(Vec::new()));
+        // turkish-on-purpose: the registry's address must retain its original spelling.
         let port = at(
             200,
             r#"{"company":{"name":"Acme Kimya","tax_number":"0010000009","address":"Atatürk Bulvarı 1","city":"Ankara","country":"TR"}}"#,
@@ -416,6 +437,22 @@ mod tests {
             })
         });
         let port = Registry::at(Egress::stand_in(resolve, send), DEFAULT_BASE, None);
+        let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/partner.toml"))
+            .expect("valid screen");
+        let button = screen
+            .components
+            .iter()
+            .find(|c| c.id == "fill_from_company")
+            .expect("matching component");
+        let path = button.properties["when"].as_str().expect("text value");
+        for (lookup, ready) in [(&port, false), (&at(200, "{}", seen.clone()), true)] {
+            let mut card = serde_json::json!({});
+            fill_control(&mut card, lookup);
+            assert_eq!(
+                serde_json::json!({"partner":card}).pointer(path),
+                Some(&serde_json::json!(ready))
+            );
+        }
         assert_eq!(
             port.lookup(&Asked::Name("Acme".into()))
                 .await

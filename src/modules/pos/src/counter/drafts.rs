@@ -284,9 +284,9 @@ async fn opened(ctx: &Ctx, input: NewSale, id: &str, queued: Option<Queued<'_>>)
         return Err(AppError::new("pos.till_closed").on_field("till"));
     }
     // A sale belongs to its till's open session (spec 178, A46).
-    let session = open_session_of(handle, &till.id)
-        .await?
-        .ok_or_else(|| AppError::new("pos.no_open_session").on_field("till"))?;
+    let session = open_session_of(handle, &till.id).await?;
+    super::Purpose::Sale.check_session(session.is_some())?;
+    let session = session.expect("a sale requires a session");
     if queued.is_none() {
         super::completion::resume_at(ctx, &till.id).await?;
     }

@@ -146,7 +146,7 @@ fn normal_bill() -> String {
 pub struct OnStep {
     pub id: String,
     pub version: i64,
-    /// Counted from one; a screen's number box sends it as text.
+    /// Counted from one; the operation picker sends the position as text.
     #[serde(deserialize_with = "xlarge_platform::wire::whole")]
     pub position: i64,
     /// The minutes it took, where it is done.
@@ -911,6 +911,7 @@ pub struct Batch {
 pub struct RecordedStep {
     pub id: String,
     pub version: i64,
+    #[serde(deserialize_with = "xlarge_platform::wire::whole")]
     pub number: i64,
     pub value: Decimal,
 }
@@ -920,5 +921,6 @@ pub struct RecordedStep {
 pub struct VerifiedStep {
     pub id: String,
     pub version: i64,
+    #[serde(deserialize_with = "xlarge_platform::wire::whole")]
     pub number: i64,
 }

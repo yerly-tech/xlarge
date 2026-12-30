@@ -37,6 +37,9 @@ async fn ready() -> Result<World> {
 }
 
 async fn ready_in(currency: &str) -> Result<World> {
+    // The workspace has purchase, so an issue asks purchase about the other
+    // company's bill, as the server wires it.
+    xlarge_module_invoice::intercompany::wire(&crate::issuing::SomebodyElse);
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
@@ -77,6 +80,7 @@ async fn ready_in(currency: &str) -> Result<World> {
     )
     .await?;
     let grant = identity::sign_in(&handle, "manager@example.com", "a long enough password").await?;
+    xlarge_platform::entitlement::grant(&db, "acme", "purchase", None, None).await?;
     let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
     let partner = |body: serde_json::Value| {
         let handle = handle.clone();
@@ -171,12 +175,12 @@ struct OneCost;
 impl UnitCost for OneCost {
     fn unit_cost<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         product: &'a str,
         _places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
         Box::pin(async move {
-            let cola = xlarge_module_products::published::by_sku(handle, "COLA").await?;
+            let cola = xlarge_module_products::published::by_sku(ctx.handle(), "COLA").await?;
             Ok(cola.filter(|item| item.id == product).map(|_| 250))
         })
     }

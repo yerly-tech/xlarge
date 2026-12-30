@@ -16,7 +16,9 @@ use super::lots::{
     receipt_variant, receive_with_serials, variant_asked,
 };
 use super::moving::{cost, move_stock, moves, on_hand};
-use super::places::{add_location, location, locations, move_locations, shelves, update_location};
+use super::places::{
+    add_location, location, locations, move_locations, shelves_for, update_location,
+};
 
 // ──────────────────────────── what it publishes ──────────────────────
 
@@ -219,8 +221,9 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let page: Page = read(input)?;
-                    super::places::choices(ctx.language(), shelves(ctx.handle(), page).await?)
+                    let page: Page = read(input.clone())?;
+                    let count=input.get("count").and_then(|v|v.as_str());
+                    super::places::choices(ctx.language(), shelves_for(ctx.handle(),page,count).await?)
                 })
             },
         },

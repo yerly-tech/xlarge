@@ -576,9 +576,43 @@ async fn tickets_on(s: &Fixture, o: &str) -> (String, String, String) {
     (e, ticket.id, b.id)
 }
 
+/// The release job also reads seats held by older ticket forms.
+async fn earlier_seat(ctx: &Ctx, event: &str, ticket: String, provider: &str) {
+    use xlarge_module_company_events::{model::Registering, tickets};
+    use xlarge_module_website::tickets as page;
+    let registration = Registering {
+        ticket,
+        name: "Ada".into(),
+        email: "ada@example.com".into(),
+    };
+    let refused = page::submit(
+        ctx,
+        event,
+        page::SignUp {
+            ticket: registration.ticket.clone(),
+            name: registration.name.clone(),
+            email: registration.email.clone(),
+        },
+        page::PayAsk {
+            provider: provider.into(),
+            payer: None,
+            callback: None,
+        },
+    )
+    .await
+    .expect_err("the ticket form needs a way to finish this payment");
+    assert_eq!(refused.code, "website.event.no_payment");
+    let seat = tickets::register(ctx.handle(), registration).await.unwrap();
+    let payment = engine::begin(ctx, provider, "event", &seat.id, 1500, "TRY")
+        .await
+        .unwrap();
+    tickets::remember_payment(ctx.handle(), &seat.id, &payment.id)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 async fn an_unreleased_seat_does_not_hold_up_paid_carts() {
-    use xlarge_module_website::tickets;
     let (s, o) = selling().await;
     provider(
         &s,
@@ -590,22 +624,7 @@ async fn an_unreleased_seat_does_not_hold_up_paid_carts() {
     a_code(&s, &o).await;
     let (e, t, _) = tickets_on(&s, &o).await;
     let c = machine(&s).await;
-    tickets::submit(
-        &c,
-        &e,
-        tickets::SignUp {
-            ticket: t,
-            name: "Ada".into(),
-            email: "ada@example.com".into(),
-        },
-        tickets::PayAsk {
-            provider: "iyzico".into(),
-            payer: None,
-            callback: None,
-        },
-    )
-    .await
-    .unwrap();
+    earlier_seat(&c, &e, t, "iyzico").await;
     rows(
         &s,
         "UPDATE event_registration SET hold_from=time::now()-1h RETURN NONE",
@@ -668,22 +687,7 @@ async fn returned_payments_never_confirm_seats_or_booths() {
     .await;
     let (e, t, b) = tickets_on(&s, &o).await;
     let c = machine(&s).await;
-    tickets::submit(
-        &c,
-        &e,
-        tickets::SignUp {
-            ticket: t,
-            name: "Ada".into(),
-            email: "ada@example.com".into(),
-        },
-        tickets::PayAsk {
-            provider: "paytr".into(),
-            payer: None,
-            callback: None,
-        },
-    )
-    .await
-    .unwrap();
+    earlier_seat(&c, &e, t, "paytr").await;
     booths::book(
         &c,
         &b,

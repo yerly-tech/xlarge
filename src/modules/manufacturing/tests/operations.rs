@@ -51,6 +51,7 @@ async fn world(with_attendance: bool) -> Result<(Handle, Ctx, String)> {
     xlarge_module_stock::actions::seed(&handle).await?;
     xlarge_module_manufacturing::migrate(&handle).await?;
     if with_attendance {
+        xlarge_platform::entitlement::grant(&db, "acme", "attendance", None, None).await?;
         xlarge_module_attendance::migrate(&handle).await?;
     }
     identity::create_user(
@@ -175,6 +176,12 @@ async fn a_full_centre_gives_the_operation_away_and_a_start_waits() -> Result<()
     assert_eq!(order.copied_steps[1].centre, "PRESS");
     assert_eq!(order.copied_steps[1].depends_on.as_deref(), Some("Cut"));
 
+    use super::rules::{ORDER, controls, screen_row};
+    controls(
+        ORDER,
+        &screen_row(&ctx, ORDER, &order.id).await?,
+        &[("start_step", json!([1, 3]))],
+    );
     let waited = making::on_step(&ctx, step(&order.id, order.version, 2), "started").await;
     assert_eq!(
         waited.expect_err("pack waits for cut").code,
@@ -187,6 +194,11 @@ async fn a_full_centre_gives_the_operation_away_and_a_start_waits() -> Result<()
         "skipped",
     )
     .await?;
+    controls(
+        ORDER,
+        &screen_row(&ctx, ORDER, &order.id).await?,
+        &[("start_step", json!([2]))],
+    );
     let started = making::on_step(
         &ctx,
         step(&skipped.row.id, skipped.row.version, 2),

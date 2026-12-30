@@ -15,16 +15,16 @@ A manager or the owner sets up work centres and bills of materials and can creat
 3. On the bill's screen, **Add a component** with its code and how many **A run uses**, and **Add an operation** at a work centre for so many minutes.
 
 ## Making goods
-1. On the bill, click **Make an order** with the quantity. The order is a draft.
-2. **Confirm** copies the bill onto the order, scaled to the quantity. Changing the bill later changes no confirmed order.
+1. On an active bill with a shelf available, click **Make an order** with the quantity. The order is a draft.
+2. For a bill with components that isn’t a kit, **Confirm** copies the bill onto the order, scaled to the quantity. Changing the bill later changes no confirmed order.
 3. **Start**, then **Complete**. For a component kept by batch, write the batch it comes from as CODE=BATCH; the batches on the shelf are shown, the earliest to expire first. Write the **Scrap** if any.
 
 ## Good to know
 - Completing takes the components off the order's stock place and puts the goods made onto it, in a batch of their own where the product is kept by batch, at what they cost: the components at their average plus the operations' minutes at their centres' cost.
 - The books are told what the operations added. A component the shelf has not got refuses the completion, and nothing moves.
-- A finished order can be **taken apart**. The goods leave the shelf and the components return in the batches they were used from. The operations' books entry is reversed once, for the same amount. The component moves carry no value. By-products stay where they are.
-- Use **Split** to divide a draft or **Merge** to combine two drafts with the same bill and shelf. The order shows how much of each component is on hand.
+- A finished order can be **taken apart** once. The goods leave the shelf and the components return in the batches they were used from. The operations' books entry is reversed once, for the same amount. The component moves carry no value. By-products stay where they are.
+- Use **Split** to divide a draft or **Merge** to choose another draft by number with the same bill and shelf. The order shows how much of each component is on hand.
 - The product's screen shows the bills that make it and the ones that use it.
 
 ## The batch record
-A batch procedure is a numbered list of steps. Release appears after the first step. A released procedure takes no more steps. On **Batch records**, open a record against a manufacturing order's code: the steps are copied, and the procedure's code and version stay on the record. Record each required step's number. Somebody else verifies a step, and a verified step is kept. Finish appears once every required step has a number. The record is not deleted.
+A batch procedure is a numbered list of steps. Release appears after the first step. A released procedure takes no more steps. On **Batch records**, open a record against a manufacturing order's code: the steps are copied, and the procedure's code and version stay on the record. Choose a step by number and instruction, then enter its reading. Only another person can verify a recorded step. Verified steps stay fixed. Finish appears once every required step has a number. The record is not deleted.

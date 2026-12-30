@@ -1,5 +1,13 @@
 use super::*;
 
+pub(crate) async fn counter_customer(ctx: &Ctx, partner: &str) -> Result<()> {
+    let customer = customer_named(ctx.handle(), partner).await?;
+    if customer.country != "TR" || customer.e_invoice {
+        return Err(AppError::new("invoice.not_earsiv").on_field("partner"));
+    }
+    Ok(())
+}
+
 /// An e-Archive draft for a counter sale (spec 088): the sale's customer and
 /// lines, with its profile set now. A customer abroad or an e-invoice user
 /// is refused; that invoice is written from its own screen, where issuing
@@ -9,10 +17,7 @@ pub(crate) async fn counter_draft(
     partner: &str,
     lines: Vec<crate::published::DraftLine>,
 ) -> Result<String> {
-    let customer = customer_named(ctx.handle(), partner).await?;
-    if customer.country != "TR" || customer.e_invoice {
-        return Err(AppError::new("invoice.not_earsiv").on_field("partner"));
-    }
+    counter_customer(ctx, partner).await?;
     let id = crate::published::draft(
         ctx,
         crate::published::DraftInvoice {

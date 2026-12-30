@@ -10,7 +10,7 @@
 //! the handle points at. A handler cannot reach another tenant because it has
 //! no way to name one.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use crate::db::{Db, Handle, TenantId};
@@ -73,6 +73,8 @@ pub struct Ctx {
     /// them (spec 037): what tells "this workspace does not have it" from "this
     /// person may not open it" when an action is refused.
     workspace: Arc<BTreeSet<String>>,
+    /// One schema lookup per absent grant per call, shared by all its lines.
+    kept: Arc<tokio::sync::Mutex<BTreeMap<String, bool>>>,
     /// What the thing being changed looked like before. A handler that reads a
     /// record on its way to changing it leaves it here, and the audit entry
     /// picks it up. Nothing generic can fetch this: only the handler knows
@@ -133,6 +135,7 @@ impl Ctx {
             entitled: Arc::new(entitled),
             read_only: Arc::new(read_only),
             workspace: Arc::new(workspace),
+            kept: Default::default(),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
@@ -169,6 +172,7 @@ impl Ctx {
             entitled: Arc::new(entitled),
             read_only: Arc::new(read_only),
             workspace: Arc::new(workspace),
+            kept: Default::default(),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
@@ -197,6 +201,7 @@ impl Ctx {
             workspace: Arc::new(entitled.clone()),
             entitled: Arc::new(entitled),
             read_only: Arc::new(read_only),
+            kept: Default::default(),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
@@ -222,6 +227,7 @@ impl Ctx {
             workspace: Arc::new(entitled.clone()),
             entitled: Arc::new(entitled),
             read_only: Arc::new(read_only),
+            kept: Default::default(),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
@@ -249,6 +255,7 @@ impl Ctx {
             workspace: Arc::new(entitled.clone()),
             entitled: Arc::new(entitled),
             read_only: Arc::new(read_only),
+            kept: Default::default(),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
@@ -483,6 +490,23 @@ impl Ctx {
         self.workspace.contains(module)
     }
 
+    /// Whether this workspace keeps a module's records, including after it
+    /// was switched off. This answers questions about existing records only.
+    pub async fn workspace_keeps_records(&self, module: &str) -> Result<bool> {
+        if self.workspace_has(module) {
+            return Ok(true);
+        }
+        let mut kept = self.kept.lock().await;
+        if let Some(answer) = kept.get(module) {
+            return Ok(*answer);
+        }
+        let defined = crate::schema::definitions_version(self.handle(), module)
+            .await?
+            .is_some();
+        kept.insert(module.to_owned(), defined);
+        Ok(defined)
+    }
+
     /// The workspace's own modules, sorted (spec 037).
     pub fn workspace_modules(&self) -> Vec<String> {
         self.workspace.iter().cloned().collect()
@@ -507,6 +531,7 @@ impl Ctx {
     /// before-image to the second, and the chain would certify it forever.
     pub(crate) fn for_one_call(&self) -> Self {
         Self {
+            kept: Default::default(),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),

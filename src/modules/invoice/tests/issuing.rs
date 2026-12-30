@@ -23,7 +23,7 @@ use crate::frozen::{World, d, draft, issue, ready};
 /// What somebody else does while this invoice is being issued, by its id.
 static MEANWHILE: Mutex<Option<HashMap<String, &'static str>>> = Mutex::new(None);
 
-struct SomebodyElse;
+pub struct SomebodyElse;
 
 impl Bills for SomebodyElse {
     fn with_issue<'a>(
@@ -73,7 +73,7 @@ async fn query(handle: &Handle, sql: &str, id: &str) -> Result<()> {
 /// A world whose customer is another company of the workspace.
 async fn between() -> Result<World> {
     intercompany::wire(&SomebodyElse);
-    let mut world = ready().await?;
+    let mut world = crate::frozen::ready_with(&["purchase"]).await?;
     query(
         &world.handle,
         "CREATE type::record('company', 'south') SET name = 'South'",

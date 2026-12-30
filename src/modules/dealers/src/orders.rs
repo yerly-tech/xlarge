@@ -56,7 +56,7 @@ pub async fn currency(ctx: &Ctx) -> Result<(String, u32)> {
 /// What a dealer owes outside this module: its partner's open invoices in the
 /// workspace's currency, where the workspace has invoices.
 async fn on_invoices(ctx: &Ctx, partner: &str, base: &str) -> Result<Decimal> {
-    if !ctx.workspace_has("invoice") {
+    if !ctx.workspace_keeps_records("invoice").await? {
         return Ok(Decimal::ZERO);
     }
     Ok(xlarge_module_invoice::published::open_receivables(ctx)
@@ -110,7 +110,7 @@ pub async fn release(ctx: &Ctx, dealer: &str) -> Result<()> {
     if held.is_empty() {
         return Ok(());
     }
-    let has_invoice = ctx.workspace_has("invoice");
+    let has_invoice = ctx.workspace_keeps_records("invoice").await?;
     let now = ctx.now();
     for order in held {
         let done = match &order.sales_order {

@@ -11,6 +11,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
@@ -23,28 +24,26 @@ pub static MOVING_AVERAGE: MovingAverage = MovingAverage;
 impl xlarge_module_sales::published::UnitCost for MovingAverage {
     fn unit_cost<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         product: &'a str,
         places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
-        let handle = handle.clone();
-        let product = product.to_string();
-        Box::pin(async move { moving_kurus(&handle, &product, places).await })
+        self.variant_cost(ctx, product, None, places)
     }
 
     fn variant_cost<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         product: &'a str,
         variant: Option<&'a str>,
         places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
-        let handle = handle.clone();
-        let product = product.to_string();
-        let variant = variant.map(str::to_string);
-        Box::pin(
-            async move { moving_kurus_of(&handle, &product, variant.as_deref(), places).await },
-        )
+        Box::pin(async move {
+            if !ctx.workspace_keeps_records("stock").await? {
+                return Ok(None);
+            }
+            moving_kurus_of(ctx.handle(), product, variant, places).await
+        })
     }
 }
 

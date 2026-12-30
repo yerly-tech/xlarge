@@ -23,11 +23,11 @@ struct Sum;
 impl Delivered for Sum {
     fn delivered<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a xlarge_platform::context::Ctx,
         order_line: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Decimal>> + Send + 'a>> {
         let order_line = order_line.to_string();
-        Box::pin(async move { summed(handle, &order_line).await })
+        Box::pin(async move { summed(ctx.handle(), &order_line).await })
     }
 }
 
@@ -107,9 +107,9 @@ async fn an_order_invoices_ordered_quantity_or_only_what_was_delivered() -> Resu
         .await?
         .check()?;
 
-    let shown = orders::get(&world.handle, &order.row.id).await?;
+    let shown = orders::get(&world.ctx, &order.row.id).await?;
     assert_eq!(shown.lines[0].to_invoice, d("2"));
-    let due = xlarge_module_sales::published::order_to_invoice(&world.handle, &order.row.id)
+    let due = xlarge_module_sales::published::order_to_invoice(&world.ctx, &order.row.id)
         .await?
         .expect("the order");
     assert_eq!(due.lines.len(), 1);
@@ -125,9 +125,9 @@ async fn an_order_invoices_ordered_quantity_or_only_what_was_delivered() -> Resu
     )
     .await?;
     orders::add_line(&world.ctx, line(&second.row.id, "5")).await?;
-    let waiting = orders::get(&world.handle, &second.row.id).await?;
+    let waiting = orders::get(&world.ctx, &second.row.id).await?;
     assert_eq!(waiting.lines[0].to_invoice, d("0"));
-    let none = xlarge_module_sales::published::order_to_invoice(&world.handle, &second.row.id)
+    let none = xlarge_module_sales::published::order_to_invoice(&world.ctx, &second.row.id)
         .await?
         .expect("the order");
     assert!(none.lines.is_empty());

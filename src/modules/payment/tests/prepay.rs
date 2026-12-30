@@ -91,72 +91,7 @@ fn the_order_confirms_when_thirty_percent_of_an_uneven_total_is_paid() -> Result
 }
 
 async fn order_confirms_after_the_prepayment() -> Result<()> {
-    let db = Db::in_memory().await?;
-    let (handle, owner) = workspace(&db, "acme").await?;
-    plan::keep(&db, "acme", trial()).await?;
-    settings::save(
-        &owner,
-        Save {
-            kind: "demo".into(),
-            enabled: true,
-            live: false,
-            api_key: None,
-            secret: None,
-            store_number: None,
-            merchant_salt: None,
-            fee_profile: None,
-            iban: None,
-            currency: None,
-            version: 0,
-        },
-    )
-    .await?;
-    xlarge_module_sales::prepay::wire(&BEGIN);
-    let customer = books(&db, &handle).await?;
-    xlarge_module_invoice::identity::set(
-        &owner,
-        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
-            .expect("an identity"),
-    )
-    .await?;
-
-    let quote = actions::create(
-        &owner,
-        NewQuote {
-            partner: customer,
-            currency: None,
-            valid_until: None,
-            note: None,
-            prepayment_percent: Some(30),
-        },
-    )
-    .await?;
-    // 833.34 at 20% is a gross of 1,000.01. Thirty percent of that is 300.00.
-    actions::add_line(
-        &owner,
-        NewLine {
-            id: quote.row.id.clone(),
-            version: None,
-            panel: None,
-            product: Some("VISIT".into()),
-            variant: None,
-            description: None,
-            qty: d("1"),
-            unit: None,
-            unit_price: Some(d("833.34")),
-            discount: None,
-            vat_code: Some("KDV20".into()),
-        },
-    )
-    .await?;
-    let sent = actions::send(
-        &owner,
-        At {
-            id: quote.row.id.clone(),
-            version: quote.row.version,
-        },
-    )
-    .await?;
+    let (_db, handle, owner, sent) = sent_quote(Some(30)).await?;
     let accepted = actions::accept(
         &owner,
         At {
@@ -176,7 +111,7 @@ async fn order_confirms_after_the_prepayment() -> Result<()> {
     assert_eq!(again.orders.len(), 1, "a retry returns the same order");
     let refs = orders::of_quote(&handle, &accepted.row.id).await?;
     assert_eq!(refs.len(), 1);
-    let order = orders::get(&handle, &refs[0].id).await?;
+    let order = orders::get(&owner, &refs[0].id).await?;
     assert_eq!(order.gross, d("1000.01"));
     assert_eq!(order.row.state, "draft");
     assert_eq!(order.row.prepayment_state.as_deref(), Some("due"));
@@ -221,7 +156,7 @@ async fn order_confirms_after_the_prepayment() -> Result<()> {
     );
     engine::collect(&owner, &payment).await?;
 
-    let confirmed = orders::get(&handle, &order.row.id).await?;
+    let confirmed = orders::get(&owner, &order.row.id).await?;
     assert_eq!(confirmed.row.state, "confirmed");
     assert_eq!(confirmed.row.prepayment_state.as_deref(), Some("paid"));
 
@@ -263,7 +198,7 @@ fn money_is_not_taken_for_an_invoice_that_cannot_be_issued() -> Result<()> {
 }
 
 /// An order of one line for a customer who receives e-invoices.
-async fn e_invoice_order(owner: &Ctx, handle: &Handle, customer: &str) -> Result<String> {
+async fn e_invoice_order(owner: &Ctx, customer: &str) -> Result<String> {
     xlarge_module_invoice::identity::set(
         owner,
         serde_json::from_value(json!({
@@ -305,7 +240,7 @@ async fn e_invoice_order(owner: &Ctx, handle: &Handle, customer: &str) -> Result
         },
     )
     .await?;
-    Ok(orders::get(handle, &order.row.id).await?.row.id)
+    Ok(orders::get(owner, &order.row.id).await?.row.id)
 }
 
 async fn district(handle: &Handle, customer: &str, district: Option<&str>) -> Result<()> {
@@ -358,7 +293,7 @@ async fn asked_before_the_charge() -> Result<()> {
     )
     .await?;
     let customer = books(&db, &handle).await?;
-    let order = e_invoice_order(&owner, &handle, &customer).await?;
+    let order = e_invoice_order(&owner, &customer).await?;
 
     // The card has no district: refused, naming it, with no payment opened.
     let refused = engine::take_order(&owner, &order, 6000, "TRY")
@@ -391,7 +326,7 @@ async fn asked_before_the_charge() -> Result<()> {
         waiting.unrecorded.as_deref(),
         Some("invoice.file_needs_district")
     );
-    assert_eq!(orders::get(&handle, &order).await?.row.state, "draft");
+    assert_eq!(orders::get(&owner, &order).await?.row.state, "draft");
     // Whoever asks again is told why, by name.
     let said = engine::take_order(&owner, &order, 6000, "TRY")
         .await
@@ -406,7 +341,7 @@ async fn asked_before_the_charge() -> Result<()> {
     assert_eq!(finished.id, opened.id);
     assert_eq!(finished.unrecorded, None);
     assert_eq!(attempts(&handle).await?, [("done".into(), None)]);
-    assert_eq!(orders::get(&handle, &order).await?.row.state, "confirmed");
+    assert_eq!(orders::get(&owner, &order).await?.row.state, "confirmed");
     let mut response = handle
         .conn()
         .query("SELECT VALUE state FROM invoice WHERE kind = 'down_payment'")
@@ -491,3 +426,293 @@ async fn books(db: &Db, handle: &Handle) -> Result<String> {
 }
 
 mod advances;
+
+async fn sent_quote(
+    percent: Option<i64>,
+) -> Result<(Db, Handle, Ctx, xlarge_module_sales::model::Quote)> {
+    let ready = crate::secrets::ready().await?;
+    let (db, handle, owner) = (ready.db, ready.handle, ready.owner);
+    if percent.is_some() {
+        plan::keep(&db, "acme", trial()).await?;
+        settings::save(
+            &owner,
+            Save {
+                kind: "demo".into(),
+                enabled: true,
+                live: false,
+                api_key: None,
+                secret: None,
+                store_number: None,
+                merchant_salt: None,
+                fee_profile: None,
+                iban: None,
+                currency: None,
+                version: 0,
+            },
+        )
+        .await?;
+        xlarge_module_sales::prepay::wire(&BEGIN);
+    }
+    let customer = books(&db, &handle).await?;
+    xlarge_module_invoice::identity::set(
+        &owner,
+        serde_json::from_value(json!({ "legalName": "Acme", "taxNumber": "1234567890" }))
+            .expect("an identity"),
+    )
+    .await?;
+
+    let quote = actions::create(
+        &owner,
+        NewQuote {
+            partner: customer,
+            currency: None,
+            valid_until: None,
+            note: None,
+            prepayment_percent: percent,
+        },
+    )
+    .await?;
+    // 833.34 at 20% is a gross of 1,000.01. Thirty percent of that is 300.00.
+    actions::add_line(
+        &owner,
+        NewLine {
+            id: quote.row.id.clone(),
+            version: None,
+            panel: None,
+            product: Some("VISIT".into()),
+            variant: None,
+            description: None,
+            qty: d("1"),
+            unit: None,
+            unit_price: Some(d("833.34")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    let sent = actions::send(
+        &owner,
+        At {
+            id: quote.row.id.clone(),
+            version: quote.row.version,
+        },
+    )
+    .await?;
+
+    Ok((db, handle, owner, sent))
+}
+
+#[tokio::test]
+async fn paid_quote_follows_its_order_once_after_a_stop() -> Result<()> {
+    for amount in [50_000, 100_001] {
+        let (_db, handle, ctx, sent) = sent_quote(None).await?;
+        let quote = sent.row.id;
+        handle.guarded("CREATE payment_transaction:paid SET provider='paytr',document_kind='quote',document_id=$quote,amount_kurus=$amount,currency='TRY',link='paid',state='done';")
+            .bind("quote",&quote).bind("amount",amount).run().await?;
+        engine::paytr_ask(&ctx).await?;
+        assert_eq!(engine::look_at(&ctx).await?.len(), 1);
+        actions::accept(
+            &ctx,
+            At {
+                id: quote.clone(),
+                version: sent.row.version,
+            },
+        )
+        .await?;
+        let order =
+            orders::from_quote(&ctx, xlarge_module_sales::model::ById { id: quote }).await?;
+        assert!(
+            xlarge_platform::db::stopped_after(
+                move |body| if amount == 50_000 {
+                    body.contains("CREATE type::record('invoice_down_payment'")
+                } else {
+                    body.contains("document_kind = 'order', document_id = $order")
+                },
+                engine::take_order(&ctx, &order.row.id, 30000, "TRY")
+            )
+            .await
+            .is_none()
+        );
+        engine::paytr_ask(&ctx).await?;
+        engine::paytr_ask(&ctx).await?;
+        let states: Vec<String> = handle
+            .conn()
+            .query("SELECT VALUE state FROM payment_transaction")
+            .await?
+            .take(0)?;
+        assert_eq!(states, ["done"]);
+        assert!(engine::look_at(&ctx).await?.is_empty());
+        assert_eq!(
+            orders::get(&ctx, &order.row.id).await?.row.state,
+            "confirmed"
+        );
+        let bills: Vec<String> = handle
+            .conn()
+            .query("SELECT VALUE record::id(id) FROM invoice")
+            .await?
+            .take(0)?;
+        assert_eq!(bills.len(), 1);
+        let bill = invoices::get(&handle, &bills[0]).await?;
+        assert_eq!(bill.payments.len(), 1);
+        assert_eq!(bill.open, Decimal::ZERO);
+        let final_bill = invoices::from_order(&ctx, &order.row.id).await?;
+        assert_eq!(final_bill.gross, Decimal::new(100_001 - amount, 2));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_revised_or_refused_paid_quote_stays_for_review() -> Result<()> {
+    for revise in [true, false] {
+        let (_db, h, ctx, sent) = sent_quote(None).await?;
+        let at = At {
+            id: sent.row.id,
+            version: sent.row.version,
+        };
+        h.guarded("CREATE payment_transaction:paid SET provider='paytr',document_kind='quote',document_id=$quote,amount_kurus=100001,currency='TRY',link='paid',state='done'")
+            .bind("quote",&at.id).run().await?;
+        if revise {
+            actions::revise(&ctx, at).await?;
+        } else {
+            actions::reject(&ctx, at).await?;
+        }
+        engine::paytr_ask(&ctx).await?;
+        let list = engine::look_at(&ctx).await?;
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            list[0].why,
+            if revise {
+                "payment.quote_revised"
+            } else {
+                "payment.quote_refused"
+            }
+        );
+        engine::dealt_with(&ctx, &list[0].order).await?;
+        engine::paytr_ask(&ctx).await?;
+        assert!(engine::look_at(&ctx).await?.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_quote_money_pays_the_issued_invoice_once() -> Result<()> {
+    let (_db, h, ctx, sent) = sent_quote(None).await?;
+    let quote = sent.row.id;
+    actions::accept(
+        &ctx,
+        At {
+            id: quote.clone(),
+            version: sent.row.version,
+        },
+    )
+    .await?;
+    let order =
+        orders::from_quote(&ctx, xlarge_module_sales::model::ById { id: quote.clone() }).await?;
+    let confirmed = orders::confirm(
+        &ctx,
+        At {
+            id: order.row.id,
+            version: order.row.version,
+        },
+    )
+    .await?;
+    let draft = invoices::from_order(&ctx, &confirmed.row.id).await?;
+    let bill = invoices::issue(
+        &ctx,
+        xlarge_module_invoice::model::Issuing {
+            id: draft.row.id,
+            version: draft.row.version,
+            rate: None,
+        },
+    )
+    .await?;
+    h.guarded("CREATE payment_transaction:paid SET provider='paytr',document_kind='quote',document_id=$quote,amount_kurus=50000,currency='TRY',link='paid',state='done'")
+        .bind("quote",&quote).run().await?;
+    engine::paytr_ask(&ctx).await?;
+    engine::paytr_ask(&ctx).await?;
+    let result = invoices::get(&h, &bill.row.id).await?;
+    assert_eq!(result.payments.len(), 1);
+    assert_eq!(result.open, d("500.01"));
+    assert!(engine::look_at(&ctx).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_paid_provider_orders_on_one_quote_give_one_advance() -> Result<()> {
+    use xlarge_module_payment::paytr_fake as fake;
+    use xlarge_platform::egress::stand_in_for_this_task;
+    let (_db, h, ctx, sent) = sent_quote(None).await?;
+    settings::save(
+        &ctx,
+        serde_json::from_value(json!({
+            "kind":"paytr","enabled":true,"version":0,"storeNumber":fake::STORE,
+            "apiKey":fake::KEY,"merchantSalt":fake::SALT
+        }))
+        .unwrap(),
+    )
+    .await?;
+    let quote = sent.row.id;
+    let opened = engine::open_link(&ctx, "paytr", "quote", &quote).await?;
+    let link = engine::opened(&ctx, &opened.id).await?.link;
+    let provider = fake::Fake::new();
+    let start = || async {
+        stand_in_for_this_task(
+            provider.egress(),
+            engine::pay_start(
+                &ctx,
+                &link,
+                &crate::paytr_road::payer(),
+                "Quote",
+                "https://acme.example.test/pay/back",
+                "en",
+            ),
+        )
+        .await?;
+        Ok::<_, xlarge_platform::AppError>(provider.opened().last().unwrap().clone())
+    };
+    let first = start().await?;
+    engine::paytr_told(&ctx, &fake::refused(&first, opened.amount_kurus)).await?;
+    let second = start().await?;
+    assert_ne!(first, second);
+    engine::paytr_told(&ctx, &fake::paid(&second, opened.amount_kurus)).await?;
+    let accepted = actions::accept(
+        &ctx,
+        At {
+            id: quote.clone(),
+            version: sent.row.version,
+        },
+    )
+    .await?;
+    let order = orders::from_quote(
+        &ctx,
+        xlarge_module_sales::model::ById {
+            id: accepted.row.id,
+        },
+    )
+    .await?;
+    let hook = xlarge_module_payment::hooks::definitions()
+        .into_iter()
+        .find(|hook| hook.action == "sales.order_from_quote")
+        .unwrap();
+    (hook.handler)(ctx.clone(), json!({}), Some(json!(order))).await?;
+    let late = fake::paid(&first, opened.amount_kurus);
+    assert_eq!(
+        engine::paytr_told(&ctx, &late).await?.said,
+        engine::Said::Unplaced
+    );
+    assert_eq!(
+        engine::paytr_told(&ctx, &late).await?.said,
+        engine::Said::Before
+    );
+    let list = engine::look_at(&ctx).await?;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].why, "payment.paytr_paid_twice");
+    let bills: Vec<String> = h
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM invoice")
+        .await?
+        .take(0)?;
+    assert_eq!(bills.len(), 1);
+    assert_eq!(invoices::get(&h, &bills[0]).await?.payments.len(), 1);
+    Ok(())
+}

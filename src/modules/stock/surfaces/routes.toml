@@ -31,9 +31,10 @@ type = "Field"
 parent = "flow"
 field = "code"
 label = "stock.field.warehouse"
-input = "text"
-default = "ANA"
-example = "ANA"
+input = "record"
+from = "stock.warehouses"
+show = "name"
+value = "code"
 checks = ["required"]
 
 [[components]]

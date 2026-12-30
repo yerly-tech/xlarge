@@ -29,7 +29,7 @@ use crate::orders::tidy;
 /// The request series: TAL-2026-0001, counted again each year.
 pub const SERIES: &str = "purchase.request";
 
-const FIELDS: &str = "record::id(id) AS id, code, requester.email AS requester, \
+const FIELDS: &str = "record::id(id) AS id, code, requester.email AS requester, record::id(requester) AS requester_id, \
      product.sku AS product, product.name AS product_name, qty, unit, note, needed_by, state, \
      IF decided_by = NONE THEN NONE ELSE decided_by.email END AS decided_by, decided_at, \
      preparing_at, ready_at, delivered_at, \
@@ -273,14 +273,33 @@ pub async fn overdue_rule(handle: &Handle) -> Result<()> {
     .map(|_| ())
 }
 
-/// A manager's yes or no. Never the person who asked: the schema refuses it
-/// whoever writes.
-async fn decide(ctx: &Ctx, at: At, state: &str) -> Result<RequestView> {
-    let handle = ctx.handle();
-    if ctx.principal().role.rank() < Role::Manager.rank() {
+pub(crate) const DECIDE: &str = "purchase.write";
+
+/// The permission can be delegated. The standing to decide cannot.
+fn manager(ctx: &Ctx) -> Result<()> {
+    if !xlarge_platform::permission::allows_for(ctx.principal(), DECIDE)
+        || ctx.principal().role.rank() < Role::Manager.rank()
+    {
         return Err(AppError::forbidden("purchase.managers_decide"));
     }
-    step(handle, at, state, &ctx.principal().user).await
+    Ok(())
+}
+
+/// The schema checks the transition and the two people again at the write.
+pub(crate) fn decision(ctx: &Ctx, found: &RequestView) -> Result<()> {
+    manager(ctx)?;
+    if !found.pending {
+        return Err(AppError::new("purchase.request_cannot_move").on_field("state"));
+    }
+    if found.request.requester_id == ctx.principal().user {
+        return Err(AppError::new("purchase.own_request").on_field("state"));
+    }
+    Ok(())
+}
+
+async fn decide(ctx: &Ctx, at: At, state: &str) -> Result<RequestView> {
+    manager(ctx)?;
+    step(ctx, at, state).await
 }
 
 pub async fn approve(ctx: &Ctx, at: At) -> Result<RequestView> {
@@ -301,13 +320,18 @@ pub async fn advance(ctx: &Ctx, at: At) -> Result<RequestView> {
         "ready" => "delivered",
         _ => return Err(AppError::new("purchase.request_cannot_move").on_field("state")),
     };
-    step(handle, at, next, &ctx.principal().user).await
+    step(ctx, at, next).await
 }
 
-async fn step(handle: &Handle, at: At, state: &str, by: &str) -> Result<RequestView> {
+async fn step(ctx: &Ctx, at: At, state: &str) -> Result<RequestView> {
+    let handle = ctx.handle();
+    let by = &ctx.principal().user;
     let found = get(handle, &at.id).await?;
     if found.request.version != at.version {
         return Err(AppError::conflict("purchase.stale").on_field("version"));
+    }
+    if matches!(state, "approved" | "rejected") {
+        decision(ctx, &found)?;
     }
     let (open, companies) = company::bound(handle);
     handle

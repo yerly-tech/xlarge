@@ -223,4 +223,5 @@ pub use sessions::{
     cashiers, close_session, current_session, enroll_cashier, open_session, session, session_row,
     sign_in, verify_pin, z_report,
 };
+pub(crate) use till_setup::{Purpose, tills_for};
 pub use till_setup::{add_till, change_till, till, tills};

@@ -40,6 +40,12 @@ key = "team_on"
 about = "id"
 with = { kind = "order" }
 
+[[reads]]
+action = "partners.list"
+key = "partners.list"
+page_size = 200
+with = { kind = "customer" }
+
 [[components]]
 id = "root"
 type = "Card"
@@ -63,6 +69,20 @@ after = "screen:sales.order"
 icon = "check"
 
 [[components]]
+id = "awaiting_payment"
+type = "Text"
+parent = "root"
+when = "/order/awaitingPayment"
+code = "sales.awaiting_payment"
+
+[[components]]
+id = "cancelled_awaiting_payment"
+type = "Text"
+parent = "root"
+when = "/order/cancelledAwaitingPayment"
+code = "sales.order_cancelled"
+
+[[components]]
 id = "cancel"
 type = "Button"
 parent = "root"
@@ -82,7 +102,7 @@ record = "/order"
 update = "sales.update_order"
 when = "/order/draft"
 rows = [
-  { field = "partner_name", label = "sales.field.partner", edit = { input = "record", field = "partner", from = "partners.list", show = "name", value = "id", checks = ["required"] } },
+  { field = "partner_name", label = "sales.field.partner", edit = { input = "record", field = "partner", from = "partners.list", search_input = { kind = "customer" }, show = "name", value = "id", checks = ["required"] } },
   { field = "currency", label = "sales.field.currency", edit = { input = "record", from = "currency.list", show = "code", value = "code", checks = ["required"] } },
   { field = "note", label = "sales.field.note", edit = { input = "note", example = "sales.example.note" } },
   { field = "prepayment_percent", label = "sales.field.prepayment_percent", format = "number" },
@@ -507,3 +527,11 @@ label = "audit.field.changed"
 format = "list"
 enum_prefix = ""
 grow = true
+
+[[components]]
+id = "instructions"
+type = "Detail"
+parent = "root"
+record = "/order"
+when = "/order/instructions"
+rows = [{ field = "instructions", label = "sales.field.prepayment_instructions" }]

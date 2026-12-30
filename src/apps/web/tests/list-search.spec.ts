@@ -183,7 +183,8 @@ test("a palette search that fails says so instead of nothing found", async ({ pa
   test.setTimeout(90_000);
   await signIn(page);
   const text = await labels(page);
-  const stamp = unique();
+  // Letters alone: a record another walk made may carry the same digits.
+  const stamp = String(unique()).replace(/\d/g, (digit) => "qwxjvzkyhf".charAt(Number(digit)));
   const missed = `zz${stamp}`;
   const again = `zz${stamp}q`;
 

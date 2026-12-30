@@ -1,7 +1,7 @@
 //! A finished payment confirms the ticket or the booth it names.
 //!
 //! Payment does not depend on this module. The host runs [`settle_done`] from
-//! the after hook on `payment.iyzico_webhook`, once that action has returned
+//! the card and transfer after hooks, once that action has returned
 //! a done attempt. Demo is still confirmed in the request that collected it.
 
 use xlarge_platform::context::Ctx;

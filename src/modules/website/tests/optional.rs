@@ -12,7 +12,17 @@ use xlarge_platform::error::Result;
 #[tokio::test]
 async fn an_accessory_is_one_step_and_an_alternative_is_not() -> Result<()> {
     let db = Db::in_memory().await?;
-    xlarge_platform::tenant::migrate(&db).await?;
+    xlarge_platform::tenant::create(
+        &db,
+        xlarge_platform::tenant::NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await?;
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     xlarge_platform::identity::migrate(&handle).await?;
     xlarge_module_uom::migrate(&handle).await?;
@@ -66,10 +76,16 @@ async fn an_accessory_is_one_step_and_an_alternative_is_not() -> Result<()> {
     let visitor = xlarge_platform::ids::new_id();
     let cart_id = cart::for_visitor(&handle, &visitor, at).await?;
     cart::add(&handle, &cart_id, &flask_listing, 1, at).await?;
-    let before = cart::preview(&handle, &cart_id, "TRY").await?;
+    let ctx = xlarge_platform::context::Ctx::stranger(
+        &db,
+        &xlarge_platform::files::Store::in_memory(),
+        "acme",
+    )
+    .await?;
+    let before = cart::preview(&ctx, &cart_id, "TRY").await?;
     assert_eq!(before.lines.len(), 1);
     cart::add(&handle, &cart_id, &stand_listing, 1, at).await?;
-    let after = cart::preview(&handle, &cart_id, "TRY").await?;
+    let after = cart::preview(&ctx, &cart_id, "TRY").await?;
     assert_eq!(after.lines.len(), 2);
     let added = after
         .lines

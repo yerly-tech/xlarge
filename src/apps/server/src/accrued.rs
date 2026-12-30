@@ -118,6 +118,9 @@ pub async fn sales(ctx: &Ctx, ids: &[String], cutoff: &str) -> Result<Preview> {
 }
 
 async fn purchase_sources(ctx: &Ctx, ids: &[String], cutoff: &str) -> Result<Vec<SourceOrder>> {
+    if !ctx.workspace_keeps_records("purchase").await? {
+        return Ok(Vec::new());
+    }
     Ok(xlarge_module_purchase::accrued::orders(ctx, ids, cutoff)
         .await?
         .into_iter()
@@ -246,6 +249,7 @@ async fn start(ctx: &Ctx) -> Result<Value> {
     let (end, reversal) = cutoff(ctx)?;
     Ok(json!({
         "direction": Direction::Sale,
+        "hasPurchase": ctx.workspace_keeps_records("purchase").await?,
         "cutoff": end.format("%Y-%m-%d").to_string(),
         "reversalDay": reversal.format("%Y-%m-%d").to_string(),
     }))
@@ -303,6 +307,7 @@ async fn orders(ctx: &Ctx, asked: OrderAsk) -> Result<Value> {
                 asked.query.as_deref(),
             )?
         }
+        Direction::Purchase if !ctx.workspace_keeps_records("purchase").await? => Vec::new(),
         Direction::Purchase => {
             let ids = xlarge_module_purchase::accrued::confirmed_ids(ctx).await?;
             eligible_rows(

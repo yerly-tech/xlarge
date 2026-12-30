@@ -543,8 +543,43 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, _input| {
                 Box::pin(async move {
-                    serde_json::to_value(credits::shown(&ctx).await?)
-                        .map_err(|_| AppError::internal("action.bad_output"))
+                    let mut data = serde_json::to_value(credits::shown(&ctx).await?)
+                        .map_err(|_| AppError::internal("action.bad_output"))?;
+                    let providers = crate::engine::credit_providers(&ctx).await?;
+                    let amounts: Vec<_> = xlarge_module_partners::published::PACKAGES
+                        .into_iter()
+                        .filter(|_| !providers.is_empty())
+                        .map(|p| p.credits)
+                        .collect();
+                    if let Some(purchases) = data["purchases"].as_array_mut() {
+                        for purchase in purchases {
+                            if purchase["state"] != "pending" {
+                                continue;
+                            }
+                            // A stop after opening the payment may have left
+                            // the purchase without its transaction id.
+                            let id = match purchase["transaction"].as_str() {
+                                Some(id) => Some(id.to_owned()),
+                                None => {
+                                    crate::engine::existing_document(
+                                        ctx.handle(),
+                                        "credit",
+                                        purchase["id"].as_str().unwrap_or_default(),
+                                    )
+                                    .await?
+                                }
+                            };
+                            if let Some(id) = id
+                                && let Ok(Some(text)) = crate::engine::instructions(&ctx, &id).await
+                            {
+                                purchase["instructions"] = text.into();
+                            }
+                        }
+                    }
+                    data["noMethod"] = providers.is_empty().into();
+                    data["amounts"] = serde_json::json!(amounts);
+                    data["providers"] = serde_json::json!(providers);
+                    Ok(data)
                 })
             },
         },

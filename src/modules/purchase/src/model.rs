@@ -331,6 +331,8 @@ pub struct Request {
     pub code: String,
     /// Who asked, by e-mail.
     pub requester: String,
+    #[serde(default, skip_serializing)]
+    pub(crate) requester_id: String,
     /// The product's SKU.
     pub product: String,
     pub product_name: String,

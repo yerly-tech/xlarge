@@ -11,7 +11,7 @@ Malzeme talebi, birinin bir ürüne ve belli bir miktarına ihtiyacı olduğunu 
 ## Nasıl yapılır
 1. Menüde **Ticari** altında **Malzeme talepleri**'ni açın ve **Talep aç**'a tıklayın.
 2. **Ürün** ve **Miktar** girin, isterseniz **Not** yazın ve yine **Talep aç**'a tıklayın. TAL-2026-0001 gibi numaralı talep **Karar bekliyor** durumunda açılır.
-3. Yönetici talebi açar ve **Onayla** ya da **Reddet**'e tıklar.
+3. Bekleyen talebi açan kişiden başka bir yönetici **Onayla** ya da **Reddet**'e tıklar.
 4. Depo, onaylanan talebi **Sonraki adım** ile sırayla **Hazırlanıyor**, **Hazır** ve **Teslim edildi** durumlarına geçirir.
 5. Malın satın alınması gerekiyorsa onaylı talepte **Satın alma siparişine çevir**'e tıklayın, **Tedarikçi** seçin ve yine **Satın alma siparişine çevir**'e tıklayın.
 

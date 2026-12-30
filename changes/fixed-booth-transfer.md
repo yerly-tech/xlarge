@@ -1,0 +1,1 @@
+- Booth forms no longer offer bank transfers. Earlier transfers hold a booth for about 15 minutes. A late transfer books it if still free. Payments without a confirmed booth appear in Payments to review.

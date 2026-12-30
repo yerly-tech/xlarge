@@ -66,20 +66,7 @@ pub fn operations_cost(steps: &[CopiedStep], places: u32) -> Decimal {
     )
 }
 
-/// One operation of an order started, done with the minutes it took, or
-/// skipped, by its line and at the order's version; starting the first
-/// starts the order (spec 093).
-pub async fn on_step(ctx: &Ctx, input: crate::model::OnStep, to: &str) -> Result<Order> {
-    let handle = ctx.handle();
-    let order = order_row(handle, &input.id).await?;
-    company::write_company(handle, Some(&order.company))?;
-    if order.version != input.version {
-        return Err(stale(&input.id));
-    }
-    let at = usize::try_from(input.position).unwrap_or(0);
-    if at == 0 || at > order.copied_steps.len() {
-        return Err(AppError::not_found("manufacturing.no_such_line").on_field("position"));
-    }
+fn can_move(order: &OrderRow, at: usize, to: &str) -> Result<()> {
     let open = match to {
         "started" => ["confirmed", "in_progress"].contains(&order.state.as_str()),
         _ => order.state == "in_progress",
@@ -110,6 +97,24 @@ pub async fn on_step(ctx: &Ctx, input: crate::model::OnStep, to: &str) -> Result
             return Err(AppError::new("manufacturing.step_waits").on_field("position"));
         }
     }
+    Ok(())
+}
+
+/// One operation of an order started, done with the minutes it took, or
+/// skipped, by its line and at the order's version; starting the first
+/// starts the order (spec 093).
+pub async fn on_step(ctx: &Ctx, input: crate::model::OnStep, to: &str) -> Result<Order> {
+    let handle = ctx.handle();
+    let order = order_row(handle, &input.id).await?;
+    company::write_company(handle, Some(&order.company))?;
+    if order.version != input.version {
+        return Err(stale(&input.id));
+    }
+    let at = usize::try_from(input.position).unwrap_or(0);
+    if at == 0 || at > order.copied_steps.len() {
+        return Err(AppError::not_found("manufacturing.no_such_line").on_field("position"));
+    }
+    can_move(&order, at, to)?;
     let minutes = match to {
         "done" => Some(
             input
@@ -150,14 +155,15 @@ pub async fn on_step(ctx: &Ctx, input: crate::model::OnStep, to: &str) -> Result
 /// Minutes the centre works on `day`. The calendar bound to the centre
 /// wins; a weekday it does not work is nought. With no calendar, or where
 /// attendance is not on this workspace, the centre's own minutes a day.
-pub(super) async fn day_capacity(
-    handle: &Handle,
-    centre: &Centre,
-    day: &str,
-) -> Result<Option<i64>> {
-    if let Some(minutes) =
-        xlarge_module_attendance::published::centre_minutes(handle, &centre.id, &centre.code, day)
-            .await?
+pub(super) async fn day_capacity(ctx: &Ctx, centre: &Centre, day: &str) -> Result<Option<i64>> {
+    if ctx.workspace_has("attendance")
+        && let Some(minutes) = xlarge_module_attendance::published::centre_minutes(
+            ctx.handle(),
+            &centre.id,
+            &centre.code,
+            day,
+        )
+        .await?
     {
         return Ok(Some(minutes));
     }
@@ -250,7 +256,7 @@ pub async fn load(ctx: &Ctx) -> Result<Vec<crate::model::Load>> {
                 Some(row) => row.minutes += step.minutes,
                 None => {
                     let capacity = match by_code.get(&step.centre) {
-                        Some(centre) => day_capacity(handle, centre, &day).await?,
+                        Some(centre) => day_capacity(ctx, centre, &day).await?,
                         None => None,
                     };
                     rows.push(crate::model::Load {
@@ -274,6 +280,42 @@ pub async fn load(ctx: &Ctx) -> Result<Vec<crate::model::Load>> {
     }
     rows.sort_by(|a, b| (&a.centre, &a.day).cmp(&(&b.centre, &b.day)));
     Ok(rows)
+}
+
+/// Eligibility is per record. List pages do not inspect each order's bill,
+/// runs or reversal.
+pub(crate) async fn order_screen(ctx: &Ctx, id: &str) -> Result<serde_json::Value> {
+    let order = order(ctx, id).await?;
+    let row = &order.row;
+    let handle = ctx.handle();
+    let mut value = crate::actions::out(&order)?;
+    // An empty search replaces the picker's rows. Keep the form available
+    // while the unsearched set has a match.
+    value["mergeable"] = (order.draft && Scope::Merge(row).has_match(handle).await?).into();
+    value["confirmable"] = super::confirming::confirmable(handle, row)
+        .await
+        .is_ok()
+        .into();
+    value["completable"] = super::completing::completable(handle, row)
+        .await
+        .is_ok()
+        .into();
+    value["unbuildable"] = super::unbuilding::unbuildable(handle, row)
+        .await
+        .is_ok()
+        .into();
+    for (key, to) in [
+        ("startable", "started"),
+        ("finishable", "done"),
+        ("skippable", "skipped"),
+    ] {
+        let positions: Vec<_> = (1..=row.copied_steps.len())
+            .filter(|at| can_move(row, *at, to).is_ok())
+            .map(|at| serde_json::json!({"number":at,"label":format!("#{at} {}", row.copied_steps[at - 1].name)}))
+            .collect();
+        value[key] = serde_json::json!(positions);
+    }
+    Ok(value)
 }
 
 /// An order, its copy, and for each component kept by batch the batches on
@@ -331,9 +373,65 @@ pub async fn order(ctx: &Ctx, id: &str) -> Result<Order> {
 }
 
 pub async fn orders(handle: &Handle, page: Page, filter: OrderFilter) -> Result<Listing<OrderRow>> {
+    orders_for(handle, page, filter, None, None).await
+}
+
+/// The same selection, for the picker or restricted to one candidate by
+/// the write. A draft cannot name itself, even when all other values match.
+pub(crate) enum Scope<'a> {
+    Merge(&'a OrderRow),
+    Run(&'a Centre),
+}
+
+impl Scope<'_> {
+    pub(crate) async fn has_match(self, handle: &Handle) -> Result<bool> {
+        let page = Page {
+            limit: Some(1),
+            ..Default::default()
+        };
+        Ok(
+            !orders_for(handle, page, OrderFilter::default(), Some(self), None)
+                .await?
+                .rows
+                .is_empty(),
+        )
+    }
+}
+
+pub(crate) async fn orders_for(
+    handle: &Handle,
+    page: Page,
+    filter: OrderFilter,
+    scope: Option<Scope<'_>>,
+    candidate: Option<&str>,
+) -> Result<Listing<OrderRow>> {
     let mut conditions: Vec<&'static str> = vec![READ_IN];
     let mut binds = page.query_binds();
     company::extend_binds(handle, &mut binds);
+    if let Some(id) = candidate {
+        conditions.push("id = type::record('mfg_order',$candidate)");
+        binds.push(("candidate", serde_json::json!(id)));
+    }
+    match scope {
+        Some(Scope::Merge(order)) => {
+            conditions.push("$draft AND state = 'draft' AND id != type::record('mfg_order',$source_id) AND bill = type::record('mfg_bill',$source_bill) AND shelf = $source_shelf");
+            binds.extend([
+                ("draft", serde_json::json!(order.state == "draft")),
+                ("source_id", serde_json::json!(order.id)),
+                ("source_bill", serde_json::json!(order.bill)),
+                ("source_shelf", serde_json::json!(order.shelf)),
+            ]);
+        }
+        Some(Scope::Run(centre)) => {
+            conditions.push("state = $running AND record::id(company ?? company:the) = $centre_company AND $centre_code IN copied_steps.centre");
+            binds.push(("running", serde_json::json!(crate::floor::RUNNING_ORDER)));
+            binds.extend([
+                ("centre_company", serde_json::json!(centre.company)),
+                ("centre_code", serde_json::json!(centre.code)),
+            ]);
+        }
+        None => {}
+    }
     if let Some(state) = tidy(filter.state) {
         conditions.push("state = $state");
         binds.push(("state", serde_json::json!(state)));
@@ -377,6 +475,20 @@ async fn the_series(handle: &Handle, key: &str) -> Result<()> {
     .map(|_| ())
 }
 
+fn active_bill(bill: &crate::model::BillRow) -> Result<()> {
+    if !bill.active {
+        return Err(AppError::new("manufacturing.bill_inactive").on_field("bill"));
+    }
+    Ok(())
+}
+
+pub(crate) async fn can_make(handle: &Handle, bill: &crate::model::BillRow) -> Result<bool> {
+    Ok(active_bill(bill).is_ok()
+        && xlarge_module_stock::published::first_shelf_in_company(handle, &bill.company)
+            .await?
+            .is_some())
+}
+
 /// An order to make so many by a bill, a draft (308), its product the
 /// bill's (315), numbered.
 pub async fn make(ctx: &Ctx, input: NewOrder) -> Result<OrderRow> {
@@ -385,9 +497,7 @@ pub async fn make(ctx: &Ctx, input: NewOrder) -> Result<OrderRow> {
         .await
         .map_err(|err| err.on_field("bill"))?;
     let company_id = company::write_company(handle, Some(&bill.company))?;
-    if !bill.active {
-        return Err(AppError::new("manufacturing.bill_inactive").on_field("bill"));
-    }
+    active_bill(&bill)?;
     if input.qty <= Decimal::ZERO {
         return Err(AppError::new("manufacturing.bad_qty").on_field("qty"));
     }

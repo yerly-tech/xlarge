@@ -868,7 +868,7 @@ async fn a_salesperson_s_month_is_what_was_invoiced_less_what_came_back() -> Res
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     orders::confirm(
         &seller,
         xlarge_module_sales::model::At {
@@ -1662,8 +1662,7 @@ async fn a_supplier_return_is_not_a_receivable_or_aged_or_payable() -> Result<()
     assert_eq!(err.code, "invoice.return_is_not_a_receivable");
 
     // The ledger still posts the supplier return under its own supplier profile.
-    let posted =
-        xlarge_module_invoice::published::to_post(&world.handle, "Europe/Istanbul").await?;
+    let posted = xlarge_module_invoice::published::to_post(&world.ctx, "Europe/Istanbul").await?;
     let entry = posted
         .iter()
         .find(|entry| entry.document == format!("invoice:{}", back.row.id))

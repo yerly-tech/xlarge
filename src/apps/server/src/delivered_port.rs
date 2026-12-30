@@ -23,13 +23,13 @@ impl xlarge_module_sales::billing::Delivered for FromDeliveries {
     {
         Box::pin(async move {
             let handle = ctx.handle();
-            let shipped = ctx.workspace_has("stock")
+            let shipped = ctx.workspace_keeps_records("stock").await?
                 && match xlarge_module_stock::delivery::refuse_if_shipped(handle, order).await {
                     Ok(()) => false,
                     Err(err) if err.code == "stock.order_has_shipped" => true,
                     Err(err) => return Err(err),
                 };
-            let invoiced = ctx.workspace_has("invoice")
+            let invoiced = ctx.workspace_keeps_records("invoice").await?
                 && xlarge_module_invoice::published::order_has_invoice(handle, order).await?;
             Ok(xlarge_module_sales::billing::Restrictions { shipped, invoiced })
         })
@@ -37,11 +37,15 @@ impl xlarge_module_sales::billing::Delivered for FromDeliveries {
 
     fn delivered<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         order_line: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Decimal>> + Send + 'a>> {
-        let order_line = order_line.to_string();
-        Box::pin(async move { delivered(handle, &order_line).await })
+        Box::pin(async move {
+            if !ctx.workspace_keeps_records("stock").await? {
+                return Ok(Decimal::ZERO);
+            }
+            delivered(ctx.handle(), order_line).await
+        })
     }
 }
 

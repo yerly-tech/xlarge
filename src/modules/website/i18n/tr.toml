@@ -286,6 +286,7 @@
 "website.cart.no_variant" = "Bu varyant bu ürünün değil."
 "website.cart.coupon" = "Kod"
 "website.cart.discount" = "İndirim"
+"website.discount_unspent" = "İndirim uygulandı. Kod veya kart bakiyesi kullanılmadı."
 "website.coupon.unknown" = "Bu kod bu dükkânın bildiği bir kod değil."
 "website.coupon.inactive" = "Bu kod etkin değil."
 "website.coupon.used" = "Bu kod daha önce kullanıldı."
@@ -406,3 +407,4 @@
 "erasure.kind.subscriber" = "Bülten abonesi"
 "erasure.from.requested_at" = "İstendiği gün"
 "erasure.from.touched_at" = "Son dokunulduğu gün"
+"website.event.transfer" = "Banka havalesi"

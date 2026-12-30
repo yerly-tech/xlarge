@@ -12,6 +12,19 @@ about = "id"
 action = "manufacturing.floor"
 key = "floor"
 
+[[reads]]
+action = "manufacturing.running_orders"
+key = "manufacturing.running_orders"
+page_size = 200
+about = "centre"
+
+[[reads]]
+action = "equipment.list"
+key = "equipment.list"
+page_size = 200
+about = "availableAt"
+with = { includeArchived = true }
+
 [[components]]
 id = "root"
 type = "Card"
@@ -31,6 +44,7 @@ icon = "check"
 title = "manufacturing.action.start_run"
 submit = "manufacturing.start_run"
 submit_label = "manufacturing.action.start_run"
+when = "/floor/canStart"
 unless = "/floor/open"
 after = "screen:manufacturing.floor"
 
@@ -202,6 +216,7 @@ title = "manufacturing.title.equipment"
 
 [[components]]
 id = "keep"
+when = "/floor/canKeep"
 type = "Form"
 parent = "equipment_card"
 dialog = true
@@ -217,8 +232,10 @@ type = "Field"
 parent = "keep"
 field = "equipment"
 label = "manufacturing.field.equipment"
-input = "text"
-example = "PR-1"
+input = "record"
+from = "equipment.list"
+show = "name"
+value = "code"
 checks = ["required"]
 
 [[components]]

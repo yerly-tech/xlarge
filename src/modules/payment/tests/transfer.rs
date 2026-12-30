@@ -87,6 +87,36 @@ fn save(kind: &str, version: i64, currency: Option<&str>, iban: Option<&str>) ->
 }
 
 #[tokio::test]
+async fn excess_transfer_is_in_the_invoice_review_list() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let owner = workspace(&db, "acme").await?;
+    settings::save(&owner, save("transfer", 0, Some("TRY"), Some(TRY_IBAN))).await?;
+    let invoice = books::one_invoice(&db, "acme", &owner, owner.handle()).await?;
+    let payment = engine::open_link(&owner, "transfer", "invoice", &invoice.id).await?;
+    xlarge_module_invoice::published::record_payment(
+        &owner,
+        xlarge_module_invoice::published::NewPayment {
+            id: invoice.id.clone(),
+            amount: 200.into(),
+            paid_on: owner.today().to_string(),
+            method: "cash".into(),
+            reference: None,
+        },
+    )
+    .await?;
+    engine::confirm(&owner, &payment.id).await?;
+    let open = || engine::open_link(&owner, "transfer", "invoice", &invoice.id);
+    assert_eq!(open().await.unwrap_err().code, "payment.invoice_waiting");
+    let listed = engine::look_at(&owner).await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].order, payment.id);
+    assert_eq!(listed[0].why, "payment.unrecorded.more_than_open");
+    engine::dealt_with(&owner, &payment.id).await?;
+    assert_eq!(open().await?.amount_kurus, 100_000);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_transfer_shows_the_account_iban_and_waits_for_a_person() -> Result<()> {
     let db = Db::in_memory().await?;
     let owner = workspace(&db, "acme").await?;

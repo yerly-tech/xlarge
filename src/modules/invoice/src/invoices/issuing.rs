@@ -111,7 +111,7 @@ pub(crate) async fn issue_checked<'a>(
     // issue leaves none, and an issued one has the bill of its own figures
     // (spec 189, ADR 0050). An ordinary customer has none. A bill B posted that
     // is not this one refuses the issue here, before the number.
-    let billed = crate::intercompany::with_issue(handle, &found, plug, &company).await?;
+    let billed = crate::intercompany::with_issue(ctx, &found, plug, &company).await?;
     let bill = billed
         .write
         .as_ref()
@@ -255,7 +255,7 @@ pub(crate) async fn issue_checked<'a>(
         // version wrote ahead of it goes too, as it does when the draft is
         // thrown away. This issue itself wrote none.
         if refused.code == "invoice.no_such_invoice" {
-            crate::intercompany::on_cancelled(handle, &found.row.id).await?;
+            crate::intercompany::on_cancelled(ctx, &found.row.id).await?;
         }
         return Err(refused);
     }
@@ -674,7 +674,7 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Invoice> {
     // The other company's draft is cancelled in this transaction: both go or
     // neither does. A posted bill stays, and the warning rides on the answer
     // (spec 189).
-    let billed = crate::intercompany::with_cancel(handle, &found.id).await?;
+    let billed = crate::intercompany::with_cancel(ctx, &found.id).await?;
     let bill = billed.write.as_ref().map_or("", |write| write.statement);
     let (open, companies) = company::bound(handle);
     let mut cancelling = handle

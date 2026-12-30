@@ -129,7 +129,8 @@ pub async fn row(handle: &Handle, id: &str) -> Result<CampaignRow> {
 
 /// What the leads and sales orders naming a campaign are worth, read through
 /// their modules' doors, and how many there are.
-async fn brought(handle: &Handle, campaign: &str, company_id: &str) -> Result<(Decimal, usize)> {
+async fn brought(ctx: &Ctx, campaign: &str, company_id: &str) -> Result<(Decimal, usize)> {
+    let handle = ctx.handle();
     company::write_company(handle, Some(company_id))?;
     let (open, companies) = company::bound(handle);
     let mut found = handle
@@ -148,19 +149,25 @@ async fn brought(handle: &Handle, campaign: &str, company_id: &str) -> Result<(D
         .map_err(AppError::from)?;
     let rows: Vec<serde_json::Value> = found.take(0).map_err(AppError::from)?;
     let mut value = Decimal::ZERO;
+    let mut count = 0;
+    let leads =
+        rows.iter().any(|row| row["kind"] == "lead") && ctx.workspace_keeps_records("crm").await?;
+    let orders = rows.iter().any(|row| row["kind"] == "order")
+        && ctx.workspace_keeps_records("sales").await?;
     for row in &rows {
         let reference = row["ref"].as_str().unwrap_or_default();
         value += match row["kind"].as_str() {
-            Some("lead") => xlarge_module_crm::published::lead_worth(handle, reference)
+            Some("lead") if leads => xlarge_module_crm::published::lead_worth(handle, reference)
                 .await?
                 .unwrap_or_default(),
-            Some("order") => xlarge_module_sales::published::order_net(handle, reference)
+            Some("order") if orders => xlarge_module_sales::published::order_net(handle, reference)
                 .await?
                 .unwrap_or_default(),
-            _ => Decimal::ZERO,
+            _ => continue,
         };
+        count += 1;
     }
-    Ok((value, rows.len()))
+    Ok((value, count))
 }
 
 pub async fn campaign(ctx: &Ctx, id: &str) -> Result<Campaign> {
@@ -186,7 +193,7 @@ pub async fn campaign(ctx: &Ctx, id: &str) -> Result<Campaign> {
     // The list above stops at 2000. The counts are the whole campaign, so an
     // open past that page is still an open.
     let counts = recipient_counts(handle, &row.id, &row.company).await?;
-    let (value, brought) = brought(handle, &row.id, &row.company).await?;
+    let (value, brought) = brought(ctx, &row.id, &row.company).await?;
     let sending_on = settings_in(handle, &row.company).await?.sending_on;
     let roi = (row.cost > Decimal::ZERO)
         .then(|| xlarge_platform::money::Rounding::HalfUp.apply((value - row.cost) / row.cost, 4));
@@ -561,12 +568,17 @@ pub async fn attribute(ctx: &Ctx, input: Attributing) -> Result<Campaign> {
     company::write_company(handle, Some(&was.company))?;
     let reference = input.r#ref.trim().to_string();
     let there = match input.kind.as_str() {
-        "lead" => xlarge_module_crm::published::lead_worth(handle, &reference)
-            .await?
-            .is_some(),
-        "order" => xlarge_module_sales::published::order_net(handle, &reference)
-            .await?
-            .is_some(),
+        "lead" if ctx.workspace_has("crm") => {
+            xlarge_module_crm::published::lead_worth(handle, &reference)
+                .await?
+                .is_some()
+        }
+        "order" if ctx.workspace_has("sales") => {
+            xlarge_module_sales::published::order_net(handle, &reference)
+                .await?
+                .is_some()
+        }
+        "lead" | "order" => false,
         _ => return Err(AppError::new("campaigns.lead_or_order").on_field("kind")),
     };
     if !there {

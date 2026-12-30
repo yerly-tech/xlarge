@@ -286,6 +286,7 @@
 "website.cart.no_variant" = "That variant is not one of this product."
 "website.cart.coupon" = "Code"
 "website.cart.discount" = "Discount"
+"website.discount_unspent" = "Discount applied. The code or card balance was not used."
 "website.coupon.unknown" = "That code is not one this shop knows."
 "website.coupon.inactive" = "That code is not active."
 "website.coupon.used" = "That code has already been used."
@@ -406,3 +407,4 @@
 "erasure.kind.subscriber" = "Newsletter subscriber"
 "erasure.from.requested_at" = "The day it was requested"
 "erasure.from.touched_at" = "The day it was last touched"
+"website.event.transfer" = "Bank transfer"

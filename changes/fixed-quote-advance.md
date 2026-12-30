@@ -1,0 +1,1 @@
+- Orders request the current advance after line changes, when a quote link asks for a different amount or when its payment method is off. Paid quotes still count toward the order. An empty draft still opens.

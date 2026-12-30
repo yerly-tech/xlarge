@@ -85,8 +85,8 @@ pub fn is_wired() -> bool {
 
 async fn post_bills(ctx: &Ctx) -> Result<u32> {
     match BILLS.get() {
-        Some(port) => port.post_due(ctx).await,
-        None => Ok(0),
+        Some(port) if ctx.workspace_has("purchase") => port.post_due(ctx).await,
+        _ => Ok(0),
     }
 }
 

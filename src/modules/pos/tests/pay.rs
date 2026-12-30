@@ -47,30 +47,22 @@ fn answer(opened: Opened) -> PayAnswer {
     }
 }
 
-/// The provider the workspace has turned on. Kept in step with `pos_pay_port`.
-async fn provider_on(ctx: &Ctx) -> Result<&'static str> {
-    if plan::trial_is_open(ctx).await? && turned_on(ctx, "demo").await? {
-        return Ok("demo");
-    }
-    if turned_on(ctx, "iyzico").await? {
-        return Ok("iyzico");
-    }
-    if turned_on(ctx, "transfer").await? {
-        return Ok("transfer");
-    }
-    Err(AppError::new("payment.provider_off").on_field("kind"))
-}
-
-async fn turned_on(ctx: &Ctx, kind: &str) -> Result<bool> {
-    Ok(settings::provider(ctx.handle(), kind)
-        .await?
-        .is_some_and(|row| row.enabled))
-}
-
-/// Kept in step with `pos_pay_port.rs`.
 struct DemoLink;
 
 impl OnlinePay for DemoLink {
+    fn available<'a>(
+        &'a self,
+        ctx: &'a Ctx,
+        currency: &'a str,
+        amount: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> {
+        Box::pin(async move {
+            Ok(!published::methods(ctx, "", currency, amount, false)
+                .await?
+                .is_empty())
+        })
+    }
+
     fn require_payment<'a>(&self, write: Guarded<'a>, payment: &str) -> Guarded<'a> {
         published::require_payment(write, payment, false)
     }
@@ -84,32 +76,22 @@ impl OnlinePay for DemoLink {
         currency: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<PayAnswer>> + Send + 'a>> {
         Box::pin(async move {
-            let kind = provider_on(ctx).await?;
-            let begun = published::begin_in(
+            let seen = published::till_page(
                 ctx,
                 company,
-                kind,
                 pay::PAYMENT_KIND,
                 &pay::document_ref(sale),
                 amount_kurus,
                 currency,
             )
-            .await?;
-            let mut seen = published::opened(ctx, &begun.id).await?;
-            if seen.state == "failed" {
-                let _ = published::release_failed(ctx, &seen.id).await;
-                let begun = published::begin_in(
-                    ctx,
-                    company,
-                    kind,
-                    pay::PAYMENT_KIND,
-                    &pay::document_ref(sale),
-                    amount_kurus,
-                    currency,
-                )
-                .await?;
-                seen = published::opened(ctx, &begun.id).await?;
-            }
+            .await
+            .map_err(|why| {
+                if why.code == "payment.no_method" {
+                    AppError::new("pos.pay_off")
+                } else {
+                    why
+                }
+            })?;
             Ok(answer(seen))
         })
     }
@@ -299,12 +281,12 @@ async fn a_pay_link_closes_the_sale_only_when_paid_run() -> Result<()> {
     let opened = pay::open(&clerk, &draft.row.id).await?;
     assert!(opened.draft);
     assert!(opened.pay_open);
-    assert!(!opened.pay_link.is_empty());
-    assert!(opened.pay_qr.contains("<svg"));
+    assert!(opened.pay_link.is_empty());
+    assert!(opened.pay_qr.is_empty());
     let tx = attempt(&world.handle, &draft.row.id).await?;
     assert_eq!(tx.state, "pending");
     assert_eq!(tx.amount_kurus, 12_000);
-    assert_eq!(tx.link, opened.pay_link);
+    assert!(!tx.link.is_empty());
     assert_eq!(tx.document_kind, "cart");
     assert_eq!(tx.document_id, pay::document_ref(&draft.row.id));
     assert_eq!(on_the_shelf(&world.handle).await?, d("5"));
@@ -851,4 +833,59 @@ async fn sales_on_the_till(handle: &Handle) -> Result<i64> {
         .take::<Option<i64>>(0)
         .map_err(AppError::from)?
         .unwrap_or(0))
+}
+
+#[test]
+fn a_till_qr_opens_the_same_payer_page_after_a_stop() -> Result<()> {
+    use xlarge_module_payment::paytr_fake as fake;
+    use xlarge_platform::second_step::{self, Key};
+    static KEY: std::sync::LazyLock<Key> = std::sync::LazyLock::new(Key::generate);
+    one_script_at_a_time(async {
+        second_step::serve(second_step::Served {
+            key: || Some(&*KEY),
+            everybody: || false,
+            issuer: || "XL".to_string(),
+        });
+        xlarge_platform::mail::serve_workspaces_under("example.test");
+        let world = ready().await?;
+        xlarge_platform::entitlement::grant(
+            &world.db,
+            "acme",
+            "payment",
+            Some("for a test".into()),
+            None,
+        )
+        .await?;
+        xlarge_module_payment::migrate(&world.handle).await?;
+        plan::keep(&world.db, "acme", trial()).await?;
+        let on = serde_json::json!({
+            "kind": "paytr", "enabled": true, "version": 0, "storeNumber": fake::STORE,
+            "apiKey": fake::KEY, "merchantSalt": fake::SALT
+        });
+        settings::save(&owner(&world).await?, serde_json::from_value(on).unwrap()).await?;
+        pay::wire(&DEMO);
+        let sale = a_sale_of(&world, "1").await?.row.id;
+        let clerk = clerk(&world).await?;
+        assert!(
+            xlarge_platform::db::stopped_after(
+                |body| body.contains("CREATE type::record('payment_transaction'"),
+                pay::open(&clerk, &sale)
+            )
+            .await
+            .is_none()
+        );
+        let held = attempt(&world.handle, &sale).await?;
+        let shown = pay::open(&clerk, &sale).await?;
+        assert!(
+            shown
+                .pay_link
+                .ends_with(&format!("//acme.example.test/pay/{}", held.link))
+        );
+        assert!(!shown.pay_qr.is_empty());
+        assert_eq!(
+            engine::pay_page(&clerk, &held.link).await?.standing,
+            engine::Standing::Ready
+        );
+        Ok(())
+    })
 }

@@ -21,17 +21,31 @@ use super::variants::resolve_variant;
 use super::{Bill, CartView, PricedLine, QuotedLine, RawLine};
 
 /// Lines, the fee and the two links, for the page. An empty cart is zero.
-pub async fn preview(handle: &Handle, cart_id: &str, currency: &str) -> Result<CartView> {
+pub async fn preview(ctx: &Ctx, cart_id: &str, currency: &str) -> Result<CartView> {
+    let handle = ctx.handle();
     let cart = load(handle, cart_id).await?;
-    let Tender {
-        code: currency,
-        places,
-    } = Tender::named(handle, currency).await?;
-    let quoted = if cart.quoted_total_kurus.is_some() {
-        quoted_lines(handle, &cart.id).await?
+    let frozen_currency = if let Some(payment) = &cart.payment
+        && cart.quoted_total_kurus.is_some()
+        && ctx.workspace_keeps_records("payment").await?
+    {
+        Some(
+            xlarge_module_payment::published::opened(ctx, payment)
+                .await?
+                .currency,
+        )
     } else {
         None
     };
+    let Tender {
+        code: currency,
+        places,
+    } = Tender::named(handle, frozen_currency.as_deref().unwrap_or(currency)).await?;
+    let quoted =
+        if cart.quoted_total_kurus.is_some() && !super::carts::can_drop_code(ctx, &cart).await? {
+            quoted_lines(handle, &cart.id).await?
+        } else {
+            None
+        };
     let (lines, goods_kurus, delivery_kurus, discount_kurus, coupon, coupon_notice, total_kurus) =
         if let (Some(lines), Some(total), Some(goods)) =
             (quoted, cart.quoted_total_kurus, cart.quoted_goods_kurus)
@@ -53,7 +67,7 @@ pub async fn preview(handle: &Handle, cart_id: &str, currency: &str) -> Result<C
                 None => None,
             };
             let (discount_kurus, coupon, coupon_notice) =
-                shown_coupon(handle, cart.coupon.as_deref(), goods_kurus, places).await;
+                shown_coupon(ctx, cart.coupon.as_deref(), goods_kurus, places).await;
             let total_kurus = goods_kurus
                 .checked_sub(discount_kurus)
                 .and_then(|net| net.checked_add(delivery_kurus.unwrap_or(0)))
@@ -88,6 +102,8 @@ pub async fn preview(handle: &Handle, cart_id: &str, currency: &str) -> Result<C
         places,
         coupon,
         coupon_notice,
+        can_redeem: ctx.workspace_has("loyalty") && coupon::is_wired(),
+        can_pay: ctx.workspace_has("payment"),
         distance_href,
         preliminary_href,
         terms_href,
@@ -129,6 +145,8 @@ pub fn html(
             },
             coupon: view.coupon.clone(),
             coupon_notice: view.coupon_notice.clone(),
+            can_redeem: view.can_redeem,
+            can_pay: view.can_pay,
             distance_href: view.distance_href.clone(),
             preliminary_href: view.preliminary_href.clone(),
             terms_href: view.terms_href.clone(),
@@ -141,38 +159,43 @@ pub fn html(
         },
     )
 }
-/// The amount already sent to the payment. The code is quoted again so the
-/// spend still has its ids, and the discount and the total stay the ones
-/// that were charged.
+/// Only the identifiers to spend are looked up after checkout. Prices and
+/// discounts are the amounts the visitor already agreed to pay.
 pub(super) async fn frozen_bill(
-    handle: &Handle,
+    ctx: &Ctx,
     coupon: Option<&str>,
-    goods: i64,
     discount: i64,
     total: i64,
-    places: u32,
+    paid: bool,
 ) -> Result<Bill> {
-    let Some(code) = coupon.map(str::trim).filter(|text| !text.is_empty()) else {
-        return Ok(Bill {
-            discount: 0,
-            total,
-            quote: None,
-        });
+    let quote = match coupon {
+        Some(code) => match coupon::frozen(ctx, code, discount).await {
+            Ok(quote) => Some(quote),
+            Err(err)
+                if paid
+                    && matches!(
+                        err.code.as_str(),
+                        "website.coupon.unavailable" | "website.coupon.unknown"
+                    ) =>
+            {
+                None
+            }
+            Err(err) => return Err(err),
+        },
+        None => None,
     };
-    let mut bill = bill_of(handle, Some(code), goods, 0, places).await?;
-    if let Some(quoted) = bill.quote.as_mut() {
-        quoted.amount_kurus = discount;
-    }
-    bill.discount = discount;
-    bill.total = total;
-    Ok(bill)
+    Ok(Bill {
+        discount,
+        total,
+        quote,
+    })
 }
 
 /// Goods, delivery and the code, as the amount to pay. A refused code is the
 /// error. A code that leaves nothing to pay is refused: an order's total is
 /// at least one minor unit.
 pub(super) async fn bill_of(
-    handle: &Handle,
+    ctx: &Ctx,
     coupon: Option<&str>,
     goods: i64,
     delivery: i64,
@@ -191,7 +214,7 @@ pub(super) async fn bill_of(
             quote: None,
         });
     };
-    let mut quoted = coupon::quote(handle, code, goods, places).await?;
+    let mut quoted = coupon::quote(ctx, code, goods, places).await?;
     if quoted.amount_kurus > goods {
         quoted.amount_kurus = goods;
     }
@@ -217,7 +240,7 @@ pub(super) async fn bill_of(
 /// The discount the page shows. A code that no longer applies leaves the
 /// goods undiscounted and says why, so the cart page still opens.
 async fn shown_coupon(
-    handle: &Handle,
+    ctx: &Ctx,
     coupon: Option<&str>,
     goods: i64,
     places: u32,
@@ -225,7 +248,7 @@ async fn shown_coupon(
     let Some(code) = coupon.map(str::trim).filter(|text| !text.is_empty()) else {
         return (0, None, None);
     };
-    match coupon::quote(handle, code, goods, places).await {
+    match coupon::quote(ctx, code, goods, places).await {
         Ok(quoted) => {
             let discount = quoted.amount_kurus.min(goods).max(0);
             (discount, Some(quoted.code), None)
@@ -324,7 +347,9 @@ pub(super) async fn quoted_lines(
         if name.trim().is_empty() {
             return Err(AppError::new("website.blank").on_field("name"));
         }
-        let found = resolve_variant(handle, &row.listing, row.variant.as_deref()).await?;
+        let found = products::variant_for(handle, &row.product, row.variant.as_deref())
+            .await?
+            .ok_or_else(|| AppError::new("website.cart.no_variant").on_field("variant"))?;
         if !labels.contains_key(&row.product) {
             labels.insert(
                 row.product.clone(),

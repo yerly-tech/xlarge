@@ -41,6 +41,12 @@ key = "team_on"
 about = "id"
 with = { kind = "quote" }
 
+[[reads]]
+action = "partners.list"
+key = "partners.list"
+page_size = 200
+with = { kind = "customer" }
+
 [[components]]
 id = "root"
 type = "Card"
@@ -90,7 +96,7 @@ label = "sales.action.retry_payment"
 variant = "primary"
 action = "sales.accept"
 version = "/quote/version"
-when = "/quote/paymentPending"
+when = "/quote/canRetryPayment"
 after = "screen:sales.quote"
 icon = "history"
 
@@ -157,7 +163,7 @@ record = "/quote"
 update = "sales.update_quote"
 when = "/quote/draft"
 rows = [
-  { field = "partner_name", label = "sales.field.partner", edit = { input = "record", field = "partner", from = "partners.list", show = "name", value = "id", checks = ["required"] } },
+  { field = "partner_name", label = "sales.field.partner", edit = { input = "record", field = "partner", from = "partners.list", search_input = { kind = "customer" }, show = "name", value = "id", checks = ["required"] } },
   { field = "currency", label = "sales.field.currency", edit = { input = "record", from = "currency.list", show = "code", value = "code", checks = ["required"] } },
   { field = "valid_until", label = "sales.field.valid_until", format = "date", edit = { input = "date", field = "validUntil", example = "2099-12-31" } },
   { field = "prepayment_percent", label = "sales.field.prepayment_percent", format = "number", edit = { input = "number", field = "prepaymentPercent", example = "30" } },

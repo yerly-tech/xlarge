@@ -132,10 +132,16 @@ pub fn is_wired() -> bool {
     PORT.get().is_some()
 }
 
+pub(crate) fn calendar(ctx: &Ctx) -> Option<&'static dyn DealMeetings> {
+    PORT.get()
+        .copied()
+        .filter(|_| ctx.workspace_has("meetings"))
+}
+
 /// Plan a meeting for a deal. Without an answer that is refused in words; the
 /// deal itself still reads, with no meetings.
 pub async fn schedule(ctx: &Ctx, input: NewDealMeeting) -> Result<DealMeeting> {
-    match PORT.get().copied() {
+    match calendar(ctx) {
         Some(port) => port.schedule(ctx, input).await,
         None => Err(AppError::new("crm.no_meetings").on_field("title")),
     }
@@ -144,9 +150,11 @@ pub async fn schedule(ctx: &Ctx, input: NewDealMeeting) -> Result<DealMeeting> {
 /// Every meeting planned from this deal, the soonest first. No module mounted
 /// is no meetings, never a failure.
 pub async fn on_deal(ctx: &Ctx, deal: &str) -> Result<Vec<DealMeeting>> {
-    match PORT.get().copied() {
-        Some(port) => port.on_deal(ctx, deal).await,
-        None => Ok(Vec::new()),
+    match PORT.get() {
+        Some(port) if ctx.workspace_keeps_records("meetings").await? => {
+            port.on_deal(ctx, deal).await
+        }
+        _ => Ok(Vec::new()),
     }
 }
 
@@ -155,9 +163,11 @@ pub async fn upcoming(ctx: &Ctx, deals: &[String]) -> Result<Vec<DealMeeting>> {
     if deals.is_empty() {
         return Ok(Vec::new());
     }
-    match PORT.get().copied() {
-        Some(port) => port.upcoming(ctx, deals).await,
-        None => Ok(Vec::new()),
+    match PORT.get() {
+        Some(port) if ctx.workspace_keeps_records("meetings").await? => {
+            port.upcoming(ctx, deals).await
+        }
+        _ => Ok(Vec::new()),
     }
 }
 

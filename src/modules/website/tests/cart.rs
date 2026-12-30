@@ -22,7 +22,7 @@ use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::egress::Egress;
 use xlarge_platform::error::Result;
 use xlarge_platform::files::Store;
-use xlarge_platform::iyzico::fake::Fake;
+use xlarge_platform::iyzico::fake::{Fake, UNANSWERED};
 use xlarge_platform::plan::{self, Draft};
 use xlarge_platform::second_step::{self, Key};
 use xlarge_platform::tenant::{self, NewTenant};
@@ -104,9 +104,10 @@ async fn a_weight_band_uses_the_product_kilograms() -> Result<()> {
     set_weight(&handle, "GRAM", Decimal::new(49994, 4)).await?;
     set_weight(&handle, "HALF", Decimal::new(50005, 4)).await?;
     let method = weight_method(&handle).await?;
-    let heavy_fee = fee_of_one(&handle, &heavy, &method).await?;
-    let under_fee = fee_of_one(&handle, &under, &method).await?;
-    let half_fee = fee_of_one(&handle, &half, &method).await?;
+    let ctx = Ctx::stranger(&_db, &Store::in_memory(), "acme").await?;
+    let heavy_fee = fee_of_one(&ctx, &heavy, &method).await?;
+    let under_fee = fee_of_one(&ctx, &under, &method).await?;
+    let half_fee = fee_of_one(&ctx, &half, &method).await?;
     assert_eq!(heavy_fee, Some(3500), "6 kg is 6000 g");
     assert_eq!(under_fee, Some(2000), "4.9994 kg rounds to 4999 g");
     assert_eq!(half_fee, Some(3500), "5.0005 kg rounds to 5001 g");
@@ -254,11 +255,12 @@ async fn set_weight(handle: &Handle, sku: &str, kilograms: Decimal) -> Result<()
     Ok(())
 }
 
-async fn fee_of_one(handle: &Handle, listing: &str, method: &str) -> Result<Option<i64>> {
+async fn fee_of_one(ctx: &Ctx, listing: &str, method: &str) -> Result<Option<i64>> {
+    let handle = ctx.handle();
     let cart_id = cart::for_visitor(handle, &xlarge_platform::ids::new_id(), at()).await?;
     cart::add(handle, &cart_id, listing, 1, at()).await?;
     cart::set_method(handle, &cart_id, method, at()).await?;
-    let view = cart::preview(handle, &cart_id, "TRY").await?;
+    let view = cart::preview(ctx, &cart_id, "TRY").await?;
     Ok(view.delivery_kurus)
 }
 
@@ -330,8 +332,8 @@ fn ask(provider: &str, payer: Option<Payer>) -> PayAsk {
         distance: true,
         preliminary: true,
         terms: false,
+        callback: payer.as_ref().map(|_| CALLBACK.into()),
         payer,
-        callback: Some(CALLBACK.into()),
     }
 }
 
@@ -395,7 +397,8 @@ async fn a_visitor_cart_joins_the_customer_and_the_page_links_the_legal_pages() 
     let joined = cart::merge(&handle, &left, "ada", at()).await?;
     assert_eq!(joined, customer);
     assert!(cart::for_visitor(&handle, &left, at()).await? != joined);
-    let view = cart::preview(&handle, &joined, "TRY").await?;
+    let ctx = Ctx::system(&_db, &Store::in_memory(), "acme").await?;
+    let view = cart::preview(&ctx, &joined, "TRY").await?;
     let flask_line = view
         .lines
         .iter()
@@ -406,7 +409,7 @@ async fn a_visitor_cart_joins_the_customer_and_the_page_links_the_legal_pages() 
     assert!(view.lines.iter().any(|line| line.listing == beaker));
 
     let bare = cart::pay(
-        &Ctx::system(&_db, &Store::in_memory(), "acme").await?,
+        &ctx,
         &joined,
         PayAsk {
             provider: "demo".into(),
@@ -455,7 +458,7 @@ async fn a_visitor_cart_joins_the_customer_and_the_page_links_the_legal_pages() 
         at(),
     )
     .await?;
-    let view = cart::preview(&handle, &joined, "TRY").await?;
+    let view = cart::preview(&ctx, &joined, "TRY").await?;
     assert_eq!(view.goods_kurus, 11000);
     assert_eq!(view.delivery_kurus, Some(1500));
     assert_eq!(view.total_kurus, 12500);
@@ -469,6 +472,7 @@ async fn a_visitor_cart_joins_the_customer_and_the_page_links_the_legal_pages() 
     assert!(html.contains("distance sales contract"), "{html}");
     assert!(html.contains("preliminary information form"), "{html}");
     assert!(!html.contains("the parties agree"), "{html}");
+    // turkish-on-purpose: the page must not supply Turkish contract wording.
     assert!(!html.contains("işbu"), "{html}");
     assert!(!html.contains("name=\"terms\""), "{html}");
     Ok(())
@@ -525,7 +529,7 @@ async fn demo_writes_one_order_when_the_payment_is_done() -> Result<()> {
     assert_eq!(paid.state, "done");
     assert!(paid.link.len() > 8);
     let order = paid.order.expect("one order");
-    let shown = cart::preview(&handle, &cart_id, "TRY").await?;
+    let shown = cart::preview(&ctx, &cart_id, "TRY").await?;
     let page = cart::html("default", "en", &shown, None, None);
     assert!(page.contains(&format!("Your order is {order}.")), "{page}");
     let again = cart::pay(&ctx, &cart_id, ask("demo", None)).await?;
@@ -592,12 +596,12 @@ async fn a_pending_payment_refuses_a_fee_change() -> Result<()> {
         .await
         .expect_err("a line would change the goods");
     assert_eq!(added.code, "website.cart.closed");
-    let coded = cart::set_code(&handle, &cart_id, "SAVE10", 2, at())
+    let coded = cart::set_code(&ctx, &cart_id, "SAVE10", 2, at())
         .await
         .expect_err("a code would change the total");
     assert_eq!(coded.code, "website.cart.closed");
 
-    let view = cart::preview(&handle, &cart_id, "TRY").await?;
+    let view = cart::preview(&ctx, &cart_id, "TRY").await?;
     assert_eq!(view.delivery_kurus, Some(1500));
     assert_eq!(view.goods_kurus, 5000);
     assert!(view.coupon.is_none());
@@ -678,7 +682,7 @@ async fn iyzico_writes_one_order_only_after_the_signed_notice() -> Result<()> {
         everybody: || false,
         issuer: || "XL".to_string(),
     });
-    let fake = Fake::new("acme-key", "acme-secret")?;
+    let fake = &*CARD;
     let (db, handle) = workspace("acme").await?;
     let flask = published_listing(&handle, "FLASK", "Glass flask", "flask", 2500).await?;
     let method = courier(&handle).await?;
@@ -722,12 +726,28 @@ async fn iyzico_writes_one_order_only_after_the_signed_notice() -> Result<()> {
     let kept = stored(&handle).await?;
     assert!(!kept.contains("11111111111"), "{kept}");
 
+    let original = engine::opened(&ctx, &pending.payment).await?.provider_ref;
+    let token = original.as_deref().expect("provider reference");
+    fake.set_status(token, "PENDING");
+    let second = cart::pay(&ctx, &cart_id, card()).await?;
+    assert_eq!(
+        engine::opened(&ctx, &pending.payment).await?.provider_ref,
+        original
+    );
+    assert_eq!(second.page, pending.page);
+    assert_eq!(
+        cart::pay(&ctx, &cart_id, ask("iyzico", None)).await?.page,
+        pending.page
+    );
+    fake.set_status(token, "SUCCESS");
+
     let bad = cart::noted(
         &ctx,
         NoticeIn {
             signature: Some("not-the-signature".into()),
             event_type: "CHECKOUT_FORM_AUTH".into(),
             payment_id: "pay-1".into(),
+            token: fake.token_for(&pending.payment),
             conversation_id: pending.payment.clone(),
             status: "SUCCESS".into(),
         },
@@ -744,6 +764,7 @@ async fn iyzico_writes_one_order_only_after_the_signed_notice() -> Result<()> {
             signature: Some(header),
             event_type: "CHECKOUT_FORM_AUTH".into(),
             payment_id: "pay-1".into(),
+            token: fake.token_for(&pending.payment),
             conversation_id: pending.payment.clone(),
             status: "SUCCESS".into(),
         },
@@ -769,7 +790,7 @@ async fn a_price_change_after_iyzico_still_writes_the_paid_order() -> Result<()>
         everybody: || false,
         issuer: || "XL".to_string(),
     });
-    let fake = Fake::new("acme-key", "acme-secret")?;
+    let fake = &*CARD;
     let (db, handle) = workspace("acme").await?;
     let flask = published_listing(&handle, "FLASK", "Glass flask", "flask", 2500).await?;
     let method = courier(&handle).await?;
@@ -822,6 +843,7 @@ async fn a_price_change_after_iyzico_still_writes_the_paid_order() -> Result<()>
             signature: Some(header),
             event_type: "CHECKOUT_FORM_AUTH".into(),
             payment_id: "pay-1".into(),
+            token: fake.token_for(&pending.payment),
             conversation_id: pending.payment.clone(),
             status: "SUCCESS".into(),
         },
@@ -833,7 +855,7 @@ async fn a_price_change_after_iyzico_still_writes_the_paid_order() -> Result<()>
     assert_eq!(order.goods_kurus, 5000);
     assert_eq!(order.delivery_kurus, 1500);
     assert_eq!(order.total_kurus, 6500);
-    let view = cart::preview(&handle, &cart_id, "TRY").await?;
+    let view = cart::preview(&ctx, &cart_id, "TRY").await?;
     assert_eq!(view.goods_kurus, 5000);
     assert_eq!(view.total_kurus, 6500);
     Ok(())
@@ -870,14 +892,14 @@ async fn shop_terms_are_the_merchants_and_the_order_keeps_the_time() -> Result<(
     .await?;
     let visitor = xlarge_platform::ids::new_id();
     let cart_id = ready_cart(&handle, &visitor, &flask, &method).await?;
-    let open = cart::preview(&handle, &cart_id, "TRY").await?;
+    let open = cart::preview(&ctx, &cart_id, "TRY").await?;
     let bare = cart::html("default", "en", &open, None, None);
     assert!(!bare.contains("name=\"terms\""), "{bare}");
     assert!(cart::published_terms(&handle).await?.is_none());
 
     let sentence = "Bench terms for this shop.";
     let version = cart::save_terms(&handle, sentence).await?;
-    let gated = cart::preview(&handle, &cart_id, "TRY").await?;
+    let gated = cart::preview(&ctx, &cart_id, "TRY").await?;
     assert_eq!(gated.terms_href.as_deref(), Some("/shop/terms"));
     let html = cart::html("default", "en", &gated, None, None);
     assert!(html.contains("name=\"terms\""), "{html}");
@@ -886,6 +908,7 @@ async fn shop_terms_are_the_merchants_and_the_order_keeps_the_time() -> Result<(
     let terms = xlarge_module_website::draw::terms_page("default", "en", Some(sentence));
     assert!(terms.contains(sentence), "{terms}");
     assert!(!terms.contains("the parties agree"), "{terms}");
+    // turkish-on-purpose: only the merchant supplies Turkish contract wording.
     assert!(!terms.contains("işbu"), "{terms}");
 
     engine::script(Step {
@@ -933,7 +956,7 @@ async fn shop_terms_are_the_merchants_and_the_order_keeps_the_time() -> Result<(
     );
     cart::save_terms(&handle, "").await?;
     assert!(cart::published_terms(&handle).await?.is_none());
-    let cleared = cart::preview(&handle, &cart_id, "TRY").await?;
+    let cleared = cart::preview(&ctx, &cart_id, "TRY").await?;
     let after = cart::html("default", "en", &cleared, None, None);
     assert!(!after.contains("name=\"terms\""), "{after}");
     engine::clear_script();
@@ -984,8 +1007,8 @@ async fn a_cart_is_in_the_currency_s_own_minor_units_everywhere() -> Result<()> 
         ("TRY", 2500, 1500, 6500, "65.00 TRY"),
     ] {
         engine::clear_script();
-        let (_db, handle, ctx, cart_id) = a_shop_in(currency, price, fee).await?;
-        let view = cart::preview(&handle, &cart_id, currency).await?;
+        let (_db, _, ctx, cart_id) = a_shop_in(currency, price, fee).await?;
+        let view = cart::preview(&ctx, &cart_id, currency).await?;
         assert_eq!(view.total_kurus, total, "{currency}");
         let page = cart::html("default", "en", &view, None, None);
         assert!(page.contains(shown), "{page}");
@@ -1041,5 +1064,623 @@ async fn a_payment_opened_before_the_change_still_settles() -> Result<()> {
     let order = cart::settle(&ctx, &cart_id).await?;
     assert_eq!((order.goods_kurus, order.total_kurus), (5000, 6500));
     engine::clear_script();
+    Ok(())
+}
+
+pub(super) async fn enable_card(ctx: &Ctx) -> Result<()> {
+    second_step::serve(second_step::Served {
+        key: || Some(&*KEY),
+        everybody: || false,
+        issuer: || "XL".to_string(),
+    });
+    settings::save(
+        ctx,
+        Save {
+            kind: "iyzico".into(),
+            enabled: true,
+            live: false,
+            api_key: Some("acme-key".into()),
+            secret: Some("acme-secret".into()),
+            store_number: None,
+            merchant_salt: None,
+            fee_profile: None,
+            iban: None,
+            currency: None,
+            version: 0,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn charge(handle: &Handle) -> Result<()> {
+    handle
+        .conn()
+        .query(
+            "UPDATE payment_transaction SET state = 'done', version += 1 WHERE state = 'pending'",
+        )
+        .await?
+        .check()?;
+    Ok(())
+}
+
+async fn signed_in_cart(same: bool) -> Result<()> {
+    let (_db, handle, ctx, id) = a_shop_in("TRY", 2500, 1500).await?;
+    enable_card(&ctx).await?;
+    let cookie: Option<String> = handle
+        .conn()
+        .query("SELECT VALUE visitor FROM ONLY type::record('shop_cart', $id)")
+        .bind(("id", id.clone()))
+        .await?
+        .take(0)?;
+    assert_eq!(
+        cart::merge(&handle, &cookie.expect("visitor cookie"), "buyer", at()).await?,
+        id
+    );
+    let listing = if same {
+        cart::preview(&ctx, &id, "TRY").await?.lines[0]
+            .listing
+            .clone()
+    } else {
+        published_listing(&handle, "CUP", "Cup", "cup", 500).await?
+    };
+    let visitor = xlarge_platform::ids::new_id();
+    let next = cart::for_visitor(&handle, &visitor, at()).await?;
+    cart::add(&handle, &next, &listing, 4, at()).await?;
+    cart::pay(&ctx, &id, ask("iyzico", None)).await?;
+    assert_eq!(
+        cart::open(&handle, &visitor, Some("buyer"), at()).await?,
+        id
+    );
+    charge(&handle).await?;
+    assert_eq!(cart::merge(&handle, &visitor, "buyer", at()).await?, id);
+    assert_eq!(cart::finish_paid(&ctx).await?, 1);
+    let order = cart::settle(&ctx, &id).await?;
+    let lines = cart::order_lines(&handle, &order.id).await?;
+    assert_eq!((lines.len(), lines[0].qty, order.total_kurus), (1, 2, 6500));
+    assert_eq!(
+        cart::open(&handle, &visitor, Some("buyer"), at()).await?,
+        next
+    );
+    assert_eq!(cart::for_customer(&handle, "buyer", at()).await?, next);
+    let view = cart::preview(&ctx, &next, "TRY").await?;
+    assert_eq!((view.lines.len(), view.lines[0].qty), (1, 4));
+    assert_eq!(view.lines[0].listing, listing);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_cart_keeps_another_product() -> Result<()> {
+    signed_in_cart(false).await
+}
+
+#[tokio::test]
+async fn a_second_cart_keeps_the_same_product() -> Result<()> {
+    signed_in_cart(true).await
+}
+
+#[tokio::test]
+async fn an_open_card_keeps_the_visitor_cart_and_its_details() -> Result<()> {
+    let (_db, h, ctx, id) = a_shop_in("TRY", 2500, 1500).await?;
+    enable_card(&ctx).await?;
+    let visitor: Vec<String> = h
+        .conn()
+        .query("SELECT VALUE visitor FROM shop_cart")
+        .await?
+        .take(0)?;
+    cart::pay(&ctx, &id, ask("iyzico", None)).await?;
+    for change in [
+        cart::set_contact(&h, &id, "new@example.com", true, at()).await,
+        cart::set_provider(&h, &id, "demo", at()).await,
+        cart::set_extras(&h, &id, "", "", "New", at()).await,
+        cart::set_address(
+            &h,
+            &id,
+            cart::Address {
+                name: "New",
+                line: "Line",
+                city: "City",
+                country: "TR",
+                zip: "1",
+            },
+            at(),
+        )
+        .await,
+    ] {
+        assert_eq!(change.unwrap_err().code, "website.cart.closed");
+    }
+    cart::merge(&h, &visitor[0], "buyer", at()).await?;
+    let other = cart::for_customer(&h, "buyer", at()).await?;
+    assert_ne!(other, id);
+    cart::merge(&h, &visitor[0], "buyer", at()).await?;
+    assert_eq!(cart::for_visitor(&h, &visitor[0], at()).await?, id);
+    charge(&h).await?;
+    assert_eq!(cart::settle(&ctx, &id).await?.total_kurus, 6500);
+    Ok(())
+}
+
+#[tokio::test]
+async fn terms_published_after_pay_do_not_require_another_consent() -> Result<()> {
+    let (_db, h, ctx, id) = a_shop_in("TRY", 2500, 1500).await?;
+    enable_card(&ctx).await?;
+    cart::pay(&ctx, &id, ask("iyzico", None)).await?;
+    cart::save_terms(&h, "New terms").await?;
+    charge(&h).await?;
+    assert_eq!(cart::finish_paid(&ctx).await?, 1);
+    assert_eq!(cart::settle(&ctx, &id).await?.terms_accepted_at, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn removing_terms_keeps_the_original_acceptance() -> Result<()> {
+    let (_db, h, ctx, id) = a_shop_in("TRY", 2500, 1500).await?;
+    enable_card(&ctx).await?;
+    let version = cart::save_terms(&h, "Original terms").await?;
+    let mut request = ask("iyzico", None);
+    request.terms = true;
+    cart::pay(&ctx, &id, request).await?;
+    let accepted: Vec<chrono::DateTime<chrono::Utc>> = h
+        .conn()
+        .query("SELECT VALUE terms_accepted_at FROM shop_cart")
+        .await?
+        .take(0)?;
+    cart::save_terms(&h, "").await?;
+    cart::pay(&ctx, &id, ask("iyzico", None)).await?;
+    charge(&h).await?;
+    let order = cart::settle(&ctx, &id).await?;
+    assert_eq!(order.terms_accepted_at, Some(accepted[0]));
+    assert!(order.payment.starts_with(&format!("terms-{version}-")));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_paid_quote_keeps_its_currency() -> Result<()> {
+    let (db, h, ctx, id) = a_shop_in("TRY", 2500, 1500).await?;
+    enable_card(&ctx).await?;
+    cart::pay(&ctx, &id, ask("iyzico", None)).await?;
+    db.platform()
+        .await?
+        .conn()
+        .query("UPDATE tenant SET base_currency = 'JPY', version += 1")
+        .await?
+        .check()?;
+    charge(&h).await?;
+    let order = cart::settle(&ctx, &id).await?;
+    assert_eq!((order.currency.as_str(), order.total_kurus), ("TRY", 6500));
+    assert_eq!(cart::preview(&ctx, &id, "JPY").await?.currency, "TRY");
+    Ok(())
+}
+
+#[test]
+fn scripts_can_subscribe_to_unspent_discounts() {
+    assert!(xlarge_platform::event::RAISED.contains(&"website.discount_unspent"));
+}
+
+#[tokio::test]
+async fn migration_leaves_a_quoted_default_line_alone() -> Result<()> {
+    let (_db, h, ctx, id) = a_shop_in("TRY", 2500, 1500).await?;
+    enable_card(&ctx).await?;
+    h.conn()
+        .query("UPDATE shop_cart_line SET variant = NONE")
+        .await?
+        .check()?;
+    cart::pay(&ctx, &id, ask("iyzico", None)).await?;
+    xlarge_module_website::migrate(&h).await?;
+    let empty: Vec<bool> = h
+        .conn()
+        .query("SELECT VALUE (variant = NONE) FROM shop_cart_line")
+        .await?
+        .take(0)?;
+    assert_eq!(empty, vec![true]);
+    charge(&h).await?;
+    assert_eq!(cart::settle(&ctx, &id).await?.total_kurus, 6500);
+    Ok(())
+}
+
+static CARD: LazyLock<Fake> =
+    LazyLock::new(|| Fake::new("acme-key", "acme-secret").expect("provider"));
+
+fn card() -> PayAsk {
+    ask("iyzico", Some(payer_of(Fake::buyer())))
+}
+
+async fn card_cart() -> Result<(Handle, Ctx, String)> {
+    let (_db, h, ctx, id) = a_shop_in("TRY", 2500, 1500).await?;
+    enable_card(&ctx).await?;
+    xlarge_module_payment::port::wire(Box::leak(Box::new(StandIn {
+        egress: CARD.egress(),
+    })));
+    Ok((h, ctx, id))
+}
+
+#[tokio::test]
+async fn double_pay_opens_one_card_page() -> Result<()> {
+    let (_, ctx, id) = card_cart().await?;
+    let (one, two) = tokio::join!(cart::pay(&ctx, &id, card()), cart::pay(&ctx, &id, card()));
+    let (one, two) = (one?, two?);
+    assert_eq!(one.payment, two.payment);
+    assert!(one.page.is_some());
+    assert_eq!(one.page, two.page);
+    assert_eq!(CARD.pages_for(&one.payment), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unanswered_card_lookup_keeps_the_page() -> Result<()> {
+    let (_, ctx, id) = card_cart().await?;
+    let first = cart::pay(&ctx, &id, card()).await?;
+    let token = engine::opened(&ctx, &first.payment)
+        .await?
+        .provider_ref
+        .expect("token");
+    CARD.set_status(&token, "OFFLINE");
+    let refused = cart::pay(&ctx, &id, card()).await.unwrap_err();
+    assert_eq!(refused.code, "website.cart.payment_unavailable");
+    CARD.set_status(&token, "PENDING");
+    assert_eq!(cart::pay(&ctx, &id, card()).await?.page, first.page);
+    assert_eq!(CARD.pages_for(&first.payment), 1);
+    Ok(())
+}
+
+/// The state iyzico gives a page, the seconds since its time passed (none
+/// while it runs), and whether the next press opens another one.
+#[tokio::test]
+async fn a_card_page_is_kept_while_it_can_take_a_card() -> Result<()> {
+    for (status, over, another) in [
+        ("UNPAID", 0, false),
+        ("UNPAID", 1, true),
+        ("DECLINED", 0, false),
+        ("DECLINED", 1, true),
+        ("PENDING", 1, true),
+        ("INIT_THREEDS", 0, false),
+        ("INIT_THREEDS", 300, false),
+        ("INIT_THREEDS", 601, true),
+        ("CALLBACK_THREEDS", 601, true),
+        ("INIT_BANK_TRANSFER", 601, false),
+        ("UNKNOWN", 0, true),
+        ("SUCCESS", 601, false),
+    ] {
+        let (h, ctx, id) = card_cart().await?;
+        let first = cart::pay(&ctx, &id, card()).await?;
+        let token = engine::opened(&ctx, &first.payment)
+            .await?
+            .provider_ref
+            .expect("token");
+        CARD.set_status(&token, status);
+        if over > 0 {
+            h.conn()
+                .query(
+                    "UPDATE payment_transaction SET
+                         checkout_until = time::now() - duration::from_secs($over), version += 1",
+                )
+                .bind(("over", over))
+                .await?
+                .check()?;
+        }
+        let next = cart::pay(&ctx, &id, card()).await?;
+        assert_eq!(next.payment != first.payment, another, "{status} {over}");
+        assert_eq!(next.page != first.page, another, "{status} {over}");
+        assert!(next.page.is_some());
+    }
+    Ok(())
+}
+
+/// An answer about our keys says nothing of the page: it may have been paid.
+#[tokio::test]
+async fn a_page_is_not_given_up_on_an_answer_that_is_not_about_it() -> Result<()> {
+    let (h, ctx, id) = card_cart().await?;
+    let first = cart::pay(&ctx, &id, card()).await?;
+    let token = engine::opened(&ctx, &first.payment)
+        .await?
+        .provider_ref
+        .expect("token");
+    CARD.set_status(&token, "WRONG_KEYS");
+    h.conn()
+        .query("UPDATE payment_transaction SET checkout_until = time::now() - 1s, version += 1")
+        .await?
+        .check()?;
+    let refused = cart::pay(&ctx, &id, card()).await.unwrap_err();
+    assert_eq!(refused.code, "website.cart.payment_unavailable");
+    CARD.set_status(&token, "SUCCESS");
+    assert_eq!(cart::pay(&ctx, &id, card()).await?.page, first.page);
+    Ok(())
+}
+
+/// Version 16 kept the token of a page and not its address.
+#[tokio::test]
+async fn a_page_whose_address_was_not_kept_gives_way_to_a_new_one() -> Result<()> {
+    let (h, ctx, id) = card_cart().await?;
+    let first = cart::pay(&ctx, &id, card()).await?;
+    let token = engine::opened(&ctx, &first.payment)
+        .await?
+        .provider_ref
+        .expect("token");
+    CARD.set_status(&token, "UNPAID");
+    h.conn()
+        .query("UPDATE payment_transaction SET checkout_page = NONE, checkout_until = NONE, version += 1")
+        .await?
+        .check()?;
+    let next = cart::pay(&ctx, &id, card()).await?;
+    assert_ne!(next.payment, first.payment);
+    assert!(next.page.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_page_that_was_never_answered_is_asked_for_again() -> Result<()> {
+    let (h, ctx, id) = card_cart().await?;
+    let mut lost = card();
+    lost.payer.as_mut().expect("payer").surname = UNANSWERED.into();
+    let refused = cart::pay(&ctx, &id, lost).await.unwrap_err();
+    assert_eq!(refused.code, "iyzico.unreachable");
+    let first = cart::pay(&ctx, &id, card()).await?;
+    assert!(first.page.is_some());
+    // The server stopped between its claim and iyzico's answer.
+    h.conn()
+        .query(
+            "UPDATE payment_transaction SET checkout_page = '', provider_ref = NONE,
+                 checkout_until = time::now() - 1s, version += 1",
+        )
+        .await?
+        .check()?;
+    let next = cart::pay(&ctx, &id, card()).await?;
+    assert_eq!(next.payment, first.payment);
+    assert!(next.page.is_some());
+    assert_ne!(next.page, first.page);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_ended_card_page_reopens_and_late_money_is_listed_once() -> Result<()> {
+    let (h, ctx, id) = card_cart().await?;
+    let first = cart::pay(&ctx, &id, card()).await?;
+    let token = engine::opened(&ctx, &first.payment)
+        .await?
+        .provider_ref
+        .expect("token");
+    CARD.set_status(&token, "EXPIRED");
+    let next = cart::pay(&ctx, &id, card()).await?;
+    assert_ne!(next.payment, first.payment);
+    assert_ne!(next.page, first.page);
+    assert_eq!(engine::opened(&ctx, &first.payment).await?.state, "failed");
+    CARD.set_status(&token, "SUCCESS");
+    for _ in 0..2 {
+        let header = CARD.webhook_header("CHECKOUT_FORM_AUTH", "old", &first.payment, "SUCCESS");
+        assert!(
+            cart::noted(
+                &ctx,
+                NoticeIn {
+                    signature: Some(header),
+                    event_type: "CHECKOUT_FORM_AUTH".into(),
+                    payment_id: "old".into(),
+                    token: CARD.token_for(&first.payment),
+                    conversation_id: first.payment.clone(),
+                    status: "SUCCESS".into(),
+                }
+            )
+            .await?
+            .is_none()
+        );
+    }
+    assert_eq!(engine::look_at(&ctx).await?.len(), 1);
+    assert_eq!(cart::finish_paid(&ctx).await?, 0);
+    assert!(order_ids(&h).await?.is_empty());
+    let header = CARD.webhook_header("CHECKOUT_FORM_AUTH", "new", &next.payment, "SUCCESS");
+    assert!(
+        cart::noted(
+            &ctx,
+            NoticeIn {
+                signature: Some(header),
+                event_type: "CHECKOUT_FORM_AUTH".into(),
+                payment_id: "new".into(),
+                token: CARD.token_for(&next.payment),
+                conversation_id: next.payment.clone(),
+                status: "SUCCESS".into(),
+            }
+        )
+        .await?
+        .is_some()
+    );
+    assert_eq!(cart::settle(&ctx, &id).await?.payment, next.payment);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_unpaid_page_releases_the_cart_before_new_consent() -> Result<()> {
+    let (h, ctx, id) = card_cart().await?;
+    let first = cart::pay(&ctx, &id, card()).await?;
+    let token = engine::opened(&ctx, &first.payment)
+        .await?
+        .provider_ref
+        .expect("token");
+    CARD.set_status(&token, "FAILURE");
+    let mut ask = card();
+    ask.distance = false;
+    assert_eq!(
+        cart::pay(&ctx, &id, ask).await.unwrap_err().code,
+        "website.cart.consent"
+    );
+    let listing = cart::preview(&ctx, &id, "TRY").await?.lines[0]
+        .listing
+        .clone();
+    cart::add(&h, &id, &listing, 1, at()).await?;
+    let next = cart::pay(&ctx, &id, card()).await?;
+    assert_eq!(
+        engine::opened(&ctx, &next.payment).await?.amount_kurus,
+        9000
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_shop_offers_only_pages_it_can_open() -> Result<()> {
+    let (h, ctx, id) = card_cart().await?;
+    let mut view = cart::preview(&ctx, &id, "TRY").await?;
+    for step in [None, Some("payment".into())] {
+        view.step = step;
+        assert!(!cart::html("default", "en", &view, None, None).contains(r#"value="iyzico""#));
+    }
+    let mut partial = card();
+    partial.provider = "IYZICO".into();
+    partial.payer.as_mut().expect("payer").name.clear();
+    assert!(cart::pay(&ctx, &id, partial).await.is_err());
+    cart::set_contact(&h, &id, "test@example.com", false, at()).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_customer_with_an_earlier_order_gets_a_new_cart() -> Result<()> {
+    let _demo = crate::DEMO.lock().await;
+    let (_db, h, ctx, id) = a_shop_in("TRY", 2500, 1500).await?;
+    let order = cart::pay(&ctx, &id, ask("demo", None))
+        .await?
+        .order
+        .expect("order");
+    h.conn()
+        .query("UPDATE shop_cart SET customer = 'buyer', visitor = NONE, version += 1")
+        .await?
+        .check()?;
+    let next = cart::for_customer(&h, "buyer", at()).await?;
+    assert_ne!(id, next);
+    assert_eq!(
+        cart::open(&h, &xlarge_platform::ids::new_id(), Some("buyer"), at()).await?,
+        next
+    );
+    let listing = cart::preview(&ctx, &id, "TRY").await?.lines[0]
+        .listing
+        .clone();
+    cart::add(&h, &next, &listing, 1, at()).await?;
+    assert_eq!(cart::settle(&ctx, &id).await?.id, order);
+    Ok(())
+}
+
+#[tokio::test]
+async fn pay_adopts_only_the_matching_earlier_attempt() -> Result<()> {
+    let _demo = crate::DEMO.lock().await;
+    for amount in [6400, 6500] {
+        let (_db, h, ctx, id) = a_shop_in("TRY", 2500, 1500).await?;
+        let prior = engine::begin(&ctx, "demo", "cart", &id, amount, "TRY").await?;
+        let paid = cart::pay(&ctx, &id, ask("demo", None)).await;
+        if amount == 6400 {
+            assert!(paid.is_err());
+            assert!(order_ids(&h).await?.is_empty());
+            cart::set_contact(&h, &id, "test@example.com", false, at()).await?;
+        } else {
+            assert_eq!(paid?.payment, prior.id);
+            assert_eq!(cart::settle(&ctx, &id).await?.total_kurus, amount);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrade_a_shop_with_an_earlier_payment_and_order() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let h = db.tenant(&TenantId::parse("oldshop")?).await?;
+    xlarge_platform::identity::migrate(&h).await?;
+    for (name, version, schema, field) in [
+        (
+            "payment",
+            16,
+            xlarge_module_payment::SCHEMA,
+            "checkout_page",
+        ),
+        (
+            "website",
+            23,
+            xlarge_module_website::SCHEMA,
+            "discount_unspent",
+        ),
+    ] {
+        let mut prior = schema.to_string();
+        if name == "payment" {
+            // Version 16 had no transition for a late payment on a closed page.
+            let start = prior.find("AND !($before.state = 'failed'").unwrap();
+            let end = prior.find("AND [$before.state, $after.state]").unwrap();
+            prior.replace_range(start..end, "");
+        }
+        let prior = prior
+            .lines()
+            .filter(|line| {
+                ![field, "checkout_until"]
+                    .iter()
+                    .any(|new| line.starts_with(&format!("DEFINE FIELD OVERWRITE {new} ON ")))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        xlarge_platform::schema::apply(&h, name, version, &prior).await?;
+    }
+    h.conn().query("CREATE payment_transaction:old SET document_kind='cart', document_id='old', amount_kurus=500, currency='TRY', provider='iyzico', link='first', provider_ref='old-token';
+        CREATE shop_cart:old SET customer='buyer', order_id='placed', touched_at=time::now();
+        CREATE shop_order:placed SET cart='old', payment='old', provider='iyzico', goods_kurus=500, delivery_kurus=0, total_kurus=500, currency='TRY', method='courier', method_name='Courier'").await?.check()?;
+    assert!(xlarge_module_payment::migrate(&h).await?);
+    assert!(xlarge_module_website::migrate(&h).await?);
+    assert!(!xlarge_module_payment::migrate(&h).await?);
+    assert!(!xlarge_module_website::migrate(&h).await?);
+    let mut reply = h
+        .conn()
+        .query(
+            "SELECT VALUE provider_ref FROM payment_transaction WHERE checkout_page = NONE;
+        SELECT VALUE method_name FROM shop_order WHERE discount_unspent = NONE",
+        )
+        .await?
+        .check()?;
+    assert_eq!(reply.take::<Vec<String>>(0)?, ["old-token"]);
+    assert_eq!(reply.take::<Vec<String>>(1)?, ["Courier"]);
+    assert_ne!(cart::for_customer(&h, "buyer", at()).await?, "old");
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_money_on_a_retired_page_waits_for_review() -> Result<()> {
+    let (h, ctx, id) = card_cart().await?;
+    let old = cart::pay(&ctx, &id, card()).await?;
+    h.conn()
+        .query(
+            "UPDATE payment_transaction SET state = 'failed', document_id = $history, version += 1;
+        UPDATE shop_cart SET payment = NONE, version += 1",
+        )
+        .bind(("history", format!("closed:{id}:{}", old.payment)))
+        .await?
+        .check()?;
+    let signature = CARD.webhook_header("CHECKOUT_FORM_AUTH", "late", &old.payment, "SUCCESS");
+    assert!(
+        cart::noted(
+            &ctx,
+            NoticeIn {
+                signature: Some(signature),
+                event_type: "CHECKOUT_FORM_AUTH".into(),
+                payment_id: "late".into(),
+                token: CARD.token_for(&old.payment),
+                conversation_id: old.payment.clone(),
+                status: "SUCCESS".into(),
+            }
+        )
+        .await?
+        .is_none()
+    );
+    let review = engine::look_at(&ctx).await?;
+    assert_eq!(review.len(), 1);
+    assert_eq!(review[0].order, old.payment);
+    assert_eq!(review[0].why, "payment.iyzico_late");
+    assert!(review[0].may_be_dealt_with);
+    assert!(order_ids(&h).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_order_written_before_its_cart_link_also_frees_the_lookup() -> Result<()> {
+    let _demo = crate::DEMO.lock().await;
+    let (_db, h, ctx, id) = a_shop_in("TRY", 2500, 1500).await?;
+    let placed = cart::pay(&ctx, &id, ask("demo", None))
+        .await?
+        .order
+        .expect("order");
+    h.conn().query("UPDATE shop_cart SET order_id = NONE, customer = 'buyer', visitor = NONE, version += 1").await?.check()?;
+    assert_ne!(cart::for_customer(&h, "buyer", at()).await?, id);
+    assert_eq!(
+        cart::preview(&ctx, &id, "TRY").await?.order.as_deref(),
+        Some(placed.as_str())
+    );
     Ok(())
 }

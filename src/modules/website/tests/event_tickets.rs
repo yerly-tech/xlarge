@@ -117,6 +117,7 @@ fn no_legal_text(html: &str) {
 
 #[tokio::test]
 async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Result<()> {
+    let _demo = crate::DEMO.lock().await;
     let db = fresh().await?;
     let (handle, manager) = workspace(&db).await?;
     let event = an_event(&manager, "Open day").await?;
@@ -129,7 +130,10 @@ async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Res
     late.sale_until = Some(at("2020-01-01T00:00:00Z"));
     tickets::create_ticket_type(&manager, &event, late).await?;
 
-    let shown = page::load(&handle, &event).await?.expect("the page");
+    xlarge_platform::entitlement::grant(&db, "acme", "payment", None, None).await?;
+    xlarge_module_payment::migrate(&handle).await?;
+    let seller = Ctx::stranger(&db, &Store::in_memory(), "acme").await?;
+    let shown = page::load(&seller, &event).await?.expect("the page");
     assert_eq!(shown.title, "Open day");
     assert_eq!(shown.place.as_deref(), Some("Room 2"));
     let names: Vec<&str> = shown
@@ -149,7 +153,7 @@ async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Res
     );
     assert!(html.contains("Guest"), "{html}");
     assert!(html.contains("15.00 TRY"), "{html}");
-    let mut abroad = page::load(&handle, &event).await?.expect("the page");
+    let mut abroad = page::load(&seller, &event).await?.expect("the page");
     for (code, places, price) in [("JPY", 0, "1500 JPY"), ("KWD", 3, "1.500 KWD")] {
         abroad.places = places;
         let html = page::html("default", "en", &abroad, code, None, None);
@@ -158,13 +162,14 @@ async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Res
     assert!(html.contains("Free"), "{html}");
     assert!(!html.contains("Later"), "{html}");
     assert!(!html.contains("Late"), "{html}");
-    assert!(html.contains("name=\"provider\""), "{html}");
+    assert!(!html.contains("name=\"provider\""), "{html}");
+    assert!(html.contains("This workspace is not taking payment."));
     no_legal_text(&html);
     assert!(page::html("default", "tr", &shown, "TRY", None, None).contains("Kaydol"));
     assert!(page::html("default", "de", &shown, "TRY", None, None).contains("Anmelden"));
 
     let refused = page::sign_up(
-        &handle,
+        &manager,
         &event,
         page::SignUp {
             ticket: paid.id.clone(),
@@ -178,7 +183,7 @@ async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Res
     assert!(tickets::registrations(&handle, &event).await?.is_empty());
 
     let bad = page::sign_up(
-        &handle,
+        &manager,
         &event,
         page::SignUp {
             ticket: free.id.clone(),
@@ -191,7 +196,7 @@ async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Res
     assert_eq!(bad.code, "website.event.name_needed");
 
     let confirmed = page::sign_up(
-        &handle,
+        &manager,
         &event,
         page::SignUp {
             ticket: free.id.clone(),
@@ -213,7 +218,7 @@ async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Res
     no_legal_text(&taken);
 
     let second = page::sign_up(
-        &handle,
+        &manager,
         &event,
         page::SignUp {
             ticket: free.id.clone(),
@@ -224,7 +229,7 @@ async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Res
     .await?;
     assert!(second.ticket_href.is_some());
     let waiting = page::sign_up(
-        &handle,
+        &manager,
         &event,
         page::SignUp {
             ticket: free.id.clone(),
@@ -252,7 +257,9 @@ async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Res
         },
     )
     .await?;
-    let done = page::load(&handle, &finished).await?.expect("still a page");
+    let done = page::load(&manager, &finished)
+        .await?
+        .expect("still a page");
     assert!(done.offers.is_empty());
     let closed = page::html("default", "en", &done, "TRY", None, None);
     assert!(closed.contains("Tickets are not on sale."), "{closed}");
@@ -268,8 +275,8 @@ async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Res
         },
     )
     .await?;
-    assert!(page::load(&handle, &dropped).await?.is_none());
-    assert!(page::load(&handle, "missing").await?.is_none());
+    assert!(page::load(&manager, &dropped).await?.is_none());
+    assert!(page::load(&manager, "missing").await?.is_none());
     Ok(())
 }
 
@@ -319,6 +326,146 @@ async fn paying(db: &Db, handle: &Handle) -> Result<Ctx> {
     )
     .await?;
     Ok(ctx)
+}
+
+async fn enable_transfers(handle: &Handle, ctx: &Ctx) -> Result<()> {
+    xlarge_module_bank::migrate(handle).await?;
+    handle
+        .conn()
+        .query(
+            "CREATE bank_account SET name = 'Lira', bank = 'Demo Bank', iban = $iban,
+                 currency = 'TRY', ledger_account = '102'",
+        )
+        .bind(("iban", "TR330006100519786457841326"))
+        .await?
+        .check()?;
+    settings::save(
+        ctx,
+        Save {
+            kind: "transfer".into(),
+            enabled: true,
+            live: false,
+            api_key: None,
+            secret: None,
+            store_number: None,
+            merchant_salt: None,
+            fee_profile: None,
+            iban: Some("TR330006100519786457841326".into()),
+            currency: Some("TRY".into()),
+            version: 0,
+        },
+    )
+    .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_ticket_transfer_stays_for_review_after_a_stop() -> Result<()> {
+    let db = fresh().await?;
+    let (handle, manager) = workspace(&db).await?;
+    let ctx = paying(&db, &handle).await?;
+    enable_transfers(&handle, &ctx).await?;
+    let event = an_event(&manager, "Open day").await?;
+    let ticket = tickets::create_ticket_type(&manager, &event, kind("Seat", 1500, 1)).await?;
+    let row = tickets::register(
+        &handle,
+        Registering {
+            ticket: ticket.id,
+            name: "Visitor".into(),
+            email: "visitor@example.test".into(),
+        },
+    )
+    .await?;
+    let payment = engine::begin(&ctx, "transfer", "event", &row.id, 1500, "TRY").await?;
+    tickets::remember_payment(&handle, &row.id, &payment.id).await?;
+    assert_eq!(
+        page::release_before(&ctx, ctx.now() + chrono::Duration::minutes(16)).await?,
+        1
+    );
+    assert!(
+        xlarge_platform::db::stopped_after(
+            |s| s.contains("done_on = $day"),
+            engine::confirm(&ctx, &payment.id)
+        )
+        .await
+        .is_none()
+    );
+    let review = engine::look_at(&ctx).await?;
+    assert_eq!(review.len(), 1);
+    assert_eq!(review[0].why, "payment.ticket_unconfirmed");
+    engine::confirm(&ctx, &payment.id).await?;
+    assert_eq!(
+        tickets::registration(&handle, &row.id).await?.state,
+        "cancelled"
+    );
+    assert_eq!(engine::look_at(&ctx).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn booths_refuse_transfers_before_holding_a_spot() -> Result<()> {
+    let db = fresh().await?;
+    let (handle, manager) = workspace(&db).await?;
+    let ctx = paying(&db, &handle).await?;
+    enable_transfers(&handle, &ctx).await?;
+    let event = an_event(&manager, "Open day").await?;
+    use xlarge_module_company_events::published as events;
+    let booth = events::add_booth(
+        &manager,
+        events::NewBooth {
+            id: event.clone(),
+            name: "Island".into(),
+            price_kurus: 2500,
+            count: 4,
+        },
+    )
+    .await?;
+    let spot = events::add_spot(
+        &manager,
+        events::NewBoothSpot {
+            id: event.clone(),
+            booth_type: booth.id.clone(),
+            name: "North".into(),
+        },
+    )
+    .await?;
+    for provider in ["transfer", " Transfer "] {
+        let result = events::book(
+            &ctx,
+            &spot.id,
+            events::BookAsk {
+                name: "Visitor".into(),
+                email: "visitor@example.test".into(),
+                provider: provider.into(),
+                payer: None,
+                callback: None,
+            },
+        )
+        .await;
+        assert_eq!(result.unwrap_err().code, "company_events.booths.no_payment");
+    }
+    let bookings: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE state FROM event_booth_booking")
+        .await?
+        .take(0)?;
+    assert!(bookings.is_empty());
+    let page = events::listed(&ctx, &event).await?.unwrap();
+    let html = events::booths_html("en", &page, None);
+    assert!(!html.contains(r#"value="transfer""#));
+    assert!(html.contains(r#"value="demo""#));
+    handle
+        .guarded("UPDATE payment_provider SET enabled=false,version+=1 WHERE kind='demo'")
+        .run()
+        .await?;
+    let page = events::listed(&ctx, &event).await?.unwrap();
+    let html = events::booths_html("en", &page, None);
+    assert!(!html.contains("name=\"provider\""));
+    assert!(html.contains("This workspace cannot take a payment."));
+    tickets::create_ticket_type(&manager, &event, kind("Seat", 1500, 1)).await?;
+    let tickets = page::load(&ctx, &event).await?.unwrap();
+    assert!(tickets.providers.is_empty());
+    Ok(())
 }
 
 /// A paid ticket is confirmed only when the payment is done. Coming back
@@ -401,6 +548,7 @@ async fn a_paid_ticket_is_confirmed_only_when_the_payment_is_done() -> Result<()
         .find(|row| row.email == "cem@example.com")
         .unwrap();
     assert_eq!(cem.state, "confirmed");
+    assert!(engine::look_at(&ctx).await?.is_empty());
     assert_eq!(
         engine::opened(&ctx, cem.payment.as_deref().unwrap())
             .await?
@@ -410,7 +558,7 @@ async fn a_paid_ticket_is_confirmed_only_when_the_payment_is_done() -> Result<()
     let page_html = page::html(
         "default",
         "en",
-        &page::load(&handle, &event).await?.unwrap(),
+        &page::load(&manager, &event).await?.unwrap(),
         "TRY",
         Some(&done),
         None,
@@ -422,33 +570,26 @@ async fn a_paid_ticket_is_confirmed_only_when_the_payment_is_done() -> Result<()
     no_legal_text(&page_html);
 
     let full = tickets::create_ticket_type(&manager, &event, kind("Last", 2500, 1)).await?;
-    xlarge_module_bank::migrate(&handle).await?;
-    handle
-        .conn()
-        .query(
-            "CREATE bank_account SET name = 'Lira', bank = 'Demo Bank', iban = $iban,
-                 currency = 'TRY', ledger_account = '102'",
-        )
-        .bind(("iban", "TR330006100519786457841326"))
-        .await?
-        .check()?;
-    settings::save(
+    enable_transfers(&handle, &ctx).await?;
+    let shown = page::load(&ctx, &event).await?.unwrap();
+    assert_eq!(shown.providers, ["demo"]);
+    let refused = page::submit(
         &ctx,
-        Save {
-            kind: "transfer".into(),
-            enabled: true,
-            live: false,
-            api_key: None,
-            secret: None,
-            store_number: None,
-            merchant_salt: None,
-            fee_profile: None,
-            iban: Some("TR330006100519786457841326".into()),
-            currency: Some("TRY".into()),
-            version: 0,
+        &event,
+        page::SignUp {
+            ticket: full.id.clone(),
+            name: "Visitor".into(),
+            email: "visitor@example.test".into(),
         },
+        ask("transfer"),
     )
-    .await?;
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, "website.event.no_payment");
+    engine::script(Step {
+        paid: false,
+        fee_kurus: 0,
+    });
     let waiting_seat = page::submit(
         &ctx,
         &event,
@@ -457,7 +598,7 @@ async fn a_paid_ticket_is_confirmed_only_when_the_payment_is_done() -> Result<()
             name: "Duygu".into(),
             email: "duygu@example.com".into(),
         },
-        ask("transfer"),
+        ask("demo"),
     )
     .await?;
     assert!(waiting_seat.pending);
@@ -472,7 +613,7 @@ async fn a_paid_ticket_is_confirmed_only_when_the_payment_is_done() -> Result<()
         engine::opened(&ctx, duygu.payment.as_deref().unwrap())
             .await?
             .state,
-        "pending"
+        "failed"
     );
     let queued = page::submit(
         &ctx,
@@ -482,10 +623,26 @@ async fn a_paid_ticket_is_confirmed_only_when_the_payment_is_done() -> Result<()
             name: "Ece".into(),
             email: "ece@example.com".into(),
         },
-        ask("transfer"),
+        ask("demo"),
     )
     .await?;
     assert!(queued.waiting);
+    let queued_row = tickets::registrations(&handle, &event)
+        .await?
+        .into_iter()
+        .find(|r| r.email == "ece@example.com")
+        .unwrap();
+    assert!(queued_row.payment.is_none());
+    let html = page::html(
+        "default",
+        "en",
+        &page::load(&ctx, &event).await?.unwrap(),
+        "TRY",
+        Some(&waiting_seat),
+        None,
+    );
+    assert!(!html.contains("TR330006100519786457841326"));
+    assert!(!html.contains("iyzico"));
     let moved = page::release_before(&ctx, handle.now() + chrono::Duration::minutes(1)).await?;
     assert!(moved >= 1);
     let duygu = tickets::registration(&handle, &duygu.id).await?;
@@ -510,7 +667,7 @@ async fn the_ticket_page_shows_a_confirmed_code_as_a_qr() -> Result<()> {
     let free = tickets::create_ticket_type(&manager, &event, kind("Guest", 0, 5)).await?;
     let paid = tickets::create_ticket_type(&manager, &event, kind("Seat", 1500, 5)).await?;
     let confirmed = page::sign_up(
-        &handle,
+        &manager,
         &event,
         page::SignUp {
             ticket: free.id,
@@ -563,7 +720,7 @@ async fn the_ticket_page_shows_a_confirmed_code_as_a_qr() -> Result<()> {
 #[tokio::test]
 async fn the_public_page_shows_the_agenda_and_links_the_quiz() -> Result<()> {
     let db = fresh().await?;
-    let (handle, manager) = workspace(&db).await?;
+    let (_, manager) = workspace(&db).await?;
     let event = an_event(&manager, "Open day").await?;
     xlarge_module_company_events::sessions::add(
         &manager,
@@ -599,7 +756,7 @@ async fn the_public_page_shows_the_agenda_and_links_the_quiz() -> Result<()> {
         },
     )
     .await?;
-    let mut shown = page::load(&handle, &event).await?.expect("the page");
+    let mut shown = page::load(&manager, &event).await?.expect("the page");
     assert_eq!(shown.agenda.len(), 2);
     assert_eq!(shown.agenda[0].quiz.as_deref(), Some("SAFETY"));
     assert!(shown.agenda[1].quiz.is_none());
@@ -633,7 +790,7 @@ async fn the_public_page_shows_the_agenda_and_links_the_quiz() -> Result<()> {
 #[tokio::test]
 async fn the_public_page_shows_a_speaker_bio_photo_and_tags() -> Result<()> {
     let db = fresh().await?;
-    let (handle, manager) = workspace(&db).await?;
+    let (_, manager) = workspace(&db).await?;
     let event = an_event(&manager, "Open day").await?;
     xlarge_module_company_events::sessions::add(
         &manager,
@@ -652,7 +809,7 @@ async fn the_public_page_shows_a_speaker_bio_photo_and_tags() -> Result<()> {
         },
     )
     .await?;
-    let shown = page::load(&handle, &event).await?.expect("the page");
+    let shown = page::load(&manager, &event).await?.expect("the page");
     assert_eq!(shown.agenda[0].tags, ["Safety", "Opening"]);
     assert_eq!(
         shown.agenda[0].cards[0].bio.as_deref(),
@@ -719,7 +876,7 @@ async fn the_public_page_embeds_the_stream_only_while_the_session_is_on() -> Res
         },
     )
     .await?;
-    let shown = page::load(&handle, &event).await?.expect("the page");
+    let shown = page::load(&manager, &event).await?.expect("the page");
     let html = page::html("default", "en", &shown, "TRY", None, None);
     assert_eq!(html.matches("<iframe").count(), 1, "{html}");
     assert!(html.contains("src=\"https://meet.example/live\""), "{html}");
@@ -782,7 +939,7 @@ async fn the_public_page_shows_the_quiz_only_after_the_session() -> Result<()> {
         },
     )
     .await?;
-    let mut shown = page::load(&handle, &event).await?.expect("the page");
+    let mut shown = page::load(&manager, &event).await?.expect("the page");
     assert!(shown.agenda[0].questions.is_empty());
     assert_eq!(shown.agenda[0].attendance, 0);
     let closed = page::html("default", "en", &shown, "TRY", None, None);
@@ -815,7 +972,7 @@ async fn the_public_page_shows_the_quiz_only_after_the_session() -> Result<()> {
 #[tokio::test]
 async fn the_public_page_shows_sponsors_and_booths() -> Result<()> {
     let db = fresh().await?;
-    let (handle, manager) = workspace(&db).await?;
+    let (_, manager) = workspace(&db).await?;
     let event = an_event(&manager, "Open day").await?;
     xlarge_module_company_events::exhibit::add_sponsor(
         &manager,
@@ -837,7 +994,7 @@ async fn the_public_page_shows_sponsors_and_booths() -> Result<()> {
         },
     )
     .await?;
-    let shown = page::load(&handle, &event).await?.expect("the page");
+    let shown = page::load(&manager, &event).await?.expect("the page");
     assert_eq!(shown.sponsors.len(), 1);
     assert_eq!(shown.booths[0].price_kurus, 250_000);
     assert_eq!(shown.booths[0].count, 4);
@@ -856,5 +1013,89 @@ async fn the_public_page_shows_sponsors_and_booths() -> Result<()> {
     no_legal_text(&html);
     assert!(page::html("default", "tr", &shown, "TRY", None, None).contains("Sponsorlar"));
     assert!(page::html("default", "de", &shown, "TRY", None, None).contains("Sponsoren"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn seats_follow_the_payment_after_it_is_off() -> Result<()> {
+    check_holds(false).await
+}
+
+#[tokio::test]
+async fn seats_keep_an_unreadable_hold_and_process_the_rest() -> Result<()> {
+    check_holds(true).await
+}
+
+async fn check_holds(missing: bool) -> Result<()> {
+    let db = fresh().await?;
+    let (handle, manager) = workspace(&db).await?;
+    let ctx = paying(&db, &handle).await?;
+    let event = an_event(&manager, "Open day").await?;
+    let paid = tickets::create_ticket_type(&manager, &event, kind("Seat", 1500, 4)).await?;
+    let mut ids = Vec::new();
+    for state in ["missing", "done", "failed", "pending"] {
+        if state == "missing" && !missing {
+            continue;
+        }
+        let email = format!("{state}@example.com");
+        let held = tickets::register(
+            &handle,
+            Registering {
+                ticket: paid.id.clone(),
+                name: state.into(),
+                email,
+            },
+        )
+        .await?;
+        let payment = engine::begin(&ctx, "demo", "event", &held.id, 1500, "TRY").await?;
+        tickets::remember_payment(&handle, &held.id, &payment.id).await?;
+        if state == "missing" {
+            handle
+                .guarded("DELETE type::record('payment_transaction', $id);")
+                .bind("id", payment.id.clone())
+                .run()
+                .await?;
+            ids.push(held.id);
+            continue;
+        }
+        if state != "pending" {
+            handle.guarded("UPDATE type::record('payment_transaction', $id) SET state = $state, version += 1;")
+                .bind("id",payment.id.clone()).bind("state",state).run().await?;
+        }
+        assert_eq!(engine::opened(&ctx, &payment.id).await?.state, state);
+        ids.push(held.id);
+    }
+    xlarge_platform::entitlement::revoke(&db, "acme", "payment").await?;
+    let off = Ctx::system(&db, &Store::in_memory(), "acme").await?;
+    let cutoff = handle.now() + chrono::Duration::hours(1);
+    if missing {
+        let err = page::release_before(&off, cutoff)
+            .await
+            .expect_err("missing payment");
+        assert_eq!(err.code, "payment.cannot_move");
+    } else {
+        assert_eq!(page::release_before(&off, cutoff).await?, 1);
+        assert_eq!(page::release_before(&off, cutoff).await?, 0);
+    }
+    assert!(
+        page::load(&off, &event)
+            .await?
+            .expect("published event")
+            .providers
+            .is_empty()
+    );
+    if missing {
+        let id = ids.remove(0);
+        assert_eq!(
+            tickets::registration(&handle, &id).await?.state,
+            "pending_payment"
+        );
+    }
+    for (id, state) in ids
+        .iter()
+        .zip(["confirmed", "cancelled", "pending_payment"])
+    {
+        assert_eq!(tickets::registration(&handle, id).await?.state, state);
+    }
     Ok(())
 }

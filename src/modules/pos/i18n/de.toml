@@ -283,7 +283,7 @@
 "pos.action.settle_pay" = "Zahlung ist da"
 "pos.field.pay_link" = "Zahlungslink"
 "pos.pay_not_wired" = "Online-Zahlung ist nicht verbunden."
-"pos.pay_off" = "Zahlungen einschalten, um einen Zahlungslink zu nehmen."
+"pos.pay_off" = "Dieser Arbeitsbereich nimmt keine Zahlung an."
 "pos.pay_amount" = "Der Zahlungslink entspricht nicht dem Betrag des Verkaufs."
 "pos.pay_none" = "Dieser Verkauf hat keinen Zahlungslink."
 "pos.pay_cancelled" = "Der Zahlungslink wurde storniert. Der Verkauf bleibt offen."

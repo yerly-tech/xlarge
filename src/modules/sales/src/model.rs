@@ -150,6 +150,7 @@ pub struct Quote {
     pub orders: Vec<QuoteRef>,
     /// A committed down-payment intent whose outside call has not completed.
     pub payment_pending: bool,
+    pub can_retry_payment: bool,
 }
 
 /// One line on its own screen: what it comes to, and the quote it is on.

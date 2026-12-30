@@ -283,7 +283,7 @@
 "pos.action.settle_pay" = "Payment received"
 "pos.field.pay_link" = "Pay link"
 "pos.pay_not_wired" = "Online payment is not connected."
-"pos.pay_off" = "Turn on payments to take a pay link."
+"pos.pay_off" = "This workspace is not taking payment."
 "pos.pay_amount" = "The pay link does not match what the sale comes to."
 "pos.pay_none" = "This sale has no pay link."
 "pos.pay_cancelled" = "The pay link was cancelled. The sale stays open."

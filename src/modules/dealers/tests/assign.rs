@@ -58,6 +58,7 @@ async fn ready() -> Result<World> {
     )
     .await?;
     let grant = identity::sign_in(&handle, "owner@example.com", "a long enough password").await?;
+    xlarge_platform::entitlement::grant(&db, "acme", "crm", None, None).await?;
     let owner = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
     install();
     Ok(World { handle, owner })
@@ -112,7 +113,7 @@ fn offer<'a>(
     province: &'a str,
 ) -> impl Future<Output = Result<xlarge_module_dealers::model::Assignment>> + 'a {
     assign::by_place(
-        &world.handle,
+        &world.owner,
         lead,
         Some(country.into()),
         Some(city.into()),
@@ -371,11 +372,11 @@ async fn a_reseller_answers_and_a_person_can_name_another() -> Result<()> {
     let lead = fresh();
     let offered = offer(&world, &lead, "TR", "Izmir", "").await?;
     assert_eq!(offered.dealer, first);
-    let moved = assign::answer(&world.handle, &first, &lead, offered.version, false).await?;
+    let moved = assign::answer(&world.owner, &first, &lead, offered.version, false).await?;
     assert_eq!(moved.dealer, second);
     assert_eq!(moved.state, "offered");
     assert_eq!(moved.how, "place");
-    let nobody = assign::answer(&world.handle, &second, &lead, moved.version, false).await?;
+    let nobody = assign::answer(&world.owner, &second, &lead, moved.version, false).await?;
     assert_eq!(nobody.state, "declined");
     assert_eq!(nobody.dealer, second);
     let refused = offer(&world, &lead, "TR", "Izmir", "").await;
@@ -387,12 +388,12 @@ async fn a_reseller_answers_and_a_person_can_name_another() -> Result<()> {
     let named = fresh();
     let auto = offer(&world, &named, "TR", "Izmir", "").await?;
     assert_eq!(auto.dealer, first);
-    let accepted = assign::answer(&world.handle, &first, &named, auto.version, true).await?;
+    let accepted = assign::answer(&world.owner, &first, &named, auto.version, true).await?;
     assert_eq!(accepted.state, "accepted");
     let again = offer(&world, &named, "TR", "Izmir", "").await?;
     assert_eq!(again.dealer, first, "an accepted offer stays");
     let over = assign::manual(
-        &world.handle,
+        &world.owner,
         &named,
         &second,
         Some("TR".into()),
@@ -410,10 +411,10 @@ async fn a_reseller_answers_and_a_person_can_name_another() -> Result<()> {
     );
     assert_eq!(stayed.version, over.version);
 
-    let stolen = assign::answer(&world.handle, &foreign, &named, stayed.version, true).await;
+    let stolen = assign::answer(&world.owner, &foreign, &named, stayed.version, true).await;
     assert_eq!(code(&stolen.expect_err("not theirs")), "dealers.not_yours");
-    let taken = assign::answer(&world.handle, &second, &named, stayed.version, true).await?;
-    let late = assign::answer(&world.handle, &second, &named, taken.version, false).await;
+    let taken = assign::answer(&world.owner, &second, &named, stayed.version, true).await?;
+    let late = assign::answer(&world.owner, &second, &named, taken.version, false).await;
     assert_eq!(
         code(&late.expect_err("already accepted")),
         "dealers.lead_answered"
@@ -421,10 +422,10 @@ async fn a_reseller_answers_and_a_person_can_name_another() -> Result<()> {
 
     let stale_lead = fresh();
     let shown = offer(&world, &stale_lead, "TR", "Izmir", "").await?;
-    let stale = assign::answer(&world.handle, &shown.dealer, &stale_lead, 99, true).await;
+    let stale = assign::answer(&world.owner, &shown.dealer, &stale_lead, 99, true).await;
     assert_eq!(code(&stale.expect_err("old version")), "dealers.stale");
 
-    let listed = assign::offers(&world.handle, &second).await?;
+    let listed = assign::offers(&world.owner, &second).await?;
     assert!(
         listed
             .iter()
@@ -450,7 +451,7 @@ async fn a_closed_lead_and_a_bad_place_are_refused() -> Result<()> {
     let world = ready().await?;
     let _ = reseller(&world, "TR", "İzmir", "Ege", "standard").await?;
     let missing = xlarge_platform::ids::new_id();
-    let closed = assign::by_place(&world.handle, &missing, Some("TR".into()), None, None).await;
+    let closed = assign::by_place(&world.owner, &missing, Some("TR".into()), None, None).await;
     assert_eq!(code(&closed.expect_err("no lead")), "dealers.no_lead");
 
     let lead = fresh();
@@ -459,7 +460,7 @@ async fn a_closed_lead_and_a_bad_place_are_refused() -> Result<()> {
     assert_eq!(code(&shut_lead.expect_err("closed")), "dealers.no_lead");
 
     let bad = fresh();
-    let country = assign::by_place(&world.handle, &bad, Some("TUR".into()), None, None)
+    let country = assign::by_place(&world.owner, &bad, Some("TUR".into()), None, None)
         .await
         .expect_err("three letters");
     assert_eq!(code(&country), "dealers.bad_place");
@@ -467,13 +468,12 @@ async fn a_closed_lead_and_a_bad_place_are_refused() -> Result<()> {
 
     let long = fresh();
     let city = "x".repeat(81);
-    let too_long =
-        assign::by_place(&world.handle, &long, Some("TR".into()), Some(city), None).await;
+    let too_long = assign::by_place(&world.owner, &long, Some("TR".into()), Some(city), None).await;
     assert_eq!(code(&too_long.expect_err("long city")), "dealers.too_long");
 
     let open_lead = fresh();
     let stranger = assign::manual(
-        &world.handle,
+        &world.owner,
         &open_lead,
         &xlarge_platform::ids::new_id(),
         None,

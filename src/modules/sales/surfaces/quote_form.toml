@@ -6,6 +6,12 @@ surface = "sales.quote_form"
 title = "sales.title.new_quote"
 profile = "full"
 
+[[reads]]
+action = "partners.list"
+key = "partners.list"
+page_size = 200
+with = { kind = "customer" }
+
 [[components]]
 id = "root"
 type = "Form"

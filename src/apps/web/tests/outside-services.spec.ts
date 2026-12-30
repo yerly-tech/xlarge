@@ -64,7 +64,7 @@ test("the reveal screen has its switch and one rule form", async ({ page }) => {
 // The credit wallet (spec 192, the `iap` row): what is left, the packages and
 // the ledger. Buying is not walked: a real provider must never be called.
 test("the credits screen shows the wallet, the packages and the ledger", async ({ page }) => {
-  await signIn(page);
+  const token = await signIn(page);
   const text = await labels(page);
   await openEntry(page, text("payment.nav.credits"));
   const main = page.getByRole("main");
@@ -73,7 +73,15 @@ test("the credits screen shows the wallet, the packages and the ledger", async (
   ).toBeVisible();
   await expect(main.getByText(text("payment.text.credits_about"), { exact: true })).toBeVisible();
   await expect(main.getByText(text("payment.field.credits_left"), { exact: true }).first()).toBeVisible();
+  // Buying is offered where the workspace has a way to pay for it. The walks
+  // share one workspace, and another walk may have set one up.
+  const wallet = await page.request.post("/api/v1/action", {
+    headers: { authorization: `Bearer ${token}` },
+    data: { surfaceId: "", action: "payment.credits", context: {} },
+  });
+  expect(wallet.ok(), await wallet.text()).toBeTruthy();
+  const { amounts } = await wallet.json();
   await expect(
     main.getByRole("button", { name: text("payment.action.buy_credits"), exact: true }),
-  ).toBeVisible();
+  ).toHaveCount(amounts.length > 0 ? 1 : 0);
 });

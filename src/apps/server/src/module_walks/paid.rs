@@ -17,13 +17,13 @@ use xlarge_platform::plan::{self, Draft};
 use super::terms::{call, counted, done, read_only};
 use crate::walk_helpers::*;
 
-async fn machine(server: &Fixture) -> Ctx {
+pub(crate) async fn machine(server: &Fixture) -> Ctx {
     Ctx::system(&server.db, &server.files, "acme")
         .await
         .expect("the machine")
 }
 
-async fn rows(server: &Fixture, sql: &str) -> Vec<Value> {
+pub(crate) async fn rows(server: &Fixture, sql: &str) -> Vec<Value> {
     let handle = server.db.tenant(&server.tenant).await.expect("a handle");
     let mut found = handle.conn().query(sql).await.expect("a question");
     found.take(0).expect("rows")
@@ -37,7 +37,7 @@ fn says(refused: &(u16, Value), module: &str) {
 }
 
 /// A workspace that sells paper, with a till, and whose payments are a demo's.
-async fn selling() -> (Fixture, String) {
+pub(crate) async fn selling() -> (Fixture, String) {
     let server = ready().await;
     entitlement::grant(&server.db, "acme", "pos", None, None)
         .await
@@ -87,7 +87,7 @@ async fn selling() -> (Fixture, String) {
     (server, owner)
 }
 
-async fn provider(server: &Fixture, owner: &str, with: Value) {
+pub(crate) async fn provider(server: &Fixture, owner: &str, with: Value) {
     let mut asked = json!({ "enabled": true, "live": false, "version": 0 });
     for (key, value) in with.as_object().expect("an object") {
         asked[key] = value.clone();
@@ -428,7 +428,7 @@ async fn a_paid_sale_is_held_as_it_was_sold_while_stock_is_read_only() {
 
 /// What a visitor's cart needs: a listing, a way to deliver it, the two pages
 /// the consent boxes name.
-async fn shop_front(ctx: &Ctx) -> (String, String) {
+pub(crate) async fn shop_front(ctx: &Ctx) -> (String, String) {
     let handle = ctx.handle();
     let made = shop::create_listing(
         handle,
@@ -519,7 +519,11 @@ async fn shop_front(ctx: &Ctx) -> (String, String) {
     (listing.id, method.id)
 }
 
-async fn a_cart(ctx: &Ctx, (listing, method): &(String, String), code: Option<&str>) -> String {
+pub(crate) async fn a_cart(
+    ctx: &Ctx,
+    (listing, method): &(String, String),
+    code: Option<&str>,
+) -> String {
     let (handle, now) = (ctx.handle(), ctx.now());
     let id = cart::for_visitor(handle, &xlarge_platform::ids::new_id(), now)
         .await
@@ -541,14 +545,14 @@ async fn a_cart(ctx: &Ctx, (listing, method): &(String, String), code: Option<&s
         .await
         .expect("a method");
     if let Some(code) = code {
-        cart::set_code(handle, &id, code, 2, now)
+        cart::set_code(ctx, &id, code, 2, now)
             .await
             .expect("a code");
     }
     id
 }
 
-fn paying(provider: &str) -> PayAsk {
+pub(crate) fn paying(provider: &str) -> PayAsk {
     PayAsk {
         provider: provider.into(),
         distance: true,
@@ -559,7 +563,7 @@ fn paying(provider: &str) -> PayAsk {
     }
 }
 
-async fn a_code(server: &Fixture, owner: &str) {
+pub(crate) async fn a_code(server: &Fixture, owner: &str) {
     entitlement::grant(&server.db, "acme", "loyalty", None, None)
         .await
         .expect("loyalty");
@@ -806,7 +810,7 @@ async fn a_prepayment_that_meets_a_read_only_module_is_finished_once() {
 
 /// An order of 120.00 whose quote asks for 30 per cent first, not asked for
 /// yet: no provider takes it by itself here.
-async fn an_order_with_a_prepayment(server: &Fixture, owner: &str) -> String {
+async fn sent_with_advance(server: &Fixture, owner: &str) -> Value {
     let partner = done(
         server,
         owner,
@@ -830,13 +834,17 @@ async fn an_order_with_a_prepayment(server: &Fixture, owner: &str) -> String {
     )
     .await;
     let quote = done(server, owner, "sales.quote", json!({ "id": quote["id"] })).await;
-    let sent = done(
+    done(
         server,
         owner,
         "sales.send",
         json!({ "id": quote["id"], "version": quote["version"] }),
     )
-    .await;
+    .await
+}
+
+async fn an_order_with_a_prepayment(server: &Fixture, owner: &str) -> String {
+    let sent = sent_with_advance(server, owner).await;
     done(
         server,
         owner,
@@ -848,5 +856,156 @@ async fn an_order_with_a_prepayment(server: &Fixture, owner: &str) -> String {
     orders[0]["id"].as_str().expect("an order").to_string()
 }
 
+#[tokio::test]
+async fn an_empty_order_still_opens_while_its_advance_is_due() {
+    let s = ready().await;
+    s.sells().await;
+    let o = s.owner().await;
+    let id = an_order_with_a_prepayment(&s, &o).await;
+    let line = rows(&s, "SELECT record::id(id) AS id FROM sales_order_line").await;
+    done(&s, &o, "sales.remove_order_line", line[0].clone()).await;
+    let order = done(&s, &o, "sales.order", json!({"id":id})).await;
+    assert!(order["lines"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn edited_lines_keep_the_current_advance_instructions() {
+    let s = ready().await;
+    s.sells().await;
+    let o = s.owner().await;
+    done(&s,&o,"bank.add_account",json!({"name":"Main","bank":"Bank","iban":"TR420001000000000000000001","ledgerAccount":"102"})).await;
+    provider(
+        &s,
+        &o,
+        json!({"kind":"transfer","currency":"TRY","iban":"TR420001000000000000000001"}),
+    )
+    .await;
+    let id = an_order_with_a_prepayment(&s, &o).await;
+    let order = done(&s, &o, "sales.order", json!({"id":id})).await;
+    let line = &order["lines"][0];
+    let edited = done(
+        &s,
+        &o,
+        "sales.update_order_line",
+        json!({"id":line["id"],"version":line["version"],"qty":"2"}),
+    )
+    .await;
+    let text = edited["instructions"]
+        .as_str()
+        .expect("advance instructions");
+    assert!(
+        text.starts_with("72") && text.contains("TR420001000000000000000001"),
+        "{text}"
+    );
+    let again = done(&s, &o, "sales.order", json!({"id":id})).await;
+    assert_eq!(again["instructions"], text);
+    assert_eq!(
+        rows(
+            &s,
+            "SELECT amount_kurus FROM payment_transaction WHERE state='pending'"
+        )
+        .await,
+        [json!({"amount_kurus":7200})]
+    );
+}
+
+#[tokio::test]
+async fn a_quote_link_gives_way_to_the_advance_on_acceptance() {
+    let s = ready().await;
+    s.sells().await;
+    let o = s.owner().await;
+    provider(
+        &s,
+        &o,
+        json!({
+            "kind":"paytr", "storeNumber":fake::STORE, "apiKey":fake::KEY,
+            "merchantSalt":fake::SALT
+        }),
+    )
+    .await;
+    done(
+        &s,
+        &o,
+        "bank.add_account",
+        json!({
+            "name":"Main","bank":"Bank","iban":"TR420001000000000000000001",
+            "ledgerAccount":"102"
+        }),
+    )
+    .await;
+    provider(
+        &s,
+        &o,
+        json!({"kind":"transfer","currency":"TRY","iban":"TR420001000000000000000001"}),
+    )
+    .await;
+    let sent = sent_with_advance(&s, &o).await;
+    let c = machine(&s).await;
+    let payment = engine::open_paytr_link(&c, sent["id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(payment.amount_kurus, 12000);
+    let owner = Ctx::open(&s.db, &s.files, "acme", &o).await.unwrap();
+    let at = xlarge_module_sales::model::At {
+        id: sent["id"].as_str().unwrap().into(),
+        version: sent["version"].as_i64().unwrap(),
+    };
+    assert!(
+        xlarge_platform::db::stopped_after(
+            |sql| sql.contains("SET state = 'failed'"),
+            xlarge_module_sales::actions::accept(&owner, at)
+        )
+        .await
+        .is_none()
+    );
+    assert_eq!(
+        counted(
+            &s,
+            "SELECT id FROM payment_transaction WHERE state='pending'"
+        )
+        .await,
+        0
+    );
+    done(
+        &s,
+        &o,
+        "sales.accept",
+        json!({"id":sent["id"],"version":sent["version"]}),
+    )
+    .await;
+    assert_eq!(
+        engine::opened(&c, &payment.id).await.unwrap().state,
+        "failed"
+    );
+    assert_eq!(
+        rows(
+            &s,
+            "SELECT provider,amount_kurus FROM payment_transaction WHERE state='pending'"
+        )
+        .await,
+        [json!({"provider":"transfer","amount_kurus":3600})]
+    );
+}
+
 mod interruptions;
 mod recovery;
+
+#[tokio::test]
+async fn till_skips_providers_without_a_payer_page() {
+    let (server, owner) = selling().await;
+    let (sale, _) = a_sale(&server, &owner).await;
+    rows(&server,"UPDATE payment_provider SET enabled=false,version+=1 RETURN NONE; CREATE payment_provider:iyzico SET kind='iyzico',enabled=true,live=false RETURN NONE").await;
+    let (_, why) = call(
+        &server,
+        &owner,
+        "pos.open_pay_link",
+        json!({"id":sale["id"]}),
+    )
+    .await;
+    assert_eq!(why["code"], "pos.pay_off", "{why}");
+    assert!(
+        rows(&server, "SELECT id FROM payment_transaction")
+            .await
+            .is_empty()
+    );
+}

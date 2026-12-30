@@ -1,6 +1,6 @@
 //! The shop sells a variant (spec 187).
 //!
-//! The listing's own price, in whole kuruş, is the base. The variant's extra
+//! The listing's own price, in whole minor units, is the base. The variant's extra
 //! is added on top. Two sizes of one listing are two lines. A product with
 //! only its default variant is the cart this shop already had. Stock, where
 //! the workspace has it, is that variant's on hand, and a line that names no
@@ -298,7 +298,8 @@ async fn a_default_variant_still_sums_onto_one_line() -> Result<()> {
         .check()?;
     cart::add(&handle, &cart_id, &made.listing, 1, at()).await?;
     cart::add(&handle, &cart_id, &made.listing, 2, at()).await?;
-    let view = cart::preview(&handle, &cart_id, "TRY").await?;
+    let ctx = Ctx::stranger(&_db, &Store::in_memory(), "acme").await?;
+    let view = cart::preview(&ctx, &cart_id, "TRY").await?;
     assert_eq!(view.lines.len(), 1);
     assert_eq!(view.lines[0].qty, 4);
     assert_eq!(view.lines[0].unit_kurus, 2500);
@@ -310,7 +311,7 @@ async fn a_default_variant_still_sums_onto_one_line() -> Result<()> {
     Ok(())
 }
 
-/// Two sizes are two lines. The medium's extra, in whole kuruş, sits on the
+/// Two sizes are two lines. The medium's extra, in whole minor units, sits on the
 /// listing's price. The default line does not gain it.
 #[tokio::test]
 async fn two_sizes_are_two_lines_and_the_extra_is_added() -> Result<()> {
@@ -336,7 +337,8 @@ async fn two_sizes_are_two_lines_and_the_extra_is_added() -> Result<()> {
         at(),
     )
     .await?;
-    let view = cart::preview(&handle, &cart_id, "TRY").await?;
+    let ctx = Ctx::stranger(&_db, &Store::in_memory(), "acme").await?;
+    let view = cart::preview(&ctx, &cart_id, "TRY").await?;
     assert_eq!(view.lines.len(), 2);
     let plain = view
         .lines
@@ -861,4 +863,58 @@ async fn the_product_page_follows_the_chosen_variant() -> Result<()> {
     assert!(counted.contains("On hand"));
     assert!(counted.contains("3"));
     Ok(())
+}
+
+async fn paid_variant(archive: bool) -> Result<()> {
+    let (db, h) = workspace("acme").await?;
+    let made = flask(&h).await?;
+    xlarge_platform::entitlement::grant(&db, "acme", "stock", None, None).await?;
+    xlarge_module_stock::migrate(&h).await?;
+    h.conn()
+        .query("CREATE stock_location:wh SET code = 'WH', name = 'Warehouse', kind = 'internal'")
+        .await?
+        .check()?;
+    shelve(&h, &made.product, Some(&made.medium), 1).await?;
+    let ctx = transfer(&db, &h).await?;
+    crate::cart::enable_card(&ctx).await?;
+    pages(&h).await?;
+    let id = cart::for_visitor(&h, &xlarge_platform::ids::new_id(), at()).await?;
+    cart::add_variant(&h, &id, &made.listing, Some(&made.medium), 1, at()).await?;
+    address(&h, &id, &courier(&h).await?).await?;
+    let mut request = ask();
+    request.provider = "iyzico".into();
+    let opened = cart::pay(&ctx, &id, request).await?;
+    if archive {
+        let variant = product_variants::get_variant(&h, &made.medium).await?;
+        product_variants::archive_variant(&h, &made.medium, variant.version).await?;
+    } else {
+        h.conn()
+            .query(
+                "CREATE stock_move SET product = type::record('product', $product),
+            variant = type::record('product_variant', $variant), location = stock_location:wh,
+            qty = -1dec, reason = 'issue', by = app_user:test",
+            )
+            .bind(("product", made.product))
+            .bind(("variant", made.medium.clone()))
+            .await?
+            .check()?;
+    }
+    crate::cart::charge(&h).await?;
+    assert_eq!(cart::finish_paid(&ctx).await?, 1);
+    let order = cart::settle(&ctx, &id).await?;
+    assert_eq!(order.payment, opened.payment);
+    let lines = cart::order_lines(&h, &order.id).await?;
+    assert_eq!(lines[0].variant, made.medium);
+    assert_eq!(lines[0].line_kurus, 4000);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_paid_variant_can_wait_for_stock() -> Result<()> {
+    paid_variant(false).await
+}
+
+#[tokio::test]
+async fn a_paid_variant_keeps_its_id_when_archived() -> Result<()> {
+    paid_variant(true).await
 }

@@ -23,8 +23,21 @@
 //! }
 //! ```
 
-use xlarge_platform::registry::HookDef;
+use xlarge_platform::registry::{HookDef, When};
 
 pub fn definitions() -> Vec<HookDef> {
-    vec![]
+    vec![HookDef {
+        name: "payment.quote_advance",
+        action: "sales.order_from_quote",
+        when: When::After,
+        summary: "Apply a quote payment to its new order",
+        handler: |ctx, _, answer| {
+            Box::pin(async move {
+                if let Some(id) = answer.as_ref().and_then(|a| a["id"].as_str()) {
+                    crate::engine::carry_quote(&ctx, id).await?;
+                }
+                Ok(())
+            })
+        },
+    }]
 }

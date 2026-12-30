@@ -328,7 +328,6 @@
 "company_events.booths.payer_country" = "Ülke"
 "company_events.booths.payer_zip" = "Posta kodu"
 "company_events.booths.payer_ip" = "Ağ adresi"
-"company_events.booths.transfer" = "Tutarı bu referansla havale edin."
 "company_events.booths.payer_needed" = "Kart ödemesi alıcının bilgilerini ister."
 "audit.action.company_events.add_booth_spot" = "Stand eklendi"
 "audit.kind.event_booth" = "Stand"
@@ -355,3 +354,4 @@
 "erasure.from.booked_at" = "Yer ayırdığı gün"
 "erasure.from.counted_at" = "Sayıldığı gün"
 "erasure.from.registered_at" = "Kaydolduğu gün"
+"company_events.booths.cancelled" = "Etkinlik iptal edildi. Havale geldiyse gönderene iade edin."

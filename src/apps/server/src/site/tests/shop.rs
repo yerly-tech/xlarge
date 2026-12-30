@@ -702,6 +702,8 @@ fn cart_page_with(language: &str, notice: &str) -> String {
         places: 2,
         coupon: None,
         coupon_notice: None,
+        can_redeem: true,
+        can_pay: true,
         distance_href: None,
         preliminary_href: None,
         terms_href: None,

@@ -11,6 +11,12 @@ about = "id"
 action = "purchase.rfq"
 key = "rfq"
 
+[[reads]]
+action = "partners.list"
+key = "partners.list"
+page_size = 200
+with = { kind = "supplier", emailRequired = true }
+
 [[components]]
 id = "root"
 type = "Card"
@@ -68,7 +74,7 @@ parent = "send"
 field = "partner"
 label = "purchase.field.supplier"
 input = "record"
-from = "partners.suppliers"
+from = "partners.list"
 show = "name"
 value = "id"
 checks = ["required"]

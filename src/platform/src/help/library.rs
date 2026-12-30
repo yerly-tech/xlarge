@@ -210,7 +210,9 @@ impl Library {
 
     /// Count each matching word once and each title match twice. Break
     /// ties by title matches and total root length. For a single search
-    /// term prefer the whole word where it matched, then sort by article id.
+    /// term prefer the whole word where it matched. Then the title with a word
+    /// that begins as an unmatched one does ("keserim", "kesmek"), and last the
+    /// id.
     /// Return the length of the leading run of titles matching every root.
     fn search_words(&self, terms: &[String], lang: &str) -> (Vec<&Article>, usize) {
         let roots: Vec<Root> = terms
@@ -234,6 +236,10 @@ impl Library {
                         .max()
                 };
                 let title_fit = best(&title);
+                if title_fit.is_none() {
+                    let begins: String = root.start.chars().take(SHORTEST_WORD).collect();
+                    rank.near += usize::from(title.iter().any(|word| word.starts_with(&begins)));
+                }
                 let Some(fit) = title_fit.or_else(|| best(&body)) else {
                     continue;
                 };
@@ -290,4 +296,6 @@ struct Rank {
     titled: usize,
     score: usize,
     whole: bool,
+    /// Words not in the title, where a title word begins with the same letters.
+    near: usize,
 }

@@ -17,12 +17,16 @@ mod provider;
 mod rows;
 mod script;
 
-pub use checkout::{Page, Payer, checkout, webhook};
+pub use checkout::{Page, Payer, checkout, payer_complete, resume_cart, webhook};
 pub(crate) use links::kind_on_screen;
 pub use links::{LinkView, Offers, for_document, offers, open_link, open_paytr_link};
 pub use money::{decimal_of, minor_of};
 pub use notice::{Notice, notice};
-pub use orders::{Opened, opened, paid_of, release_failed, take_order, take_order_keyed};
+pub(crate) use orders::carry_quote;
+pub use orders::{
+    Opened, opened, order_instructions, paid_of, refresh_order, release_failed, take_order,
+    take_order_keyed, till_page,
+};
 pub use paytr::{
     AskedAbout, Buyer, Dealt, LookAt, PayPage, Said, Standing, Told, dealt, dealt_with, look_at,
     noted, pay_page, pay_start, paytr_ask, paytr_notice, paytr_told, unnoted,
@@ -50,7 +54,7 @@ use script::{overlap, stopped};
 /// One rule for selecting work and for the transaction that delivers it.
 /// The transaction marker also covers notices without a separate PayTR try.
 const CAN_FINISH: &str = "state = 'done' AND refunded_kurus = 0 AND dealt_at = NONE
-    AND (unrecorded ?? '') != 'payment.paytr_given_back'
+    AND (unrecorded ?? '') NOTINSIDE ['payment.paytr_given_back', 'payment.iyzico_late']
     AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)";
 
 /// Append the payment check to the document's own transaction. Shops and
@@ -64,6 +68,49 @@ pub fn require_payment<'a>(write: Guarded<'a>, id: &str, accept_transfer: bool) 
     ))
     .bind("required_payment", id)
     .bind("accept_transfer", accept_transfer)
+}
+
+/// Clear the warning in the same write that confirms the place or booth.
+pub fn confirm_ticket<'a>(handle: &Handle, write: Guarded<'a>, payment: &str) -> Guarded<'a> {
+    let (open, companies) = bound(handle);
+    require_payment(write, payment, false)
+        .and(format!(
+            "UPDATE type::record('payment_transaction', $required_payment)
+             SET unrecorded = NONE, version += 1
+             WHERE document_kind IN ['event','event_booth']
+               AND unrecorded IN ['payment.ticket_unconfirmed','payment.booth_unconfirmed'] {READ_AND}"
+        ))
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+}
+
+/// A transfer may follow its exhibitor to a new booking after release.
+/// A late card payment stays on the review list.
+pub fn confirm_booth<'a>(
+    handle: &Handle,
+    write: Guarded<'a>,
+    payment: &str,
+    original: &str,
+    booking: &str,
+) -> Guarded<'a> {
+    if original == booking {
+        return confirm_ticket(handle, write, payment);
+    }
+    let (open, companies) = bound(handle);
+    require_payment(write, payment, false)
+        .and(format!(
+            r#"LET $linked = (UPDATE type::record('payment_transaction', $required_payment)
+                SET document_id = $new_booking, unrecorded = NONE, version += 1
+                WHERE document_kind = 'event_booth' AND provider = 'transfer'
+                  AND document_id = $old_booking {READ_AND} RETURN VALUE id);
+               IF array::len($linked) = 0 {{
+                   THROW '{{"code":"payment.cannot_move","field":"state"}}'
+               }}"#
+        ))
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .bind("old_booking", original)
+        .bind("new_booking", booking)
 }
 
 /// One attempt, in whole minor currency units.
@@ -94,7 +141,7 @@ const ATTEMPT_FIELDS: &str = "record::id(id) AS id, state, amount_kurus, fee_kur
 const REFUSED_BY_NAME: [&str; 2] = ["invoice.no_rate_for_the_day", "invoice.amount_too_large"];
 
 /// Open a pending attempt. Demo only while a trial is open. The currency has
-/// to be one the provider allows. One document has one transaction: a second
+/// to be one the provider allows. An invoice keeps one pending transaction. A second
 /// ask returns that row, even when the provider or the amount differs.
 pub async fn begin(
     ctx: &Ctx,
@@ -147,6 +194,7 @@ struct Document<'a> {
     /// The company it is paid to, where the caller has read it. None asks
     /// [`document_company`].
     company: Option<&'a str>,
+    attach: Option<Guarded<'a>>,
 }
 
 impl<'a> Document<'a> {
@@ -155,8 +203,285 @@ impl<'a> Document<'a> {
             kind,
             id,
             company: None,
+            attach: None,
         }
     }
+}
+
+/// One currency at a time. The wallet reads all enabled providers once and
+/// shares the currency lookup across them. A write always checks afresh.
+#[derive(Default)]
+struct ProviderCheck<'a> {
+    enabled: Option<&'a [String]>,
+    places: Option<Result<u32>>,
+}
+impl ProviderCheck<'_> {
+    async fn check(
+        &mut self,
+        ctx: &Ctx,
+        kind: &str,
+        currency: &str,
+        amount_kurus: i64,
+    ) -> Result<()> {
+        // The provider box is not `Send`. Drop it before the next await.
+        if !provider_for(kind)?.allows(currency) {
+            return Err(AppError::new("payment.currency").on_field("currency"));
+        }
+        // A card provider takes the currencies its own document names. A demo and
+        // a transfer send nothing to one.
+        if !matches!(kind, "demo" | "transfer") {
+            if self.places.is_none() {
+                self.places =
+                    Some(xlarge_module_sales::published::places_of(ctx.handle(), currency).await);
+            }
+            let places = self.places.as_ref().expect("loaded above").clone()?;
+            crate::units::taken(kind, currency, places)?;
+        }
+        if amount_kurus <= 0 {
+            return Err(AppError::new("payment.refund_state").on_field("amountKurus"));
+        }
+        let on = match self.enabled {
+            Some(kinds) => kinds.iter().any(|k| k == kind),
+            None => enabled(ctx.handle(), kind).await?,
+        };
+        if !on {
+            return Err(AppError::new("payment.provider_off").on_field("kind"));
+        }
+        if kind == "demo" && !xlarge_platform::plan::trial_is_open(ctx).await? {
+            return Err(AppError::new("payment.demo_live"));
+        }
+
+        Ok(())
+    }
+}
+
+pub(crate) async fn credit_providers(ctx: &Ctx) -> Result<Vec<&'static str>> {
+    use xlarge_module_partners::published::PACKAGES;
+    let package = PACKAGES[0];
+    // All packages are positive and priced in the same currency.
+    if can_be_recorded(ctx, "credit", "", package.amount_kurus)
+        .await
+        .is_err()
+    {
+        return Ok(vec![]);
+    }
+    let Ok(company) = document_company(ctx, "credit", "").await else {
+        return Ok(vec![]);
+    };
+    methods(ctx, &company, package.currency, package.amount_kurus, true).await
+}
+
+/// Providers that can finish here. A till can show a QR for a page,
+/// but cannot give bank instructions. A trial can settle locally.
+pub async fn methods(
+    ctx: &Ctx,
+    company: &str,
+    currency: &str,
+    amount: i64,
+    transfer: bool,
+) -> Result<Vec<&'static str>> {
+    let enabled = rows::enabled_kinds(ctx.handle()).await?;
+    let mut check = ProviderCheck {
+        enabled: Some(&enabled),
+        places: None,
+    };
+    let mut offered = Vec::new();
+    for kind in ["demo", "transfer", "paytr"] {
+        if !enabled.iter().any(|e| e == kind)
+            || check.check(ctx, kind, currency, amount).await.is_err()
+        {
+            continue;
+        }
+        match kind {
+            "transfer"
+                if !transfer || transfer_iban(ctx, kind, company, currency).await.is_err() =>
+            {
+                continue;
+            }
+            "paytr"
+                if payer_page(ctx, "").is_none()
+                    || crate::providers::paytr(
+                        ctx.handle(),
+                        xlarge_platform::egress::current(),
+                    )
+                    .await
+                    .is_err() =>
+            {
+                continue;
+            }
+            _ => offered.push(kind),
+        }
+    }
+    Ok(offered)
+}
+
+pub async fn ticket_methods(ctx: &Ctx, currency: &str, amount: i64) -> Result<Vec<&'static str>> {
+    if !ctx.workspace_has("payment") || ask_before_the_money(ctx, "event").is_err() {
+        return Ok(vec![]);
+    }
+    // The seat is held for minutes. Only Demo finishes on this form.
+    Ok(
+        if ProviderCheck::default()
+            .check(ctx, "demo", currency, amount)
+            .await
+            .is_ok()
+        {
+            vec!["demo"]
+        } else {
+            vec![]
+        },
+    )
+}
+
+fn payer_page(ctx: &Ctx, link: &str) -> Option<String> {
+    let page = crate::settings::address_at(ctx, &format!("/pay/{link}"))?;
+    let address = page
+        .strip_prefix("https://")
+        .or_else(|| page.strip_prefix("http://"))?;
+    if address.starts_with('/') || address.chars().any(char::is_whitespace) {
+        return None;
+    }
+    Some(page)
+}
+
+/// The saved account and reference or the workspace's own payer page.
+pub async fn instructions(ctx: &Ctx, id: &str) -> Result<Option<String>> {
+    let payment = load(ctx.handle(), id).await?;
+    if payment.state != "pending" {
+        return Ok(None);
+    }
+    match payment.provider.as_str() {
+        "transfer" => {
+            let note = notice(ctx, id).await?;
+            let places =
+                xlarge_module_sales::published::places_of(ctx.handle(), &note.currency).await?;
+            let amount = decimal_of(note.amount_kurus, i64::from(places))?;
+            Ok(Some(format!(
+                "{amount} {} · {} · {}",
+                note.currency, note.iban, note.reference
+            )))
+        }
+        "paytr" => Ok(payer_page(ctx, &opened(ctx, id).await?.link)),
+        _ => Ok(None),
+    }
+}
+
+async fn transfer_iban(
+    ctx: &Ctx,
+    kind: &str,
+    company: &str,
+    currency: &str,
+) -> Result<Option<String>> {
+    if kind == "transfer" {
+        crate::settings::iban_for(ctx.handle(), company, currency)
+            .await
+            .map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// Release a failed cart payment together with the quote it held.
+pub fn release_failed_cart<'a>(
+    ctx: &Ctx,
+    write: Guarded<'a>,
+    payment: &str,
+    cart: &str,
+) -> Guarded<'a> {
+    let (open, companies) = bound(ctx.handle());
+    write.and(format!(
+        "LET $removed = (DELETE type::record('payment_transaction', $failed)
+            WHERE state = 'failed' AND document_kind = 'cart' AND document_id = $failed_cart
+                {READ_AND} RETURN BEFORE);
+         IF array::len($removed) = 0 {{ THROW '{{\"code\":\"payment.cannot_move\",\"field\":\"state\"}}' }}"
+    ))
+    .bind("xl_open", open)
+    .bind("xl_companies", companies)
+    .bind("failed", payment)
+    .bind("failed_cart", cart)
+}
+
+/// Attach a quote to an earlier attempt only at the original amount.
+pub async fn adopt_cart(
+    ctx: &Ctx,
+    write: Guarded<'_>,
+    id: &str,
+    cart: &str,
+    amount: i64,
+    currency: &str,
+) -> Result<()> {
+    let (open, companies) = bound(ctx.handle());
+    write
+        .and(format!(
+            r#"IF array::len(SELECT id FROM type::record('payment_transaction', $earlier)
+        WHERE document_kind = 'cart' AND document_id = $document
+          AND amount_kurus = $amount AND currency = $currency
+          AND (state = 'pending' OR ({CAN_FINISH})) {READ_AND}) = 0 {{
+        THROW '{{"code":"payment.cannot_move","field":"state"}}'
+    }}"#
+        ))
+        .bind("earlier", id)
+        .bind("document", cart)
+        .bind("amount", amount)
+        .bind("currency", currency)
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .run()
+        .await?;
+    Ok(())
+}
+
+/// Commit a cart's quote in the same transaction as its new attempt.
+/// The quote uses the attempt key as its payment reference.
+pub async fn begin_cart(
+    ctx: &Ctx,
+    provider: &str,
+    cart: &str,
+    amount_kurus: i64,
+    currency: &str,
+    key: &str,
+    quote: Guarded<'_>,
+) -> Result<Attempt> {
+    begin_with_key(
+        ctx,
+        provider,
+        Document {
+            attach: Some(quote),
+            ..Document::of("cart", cart)
+        },
+        amount_kurus,
+        currency,
+        Some(key),
+    )
+    .await
+}
+
+/// The booth form collects Demo here and has the payer fields for iyzico.
+pub async fn booth_methods(ctx: &Ctx, currency: &str, amount: i64) -> Result<Vec<&'static str>> {
+    if !ctx.workspace_has("payment") || ask_before_the_money(ctx, "event_booth").is_err() {
+        return Ok(vec![]);
+    }
+    let mut kinds = ticket_methods(ctx, currency, amount).await?;
+    if ProviderCheck::default()
+        .check(ctx, "iyzico", currency, amount)
+        .await
+        .is_ok()
+        && crate::settings::open_keys(ctx.handle()).await?.is_some()
+    {
+        kinds.push("iyzico");
+    }
+    Ok(kinds)
+}
+
+/// A transfer visible to the person confirming it.
+pub async fn pending_booth_transfer(ctx: &Ctx, id: &str) -> Result<Option<String>> {
+    let row = settled(ctx.handle(), id).await?;
+    Ok(
+        (row.provider == "transfer"
+            && row.document_kind == "event_booth"
+            && row.state == "pending")
+            .then_some(row.document_id),
+    )
 }
 
 async fn begin_with_key(
@@ -179,25 +504,9 @@ async fn begin_with_key(
     }
     let kind = kind_of(provider)?;
     let currency = currency.trim().to_ascii_uppercase();
-    // The provider box is not `Send`. Drop it before the next await.
-    if !provider_for(kind)?.allows(&currency) {
-        return Err(AppError::new("payment.currency").on_field("currency"));
-    }
-    // A card provider takes the currencies its own document names. A demo and
-    // a transfer send nothing to one.
-    if !matches!(kind, "demo" | "transfer") {
-        let places = xlarge_module_sales::published::places_of(ctx.handle(), &currency).await?;
-        crate::units::taken(kind, &currency, places)?;
-    }
-    if amount_kurus <= 0 {
-        return Err(AppError::new("payment.refund_state").on_field("amountKurus"));
-    }
-    if !enabled(ctx.handle(), kind).await? {
-        return Err(AppError::new("payment.provider_off").on_field("kind"));
-    }
-    if kind == "demo" && !xlarge_platform::plan::trial_is_open(ctx).await? {
-        return Err(AppError::new("payment.demo_live"));
-    }
+    ProviderCheck::default()
+        .check(ctx, kind, &currency, amount_kurus)
+        .await?;
     can_be_recorded(ctx, document_kind, document_id, amount_kurus).await?;
     let id = key.map(str::to_string).unwrap_or_else(ids::new_id);
     // Whoever has the link has the payer's page, so no other id leads to it.
@@ -211,28 +520,29 @@ async fn begin_with_key(
         None => document_company(ctx, document_kind, document_id).await?,
     };
     let company = xlarge_platform::company::write_company(ctx.handle(), Some(&company))?;
-    let (reference, iban) = if kind == "transfer" {
-        let iban = crate::settings::iban_for(ctx.handle(), &company, &currency).await?;
-        (short_reference(&id), iban)
-    } else {
-        (String::new(), String::new())
-    };
+    let (reference, iban) =
+        if let Some(iban) = transfer_iban(ctx, kind, &company, &currency).await? {
+            (short_reference(&id), iban)
+        } else {
+            (String::new(), String::new())
+        };
     let fee_profile = fee_profile_of(ctx.handle(), kind).await?;
     // The document check above can miss a row another begin is inserting.
     // The pause is only on in a test, so two of them meet the unique index.
     overlap().await;
-    let inserted = ctx
-        .handle()
-        .guarded(
-            "CREATE type::record('payment_transaction', $id) SET
+    let create = "CREATE type::record('payment_transaction', $id) SET
                  state = 'pending', amount_kurus = $amount, fee_kurus = 0,
                  refunded_kurus = 0, currency = $currency, provider = $provider,
                  document_kind = $document_kind, document_id = $document_id,
                  company = type::record('company', $company), link = $link,
                  fee_profile = IF $fee_profile = '' THEN NONE ELSE $fee_profile END,
                  reference = IF $reference = '' THEN NONE ELSE $reference END,
-                 iban = IF $iban = '' THEN NONE ELSE $iban END",
-        )
+                 iban = IF $iban = '' THEN NONE ELSE $iban END";
+    let write = match document.attach {
+        Some(write) => write.and(create),
+        None => ctx.handle().guarded(create),
+    };
+    let inserted = write
         .bind("id", id.clone())
         .bind("amount", amount_kurus)
         .bind("currency", currency)
@@ -297,8 +607,17 @@ pub fn ask_before_the_money(ctx: &Ctx, kind: &str) -> Result<()> {
 /// is charged: the money cannot be taken for an invoice that cannot be
 /// issued. Any other document has its invoice already, or needs none.
 async fn invoice_needs(ctx: &Ctx, kind: &str, id: &str, amount_kurus: i64) -> Result<()> {
+    if kind == "invoice" {
+        return links::check_invoice(ctx, id).await;
+    }
     if kind != "order" {
         return Ok(());
+    }
+    if xlarge_module_sales::published::order_to_deliver(ctx.handle(), id)
+        .await?
+        .is_some_and(|o| o.state == "cancelled")
+    {
+        return Err(AppError::new("payment.order_cancelled"));
     }
     xlarge_module_invoice::published::check_down_payment(ctx, id, amount_kurus).await
 }
@@ -397,6 +716,8 @@ pub async fn collect(ctx: &Ctx, id: &str) -> Result<Attempt> {
         .guarded(
             "UPDATE type::record('payment_transaction', $id) SET
                  state = $state, fee_kurus = $fee,
+                 unrecorded = IF $state = 'done' AND document_kind = 'event' THEN 'payment.ticket_unconfirmed'
+                     ELSE IF $state = 'done' AND document_kind = 'event_booth' THEN 'payment.booth_unconfirmed' ELSE unrecorded END,
                  done_on = IF $state = 'done' THEN $day ELSE done_on END,
                  advance_due = IF $state = 'done' AND document_kind = 'order' THEN true ELSE NONE END,
                  version = version + 1 WHERE state = 'pending'",
@@ -424,6 +745,25 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> Result<Attempt> {
     if attempt.provider == "transfer" && attempt.state == "done" {
         return finish(ctx, &attempt.id).await;
     }
+    // The request stays closed. Record receipt on that same row so a retry
+    // cannot apply it to a replacement or reopen a person's decision.
+    if attempt.provider == "transfer" && attempt.state == "failed" {
+        let (open, companies) = bound(ctx.handle());
+        ctx.handle()
+            .guarded(format!(
+                "UPDATE type::record('payment_transaction', $id) SET
+                 done_on = $day, unrecorded = 'payment.transfer_retired', version += 1
+             WHERE provider = 'transfer' AND state = 'failed' AND dealt_at = NONE
+               AND unrecorded = NONE {READ_AND}"
+            ))
+            .bind("id", &attempt.id)
+            .bind("day", ctx.today().to_string())
+            .bind("xl_open", open)
+            .bind("xl_companies", companies)
+            .run()
+            .await?;
+        return load(ctx.handle(), &attempt.id).await;
+    }
     if attempt.provider != "transfer" || attempt.state != "pending" {
         return Err(AppError::new("payment.cannot_move").on_field("state"));
     }
@@ -442,10 +782,16 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> Result<Attempt> {
     invoice_needs(ctx, &row.document_kind, &row.document_id, row.amount_kurus).await?;
     ctx.handle()
         .guarded(
-            "UPDATE type::record('payment_transaction', $id) SET
+            r#"LET $confirmed = (UPDATE type::record('payment_transaction', $id) SET
                  state = 'done', done_on = $day,
+                 unrecorded = IF document_kind = 'event' THEN 'payment.ticket_unconfirmed'
+                     ELSE IF document_kind = 'event_booth' THEN 'payment.booth_unconfirmed' ELSE unrecorded END,
                  advance_due = IF document_kind = 'order' THEN true ELSE NONE END,
-                 version = version + 1 WHERE state = 'pending'",
+                 version = version + 1 WHERE state = 'pending'
+                   RETURN VALUE id);
+              IF array::len($confirmed) = 0 AND type::record('payment_transaction',$id).state != 'done' {
+                  THROW '{"code":"payment.cannot_move","field":"state"}'
+              }"#,
         )
         .bind("id", attempt.id.clone())
         .bind("day", day)
@@ -501,7 +847,7 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
             xlarge_module_invoice::published::invoice_to_pay(ctx.handle(), &row.document_id)
                 .await?,
         ),
-        ("order", Some(payment)) if !payment.is_empty() => {
+        ("order" | "quote", Some(payment)) if !payment.is_empty() => {
             Some(xlarge_module_invoice::published::invoice_of_payment(ctx.handle(), payment).await?)
         }
         _ => None,
@@ -743,6 +1089,13 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
                 false
             }
         },
+        "quote" => match orders::place_quote(ctx, &row, posted).await {
+            Ok(marked) => marked,
+            Err(err) => {
+                mark_unrecorded(ctx, &row, err).await?;
+                false
+            }
+        },
         "order" if row.advance_due != Some(false) => settle_or_mark(ctx, &row, posted).await?,
         _ => false,
     };
@@ -785,7 +1138,10 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
 async fn settle_or_mark(ctx: &Ctx, row: &Settled, posted: bool) -> Result<bool> {
     let invoice = match settle_the_order(ctx, row).await {
         Ok(invoice) => invoice,
-        Err(refused) => {
+        Err(mut refused) => {
+            if refused.code == "sales.order_cancelled" {
+                refused = AppError::new("payment.order_cancelled");
+            }
             let failed = (refused.status >= 500).then(|| refused.clone());
             mark_unrecorded(ctx, row, refused).await?;
             return failed.map_or(Ok(false), Err);
@@ -828,6 +1184,9 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<String> {
     }
     let order =
         xlarge_module_sales::published::order_prepay(ctx.handle(), &row.document_id).await?;
+    if order.state == "cancelled" {
+        return Err(AppError::new("payment.order_cancelled"));
+    }
     if !row.currency.eq_ignore_ascii_case(&order.currency) {
         return Err(AppError::new("payment.order_currency").on_field("currency"));
     }
@@ -836,9 +1195,22 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<String> {
         &order,
         &row.id,
         row.amount_kurus,
-        |write| require_payment(write, &row.id, false),
+        |write| {
+            xlarge_module_sales::published::require_active_order(
+                ctx.handle(),
+                require_payment(write, &row.id, false),
+                &order.id,
+            )
+        },
     )
-    .await?;
+    .await
+    .map_err(|err| {
+        if err.code == "sales.order_cancelled" {
+            AppError::new("payment.order_cancelled")
+        } else {
+            err
+        }
+    })?;
     xlarge_module_sales::published::settle_prepayment_checked(ctx, &row.document_id, |write| {
         // For a new advance only the receipt clears the refusal.
         // A concurrent refund or manual decision writes this same row.
@@ -943,7 +1315,7 @@ async fn mark_unrecorded(ctx: &Ctx, row: &Settled, refused: AppError) -> Result<
                  unrecorded = $code, version = version + 1
              WHERE {CAN_FINISH} AND (invoice_payment ?? '') = ''
                    AND (unrecorded ?? '') != $code
-                   AND (document_kind != 'order' OR version = $seen)
+                   AND (document_kind NOTINSIDE ['order','quote'] OR version = $seen)
              RETURN VALUE record::id(id)"
         ))
         .bind("seen", row.version)
@@ -1028,7 +1400,7 @@ async fn post_the_fee(ctx: &Ctx, row: &Settled, profile: &str) -> bool {
     )
 }
 
-pub(super) async fn existing_document(
+pub(crate) async fn existing_document(
     handle: &Handle,
     kind: &str,
     id: &str,
@@ -1039,7 +1411,7 @@ pub(super) async fn existing_document(
         .conn()
         .query(format!(
             "SELECT VALUE record::id(id) FROM payment_transaction
-             WHERE document_kind = $kind AND document_id = $id {READ_AND} ORDER BY id LIMIT 1"
+             WHERE document_kind = $kind AND document_id = $id AND ($kind != 'invoice' OR state='pending') {READ_AND} ORDER BY id LIMIT 1"
         ))
         .bind(("kind", kind.to_string()))
         .bind(("id", id.to_string()))

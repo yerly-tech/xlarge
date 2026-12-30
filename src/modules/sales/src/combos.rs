@@ -121,7 +121,7 @@ pub async fn add_quote(ctx: &Ctx, input: AddCombo) -> Result<Quote> {
 
 /// The same lines on a draft order.
 pub async fn add_order(ctx: &Ctx, input: AddCombo) -> Result<Order> {
-    let order = orders::get(ctx.handle(), &input.id).await?;
+    let order = orders::get(ctx, &input.id).await?;
     let chosen = parts(
         ctx,
         &input.combo,
@@ -133,7 +133,7 @@ pub async fn add_order(ctx: &Ctx, input: AddCombo) -> Result<Order> {
     for part in &chosen {
         orders::add_line(ctx, line(&order.row.id, part)).await?;
     }
-    orders::get(ctx.handle(), &order.row.id).await
+    orders::get(ctx, &order.row.id).await
 }
 
 pub fn definitions() -> Vec<ActionDef> {

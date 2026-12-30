@@ -50,6 +50,13 @@ pub struct PayAnswer {
 /// exists; the money is for `company`, the till's. `read` does not ask the
 /// provider. `pull` asks, and a paid attempt stays paid.
 pub trait OnlinePay: Send + Sync {
+    fn available<'a>(
+        &'a self,
+        ctx: &'a Ctx,
+        currency: &'a str,
+        amount: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>>;
+
     /// Recheck the payment when the goods leave the shelf.
     fn require_payment<'a>(&self, write: Guarded<'a>, payment: &str) -> Guarded<'a>;
 
@@ -208,6 +215,20 @@ async fn mark(ctx: &Ctx, sale: &str, state: &str) -> Result<()> {
 /// till's, and its goods leave the shelf.
 fn may_ask_for_money(ctx: &Ctx) -> Result<()> {
     ctx.ask_before_the_money("pos.open_pay_link", &["payment", "pos", "stock"])
+}
+
+pub(crate) async fn available(ctx: &Ctx, sale: &Sale) -> Result<bool> {
+    if payable(ctx).is_err()
+        || may_ask_for_money(ctx).is_err()
+        || !sale.draft
+        || sale.row.lines.is_empty()
+    {
+        return Ok(false);
+    }
+    let (currency, places) = counter::currency(ctx).await?;
+    port()?
+        .available(ctx, &currency, kurus(sale.due, places)?)
+        .await
 }
 
 pub(crate) fn payable(ctx: &Ctx) -> Result<()> {
@@ -374,11 +395,15 @@ pub async fn show(ctx: &Ctx, sale: &mut Sale) -> Result<()> {
         sale.can_settle |= sale.paid_by.is_some();
         return Ok(());
     }
+    sale.pay_open = true;
+    // A trial is settled here at the counter. Only a payer page has a QR.
+    if !row.link.starts_with("https://") && !row.link.starts_with("http://") {
+        return Ok(());
+    }
     sale.pay_link.clone_from(&row.link);
     sale.pay_qr = xlarge_platform::report::qr_svg(&row.link)
         .ok()
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .unwrap_or_default();
-    sale.pay_open = true;
     Ok(())
 }

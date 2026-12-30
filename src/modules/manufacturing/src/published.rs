@@ -7,6 +7,7 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
@@ -126,6 +127,9 @@ pub async fn named_on_item(handle: &Handle, user: &str, item: &str) -> Result<bo
 /// Read from the staff card's hand-entered rate. None when no rate is in
 /// force. This is not the work centre's rate, and completing an order does
 /// not add it to the conversion cost: that sum was not decided (spec 178).
-pub async fn person_hour_cost(handle: &Handle, employee: &str, on: &str) -> Result<Option<i64>> {
-    xlarge_module_employees::published::hour_cost(handle, employee, on).await
+pub async fn person_hour_cost(ctx: &Ctx, employee: &str, on: &str) -> Result<Option<i64>> {
+    if !ctx.workspace_keeps_records("employees").await? {
+        return Ok(None);
+    }
+    xlarge_module_employees::published::hour_cost(ctx.handle(), employee, on).await
 }

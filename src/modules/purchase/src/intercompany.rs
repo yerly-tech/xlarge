@@ -500,22 +500,16 @@ async fn lines_of(handle: &Handle, id: &str) -> Result<Vec<StoredLine>> {
 }
 
 /// The bill for this source, across companies. The issuer need not belong
-/// to B. The company wall is on [`get`] and [`post`]. A workspace that never
-/// turned purchase on has no such table, and so no bill.
+/// to B. The company wall is on [`get`] and [`post`].
 async fn find_by_source(handle: &Handle, source: &str) -> Result<Option<StoredBill>> {
-    let found: Vec<StoredBill> = match handle
+    let found: Vec<StoredBill> = handle
         .conn()
         .query(format!(
             "SELECT {FIELDS} FROM intercompany_bill WHERE source = $source LIMIT 1"
         ))
         .bind(("source", source.to_string()))
         .await
-        .and_then(|mut response| response.take(0))
-    {
-        Ok(found) => found,
-        Err(err) if err.to_string().contains("does not exist") => return Ok(None),
-        Err(err) => return Err(err.into()),
-    };
+        .and_then(|mut response| response.take(0))?;
     Ok(found.into_iter().next())
 }
 

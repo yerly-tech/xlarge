@@ -107,7 +107,7 @@ pub async fn pay(ctx: &Ctx, input: IntercompanyPay) -> Result<IntercompanyPaymen
     if paid_on > ctx.today().to_string() {
         return Err(AppError::new("purchase.paid_in_the_future").on_field("paidOn"));
     }
-    if month_closed(ctx, &paid_on).await? {
+    if crate::payments::month_closed(ctx, &paid_on).await? {
         return Err(AppError::new("purchase.month_closed")
             .with("period", paid_on[..7].to_string())
             .on_field("paidOn"));
@@ -228,13 +228,4 @@ fn day(text: &str) -> Result<String> {
     chrono::NaiveDate::parse_from_str(text.trim(), "%Y-%m-%d")
         .map(|day| day.format("%Y-%m-%d").to_string())
         .map_err(|_| AppError::new("purchase.bad_day").on_field("paidOn"))
-}
-
-/// Whether the ledger has closed the month of this day. With no ledger, no
-/// month is closed.
-async fn month_closed(ctx: &Ctx, day: &str) -> Result<bool> {
-    if !ctx.workspace_has("accounting") || day.len() < 7 {
-        return Ok(false);
-    }
-    xlarge_module_accounting::published::month_is_closed(ctx.handle(), &day[..7]).await
 }

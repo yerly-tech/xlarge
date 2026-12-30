@@ -10,6 +10,11 @@ action = "repair.orders"
 key = "orders"
 page_size = 50
 
+[[reads]]
+action = "repair.orders"
+key = "canOpen"
+with = { checkShelf = true }
+
 [[components]]
 id = "root"
 type = "Card"
@@ -17,6 +22,7 @@ title = "repair.title.orders"
 
 [[components]]
 id = "open"
+when = "/canOpen"
 type = "Form"
 parent = "root"
 dialog = true

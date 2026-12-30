@@ -283,7 +283,7 @@
 "pos.action.settle_pay" = "Ödeme geldi"
 "pos.field.pay_link" = "Ödeme bağı"
 "pos.pay_not_wired" = "Çevrimiçi ödeme bağlı değil."
-"pos.pay_off" = "Ödeme bağı için ödemeleri açın."
+"pos.pay_off" = "Bu çalışma alanı ödeme almıyor."
 "pos.pay_amount" = "Ödeme bağı satışın tutarıyla uyuşmuyor."
 "pos.pay_none" = "Bu satışın ödeme bağı yok."
 "pos.pay_cancelled" = "Ödeme bağı iptal edildi. Satış açık kalır."

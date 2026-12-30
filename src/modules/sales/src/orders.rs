@@ -19,8 +19,10 @@ pub use read::{get, list, of_quote};
 pub use state::{cancel, confirm, settle_prepayment, settle_prepayment_checked};
 pub use write::{add_line, create, from_quote, line, remove_line, update, update_line};
 
-pub(crate) use read::lines_of;
-pub(crate) use write::{add_lines, create_with_id, prepare_line, required_vat, the_series};
+pub(crate) use read::{lines_of, priced};
+pub(crate) use write::{
+    add_lines, create_with_id, lines_added, prepare_line, required_vat, the_series,
+};
 
 /// The order number series: SIP-2026-0001, counted again each year.
 pub const SERIES: &str = "sales.order";

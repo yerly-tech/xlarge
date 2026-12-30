@@ -10,7 +10,7 @@ Abonelik, bir müşterinin bir ürünü belirli bir fiyattan her ay ya da her y�
 
 ## Nasıl yapılır
 1. Menüde **Ticari** altında **Abonelikler**'i açın ve **Yeni abonelik**'e tıklayın.
-2. **Müşteri**, **Ürün** ve **Miktar** seçin; **Birim fiyat** ve **KDV** girin.
+2. **Müşteri** (yalnızca tedarikçi olanlar görünmez), **Ürün** ve **Miktar** seçin; **Birim fiyat** ve **KDV** girin.
 3. **Her** alanında **Ay** ya da **Yıl** seçin, **İlk gün**'ü girin ve **Yeni abonelik**'e tıklayın. ABO-2026-0001 gibi numaralı bir taslak oluşur.
 4. Aboneliği listeden açın ve **Başlat**'a tıklayın.
 5. Bir dönemin siparişini gününü beklemeden yazmak için **Sıradaki siparişi şimdi yaz**'a tıklayın.

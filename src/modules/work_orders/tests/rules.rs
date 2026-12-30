@@ -589,6 +589,9 @@ async fn a_person_s_open_jobs_are_on_their_card_and_quality_names_a_job() -> Res
         .map(|row| row["title"].as_str().expect("a title"))
         .collect();
     assert_eq!(titles, ["Inspect"]);
+    xlarge_platform::entitlement::revoke(&ready.db, "acme", "employees").await?;
+    let off = Ctx::system(&ready.db, &Store::in_memory(), "acme").await?;
+    assert_eq!(jobs::of_card(&off, &card.id).await?, shown);
 
     let found = xlarge_module_quality::issues::open_nonconformity(
         &ready.manager,

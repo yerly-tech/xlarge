@@ -36,7 +36,7 @@ impl Advance {
     }
 
     async fn change_currency(&self, currency: &str) -> Result<()> {
-        let row = orders::get(self.ctx.handle(), &self.order).await?.row;
+        let row = orders::get(&self.ctx, &self.order).await?.row;
         orders::update(
             &self.ctx,
             orders::OrderChange {
@@ -62,10 +62,7 @@ async fn refund_after_confirmation_records_the_receipt_and_the_refund() -> Resul
                 .await
                 .is_none()
         );
-        assert_eq!(
-            orders::get(a.ctx.handle(), &a.order).await?.row.state,
-            "confirmed"
-        );
+        assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
         engine::refund(&a.ctx, &a.id, given).await?;
         engine::paytr_ask(&a.ctx).await?;
         let bill = a.invoice().await?;
@@ -121,7 +118,7 @@ async fn a_changed_order_currency_waits_for_correction_or_a_full_refund() -> Res
         a.confirm().await?;
         a.waiting("payment.order_currency").await?;
         let h = a.ctx.handle();
-        assert_eq!(orders::get(h, &a.order).await?.row.state, "draft");
+        assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
         let ids: Vec<String> = h
             .conn()
             .query("SELECT VALUE record::id(id) FROM invoice")
@@ -311,7 +308,7 @@ async fn the_whole_given_back_before_the_order_is_confirmed_leaves_a_draft() -> 
         .check()?;
     let given = engine::refund(&a.ctx, &a.id, 3600).await?;
     assert_eq!(given.state, "refunded");
-    assert_eq!(orders::get(h, &a.order).await?.row.state, "draft");
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
     let ids: Vec<String> = h
         .conn()
         .query("SELECT VALUE record::id(id) FROM invoice")

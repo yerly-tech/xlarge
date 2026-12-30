@@ -177,7 +177,7 @@ async fn cash_rounding_and_an_incoterm() -> Result<()> {
     assert_eq!(plain.gross, d("10.02"));
     assert_eq!(plain.row.rounding, d("0"));
     assert!(
-        posting::to_post(&world.handle, "Europe/Istanbul")
+        posting::to_post(&world.ctx, "Europe/Istanbul")
             .await?
             .iter()
             .all(|document| !document.document.starts_with("rounding:"))
@@ -295,7 +295,7 @@ async fn cash_rounding_and_an_incoterm() -> Result<()> {
     assert_eq!(down.open, d("10.00"));
     assert_eq!(down.row.incoterm.as_deref(), Some("EXW"));
 
-    let posted = posting::to_post(&world.handle, "Europe/Istanbul").await?;
+    let posted = posting::to_post(&world.ctx, "Europe/Istanbul").await?;
     let sale = posted
         .iter()
         .find(|document| document.document == format!("invoice:{}", down.row.id))
@@ -342,7 +342,7 @@ async fn cash_rounding_and_an_incoterm() -> Result<()> {
         ),
         "{xml}"
     );
-    let sheet = invoices::sheet(&world.handle, &down.row.id, None).await?;
+    let sheet = invoices::sheet(&world.ctx, &down.row.id, None).await?;
     assert!(
         sheet.to_string().contains("invoice.field.rounding"),
         "{sheet}"
@@ -393,7 +393,7 @@ async fn cash_rounding_and_an_incoterm() -> Result<()> {
     assert_eq!(exact.row.rounding, d("0"));
     assert_eq!(exact.gross, d("10.02"));
     assert!(
-        posting::to_post(&world.handle, "Europe/Istanbul")
+        posting::to_post(&world.ctx, "Europe/Istanbul")
             .await?
             .iter()
             .all(|document| document.document != format!("rounding:{}", exact.row.id))
@@ -412,7 +412,7 @@ async fn cash_rounding_and_an_incoterm() -> Result<()> {
     assert_eq!(up.row.rounding, d("0.02"));
     assert_eq!(up.gross, d("10.05"));
     assert_eq!(up.open, d("10.05"));
-    let posted = posting::to_post(&world.handle, "Europe/Istanbul").await?;
+    let posted = posting::to_post(&world.ctx, "Europe/Istanbul").await?;
     let plug = posted
         .iter()
         .find(|document| document.document == format!("rounding:{}", up.row.id))

@@ -344,7 +344,7 @@ pub async fn delete_draft(ctx: &Ctx, at: At) -> Result<()> {
     // A bill an earlier version wrote ahead of the issue is cancelled once the
     // draft is gone (spec 189), and not before: somebody may issue it in that
     // moment, and then it is kept with its bill. A posted bill is left as it is.
-    crate::intercompany::on_cancelled(handle, &found.id)
+    crate::intercompany::on_cancelled(ctx, &found.id)
         .await
         .map(|_| ())
 }

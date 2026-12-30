@@ -49,6 +49,9 @@ async function seed(page: Page, token: string, count: number): Promise<void> {
 }
 
 test("a full page of rows renders and stays responsive", async ({ page }) => {
+  // Writing the rows takes a slow machine more than the usual 90 seconds.
+  // What is measured below is the page, and its limits stay as they are.
+  test.setTimeout(240_000);
   const token = await signIn(page);
   const text = await labels(page);
   await seed(page, token, PAGE_SIZE);

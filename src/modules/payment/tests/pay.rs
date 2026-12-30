@@ -1,5 +1,5 @@
-//! The pay link (spec 185): one transaction for one document, and one invoice
-//! payment when it is confirmed. A quote records none. A second ask adds none.
+//! Pay links (spec 185). One confirmation records one invoice payment.
+//! A quote waits for its order. A second ask adds nothing.
 
 use rust_decimal::Decimal;
 use serde::Deserialize;
@@ -540,4 +540,92 @@ fn a_demo_pay_link_on_a_quote_and_an_invoice_posts_the_fee_once() -> Result<()> 
         .block_on(demo_link_posts_the_fee_once());
     engine::clear_script();
     ran
+}
+
+#[tokio::test]
+async fn invoice_reopens_for_a_partial_transfer_and_a_refund() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let (handle, owner) = workspace(&db).await?;
+    let invoice = books::one_invoice(&db, "acme", &owner, &handle).await?;
+    settings::save(
+        &owner,
+        Save {
+            kind: "transfer".into(),
+            enabled: true,
+            live: false,
+            api_key: None,
+            secret: None,
+            store_number: None,
+            merchant_salt: None,
+            fee_profile: Some("payment.fee".into()),
+            iban: Some(TRY_IBAN.into()),
+            currency: Some("TRY".into()),
+            version: 0,
+        },
+    )
+    .await?;
+
+    let open = || engine::open_link(&owner, "transfer", "invoice", &invoice.id);
+    let partial = engine::begin(&owner, "transfer", "invoice", &invoice.id, 10000, "TRY").await?;
+    engine::confirm(&owner, &partial.id).await?;
+    let rest = open().await?;
+    assert_eq!(rest.amount_kurus, 110000);
+    engine::confirm(&owner, &rest.id).await?;
+    engine::refund(&owner, &rest.id, rest.amount_kurus).await?;
+    let next = open().await?;
+    assert_eq!(next.amount_kurus, 110000);
+    assert_eq!(next.state, "pending");
+    assert_ne!(next.id, rest.id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_credit_transfer_keeps_its_instructions_after_a_stop() -> Result<()> {
+    use serde_json::json;
+    use xlarge_module_payment::credits::{Buy, buy};
+    let db = Db::in_memory().await?;
+    let (handle, owner) = workspace(&db).await?;
+    xlarge_module_partners::migrate(&handle).await?;
+    settings::save(
+        &owner,
+        Save {
+            kind: "transfer".into(),
+            enabled: true,
+            live: false,
+            api_key: None,
+            secret: None,
+            store_number: None,
+            merchant_salt: None,
+            fee_profile: Some("payment.fee".into()),
+            iban: Some(TRY_IBAN.into()),
+            currency: Some("TRY".into()),
+            version: 0,
+        },
+    )
+    .await?;
+
+    let package = || Buy {
+        credits: 100,
+        provider: "transfer".into(),
+    };
+    assert!(
+        xlarge_platform::db::stopped_after(
+            |body| body.contains("CREATE type::record('payment_transaction'"),
+            buy(&owner, package())
+        )
+        .await
+        .is_none()
+    );
+    let read = xlarge_module_payment::actions::definitions()
+        .into_iter()
+        .find(|def| def.name == "payment.credits")
+        .unwrap();
+    let view = (read.handler)(owner.clone(), json!({})).await?;
+    let shown = view["purchases"][0]["instructions"].as_str().unwrap();
+    assert!(shown.contains(TRY_IBAN));
+    let bought = buy(&owner, package()).await?;
+    let note = engine::notice(&owner, &bought.transaction).await?;
+    let text = bought.instructions.unwrap();
+    assert!(text.contains(TRY_IBAN) && text.contains(&note.reference));
+    Ok(())
 }

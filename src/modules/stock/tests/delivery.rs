@@ -180,7 +180,7 @@ async fn an_order(world: &World, acid: &str) -> Result<Order> {
         )
         .await?;
     }
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     orders::confirm(
         &world.ctx,
         At {
@@ -686,7 +686,7 @@ async fn a_product_kept_without_batches_ships_too() -> Result<()> {
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     let order = orders::confirm(
         &world.ctx,
         At {
@@ -1181,7 +1181,7 @@ async fn what_goods_cost_as_they_go_to_a_customer_and_back_is_told_to_the_books(
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     let order = orders::confirm(
         &world.ctx,
         At {
@@ -1519,7 +1519,7 @@ async fn confirming_reserves_stock_and_a_default_variant_with_none_on_the_shelf(
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     let product = xlarge_module_products::published::by_sku(&world.handle, "PLAIN")
         .await?
         .expect("plain")
@@ -1665,7 +1665,7 @@ async fn the_pick_list_leaves_consignment_on_the_shelf() -> Result<()> {
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     let confirmed = orders::confirm(
         &world.ctx,
         At {
@@ -1843,7 +1843,7 @@ async fn shipping_a_named_size_takes_that_size() -> Result<()> {
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     let confirmed = orders::confirm(
         &world.ctx,
         At {
@@ -1990,7 +1990,7 @@ async fn a_reservation_holds_only_the_ordered_size() -> Result<()> {
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     let confirmed = orders::confirm(
         &world.ctx,
         At {
@@ -2046,7 +2046,7 @@ async fn a_reservation_holds_only_the_ordered_size() -> Result<()> {
         },
     )
     .await?;
-    let named = orders::get(&world.handle, &named.row.id).await?;
+    let named = orders::get(&world.ctx, &named.row.id).await?;
     let named = orders::confirm(
         &world.ctx,
         At {
@@ -2294,7 +2294,7 @@ async fn sized_order(world: &World, sku: &str, variant: Option<&str>, qty: &str)
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     orders::confirm(
         &world.ctx,
         At {

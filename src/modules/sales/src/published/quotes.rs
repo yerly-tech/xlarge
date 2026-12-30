@@ -323,6 +323,8 @@ pub async fn quote_sent(handle: &Handle, id: &str) -> Result<SentQuote> {
 /// that currency writes, and the gross a pay link would ask for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuoteToPay {
+    pub order: Option<String>,
+    pub partner: String,
     pub id: String,
     /// What the payer knows it by: `TKF-2026-0001`, or with its revision.
     pub label: String,
@@ -344,6 +346,8 @@ impl QuoteToPay {
 pub async fn quote_to_pay(handle: &Handle, id: &str) -> Result<QuoteToPay> {
     let quote = crate::actions::get(handle, id).await?;
     Ok(QuoteToPay {
+        order: quote.orders.into_iter().next().map(|order| order.id),
+        partner: quote.row.partner,
         id: quote.row.id,
         label: quote.label,
         currency: quote.row.currency,

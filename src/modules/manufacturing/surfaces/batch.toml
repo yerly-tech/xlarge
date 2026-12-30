@@ -45,7 +45,7 @@ title = "manufacturing.action.record_batch_step"
 submit = "manufacturing.record_batch_step"
 submit_label = "manufacturing.action.record_batch_step"
 version = "/batch/version"
-when = "/batch/open"
+when = "/batch/recordable"
 after = "screen:manufacturing.batch"
 
 [[components]]
@@ -54,8 +54,10 @@ type = "Field"
 parent = "record"
 field = "number"
 label = "manufacturing.field.number"
-input = "number"
-example = "1"
+input = "choice"
+options_at = "/batch/recordable"
+show = "label"
+value = "number"
 checks = ["required"]
 
 [[components]]
@@ -78,7 +80,7 @@ title = "manufacturing.action.verify_batch_step"
 submit = "manufacturing.verify_batch_step"
 submit_label = "manufacturing.action.verify_batch_step"
 version = "/batch/version"
-when = "/batch/open"
+when = "/batch/verifiable"
 after = "screen:manufacturing.batch"
 
 [[components]]
@@ -87,8 +89,10 @@ type = "Field"
 parent = "verify"
 field = "number"
 label = "manufacturing.field.number"
-input = "number"
-example = "1"
+input = "choice"
+options_at = "/batch/verifiable"
+show = "label"
+value = "number"
 checks = ["required"]
 
 [[components]]

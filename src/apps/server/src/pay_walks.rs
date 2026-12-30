@@ -156,7 +156,8 @@ async fn the_owner_pays_a_month_by_card_against_the_fake() {
             .body(axum::body::Body::from(
                 json!({
                     "iyziEventType": "CHECKOUT_FORM_AUTH",
-                    "iyziPaymentId": "pay-1",
+                    "iyziPaymentId": 28157797,
+                    "token": fake.token_for(&conversation_id),
                     "paymentConversationId": conversation_id,
                     "status": "SUCCESS"
                 })
@@ -174,7 +175,8 @@ async fn the_owner_pays_a_month_by_card_against_the_fake() {
             .body(axum::body::Body::from(
                 json!({
                     "iyziEventType": "CHECKOUT_FORM_AUTH",
-                    "iyziPaymentId": "pay-1",
+                    "iyziPaymentId": 28157797,
+                    "token": fake.token_for(&conversation_id),
                     "paymentConversationId": conversation_id,
                     "status": "SUCCESS"
                 })
@@ -184,8 +186,12 @@ async fn the_owner_pays_a_month_by_card_against_the_fake() {
         let response = server.router().oneshot(request).await.expect("a response");
         assert_eq!(response.status().as_u16(), 401, "wrong signature");
 
-        let header =
-            fake.webhook_header("CHECKOUT_FORM_AUTH", "pay-1", &conversation_id, "SUCCESS");
+        let header = fake.webhook_header(
+            "CHECKOUT_FORM_AUTH",
+            "28157797",
+            &conversation_id,
+            "SUCCESS",
+        );
         let request = axum::http::Request::builder()
             .method("POST")
             .uri("/pay/iyzico/webhook")
@@ -194,7 +200,8 @@ async fn the_owner_pays_a_month_by_card_against_the_fake() {
             .body(axum::body::Body::from(
                 json!({
                     "iyziEventType": "CHECKOUT_FORM_AUTH",
-                    "iyziPaymentId": "pay-1",
+                    "iyziPaymentId": 28157797,
+                    "token": fake.token_for(&conversation_id),
                     "paymentConversationId": conversation_id,
                     "status": "SUCCESS"
                 })
@@ -244,7 +251,7 @@ async fn call_back(server: &Fixture, token: &str) -> u16 {
 }
 
 async fn hook(server: &Fixture, fake: &Fake, conversation_id: &str) -> u16 {
-    let header = fake.webhook_header("CHECKOUT_FORM_AUTH", "pay-1", conversation_id, "SUCCESS");
+    let header = fake.webhook_header("CHECKOUT_FORM_AUTH", "28157797", conversation_id, "SUCCESS");
     let request = axum::http::Request::builder()
         .method("POST")
         .uri("/pay/iyzico/webhook")
@@ -253,7 +260,8 @@ async fn hook(server: &Fixture, fake: &Fake, conversation_id: &str) -> u16 {
         .body(axum::body::Body::from(
             json!({
                 "iyziEventType": "CHECKOUT_FORM_AUTH",
-                "iyziPaymentId": "pay-1",
+                "iyziPaymentId": 28157797,
+                "token": fake.token_for(conversation_id),
                 "paymentConversationId": conversation_id,
                 "status": "SUCCESS"
             })

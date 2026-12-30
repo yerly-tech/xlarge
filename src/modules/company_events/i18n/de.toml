@@ -328,7 +328,6 @@
 "company_events.booths.payer_country" = "Land"
 "company_events.booths.payer_zip" = "Postleitzahl"
 "company_events.booths.payer_ip" = "Netzwerkadresse"
-"company_events.booths.transfer" = "Überweisen Sie den Betrag mit dieser Referenz."
 "company_events.booths.payer_needed" = "Eine Kartenzahlung braucht die Angaben des Käufers."
 "audit.action.company_events.add_booth_spot" = "Stand hinzugefügt"
 "audit.kind.event_booth" = "Stand"
@@ -355,3 +354,4 @@
 "erasure.from.booked_at" = "Tag der Buchung"
 "erasure.from.counted_at" = "Tag der Zählung"
 "erasure.from.registered_at" = "Tag der Anmeldung"
+"company_events.booths.cancelled" = "Die Veranstaltung wurde abgesagt. Erstatten Sie eingegangene Überweisungen."

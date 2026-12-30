@@ -412,8 +412,8 @@ fn kind_of(method: &str, back: bool) -> &'static str {
 
 /// Whether the ledger has closed the month of this day. With no ledger, no
 /// month is closed.
-async fn month_closed(ctx: &Ctx, day: &str) -> Result<bool> {
-    if !ctx.workspace_has("accounting") || day.len() < 7 {
+pub(crate) async fn month_closed(ctx: &Ctx, day: &str) -> Result<bool> {
+    if day.len() < 7 || !ctx.workspace_keeps_records("accounting").await? {
         return Ok(false);
     }
     xlarge_module_accounting::published::month_is_closed(ctx.handle(), &day[..7]).await

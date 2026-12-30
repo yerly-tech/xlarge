@@ -14,7 +14,6 @@ use rust_decimal::Decimal;
 use rust_decimal::RoundingStrategy;
 use rust_decimal::prelude::ToPrimitive;
 use xlarge_platform::context::Ctx;
-use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 use crate::model::Line;
@@ -32,7 +31,7 @@ pub const UNKNOWN: &str = "sales.margin.unknown";
 pub trait UnitCost: Send + Sync {
     fn unit_cost<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         product: &'a str,
         places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>>;
@@ -42,12 +41,12 @@ pub trait UnitCost: Send + Sync {
     /// product's cost for every variant.
     fn variant_cost<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         product: &'a str,
         _variant: Option<&'a str>,
         places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
-        self.unit_cost(handle, product, places)
+        self.unit_cost(ctx, product, places)
     }
 }
 
@@ -67,9 +66,9 @@ pub fn is_wired() -> bool {
 }
 
 /// The wired answer, or nothing when the host wired none.
-pub async fn ask(handle: &Handle, product: &str, places: u32) -> Result<Option<i64>> {
+pub async fn ask(ctx: &Ctx, product: &str, places: u32) -> Result<Option<i64>> {
     match PORT.get().copied() {
-        Some(port) => port.unit_cost(handle, product, places).await,
+        Some(port) => port.unit_cost(ctx, product, places).await,
         None => Ok(None),
     }
 }
@@ -79,13 +78,11 @@ struct Wired;
 impl UnitCost for Wired {
     fn unit_cost<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         product: &'a str,
         places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
-        let handle = handle.clone();
-        let product = product.to_string();
-        Box::pin(async move { ask(&handle, &product, places).await })
+        Box::pin(ask(ctx, product, places))
     }
 }
 
@@ -162,7 +159,7 @@ pub async fn fill_from(
                         Some(known) => *known,
                         None => {
                             let answer = cost
-                                .variant_cost(ctx.handle(), id, line.row.variant.as_deref(), places)
+                                .variant_cost(ctx, id, line.row.variant.as_deref(), places)
                                 .await?;
                             cache.insert(key, answer);
                             answer

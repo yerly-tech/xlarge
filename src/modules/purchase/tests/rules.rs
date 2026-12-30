@@ -565,6 +565,30 @@ async fn a_receipt_in_dollars_is_costed_at_its_own_day_s_rate() -> Result<()> {
     Ok(())
 }
 
+async fn decision_buttons(ctx: &Ctx, id: &str, expected: bool) -> Result<()> {
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/request.toml"))
+        .expect("valid screen");
+    let read = xlarge_module_purchase::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == screen.query.as_ref().expect("registered action").action)
+        .expect("registered action");
+    let value = (read.handler)(ctx.clone(), serde_json::json!({"id":id})).await?;
+    let data = serde_json::json!({"request":value});
+    for id in ["approve", "reject"] {
+        let button = screen
+            .components
+            .iter()
+            .find(|c| c.id == id)
+            .expect("matching component");
+        assert_eq!(
+            data.pointer(button.properties["when"].as_str().expect("text value"))
+                .expect("text value"),
+            expected
+        );
+    }
+    Ok(())
+}
+
 /// A request is more than nought; a manager decides it, never their own and
 /// never a person who is not one; the store prepares, readies and delivers it
 /// in that order, each stamped; an approved request becomes one draft order.
@@ -593,11 +617,14 @@ async fn a_material_request_is_decided_and_delivered_in_order() -> Result<()> {
         id: view.request.id.clone(),
         version: view.request.version,
     };
+    decision_buttons(&world.buyer, &raised.request.id, false).await?;
+    decision_buttons(&world.manager, &raised.request.id, true).await?;
     let refused = requests::approve(&world.buyer, at(&raised))
         .await
         .expect_err("an operator decided");
     assert_eq!(refused.code, "purchase.managers_decide");
     let own = requests::raise(&world.manager, asking("1")).await?;
+    decision_buttons(&world.manager, &own.request.id, false).await?;
     let refused = requests::approve(&world.manager, at(&own))
         .await
         .expect_err("a manager decided their own request");
@@ -608,6 +635,7 @@ async fn a_material_request_is_decided_and_delivered_in_order() -> Result<()> {
         .expect_err("prepared before it was decided");
     assert_eq!(refused.code, "purchase.request_cannot_move");
     let approved = requests::approve(&world.manager, at(&raised)).await?;
+    decision_buttons(&world.manager, &approved.request.id, false).await?;
     assert_eq!(
         approved.request.decided_by.as_deref(),
         Some("manager@example.com")
@@ -2140,6 +2168,32 @@ async fn a_supplier_payment_posts_320_against_the_money_and_a_closed_month_refus
         },
     )
     .await?;
+    xlarge_platform::entitlement::revoke(&world.db, "acme", "accounting").await?;
+    let off = acting_as(&world.db, &world.handle, "buyer@example.com").await?;
+    use xlarge_module_purchase::intercompany_pay::{self, IntercompanyPay};
+    let across = intercompany_pay::pay(
+        &off,
+        IntercompanyPay {
+            invoice: invoice.id.clone(),
+            payer_company: "north".into(),
+            currency: "TRY".into(),
+            bank_account: "one".into(),
+            ledger_account: "102".into(),
+            amount: d("10"),
+            paid_on: today.clone(),
+            reference: None,
+        },
+    )
+    .await;
+    let ordinary = payments::record(&off, pay("10", "cash")).await;
+    assert_eq!(
+        (across.err().map(|e| e.code), ordinary.err().map(|e| e.code)),
+        (
+            Some("purchase.month_closed".into()),
+            Some("purchase.month_closed".into())
+        )
+    );
+    xlarge_platform::entitlement::grant(&world.db, "acme", "accounting", None, None).await?;
     let err = payments::record(&world.buyer, pay("10", "cash"))
         .await
         .expect_err("a closed month");
@@ -3497,7 +3551,8 @@ async fn a_future_bill_is_entered_on_its_day() -> Result<()> {
     use xlarge_module_purchase::bill_hold;
     use xlarge_module_purchase::model::NewSupplierInvoice;
     use xlarge_platform::clock::Clock;
-    let world = ready().await?;
+    let mut world = ready().await?;
+    with_the_books(&mut world).await?;
     world
         .db
         .set_clock(Clock::fixed("2026-11-01T09:00:00Z").expect("a day"));
@@ -3543,6 +3598,14 @@ async fn a_future_bill_is_entered_on_its_day() -> Result<()> {
     world
         .db
         .set_clock(Clock::fixed("2026-12-01T09:00:00Z").expect("the bill's day"));
+    xlarge_module_accounting::autopost::wire(&bill_hold::HELD);
+    xlarge_platform::entitlement::revoke(&world.db, "acme", "purchase").await?;
+    let off = acting_as(&world.db, &world.handle, "buyer@example.com").await?;
+    assert_eq!(
+        xlarge_module_accounting::autopost::run(&off).await?.bills,
+        0
+    );
+    xlarge_platform::entitlement::grant(&world.db, "acme", "purchase", None, None).await?;
     assert_eq!(bill_hold::post_due(&world.buyer).await?, 1);
     assert_eq!(bill_hold::post_due(&world.buyer).await?, 0);
     let shown = orders::get(&world.handle, &order.row.id).await?;
@@ -4178,10 +4241,12 @@ async fn a_service_billed_by_two_people_at_once_keeps_one_bill() -> Result<()> {
     Ok(())
 }
 
-/// The ledger beside purchase, and purchase's answer wired into invoice's
-/// port, as the server mounts them.
+/// The ledger beside purchase, and purchase's answers wired into invoice's
+/// ports, as the server mounts them.
 async fn with_the_books(world: &mut World) -> Result<()> {
     xlarge_module_invoice::purchases::wire(&xlarge_module_purchase::bought::RECEIPTS);
+    // Purchase's own bills, by the name the walks of a shared run wire.
+    xlarge_module_invoice::intercompany::wire(&crate::intercompany_issued::Meanwhile);
     xlarge_platform::entitlement::grant(&world.db, "acme", "accounting", None, None).await?;
     xlarge_platform::entitlement::grant(&world.db, "acme", "invoice", None, None).await?;
     xlarge_module_accounting::migrate(&world.handle).await?;
@@ -4627,5 +4692,67 @@ async fn order_controls_follow_the_lines_and_the_lock() -> Result<()> {
     offered(&world.buyer, &locked.row.id, "unlock", true).await?;
     orders::cancel(&world.buyer, at(&locked)).await?;
     offered(&world.buyer, &locked.row.id, "unlock", false).await?;
+    Ok(())
+}
+
+#[test]
+fn partner_choices_match_the_form() {
+    let source = include_str!("../surfaces/rfq.toml");
+    let screen = xlarge_catalog::SurfaceDef::parse(source).expect("valid screen");
+    let pickers = screen.pickers();
+    let picker = pickers
+        .iter()
+        .find(|p| p.from == "partners.list")
+        .expect("filtered partners");
+    let read = screen
+        .reads
+        .iter()
+        .find(|r| r.key() == picker.key)
+        .expect("picker read");
+    assert_eq!(read.action, picker.from);
+    let args = read.with.as_ref().expect("picker filters");
+    assert_eq!(picker.id, "send_supplier");
+    assert_eq!(args["kind"].as_str(), Some("supplier"));
+    assert_eq!(args["emailRequired"].as_bool(), Some(true));
+    assert!(
+        pickers
+            .iter()
+            .any(|p| p.id == "supplier" && p.from == "partners.suppliers")
+    );
+}
+
+#[tokio::test]
+async fn a_return_keeps_receipt_cost_and_gain_after_purchase_is_off() -> Result<()> {
+    use xlarge_module_invoice::purchases;
+    let mut world = ready().await?;
+    with_the_books(&mut world).await?;
+    let receipt = received_in(&world, "USD", "10", "10").await?;
+    let document = sent_back_at(&world, &receipt, "10", Some("40")).await?;
+    let before = purchases::sent_back(&world.buyer).await?;
+    assert_eq!(
+        before[document.strip_prefix("invoice:").unwrap()],
+        d("3000")
+    );
+    let bought = purchases::ask(&world.buyer, "2000-01-01", "2099-12-31").await?;
+    assert!(bought.is_some());
+    xlarge_platform::entitlement::revoke(&world.db, "acme", "purchase").await?;
+    world.buyer = acting_as(&world.db, &world.handle, "buyer@example.com").await?;
+    assert!(!world.buyer.workspace_has("purchase"));
+    let ran = post_due(&world).await?;
+    assert!(ran.refused.is_empty(), "{ran:?}");
+    let lines = posted_lines(&world.handle, &document).await?;
+    for (account, credit) in [("153", "3000"), ("646", "1000")] {
+        assert!(
+            lines.contains(&(account.into(), d("0"), d(credit), None)),
+            "{lines:?}"
+        );
+    }
+    let again = post_due(&world).await?;
+    assert_eq!((again.posted, again.reversed), (0, 0));
+    assert_eq!(purchases::sent_back(&world.buyer).await?, before);
+    assert_eq!(
+        purchases::ask(&world.buyer, "2000-01-01", "2099-12-31").await?,
+        bought
+    );
     Ok(())
 }

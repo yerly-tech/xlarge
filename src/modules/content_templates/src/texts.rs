@@ -261,34 +261,34 @@ async fn words(ctx: &Ctx, kind: &str, about: &str) -> Result<BTreeMap<String, St
     let handle = ctx.handle();
     let mut words = BTreeMap::new();
     match kind {
-        "partner" => {
+        "partner" if ctx.workspace_keeps_records("partners").await? => {
             if let Some(partner) = xlarge_module_partners::published::by_id(handle, about).await? {
                 words.insert("partner.name".into(), partner.name);
                 words.insert("partner.code".into(), partner.code);
             }
         }
-        "quote" => {
+        "quote" if ctx.workspace_keeps_records("sales").await? => {
             words.extend(
                 xlarge_module_sales::published::quote_words(handle, about)
                     .await?
                     .unwrap_or_default(),
             );
         }
-        "order" => {
+        "order" if ctx.workspace_keeps_records("sales").await? => {
             words.extend(
                 xlarge_module_sales::published::order_words(handle, about)
                     .await?
                     .unwrap_or_default(),
             );
         }
-        "invoice" => {
+        "invoice" if ctx.workspace_keeps_records("invoice").await? => {
             words.extend(
                 xlarge_module_invoice::published::invoice_words(handle, about)
                     .await?
                     .unwrap_or_default(),
             );
         }
-        "sample" => {
+        "sample" if ctx.workspace_keeps_records("lab_samples").await? => {
             // The laboratory's sample, asked through the platform's lookups
             // by name (spec 207 step 1.4): nothing in a build without it.
             #[derive(serde::Deserialize)]
@@ -312,7 +312,7 @@ async fn words(ctx: &Ctx, kind: &str, about: &str) -> Result<BTreeMap<String, St
                 }
             }
         }
-        "person" => {
+        "person" if ctx.workspace_keeps_records("employees").await? => {
             if let Some(card) = xlarge_module_employees::published::card(handle, about).await? {
                 words.insert("person.name".into(), card.name);
             }

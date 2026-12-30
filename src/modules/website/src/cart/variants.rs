@@ -20,14 +20,15 @@ async fn fill_cart_variants(handle: &Handle) -> Result<()> {
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(id) AS id, record::id(listing.product) AS product
-             FROM shop_cart_line WHERE variant = NONE",
+            "SELECT record::id(id) AS id, record::id(cart) AS cart, record::id(listing.product) AS product
+             FROM shop_cart_line WHERE variant = NONE AND cart.payment = NONE AND cart.order_id = NONE",
         )
         .await
         .map_err(AppError::from)?;
     #[derive(Deserialize, SurrealValue)]
     struct Row {
         id: String,
+        cart: String,
         product: Option<String>,
     }
     let rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
@@ -38,18 +39,17 @@ async fn fill_cart_variants(handle: &Handle) -> Result<()> {
         let Some(variant) = products::default_variant(handle, &product).await? else {
             continue;
         };
-        handle
-            .conn()
-            .query(
-                "UPDATE type::record('shop_cart_line', $id) SET
-                     variant = type::record('product_variant', $variant)",
-            )
-            .bind(("id", row.id))
-            .bind(("variant", variant.id))
-            .await
-            .map_err(AppError::from)?
-            .check()
-            .map_err(AppError::from)?;
+        handle.guarded(
+            "LET $changed = (UPDATE type::record('shop_cart', $cart) SET version += 1
+                WHERE payment = NONE AND order_id = NONE RETURN VALUE id);
+             IF array::len($changed) > 0 {
+                 UPDATE type::record('shop_cart_line', $id) SET variant = type::record('product_variant', $variant)
+                 WHERE cart = type::record('shop_cart', $cart) AND variant = NONE;
+             }")
+            .bind("cart", row.cart)
+            .bind("id", row.id)
+            .bind("variant", variant.id)
+            .run().await?;
     }
     Ok(())
 }

@@ -12,7 +12,6 @@ use rust_decimal::Decimal;
 use surrealdb::types::SurrealValue;
 use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
-use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,7 +75,7 @@ pub struct CutoffLine {
 pub trait Cutoff: Send + Sync {
     fn facts<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         line: &'a CutoffLine,
         cutoff: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<CutoffFacts>> + Send + 'a>>;
@@ -92,10 +91,12 @@ pub fn is_wired() -> bool {
     PORT.get().is_some()
 }
 
-async fn facts(handle: &Handle, line: &CutoffLine, cutoff: &str) -> Result<CutoffFacts> {
+async fn facts(ctx: &Ctx, line: &CutoffLine, cutoff: &str) -> Result<CutoffFacts> {
     match PORT.get().copied() {
-        Some(port) => port.facts(handle, line, cutoff).await,
-        None => Err(AppError::new("sales.accrual_facts_unavailable").with("line", line.id.clone())),
+        Some(port) if ctx.workspace_keeps_records("invoice").await? => {
+            port.facts(ctx, line, cutoff).await
+        }
+        _ => Err(AppError::new("sales.accrual_facts_unavailable").with("line", line.id.clone())),
     }
 }
 
@@ -233,7 +234,7 @@ pub async fn orders(ctx: &Ctx, ids: &[String], cutoff: &str) -> Result<Vec<Accru
             );
             let unique = signatures.get(&(row.order.clone(), signature)) == Some(&1);
             let found = facts(
-                handle,
+                ctx,
                 &CutoffLine {
                     id: row.id.clone(),
                     order: row.order.clone(),

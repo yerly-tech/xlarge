@@ -1,0 +1,1 @@
+- A final card decline ends the charge immediately. After 24 hours, an unanswered stored-card charge appears in Payments to review. Check with the provider before charging again.

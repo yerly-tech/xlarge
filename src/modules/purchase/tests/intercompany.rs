@@ -31,6 +31,10 @@ pub(crate) struct World {
 }
 
 pub(crate) async fn ready() -> Result<World> {
+    ready_with_purchase(true).await
+}
+
+pub(crate) async fn ready_with_purchase(purchase: bool) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-11-16T09:00:00Z").expect("an instant"));
@@ -60,8 +64,11 @@ pub(crate) async fn ready() -> Result<World> {
     xlarge_module_sales::actions::seed(&handle).await?;
     xlarge_module_invoice::migrate(&handle).await?;
     xlarge_module_invoice::extend(&handle).await?;
-    xlarge_module_purchase::migrate(&handle).await?;
-    xlarge_module_purchase::seed(&handle).await?;
+    if purchase {
+        xlarge_module_purchase::migrate(&handle).await?;
+        xlarge_module_purchase::seed(&handle).await?;
+        xlarge_platform::entitlement::grant(&db, "acme", "purchase", None, None).await?;
+    }
     invoice_side::wire(&crate::intercompany_issued::Meanwhile);
     xlarge_platform::company_partner::wire(&xlarge_module_invoice::company_partner::MAKER);
 
@@ -739,4 +746,63 @@ pub(crate) async fn lines_of(
         .into_iter()
         .map(|line| (line.account, line.debit, line.credit, line.partner))
         .collect())
+}
+
+#[tokio::test]
+async fn cancelling_after_purchase_is_off_still_settles_the_mirror() -> Result<()> {
+    let world = ready().await?;
+    let south = identity::company_of(&world.handle, "south")
+        .await?
+        .partner
+        .unwrap();
+    xlarge_module_products::actions::create(
+        &world.handle,
+        serde_json::from_value(json!({"sku":"ACID","name":"Acid","unit":"KG"})).unwrap(),
+    )
+    .await?;
+    let draft = issue_to(&world, &south).await?;
+    let posted = issue_to(&world, &south).await?;
+    let draft_id = bill_for(&world.handle, &draft.row.id).await?;
+    let posted_id = bill_for(&world.handle, &posted.row.id).await?;
+    assert_eq!(
+        intercompany::get(world.owner.handle(), &draft_id)
+            .await?
+            .state,
+        "draft"
+    );
+    intercompany::post(
+        &world.owner,
+        At {
+            id: posted_id.clone(),
+            version: 1,
+        },
+    )
+    .await?;
+    xlarge_platform::entitlement::revoke(&world.db, "acme", "purchase").await?;
+    let ctx = Ctx::system(&world.db, &world.files, "acme").await?;
+    assert!(!ctx.workspace_has("purchase"));
+    for (invoice, id, state, warning) in [
+        (draft, draft_id, "cancelled", None),
+        (
+            posted,
+            posted_id,
+            "posted",
+            Some("purchase.intercompany_posted"),
+        ),
+    ] {
+        let answer = invoices::cancel(
+            &ctx,
+            xlarge_module_invoice::model::At {
+                id: invoice.row.id,
+                version: invoice.row.version,
+            },
+        )
+        .await?;
+        assert_eq!(answer.intercompany_warning.as_deref(), warning);
+        assert_eq!(
+            intercompany::get(world.owner.handle(), &id).await?.state,
+            state
+        );
+    }
+    Ok(())
 }

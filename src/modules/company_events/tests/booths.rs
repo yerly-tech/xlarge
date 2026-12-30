@@ -302,7 +302,7 @@ async fn two_bookings_cannot_hold_one_booth_and_a_paid_one_uses_the_engine() -> 
         "company_events.booth_held"
     );
 
-    let page = booths::listed(&handle, &event.row.id)
+    let page = booths::listed(&manager, &event.row.id)
         .await?
         .expect("a page");
     let html = booths::list_html("en", &page, Some("company_events.booths.done"));
@@ -393,9 +393,11 @@ async fn an_abandoned_booth_is_released_and_the_form_asks_for_the_buyer() -> Res
         },
     )
     .await?;
-    let page = booths::listed(&handle, &event.row.id)
+    let mut page = booths::listed(&manager, &event.row.id)
         .await?
         .expect("a page");
+    assert!(page.providers.is_empty());
+    page.providers.push("iyzico");
     let html = booths::list_html("en", &page, None);
     assert!(html.contains("name=\"payer_name\""), "{html}");
     assert!(html.contains("name=\"identity_number\""), "{html}");
@@ -420,5 +422,263 @@ async fn an_abandoned_booth_is_released_and_the_form_asks_for_the_buyer() -> Res
     let again =
         booths::release_before(&manager, handle.now() + chrono::Duration::minutes(1)).await?;
     assert_eq!(again, 0, "a second pass frees nothing");
+    Ok(())
+}
+
+#[tokio::test]
+async fn booths_follow_the_payment_after_it_is_off() -> Result<()> {
+    check_holds(false).await
+}
+
+#[tokio::test]
+async fn booths_keep_an_unreadable_hold_and_process_the_rest() -> Result<()> {
+    check_holds(true).await
+}
+
+async fn check_holds(missing: bool) -> Result<()> {
+    let db = fresh().await?;
+    let handle = workspace(&db, "acme").await?;
+    let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
+    let ctx = demo(&db, "acme").await?;
+    let event = agenda::create(&manager, meeting("Open day")).await?.row.id;
+    let kind = exhibit::add_booth(
+        &manager,
+        NewBooth {
+            id: event.clone(),
+            name: "Hall".into(),
+            price_kurus: 1500,
+            count: 4,
+        },
+    )
+    .await?;
+    let mut ids = Vec::new();
+    for state in ["missing", "done", "failed", "pending"] {
+        if state == "missing" && !missing {
+            continue;
+        }
+        let email = format!("{state}@example.com");
+        let spot = booths::add_spot(
+            &manager,
+            NewBoothSpot {
+                id: event.clone(),
+                booth_type: kind.id.clone(),
+                name: state.into(),
+            },
+        )
+        .await?;
+        let held = booths::claim(&handle, &spot.id, state, &email).await?;
+        let payment = engine::begin(&ctx, "demo", "event_booth", &held.id, 1500, "TRY").await?;
+        handle
+            .guarded("UPDATE type::record('event_booth_booking', $id) SET payment = $payment;")
+            .bind("id", held.id)
+            .bind("payment", payment.id.clone())
+            .run()
+            .await?;
+        if state == "missing" {
+            handle
+                .guarded("DELETE type::record('payment_transaction', $id);")
+                .bind("id", payment.id.clone())
+                .run()
+                .await?;
+            ids.push(spot.id);
+            continue;
+        }
+        if state != "pending" {
+            handle.guarded("UPDATE type::record('payment_transaction', $id) SET state = $state, version += 1;")
+                .bind("id",payment.id.clone()).bind("state",state).run().await?;
+        }
+        assert_eq!(engine::opened(&ctx, &payment.id).await?.state, state);
+        ids.push(spot.id);
+    }
+    xlarge_platform::entitlement::revoke(&db, "acme", "payment").await?;
+    let off = Ctx::system(&db, &Store::in_memory(), "acme").await?;
+    let cutoff = handle.now() + chrono::Duration::hours(1);
+    if missing {
+        let err = booths::release_before(&off, cutoff)
+            .await
+            .expect_err("missing payment");
+        assert_eq!(err.code, "payment.cannot_move");
+    } else {
+        assert_eq!(booths::release_before(&off, cutoff).await?, 1);
+        assert_eq!(booths::release_before(&off, cutoff).await?, 0);
+    }
+    let list = booths::listed(&off, &event)
+        .await?
+        .expect("published event");
+    assert!(list.providers.is_empty());
+    if missing {
+        let id = ids.remove(0);
+        assert_eq!(
+            list.spots
+                .iter()
+                .find(|s| s.id == id)
+                .expect("held booth")
+                .state,
+            "reserved"
+        );
+    }
+    for (id, state) in ids.iter().zip(["booked", "free", "reserved"]) {
+        assert_eq!(
+            list.spots
+                .iter()
+                .find(|s| &s.id == id)
+                .expect("listed booth")
+                .state,
+            state
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancelled_event_refuses_its_booth_transfer() -> Result<()> {
+    let db = fresh().await?;
+    let handle = workspace(&db, "acme").await?;
+    let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
+    let event = agenda::create(&manager, meeting("Open day")).await?.row;
+    let kind = exhibit::add_booth(
+        &manager,
+        NewBooth {
+            id: event.id.clone(),
+            name: "Hall".into(),
+            price_kurus: 1500,
+            count: 1,
+        },
+    )
+    .await?;
+    let spot = booths::add_spot(
+        &manager,
+        NewBoothSpot {
+            id: event.id.clone(),
+            booth_type: kind.id,
+            name: "North".into(),
+        },
+    )
+    .await?;
+    let held = booths::claim(&handle, &spot.id, "One", "one@example.com").await?;
+    handle.guarded("CREATE payment_transaction:held SET document_kind='event_booth',document_id=$booking,provider='transfer',amount_kurus=1500,currency='TRY',link='held';
+        UPDATE type::record('event_booth_booking',$booking) SET payment='held'")
+        .bind("booking",held.id).run().await?;
+    agenda::cancel(
+        &manager,
+        xlarge_module_company_events::model::Cancelling {
+            id: event.id,
+            version: event.version,
+            reason: "Weather".into(),
+        },
+    )
+    .await?;
+    let confirm = async {
+        for hook in xlarge_module_company_events::hooks::definitions() {
+            if hook.action == "payment.confirm"
+                && matches!(hook.when, xlarge_platform::registry::When::Before)
+            {
+                (hook.handler)(manager.clone(), serde_json::json!({"id":"held"}), None).await?;
+            }
+        }
+        engine::confirm(&manager, "held").await
+    };
+    assert_eq!(
+        confirm.await.unwrap_err().code,
+        "company_events.booths.cancelled"
+    );
+    assert_eq!(engine::opened(&manager, "held").await?.state, "pending");
+    Ok(())
+}
+
+#[tokio::test]
+async fn old_booth_transfers_book_only_a_free_spot_after_fifteen_minutes() -> Result<()> {
+    let db = fresh().await?;
+    let handle = workspace(&db, "acme").await?;
+    let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
+    let event = agenda::create(&manager, meeting("Open day")).await?.row.id;
+    let kind = exhibit::add_booth(
+        &manager,
+        NewBooth {
+            id: event.clone(),
+            name: "Hall".into(),
+            price_kurus: 1500,
+            count: 4,
+        },
+    )
+    .await?;
+    let mut ids = vec![];
+    for name in ["confirm", "stop", "refuse", "taken"] {
+        let spot = booths::add_spot(
+            &manager,
+            NewBoothSpot {
+                id: event.clone(),
+                booth_type: kind.id.clone(),
+                name: name.into(),
+            },
+        )
+        .await?;
+        let held = booths::claim(&handle, &spot.id, name, "one@example.com").await?;
+        handle.guarded(
+            "CREATE type::record('payment_transaction', $name) SET document_kind = 'event_booth',
+                 document_id = $booking, provider = 'transfer', amount_kurus = 1500,
+                 currency = 'TRY', link = $name, created_at = <datetime>$opened;
+             UPDATE type::record('event_booth_booking', $booking) SET payment = $name;"
+        )
+        .bind("opened", manager.now())
+        .bind("name", name)
+        .bind("booking", held.id)
+        .run()
+        .await?;
+        ids.push(spot.id);
+    }
+    db.set_clock(Clock::Fixed(manager.now() + chrono::Duration::minutes(15)));
+    assert_eq!(booths::release_abandoned(&manager).await?, 0);
+    engine::confirm(&manager, "stop").await?;
+    handle
+        .guarded("UPDATE payment_transaction:refuse SET state='failed',version+=1")
+        .run()
+        .await?;
+    db.set_clock(Clock::Fixed(manager.now() + chrono::Duration::seconds(1)));
+    assert_eq!(booths::release_abandoned(&manager).await?, 3);
+    booths::claim(&handle, &ids[3], "Another", "two@example.com").await?;
+    db.advance_days(8);
+    let paid = engine::confirm(&manager, "confirm").await?;
+    let hook = xlarge_module_company_events::hooks::definitions()
+        .into_iter()
+        .find(|h| h.name == "company_events.transfer_confirms")
+        .expect("transfer hook");
+    (hook.handler)(
+        manager.clone(),
+        serde_json::json!({}),
+        Some(serde_json::json!(paid)),
+    )
+    .await?;
+    let state = |id: &str| {
+        let id = id.to_owned();
+        let handle = &handle;
+        let event = &event;
+        async move {
+            booths::spots(handle, event)
+                .await
+                .unwrap()
+                .into_iter()
+                .find(|r| r.id == id)
+                .unwrap()
+                .state
+        }
+    };
+    assert_eq!(state(&ids[0]).await, "booked");
+    assert_eq!(state(&ids[1]).await, "booked");
+    assert_eq!(state(&ids[2]).await, "free");
+    assert!(engine::look_at(&manager).await?.is_empty());
+    let taken = engine::confirm(&manager, "taken").await?;
+    let _ = (hook.handler)(
+        manager.clone(),
+        serde_json::json!({}),
+        Some(serde_json::json!(taken)),
+    )
+    .await;
+    assert_eq!(state(&ids[3]).await, "reserved");
+    let review = engine::look_at(&manager).await?;
+    assert_eq!(review.len(), 1);
+    assert_eq!(review[0].order, "taken");
+    assert_eq!(review[0].why, "payment.booth_unconfirmed");
+    assert!(review[0].may_be_dealt_with);
     Ok(())
 }

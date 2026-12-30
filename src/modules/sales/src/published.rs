@@ -15,7 +15,8 @@ pub use crate::delivery_fee::{DeliveryFee, DeliveryPrice};
 pub use crate::levels::{LevelGroup, NamedPartner, groups_html, partner_groups};
 pub use crate::orders::settle_prepayment_checked;
 pub use crate::prepay::{
-    Head as OrderPrepay, checked, minor_of, money_of, prepaid_minor, split_gross,
+    Head as OrderPrepay, checked, minor_of, money_of, prepaid_minor, quote_instructions,
+    split_gross,
 };
 /// What a company set for a person and a month, and that month weighed
 /// against it.
@@ -29,7 +30,7 @@ pub use crate::totals::loyalty_reduction;
 
 pub use drafts::{
     DraftLine, DraftOrder, PricedLine, add_priced_line, cancel_draft, draft_order,
-    draft_order_with_id, priced_lines,
+    draft_order_with_id, lines_added, priced_lines,
 };
 pub use invoicing::{
     LineToInvoice, OrderToInvoice, order_prepay, order_to_invoice, prepayments_due,
@@ -466,7 +467,7 @@ pub async fn order_words(
     handle: &Handle,
     id: &str,
 ) -> Result<Option<std::collections::BTreeMap<String, String>>> {
-    let Ok(order) = crate::orders::get(handle, id).await else {
+    let Ok(order) = crate::orders::priced(handle, id).await else {
         return Ok(None);
     };
     let mut words = std::collections::BTreeMap::new();
@@ -523,7 +524,7 @@ pub async fn named_on_item(handle: &Handle, user: &str, item: &str) -> Result<bo
 
 /// What a sales order is worth before tax (spec 123: a campaign's return).
 pub async fn order_net(handle: &Handle, id: &str) -> Result<Option<Decimal>> {
-    Ok(crate::orders::get(handle, id)
+    Ok(crate::orders::priced(handle, id)
         .await
         .ok()
         .map(|order| order.net))
@@ -535,7 +536,10 @@ pub async fn order_net(handle: &Handle, id: &str) -> Result<Option<Decimal>> {
 pub async fn document_gross(handle: &Handle, kind: &str, id: &str) -> Result<Option<Decimal>> {
     match kind {
         "quote" => Ok(crate::actions::get(handle, id).await.ok().map(|q| q.gross)),
-        "order" => Ok(crate::orders::get(handle, id).await.ok().map(|o| o.gross)),
+        "order" => Ok(crate::orders::priced(handle, id)
+            .await
+            .ok()
+            .map(|o| o.gross)),
         _ => Ok(None),
     }
 }
@@ -550,7 +554,7 @@ pub async fn document_places(handle: &Handle, kind: &str, id: &str) -> Result<Op
             Ok(Some(u32::try_from(quote.places).unwrap_or(2)))
         }
         "order" => {
-            let order = crate::orders::get(handle, id).await?;
+            let order = crate::orders::priced(handle, id).await?;
             Ok(Some(u32::try_from(order.places).unwrap_or(2)))
         }
         _ => Ok(None),
@@ -601,3 +605,5 @@ pub async fn document_company(handle: &Handle, kind: &str, id: &str) -> Result<O
 pub fn loyalty_discount_statement(kind: &str) -> Option<&'static str> {
     crate::actions::loyalty_discount_statement(kind)
 }
+
+pub use crate::prepay::require_active_order;

@@ -10,7 +10,7 @@ Wenn sich die Angaben eines Partners ändern oder Sie nicht mehr mit ihm arbeite
 
 ## So geht es
 1. Suchen Sie den Partner in der Liste **Partner**; Sie können Namen oder Code in das Suchfeld eingeben.
-2. Klicken Sie auf die Zeile; die Seite **Partner** öffnet sich.
+2. Klicken Sie auf die Zeile, um **Partner** zu öffnen, wo bei eingerichtetem Register auf aktiven Karten **Aus dem Firmenregister füllen** erscheint.
 3. Klicken Sie auf den Wert, den Sie korrigieren möchten (zum Beispiel **Name**, **Adresse** oder **Steuernummer**), geben Sie den neuen ein und speichern Sie.
 4. Arbeiten Sie nicht mehr mit dem Partner, klicken Sie auf **Archivieren**. Er verschwindet aus der Liste, bleibt aber erhalten.
 5. Wählen Sie unter der Liste **Archiviert**, drücken Sie **Diese Liste durchsuchen**, öffnen Sie ihn und klicken Sie auf **Wiederherstellen**.
