@@ -244,6 +244,7 @@ pub async fn claim(ctx: &Ctx, id: &str) -> Result<Claim> {
         by_category: by_category(&lines, &currency),
         may_submit: draft && !lines.is_empty(),
         may_decide: row.state == "submitted" && admin && !mine,
+        may_reinvoice: crate::reinvoice::eligible(ctx, &row).is_ok(),
         may_pay: row.state == "approved" && admin,
         sent_back: draft && row.refused_at.is_some(),
         draft,

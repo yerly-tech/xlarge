@@ -15,7 +15,7 @@ Eine normale Buchung erscheint in **VUK** und **TFRS/IFRS**. Eine Anpassung für
 2. Geben Sie das **Datum** ein (leer bedeutet heute) und eine **Beschreibung**.
 3. Wählen Sie **Soll-Konto** und **Haben-Konto** aus dem Kontenplan und geben Sie den **Betrag** ein.
 4. Klicken Sie erneut auf **Buchung erfassen** und dann auf **Ja, fortfahren**. Der Buchungssatz erhält eine Nummer wie YEV-2026-000001.
-5. Öffnen Sie bei einer normalen Buchung den Eintrag unter **VUK**. Klicken Sie auf **Stornieren**. Lassen Sie **Datum** für heute leer. Geben Sie bei einer Ledger-Anpassung den **Grund** an. Nach der Bestätigung entsteht ein neuer Buchungssatz mit vertauschtem Soll und Haben.
+5. Öffnen Sie bei einer normalen Buchung den Eintrag unter **VUK**. Klicken Sie auf **Stornieren**. Lassen Sie **Datum** für heute leer. Der **Grund** ist nur bei einer Ledger-Anpassung Pflicht. Nach der Bestätigung entsteht ein neuer Buchungssatz mit vertauschtem Soll und Haben.
 
 ## Gut zu wissen
 - Ein erfasster Buchungssatz wird nie geändert oder gelöscht; die einzige Korrektur ist das Storno. Jeder Buchungssatz wird nur einmal storniert.

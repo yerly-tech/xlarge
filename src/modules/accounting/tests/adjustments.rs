@@ -273,6 +273,40 @@ async fn a_tfrs_adjustment_and_its_reversal_leave_both_base_entries_untouched() 
     );
     assert!(adjusted.seal.is_some());
 
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/entry.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    let read = registry()?;
+    for (key, allowed, reason) in [
+        (&base, true, false),
+        (&mirror_before.id, false, false),
+        (&id, true, true),
+    ] {
+        let entry = read
+            .call(
+                &world.accountant,
+                "accounting.entry",
+                serde_json::json!({"id": key}),
+            )
+            .await?;
+        let data = serde_json::json!({"entry":entry});
+        for (field, expected) in [("reverse", allowed), ("reason", reason)] {
+            assert_eq!(
+                data.pointer(control(field)["when"].as_str().expect("visibility path")),
+                Some(&serde_json::json!(expected))
+            );
+        }
+    }
+    assert_eq!(control("reason")["checks"], serde_json::json!(["required"]));
     let reversed = registry()?
         .call(
             &world.accountant,
@@ -284,6 +318,14 @@ async fn a_tfrs_adjustment_and_its_reversal_leave_both_base_entries_untouched() 
             }),
         )
         .await?;
+    let entry = read
+        .call(
+            &world.accountant,
+            "accounting.entry",
+            serde_json::json!({"id": id}),
+        )
+        .await?;
+    assert_eq!(entry["reversible"], false);
     let reversal_id = reversed["id"].as_str().expect("reversal id");
     assert_eq!(reversed["ledger"], "TFRS_IFRS");
     assert_eq!(reversed["reverses"], adjusted.number);

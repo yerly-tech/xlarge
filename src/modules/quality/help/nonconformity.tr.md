@@ -13,7 +13,7 @@ Ters giden bir şey olay ya da uygunsuzluk olarak kaydedilir, incelenir ve ne ya
 2. Olay çözüldüyse **Olayı kapat**'a basıp **Yapılan ya da neden** alanını doldurun. İnceleme gerekiyorsa **Uygunsuzluğa yükselt**'e basın.
 3. Doğrudan uygunsuzluk açmak için **Uygunsuzluklar**'da **Yeni uygunsuzluk**'a basın.
 4. Uygunsuzluğun ekranında **Sorumlu**'yu seçin ve **İncelemeye başla**'ya basın.
-5. İş bitince **Kapat ya da iptal et**'e basın, **Sonuç** ve **Yapılan ya da neden**'i yazıp onaylayın.
+5. **Kapat ya da iptal et** altında bir **Sonuç** seçin ve yapılanı veya iptal nedenini yazın.
 
 ## Bilmeniz gerekenler
 - Başarısız bir kontrol için otomatik olarak uygunsuzluk açılır. Bağlı laboratuvar uygulaması şartname dışı sonuç bildirdiğinde de uygunsuzluk açılır. Nedeni **Kaynak** alanında görürsünüz.

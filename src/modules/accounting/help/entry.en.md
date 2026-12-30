@@ -15,7 +15,7 @@ An ordinary entry goes into both **VUK** and **TFRS/IFRS**. You cannot enter an 
 2. Enter the **Day** (left empty, it is today) and a **Description**.
 3. Choose the **Account debited** and the **Account credited** from the chart, and type the **Amount**.
 4. Click **Write an entry** again, then **Yes, go ahead**. The entry goes into the journal with a number like YEV-2026-000001.
-5. For an ordinary entry, open its **VUK** row. Click **Reverse**. Leave **Day** blank for today. Fill in **Why** for a ledger adjustment. Confirm to reverse the debits and credits in a new entry.
+5. For an ordinary entry, open its **VUK** row. Click **Reverse**. Leave **Day** blank for today. **Why** is required only for ledger adjustments. Confirm to reverse the debits and credits in a new entry.
 
 ## Good to know
 - A written entry is never changed or deleted; its only correction is a reversal. An entry is reversed once.

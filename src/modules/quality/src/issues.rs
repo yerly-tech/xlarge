@@ -489,6 +489,35 @@ pub async fn update_nonconformity(ctx: &Ctx, change: NonconformityChange) -> Res
     nonconformity(handle, &found.row.id).await
 }
 
+fn can_step(found: &Nonconformity, from: &str, to: &str) -> bool {
+    match to {
+        "investigating" => found.open,
+        "closed" => found.investigating,
+        _ => from.contains(found.row.state.as_str()) && !found.done,
+    }
+}
+
+fn closing_from(ctx: &Ctx, to: &str) -> Result<&'static str> {
+    let from = match to {
+        "closed" => "investigating",
+        "cancelled" => {
+            if !xlarge_platform::permission::allows_for(ctx.principal(), "quality.admin") {
+                return Err(AppError::forbidden("quality.managers_cancel").on_field("state"));
+            }
+            "open investigating"
+        }
+        _ => return Err(AppError::new("quality.cannot_move").on_field("state")),
+    };
+    Ok(from)
+}
+
+pub(crate) fn outcomes(ctx: &Ctx, found: &Nonconformity) -> Vec<&'static str> {
+    ["closed", "cancelled"]
+        .into_iter()
+        .filter(|to| closing_from(ctx, to).is_ok_and(|from| can_step(found, from, to)))
+        .collect()
+}
+
 /// One step of a nonconformity, from the state the person saw (735).
 pub async fn step_nonconformity(
     ctx: &Ctx,
@@ -500,12 +529,7 @@ pub async fn step_nonconformity(
     let handle = ctx.handle();
     let found = nonconformity(handle, &at.id).await?;
     stale(found.row.version, at.version)?;
-    let allowed = match to {
-        "investigating" => found.row.state == "open",
-        "closed" => found.row.state == "investigating",
-        _ => from.contains(found.row.state.as_str()) && !found.done,
-    };
-    if !allowed {
+    if !can_step(&found, from, to) {
         return Err(AppError::new("quality.cannot_move").on_field("state"));
     }
     let note = tidy(note);
@@ -537,16 +561,7 @@ pub async fn step_nonconformity(
 /// somebody who may cancel, from open or investigating.
 pub async fn close_nonconformity(ctx: &Ctx, input: Closing) -> Result<Nonconformity> {
     let to = tidy(input.state).unwrap_or_else(|| "closed".into());
-    let from = match to.as_str() {
-        "closed" => "investigating",
-        "cancelled" => {
-            if !xlarge_platform::permission::allows_for(ctx.principal(), "quality.admin") {
-                return Err(AppError::forbidden("quality.managers_cancel").on_field("state"));
-            }
-            "open investigating"
-        }
-        _ => return Err(AppError::new("quality.cannot_move").on_field("state")),
-    };
+    let from = closing_from(ctx, &to)?;
     step_nonconformity(
         ctx,
         At {

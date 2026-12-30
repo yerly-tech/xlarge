@@ -126,7 +126,13 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&ledger::entry(ctx.handle(), &at.id).await?)
+                    let entry = ledger::entry(ctx.handle(), &at.id).await?;
+                    let mut answer = out(&entry)?;
+                    let needs_reason = entry.reversal_needs_reason();
+                    answer["reversible"] =
+                        out(&(needs_reason.is_ok() && entry.ensure_unreversed().is_ok()))?;
+                    answer["needsReason"] = out(&needs_reason.unwrap_or(false))?;
+                    Ok(answer)
                 })
             },
         },

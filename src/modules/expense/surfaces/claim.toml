@@ -134,7 +134,7 @@ icon = "file-text"
 title = "expense.action.reinvoice"
 submit = "expense.reinvoice"
 submit_label = "expense.action.reinvoice"
-when = "/claim/mayPay"
+when = "/claim/mayReinvoice"
 after = "screen:expense.claim"
 
 [[components]]

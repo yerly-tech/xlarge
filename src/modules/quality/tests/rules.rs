@@ -261,6 +261,40 @@ async fn a_nonconformity_and_an_incident_step_one_state_at_a_time() -> Result<()
         },
     )
     .await?;
+    async fn outcomes(ctx: &Ctx, id: &str, expected: &[&str]) -> Result<()> {
+        let screen =
+            xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/nonconformity.toml"))
+                .expect("valid screen");
+        let control = |id: &str| {
+            serde_json::json!(
+                &screen
+                    .components
+                    .iter()
+                    .find(|c| c.id == id)
+                    .expect("screen control")
+                    .properties
+            )
+        };
+        let action = xlarge_module_quality::actions::definitions()
+            .into_iter()
+            .find(|a| a.name == "quality.nonconformity")
+            .expect("read");
+        let data = json!({"nonconformity":(action.handler)(ctx.clone(),json!({"id":id})).await?});
+        assert_eq!(
+            data.pointer(control("close")["when"].as_str().expect("visibility path")),
+            Some(&json!(!expected.is_empty()))
+        );
+        assert_eq!(
+            data.pointer(control("outcome")["options_at"].as_str().expect("choices")),
+            Some(&json!(expected))
+        );
+        for field in ["closing_note", "outcome"] {
+            assert_eq!(control(field)["checks"], json!(["required"]));
+        }
+        Ok(())
+    }
+    outcomes(&world.operator, &opened.row.id, &[]).await?;
+    outcomes(&world.owner, &opened.row.id, &["cancelled"]).await?;
     assert_eq!(opened.row.number, "UYG-2026-0001");
     let closing = |found: &xlarge_module_quality::model::Nonconformity,
                    state: &str,
@@ -297,6 +331,8 @@ async fn a_nonconformity_and_an_incident_step_one_state_at_a_time() -> Result<()
             .await
             .expect_err("the state the person saw has gone");
     assert_eq!(err.code, "quality.stale");
+    outcomes(&world.operator, &opened.row.id, &["closed"]).await?;
+    outcomes(&world.owner, &opened.row.id, &["closed", "cancelled"]).await?;
     let err = issues::close_nonconformity(&world.operator, closing(&investigating, "closed", None))
         .await
         .expect_err("closing says what was done");
@@ -315,6 +351,7 @@ async fn a_nonconformity_and_an_incident_step_one_state_at_a_time() -> Result<()
     .await?;
     assert_eq!(closed.row.state, "closed");
     assert!(closed.done);
+    outcomes(&world.owner, &opened.row.id, &[]).await?;
     refused_with(
         direct(
             &world.handle,

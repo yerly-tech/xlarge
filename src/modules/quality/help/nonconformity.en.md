@@ -13,7 +13,7 @@ Something that went wrong is recorded as an incident or a nonconformity, investi
 2. If the incident is settled, press **Close the incident** and enter **What was done, or why**. If it needs investigation, press **Escalate to a nonconformity**.
 3. To open a nonconformity directly, press **New nonconformity** under **Nonconformities**.
 4. On its screen, choose the **Owner** and press **Start the investigation**.
-5. When done, press **Close or cancel**, fill in **Outcome** and **What was done, or why**, and confirm.
+5. Under **Close or cancel**, choose an available **Outcome** and say what you did or why you cancelled.
 
 ## Good to know
 - A failed check opens a nonconformity automatically. So does an out-of-specification result reported by a connected laboratory app. See **Came from** for the source.

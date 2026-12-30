@@ -15,7 +15,7 @@ Olağan bir fiş hem **VUK** hem **TFRS/UFRS** defterine yazılır. Bu ekranlard
 2. **Tarih** girin (boş bırakırsanız bugün) ve **Açıklama** yazın.
 3. **Borçlu hesap** ve **Alacaklı hesap**'ı hesap planından seçin, **Tutar**'ı yazın.
 4. Yine **Fiş yaz**'a tıklayıp **Evet, devam et** deyin. Fiş YEV-2026-000001 gibi bir numarayla yevmiyeye girer.
-5. Normal bir fiş için **VUK** listesindeki satırı açın. **Ters kayıt**'a tıklayın. Bugün için **Tarih** alanını boş bırakın. Defter düzeltmesinde **Neden** alanını doldurun. Onayladığınızda borç ve alacak yer değiştirerek yeni bir fiş oluşur.
+5. Normal bir fiş için **VUK** listesindeki satırı açın. **Ters kayıt**'a tıklayın. Bugün için **Tarih** alanını boş bırakın. **Neden** yalnızca defter düzeltmesinde zorunludur. Onayladığınızda borç ve alacak yer değiştirerek yeni bir fiş oluşur.
 
 ## Bilmeniz gerekenler
 - Yazılan fiş değiştirilmez ve silinmez; tek düzeltme ters kayıttır. Bir fişin yalnızca bir ters kaydı olur.
