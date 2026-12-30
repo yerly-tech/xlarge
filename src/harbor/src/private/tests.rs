@@ -594,10 +594,11 @@ pub(crate) mod on_windows {
                 return;
             }
         }
-        // Administrators last: until then this account may still change the list.
+        // This account last: until then it may still change the list.
+        let me = std::env::var("USERNAME").expect("this account's name");
         for change in [
             ["/inheritance:r", "/grant:r", "*S-1-5-18:(F)"].as_slice(),
-            &["/remove:g", "*S-1-5-32-544"],
+            &["/remove:g", "*S-1-5-32-544", &me],
         ] {
             let shut = Command::new("icacls.exe")
                 .arg(native(&closed))
