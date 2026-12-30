@@ -133,7 +133,7 @@ async fn a_confirmed_sales_order_screen_changes_after_shipping_and_invoicing() {
     check(
         "screen:sales.order",
         &first["id"],
-        &[("cancel", false), ("add_product", true)],
+        &[("cancel", false), ("add_product", false)],
     )
     .await;
     let (status, draft) = call(
