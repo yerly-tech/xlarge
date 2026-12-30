@@ -111,7 +111,7 @@ async fn fold(ctx: &Ctx, lines: &[Sold], start: &str, end: &str) -> Result<Vec<P
         acc.sold = add(acc.sold, sold)?;
         acc.qty += line.qty;
     }
-    let known = match crate::purchases::ask(ctx.handle(), start, end).await? {
+    let known = match crate::purchases::ask(ctx, start, end).await? {
         None => false,
         Some(rows) => {
             for row in rows {
@@ -135,9 +135,7 @@ async fn fold(ctx: &Ctx, lines: &[Sold], start: &str, end: &str) -> Result<Vec<P
     let mut rows = Vec::with_capacity(sums.len());
     for (sku, acc) in sums {
         let unit = match xlarge_module_products::published::by_sku(handle, &sku).await? {
-            Some(product) => {
-                xlarge_module_sales::published::ask(handle, &product.id, places).await?
-            }
+            Some(product) => xlarge_module_sales::published::ask(ctx, &product.id, places).await?,
             None => None,
         };
         let cost = match unit {

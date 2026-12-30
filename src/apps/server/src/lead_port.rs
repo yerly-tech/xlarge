@@ -187,6 +187,11 @@ mod tests {
         let grant = identity::sign_in(&handle, "owner@example.com", "a long enough password")
             .await
             .expect("a session");
+        for module in ["partners", "crm"] {
+            xlarge_platform::entitlement::grant(&db, "acme", module, None, None)
+                .await
+                .expect("crm with partners");
+        }
         let owner = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token)
             .await
             .expect("a context");
@@ -262,27 +267,27 @@ mod tests {
         )
         .await
         .expect("a manual lead");
-        let read = xlarge_module_dealers::leads::read(&handle, &website.id)
+        let read = xlarge_module_dealers::leads::read(&owner, &website.id)
             .await
             .expect("read");
         let read = read.expect("a website lead");
         assert!(read.open);
         assert_eq!(read.title, "A website ask");
         assert!(
-            xlarge_module_dealers::leads::read(&handle, &manual.id)
+            xlarge_module_dealers::leads::read(&owner, &manual.id)
                 .await
                 .expect("read")
                 .is_none()
         );
         let open = xlarge_module_dealers::leads::open_among(
-            &handle,
+            &owner,
             &[website.id.clone(), manual.id.clone()],
         )
         .await
         .expect("open");
         assert_eq!(open, vec![website.id.clone()]);
         let offered = xlarge_module_dealers::assign::by_place(
-            &handle,
+            &owner,
             &website.id,
             Some("TR".into()),
             Some("izmir".into()),

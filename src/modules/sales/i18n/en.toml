@@ -284,6 +284,7 @@
 "audit.kind.sales_subscription" = "Subscription"
 "sales.loyalty_only_on_a_draft" = "A loyalty code is written on a draft quote or order, before it is sent."
 "sales.field.prepayment_percent" = "Prepayment %"
+"sales.prepayment_unavailable" = "Turn on Payment before asking for a prepayment."
 "sales.prepayment_due" = "This order confirms when the prepayment is paid."
 "sales.prepayment_percent" = "A prepayment is a percent from 1 to 100."
 "sales.prepayment_empty" = "The prepayment comes to nothing."

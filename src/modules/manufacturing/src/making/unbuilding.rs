@@ -88,6 +88,20 @@ async fn across(
     .await
 }
 
+pub(super) async fn unbuildable(handle: &Handle, order: &OrderRow) -> Result<Decimal> {
+    if order.state != "done" {
+        return Err(AppError::new("manufacturing.not_done").on_field("state"));
+    }
+    let produced = order.produced.unwrap_or_default();
+    if produced <= Decimal::ZERO {
+        return Err(AppError::new("manufacturing.nothing_made").on_field("qty"));
+    }
+    if already_unbuilt(handle, &order.id).await? {
+        return Err(AppError::new("manufacturing.already_unbuilt").on_field("order"));
+    }
+    Ok(produced)
+}
+
 /// A done order taken apart: the goods it made leave the shelf, and each
 /// component comes back in the batch the order used. The moves carry no
 /// value. Where the build posted an operations' cost, that entry is reversed
@@ -100,16 +114,7 @@ pub async fn unbuild(ctx: &Ctx, at: At) -> Result<Unbuild> {
     if order.version != at.version {
         return Err(stale(&at.id));
     }
-    if order.state != "done" {
-        return Err(AppError::new("manufacturing.not_done").on_field("state"));
-    }
-    let produced = order.produced.unwrap_or_default();
-    if produced <= Decimal::ZERO {
-        return Err(AppError::new("manufacturing.nothing_made").on_field("qty"));
-    }
-    if already_unbuilt(handle, &order.id).await? {
-        return Err(AppError::new("manufacturing.already_unbuilt").on_field("order"));
-    }
+    let produced = unbuildable(handle, &order).await?;
     let returned = components_back(handle, &order).await?;
     let have = xlarge_module_stock::published::qty_of(
         handle,

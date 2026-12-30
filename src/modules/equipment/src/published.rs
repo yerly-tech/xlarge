@@ -11,6 +11,36 @@ use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
+/// The host supplies the ids already kept at a work centre. The register
+/// never needs to read a manufacturing table.
+pub type KeptAt = for<'a> fn(
+    &'a xlarge_platform::context::Ctx,
+    &'a str,
+) -> std::pin::Pin<
+    Box<dyn std::future::Future<Output = Result<Option<Vec<String>>>> + Send + 'a>,
+>;
+
+pub(crate) static KEPT_AT: std::sync::OnceLock<KeptAt> = std::sync::OnceLock::new();
+
+pub fn wire_kept_at(read: KeptAt) {
+    let _ = KEPT_AT.set(read);
+}
+
+/// Work centres can keep archived instruments. Mark them wherever the
+/// centre shows a name and leave the code used to select them intact.
+pub fn centre_label(ctx: &xlarge_platform::context::Ctx, name: String, archived: bool) -> String {
+    if !archived {
+        return name;
+    }
+    let label = xlarge_platform::i18n::say_from(
+        crate::dictionary,
+        ctx.language(),
+        "equipment.archived.true",
+        &[],
+    );
+    format!("{name} ({label})")
+}
+
 /// An instrument, as much of it as another module needs to name it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SurrealValue)]
 pub struct EquipmentRef {

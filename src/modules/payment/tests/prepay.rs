@@ -176,7 +176,7 @@ async fn order_confirms_after_the_prepayment() -> Result<()> {
     assert_eq!(again.orders.len(), 1, "a retry returns the same order");
     let refs = orders::of_quote(&handle, &accepted.row.id).await?;
     assert_eq!(refs.len(), 1);
-    let order = orders::get(&handle, &refs[0].id).await?;
+    let order = orders::get(&owner, &refs[0].id).await?;
     assert_eq!(order.gross, d("1000.01"));
     assert_eq!(order.row.state, "draft");
     assert_eq!(order.row.prepayment_state.as_deref(), Some("due"));
@@ -221,7 +221,7 @@ async fn order_confirms_after_the_prepayment() -> Result<()> {
     );
     engine::collect(&owner, &payment).await?;
 
-    let confirmed = orders::get(&handle, &order.row.id).await?;
+    let confirmed = orders::get(&owner, &order.row.id).await?;
     assert_eq!(confirmed.row.state, "confirmed");
     assert_eq!(confirmed.row.prepayment_state.as_deref(), Some("paid"));
 
@@ -263,7 +263,7 @@ fn money_is_not_taken_for_an_invoice_that_cannot_be_issued() -> Result<()> {
 }
 
 /// An order of one line for a customer who receives e-invoices.
-async fn e_invoice_order(owner: &Ctx, handle: &Handle, customer: &str) -> Result<String> {
+async fn e_invoice_order(owner: &Ctx, customer: &str) -> Result<String> {
     xlarge_module_invoice::identity::set(
         owner,
         serde_json::from_value(json!({
@@ -305,7 +305,7 @@ async fn e_invoice_order(owner: &Ctx, handle: &Handle, customer: &str) -> Result
         },
     )
     .await?;
-    Ok(orders::get(handle, &order.row.id).await?.row.id)
+    Ok(orders::get(owner, &order.row.id).await?.row.id)
 }
 
 async fn district(handle: &Handle, customer: &str, district: Option<&str>) -> Result<()> {
@@ -358,7 +358,7 @@ async fn asked_before_the_charge() -> Result<()> {
     )
     .await?;
     let customer = books(&db, &handle).await?;
-    let order = e_invoice_order(&owner, &handle, &customer).await?;
+    let order = e_invoice_order(&owner, &customer).await?;
 
     // The card has no district: refused, naming it, with no payment opened.
     let refused = engine::take_order(&owner, &order, 6000, "TRY")
@@ -391,7 +391,7 @@ async fn asked_before_the_charge() -> Result<()> {
         waiting.unrecorded.as_deref(),
         Some("invoice.file_needs_district")
     );
-    assert_eq!(orders::get(&handle, &order).await?.row.state, "draft");
+    assert_eq!(orders::get(&owner, &order).await?.row.state, "draft");
     // Whoever asks again is told why, by name.
     let said = engine::take_order(&owner, &order, 6000, "TRY")
         .await
@@ -406,7 +406,7 @@ async fn asked_before_the_charge() -> Result<()> {
     assert_eq!(finished.id, opened.id);
     assert_eq!(finished.unrecorded, None);
     assert_eq!(attempts(&handle).await?, [("done".into(), None)]);
-    assert_eq!(orders::get(&handle, &order).await?.row.state, "confirmed");
+    assert_eq!(orders::get(&owner, &order).await?.row.state, "confirmed");
     let mut response = handle
         .conn()
         .query("SELECT VALUE state FROM invoice WHERE kind = 'down_payment'")

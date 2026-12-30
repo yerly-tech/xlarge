@@ -731,7 +731,7 @@ impl Year {
 
     async fn fully_refunded(&mut self, payment: &Value) {
         let key = format!("payment:{}", s(&payment["id"]));
-        let documents = xlarge_module_invoice::published::to_post(self.owner.handle(), "UTC")
+        let documents = xlarge_module_invoice::published::to_post(&self.owner, "UTC")
             .await
             .unwrap();
         let refund = documents

@@ -17,6 +17,12 @@ key = "count"
 action = "products.variants"
 key = "products.variants"
 
+[[reads]]
+action = "stock.shelves"
+key = "stock.shelves"
+page_size = 200
+about = "count"
+
 [[components]]
 id = "root"
 type = "Card"

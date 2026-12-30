@@ -87,12 +87,12 @@ for (const [width, height, name] of [
     // starts the order, then done with the minutes it took.
     await press(page.getByRole("button", { name: text("manufacturing.action.start_step"), exact: true }));
     const starting = page.getByRole("dialog");
-    await starting.getByLabel(text("manufacturing.field.position"), { exact: true }).fill("1");
+    await starting.getByLabel(text("manufacturing.field.position"), { exact: true }).selectOption("1");
     await starting.getByRole("button", { name: text("manufacturing.action.start_step"), exact: true }).click();
     await expect(page.getByRole("heading").getByText(text("manufacturing.state.in_progress"))).toBeVisible();
     await press(page.getByRole("button", { name: text("manufacturing.action.done_step"), exact: true }));
     const finishing = page.getByRole("dialog");
-    await finishing.getByLabel(text("manufacturing.field.position"), { exact: true }).fill("1");
+    await finishing.getByLabel(text("manufacturing.field.position"), { exact: true }).selectOption("1");
     await finishing.getByLabel(text("manufacturing.field.minutes_taken"), { exact: true }).fill("100");
     await finishing.getByRole("button", { name: text("manufacturing.action.done_step"), exact: true }).click();
     await expect(page.getByRole("row").filter({ hasText: text("manufacturing.step_state.done") })).toBeVisible();

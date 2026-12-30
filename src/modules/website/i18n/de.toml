@@ -286,6 +286,7 @@
 "website.cart.no_variant" = "Diese Variante gehört nicht zu diesem Produkt."
 "website.cart.coupon" = "Code"
 "website.cart.discount" = "Rabatt"
+"website.discount_unspent" = "Rabatt gewährt. Der Code oder das Kartenguthaben wurde nicht eingelöst."
 "website.coupon.unknown" = "Diesen Code kennt der Laden nicht."
 "website.coupon.inactive" = "Dieser Code ist nicht aktiv."
 "website.coupon.used" = "Dieser Code wurde schon benutzt."

@@ -29,7 +29,10 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&requests::get(ctx.handle(), &at.id).await?)
+                    let found = requests::get(ctx.handle(), &at.id).await?;
+                    let mut data = out(&found)?;
+                    data["decidable"] = requests::decision(&ctx, &found).is_ok().into();
+                    Ok(data)
                 })
             },
         },
@@ -51,7 +54,7 @@ pub(super) fn definitions() -> Vec<ActionDef> {
         },
         ActionDef {
             name: "purchase.approve_request",
-            permission: "purchase.write",
+            permission: requests::DECIDE,
             kind: ActionKind::Write,
             confirm: false,
             script_safe: false,
@@ -66,7 +69,7 @@ pub(super) fn definitions() -> Vec<ActionDef> {
         },
         ActionDef {
             name: "purchase.reject_request",
-            permission: "purchase.write",
+            permission: requests::DECIDE,
             kind: ActionKind::Write,
             confirm: true,
             script_safe: false,

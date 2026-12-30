@@ -388,7 +388,7 @@
 "invoice.field.price_included" = "Preise enthalten die Steuer"
 "invoice.rounding.line" = "Je Zeile"
 "invoice.rounding.total" = "Je Beleg"
-"invoice.intercompany_unwired" = "Die Rechnung der anderen Gesellschaft konnte nicht geschrieben werden."
+"invoice.intercompany_unwired" = "Aktivieren Sie Einkauf, um die Rechnung der anderen Gesellschaft zu aktualisieren."
 "invoice.company_has_no_partner" = "Diese Gesellschaft hat noch keinen Partner."
 "invoice.line.down_payment" = "Anzahlung"
 "invoice.down_payment_deducted" = "Diese Anzahlung ist bereits abgezogen."

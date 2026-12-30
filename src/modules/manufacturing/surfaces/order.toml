@@ -16,6 +16,12 @@ action = "manufacturing.availability"
 key = "availability"
 about = "id"
 
+[[reads]]
+action = "manufacturing.orders"
+key = "manufacturing.orders"
+page_size = 200
+about = "mergeWith"
+
 [[components]]
 id = "root"
 type = "Card"
@@ -34,7 +40,7 @@ label = "manufacturing.action.confirm"
 action = "manufacturing.confirm"
 variant = "primary"
 version = "/order/version"
-when = "/order/draft"
+when = "/order/confirmable"
 after = "screen:manufacturing.order"
 icon = "check"
 
@@ -60,7 +66,7 @@ title = "manufacturing.action.complete"
 submit = "manufacturing.complete"
 submit_label = "manufacturing.action.complete"
 version = "/order/version"
-when = "/order/inProgress"
+when = "/order/completable"
 after = "screen:manufacturing.order"
 
 [[components]]
@@ -100,7 +106,7 @@ title = "manufacturing.action.start_step"
 submit = "manufacturing.start_step"
 submit_label = "manufacturing.action.start_step"
 version = "/order/version"
-when = "/order/open"
+when = "/order/startable"
 after = "screen:manufacturing.order"
 
 [[components]]
@@ -109,8 +115,10 @@ type = "Field"
 parent = "start_step"
 field = "position"
 label = "manufacturing.field.position"
-input = "number"
-example = "1"
+input = "choice"
+options_at = "/order/startable"
+show = "label"
+value = "number"
 checks = ["required"]
 
 [[components]]
@@ -123,7 +131,7 @@ title = "manufacturing.action.done_step"
 submit = "manufacturing.done_step"
 submit_label = "manufacturing.action.done_step"
 version = "/order/version"
-when = "/order/open"
+when = "/order/finishable"
 after = "screen:manufacturing.order"
 
 [[components]]
@@ -132,8 +140,10 @@ type = "Field"
 parent = "done_step"
 field = "position"
 label = "manufacturing.field.position"
-input = "number"
-example = "1"
+input = "choice"
+options_at = "/order/finishable"
+show = "label"
+value = "number"
 checks = ["required"]
 
 [[components]]
@@ -156,7 +166,7 @@ title = "manufacturing.action.skip_step"
 submit = "manufacturing.skip_step"
 submit_label = "manufacturing.action.skip_step"
 version = "/order/version"
-when = "/order/open"
+when = "/order/skippable"
 after = "screen:manufacturing.order"
 
 [[components]]
@@ -165,8 +175,10 @@ type = "Field"
 parent = "skip_step"
 field = "position"
 label = "manufacturing.field.position"
-input = "number"
-example = "1"
+input = "choice"
+options_at = "/order/skippable"
+show = "label"
+value = "number"
 checks = ["required"]
 
 [[components]]
@@ -202,7 +214,7 @@ title = "manufacturing.action.merge"
 submit = "manufacturing.merge"
 submit_label = "manufacturing.action.merge"
 version = "/order/version"
-when = "/order/draft"
+when = "/order/mergeable"
 after = "screen:manufacturing.order"
 
 [[components]]
@@ -211,8 +223,10 @@ type = "Field"
 parent = "merge"
 field = "other"
 label = "manufacturing.field.other_order"
-input = "text"
-example = "manufacturing.example.order"
+input = "record"
+from = "manufacturing.orders"
+show = "code"
+value = "id"
 checks = ["required"]
 
 [[components]]
@@ -222,7 +236,7 @@ parent = "root"
 label = "manufacturing.action.unbuild"
 action = "manufacturing.unbuild"
 version = "/order/version"
-when = "/order/done"
+when = "/order/unbuildable"
 after = "screen:manufacturing.order"
 icon = "history"
 

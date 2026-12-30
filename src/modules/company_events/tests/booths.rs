@@ -302,7 +302,7 @@ async fn two_bookings_cannot_hold_one_booth_and_a_paid_one_uses_the_engine() -> 
         "company_events.booth_held"
     );
 
-    let page = booths::listed(&handle, &event.row.id)
+    let page = booths::listed(&manager, &event.row.id)
         .await?
         .expect("a page");
     let html = booths::list_html("en", &page, Some("company_events.booths.done"));
@@ -393,7 +393,7 @@ async fn an_abandoned_booth_is_released_and_the_form_asks_for_the_buyer() -> Res
         },
     )
     .await?;
-    let page = booths::listed(&handle, &event.row.id)
+    let page = booths::listed(&manager, &event.row.id)
         .await?
         .expect("a page");
     let html = booths::list_html("en", &page, None);
@@ -420,5 +420,110 @@ async fn an_abandoned_booth_is_released_and_the_form_asks_for_the_buyer() -> Res
     let again =
         booths::release_before(&manager, handle.now() + chrono::Duration::minutes(1)).await?;
     assert_eq!(again, 0, "a second pass frees nothing");
+    Ok(())
+}
+
+#[tokio::test]
+async fn booths_follow_the_payment_after_it_is_off() -> Result<()> {
+    check_holds(false).await
+}
+
+#[tokio::test]
+async fn booths_keep_an_unreadable_hold_and_process_the_rest() -> Result<()> {
+    check_holds(true).await
+}
+
+async fn check_holds(missing: bool) -> Result<()> {
+    let db = fresh().await?;
+    let handle = workspace(&db, "acme").await?;
+    let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
+    let ctx = demo(&db, "acme").await?;
+    let event = agenda::create(&manager, meeting("Open day")).await?.row.id;
+    let kind = exhibit::add_booth(
+        &manager,
+        NewBooth {
+            id: event.clone(),
+            name: "Hall".into(),
+            price_kurus: 1500,
+            count: 4,
+        },
+    )
+    .await?;
+    let mut ids = Vec::new();
+    for state in ["missing", "done", "failed", "pending"] {
+        if state == "missing" && !missing {
+            continue;
+        }
+        let email = format!("{state}@example.com");
+        let spot = booths::add_spot(
+            &manager,
+            NewBoothSpot {
+                id: event.clone(),
+                booth_type: kind.id.clone(),
+                name: state.into(),
+            },
+        )
+        .await?;
+        let held = booths::claim(&handle, &spot.id, state, &email).await?;
+        let payment = engine::begin(&ctx, "demo", "event_booth", &held.id, 1500, "TRY").await?;
+        handle
+            .guarded("UPDATE type::record('event_booth_booking', $id) SET payment = $payment;")
+            .bind("id", held.id)
+            .bind("payment", payment.id.clone())
+            .run()
+            .await?;
+        if state == "missing" {
+            handle
+                .guarded("DELETE type::record('payment_transaction', $id);")
+                .bind("id", payment.id.clone())
+                .run()
+                .await?;
+            ids.push(spot.id);
+            continue;
+        }
+        if state != "pending" {
+            handle.guarded("UPDATE type::record('payment_transaction', $id) SET state = $state, version += 1;")
+                .bind("id",payment.id.clone()).bind("state",state).run().await?;
+        }
+        assert_eq!(engine::opened(&ctx, &payment.id).await?.state, state);
+        ids.push(spot.id);
+    }
+    xlarge_platform::entitlement::revoke(&db, "acme", "payment").await?;
+    let off = Ctx::system(&db, &Store::in_memory(), "acme").await?;
+    let cutoff = handle.now() + chrono::Duration::hours(1);
+    if missing {
+        let err = booths::release_before(&off, cutoff)
+            .await
+            .expect_err("missing payment");
+        assert_eq!(err.code, "payment.cannot_move");
+    } else {
+        assert_eq!(booths::release_before(&off, cutoff).await?, 1);
+        assert_eq!(booths::release_before(&off, cutoff).await?, 0);
+    }
+    let list = booths::listed(&off, &event)
+        .await?
+        .expect("published event");
+    assert!(!list.can_pay);
+    if missing {
+        let id = ids.remove(0);
+        assert_eq!(
+            list.spots
+                .iter()
+                .find(|s| s.id == id)
+                .expect("held booth")
+                .state,
+            "reserved"
+        );
+    }
+    for (id, state) in ids.iter().zip(["booked", "free", "reserved"]) {
+        assert_eq!(
+            list.spots
+                .iter()
+                .find(|s| &s.id == id)
+                .expect("listed booth")
+                .state,
+            state
+        );
+    }
     Ok(())
 }

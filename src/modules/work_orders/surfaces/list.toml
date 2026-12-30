@@ -88,6 +88,7 @@ label = "work_orders.field.instrument"
 input = "record"
 from = "equipment.list"
 show = "code"
+accepts_code = true
 value = "id"
 
 [[components]]

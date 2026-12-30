@@ -1,6 +1,23 @@
 //! Events: tickets, the events index, exhibitors and booths.
 
 use super::*;
+use xlarge_platform::context::Ctx;
+
+/// These pages call the events module directly, including booth bookings.
+async fn event_visitor(
+    api: &Api,
+    tenant: Option<Extension<TenantId>>,
+    headers: &HeaderMap,
+) -> Result<Ctx, Response> {
+    let tenant = tenant.ok_or_else(|| missing_page(headers))?;
+    let visitor = Ctx::stranger(&api.db, &api.files, tenant.0.as_str())
+        .await
+        .map_err(|_| unread_page(headers))?;
+    if !visitor.workspace_has("company_events") {
+        return Err(missing_page(headers));
+    }
+    Ok(visitor)
+}
 
 /// The ticket itself, opened by its code. A code that is not one is a 404.
 pub(super) async fn event_ticket(
@@ -9,19 +26,24 @@ pub(super) async fn event_ticket(
     tenant: Option<Extension<TenantId>>,
     Path(code): Path<String>,
 ) -> Response {
-    let Some(tenant) = tenant.as_ref() else {
+    let Some(tenant) = tenant else {
         return missing_page(&headers);
     };
-    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
+    let Ok(visitor) = Ctx::stranger(&api.db, &api.files, tenant.0.as_str()).await else {
         return unread_page(&headers);
     };
-    let Ok(pass) = xlarge_module_website::tickets::pass(&handle, &code).await else {
+    match visitor.workspace_keeps_records("company_events").await {
+        Ok(true) => {}
+        Ok(false) => return missing_page(&headers),
+        Err(_) => return unread_page(&headers),
+    }
+    let Ok(pass) = xlarge_module_website::tickets::pass(visitor.handle(), &code).await else {
         return missing_page(&headers);
     };
     let Some(pass) = pass else {
         return missing_page(&headers);
     };
-    let theme = xlarge_module_website::shop::theme(&handle)
+    let theme = xlarge_module_website::shop::theme(visitor.handle())
         .await
         .unwrap_or_else(|_| "default".into());
     let html = xlarge_module_website::tickets::pass_html(&theme, language_of(&headers), &pass);
@@ -35,13 +57,11 @@ pub(super) async fn events_index(
     headers: HeaderMap,
     tenant: Option<Extension<TenantId>>,
 ) -> Response {
-    let Some(tenant) = tenant.as_ref() else {
-        return missing_page(&headers);
+    let visitor = match event_visitor(&api, tenant, &headers).await {
+        Ok(visitor) => visitor,
+        Err(page) => return page,
     };
-    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return unread_page(&headers);
-    };
-    let Ok(rows) = xlarge_module_company_events::published::upcoming(&handle).await else {
+    let Ok(rows) = xlarge_module_company_events::published::upcoming(visitor.handle()).await else {
         return missing_page(&headers);
     };
     let html = xlarge_module_company_events::published::list_html(language_of(&headers), &rows);
@@ -55,13 +75,12 @@ pub(super) async fn exhibitors_page(
     tenant: Option<Extension<TenantId>>,
     Path(id): Path<String>,
 ) -> Response {
-    let Some(tenant) = tenant.as_ref() else {
-        return missing_page(&headers);
+    let visitor = match event_visitor(&api, tenant, &headers).await {
+        Ok(visitor) => visitor,
+        Err(page) => return page,
     };
-    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return unread_page(&headers);
-    };
-    let Ok(page) = xlarge_module_company_events::published::index(&handle, &id).await else {
+    let Ok(page) = xlarge_module_company_events::published::index(visitor.handle(), &id).await
+    else {
         return missing_page(&headers);
     };
     let Some(page) = page else {
@@ -78,13 +97,12 @@ pub(super) async fn exhibitor_page(
     tenant: Option<Extension<TenantId>>,
     Path((id, sponsor)): Path<(String, String)>,
 ) -> Response {
-    let Some(tenant) = tenant.as_ref() else {
-        return missing_page(&headers);
+    let visitor = match event_visitor(&api, tenant, &headers).await {
+        Ok(visitor) => visitor,
+        Err(page) => return page,
     };
-    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return unread_page(&headers);
-    };
-    let Ok(page) = xlarge_module_company_events::published::card(&handle, &id, &sponsor).await
+    let Ok(page) =
+        xlarge_module_company_events::published::card(visitor.handle(), &id, &sponsor).await
     else {
         return missing_page(&headers);
     };
@@ -122,11 +140,9 @@ async fn booths_at(
     fields: HashMap<String, String>,
     id: String,
 ) -> Response {
-    let Some(tenant) = tenant.as_ref() else {
-        return missing_page(&headers);
-    };
-    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
-        return unread_page(&headers);
+    let visitor = match event_visitor(api, tenant, &headers).await {
+        Ok(visitor) => visitor,
+        Err(page) => return page,
     };
     let mut notice: Option<String> = None;
     let mut pay_url = None;
@@ -156,7 +172,7 @@ async fn booths_at(
             callback: Some(format!("https://{host}/events/{id}/booths")),
         };
         let booth = text_field(&fields, "booth").unwrap_or_default();
-        match xlarge_platform::context::Ctx::system(&api.db, &api.files, tenant.0.as_str()).await {
+        match Ctx::system(&api.db, &api.files, visitor.tenant().as_str()).await {
             Ok(ctx) => match xlarge_module_company_events::published::book(&ctx, &booth, ask).await
             {
                 Ok(done) => {
@@ -179,7 +195,7 @@ async fn booths_at(
             Err(_) => notice = Some("company_events.booths.no_payment".to_string()),
         }
     }
-    let Ok(page) = xlarge_module_company_events::published::listed(&handle, &id).await else {
+    let Ok(page) = xlarge_module_company_events::published::listed(&visitor, &id).await else {
         return missing_page(&headers);
     };
     let Some(mut page) = page else {
@@ -234,7 +250,7 @@ async fn event_at(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
+    let Ok(visitor) = Ctx::stranger(&api.db, &api.files, tenant.0.as_str()).await else {
         return unread_page(&headers);
     };
     // Read before a form is acted on: what cannot be shown is not sold.
@@ -254,7 +270,7 @@ async fn event_at(
         let name = text_field(&fields, "name").unwrap_or_default();
         let email = text_field(&fields, "email").unwrap_or_default();
         notice = Some(
-            match xlarge_module_website::tickets::count_in(&handle, &id, &session, &name, &email)
+            match xlarge_module_website::tickets::count_in(&visitor, &id, &session, &name, &email)
                 .await
             {
                 Ok(()) => "website.event.counted".to_string(),
@@ -267,7 +283,7 @@ async fn event_at(
             name: text_field(&fields, "name").unwrap_or_default(),
             email: text_field(&fields, "email").unwrap_or_default(),
         };
-        match xlarge_platform::context::Ctx::system(&api.db, &api.files, tenant.0.as_str()).await {
+        match Ctx::system(&api.db, &api.files, tenant.0.as_str()).await {
             Ok(ctx) => {
                 let ask = xlarge_module_website::tickets::PayAsk {
                     provider: text_field(&fields, "provider").unwrap_or_default(),
@@ -285,7 +301,7 @@ async fn event_at(
                     Err(err) => notice = Some(ticket_notice(err)),
                 }
             }
-            Err(_) => match xlarge_module_website::tickets::sign_up(&handle, &id, sign_up).await {
+            Err(_) => match xlarge_module_website::tickets::sign_up(&visitor, &id, sign_up).await {
                 Ok(done) => outcome = Some(done),
                 Err(err) => notice = Some(ticket_notice(err)),
             },
@@ -294,7 +310,7 @@ async fn event_at(
     let zone = xlarge_platform::tenant::get(&api.db, tenant.0.as_str())
         .await
         .map_or_else(|_| "UTC".to_string(), |workspace| workspace.timezone);
-    let Ok(page) = xlarge_module_website::tickets::load(&handle, &id).await else {
+    let Ok(page) = xlarge_module_website::tickets::load(&visitor, &id).await else {
         return missing_page(&headers);
     };
     let Some(mut page) = page else {
@@ -302,7 +318,7 @@ async fn event_at(
     };
     page.zone = zone;
     page.places = tender.places;
-    let theme = xlarge_module_website::shop::theme(&handle)
+    let theme = xlarge_module_website::shop::theme(visitor.handle())
         .await
         .unwrap_or_else(|_| "default".into());
     let html = xlarge_module_website::tickets::html(

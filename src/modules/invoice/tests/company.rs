@@ -343,7 +343,7 @@ async fn each_company_keeps_its_own_invoice_sequence() -> Result<()> {
         identity::sign_in(&handle, "clerk@example.com", "a long enough password").await?;
     let clerk = Ctx::open(&db, &files, "acme", &clerk_grant.token).await?;
     assert_eq!(clerk.companies(), vec!["the".to_string()]);
-    let mut posted: Vec<String> = published::to_post(clerk.handle(), "Europe/Istanbul")
+    let mut posted: Vec<String> = published::to_post(&clerk, "Europe/Istanbul")
         .await?
         .into_iter()
         .map(|entry| entry.document)
@@ -465,7 +465,7 @@ async fn an_invoice_from_an_order_takes_the_orders_company() -> Result<()> {
         },
     )
     .await?;
-    let order = xlarge_module_sales::orders::get(there.handle(), &order.row.id).await?;
+    let order = xlarge_module_sales::orders::get(&there, &order.row.id).await?;
     xlarge_module_sales::orders::confirm(
         &there,
         xlarge_module_sales::model::At {
@@ -906,7 +906,7 @@ async fn what_hangs_from_an_invoice_is_not_there_for_the_other_company() -> Resu
             .call(who, "invoice.invoiced_month", json!({ "month": "2026-09" }))
             .await?;
         assert_eq!(month["rows"].as_array().map(Vec::len), Some(1), "{month}");
-        let posted: Vec<String> = published::to_post(who.handle(), "Europe/Istanbul")
+        let posted: Vec<String> = published::to_post(who, "Europe/Istanbul")
             .await?
             .into_iter()
             .map(|entry| entry.document)
@@ -941,8 +941,9 @@ async fn what_hangs_from_an_invoice_is_not_there_for_the_other_company() -> Resu
         collections::payment(&handle, &own.payment).await?;
         notes::get(&handle, &own.note).await?;
     }
-    for everything in [both.handle(), &handle] {
-        assert_eq!(grids::by_tag(everything).await?[0].base, d("400"));
+    let system = Ctx::system(&db, &Store::in_memory(), "acme").await?;
+    for everything in [both, &system] {
+        assert_eq!(grids::by_tag(everything.handle()).await?[0].base, d("400"));
         let posted = published::to_post(everything, "Europe/Istanbul").await?;
         assert_eq!(posted.len(), 8, "{posted:?}");
     }

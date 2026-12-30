@@ -631,7 +631,7 @@ async fn a_bill_taken_back_before_the_issue_is_written_with_it() -> Result<()> {
     let world = ready().await?;
     let (id, _) = draft(&world).await?;
     left_behind(&world, &id).await?;
-    let warning = xlarge_module_invoice::intercompany::on_cancelled(&world.handle, &id).await?;
+    let warning = xlarge_module_invoice::intercompany::on_cancelled(&world.owner, &id).await?;
     assert!(warning.is_none());
     let issued = issue(&world, &id).await?;
     the_same(&world, &issued).await?;
@@ -680,16 +680,10 @@ async fn the_bills_that_differ_can_be_found() -> Result<()> {
 /// invoices its ordinary customers all the same.
 #[tokio::test]
 async fn an_ordinary_invoice_needs_no_purchase() -> Result<()> {
-    let world = ready().await?;
+    let world = crate::intercompany::ready_with_purchase(false).await?;
     let customer = an_ordinary_customer(&world).await?;
     let (id, _) = draft(&world).await?;
     change(&world, &id, json!({ "partner": customer })).await?;
-    run(
-        &world.handle,
-        "REMOVE TABLE intercompany_bill_line; REMOVE TABLE intercompany_bill;",
-        "",
-    )
-    .await?;
     assert_eq!(issue(&world, &id).await?.row.state, "issued");
     Ok(())
 }

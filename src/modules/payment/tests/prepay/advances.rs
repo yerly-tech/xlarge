@@ -14,7 +14,7 @@ impl Advance {
         let db = Db::in_memory().await?;
         let (handle, ctx) = workspace(&db, "acme").await?;
         let customer = books(&db, &handle).await?;
-        let order = e_invoice_order(&ctx, &handle, &customer).await?;
+        let order = e_invoice_order(&ctx, &customer).await?;
         district(&handle, &customer, Some("Konak")).await?;
         let id = xlarge_platform::ids::new_id();
         handle
@@ -99,7 +99,7 @@ async fn a_lost_receipt_reply_and_two_confirmations_leave_one_linked_transfer() 
     let bill = a.invoice().await?;
     assert_eq!(bill.open, Decimal::ZERO);
     assert!(!bill.payable);
-    let page = invoices::sheet(a.ctx.handle(), &bill.row.id, None).await?;
+    let page = invoices::sheet(&a.ctx, &bill.row.id, None).await?;
     assert!(page["printed"].get("qr").is_none());
     assert_eq!(bill.payments.len(), 1);
     assert_eq!(bill.payments[0].method, "transfer");
@@ -123,7 +123,7 @@ async fn a_missing_rate_leaves_the_order_confirmed_and_the_pass_uses_the_origina
     assert!(stopped_after(numbered, a.confirm()).await.is_none());
     h.conn().query("DELETE exchange_rate").await?.check()?;
     let waiting = a.confirm().await?;
-    assert_eq!(orders::get(h, &a.order).await?.row.state, "confirmed");
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
     assert_eq!(
         waiting.unrecorded.as_deref(),
         Some("invoice.no_rate_for_the_day")
@@ -209,7 +209,7 @@ async fn only_new_money_is_recovered_after_confirmation() -> Result<()> {
             assert_eq!(a.confirm().await?.version, 2);
             let bill = a.invoice().await?;
             assert!(bill.payable);
-            let page = invoices::sheet(a.ctx.handle(), &bill.row.id, None).await?;
+            let page = invoices::sheet(&a.ctx, &bill.row.id, None).await?;
             assert_eq!(page["printed"]["qrLabel"], "invoice.qr.emv");
             a.manual("36").await?;
             engine::refund(&a.ctx, &a.id, 3600).await?;
@@ -236,7 +236,7 @@ async fn an_order_the_version_before_left_unconfirmed_is_confirmed_and_nothing_i
         .await?
         .check()?;
     assert_eq!(engine::paytr_ask(&a.ctx).await?.finished, 1);
-    assert_eq!(orders::get(h, &a.order).await?.row.state, "confirmed");
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
     let marks: Vec<Option<String>> = h
         .conn()
         .query("SELECT VALUE unrecorded FROM payment_transaction")
@@ -306,7 +306,7 @@ async fn the_paytr_link_job_and_notice_share_one_card_receipt_and_fee() -> Resul
         .token;
     let ctx = Ctx::open(&ready.db, &Store::in_memory(), "acme", &token).await?;
     let customer = books(&ready.db, h).await?;
-    let order = e_invoice_order(&ctx, h, &customer).await?;
+    let order = e_invoice_order(&ctx, &customer).await?;
     district(h, &customer, Some("Konak")).await?;
     let taken = engine::begin(&ctx, "paytr", "order", &order, 3600, "TRY").await?;
     let link = engine::opened(&ctx, &taken.id).await?.link;
@@ -359,7 +359,7 @@ async fn the_paytr_link_job_and_notice_share_one_card_receipt_and_fee() -> Resul
     assert_eq!(bill.payments[0].method, "card");
     assert_eq!(bill.payments[0].reference, Some(format!("TEST {}", a.id)));
     assert_eq!(a.link().await?, Some(bill.payments[0].id.clone()));
-    let posting = xlarge_module_invoice::published::to_post(h, "UTC")
+    let posting = xlarge_module_invoice::published::to_post(&a.ctx, "UTC")
         .await?
         .into_iter()
         .find(|item| item.document == format!("payment:{}", bill.payments[0].id))

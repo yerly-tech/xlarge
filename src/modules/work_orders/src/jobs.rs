@@ -667,7 +667,12 @@ async fn tell(ctx: &Ctx, job: &JobRow, to: &str, what: &str) {
 /// A person's jobs still to be done, for their employee card: the card's
 /// account's, where it has one.
 pub async fn of_card(ctx: &Ctx, card: &str) -> Result<serde_json::Value> {
-    let Some(user) = xlarge_module_employees::published::user_of(ctx.handle(), card).await? else {
+    let user = if ctx.workspace_keeps_records("employees").await? {
+        xlarge_module_employees::published::user_of(ctx.handle(), card).await?
+    } else {
+        None
+    };
+    let Some(user) = user else {
         return Ok(serde_json::json!({ "items": [], "any": false, "more": false }));
     };
     let (open, companies) = company::bound(ctx.handle());

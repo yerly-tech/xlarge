@@ -143,12 +143,7 @@ async fn asked(handle: &Handle, rfq: &Rfq) -> Result<Vec<AskedLine>> {
 }
 
 pub(crate) async fn supplier_address(handle: &Handle, partner: &str) -> Result<String> {
-    let kind = xlarge_module_partners::published::kind_of(handle, partner)
-        .await?
-        .ok_or_else(|| AppError::not_found("purchase.no_such_partner").on_field("partner"))?;
-    if !matches!(kind.as_str(), "supplier" | "both") {
-        return Err(AppError::new("purchase.not_a_supplier").on_field("partner"));
-    }
+    crate::orders::supplier_named(handle, partner).await?;
     xlarge_module_partners::published::email_of(handle, partner)
         .await?
         .ok_or_else(|| AppError::new("purchase.no_email").on_field("email"))

@@ -543,8 +543,17 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, _input| {
                 Box::pin(async move {
-                    serde_json::to_value(credits::shown(&ctx).await?)
-                        .map_err(|_| AppError::internal("action.bad_output"))
+                    let mut data = serde_json::to_value(credits::shown(&ctx).await?)
+                        .map_err(|_| AppError::internal("action.bad_output"))?;
+                    let providers = crate::engine::credit_providers(&ctx).await?;
+                    let amounts: Vec<_> = xlarge_module_partners::published::PACKAGES
+                        .into_iter()
+                        .filter(|_| !providers.is_empty())
+                        .map(|p| p.credits)
+                        .collect();
+                    data["amounts"] = serde_json::json!(amounts);
+                    data["providers"] = serde_json::json!(providers);
+                    Ok(data)
                 })
             },
         },

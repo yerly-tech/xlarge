@@ -430,7 +430,7 @@ pub async fn pay_start(
             ctx.ask_before_the_money("payment.begin", &["website"])?;
             if ctx.is_read_only("loyalty")
                 && crate::port::door()?
-                    .cart_has_code(ctx.handle(), &row.document_id)
+                    .cart_has_code(ctx, &row.document_id)
                     .await?
             {
                 ctx.refuse_read_only("loyalty", "payment.begin")?;
@@ -1255,6 +1255,7 @@ impl LookRow {
                 "invoice.pays_more_than_open" => "payment.unrecorded.more_than_open",
                 "invoice.not_issued" => "payment.unrecorded.not_issued",
                 "payment.order_currency" => "payment.order_currency",
+                "payment.iyzico_late" => "payment.iyzico_late",
                 GIVEN_BACK => GIVEN_BACK,
                 NOT_YET => NOT_YET,
                 CREDITS_NOT_GIVEN => CREDITS_NOT_GIVEN,
@@ -1332,7 +1333,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
                     test ?? false AS test, unrecorded ?? $not_yet AS unrecorded,
                     unrecorded != NONE AS over, created_at
              FROM payment_transaction
-             WHERE provider = 'paytr' AND dealt_at = NONE {READ_AND}
+             WHERE (provider = 'paytr' OR (provider = 'iyzico' AND unrecorded = 'payment.iyzico_late')) AND dealt_at = NONE {READ_AND}
                    AND string::contains(string::uppercase(provider_ref ?? record::id(id)), $typed)
                    AND (!$closable OR unrecorded != NONE)
                    AND (unrecorded != NONE
@@ -1455,7 +1456,7 @@ pub(crate) async fn order_company(ctx: &Ctx, order: &str) -> Result<Option<Strin
             "SELECT VALUE record::id(payment) FROM type::record('payment_try', $order)
              WHERE {THROUGH_PAYMENT};
              SELECT VALUE record::id(id) FROM payment_transaction
-             WHERE provider = 'paytr' AND (provider_ref ?? record::id(id)) = $order {READ_AND};"
+             WHERE (provider = 'paytr' OR (provider = 'iyzico' AND unrecorded = 'payment.iyzico_late')) AND (provider_ref ?? record::id(id)) = $order {READ_AND};"
         ))
         .bind(("order", order.to_string()))
         .bind(("xl_open", open))
@@ -1496,7 +1497,7 @@ pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
              LET $payments = (UPDATE payment_transaction SET
                  dealt_at = <datetime>$now, dealt_by = type::record('app_user', $by),
                  version = version + 1
-             WHERE provider = 'paytr' AND dealt_at = NONE AND unrecorded != NONE
+             WHERE (provider = 'paytr' OR (provider = 'iyzico' AND unrecorded = 'payment.iyzico_late')) AND dealt_at = NONE AND unrecorded != NONE
                    AND (invoice_payment ?? '') = ''
                    AND (provider_ref ?? record::id(id)) = $order {READ_AND} RETURN VALUE id);
              IF array::len($orders) + array::len($payments) = 0 {{

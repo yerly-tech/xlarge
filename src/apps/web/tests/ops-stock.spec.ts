@@ -96,6 +96,7 @@ for (const [width, height, name] of [
     try {
       await press(page.getByRole("button", { name: text("stock.action.set_flow"), exact: true }));
       const flow = page.getByRole("dialog");
+      await flow.getByRole("combobox", { name: text("stock.field.warehouse") }).selectOption("ANA");
       await flow.getByLabel(text("stock.field.delivery_steps"), { exact: true }).fill("3");
       await flow.getByRole("button", { name: text("stock.action.set_flow"), exact: true }).click();
       await expect(page.getByRole("row").filter({ hasText: "pick" })).toBeVisible();

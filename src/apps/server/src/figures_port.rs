@@ -42,6 +42,9 @@ pub fn wire() {
 }
 
 async fn of_ledger(ctx: &Ctx, asked: &Ask) -> Result<i64> {
+    if !ctx.workspace_keeps_records("accounting").await? {
+        return Err(AppError::new("figures.not_wired"));
+    }
     let codes = chart_codes(ctx).await?;
     let matched = named(&codes, &asked.account)?;
     let trial = statements::trial_balance(

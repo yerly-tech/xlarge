@@ -267,7 +267,7 @@ async fn confirmed_order(ctx: &Ctx, partner: &str) -> Result<xlarge_module_sales
         },
     )
     .await?;
-    let order = xlarge_module_sales::orders::get(ctx.handle(), &id).await?;
+    let order = xlarge_module_sales::orders::get(ctx, &id).await?;
     xlarge_module_sales::orders::confirm(
         ctx,
         xlarge_module_sales::model::At {
@@ -385,14 +385,14 @@ async fn an_open_order_takes_the_line_and_its_vat_can_change() -> Result<()> {
     assert_eq!(advice.state, "ordered");
     assert!(advice.invoice.is_none());
     assert_eq!(advice.sales_order.as_deref(), Some(open.row.id.as_str()));
-    let order = xlarge_module_sales::orders::get(&handle, &open.row.id).await?;
+    let order = xlarge_module_sales::orders::get(&manager, &open.row.id).await?;
     assert_eq!(order.lines.len(), before + 1);
     let line = order.lines.last().expect("the expense");
     assert_eq!(line.row.unit_price, d("1000.00"));
     assert_eq!(line.row.vat_code, "KDV20");
 
     let changed = xlarge_module_sales::orders::update_line(
-        &handle,
+        &manager,
         xlarge_module_sales::model::LineChange {
             id: line.row.id.clone(),
             version: line.row.version,
@@ -413,7 +413,7 @@ async fn an_open_order_takes_the_line_and_its_vat_can_change() -> Result<()> {
         .expect("the line");
     assert_eq!(line.row.vat_code, "KDV10");
     let err = xlarge_module_sales::orders::update_line(
-        &handle,
+        &manager,
         xlarge_module_sales::model::LineChange {
             id: line.row.id.clone(),
             version: line.row.version,
@@ -466,9 +466,9 @@ async fn several_open_orders_ask_for_a_choice() -> Result<()> {
     .await?;
     assert_eq!(advice.state, "ordered");
     assert_eq!(advice.sales_order.as_deref(), Some(second.row.id.as_str()));
-    let first = xlarge_module_sales::orders::get(&handle, &first.row.id).await?;
+    let first = xlarge_module_sales::orders::get(&manager, &first.row.id).await?;
     assert_eq!(first.lines.len(), 1);
-    let second = xlarge_module_sales::orders::get(&handle, &second.row.id).await?;
+    let second = xlarge_module_sales::orders::get(&manager, &second.row.id).await?;
     assert_eq!(second.lines.len(), 2);
     Ok(())
 }
@@ -517,7 +517,7 @@ async fn an_invoiced_order_is_not_a_target() -> Result<()> {
     assert_eq!(err.code, "invoice.order_already_invoiced");
     let line = open.lines.last().expect("the original line");
     let err = xlarge_module_sales::orders::update_line(
-        &handle,
+        &manager,
         xlarge_module_sales::model::LineChange {
             id: line.row.id.clone(),
             version: line.row.version,

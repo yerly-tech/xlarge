@@ -486,7 +486,8 @@ pub(crate) async fn paid_by_counter_sale(handle: &Handle, id: &str) -> Result<bo
 }
 
 /// An invoice as a printed document: its lines and its heading.
-pub async fn sheet(handle: &Handle, id: &str, language: Option<&str>) -> Result<serde_json::Value> {
+pub async fn sheet(ctx: &Ctx, id: &str, language: Option<&str>) -> Result<serde_json::Value> {
+    let handle = ctx.handle();
     let invoice = get(handle, id).await?;
     let line = |label: &str, value: String| serde_json::json!({ "label": label, "value": value });
     let mut heading = vec![
@@ -548,7 +549,7 @@ pub async fn sheet(handle: &Handle, id: &str, language: Option<&str>) -> Result<
     // The EPC text, when this is a euro invoice with one euro account. The
     // door draws it as a QR. Absent, and the page is the one it was.
     if let Some(object) = printed.as_object_mut() {
-        if let Some(text) = crate::epc::for_invoice(handle, &invoice).await? {
+        if let Some(text) = crate::epc::for_invoice(ctx, &invoice).await? {
             object.insert("qr".into(), serde_json::Value::String(text));
             object.insert(
                 "qrLabel".into(),

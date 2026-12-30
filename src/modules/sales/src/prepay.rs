@@ -118,7 +118,7 @@ pub struct Head {
 /// The order, and the rate on the line with the greatest gross. The earliest
 /// line wins a tie. An order with no lines is refused.
 pub async fn head(handle: &Handle, id: &str) -> Result<Head> {
-    let order = crate::orders::get(handle, id).await?;
+    let order = crate::orders::priced(handle, id).await?;
     let places = u32::try_from(order.places).unwrap_or(2);
     let mut best: Option<(i64, usize)> = None;
     for (index, line) in order.lines.iter().enumerate() {

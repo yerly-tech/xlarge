@@ -11,7 +11,7 @@ A stocktake compares a shelf with the books. A difference reaches the stock only
 ## How to do it
 1. In the menu, under **Commercial**, open **Stocktakes** and click **Open a stocktake**.
 2. Choose the **Shelf** to count and click **Open a stocktake** again. The stocktake, numbered like SAY-2026-0001, opens listing what the books hold on that shelf and the places inside it.
-3. For everything you count, click **Count a line** and enter the **Product**, its **Variant** if it is a size, its **Batch** if any, the **Shelf** and what was **Counted**.
+3. For everything you count, click **Count a line** and enter the **Product**, its **Variant** if it is a size, its **Batch** if any, the **Shelf** within this stocktake and what was **Counted**.
 4. When you are done, click **Close and ask for the differences**, then **Yes, go ahead**. Each line that differs is sent for approval as a stocktake difference.
 5. The person who decides opens **Approvals** under **Daily work**, clicks **Decide**, and chooses the request and **Approve** or **Reject**.
 

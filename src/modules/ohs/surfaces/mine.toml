@@ -56,6 +56,7 @@ label = "ohs.field.department"
 input = "record"
 from = "departments.list"
 show = "name"
+accepts_code = true
 value = "id"
 
 [[components]]

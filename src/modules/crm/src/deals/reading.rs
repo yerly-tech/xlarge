@@ -127,6 +127,7 @@ pub async fn deal(ctx: &Ctx, id: &str) -> Result<Deal> {
     Ok(Deal {
         decided: row.state == "won" || row.state == "lost",
         active,
+        can_schedule: active && crate::meetings::calendar(ctx).is_some(),
         row,
         meetings,
         activities: items,

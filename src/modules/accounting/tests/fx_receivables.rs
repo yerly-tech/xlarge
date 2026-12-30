@@ -650,7 +650,7 @@ async fn rows_an_older_build_wrote_read_as_before() -> Result<()> {
     let note = credit(&world, &invoice.row.id, "1.11").await?;
     as_an_older_build_wrote_them(&world).await?;
     xlarge_module_invoice::migrate(&world.handle).await?;
-    let documents = published::to_post(&world.handle, "Europe/Istanbul").await?;
+    let documents = published::to_post(&world.ctx, "Europe/Istanbul").await?;
     let of = |name: String| {
         documents
             .iter()

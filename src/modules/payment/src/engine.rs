@@ -17,7 +17,7 @@ mod provider;
 mod rows;
 mod script;
 
-pub use checkout::{Page, Payer, checkout, webhook};
+pub use checkout::{Page, Payer, checkout, payer_complete, resume_cart, webhook};
 pub(crate) use links::kind_on_screen;
 pub use links::{LinkView, Offers, for_document, offers, open_link, open_paytr_link};
 pub use money::{decimal_of, minor_of};
@@ -50,7 +50,7 @@ use script::{overlap, stopped};
 /// One rule for selecting work and for the transaction that delivers it.
 /// The transaction marker also covers notices without a separate PayTR try.
 const CAN_FINISH: &str = "state = 'done' AND refunded_kurus = 0 AND dealt_at = NONE
-    AND (unrecorded ?? '') != 'payment.paytr_given_back'
+    AND (unrecorded ?? '') NOTINSIDE ['payment.paytr_given_back', 'payment.iyzico_late']
     AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)";
 
 /// Append the payment check to the document's own transaction. Shops and
@@ -147,6 +147,7 @@ struct Document<'a> {
     /// The company it is paid to, where the caller has read it. None asks
     /// [`document_company`].
     company: Option<&'a str>,
+    quote: Option<Guarded<'a>>,
 }
 
 impl<'a> Document<'a> {
@@ -155,8 +156,185 @@ impl<'a> Document<'a> {
             kind,
             id,
             company: None,
+            quote: None,
         }
     }
+}
+
+/// One currency at a time. The wallet reads all enabled providers once and
+/// shares the currency lookup across them. A write always checks afresh.
+#[derive(Default)]
+struct ProviderCheck<'a> {
+    enabled: Option<&'a [String]>,
+    places: Option<Result<u32>>,
+}
+impl ProviderCheck<'_> {
+    async fn check(
+        &mut self,
+        ctx: &Ctx,
+        kind: &str,
+        currency: &str,
+        amount_kurus: i64,
+    ) -> Result<()> {
+        // The provider box is not `Send`. Drop it before the next await.
+        if !provider_for(kind)?.allows(currency) {
+            return Err(AppError::new("payment.currency").on_field("currency"));
+        }
+        // A card provider takes the currencies its own document names. A demo and
+        // a transfer send nothing to one.
+        if !matches!(kind, "demo" | "transfer") {
+            if self.places.is_none() {
+                self.places =
+                    Some(xlarge_module_sales::published::places_of(ctx.handle(), currency).await);
+            }
+            let places = self.places.as_ref().expect("loaded above").clone()?;
+            crate::units::taken(kind, currency, places)?;
+        }
+        if amount_kurus <= 0 {
+            return Err(AppError::new("payment.refund_state").on_field("amountKurus"));
+        }
+        let on = match self.enabled {
+            Some(kinds) => kinds.iter().any(|k| k == kind),
+            None => enabled(ctx.handle(), kind).await?,
+        };
+        if !on {
+            return Err(AppError::new("payment.provider_off").on_field("kind"));
+        }
+        if kind == "demo" && !xlarge_platform::plan::trial_is_open(ctx).await? {
+            return Err(AppError::new("payment.demo_live"));
+        }
+
+        Ok(())
+    }
+}
+
+pub(crate) async fn credit_providers(ctx: &Ctx) -> Result<Vec<&'static str>> {
+    use xlarge_module_partners::published::PACKAGES;
+    let package = PACKAGES[0];
+    // All packages are positive and priced in the same currency.
+    if can_be_recorded(ctx, "credit", "", package.amount_kurus)
+        .await
+        .is_err()
+    {
+        return Ok(vec![]);
+    }
+    let Ok(company) = document_company(ctx, "credit", "").await else {
+        return Ok(vec![]);
+    };
+    let enabled = rows::enabled_kinds(ctx.handle()).await?;
+    let mut check = ProviderCheck {
+        enabled: Some(&enabled),
+        places: None,
+    };
+    let mut offers = vec![];
+    for kind in crate::model::KINDS {
+        if !enabled.iter().any(|k| k == kind)
+            || check
+                .check(ctx, kind, package.currency, package.amount_kurus)
+                .await
+                .is_err()
+        {
+            continue;
+        }
+        if transfer_iban(ctx, kind, &company, package.currency)
+            .await
+            .is_err()
+        {
+            continue;
+        }
+        offers.push(kind);
+    }
+    Ok(offers)
+}
+
+async fn transfer_iban(
+    ctx: &Ctx,
+    kind: &str,
+    company: &str,
+    currency: &str,
+) -> Result<Option<String>> {
+    if kind == "transfer" {
+        crate::settings::iban_for(ctx.handle(), company, currency)
+            .await
+            .map(Some)
+    } else {
+        Ok(None)
+    }
+}
+
+/// Release a failed cart payment together with the quote it held.
+pub fn release_failed_cart<'a>(
+    ctx: &Ctx,
+    write: Guarded<'a>,
+    payment: &str,
+    cart: &str,
+) -> Guarded<'a> {
+    let (open, companies) = bound(ctx.handle());
+    write.and(format!(
+        "LET $removed = (DELETE type::record('payment_transaction', $failed)
+            WHERE state = 'failed' AND document_kind = 'cart' AND document_id = $failed_cart
+                {READ_AND} RETURN BEFORE);
+         IF array::len($removed) = 0 {{ THROW '{{\"code\":\"payment.cannot_move\",\"field\":\"state\"}}' }}"
+    ))
+    .bind("xl_open", open)
+    .bind("xl_companies", companies)
+    .bind("failed", payment)
+    .bind("failed_cart", cart)
+}
+
+/// Attach a quote to an earlier attempt only at the original amount.
+pub async fn adopt_cart(
+    ctx: &Ctx,
+    write: Guarded<'_>,
+    id: &str,
+    cart: &str,
+    amount: i64,
+    currency: &str,
+) -> Result<()> {
+    let (open, companies) = bound(ctx.handle());
+    write
+        .and(format!(
+            r#"IF array::len(SELECT id FROM type::record('payment_transaction', $earlier)
+        WHERE document_kind = 'cart' AND document_id = $document
+          AND amount_kurus = $amount AND currency = $currency
+          AND (state = 'pending' OR ({CAN_FINISH})) {READ_AND}) = 0 {{
+        THROW '{{"code":"payment.cannot_move","field":"state"}}'
+    }}"#
+        ))
+        .bind("earlier", id)
+        .bind("document", cart)
+        .bind("amount", amount)
+        .bind("currency", currency)
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .run()
+        .await?;
+    Ok(())
+}
+
+/// Commit a cart's quote in the same transaction as its new attempt.
+/// The quote uses the attempt key as its payment reference.
+pub async fn begin_cart(
+    ctx: &Ctx,
+    provider: &str,
+    cart: &str,
+    amount_kurus: i64,
+    currency: &str,
+    key: &str,
+    quote: Guarded<'_>,
+) -> Result<Attempt> {
+    begin_with_key(
+        ctx,
+        provider,
+        Document {
+            quote: Some(quote),
+            ..Document::of("cart", cart)
+        },
+        amount_kurus,
+        currency,
+        Some(key),
+    )
+    .await
 }
 
 async fn begin_with_key(
@@ -179,25 +357,9 @@ async fn begin_with_key(
     }
     let kind = kind_of(provider)?;
     let currency = currency.trim().to_ascii_uppercase();
-    // The provider box is not `Send`. Drop it before the next await.
-    if !provider_for(kind)?.allows(&currency) {
-        return Err(AppError::new("payment.currency").on_field("currency"));
-    }
-    // A card provider takes the currencies its own document names. A demo and
-    // a transfer send nothing to one.
-    if !matches!(kind, "demo" | "transfer") {
-        let places = xlarge_module_sales::published::places_of(ctx.handle(), &currency).await?;
-        crate::units::taken(kind, &currency, places)?;
-    }
-    if amount_kurus <= 0 {
-        return Err(AppError::new("payment.refund_state").on_field("amountKurus"));
-    }
-    if !enabled(ctx.handle(), kind).await? {
-        return Err(AppError::new("payment.provider_off").on_field("kind"));
-    }
-    if kind == "demo" && !xlarge_platform::plan::trial_is_open(ctx).await? {
-        return Err(AppError::new("payment.demo_live"));
-    }
+    ProviderCheck::default()
+        .check(ctx, kind, &currency, amount_kurus)
+        .await?;
     can_be_recorded(ctx, document_kind, document_id, amount_kurus).await?;
     let id = key.map(str::to_string).unwrap_or_else(ids::new_id);
     // Whoever has the link has the payer's page, so no other id leads to it.
@@ -211,28 +373,29 @@ async fn begin_with_key(
         None => document_company(ctx, document_kind, document_id).await?,
     };
     let company = xlarge_platform::company::write_company(ctx.handle(), Some(&company))?;
-    let (reference, iban) = if kind == "transfer" {
-        let iban = crate::settings::iban_for(ctx.handle(), &company, &currency).await?;
-        (short_reference(&id), iban)
-    } else {
-        (String::new(), String::new())
-    };
+    let (reference, iban) =
+        if let Some(iban) = transfer_iban(ctx, kind, &company, &currency).await? {
+            (short_reference(&id), iban)
+        } else {
+            (String::new(), String::new())
+        };
     let fee_profile = fee_profile_of(ctx.handle(), kind).await?;
     // The document check above can miss a row another begin is inserting.
     // The pause is only on in a test, so two of them meet the unique index.
     overlap().await;
-    let inserted = ctx
-        .handle()
-        .guarded(
-            "CREATE type::record('payment_transaction', $id) SET
+    let create = "CREATE type::record('payment_transaction', $id) SET
                  state = 'pending', amount_kurus = $amount, fee_kurus = 0,
                  refunded_kurus = 0, currency = $currency, provider = $provider,
                  document_kind = $document_kind, document_id = $document_id,
                  company = type::record('company', $company), link = $link,
                  fee_profile = IF $fee_profile = '' THEN NONE ELSE $fee_profile END,
                  reference = IF $reference = '' THEN NONE ELSE $reference END,
-                 iban = IF $iban = '' THEN NONE ELSE $iban END",
-        )
+                 iban = IF $iban = '' THEN NONE ELSE $iban END";
+    let write = match document.quote {
+        Some(write) => write.and(create),
+        None => ctx.handle().guarded(create),
+    };
+    let inserted = write
         .bind("id", id.clone())
         .bind("amount", amount_kurus)
         .bind("currency", currency)

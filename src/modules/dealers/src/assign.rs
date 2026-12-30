@@ -17,6 +17,7 @@ use std::time::Instant;
 
 use serde::Serialize;
 use surrealdb::types::SurrealValue;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Handle, TEST_BUDGET};
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::i18n::{fold_key, say_from};
@@ -141,15 +142,16 @@ pub fn choose(place: &Place, spots: &[Spot], declined: &[String]) -> Option<Stri
 /// Offer `lead` to the reseller its place names. An offer already open is
 /// returned as it stands.
 pub async fn by_place(
-    handle: &Handle,
+    ctx: &Ctx,
     lead: &str,
     country: Option<String>,
     city: Option<String>,
     province: Option<String>,
 ) -> Result<Assignment> {
+    let handle = ctx.handle();
     let lead = lead_id(lead)?;
     let place = place_of(country, city, province)?;
-    let _ = open_lead(handle, &lead).await?;
+    let _ = open_lead(ctx, &lead).await?;
     if let Some(row) = stored(handle, &lead).await?
         && matches!(row.state.as_str(), "offered" | "accepted")
     {
@@ -159,7 +161,7 @@ pub async fn by_place(
         .await?
         .map(|row| row.declined)
         .unwrap_or_default();
-    let Some(dealer) = choose(&place, &spots(handle).await?, &declined) else {
+    let Some(dealer) = choose(&place, &spots(ctx).await?, &declined) else {
         return Err(AppError::new("dealers.no_reseller").on_field("country"));
     };
     write_offer(handle, &lead, &dealer, &place, "place", &declined).await
@@ -168,17 +170,18 @@ pub async fn by_place(
 /// Offer `lead` to this reseller, whatever the place says. An accepted
 /// offer moves to the named reseller and is offered again.
 pub async fn manual(
-    handle: &Handle,
+    ctx: &Ctx,
     lead: &str,
     dealer: &str,
     country: Option<String>,
     city: Option<String>,
     province: Option<String>,
 ) -> Result<Assignment> {
+    let handle = ctx.handle();
     let lead = lead_id(lead)?;
     let dealer = lead_id(dealer).map_err(|err| err.on_field("dealer"))?;
     let place = place_of(country, city, province)?;
-    let _ = open_lead(handle, &lead).await?;
+    let _ = open_lead(ctx, &lead).await?;
     active_reseller(handle, &dealer).await?;
     let declined = stored(handle, &lead)
         .await?
@@ -190,12 +193,13 @@ pub async fn manual(
 /// The reseller accepts or declines the offer they were shown, at that
 /// version. A decline offers the lead to the next reseller for its place.
 pub async fn answer(
-    handle: &Handle,
+    ctx: &Ctx,
     reseller: &str,
     lead: &str,
     version: i64,
     accept: bool,
 ) -> Result<Assignment> {
+    let handle = ctx.handle();
     let lead = lead_id(lead)?;
     let reseller = lead_id(reseller).map_err(|err| err.on_field("dealer"))?;
     let Some(row) = stored(handle, &lead).await? else {
@@ -222,11 +226,12 @@ pub async fn answer(
         city: row.city.clone().unwrap_or_default(),
         province: row.province.clone().unwrap_or_default(),
     };
-    let still_open = leads::read(handle, &lead)
-        .await?
-        .is_some_and(|found| found.open);
+    let still_open = ctx.workspace_has("crm")
+        && leads::read(ctx, &lead)
+            .await?
+            .is_some_and(|found| found.open);
     let next = if still_open {
-        choose(&place, &spots(handle).await?, &declined)
+        choose(&place, &spots(ctx).await?, &declined)
     } else {
         None
     };
@@ -251,7 +256,8 @@ pub async fn of_lead(handle: &Handle, lead: &str) -> Result<Assignment> {
 }
 
 /// Offers this reseller has not declined: offered, and the ones they accepted.
-pub async fn offers(handle: &Handle, reseller: &str) -> Result<Vec<Offer>> {
+pub async fn offers(ctx: &Ctx, reseller: &str) -> Result<Vec<Offer>> {
+    let handle = ctx.handle();
     let reseller = lead_id(reseller).map_err(|err| err.on_field("dealer"))?;
     let mut response = handle
         .conn()
@@ -268,7 +274,7 @@ pub async fn offers(handle: &Handle, reseller: &str) -> Result<Vec<Offer>> {
     let rows: Vec<Stored> = response.take(0).map_err(AppError::from)?;
     let mut listed = Vec::with_capacity(rows.len());
     for row in rows {
-        let title = leads::read(handle, &row.id)
+        let title = leads::read(ctx, &row.id)
             .await?
             .map(|lead| lead.title)
             .unwrap_or_default();
@@ -522,7 +528,8 @@ async fn update_state(
     of_lead(handle, lead).await
 }
 
-async fn spots(handle: &Handle) -> Result<Vec<Spot>> {
+async fn spots(ctx: &Ctx) -> Result<Vec<Spot>> {
+    let handle = ctx.handle();
     let mut response = handle
         .conn()
         .query(format!(
@@ -533,7 +540,7 @@ async fn spots(handle: &Handle) -> Result<Vec<Spot>> {
         .await
         .map_err(AppError::from)?;
     let rows: Vec<CandidateRow> = response.take(0).map_err(AppError::from)?;
-    let loads = loads(handle).await?;
+    let loads = loads(ctx).await?;
     let mut spots = Vec::new();
     for row in rows {
         if !xlarge_module_partners::published::in_use(handle, &row.id).await? {
@@ -561,7 +568,8 @@ async fn spots(handle: &Handle) -> Result<Vec<Spot>> {
     Ok(spots)
 }
 
-async fn loads(handle: &Handle) -> Result<BTreeMap<String, i64>> {
+async fn loads(ctx: &Ctx) -> Result<BTreeMap<String, i64>> {
+    let handle = ctx.handle();
     let mut response = handle
         .conn()
         .query(format!(
@@ -573,7 +581,7 @@ async fn loads(handle: &Handle) -> Result<BTreeMap<String, i64>> {
         .map_err(AppError::from)?;
     let rows: Vec<LoadRow> = response.take(0).map_err(AppError::from)?;
     let ids: Vec<String> = rows.iter().map(|row| row.id.clone()).collect();
-    let open: BTreeSet<String> = leads::open_among(handle, &ids).await?.into_iter().collect();
+    let open: BTreeSet<String> = leads::open_among(ctx, &ids).await?.into_iter().collect();
     let mut loads = BTreeMap::new();
     for row in rows {
         if open.contains(&row.id) {
@@ -596,9 +604,9 @@ async fn stored(handle: &Handle, lead: &str) -> Result<Option<Stored>> {
     Ok(row)
 }
 
-async fn open_lead(handle: &Handle, lead: &str) -> Result<WebsiteLead> {
-    match leads::read(handle, lead).await? {
-        Some(lead) if lead.open => Ok(lead),
+async fn open_lead(ctx: &Ctx, lead: &str) -> Result<WebsiteLead> {
+    match leads::read(ctx, lead).await? {
+        Some(lead) if ctx.workspace_has("crm") && lead.open => Ok(lead),
         _ => Err(AppError::new("dealers.no_lead").on_field("lead")),
     }
 }

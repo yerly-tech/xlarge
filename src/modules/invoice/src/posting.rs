@@ -21,6 +21,7 @@ use rust_decimal::Decimal;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::money::Rounding;
@@ -356,7 +357,8 @@ struct Of {
 
 /// Every document the ledger posts, in the workspace's currency; days that
 /// are instants are read in `timezone`.
-pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
+pub async fn to_post(ctx: &Ctx, timezone: &str) -> Result<Vec<ToPost>> {
+    let handle = ctx.handle();
     let mut out = Vec::new();
     let mut places: std::collections::HashMap<String, u32> = std::collections::HashMap::new();
     let mut places_of = async |currency: &str| -> Result<u32> {
@@ -466,7 +468,7 @@ pub async fn to_post(handle: &Handle, timezone: &str) -> Result<Vec<ToPost>> {
         } else {
             let values = match &mut sent_back {
                 Some(values) => values,
-                none => none.insert(crate::purchases::sent_back(handle).await?),
+                none => none.insert(crate::purchases::sent_back(ctx).await?),
             };
             values
                 .get(&id)

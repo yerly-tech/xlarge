@@ -103,7 +103,10 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&making::bill(ctx.handle(), &at.id).await?)
+                    let bill = making::bill(ctx.handle(), &at.id).await?;
+                    let mut data = out(&bill)?;
+                    data["canMake"] = making::can_make(ctx.handle(), &bill.row).await?.into();
+                    Ok(data)
                 })
             },
         },
@@ -250,8 +253,19 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let page: Page = read(input.clone())?;
+                    let source = match input.get("mergeWith").and_then(|v| v.as_str()) {
+                        Some(id) => Some(making::order_row(ctx.handle(), id).await?),
+                        None => None,
+                    };
                     let filter: OrderFilter = read(input)?;
-                    out(&making::orders(ctx.handle(), page, filter).await?)
+                    out(&making::orders_for(
+                        ctx.handle(),
+                        page,
+                        filter,
+                        source.as_ref().map(making::Scope::Merge),
+                        None,
+                    )
+                    .await?)
                 })
             },
         },
@@ -268,7 +282,7 @@ pub fn definitions() -> Vec<ActionDef> {
                     let at: ById = read(input)?;
                     xlarge_module_stock::published::with_places(
                         &ctx,
-                        out(&making::order(&ctx, &at.id).await?)?,
+                        making::order_screen(&ctx, &at.id).await?,
                     )
                     .await
                 })
@@ -538,7 +552,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let asked: ById = read(input)?;
-                    out(&crate::floor::floor(&ctx, &asked.id).await?)
+                    crate::floor::screen(&ctx, &asked.id).await
                 })
             },
         },
@@ -552,13 +566,19 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
+                    let centre = match input.get("centre").and_then(|v| v.as_str()) {
+                        Some(id) => Some(making::centre(ctx.handle(), id).await?),
+                        None => None,
+                    };
                     let page: Page = read(input)?;
-                    out(&making::orders(
+                    out(&making::orders_for(
                         ctx.handle(),
                         page,
                         crate::model::OrderFilter {
-                            state: Some("in_progress".into()),
+                            state: centre.is_none().then(|| crate::floor::RUNNING_ORDER.into()),
                         },
+                        centre.as_ref().map(making::Scope::Run),
+                        None,
                     )
                     .await?)
                 })
@@ -944,7 +964,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&batch::batch_one(ctx.handle(), &at.id).await?)
+                    batch::screen(&ctx, &at.id).await
                 })
             },
         },

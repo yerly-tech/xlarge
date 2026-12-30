@@ -86,9 +86,12 @@ async fn shop_cart_at(
     let Some(tenant) = tenant.as_ref() else {
         return missing_page(&headers);
     };
-    let Ok(handle) = for_a_visitor(&api.db, &tenant.0).await else {
+    let Ok(ctx) =
+        xlarge_platform::context::Ctx::stranger(&api.db, &api.files, tenant.0.as_str()).await
+    else {
         return unread_page(&headers);
     };
+    let handle = ctx.handle();
     let Some(tender) = tender_of(api, &tenant.0).await else {
         return unread_page(&headers);
     };
@@ -99,11 +102,11 @@ async fn shop_cart_at(
     let visitor = xlarge_module_website::cart::visitor_from(cookie)
         .unwrap_or_else(xlarge_platform::ids::new_id);
     let customer = match presented_token(&headers, Some(&fields)) {
-        Some(token) => portal_subject(&handle, &token).await,
+        Some(token) => portal_subject(handle, &token).await,
         None => None,
     };
-    let cart_id = match xlarge_module_website::cart::open(
-        &handle,
+    let (cart_id, receipt) = match xlarge_module_website::cart::open_with_order(
+        handle,
         &visitor,
         customer.as_deref(),
         handle.now(),
@@ -124,7 +127,7 @@ async fn shop_cart_at(
             .unwrap_or(1);
         let variant = text_field(&fields, "variant");
         if let Err(err) = xlarge_module_website::cart::add_variant(
-            &handle,
+            handle,
             &cart_id,
             &listing,
             variant.as_deref(),
@@ -135,10 +138,10 @@ async fn shop_cart_at(
         {
             notice = Some(err.code);
         } else if intent.is_none()
-            && let Ok(picks) = xlarge_module_website::shop::optional_picks(&handle, &listing).await
+            && let Ok(picks) = xlarge_module_website::shop::optional_picks(handle, &listing).await
             && !picks.is_empty()
         {
-            let theme = xlarge_module_website::shop::theme(&handle)
+            let theme = xlarge_module_website::shop::theme(handle)
                 .await
                 .unwrap_or_else(|_| "default".into());
             let html =
@@ -155,7 +158,7 @@ async fn shop_cart_at(
                 continue;
             };
             if let Err(err) = xlarge_module_website::cart::add_variant(
-                &handle,
+                handle,
                 &cart_id,
                 id,
                 None,
@@ -171,7 +174,7 @@ async fn shop_cart_at(
     if text_field(&fields, "address_line").is_some() {
         let read = |name: &str| text_field(&fields, name).unwrap_or_default();
         if let Err(err) = xlarge_module_website::cart::set_address(
-            &handle,
+            handle,
             &cart_id,
             xlarge_module_website::cart::Address {
                 name: &read("address_name"),
@@ -189,29 +192,34 @@ async fn shop_cart_at(
     }
     if let Some(method) = text_field(&fields, "method")
         && let Err(err) =
-            xlarge_module_website::cart::set_method(&handle, &cart_id, &method, handle.now()).await
+            xlarge_module_website::cart::set_method(handle, &cart_id, &method, handle.now()).await
     {
         notice = Some(err.code);
     }
     let mut coupon_refused = false;
     if fields.contains_key("coupon") {
         let code = fields.get("coupon").map(String::as_str).unwrap_or("");
-        if let Err(err) = xlarge_module_website::cart::set_code(
-            &handle,
-            &cart_id,
-            code,
-            tender.places,
-            handle.now(),
-        )
-        .await
-        {
+        let result = if text_field(&fields, "provider").is_some() {
+            xlarge_module_website::cart::set_pay_code(
+                &ctx,
+                &cart_id,
+                code,
+                tender.places,
+                handle.now(),
+            )
+            .await
+        } else {
+            xlarge_module_website::cart::set_code(&ctx, &cart_id, code, tender.places, handle.now())
+                .await
+        };
+        if let Err(err) = result {
             notice = Some(err.code);
             coupon_refused = true;
         }
     }
     if let Some(email) = text_field(&fields, "email")
         && let Err(err) = xlarge_module_website::cart::set_contact(
-            &handle,
+            handle,
             &cart_id,
             &email,
             fields.contains_key("marketing"),
@@ -230,7 +238,7 @@ async fn shop_cart_at(
     if advancing.as_deref() == Some("address") {
         let read = |name: &str| fields.get(name).map(String::as_str).unwrap_or("");
         if let Err(err) = xlarge_module_website::cart::set_extras(
-            &handle,
+            handle,
             &cart_id,
             read("extra_phone"),
             read("extra_company"),
@@ -245,7 +253,7 @@ async fn shop_cart_at(
     if advancing.as_deref() == Some("payment")
         && let Some(provider) = text_field(&fields, "provider")
         && let Err(err) =
-            xlarge_module_website::cart::set_provider(&handle, &cart_id, &provider, handle.now())
+            xlarge_module_website::cart::set_provider(handle, &cart_id, &provider, handle.now())
                 .await
     {
         notice = Some(err.code);
@@ -280,10 +288,11 @@ async fn shop_cart_at(
             Err(_) => notice = Some("website.cart.no_payment".to_string()),
         }
     }
-    let Ok(mut view) = xlarge_module_website::cart::preview(&handle, &cart_id, &tender.code).await
+    let Ok(mut view) = xlarge_module_website::cart::preview(&ctx, &cart_id, &tender.code).await
     else {
         return missing_page(&headers);
     };
+    view.order = view.order.or(receipt);
     view.step = match advancing.as_deref() {
         Some(step) => Some(xlarge_module_website::parity::checkout_next(step).to_string()),
         None => showing
@@ -292,11 +301,11 @@ async fn shop_cart_at(
             .map(str::to_string),
     };
     if view.step.as_deref() == Some("address") {
-        view.extras = xlarge_module_website::parity::asked_extras(&handle)
+        view.extras = xlarge_module_website::parity::asked_extras(handle)
             .await
             .unwrap_or_default();
     }
-    let theme = xlarge_module_website::shop::theme(&handle)
+    let theme = xlarge_module_website::shop::theme(handle)
         .await
         .unwrap_or_else(|_| "default".into());
     let notice = notice.map(|code| shop_notice(language_of(&headers), code));

@@ -22,6 +22,10 @@ use xlarge_platform::error::{AppError, Result};
 /// The future is boxed so the host can hold one implementation. An action
 /// hook is a function pointer and cannot carry the value itself.
 pub trait Fulfil: Send + Sync {
+    fn available(&self, _ctx: &Ctx, _kind: &str) -> bool {
+        true
+    }
+
     fn fulfil<'a>(
         &'a self,
         ctx: &'a Ctx,
@@ -59,6 +63,10 @@ pub async fn ask(
         Some(port) => port.fulfil(ctx, kind, product, qty, origin).await,
         None => Ok(None),
     }
+}
+
+pub(crate) fn available(ctx: &Ctx, kind: &str) -> bool {
+    PORT.get().is_some_and(|port| port.available(ctx, kind))
 }
 
 struct Wired;

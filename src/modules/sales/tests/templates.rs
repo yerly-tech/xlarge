@@ -21,6 +21,21 @@ struct World {
     customer: String,
 }
 
+fn make_order_shown(quote: &Quote) -> bool {
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/quote.toml"))
+        .expect("valid screen");
+    let button = screen
+        .components
+        .iter()
+        .find(|c| c.id == "make_order")
+        .expect("matching component");
+    serde_json::json!({"quote":quote})
+        .pointer(button.properties["when"].as_str().expect("text value"))
+        .expect("text value")
+        .as_bool()
+        .expect("text value")
+}
+
 async fn ready() -> Result<World> {
     let db = Db::in_memory()
         .await?
@@ -336,6 +351,7 @@ async fn the_order_carries_only_the_lines_that_were_added() -> Result<()> {
     .await?;
     assert_eq!(taken_view.gross, d("1080.00"));
     let taken = actions::accept(&world.ctx, at(&taken)).await?;
+    assert!(make_order_shown(&taken));
     let order = orders::from_quote(&world.ctx, ById { id: taken.row.id }).await?;
     assert_eq!(order.lines.len(), 2);
     assert_eq!(order.gross, d("1080.00"));
@@ -378,6 +394,7 @@ async fn a_quote_with_nothing_added_orders_nothing() -> Result<()> {
     assert_eq!(quote.lines.len(), 1);
     let quote = actions::send(&world.ctx, at(&quote)).await?;
     let quote = actions::accept(&world.ctx, at(&quote)).await?;
+    assert!(!make_order_shown(&quote));
     let refused = orders::from_quote(
         &world.ctx,
         ById {

@@ -85,7 +85,7 @@ pub async fn apply_matrix(ctx: &Ctx, input: ApplyMatrix) -> Result<Order> {
         )
         .await?;
     }
-    orders::get(handle, &input.id).await
+    orders::get(ctx, &input.id).await
 }
 
 /// The cells that name a quantity. Zero is an empty cell. A negative quantity

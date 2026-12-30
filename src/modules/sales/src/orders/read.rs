@@ -1,6 +1,7 @@
 //! Reading orders: one, a page of them, and the orders of a quote.
 
 use xlarge_platform::company::{self, READ_IN};
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::page::{Cursor, Listing, Page};
@@ -50,7 +51,14 @@ pub(crate) async fn lines_of(handle: &Handle, ids: &[String]) -> Result<Vec<Line
 }
 
 /// An order, its lines and what they come to.
-pub async fn get(handle: &Handle, id: &str) -> Result<Order> {
+pub async fn get(ctx: &Ctx, id: &str) -> Result<Order> {
+    let mut order = priced(ctx.handle(), id).await?;
+    crate::billing::apply(ctx, &mut order.lines).await?;
+    Ok(order)
+}
+
+/// Price and identity lookups do not ask how much can be invoiced.
+pub(crate) async fn priced(handle: &Handle, id: &str) -> Result<Order> {
     let row = row(handle, id).await?;
     let places = places_of(handle, &row.currency).await?;
     let worked = crate::totals::work_out_with_discount(
@@ -65,8 +73,7 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Order> {
         }],
         _ => Vec::new(),
     };
-    let mut lines = worked.lines;
-    crate::billing::apply(handle, &mut lines).await?;
+    let lines = worked.lines;
     Ok(Order {
         draft: row.state == "draft",
         confirmable: super::write::a_draft(&row).is_ok() && super::state::has_lines(&lines).is_ok(),

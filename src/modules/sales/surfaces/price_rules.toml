@@ -9,6 +9,12 @@ profile = "full"
 action = "sales.price_rules"
 key = "rules"
 
+[[reads]]
+action = "partners.list"
+key = "partners.list"
+page_size = 200
+with = { kind = "customer" }
+
 [[components]]
 id = "root"
 type = "Card"
@@ -72,6 +78,7 @@ label = "sales.field.product"
 input = "record"
 from = "products.list"
 show = "sku"
+accepts_code = true
 value = "id"
 
 [[components]]

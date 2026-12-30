@@ -418,6 +418,47 @@ async fn open_batch(handle: &Handle, id: &str, version: i64) -> Result<Batch> {
     Ok(batch(row, steps))
 }
 
+fn recordable(step: &BatchStep) -> Result<()> {
+    if step.verified {
+        return Err(AppError::new("manufacturing.step_kept"));
+    }
+    Ok(())
+}
+
+fn verifiable(ctx: &Ctx, step: &BatchStep) -> Result<()> {
+    if step.value.is_none() {
+        return Err(AppError::new("manufacturing.step_not_recorded").on_field("number"));
+    }
+    if step.recorded_by.as_deref() == Some(ctx.principal().user.as_str()) {
+        return Err(AppError::new("manufacturing.own_step").on_field("step"));
+    }
+    recordable(step)
+}
+
+pub(crate) async fn screen(ctx: &Ctx, id: &str) -> Result<serde_json::Value> {
+    let current = batch_one(ctx.handle(), id).await?;
+    let mut data = crate::actions::out(&current)?;
+    let choices = |verify: bool| {
+        current
+            .steps
+            .iter()
+            .filter(|step| {
+                current.open
+                    && if verify {
+                        verifiable(ctx, step)
+                    } else {
+                        recordable(step)
+                    }
+                    .is_ok()
+            })
+            .map(|step| serde_json::json!({"number":step.number,"label":format!("#{} {}",step.number,step.instruction)}))
+            .collect::<Vec<_>>()
+    };
+    data["recordable"] = serde_json::json!(choices(false));
+    data["verifiable"] = serde_json::json!(choices(true));
+    Ok(data)
+}
+
 pub async fn record(ctx: &Ctx, input: RecordedStep) -> Result<Batch> {
     let current = open_batch(ctx.handle(), &input.id, input.version).await?;
     company::write_company(ctx.handle(), Some(&current.row.company))?;
@@ -426,9 +467,7 @@ pub async fn record(ctx: &Ctx, input: RecordedStep) -> Result<Batch> {
         .iter()
         .find(|step| step.number == input.number)
         .ok_or_else(|| AppError::not_found("manufacturing.no_such_step").on_field("number"))?;
-    if step.verified {
-        return Err(AppError::new("manufacturing.step_kept"));
-    }
+    recordable(step)?;
     let out = outside(input.value, step.min_value, step.max_value);
     ctx.handle()
         .guarded(
@@ -461,15 +500,7 @@ pub async fn verify(ctx: &Ctx, input: VerifiedStep) -> Result<Batch> {
         .iter()
         .find(|step| step.number == input.number)
         .ok_or_else(|| AppError::not_found("manufacturing.no_such_step").on_field("number"))?;
-    if step.value.is_none() {
-        return Err(AppError::new("manufacturing.step_not_recorded").on_field("number"));
-    }
-    if step.recorded_by.as_deref() == Some(ctx.principal().user.as_str()) {
-        return Err(AppError::new("manufacturing.own_step").on_field("step"));
-    }
-    if step.verified {
-        return Err(AppError::new("manufacturing.step_kept"));
-    }
+    verifiable(ctx, step)?;
     ctx.handle()
         .guarded(
             "LET $changed = (UPDATE type::record('mfg_batch', $id) SET version = version + 1

@@ -8,6 +8,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::OnceLock;
 
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
 
@@ -52,21 +53,25 @@ pub fn is_wired() -> bool {
 
 /// The wired lead, or nothing when the host wired none or the book has no
 /// such website lead.
-pub async fn read(handle: &Handle, id: &str) -> Result<Option<WebsiteLead>> {
-    match PORT.get().copied() {
-        Some(port) => port.read(handle, id).await,
-        None => Ok(None),
+pub async fn read(ctx: &Ctx, id: &str) -> Result<Option<WebsiteLead>> {
+    match PORT.get() {
+        Some(port) if ctx.workspace_keeps_records("crm").await? => {
+            port.read(ctx.handle(), id).await
+        }
+        _ => Ok(None),
     }
 }
 
 /// The ids among `ids` that are still open website leads. Nothing wired
 /// counts none of them, so a load is not invented.
-pub async fn open_among(handle: &Handle, ids: &[String]) -> Result<Vec<String>> {
+pub async fn open_among(ctx: &Ctx, ids: &[String]) -> Result<Vec<String>> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    match PORT.get().copied() {
-        Some(port) => port.open_among(handle, ids).await,
-        None => Ok(Vec::new()),
+    match PORT.get() {
+        Some(port) if ctx.workspace_keeps_records("crm").await? => {
+            port.open_among(ctx.handle(), ids).await
+        }
+        _ => Ok(Vec::new()),
     }
 }

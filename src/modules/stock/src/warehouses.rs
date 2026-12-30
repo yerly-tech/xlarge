@@ -164,7 +164,11 @@ const OPERATIONS_OF_WAREHOUSE: &[&str] = &["warehouse.code = $warehouse", WAREHO
 
 /// A page of warehouses.
 pub async fn warehouses(handle: &Handle, page: Page) -> Result<Listing<Warehouse>> {
-    let mut binds = Vec::new();
+    let mut filter = vec![READ_IN];
+    if page.searched().is_some() {
+        filter.push("fn::fold_key(code) CONTAINS fn::fold_key($query) OR fn::fold_key(name) CONTAINS fn::fold_key($query)");
+    }
+    let mut binds = page.query_binds();
     company::extend_binds(handle, &mut binds);
     xlarge_platform::page::read(
         handle,
@@ -174,7 +178,7 @@ pub async fn warehouses(handle: &Handle, page: Page) -> Result<Listing<Warehouse
             order_by: "code",
             sort_key: SortKey::Text,
             newest_first: false,
-            filter: &[READ_IN],
+            filter: &filter,
         },
         &page,
         binds,

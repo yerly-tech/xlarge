@@ -106,14 +106,15 @@ async fn from_code(handle: &Handle, text: &str, goods: i64, places: u32) -> Resu
     ))
 }
 
+async fn card_named(handle: &Handle, text: &str) -> Result<xlarge_module_loyalty::model::Card> {
+    match xlarge_module_loyalty::actions::card_by_code(handle, text).await {
+        Err(err) if err.code == "loyalty.no_such_card" => Err(refuse("website.coupon.unknown")),
+        result => result,
+    }
+}
+
 async fn from_card(handle: &Handle, text: &str, goods: i64) -> Result<Quoted> {
-    let card = match xlarge_module_loyalty::actions::card_by_code(handle, text).await {
-        Ok(card) => card,
-        Err(err) if err.code == "loyalty.no_such_card" => {
-            return Err(refuse("website.coupon.unknown"));
-        }
-        Err(err) => return Err(err),
-    };
+    let card = card_named(handle, text).await?;
     if !card.active {
         return Err(refuse("website.coupon.inactive"));
     }
@@ -162,11 +163,51 @@ impl CouponBook for Loyalty {
         })
     }
 
+    fn frozen<'a>(
+        &'a self,
+        handle: &'a Handle,
+        code: &'a str,
+        discount: i64,
+    ) -> Pin<Box<dyn Future<Output = Result<Quoted>> + Send + 'a>> {
+        Box::pin(async move {
+            match xlarge_module_loyalty::actions::code_by_text(handle, code).await {
+                Ok(row) => Ok(hold(
+                    &row.code,
+                    discount,
+                    row.single_use,
+                    &row.id,
+                    "",
+                    -1,
+                    &row.program,
+                )),
+                Err(err) if err.code == "loyalty.no_such_code" => {
+                    let card = card_named(handle, code).await?;
+                    Ok(hold(
+                        &card.code,
+                        discount,
+                        false,
+                        "",
+                        &card.id,
+                        card.version,
+                        &card.program,
+                    ))
+                }
+                Err(err) => Err(err),
+            }
+        })
+    }
+
     fn spend_extra(&self) -> &'static str {
-        "LET $spent = IF $code_id != '' AND $single THEN
+        "IF record::exists(type::record('loyalty_program', $program)) = false {
+             THROW '{\"code\":\"website.coupon.stale\",\"field\":\"code\"}'
+         };
+         LET $spent = IF $code_id != '' AND $single THEN
              (UPDATE type::record('loyalty_code', $code_id) SET used_on = time::now(),
-                 version = version + 1 WHERE used_on = NONE AND active = true
+                 version = version + 1 WHERE used_on = NONE AND active = true AND single_use AND code = $code_text
              RETURN VALUE id)
+         ELSE IF $code_id != '' THEN
+             (SELECT VALUE id FROM type::record('loyalty_code', $code_id)
+              WHERE active AND single_use = false AND code = $code_text)
          ELSE [1] END;
          IF array::len($spent) = 0 {
              THROW '{\"code\":\"website.coupon.used\",\"field\":\"code\"}'
@@ -174,8 +215,8 @@ impl CouponBook for Loyalty {
          LET $card_key = IF $card_id = '' THEN 'none' ELSE $card_id END;
          LET $lowered = (UPDATE type::record('loyalty_card', $card_key) SET
              balance_kurus = balance_kurus - $amount_int, version = version + 1
-         WHERE $card_id != '' AND version = $card_version
-             AND balance_kurus >= $amount_int
+         WHERE $card_id != '' AND active AND kind IN ['gift_card','ewallet'] AND code = $code_text
+             AND ($paid OR version = $card_version) AND balance_kurus >= $amount_int
          RETURN VALUE id);
          IF $card_id != '' AND array::len($lowered) = 0 {
              THROW '{\"code\":\"website.coupon.stale\",\"field\":\"code\"}'
@@ -239,6 +280,9 @@ mod tests {
         xlarge_module_loyalty::migrate(&handle).await?;
         xlarge_module_website::migrate(&handle).await?;
         super::wire();
+        for module in crate::workspace::given(&crate::modules::manifests()?, &["loyalty".into()]) {
+            xlarge_platform::entitlement::grant(&db, "acme", &module, None, None).await?;
+        }
         let ctx = Ctx::system(&db, &Store::in_memory(), "acme").await?;
         Ok((db, handle, ctx))
     }
@@ -276,7 +320,7 @@ mod tests {
             },
         )
         .await?;
-        let quoted = coupon::quote(&handle, "welcome10", 10_000, 2).await?;
+        let quoted = coupon::quote(&ctx, "welcome10", 10_000, 2).await?;
         assert_eq!(quoted.amount_kurus, 1000, "ten per cent of 100.00");
         assert!(quoted.single);
         assert_eq!(quoted.code, "WELCOME10");
@@ -295,7 +339,7 @@ mod tests {
             None,
         )
         .await?;
-        let card = coupon::quote(&handle, "gift-1", 10_000, 2).await?;
+        let card = coupon::quote(&ctx, "gift-1", 10_000, 2).await?;
         assert_eq!(card.amount_kurus, 1500, "the whole balance, in kurus");
         assert!(!card.card_id.is_empty());
 
@@ -329,12 +373,12 @@ mod tests {
             },
         )
         .await?;
-        let item = coupon::quote(&handle, "FREE", 10_000, 2).await?;
+        let item = coupon::quote(&ctx, "FREE", 10_000, 2).await?;
         assert_eq!(item.amount_kurus, 2500, "one at the list price of 25.00");
         assert!(!item.single);
-        let yen = coupon::quote(&handle, "FREE", 10_000, 0).await?;
+        let yen = coupon::quote(&ctx, "FREE", 10_000, 0).await?;
         assert_eq!(yen.amount_kurus, 25, "the same price in yen");
-        let dinars = coupon::quote(&handle, "FREE", 100_000, 3).await?;
+        let dinars = coupon::quote(&ctx, "FREE", 100_000, 3).await?;
         assert_eq!(dinars.amount_kurus, 25_000, "and in dinars");
 
         let points = program(&handle, "points", None).await?;
@@ -349,11 +393,11 @@ mod tests {
             },
         )
         .await?;
-        let not_discount = coupon::quote(&handle, "POINTS", 10_000, 2)
+        let not_discount = coupon::quote(&ctx, "POINTS", 10_000, 2)
             .await
             .expect_err("points are not a discount");
         assert_eq!(not_discount.code, "website.coupon.not_a_discount");
-        let missing = coupon::quote(&handle, "NOPE", 10_000, 2)
+        let missing = coupon::quote(&ctx, "NOPE", 10_000, 2)
             .await
             .expect_err("unknown");
         assert_eq!(missing.code, "website.coupon.unknown");
@@ -363,7 +407,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_thrown_spend_leaves_the_code_unused() -> Result<()> {
-        let (_db, handle, _ctx) = workspace().await?;
+        let (_db, handle, ctx) = workspace().await?;
         let discount = program(&handle, "discount", None).await?;
         let issued = xlarge_module_loyalty::actions::issue_code(
             &handle,
@@ -376,7 +420,7 @@ mod tests {
             },
         )
         .await?;
-        let quoted = coupon::quote(&handle, "ONCE", 5000, 2).await?;
+        let quoted = coupon::quote(&ctx, "ONCE", 5000, 2).await?;
         let body = format!(
             "{} THROW '{{\"code\":\"website.coupon.refused\",\"field\":\"code\"}}';",
             coupon::spend_extra()
@@ -417,7 +461,7 @@ mod tests {
         assert!(spent.is_ok(), "the same statement spends when it commits");
         let used = xlarge_module_loyalty::actions::code(&handle, &issued.id).await?;
         assert!(used.used_on.is_some());
-        let second = coupon::quote(&handle, "ONCE", 5000, 2)
+        let second = coupon::quote(&ctx, "ONCE", 5000, 2)
             .await
             .expect_err("spent");
         assert_eq!(second.code, "website.coupon.used");

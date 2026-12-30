@@ -339,7 +339,7 @@ async fn document(handle: &Handle, kind: &str, id: &str) -> Result<String> {
             actions::get(handle, id).await?;
         }
         "order" => {
-            crate::orders::get(handle, id).await?;
+            crate::orders::priced(handle, id).await?;
         }
         _ => {}
     }

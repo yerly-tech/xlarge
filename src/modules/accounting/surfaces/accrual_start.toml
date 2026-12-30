@@ -27,6 +27,7 @@ submit_label = "accounting.action.choose_accrual_period"
 
 [[components]]
 id = "direction"
+when = "/wizard/hasPurchase"
 type = "Field"
 parent = "begin"
 field = "direction"

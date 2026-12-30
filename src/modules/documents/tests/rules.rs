@@ -49,7 +49,7 @@ pub(crate) async fn ready() -> Result<World> {
     xlarge_module_documents::migrate(&handle).await?;
     xlarge_module_documents::extend(&handle).await?;
     xlarge_module_documents::seed(&handle).await?;
-    for module in ["partners", "documents"] {
+    for module in ["partners", "documents", "sales"] {
         xlarge_platform::entitlement::grant(&db, "acme", module, None, None).await?;
     }
     for (email, name, role) in [

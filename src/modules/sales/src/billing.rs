@@ -11,7 +11,6 @@ use std::sync::OnceLock;
 
 use rust_decimal::Decimal;
 use xlarge_platform::context::Ctx;
-use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
 
 use crate::model::Line;
@@ -22,8 +21,7 @@ use crate::model::Line;
 /// handler is a function pointer and cannot carry the value itself.
 pub trait Delivered: Send + Sync {
     /// A host with stock and invoicing checks the same records as the guards,
-    /// and only in a workspace that has them: a module that is off has no
-    /// tables to ask.
+    /// including records kept after a module is switched off.
     fn restrictions<'a>(
         &'a self,
         _ctx: &'a Ctx,
@@ -34,7 +32,7 @@ pub trait Delivered: Send + Sync {
 
     fn delivered<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a Ctx,
         order_line: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Decimal>> + Send + 'a>>;
 }
@@ -67,9 +65,9 @@ pub fn is_wired() -> bool {
 }
 
 /// The wired delivered quantity, or zero when the host wired none.
-pub async fn ask(handle: &Handle, order_line: &str) -> Result<Decimal> {
+pub async fn ask(ctx: &Ctx, order_line: &str) -> Result<Decimal> {
     match PORT.get().copied() {
-        Some(port) => port.delivered(handle, order_line).await,
+        Some(port) => port.delivered(ctx, order_line).await,
         None => Ok(Decimal::ZERO),
     }
 }
@@ -89,10 +87,10 @@ pub fn due_qty(policy: &str, ordered: Decimal, delivered: Decimal) -> Decimal {
 }
 
 /// Set each line's `to_invoice` from its product's policy.
-pub async fn apply(handle: &Handle, lines: &mut [Line]) -> Result<()> {
+pub async fn apply(ctx: &Ctx, lines: &mut [Line]) -> Result<()> {
     for line in lines.iter_mut() {
         let delivered = if line.row.invoice_policy == "delivered" {
-            ask(handle, &line.row.id).await?
+            ask(ctx, &line.row.id).await?
         } else {
             Decimal::ZERO
         };

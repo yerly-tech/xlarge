@@ -79,13 +79,7 @@ async fn run_still_open(handle: &Handle, order: &str) -> Result<bool> {
     Ok(!rows.is_empty())
 }
 
-pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
-    let handle = ctx.handle();
-    let order = order_row(handle, &input.id).await?;
-    company::write_company(handle, Some(&order.company))?;
-    if order.version != input.version {
-        return Err(stale(&input.id));
-    }
+pub(super) async fn completable(handle: &Handle, order: &OrderRow) -> Result<()> {
     if order.state != "in_progress" {
         return Err(not_now());
     }
@@ -97,6 +91,17 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
     {
         return Err(AppError::new("manufacturing.operation_open").on_field("state"));
     }
+    Ok(())
+}
+
+pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
+    let handle = ctx.handle();
+    let order = order_row(handle, &input.id).await?;
+    company::write_company(handle, Some(&order.company))?;
+    if order.version != input.version {
+        return Err(stale(&input.id));
+    }
+    completable(handle, &order).await?;
     let scrap = scrap_to_complete(&order, input.scrap);
     if scrap < Decimal::ZERO || scrap >= order.qty {
         return Err(AppError::new("manufacturing.bad_scrap").on_field("scrap"));

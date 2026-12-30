@@ -32,7 +32,7 @@ pub async fn settle_prepayment_checked<'a>(
     id: &str,
     check: impl FnOnce(Guarded<'a>) -> Guarded<'a>,
 ) -> Result<Order> {
-    let order = get(ctx.handle(), id).await?;
+    let order = get(ctx, id).await?;
     if order.row.state == "confirmed" {
         return Ok(order);
     }
@@ -69,9 +69,9 @@ async fn confirm_inner<'a>(
         if before.version != at.version {
             return Err(AppError::conflict("sales.stale").on_field("version"));
         }
-        let order = get(handle, &at.id).await?;
+        let order = get(ctx, &at.id).await?;
         crate::prepay::ask(ctx, &order).await?;
-        let again = get(handle, &at.id).await?;
+        let again = get(ctx, &at.id).await?;
         if again.row.state == "confirmed" {
             return Ok(again);
         }
@@ -80,7 +80,7 @@ async fn confirm_inner<'a>(
     // What the customer's card earns is read before the order moves, in the
     // same shape the confirmed order will show, and published with the write
     // so loyalty learns of it after the fact (spec 178, A54).
-    let before = get(handle, &at.id).await?;
+    let before = get(ctx, &at.id).await?;
     let payload = serde_json::json!({
         "order": before.row.id,
         "code": before.row.code,
@@ -111,7 +111,7 @@ async fn confirm_inner<'a>(
         .bind("event_payload", payload)
         .bind("script_depth", i64::from(event::script_depth()));
     check(write).run().await?;
-    get(handle, &at.id).await
+    get(ctx, &at.id).await
 }
 
 pub(super) fn may_cancel(before: &super::OrderRow) -> Result<()> {
@@ -149,5 +149,5 @@ pub async fn cancel(ctx: &Ctx, at: At) -> Result<Order> {
         .map_err(AppError::from)?;
     let changed: Vec<String> = response.take(0).map_err(AppError::from)?;
     moved(&changed)?;
-    get(handle, &at.id).await
+    get(ctx, &at.id).await
 }

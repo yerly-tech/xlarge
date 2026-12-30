@@ -12,7 +12,7 @@ A request for quotation asks several suppliers to price the same goods. Compare 
 1. In the menu, under **Commercial**, open **Requests for quotation** and click **New request for quotation**.
 2. Enter the **Product** and **Quantity**, and if you like the **Needed by** day and a **Note**, then click **New request for quotation** again. A draft opens.
 3. For a further product, click **Add a line** and enter its **Product**, **Quantity** and **Unit**.
-4. Click **Open for offers**. If you want a supplier to see it, click **E-mail the request**, choose the **Supplier** and send it again for each further supplier.
+4. Click **Open for offers**. If you want a supplier to see it, click **E-mail the request**, choose the **Supplier** from those with an email address and send it again for each further supplier.
 5. Click **Add an offer** and choose the **Supplier**. Enter the first product’s **Unit price**, then a price for each further product under its name. **Days to deliver** and **Note** are optional. Click **Add an offer** again. **Line by line** marks the **Cheapest** offer for each product.
 6. Click an offer, then **Pick this offer**. The request becomes **Awarded** and the offer is shown as **Picked**.
 7. Back on the request, click **Raise the purchase order**. A draft purchase order opens for the picked supplier, with the request's number in its note.

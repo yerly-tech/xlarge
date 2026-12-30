@@ -9,7 +9,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use xlarge_platform::context::Ctx;
-use xlarge_platform::error::Result;
+use xlarge_platform::error::{AppError, Result};
 
 struct FromPayment;
 
@@ -25,6 +25,9 @@ impl xlarge_module_sales::prepay::Take for FromPayment {
         let order = order.to_string();
         let currency = currency.to_string();
         Box::pin(async move {
+            if !ctx.workspace_has("payment") {
+                return Err(AppError::new("sales.prepayment_due").on_field("state"));
+            }
             xlarge_module_payment::published::take_order_keyed(
                 ctx,
                 &order,

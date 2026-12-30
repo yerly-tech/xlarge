@@ -328,7 +328,7 @@ pub(super) async fn shipped(world: &World, customer: &str) -> Result<String> {
         .expect("a line"),
     )
     .await?;
-    let now = orders::get(&world.handle, &order.row.id).await?;
+    let now = orders::get(&world.ctx, &order.row.id).await?;
     orders::confirm(
         &world.ctx,
         serde_json::from_value(json!({ "id": now.row.id, "version": now.row.version }))
@@ -1947,7 +1947,7 @@ async fn a_555_rounded_to_cash_says_so_in_its_totals() -> Result<()> {
             let rate = d(currency.map_or("1", |_| "47.5"));
             xlarge_platform::money::Rounding::HalfUp.apply(amount * rate, 2)
         };
-        let posted = published::to_post(&world.handle, "Europe/Istanbul").await?;
+        let posted = published::to_post(&world.ctx, "Europe/Istanbul").await?;
         let of = |kind: &str| {
             let document = format!("{kind}:{}", sold.row.id);
             posted.iter().find(|one| one.document == document)

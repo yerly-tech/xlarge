@@ -5,6 +5,12 @@ surface = "pos.sale_form"
 title = "pos.title.new_sale"
 profile = "full"
 
+[[reads]]
+action = "pos.tills"
+key = "pos.tills"
+page_size = 200
+with = { purpose = "sale" }
+
 [[components]]
 id = "root"
 type = "Form"

@@ -11,7 +11,7 @@ A material request is somebody saying they need a product and how much of it. Ev
 ## How to do it
 1. In the menu, under **Commercial**, open **Material requests** and click **Ask for something**.
 2. Enter the **Product** and **Quantity**, add a **Note** if you wish, and click **Ask for something** again. The request, numbered like TAL-2026-0001, opens as **Waiting for a decision**.
-3. A manager opens it and clicks **Approve** or **Reject**.
+3. A manager who did not raise the pending request opens it and clicks **Approve** or **Reject**.
 4. The store moves an approved request on with **Next step**: **Being prepared**, **Ready** and **Delivered**, in that order.
 5. If the goods have to be bought, click **Write as a purchase order** on the approved request, choose the **Supplier** and click **Write as a purchase order** again.
 

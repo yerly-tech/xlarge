@@ -9,8 +9,8 @@ asks = ["einen Lauf an der Presse starten", "warum stand die Linie", "wie ist un
 Ein **Lauf** ist die Arbeit eines Auftrags an einem Arbeitsplatz, vom Start bis zum Ende, mit der Zahl guter Stücke und dem Ausschuss nach Grund. Jeder Arbeitsplatz führt ein **Zustandsprotokoll**: läuft, Leerlauf oder Stillstand mit Grund, wie es sich ändert.
 
 ## So geht es
-1. Öffnen Sie **Fertigung** in der Gruppe **Tagesgeschäft** und einen Arbeitsplatz.
-2. **Lauf starten** und den laufenden **Auftrag** wählen; der Arbeitsplatz läuft ab dann. An einem Arbeitsplatz ist ein Lauf zur Zeit offen.
+1. Öffnen Sie **Fertigung** in der Gruppe **Tagesgeschäft** und einen Arbeitsplatz. Bei aktivierter Ausrüstung wählen Sie Geräte nach Namen aus, die hier noch nicht hinterlegt sind. Ohne Lesezugriff auf das Register geben Sie den Gerätecode ein. Archivierte Geräte sind gekennzeichnet.
+2. **Lauf starten** und einen laufenden **Auftrag** mit einem Arbeitsgang an diesem Arbeitsplatz wählen; der Arbeitsplatz läuft ab dann. An einem Arbeitsplatz ist ein Lauf zur Zeit offen.
 3. Steht er, **Zustand eintragen**: **Stillstand** mit **Grund** (Störung, Rüsten, kein Material) und wieder **Läuft**, wenn es weitergeht.
 4. **Lauf beenden** mit der Zahl **Gut** und dem Ausschuss mit **Ausschussgrund**. Der Auftrag zählt, was seine Läufe gemacht und verworfen haben; beim Abschließen nimmt er diesen Ausschuss, wenn kein anderer eingetragen wird.
 5. **OEE** zeigt für einen Zeitraum je Arbeitsplatz die Verfügbarkeit (Laufzeit ÷ geplante Minuten), die Leistung (Gemachtes zu den Minuten je Stück des Auftrags ÷ Laufzeit) und die Qualität (Gut ÷ alles Gemachte) und ihr Produkt.

@@ -164,6 +164,7 @@ pub use completing::{complete, scrap_to_complete, step};
 pub use confirming::confirm;
 pub use drafts::{availability, merge, split};
 pub use genealogy::{DEEPEST, lot_tree, made_from, went_into};
+pub(crate) use ordering::{Scope, can_make, order_screen, orders_for};
 pub use ordering::{load, make, on_step, operations_cost, order, order_row, orders};
 pub use unbuilding::unbuild;
 pub use work_centres::{add_centre, centre, centres, update_centre};

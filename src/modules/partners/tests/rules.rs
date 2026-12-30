@@ -1429,3 +1429,73 @@ async fn startup_repairs_only_a_linked_placeholder_once() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn partner_pickers_filter_before_both_pages_of_a_search() -> Result<()> {
+    use serde_json::json;
+    let db = Db::in_memory().await?;
+    tenant::create(
+        &db,
+        NewTenant {
+            key: "acme".into(),
+            name: "Acme".into(),
+            timezone: None,
+            base_currency: None,
+            state: None,
+        },
+    )
+    .await?;
+    let handle = ready_in(&db, "acme").await?;
+    let ctx = xlarge_platform::context::Ctx::system(&db, &Store::in_memory(), "acme").await?;
+    for (name, kind, email) in [
+        ("Find buyer", Kind::Customer, true),
+        ("Find seller", Kind::Supplier, true),
+        ("Find both", Kind::Both, true),
+        ("Find one", Kind::Both, true),
+        ("Find two", Kind::Both, true),
+        ("Find three", Kind::Both, true),
+        ("Find silent", Kind::Supplier, false),
+        ("Elsewhere", Kind::Both, true),
+    ] {
+        actions::create(
+            &handle,
+            NewPartner {
+                kind,
+                email: email.then(|| "sales@example.com".into()),
+                ..named(name)
+            },
+        )
+        .await?;
+    }
+    let list = actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "partners.list")
+        .expect("registered action");
+    for (mut input, last) in [
+        (json!({"kind":"customer"}), "Find buyer"),
+        (
+            json!({"kind":"supplier","emailRequired":true}),
+            "Find seller",
+        ),
+    ] {
+        // Searches of three rows or fewer are palette suggestions without a cursor.
+        input["limit"] = json!(4);
+        input["query"] = json!("find");
+        let first = (list.handler)(ctx.clone(), input.clone()).await?;
+        assert!(first["nextCursor"].is_string());
+        input["cursor"] = first["nextCursor"].clone();
+        let second = (list.handler)(ctx.clone(), input).await?;
+        let mut names = Vec::new();
+        for page in [&first, &second] {
+            for row in page["rows"].as_array().expect("array of choices") {
+                names.push(row["name"].as_str().expect("text value"));
+            }
+        }
+        names.sort();
+        let mut expected = ["Find both", "Find one", "Find three", "Find two", last];
+        expected.sort();
+        assert_eq!(names, expected);
+        assert!(second["nextCursor"].is_null());
+    }
+    Ok(())
+}

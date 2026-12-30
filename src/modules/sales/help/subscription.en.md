@@ -10,7 +10,7 @@ A subscription is a customer taking one product at a set price every month or ev
 
 ## How to do it
 1. In the menu, under **Commercial**, open **Subscriptions** and click **New subscription**.
-2. Choose the **Customer**, **Product** and **Quantity**; enter the **Unit price** and **VAT**.
+2. Choose the **Customer** (supplier-only cards are excluded), **Product** and **Quantity**; enter the **Unit price** and **VAT**.
 3. Under **Every**, choose **Month** or **Year**, enter the **First day** and click **New subscription**. A draft numbered like ABO-2026-0001 is made.
 4. Open the subscription from the list and click **Start**.
 5. To write a period's order without waiting for its day, click **Write the next order now**.

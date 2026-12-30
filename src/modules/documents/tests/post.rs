@@ -199,6 +199,18 @@ async fn a_second_print_of_the_same_order_is_not_sent_again() -> Result<()> {
     let second = post::print_order(&world.owner, printing).await?;
     assert_eq!(second.id, first.id);
     assert_eq!(second.reference, "G-1");
+    xlarge_platform::entitlement::revoke(world.owner.db(), "acme", "sales").await?;
+    let off = xlarge_platform::context::Ctx::system(world.owner.db(), world.owner.files(), "acme")
+        .await?;
+    let refusal = post::print_order(
+        &off,
+        post::Printing {
+            order: "once".into(),
+        },
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refusal.code, "documents.print_order_missing");
     let printed = PRINTED.lock().expect("printed");
     assert_eq!(
         printed

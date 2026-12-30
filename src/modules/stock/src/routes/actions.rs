@@ -113,7 +113,9 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: At = read(input)?;
-                    out(&procurement_of(ctx.handle(), &at.id).await?)
+                    let mut request = procurement_of(ctx.handle(), &at.id).await?;
+                    request.open &= crate::fulfil::available(&ctx, &request.kind);
+                    out(&request)
                 })
             },
         },

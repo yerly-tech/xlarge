@@ -30,6 +30,10 @@ pub(super) fn d(text: &str) -> Decimal {
 }
 
 pub(super) async fn ready() -> Result<World> {
+    ready_with(&[]).await
+}
+
+pub(super) async fn ready_with(extra: &[&str]) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-09-30T09:00:00Z").expect("an instant"));
@@ -60,7 +64,10 @@ pub(super) async fn ready() -> Result<World> {
     xlarge_module_invoice::migrate(&handle).await?;
     xlarge_module_invoice::extend(&handle).await?;
     xlarge_module_invoice::seed(&handle).await?;
-    for module in ["partners", "sales", "invoice"] {
+    for module in ["partners", "sales", "invoice"]
+        .into_iter()
+        .chain(extra.iter().copied())
+    {
         xlarge_platform::entitlement::grant(&db, "acme", module, None, None).await?;
     }
     people::create_user(
@@ -183,7 +190,7 @@ async fn seen(world: &World, id: &str, tag: &str) -> Result<Seen> {
     .into_iter()
     .find(|row| row.id == id)
     .expect("the invoice is in the book");
-    let posted = published::to_post(&world.handle, "Europe/Istanbul")
+    let posted = published::to_post(&world.ctx, "Europe/Istanbul")
         .await?
         .into_iter()
         .find(|entry| entry.document == format!("invoice:{id}"))

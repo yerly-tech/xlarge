@@ -283,7 +283,7 @@ async fn a_return_under_an_included_price_is_the_price_paid() -> Result<()> {
         (d("120.00"), d("120.00")),
         "owed and total"
     );
-    let posted = published::to_post(&world.handle, "Europe/Istanbul").await?;
+    let posted = published::to_post(&world.ctx, "Europe/Istanbul").await?;
     let entry = posted
         .iter()
         .find(|entry| entry.document == format!("return:{}", voucher.row.id))

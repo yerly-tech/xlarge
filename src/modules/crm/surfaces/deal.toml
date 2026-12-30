@@ -236,7 +236,7 @@ title = "crm.action.schedule_meeting"
 submit = "crm.schedule_meeting"
 submit_label = "crm.action.schedule_meeting"
 after = "screen:crm.deal"
-when = "/deal/active"
+when = "/deal/canSchedule"
 
 [[components]]
 id = "meeting_title"

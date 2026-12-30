@@ -23,11 +23,11 @@ struct Sum;
 impl Delivered for Sum {
     fn delivered<'a>(
         &'a self,
-        handle: &'a Handle,
+        ctx: &'a xlarge_platform::context::Ctx,
         order_line: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Decimal>> + Send + 'a>> {
         let order_line = order_line.to_string();
-        Box::pin(async move { summed(handle, &order_line).await })
+        Box::pin(async move { summed(ctx.handle(), &order_line).await })
     }
 }
 
@@ -104,7 +104,7 @@ async fn an_invoice_takes_the_delivered_quantity_and_refuses_when_nothing_is_due
         .bind(("line", added.line.row.id.clone()))
         .await?
         .check()?;
-    let found = orders::get(&world.handle, &order.row.id).await?;
+    let found = orders::get(&world.ctx, &order.row.id).await?;
     orders::confirm(
         &world.ctx,
         At {
@@ -143,7 +143,7 @@ async fn an_invoice_takes_the_delivered_quantity_and_refuses_when_nothing_is_due
         },
     )
     .await?;
-    let waiting = orders::get(&world.handle, &waiting.row.id).await?;
+    let waiting = orders::get(&world.ctx, &waiting.row.id).await?;
     orders::confirm(
         &world.ctx,
         At {

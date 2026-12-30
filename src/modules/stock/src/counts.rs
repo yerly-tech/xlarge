@@ -147,6 +147,32 @@ async fn the_series(handle: &Handle) -> Result<()> {
     .map(|_| ())
 }
 
+/// Used by both the opening snapshot and the picker. Include the root
+/// and all nine parent links checked by stock_count_line_belongs.
+pub(crate) const ON_SHELF: &str = "type::record('stock_location',$place) IN [
+    id, parent, parent.parent, parent.parent.parent,
+    parent.parent.parent.parent, parent.parent.parent.parent.parent,
+    parent.parent.parent.parent.parent.parent,
+    parent.parent.parent.parent.parent.parent.parent,
+    parent.parent.parent.parent.parent.parent.parent.parent,
+    parent.parent.parent.parent.parent.parent.parent.parent.parent]";
+
+pub(crate) async fn root_shelf(handle: &Handle, id: &str) -> Result<String> {
+    let (open, companies) = company::bound(handle);
+    let place: Option<String> = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(location) FROM type::record('stock_count',$id) WHERE {READ_IN}"
+        ))
+        .bind(("id", id.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?;
+    place.ok_or_else(|| AppError::not_found("stock.no_such_count").on_field("id"))
+}
+
 /// What the books hold on a shelf and every place inside it, ordered by place,
 /// product, variant and batch. A size is a row of its own, beside the
 /// product's own default.
@@ -165,9 +191,8 @@ async fn on_the_shelf(handle: &Handle, place: &str) -> Result<Vec<serde_json::Va
     }
     let mut response = handle
         .conn()
-        .query(
-            "LET $p = type::record('stock_location', $place);
-             SELECT record::id(product) AS product, product.sku AS sku,
+        .query(format!(
+            "SELECT record::id(product) AS product, product.sku AS sku,
                     IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant,
                     IF variant = NONE THEN NONE ELSE variant.code END AS variant_code,
                     IF lot = NONE THEN NONE ELSE record::id(lot) END AS lot,
@@ -175,19 +200,12 @@ async fn on_the_shelf(handle: &Handle, place: &str) -> Result<Vec<serde_json::Va
                     record::id(location) AS location, location.code AS place, qty
                  FROM stock_on_hand
                  WHERE qty != 0dec AND location.kind = 'internal'
-                   AND $p IN [location, location.parent, location.parent.parent,
-                              location.parent.parent.parent,
-                              location.parent.parent.parent.parent,
-                              location.parent.parent.parent.parent.parent,
-                              location.parent.parent.parent.parent.parent.parent,
-                              location.parent.parent.parent.parent.parent.parent.parent,
-                              location.parent.parent.parent.parent.parent.parent.parent.parent,
-                              location.parent.parent.parent.parent.parent.parent.parent.parent.parent]",
-        )
+                   AND location IN (SELECT VALUE id FROM stock_location WHERE {ON_SHELF})"
+        ))
         .bind(("place", place.to_string()))
         .await
         .map_err(AppError::from)?;
-    let mut rows: Vec<Row> = response.take(1).map_err(AppError::from)?;
+    let mut rows: Vec<Row> = response.take(0).map_err(AppError::from)?;
     rows.sort_by(|a, b| {
         (&a.place, &a.sku, &a.variant_code, &a.lot_code).cmp(&(
             &b.place,

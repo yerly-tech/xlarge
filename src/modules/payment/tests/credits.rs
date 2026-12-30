@@ -1,5 +1,5 @@
 //! Buying credits through the payment engine (spec 192, the `iap` row): a
-//! package has one price in whole kuruş, a done payment fills the wallet once,
+//! package has one price in whole minor currency units, a done payment fills the wallet once,
 //! and a package nobody names is refused.
 
 use xlarge_module_payment::credits::{self, Buy};
@@ -73,6 +73,73 @@ async fn demo_on(handle: &Handle) -> Result<()> {
         .map_err(xlarge_platform::AppError::from)?
         .check()
         .map_err(xlarge_platform::AppError::from)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn credit_choices_require_a_usable_provider() -> Result<()> {
+    use serde_json::json;
+    let (handle, ctx) = ready().await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/credits.toml"))
+        .expect("valid screen");
+    let read = xlarge_module_payment::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == screen.query.as_ref().expect("registered action").action)
+        .expect("registered action");
+    let field = |id: &str| {
+        screen
+            .components
+            .iter()
+            .find(|c| c.id == id)
+            .expect("registered action")
+    };
+    assert_eq!(
+        field("provider").properties["input"].as_str(),
+        Some("choice")
+    );
+    handle.conn().query("CREATE type::record('payment_provider', 'transfer') SET kind='transfer',enabled=true,live=false;").await.map_err(xlarge_platform::AppError::from)?.check().map_err(xlarge_platform::AppError::from)?;
+    for available in [false, true] {
+        if available {
+            demo_on(&handle).await?;
+        }
+        let data = json!({"credits":(read.handler)(ctx.clone(),json!({})).await?});
+        let choices = data
+            .pointer(
+                field("provider").properties["options_at"]
+                    .as_str()
+                    .expect("text value"),
+            )
+            .expect("text value")
+            .as_array()
+            .expect("text value");
+        assert_eq!(choices.len(), usize::from(available));
+        if available {
+            assert_eq!(choices[0], "demo");
+            let input =
+                json!({"credits":data["credits"]["amounts"][0].to_string(),"provider":choices[0]});
+            assert_eq!(
+                serde_json::from_value::<Buy>(input)
+                    .expect("selected package")
+                    .credits,
+                100
+            );
+        }
+        let path = field("buy").properties["when"]
+            .as_str()
+            .expect("text value");
+        assert_eq!(
+            field("credits").properties["options_at"].as_str(),
+            Some(path)
+        );
+        assert_eq!(
+            data.pointer(path).expect("text value"),
+            &if available {
+                json!([100, 500, 1000])
+            } else {
+                json!([])
+            }
+        );
+    }
     Ok(())
 }
 

@@ -12,7 +12,7 @@ use rust_decimal::Decimal;
 use xlarge_module_sales::actions;
 use xlarge_module_sales::cost::{self, UNKNOWN, UnitCost};
 use xlarge_module_sales::model::{NewLine, NewQuote, Quote};
-use xlarge_platform::db::Handle;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::error::Result;
 
 use super::rules::{World, ready};
@@ -27,7 +27,7 @@ struct Fixed(Option<i64>);
 impl UnitCost for Fixed {
     fn unit_cost<'a>(
         &'a self,
-        _handle: &'a Handle,
+        _handle: &'a Ctx,
         _product: &'a str,
         _places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {
@@ -42,7 +42,7 @@ struct Counting(AtomicUsize);
 impl UnitCost for Counting {
     fn unit_cost<'a>(
         &'a self,
-        _handle: &'a Handle,
+        _handle: &'a Ctx,
         _product: &'a str,
         _places: u32,
     ) -> Pin<Box<dyn Future<Output = Result<Option<i64>>> + Send + 'a>> {

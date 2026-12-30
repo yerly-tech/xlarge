@@ -73,7 +73,7 @@ async fn query(handle: &Handle, sql: &str, id: &str) -> Result<()> {
 /// A world whose customer is another company of the workspace.
 async fn between() -> Result<World> {
     intercompany::wire(&SomebodyElse);
-    let mut world = ready().await?;
+    let mut world = crate::frozen::ready_with(&["purchase"]).await?;
     query(
         &world.handle,
         "CREATE type::record('company', 'south') SET name = 'South'",

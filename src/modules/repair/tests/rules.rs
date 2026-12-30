@@ -46,7 +46,48 @@ async fn person(db: &Db, tenant: &str, email: &str, role: Role) -> Result<Ctx> {
     Ctx::open(db, &Store::in_memory(), tenant, &grant.token).await
 }
 
+#[tokio::test]
+async fn opening_a_repair_waits_for_a_shelf() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = before_shelves(&db, "repairs").await?;
+    let owner = person(&db, "repairs", "owner@example.com", Role::Owner).await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/orders.toml"))
+        .expect("valid screen");
+    let open = screen
+        .components
+        .iter()
+        .find(|c| c.id == "open")
+        .expect("matching component");
+    let key = open.properties["when"]
+        .as_str()
+        .expect("text value")
+        .trim_start_matches('/');
+    let gate = screen
+        .reads
+        .iter()
+        .find(|r| r.key() == key)
+        .expect("text value");
+    let read = xlarge_module_repair::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == gate.action)
+        .expect("registered action");
+    for ready in [false, true] {
+        if ready {
+            xlarge_module_stock::actions::seed(&handle).await?;
+        }
+        let page = (read.handler)(owner.clone(), json!(gate.with)).await?;
+        assert_eq!(page, ready);
+    }
+    Ok(())
+}
+
 async fn workspace(db: &Db, key: &str) -> Result<Handle> {
+    let handle = before_shelves(db, key).await?;
+    xlarge_module_stock::actions::seed(&handle).await?;
+    Ok(handle)
+}
+
+async fn before_shelves(db: &Db, key: &str) -> Result<Handle> {
     tenant::create(
         db,
         tenant::NewTenant {
@@ -72,7 +113,7 @@ async fn workspace(db: &Db, key: &str) -> Result<Handle> {
     xlarge_module_sales::extend(&handle).await?;
     xlarge_module_stock::migrate(&handle).await?;
     xlarge_module_stock::extend(&handle).await?;
-    xlarge_module_stock::actions::seed(&handle).await?;
+
     xlarge_module_invoice::migrate(&handle).await?;
     xlarge_module_invoice::extend(&handle).await?;
     xlarge_module_accounting::migrate(&handle).await?;
@@ -349,10 +390,29 @@ async fn an_open_repair_shows_what_its_parts_are_expected_to_cost_today() -> Res
     assert_eq!(picker["value"].as_str(), Some("code"));
     let world = ready().await?;
     let order = an_order(&world).await?;
+    let rate = xlarge_module_tax::actions::by_code(&world.handle, "KDV10")
+        .await?
+        .expect("sale rate");
+    xlarge_module_tax::actions::archive(&world.handle, &rate.id, rate.version).await?;
+    let list = xlarge_module_tax::actions::definitions()
+        .into_iter()
+        .find(|a| Some(a.name) == picker["from"].as_str())
+        .expect("rate list");
+    let rates = (list.handler)(world.owner.clone(), json!({})).await?;
+    let rates = rates["rows"].as_array().expect("selling rates");
+    assert!(
+        rates
+            .iter()
+            .all(|r| r["code"] != "KDV20A" && r["code"] != rate.code)
+    );
+    let selling = rates
+        .iter()
+        .find(|r| r["code"] == "KDV20")
+        .expect("sale VAT");
     let with = orders::add_part(
         &world.owner,
         serde_json::from_value(json!({
-            "id": order.id, "version": order.version, "product": "SEAL", "qty": "1", (price): "15", (vat): "KDV20"
+            "id": order.id, "version": order.version, "product": "SEAL", "qty": "1", (price): "15", (vat): selling["code"]
         }))
         .expect("a part"),
     )
@@ -722,4 +782,22 @@ async fn a_label_carries_the_order_number_and_the_stages_say_where_it_is() -> Re
     );
     assert!(shown.stages.iter().filter(|stage| stage.reached).count() == 3);
     Ok(())
+}
+
+#[test]
+fn partner_choices_match_the_form() {
+    let source = include_str!("../surfaces/orders.toml");
+    let screen = xlarge_catalog::SurfaceDef::parse(source).expect("valid screen");
+    let pickers = screen.pickers();
+    let picker = pickers
+        .iter()
+        .find(|p| p.from == "partners.list")
+        .expect("partner picker");
+    assert!(
+        !screen
+            .reads
+            .iter()
+            .any(|r| r.key() == picker.key && r.with.is_some()),
+        "all partner kinds are eligible"
+    );
 }

@@ -76,6 +76,8 @@ pub(super) async fn ready_in(at: &str, currency: &str) -> Result<World> {
     // A laboratory's quotes offer test panels: a module sales uses only where
     // the workspace has it (spec 081).
     xlarge_platform::entitlement::grant(&db, "acme", "lab_methods", None, None).await?;
+    // The acceptance tests supply a payment provider through the port.
+    xlarge_platform::entitlement::grant(&db, "acme", "payment", None, None).await?;
     let grant = identity::sign_in(&handle, "manager@example.com", "a long enough password").await?;
     let ctx = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
 
@@ -1303,7 +1305,7 @@ async fn an_order_is_numbered_corrected_while_a_draft_and_then_as_confirmed() ->
     )
     .await?;
     assert_eq!(added.order_code, "SIP-2026-0001");
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     // Two visits at 800 and 20 per cent VAT.
     controls(&world.ctx, "order", &order.row.id, &[("confirm", true)]).await?;
     assert_eq!(order.gross, d("1920.00"));
@@ -1332,10 +1334,10 @@ async fn an_order_is_numbered_corrected_while_a_draft_and_then_as_confirmed() ->
         },
     )
     .await?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     assert_eq!(order.lines.len(), 2);
     let err = orders::update_line(
-        &world.handle,
+        &world.ctx,
         xlarge_module_sales::model::LineChange {
             id: added.line.row.id.clone(),
             version: added.line.row.version,
@@ -1352,7 +1354,7 @@ async fn an_order_is_numbered_corrected_while_a_draft_and_then_as_confirmed() ->
     .expect_err("quantity stays");
     assert_eq!(err.code, "sales.order_not_draft");
     let changed = orders::update_line(
-        &world.handle,
+        &world.ctx,
         xlarge_module_sales::model::LineChange {
             id: added.line.row.id.clone(),
             version: added.line.row.version,
@@ -1463,7 +1465,7 @@ async fn a_confirmed_order_keeps_its_salesperson() -> Result<()> {
         .bind(("who", seller.id.clone()))
         .await?
         .check()?;
-    let order = orders::get(&world.handle, &order.row.id).await?;
+    let order = orders::get(&world.ctx, &order.row.id).await?;
     assert_eq!(order.row.salesperson.as_deref(), Some("seller@example.com"));
     let order = orders::confirm(&world.ctx, order_at(&order)).await?;
     let err = world
@@ -1480,7 +1482,7 @@ async fn a_confirmed_order_keeps_its_salesperson() -> Result<()> {
         .check()
         .expect_err("a confirmed order keeps its salesperson");
     assert!(err.to_string().contains("sales.order_not_draft"), "{err}");
-    let after = orders::get(&world.handle, &order.row.id).await?;
+    let after = orders::get(&world.ctx, &order.row.id).await?;
     assert_eq!(after.row.salesperson.as_deref(), Some("seller@example.com"));
     Ok(())
 }
@@ -1585,4 +1587,31 @@ async fn a_customer_is_shown_no_draft_and_no_one_else_s_quote() -> Result<()> {
         assert_eq!(refused.code, "sales.no_such_quote");
     }
     Ok(())
+}
+
+#[test]
+fn partner_choices_match_the_form() {
+    for source in [
+        include_str!("../surfaces/order.toml"),
+        include_str!("../surfaces/order_form.toml"),
+        include_str!("../surfaces/price_rules.toml"),
+        include_str!("../surfaces/quote.toml"),
+        include_str!("../surfaces/quote_form.toml"),
+        include_str!("../surfaces/subscriptions.toml"),
+    ] {
+        let screen = xlarge_catalog::SurfaceDef::parse(source).expect("valid screen");
+        let pickers = screen.pickers();
+        let picker = pickers
+            .iter()
+            .find(|p| p.from == "partners.list")
+            .expect("filtered partners");
+        let read = screen
+            .reads
+            .iter()
+            .find(|r| r.key() == picker.key)
+            .expect("picker read");
+        assert_eq!(read.action, picker.from);
+        let args = read.with.as_ref().expect("picker filters");
+        assert_eq!(args["kind"].as_str(), Some("customer"));
+    }
 }

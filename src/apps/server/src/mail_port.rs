@@ -25,6 +25,9 @@ impl MailTemplates for FromReadyTexts {
         asked: &'a Ask,
     ) -> Pin<Box<dyn Future<Output = Result<Option<Filled>>> + Send + 'a>> {
         Box::pin(async move {
+            if !ctx.workspace_has("content_templates") {
+                return Ok(None);
+            }
             let filled = match texts::fill(
                 ctx,
                 Filling {
@@ -57,6 +60,9 @@ impl MailTemplates for FromReadyTexts {
         language: Option<&'a str>,
     ) -> Pin<Box<dyn Future<Output = Result<Vec<Known>>> + Send + 'a>> {
         Box::pin(async move {
+            if !ctx.workspace_has("content_templates") {
+                return Ok(Vec::new());
+            }
             let rows = texts::texts(
                 ctx.handle(),
                 TextFilter {

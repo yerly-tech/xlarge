@@ -38,6 +38,12 @@ about = "id"
 # `slot = "sending"`: the enterprise e-invoice module hangs the authority's
 # card here when the workspace has it (ADR 0025, spec 160). This build
 # shows nothing in the slot.
+[[reads]]
+action = "partners.list"
+key = "partners.list"
+page_size = 200
+with = { kind = "customer" }
+
 [[components]]
 id = "root"
 type = "Card"
@@ -325,7 +331,7 @@ record = "/invoice"
 update = "invoice.update"
 when = "/invoice/correctable"
 rows = [
-  { field = "customer_name", label = "invoice.field.customer", edit = { input = "record", field = "partner", from = "partners.list", show = "name", value = "id", checks = ["required"] } },
+  { field = "customer_name", label = "invoice.field.customer", edit = { input = "record", field = "partner", from = "partners.list", search_input = { kind = "customer" }, show = "name", value = "id", checks = ["required"] } },
   { field = "currency", label = "invoice.field.currency", edit = { input = "record", from = "currency.list", show = "code", value = "code", checks = ["required"] } },
   { field = "payment_days", label = "invoice.field.payment_days", format = "number", edit = { input = "number", field = "paymentDays", example = "30" } },
   { field = "salesperson", label = "invoice.field.salesperson", edit = { input = "record", from = "sales.salespeople", show = "email", value = "email" } },

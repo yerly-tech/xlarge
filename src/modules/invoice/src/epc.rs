@@ -22,6 +22,7 @@ use std::sync::OnceLock;
 use rust_decimal::Decimal;
 use rust_decimal::RoundingStrategy;
 use rust_decimal::prelude::ToPrimitive;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
@@ -57,10 +58,12 @@ pub fn is_wired() -> bool {
 }
 
 /// The wired answer for `company`, or nothing when the host wired none.
-pub async fn ask(handle: &Handle, company: &str) -> Result<Option<String>> {
+pub async fn ask(ctx: &Ctx, company: &str) -> Result<Option<String>> {
     match PORT.get().copied() {
-        Some(port) => port.euro_iban(handle, company).await,
-        None => Ok(None),
+        Some(port) if ctx.workspace_keeps_records("bank").await? => {
+            port.euro_iban(ctx.handle(), company).await
+        }
+        _ => Ok(None),
     }
 }
 
@@ -69,7 +72,8 @@ pub async fn ask(handle: &Handle, company: &str) -> Result<Option<String>> {
 /// Nothing when the currency is not euro, nothing is still open, the seller
 /// has no name, or the invoice's company has no single euro IBAN. The amount is the open
 /// balance in whole minor units, half up at the currency's places.
-pub async fn for_invoice(handle: &Handle, invoice: &Invoice) -> Result<Option<String>> {
+pub async fn for_invoice(ctx: &Ctx, invoice: &Invoice) -> Result<Option<String>> {
+    let handle = ctx.handle();
     if invoice.row.currency != "EUR"
         || invoice.row.kind == "return"
         || invoice.open <= Decimal::ZERO
@@ -83,7 +87,7 @@ pub async fn for_invoice(handle: &Handle, invoice: &Invoice) -> Result<Option<St
         return Ok(None);
     };
     let company = crate::invoices::company_of(handle, &invoice.row.id).await?;
-    let Some(iban) = ask(handle, &company).await? else {
+    let Some(iban) = ask(ctx, &company).await? else {
         return Ok(None);
     };
     let seller = crate::identity::get(handle).await?;

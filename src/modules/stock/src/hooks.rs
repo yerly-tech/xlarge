@@ -93,6 +93,9 @@ pub fn definitions() -> Vec<HookDef> {
             handler: |ctx, input, _| {
                 Box::pin(async move {
                     let id = input["id"].as_str().unwrap_or_default().to_string();
+                    if !ctx.workspace_keeps_records("stock").await? {
+                        return Ok(());
+                    }
                     crate::delivery::refuse_if_shipped(ctx.handle(), &id).await
                 })
             },
@@ -118,7 +121,9 @@ pub fn definitions() -> Vec<HookDef> {
             summary: "A product that has been on a shelf does not become a service",
             handler: |ctx, input, _| {
                 Box::pin(async move {
-                    if input["kind"].as_str() != Some("service") {
+                    if input["kind"].as_str() != Some("service")
+                        || !ctx.workspace_keeps_records("stock").await?
+                    {
                         return Ok(());
                     }
                     let id = input["id"].as_str().unwrap_or_default().to_string();

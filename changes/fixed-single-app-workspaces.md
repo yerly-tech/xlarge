@@ -1,0 +1,2 @@
+- Sales can price, confirm, change and cancel orders without Stock. Missing costs stay unknown and delivery-based lines start with zero delivered.
+- Invoice margins, accounting jobs and other app screens now work when optional modules are absent. A required prepayment or matching intercompany bill still blocks completion when its provider is unavailable.

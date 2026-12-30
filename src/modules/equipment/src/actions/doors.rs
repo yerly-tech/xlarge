@@ -3,7 +3,7 @@
 use super::answer;
 use super::maintenance::{create_request, move_request, request, requests, update_request};
 use super::plans::{create_plan, plan, plans, raise_due_requests, set_plan_archived, update_plan};
-use super::register::{create, get, list, set_archived, update};
+use super::register::{create, get, list_except, set_archived, update};
 use super::stages::stage_definitions;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::Result;
@@ -198,8 +198,30 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let page: Page = xlarge_platform::wire::read(input.clone())?;
+                    let centre = input.get("availableAt").and_then(|id| id.as_str());
+                    let excluded = match (centre, crate::published::KEPT_AT.get()) {
+                        (Some(centre), Some(read)) => {
+                            let Some(ids) = read(&ctx, centre).await? else {
+                                return Ok(serde_json::json!({"rows":[]}));
+                            };
+                            ids
+                        }
+                        _ => Vec::new(),
+                    };
+                    let for_centre = centre.is_some();
                     let filter: Filter = xlarge_platform::wire::read(input)?;
-                    answer(list(ctx.handle(), page, filter.include_archived).await?)
+                    let mut items =
+                        list_except(ctx.handle(), page, filter.include_archived, excluded).await?;
+                    if for_centre && filter.include_archived {
+                        for item in &mut items.rows {
+                            item.name = crate::published::centre_label(
+                                &ctx,
+                                item.name.clone(),
+                                item.archived,
+                            );
+                        }
+                    }
+                    answer(items)
                 })
             },
         },

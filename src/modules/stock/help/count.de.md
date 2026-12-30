@@ -11,7 +11,7 @@ Eine Inventur vergleicht, was im Regal liegt, mit dem Buchbestand. Eine Differen
 ## So geht es
 1. Öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Inventuren** und klicken Sie auf **Inventur eröffnen**.
 2. Wählen Sie den **Lagerplatz** und klicken Sie erneut auf **Inventur eröffnen**. Die Inventur, etwa SAY-2026-0001, öffnet sich mit dem Buchbestand dieses Lagerplatzes und der Orte darin.
-3. Klicken Sie für alles, was Sie zählen, auf **Zeile zählen** und geben Sie **Produkt**, bei einer Größe die **Variante**, gegebenenfalls **Charge**, **Lagerplatz** und **Gezählt** ein.
+3. Klicken Sie für alles, was Sie zählen, auf **Zeile zählen** und geben Sie **Produkt**, bei einer Größe die **Variante**, gegebenenfalls **Charge**, einen **Lagerplatz** dieser Inventur und **Gezählt** ein.
 4. Sind Sie fertig, klicken Sie auf **Abschließen und Differenzen beantragen** und dann auf **Ja, fortfahren**. Jede abweichende Zeile geht als Inventurdifferenz zur Freigabe.
 5. Wer entscheidet, öffnet **Freigaben** unter **Tagesgeschäft**, klickt auf **Entscheiden** und wählt die Anfrage sowie **Freigeben** oder **Ablehnen**.
 

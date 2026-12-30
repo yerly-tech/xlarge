@@ -20,6 +20,7 @@ pub async fn shown(ctx: &Ctx) -> Result<xlarge_module_partners::published::Shown
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Buy {
+    #[serde(deserialize_with = "xlarge_platform::wire::whole")]
     pub credits: i64,
     pub provider: String,
 }

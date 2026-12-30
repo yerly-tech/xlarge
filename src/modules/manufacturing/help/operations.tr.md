@@ -9,9 +9,9 @@ asks = ["Bir operasyonun ne kadar sürdüğünü nasıl yazarım?", "Gelecek haf
 Bir emrin operasyonları işin yapıldığı yerde tek tek kaydedilir, iş merkezlerinin yükü önümüzdeki iki haftayı gösterir ve bir partinin ekranı nelerden yapıldığını ve nelere girdiğini gösterir.
 
 ## Operasyon kaydetmek
-1. Onaylı bir emirde **Operasyona başla**'ya tıklayın ve satırını yazın. İlkini başlatmak emri başlatır.
-2. Bitince satırı ve **Süren dakika** ile **Operasyon bitti**'ye tıklayın. Gerekmeyen operasyon **Operasyonu atla** ile atlanır.
-3. Başlamış ve bitmemiş bir operasyon varken emir tamamlanmaz. Operasyon maliyeti gerçekten süren dakikaları kullanır; atlanan bir şeye mal olmaz.
+1. Onaylı bir emirde **Operasyona başla**'ya tıklayın ve hazır bir operasyonu numarası ve adıyla seçin. İlkini başlatmak emri başlatır.
+2. İş bitince **Operasyon bitti**'ye tıklayın, başlattığınız operasyonu seçin ve **Süren dakika** değerini girin. Devam eden emirde gerekmeyen ve henüz başlamamış bir operasyon için **Operasyonu atla**'yı kullanın.
+3. Açık bir koşu veya başlamış ve bitmemiş bir operasyon varken emir tamamlanmaz. Operasyon maliyeti gerçekten süren dakikaları kullanır; atlanan bir şeye mal olmaz.
 
 ## Yük
 - **İş merkezi yükü**, her merkez ve önümüzdeki iki haftanın her günü için açık emirlerin orada planladığı dakikaları merkezin günlük dakikasının yanında gösterir. Aşan gün işaretlenir.

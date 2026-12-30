@@ -9,8 +9,8 @@ asks = ["Bestellung eines Kunden eingeben", "Aus angenommenem Angebot einen Auft
 Ein Kundenauftrag hält fest, was der Kunde geliefert haben möchte. Er entsteht aus einem angenommenen Angebot oder für sich; nach der Bestätigung reserviert das Lager, was die Regale dafür haben.
 
 ## So geht es
-1. Klicken Sie auf der Seite eines angenommenen Angebots auf **Auftrag anlegen**; die Positionen des Angebots werden übernommen.
-2. Oder öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Kundenaufträge**, klicken Sie auf **Neuer Auftrag**, füllen Sie **Kunde** aus und klicken Sie auf **Speichern**. Ein Entwurf wie SIP-2026-0001 öffnet sich.
+1. Zählt im angenommenen Angebot mindestens eine Position zur Summe, klicken Sie auf **Auftrag anlegen**, um die berücksichtigten Positionen zu übernehmen.
+2. Oder öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Kundenaufträge**, klicken Sie auf **Neuer Auftrag**, füllen Sie **Kunde** (reine Lieferanten erscheinen hier nicht) aus und klicken Sie auf **Speichern**. Ein Entwurf wie SIP-2026-0001 öffnet sich.
 3. Fügen Sie mit **Prüfpaket hinzufügen**, **Produkt hinzufügen** oder **Position hinzufügen** Positionen hinzu.
 4. Klicken Sie bei Bedarf auf **Kunde**, **Währung**, **Notiz** oder **Verkäufer**, um den Wert zu korrigieren.
 5. Ist der Auftrag fertig, klicken Sie auf **Bestätigen**.

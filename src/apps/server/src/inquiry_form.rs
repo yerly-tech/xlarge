@@ -309,7 +309,7 @@ async fn offer_the_lead(ctx: &Ctx, lead: &str, sent: &HashMap<String, String>) {
             .filter(|value| !value.is_empty())
     };
     if let Err(err) = xlarge_module_dealers::assign::by_place(
-        ctx.handle(),
+        ctx,
         lead,
         text("country"),
         text("city"),

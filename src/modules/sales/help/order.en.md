@@ -9,8 +9,8 @@ asks = ["enter an order a customer placed", "turn an accepted quote into an orde
 A sales order holds what the customer asked to be delivered. It is written from an accepted quote or on its own; once confirmed, stock sets aside what the shelves have for it.
 
 ## How to do it
-1. On an accepted quote's screen, click **Make the order**; the quote's lines are copied into it.
-2. Or, in the menu under **Commercial**, open **Sales orders**, click **New order**, choose the **Customer** and click **Save**. A draft numbered like SIP-2026-0001 opens.
+1. On an accepted quote with at least one line in the total, click **Make the order** to copy the included lines.
+2. Or, in the menu under **Commercial**, open **Sales orders**, click **New order**, choose the **Customer** (supplier-only cards are excluded) and click **Save**. A draft numbered like SIP-2026-0001 opens.
 3. Add lines to the draft with **Add a test panel**, **Add a product** or **Add a line**.
 4. If needed, click the **Customer**, **Currency**, **Note** or **Salesperson** value to correct it.
 5. When the order is ready, click **Confirm**.

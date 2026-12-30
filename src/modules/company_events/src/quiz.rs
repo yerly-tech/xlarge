@@ -12,6 +12,7 @@ use std::sync::OnceLock;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
@@ -63,11 +64,17 @@ pub fn is_wired() -> bool {
     PORT.get().is_some()
 }
 
+fn quizzes(ctx: &Ctx) -> Option<&'static dyn TrackQuiz> {
+    PORT.get()
+        .copied()
+        .filter(|_| ctx.workspace_has("trainings"))
+}
+
 /// The wired quiz, or nothing when the host wired none or the course has
 /// no published quiz. This does not write.
-pub async fn sheet(handle: &Handle, code: &str) -> Result<Option<QuizSheet>> {
-    match PORT.get().copied() {
-        Some(port) => port.sheet(handle, code).await,
+pub async fn sheet(ctx: &Ctx, code: &str) -> Result<Option<QuizSheet>> {
+    match quizzes(ctx) {
+        Some(port) => port.sheet(ctx.handle(), code).await,
         None => Ok(None),
     }
 }
@@ -93,17 +100,17 @@ pub async fn attendance_of(handle: &Handle, session: &str) -> Result<i64> {
 
 /// Count one person, reading the quiz through the host's port.
 pub async fn attend_wired(
-    handle: &Handle,
+    ctx: &Ctx,
     event: &str,
     session: &str,
     name: &str,
     email: &str,
     now: DateTime<Utc>,
 ) -> Result<Counted> {
-    let Some(port) = PORT.get().copied() else {
+    let Some(port) = quizzes(ctx) else {
         return Err(AppError::new("company_events.quiz_missing").on_field("quiz"));
     };
-    attend(handle, event, session, name, email, now, port).await
+    attend(ctx.handle(), event, session, name, email, now, port).await
 }
 
 /// Count one person after the session, through `quiz`. The same e-mail on

@@ -15,6 +15,20 @@ use super::ordering::booked_minutes;
 use super::ordering::day_capacity;
 use super::{BILL_FIELDS, bill_row, make, not_now, order_row, stale, step, with_scrap};
 
+pub(super) async fn confirmable(handle: &Handle, order: &OrderRow) -> Result<BillRow> {
+    if order.state != "draft" {
+        return Err(not_now());
+    }
+    let bill = bill_row(handle, &order.bill).await?;
+    if bill.parts.is_empty() {
+        return Err(AppError::new("manufacturing.no_parts").on_field("bill"));
+    }
+    if bill.kind == "phantom" {
+        return Err(AppError::new("manufacturing.kit_is_not_made").on_field("bill"));
+    }
+    Ok(bill)
+}
+
 /// Confirmed: the bill copied onto the order, scaled to what it makes, once
 /// (293, 294). A phantom bill is a kit and is not made. A component that is
 /// itself manufactured, and has a normal bill, opens its own order.
@@ -52,16 +66,7 @@ async fn confirm_body(
     if order.version != at.version {
         return Err(stale(&at.id));
     }
-    if order.state != "draft" {
-        return Err(not_now());
-    }
-    let bill = bill_row(handle, &order.bill).await?;
-    if bill.parts.is_empty() {
-        return Err(AppError::new("manufacturing.no_parts").on_field("bill"));
-    }
-    if bill.kind == "phantom" {
-        return Err(AppError::new("manufacturing.kit_is_not_made").on_field("bill"));
-    }
+    let bill = confirmable(handle, &order).await?;
     if !making.insert(bill.product.clone()) {
         return Err(AppError::new("manufacturing.bom_cycle").on_field("bill"));
     }
@@ -94,7 +99,7 @@ async fn confirm_body(
         if let Some(day) = order.planned_on.as_deref()
             && let Some(centre) = by_code.get(&chosen)
         {
-            let capacity = day_capacity(handle, centre, day).await?;
+            let capacity = day_capacity(ctx, centre, day).await?;
             if let Some(capacity) = capacity {
                 let booked = booked_minutes(handle, &chosen, day).await?
                     + placed.get(&chosen).copied().unwrap_or_default();

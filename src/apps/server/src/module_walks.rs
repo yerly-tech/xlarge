@@ -5,7 +5,7 @@ use crate::walk_helpers::*;
 
 pub(crate) mod forms;
 mod halves;
-mod paid;
+pub(crate) mod paid;
 mod terms;
 
 #[tokio::test]

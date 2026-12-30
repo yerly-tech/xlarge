@@ -10,7 +10,7 @@ An invoice tells a customer what you bill them for. It starts as a draft; issued
 
 ## How to do it
 1. In the menu, under **Commercial**, open **Invoices**.
-2. To bill an order, click **Invoice a sales order** and choose the **Sales order**; its lines, currency and note come with it. Otherwise click **New invoice** and enter the **Customer** and **Days to pay**.
+2. To bill an order, click **Invoice a sales order** and choose the **Sales order**; its lines, currency and note come with it. Otherwise click **New invoice** and enter the **Customer** (supplier-only cards are excluded) and **Days to pay**.
 3. On the draft, use **Add a line** to enter a **Product** or **Description**, **Quantity**, **Unit price** and **VAT**.
 4. For an invoice in another currency, type the day's rate into **Central Bank buying rate**.
 5. Once the sale has a line, click **Issue the invoice**, then **Yes, go ahead**. The invoice takes a number like EAR2026000000001.

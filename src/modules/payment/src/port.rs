@@ -7,7 +7,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::OnceLock;
 
-use xlarge_platform::db::Handle;
+use xlarge_platform::context::Ctx;
 use xlarge_platform::egress::Egress;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::iyzico::{self, Checkout, Keys, Retrieved, Started};
@@ -19,7 +19,7 @@ pub trait Door: Send + Sync {
     /// Asked only when loyalty is read-only and a shop page is about to open.
     fn cart_has_code<'a>(
         &self,
-        _handle: &'a Handle,
+        _ctx: &'a Ctx,
         _cart: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<bool>> + Send + 'a>> {
         Box::pin(async { Err(AppError::new("payment.not_wired")) })

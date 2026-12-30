@@ -33,8 +33,14 @@ pub struct Callback {
 pub struct Webhook {
     #[serde(default, rename = "iyziEventType")]
     pub event_type: String,
-    #[serde(default, rename = "iyziPaymentId")]
+    #[serde(
+        default,
+        rename = "iyziPaymentId",
+        deserialize_with = "iyzico::id_text"
+    )]
     pub payment_id: String,
+    #[serde(default)]
+    pub token: String,
     #[serde(default, rename = "paymentConversationId")]
     pub conversation_id: String,
     #[serde(default)]
@@ -317,6 +323,7 @@ async fn webhook(
         header,
         &body.event_type,
         &body.payment_id,
+        &body.token,
         &body.conversation_id,
         &body.status,
     ) {

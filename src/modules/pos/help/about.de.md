@@ -10,12 +10,12 @@ Ein Tresenverkauf geschieht in einem Schritt: Sie fügen hinzu, was der Kunde ka
 
 ## So geht es
 1. Einmal fügt ein Manager unter **Kaufmännisch**, **Kassen** eine Kasse hinzu: ihren Namen und das Regal, aus dem sie verkauft.
-2. Ist die Kassensitzung geschlossen, klicken Sie unter **Tresenverkäufe** auf **Sitzung öffnen**. Wählen Sie die Kasse und geben Sie die **Anfangskasse** ein.
-3. Klicken Sie auf **Verkauf beginnen** und wählen Sie die Kasse. Ein Kunde ist optional.
+2. Ist die Kassensitzung geschlossen, klicken Sie unter **Tresenverkäufe** auf **Sitzung öffnen**. Wählen Sie eine aktive Kasse ohne offene Sitzung und geben Sie die **Anfangskasse** ein.
+3. Klicken Sie auf **Verkauf beginnen** und wählen Sie eine aktive Kasse mit offener Sitzung. Ein Kunde ist optional. Sie können jeden aufgeführten Partner wählen, auch reine Lieferanten.
 4. Tippen oder scannen Sie den Code jedes Produkts, seine Menge, und klicken Sie auf **Hinzufügen**. Der Preis ist der Listenpreis des Produkts.
 5. Klicken Sie auf **Zahlung annehmen**, tippen Sie, was **Bar**, mit **Karte** oder beides gezahlt wurde, und bestätigen Sie. Der Verkauf wird nummeriert, das Wechselgeld angezeigt.
 6. Vom Verkauf aus **80-mm-Beleg drucken** oder **Auf A4 drucken**. Die Seite trägt die Nummer, die Zeilen, die Umsatzsteuer je Satz und die Zahlungen. Sie ist kein Fiskalbeleg. Der SMS-Versand erfordert Kommunikation.
-7. Wo die Rechnungsstellung an ist und der Verkauf einen Kunden nennt, schreibt **Rechnung erstellen** einen e-Archiv-Entwurf mit den Zeilen des Verkaufs, bereits durch den Verkauf bezahlt. Ein Kunde im Ausland oder ein E-Rechnungsnutzer wird abgelehnt: schreiben Sie diese Rechnung im Rechnungsbildschirm. Eine Rechnung je Verkauf.
+7. Wo die Rechnungsstellung an ist und der abgeschlossene Verkauf einen geeigneten Kunden nennt und noch keine Rechnung hat, schreibt **Rechnung erstellen** einen e-Archiv-Entwurf mit den Zeilen des Verkaufs, bereits durch den Verkauf bezahlt. Ein Kunde im Ausland oder ein E-Rechnungsnutzer wird abgelehnt: schreiben Sie diese Rechnung im Rechnungsbildschirm. Eine Rechnung je Verkauf.
 
 ## Gut zu wissen
 - Ein Produkt ohne Listenpreis oder Umsatzsteuersatz kann hier nicht verkauft werden; legen Sie beides zuerst am Produkt fest.

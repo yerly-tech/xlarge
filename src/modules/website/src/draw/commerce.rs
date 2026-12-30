@@ -127,6 +127,8 @@ pub struct CheckoutPage {
     pub tender: Tender,
     pub coupon: Option<String>,
     pub coupon_notice: Option<String>,
+    pub can_redeem: bool,
+    pub can_pay: bool,
     pub distance_href: Option<String>,
     pub preliminary_href: Option<String>,
     /// Set when the merchant has written terms. The checkbox links here.
@@ -142,10 +144,26 @@ pub struct CheckoutPage {
     pub extras: Vec<String>,
 }
 
+fn coupon_notice(page: &CheckoutPage, language: &str) -> maud::Markup {
+    html! {
+        @if let Some(note) = &page.coupon_notice {
+            @if page.notice.as_ref() != Some(note) {
+                p { (word(language, note)) }
+            }
+            @if page.coupon.is_some() {
+                form method="post" action="/shop/cart" {
+                    input type="hidden" name="coupon" value="";
+                    button type="submit" { (word(language, "website.editor.remove")) " " (page.coupon.as_deref().unwrap_or_default()) }
+                }
+            }
+        }
+    }
+}
+
 /// The cart page. Checkboxes post back to `/shop/cart`.
 /// A named step is one page of checkout and posts to that step.
 pub fn checkout(theme: &str, language: &str, page: &CheckoutPage) -> String {
-    if page.step.is_some() {
+    if page.can_pay && page.step.is_some() {
         return checkout_step(theme, language, page);
     }
     let theme = theme_name(theme);
@@ -172,11 +190,7 @@ pub fn checkout(theme: &str, language: &str, page: &CheckoutPage) -> String {
                     @if let Some(notice) = &page.notice {
                         p { (word(language, notice)) }
                     }
-                    @if let Some(note) = &page.coupon_notice {
-                        @if page.notice.as_ref() != Some(note) {
-                            p { (word(language, note)) }
-                        }
-                    }
+                    (coupon_notice(page, language))
                     form method="post" action="/shop/cart" {
                         p {
                             input type="text" name="listing";
@@ -194,11 +208,13 @@ pub fn checkout(theme: &str, language: &str, page: &CheckoutPage) -> String {
                             p { (word(language, "website.cart.delivery")) " " (page.tender.text(delivery)) }
                         }
                         p { (word(language, "website.cart.total")) " " (page.tender.text(page.total_kurus)) }
-                        p {
-                            label {
-                                (word(language, "website.cart.coupon"))
-                                " "
-                                input type="text" name="coupon" value=(page.coupon.as_deref().unwrap_or(""));
+                        @if page.can_redeem {
+                            p {
+                                label {
+                                    (word(language, "website.cart.coupon"))
+                                    " "
+                                    input type="text" name="coupon" value=(page.coupon.as_deref().unwrap_or(""));
+                                }
                             }
                         }
                         p {
@@ -264,14 +280,15 @@ pub fn checkout(theme: &str, language: &str, page: &CheckoutPage) -> String {
                                 (word(language, "website.cart.marketing"))
                             }
                         }
-                        p {
-                            select name="provider" {
-                                option value="demo" { "Demo" }
-                                option value="transfer" { "Transfer" }
-                                option value="iyzico" { "iyzico" }
+                        @if page.can_pay {
+                            p {
+                                select name="provider" {
+                                    option value="demo" { "Demo" }
+                                    option value="transfer" { "Transfer" }
+                                }
                             }
+                            p { button type="submit" { (word(language, "website.cart.pay")) } }
                         }
-                        p { button type="submit" { (word(language, "website.cart.pay")) } }
                     }
                     @if let Some(url) = &page.page_url {
                         p { a href=(url) { (word(language, "website.cart.pay")) } }
@@ -308,6 +325,7 @@ fn checkout_step(theme: &str, language: &str, page: &CheckoutPage) -> String {
                     @if let Some(notice) = &page.notice {
                         p { (word(language, notice)) }
                     }
+                    (coupon_notice(page, language))
                     form method="post" action=(format!("/shop/checkout/{step}")) {
                         input type="hidden" name="step" value=(step);
                         @match step {
@@ -329,7 +347,6 @@ fn checkout_step(theme: &str, language: &str, page: &CheckoutPage) -> String {
                                     select name="provider" {
                                         option value="demo" { "Demo" }
                                         option value="transfer" { "Transfer" }
-                                        option value="iyzico" { "iyzico" }
                                     }
                                 }
                                 p { button type="submit" { (next) } }

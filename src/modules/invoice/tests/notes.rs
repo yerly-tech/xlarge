@@ -341,7 +341,7 @@ async fn a_price_credit_lowers_what_is_open_and_stops_at_the_invoice() -> Result
         "UBL requires a quantity; the row still has none"
     );
 
-    let posted = posting::to_post(&world.handle, "Europe/Istanbul").await?;
+    let posted = posting::to_post(&world.ctx, "Europe/Istanbul").await?;
     let posted_note = posted
         .iter()
         .find(|document| document.document == format!("note:{}", note.id))
@@ -443,7 +443,7 @@ async fn an_export_price_credit_reverses_foreign_revenue() -> Result<()> {
         invoices::get(&world.handle, &invoice.row.id).await?.open,
         d("50.00")
     );
-    let posted = posting::to_post(&world.handle, "Europe/Istanbul").await?;
+    let posted = posting::to_post(&world.ctx, "Europe/Istanbul").await?;
     let posted_note = posted
         .iter()
         .find(|document| document.document == format!("note:{}", note.id))
@@ -498,7 +498,7 @@ async fn a_price_debit_raises_what_is_open_and_leaves_the_credit_cap() -> Result
         "a SATIS debit note names the original in a note: {xml}"
     );
 
-    let posted = posting::to_post(&world.handle, "Europe/Istanbul").await?;
+    let posted = posting::to_post(&world.ctx, "Europe/Istanbul").await?;
     let posted_note = posted
         .iter()
         .find(|document| document.document == format!("note:{}", note.id))
@@ -534,7 +534,7 @@ async fn an_export_price_debit_adds_foreign_revenue() -> Result<()> {
         invoices::get(&world.handle, &invoice.row.id).await?.open,
         d("95.00")
     );
-    let posted = posting::to_post(&world.handle, "Europe/Istanbul").await?;
+    let posted = posting::to_post(&world.ctx, "Europe/Istanbul").await?;
     let posted_note = posted
         .iter()
         .find(|document| document.document == format!("note:{}", note.id))

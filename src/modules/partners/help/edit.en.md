@@ -10,7 +10,7 @@ When a partner's details change, or you no longer work with them, you use the pa
 
 ## How to do it
 1. Find the partner on the **Partners** list; you can type its name or code into the search box.
-2. Click the row; the **Partner** screen opens.
+2. Click the row to open **Partner**, where **Fill from the company registry** appears if the registry is configured and the card is active.
 3. Click the value you want to correct (for example **Name**, **Address** or **Tax number**), type the new one and save it.
 4. If you no longer work with the partner, click **Archive**. The partner leaves the list but stays on the record.
 5. To bring it back, tick **Archived** under the list, press **Search this list**, open the partner and click **Restore**.
