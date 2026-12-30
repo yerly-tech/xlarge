@@ -158,7 +158,17 @@ pub(super) fn look(path: &Path, holds: Holds) -> Result<(), Error> {
     match opened(path, LOOK, &me, top) {
         Err(Error::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),
-        Ok(_) => inside(path, holds, &me),
+        Ok(folder) => {
+            // One of ours alone is closed when it is taken. A shared one keeps
+            // its list, so nobody else may take away what is in it.
+            if holds == Holds::Backups
+                && super::shared(path)
+                && others_move(&folder, &me).map_err(|source| unread(path, source))?
+            {
+                return Err(refused(path, rule::SHARED));
+            }
+            inside(path, holds, &me)
+        }
     }
 }
 
@@ -185,7 +195,7 @@ pub(super) fn whole(folder: &Path) -> Result<(), Error> {
     let me = this_account(folder)?;
     let decide = |found: Found<'_>| rule::refusal_copied(found, &me);
     if let Some(What::Folder) = checked(folder, &decide)? {
-        each(folder, usize::MAX, &decide)?;
+        each(folder, true, &decide)?;
     }
     Ok(())
 }
@@ -250,7 +260,7 @@ fn opened(path: &Path, access: u32, me: &[u8], top: bool) -> Result<File, Error>
 /// below.
 fn inside(folder: &Path, holds: Holds, me: &[u8]) -> Result<(), Error> {
     if holds != Holds::Backups {
-        return each(folder, 0, &|found| rule::refusal_in(found, holds, me));
+        return each(folder, false, &|found| rule::refusal_in(found, holds, me));
     }
     for path in super::own_in(folder).map_err(|source| unlisted(folder, source))? {
         ours(&path, me)?;
@@ -262,24 +272,24 @@ fn inside(folder: &Path, holds: Holds, me: &[u8]) -> Result<(), Error> {
 fn ours(path: &Path, me: &[u8]) -> Result<(), Error> {
     let decide = |found: Found<'_>| rule::refusal_in(found, Holds::Backups, me);
     if let Some(What::Folder) = checked(path, &decide)? {
-        each(path, 0, &decide)?;
+        each(path, false, &decide)?;
     }
     Ok(())
 }
 
-/// Ask `decide` about each entry, and about those of the real folders among
-/// them for as many levels more as `deeper` says. The first refusal is the
-/// answer, and it names the entry.
+/// Ask `decide` about each entry, and when `deep` about everything below the
+/// real folders among them. The first refusal is the answer, and it names the
+/// entry.
 fn each(
     folder: &Path,
-    deeper: usize,
+    deep: bool,
     decide: &dyn Fn(Found<'_>) -> Option<&'static str>,
 ) -> Result<(), Error> {
     let failed = |source: io::Error| unlisted(folder, source);
     for entry in std::fs::read_dir(folder).map_err(failed)? {
         let path = entry.map_err(failed)?.path();
-        if checked(&path, decide)? == Some(What::Folder) && deeper > 0 {
-            each(&path, deeper - 1, decide)?;
+        if checked(&path, decide)? == Some(What::Folder) && deep {
+            each(&path, deep, decide)?;
         }
     }
     Ok(())
@@ -491,6 +501,45 @@ fn owner(folder: &File) -> io::Result<Vec<u8>> {
     // LocalFree. It is freed once and nothing points into it any more.
     unsafe { LocalFree(descriptor) };
     Ok(sid)
+}
+
+/// Whether another account may take away what is in an open folder, by its
+/// access list. A folder without one is open to everybody.
+// unsafe_code: std does not read an access list.
+#[allow(unsafe_code)]
+fn others_move(folder: &File, me: &[u8]) -> io::Result<bool> {
+    let mut list = null_mut();
+    let mut descriptor = null_mut();
+    // SAFETY: the handle is open with READ_CONTROL for as long as `folder`
+    // lives, and both out pointers are live locals.
+    let status = unsafe {
+        GetSecurityInfo(
+            folder.as_raw_handle(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut list,
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    done(status)?;
+    let moves = if list.is_null() {
+        Some(true)
+    } else {
+        // SAFETY: the call succeeded, so `list` is an ACL inside `descriptor`,
+        // which is freed only after this. Its second two bytes are its size.
+        let list = unsafe {
+            let size = list.cast::<u16>().add(1).read();
+            std::slice::from_raw_parts(list.cast::<u8>(), usize::from(size))
+        };
+        rule::others_move(list, me)
+    };
+    // SAFETY: Windows allocated `descriptor` for this caller to free with
+    // LocalFree. It is freed once and nothing points into it any more.
+    unsafe { LocalFree(descriptor) };
+    moves.ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
 // unsafe_code: std has no call for an access list.

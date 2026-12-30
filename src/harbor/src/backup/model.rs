@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use crate::Error;
 use crate::system::System;
 
-use super::take::list;
+use super::take::own_names;
 
 /// How a backup is named: the moment it was taken, to the second, in UTC.
 const MOMENT: &str = "%Y%m%dT%H%M%SZ";
@@ -160,16 +160,23 @@ impl Backups {
 
     /// The backup with this id, or why it cannot be used.
     pub(crate) fn named(&self, id: &str) -> Result<&Backup, Error> {
-        self.find(id).ok_or_else(|| {
-            Error::Plan(if self.unreadable.iter().any(|name| name == id) {
+        if let Some(backup) = self.find(id) {
+            return Ok(backup);
+        }
+        // One left alone for its owner says so, and what to do.
+        if self.left_alone.iter().any(|name| name == id) {
+            crate::private::whole(&self.folder.join(id))?;
+        }
+        Err(Error::Plan(
+            if self.unreadable.iter().any(|name| name == id) {
                 format!(
                     "{} cannot be read, so this backup was not used",
                     self.folder.join(id).join("backup.json").display()
                 )
             } else {
                 format!("{} has no backup called {id}", self.folder.display())
-            })
-        })
+            },
+        ))
     }
 
     /// The first few names left alone, for a screen, or `None` when there are
@@ -223,18 +230,19 @@ impl BackupPlan {
     pub fn new(request: &BackupRequest, system: &dyn System) -> Result<Self, Error> {
         crate::plan::check_folders(&request.install_dir, &request.backup_dir)?;
         let id = moment(system);
-        let there = list(&request.backup_dir)?.entries;
+        let there = own_names(&request.backup_dir)?;
         let mut plan = Self {
             request: request.clone(),
             folder: request.backup_dir.join(&id),
             prune: Vec::new(),
             spare: None,
         };
-        plan.prune = plan.past_keep(there.into_iter().map(|backup| backup.id));
+        plan.prune = plan.past_keep(there.into_iter());
         Ok(plan)
     }
 
-    /// Which of the backups that are `there` this one pushes past `keep`.
+    /// Which of this account's backups that are `there` this one pushes past
+    /// `keep`.
     pub(super) fn past_keep(&self, there: impl Iterator<Item = String>) -> Vec<String> {
         let id = self.id();
         let mut older: Vec<String> = there.filter(|existing| *existing != id).collect();
