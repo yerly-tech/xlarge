@@ -1652,7 +1652,7 @@ async fn a_week_s_roster_one_shift_a_day_and_a_handover_acknowledged_once() -> R
         screen.query.as_ref().expect("week").about.as_deref(),
         Some("day")
     );
-    assert_eq!(control("week")["submit"], "screen:attendance.roster");
+    assert_eq!(control("choose_week")["submit"], "screen:attendance.roster");
     assert_eq!(control("week_day")["field"], "day");
     let action = |name: &str| {
         actions::definitions()

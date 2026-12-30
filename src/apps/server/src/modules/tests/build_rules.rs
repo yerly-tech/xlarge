@@ -381,6 +381,26 @@ fn every_form_offered_for_a_file_saves_through_a_write_that_asks_for_no_confirma
 /// are the ones this product uses for a closed set; a column over one of
 /// them names the dictionary prefix its words live under. A name added to
 /// the product for a new closed set belongs in this list.
+/// The client keeps a screen's components by their id: of two with one id the
+/// last stands, and the first is never drawn, with nothing said.
+#[test]
+fn no_two_components_of_a_screen_share_an_id() {
+    let mut twice = vec![];
+    for (surface, text) in super::surfaces() {
+        let screen = xlarge_catalog::SurfaceDef::parse(text).expect("a surface is TOML");
+        let mut seen = std::collections::BTreeSet::new();
+        for component in &screen.components {
+            if !seen.insert(component.id.as_str()) {
+                twice.push(format!("{surface}: `{}`", component.id));
+            }
+        }
+    }
+    assert!(
+        twice.is_empty(),
+        "of these only the last is drawn; give each its own id: {twice:?}"
+    );
+}
+
 #[test]
 fn a_column_holding_a_closed_set_is_shown_in_words() {
     const CLOSED: [&str; 8] = [
