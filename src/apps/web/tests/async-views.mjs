@@ -1385,36 +1385,40 @@ test("a late chat refusal leaves the next person’s message alone", async () =>
 
 const pageOf = (value) => [drawn, { updateDataModel: { surfaceId: "people", path: "/", value } }];
 
-test("a refresh keeps the search, extra pages, filter and picker while updating the record", async () => {
+test("a refresh shows the rows the server has now, and asks the kept search again", async () => {
   let version = 0;
+  const asked = [];
+  const people = ["Ada", "Bob"];
   const view = screen({ request: async (_, init) => {
     const { name, context } = JSON.parse(init.body).action;
     if (name.startsWith("screen:")) return Response.json(pageOf({
-      version: ++version, people: ["Ada", "Bob"], orders: ["all"], picker: ["all"],
-      pages: ["first"], _more: { pages: { action: "pages", cursor: "second" } },
+      version: ++version, people: [...people], pages: [`change ${version}`],
+      _more: { pages: { action: "pages", cursor: "second" } },
     }));
-    return Response.json({ rows: [context.cursor ?? context.query ?? context.status], nextCursor: "third" });
+    asked.push(context.cursor ?? context.query);
+    if (context.cursor) return Response.json({ rows: [context.cursor], nextCursor: "third" });
+    return Response.json({ rows: people.filter((name) => name.includes(context.query ?? "")) });
   } });
   await view.dispatch("screen:people");
   flush();
   view.ctx.setSearchText("people", "Ada");
   await view.narrow("people", "people", { query: "Ada" });
-  await view.more("people");
   await view.more("pages");
-  await view.narrow("orders", "orders", { status: "due" });
-  await view.search("picker", "pencil");
   flush();
-  const before = view.model();
+  assert.deepEqual(view.model().pages, ["change 1", "second"]);
+  // Saved while the list was searched: it matches, and it has to be there.
+  people.push("Ada Two");
   await view.refresh();
   flush();
+  assert.deepEqual(view.model().pages, ["change 2"]);
   const table = box(view.ctx);
   await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.equal(view.ctx.searchText("people"), "Ada");
-  table.dispose();
-  assert.deepEqual(view.model(), { ...before, version: 2 });
-  await view.more("pages");
+  await new Promise((resolve) => setTimeout(resolve, 0));
   flush();
-  assert.deepEqual(view.model().pages, ["first", "second", "third"]);
+  assert.equal(view.ctx.searchText("people"), "Ada");
+  assert.deepEqual(view.model().people, ["Ada", "Ada Two"]);
+  assert.deepEqual(asked, ["Ada", "second", "Ada"]);
+  table.dispose();
   view.dispose();
 });
 

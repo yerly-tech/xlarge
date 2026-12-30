@@ -855,20 +855,7 @@ export function createSurface(
       applyingRefresh = asRefresh;
       openedFromPalette = fromPalette;
       try {
-        const previous = bound;
         for (const message of body as ServerMessage[]) apply(message);
-        // A screen brings first pages. Keep the pages the person chose,
-        // including their cursors. Comments always show the latest messages.
-        if (asRefresh) {
-          for (const key of changedLists) {
-            const path = `/${key}`;
-            if (drawn.some((c) => c.componentType === "Conversation" && c.properties?.rows === path)) continue;
-            const rows = atPath(previous, path);
-            if (!Array.isArray(rows) || !Array.isArray(atPath(bound, path))) continue;
-            const next = atPath(previous, `/${MORE}${path}`) as Stopped | undefined;
-            settle(key, rows, next ?? null);
-          }
-        }
       } finally {
         applyingRefresh = false;
         openedFromPalette = false;
@@ -1164,9 +1151,7 @@ export function createSurface(
 
   /** The lists whose next page is on its way, so a second click waits. */
   const fetching = new Set<Stopped>();
-  const changedLists = new Set<string>();
   function resetLists(): void {
-    changedLists.clear();
     searching.clear();
     narrowing.clear();
     fetching.clear();
@@ -1244,7 +1229,6 @@ export function createSurface(
   /** The rows under `key`, and where their list now stops — or that it does
    *  not, which is what takes the "more" button away. */
   function settle(key: string, rows: unknown[], stopped: Stopped | null): void {
-    changedLists.add(key);
     let model = writeAt(bound, `/${key}`, rows);
     const remaining = { ...((atPath(model, `/${MORE}`) as Record<string, unknown>) ?? {}) };
     if (stopped) remaining[key] = stopped;
@@ -1669,7 +1653,7 @@ export function createSurface(
     surface: () => surfaceId(),
     searchBoxes: new Map(),
     filterLists: new Set(),
-    searchText: (key, pendingOnly) => pendingOnly && narrowing.has(key) ? undefined : searched()[key],
+    searchText: (key) => searched()[key],
     setSearchText: (key, text) => {
       narrowing.delete(key);
       setSearched((current) => ({ ...current, [key]: text }));

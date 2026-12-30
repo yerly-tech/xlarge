@@ -469,9 +469,11 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
       ask(text);
     }, TYPING_PAUSE_MS);
   };
-  // A replacement table asks only for words that still need a first page.
-  const kept = untrack(() => searchable() ? context.searchText(list, true) : undefined);
-  if (kept !== undefined) {
+  // The same screen read again brings the whole list, while the box keeps the
+  // words already asked for: ask for them again once the answer is in place, or
+  // the box would say one thing and the rows another.
+  const kept = untrack(() => (searchable() ? context.searchText(list) : undefined));
+  if (kept?.trim()) {
     pending = kept;
     pause = setTimeout(() => {
       pending = undefined;
