@@ -10,7 +10,7 @@ use crate::walk_helpers::*;
 /// cancelling it then is refused by stock's guard; a second order
 /// cancelled before shipping gives back what it held.
 #[tokio::test]
-async fn a_confirmed_order_is_held_for_shipped_and_then_stays() {
+async fn a_confirmed_sales_order_screen_changes_after_shipping_and_invoicing() {
     let server = ready().await;
     let owner = server.owner().await;
     let call = |action: &str, context: serde_json::Value| {
@@ -62,6 +62,39 @@ async fn a_confirmed_order_is_held_for_shipped_and_then_stays() {
     };
 
     let first = order_of("2").await;
+    let check = async |action: &str, id: &serde_json::Value, expected: &[(&str, bool)]| {
+        let (status, screen) = call(action, serde_json::json!({"id":id})).await;
+        assert_eq!(status, 200, "{screen}");
+        let components = screen[1]["updateComponents"]["components"]
+            .as_array()
+            .expect("components");
+        let data = &screen[2]["updateDataModel"]["value"];
+        for &(name, visible) in expected {
+            let component = components
+                .iter()
+                .find(|c| c["id"] == name)
+                .expect("control");
+            let key = if component.get("unless").is_some() {
+                "unless"
+            } else {
+                "when"
+            };
+            let path = component[key]["@path"].as_str().expect("visibility");
+            assert_eq!(
+                data.pointer(path).and_then(|v| v.as_bool()),
+                Some(visible != (key == "unless")),
+                "{name} at {path}"
+            );
+        }
+    };
+    let line = &first["lines"][0]["id"];
+    check("screen:sales.order", &first["id"], &[("cancel", true)]).await;
+    check(
+        "screen:sales.order_line",
+        line,
+        &[("vat_on_confirmed", true), ("as_sent", false)],
+    )
+    .await;
     let (status, held) = call(
         "stock.order_delivery",
         serde_json::json!({ "order": first["id"] }),
@@ -97,6 +130,34 @@ async fn a_confirmed_order_is_held_for_shipped_and_then_stays() {
     .await;
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["code"], "stock.order_has_shipped", "{refused}");
+    check(
+        "screen:sales.order",
+        &first["id"],
+        &[("cancel", false), ("add_product", true)],
+    )
+    .await;
+    let (status, draft) = call(
+        "invoice.from_order",
+        serde_json::json!({"salesOrder":first["id"]}),
+    )
+    .await;
+    assert_eq!(status, 200, "{draft}");
+    check(
+        "screen:sales.order",
+        &first["id"],
+        &[
+            ("add_product", false),
+            ("add_text", false),
+            ("add_matrix", false),
+        ],
+    )
+    .await;
+    check(
+        "screen:sales.order_line",
+        line,
+        &[("vat_on_confirmed", false), ("as_sent", true)],
+    )
+    .await;
 
     let second = order_of("3").await;
     let (status, cancelled) = call(

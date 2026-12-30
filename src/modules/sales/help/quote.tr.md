@@ -18,7 +18,7 @@ Teklif, bir müşteriye ne sunduğunuzu satır satır ve tek bir para biriminde 
 
 ## Bilmeniz gerekenler
 - Ürünün ya da test panelinin liste fiyatı varsa ve teklif çalışma alanının kendi para birimindeyse, boş bıraktığınız birim fiyat ve KDV oradan gelir.
-- Teklif en az bir satırla ve geçerlilik günü geçmeden gönderilir. Gönderildikten sonra müşterisi, para birimi, satırları ve notu değişmez.
+- En az bir satır varsa son geçerlilik günü dahil teklifi gönderebilir ve kabulü kaydedebilirsiniz. İstenen ön ödeme sıfırdan büyük olmalıdır. Gönderildikten sonra müşterisi, para birimi, satırları ve notu değişmez.
 - İsteğe bağlı bir satır teklifte görünür ve siz ya da müşteri ekleyene kadar toplama girmez. Sipariş yalnızca toplama giren satırları kopyalar.
 - Bir teklif şablonu taslağın satırlarını doldurur. Notu ve geçerlilik gün sayısı, teklifte henüz boşsa yazılır.
 - Taslağa yüklenen ek PDF sayfaları, belirlediğiniz sırayla basılı teklifin sonuna eklenir. Gönderilmiş teklif, o anki sayfalarını korur.

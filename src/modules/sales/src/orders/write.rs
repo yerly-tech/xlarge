@@ -225,7 +225,7 @@ pub async fn update(ctx: &Ctx, change: OrderChange) -> Result<Order> {
 
 /// A draft takes a line, and so does a confirmed order (spec 178, A40: a
 /// re-invoiced expense). A cancelled order does not.
-fn takes_a_line(row: &OrderRow) -> Result<()> {
+pub(super) fn takes_a_line(row: &OrderRow) -> Result<()> {
     if row.state == "draft" || row.state == "confirmed" {
         Ok(())
     } else {
@@ -269,9 +269,9 @@ pub async fn add_line(ctx: &Ctx, input: NewLine) -> Result<OrderLineView> {
     a_price(unit_price)?;
     let discount = input.discount.unwrap_or(Decimal::ZERO);
     a_discount(discount)?;
-    let vat_code = tidy(input.vat_code)
-        .or_else(|| item.as_ref().and_then(|item| item.vat.clone()))
-        .ok_or_else(|| AppError::new("sales.vat_required").on_field("vatCode"))?;
+    let vat_code = required_vat(
+        tidy(input.vat_code).or_else(|| item.as_ref().and_then(|item| item.vat.clone())),
+    )?;
     let vat = vat_named(handle, &vat_code).await?;
     let unit = tidy(input.unit).or_else(|| item.as_ref().and_then(|item| item.unit.clone()));
     let (panel, product, variant) = match &item {
@@ -354,12 +354,19 @@ pub async fn line(handle: &Handle, id: &str) -> Result<OrderLineView> {
         order_code: order.row.code,
         draft: order.draft,
         confirmed: order.confirmed,
+        vat_editable: order.confirmed,
+        read_only: order.cancelled,
         cancelled: order.cancelled,
     })
 }
 
 /// An order as a screen reads it: each line's margin filled from the cost port.
 pub(super) async fn shown(ctx: &Ctx, mut order: Order) -> Result<Order> {
+    if order.confirmed {
+        let restrictions = crate::billing::restrictions(ctx.handle(), &order.row.id).await?;
+        order.takes_lines &= !restrictions.invoiced;
+        order.cancellable &= !restrictions.shipped;
+    }
     crate::cost::fill(ctx, &order.row.currency, &mut order.lines).await?;
     Ok(order)
 }
@@ -367,6 +374,14 @@ pub(super) async fn shown(ctx: &Ctx, mut order: Order) -> Result<Order> {
 /// One line as its screen reads it. The cost is in the order's currency.
 /// The line's `quote` field is the order's id: the projection aliases it so.
 pub(super) async fn shown_line(ctx: &Ctx, mut view: OrderLineView) -> Result<OrderLineView> {
+    if view.confirmed
+        && crate::billing::restrictions(ctx.handle(), &view.line.row.quote)
+            .await?
+            .invoiced
+    {
+        view.vat_editable = false;
+        view.read_only = true;
+    }
     let currency = row(ctx.handle(), &view.line.row.quote).await?.currency;
     crate::cost::fill(ctx, &currency, std::slice::from_mut(&mut view.line)).await?;
     Ok(view)
@@ -503,4 +518,8 @@ async fn reprice_delivery(handle: &Handle, order: &str) -> Result<()> {
         .check()
         .map_err(AppError::from)?;
     Ok(())
+}
+
+pub(crate) fn required_vat(code: Option<String>) -> Result<String> {
+    code.ok_or_else(|| AppError::new("sales.vat_required").on_field("vatCode"))
 }

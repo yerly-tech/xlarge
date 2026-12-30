@@ -778,10 +778,72 @@ async fn a_line_is_refused_what_a_quote_cannot_price() -> Result<()> {
     Ok(())
 }
 
+async fn controls(ctx: &Ctx, screen: &str, id: &str, expected: &[(&str, bool)]) -> Result<()> {
+    use serde_json::json;
+    let source = match screen {
+        "quote" => include_str!("../surfaces/quote.toml"),
+        "order" => include_str!("../surfaces/order.toml"),
+        _ => unreachable!(),
+    };
+    let surface = xlarge_catalog::SurfaceDef::parse(source).expect("screen");
+    let read = actions::definitions()
+        .into_iter()
+        .find(|a| a.name == surface.surface)
+        .expect("screen read");
+    let data = json!({(screen): (read.handler)(ctx.clone(), json!({"id":id})).await?});
+    for &(name, visible) in expected {
+        let component = surface
+            .components
+            .iter()
+            .find(|c| c.id == name)
+            .expect("control");
+        let props = json!(component.properties);
+        let path = props["when"].as_str().expect("visibility");
+        assert_eq!(
+            data.pointer(path),
+            Some(&json!(visible)),
+            "{screen}.{name} at {path}"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_quote_is_sent_and_accepted_only_while_it_stands() -> Result<()> {
     let world = ready().await?;
     let empty = actions::create(&world.ctx, new_quote(&world.customer)).await?;
+    controls(
+        &world.ctx,
+        "quote",
+        &empty.row.id,
+        &[("send", false), ("accept", false)],
+    )
+    .await?;
+    let advance = actions::create(
+        &world.ctx,
+        NewQuote {
+            prepayment_percent: Some(30),
+            ..new_quote(&world.customer)
+        },
+    )
+    .await?;
+    let free = add(
+        &world,
+        NewLine {
+            product: Some("VISIT".into()),
+            unit_price: Some(Decimal::ZERO),
+            ..line(&advance)
+        },
+    )
+    .await?;
+    let free = actions::send(&world.ctx, at(&free)).await?;
+    controls(
+        &world.ctx,
+        "quote",
+        &free.row.id,
+        &[("accept", false), ("reject", true)],
+    )
+    .await?;
     assert_eq!(
         actions::send(&world.ctx, at(&empty))
             .await
@@ -816,7 +878,15 @@ async fn a_quote_is_sent_and_accepted_only_while_it_stands() -> Result<()> {
         },
     )
     .await?;
-    actions::send(&world.ctx, at(&quote)).await?;
+    controls(&world.ctx, "quote", &quote.row.id, &[("send", true)]).await?;
+    let sent = actions::send(&world.ctx, at(&quote)).await?;
+    controls(
+        &world.ctx,
+        "quote",
+        &sent.row.id,
+        &[("accept", true), ("send", false)],
+    )
+    .await?;
     let late = ready_on("2026-09-30T21:30:00Z").await?;
     let quote = actions::create(
         &late.ctx,
@@ -838,6 +908,19 @@ async fn a_quote_is_sent_and_accepted_only_while_it_stands() -> Result<()> {
         .await
         .expect_err("expired");
     assert_eq!(refused.code, "sales.quote_expired");
+    controls(&late.ctx, "quote", &quote.row.id, &[("send", false)]).await?;
+    late.handle
+        .conn()
+        .query("UPDATE quote SET state = 'sent', sent_on = valid_until, version += 1")
+        .await?
+        .check()?;
+    controls(
+        &late.ctx,
+        "quote",
+        &quote.row.id,
+        &[("accept", false), ("reject", true)],
+    )
+    .await?;
 
     // Accepted and rejected are final, whoever writes.
     let quote = a_full_quote(&world).await?;
@@ -1186,6 +1269,13 @@ async fn an_order_is_numbered_corrected_while_a_draft_and_then_as_confirmed() ->
     assert_eq!(err.code, "sales.not_a_customer");
 
     // Nothing to confirm without a line.
+    controls(
+        &world.ctx,
+        "order",
+        &order.row.id,
+        &[("confirm", false), ("add_product", true)],
+    )
+    .await?;
     let err = orders::confirm(&world.ctx, order_at(&order))
         .await
         .expect_err("no lines");
@@ -1215,6 +1305,7 @@ async fn an_order_is_numbered_corrected_while_a_draft_and_then_as_confirmed() ->
     assert_eq!(added.order_code, "SIP-2026-0001");
     let order = orders::get(&world.handle, &order.row.id).await?;
     // Two visits at 800 and 20 per cent VAT.
+    controls(&world.ctx, "order", &order.row.id, &[("confirm", true)]).await?;
     assert_eq!(order.gross, d("1920.00"));
 
     let order = orders::confirm(&world.ctx, order_at(&order)).await?;
@@ -1223,6 +1314,16 @@ async fn an_order_is_numbered_corrected_while_a_draft_and_then_as_confirmed() ->
 
     // spec 178 A40: a confirmed order takes a new line, and that line's VAT
     // can change. Quantity, price and the rest stay as confirmed.
+    let additions = |allowed| {
+        [
+            ("add_panel", allowed),
+            ("add_product", allowed),
+            ("add_matrix", allowed),
+            ("add_text", allowed),
+            ("confirm", false),
+        ]
+    };
+    controls(&world.ctx, "order", &order.row.id, &additions(true)).await?;
     let added = orders::add_line(
         &world.ctx,
         NewLine {
@@ -1282,6 +1383,7 @@ async fn an_order_is_numbered_corrected_while_a_draft_and_then_as_confirmed() ->
 
     // Cancelled, and then nothing more.
     let order = orders::cancel(&world.ctx, order_at(&order)).await?;
+    controls(&world.ctx, "order", &order.row.id, &additions(false)).await?;
     assert_eq!(order.row.state, "cancelled");
     let err = orders::cancel(&world.ctx, order_at(&order))
         .await

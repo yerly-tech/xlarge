@@ -10,14 +10,7 @@ pub async fn from_order(ctx: &Ctx, order: &str) -> Result<Invoice> {
     if found.state != "confirmed" {
         return Err(AppError::new("invoice.order_not_confirmed").on_field("order"));
     }
-    let mut existing = handle
-        .conn()
-        .query("SELECT VALUE id FROM type::record('invoice_of_order', $order)")
-        .bind(("order", found.id.clone()))
-        .await
-        .map_err(AppError::from)?;
-    let there: Vec<serde_json::Value> = existing.take(0).map_err(AppError::from)?;
-    if !there.is_empty() {
+    if crate::published::order_has_invoice(handle, &found.id).await? {
         return Err(AppError::conflict("invoice.order_has_an_invoice").on_field("order"));
     }
     if found.lines.is_empty() {

@@ -48,6 +48,13 @@ pub async fn settle_prepayment_checked<'a>(
     .await
 }
 
+pub(super) fn has_lines<T>(lines: &[T]) -> Result<()> {
+    if lines.is_empty() {
+        return Err(AppError::new("sales.order_has_no_lines"));
+    }
+    Ok(())
+}
+
 async fn confirm_inner<'a>(
     ctx: &'a Ctx,
     at: At,
@@ -57,12 +64,7 @@ async fn confirm_inner<'a>(
     let handle = ctx.handle();
     let before = row(handle, &at.id).await?;
     a_draft(&before)?;
-    if lines_of(handle, std::slice::from_ref(&before.id))
-        .await?
-        .is_empty()
-    {
-        return Err(AppError::new("sales.order_has_no_lines"));
-    }
+    has_lines(&lines_of(handle, std::slice::from_ref(&before.id)).await?)?;
     if !settling && before.prepayment_state.as_deref() == Some("due") {
         if before.version != at.version {
             return Err(AppError::conflict("sales.stale").on_field("version"));
@@ -112,17 +114,22 @@ async fn confirm_inner<'a>(
     get(handle, &at.id).await
 }
 
-/// Cancel a draft or confirmed order. Stock refuses it once anything has been
-/// shipped (its guard on this action) and releases what it reserved after.
-pub async fn cancel(ctx: &Ctx, at: At) -> Result<Order> {
-    let handle = ctx.handle();
-    let before = row(handle, &at.id).await?;
+pub(super) fn may_cancel(before: &super::OrderRow) -> Result<()> {
     if before.state == "cancelled" {
         return Err(AppError::new("sales.order_cannot_move")
             .with("from", "sales.order_state.cancelled")
             .with("to", "sales.order_state.cancelled")
             .on_field("state"));
     }
+    Ok(())
+}
+
+/// Cancel a draft or confirmed order. Stock refuses it once anything has been
+/// shipped (its guard on this action) and releases what it reserved after.
+pub async fn cancel(ctx: &Ctx, at: At) -> Result<Order> {
+    let handle = ctx.handle();
+    let before = row(handle, &at.id).await?;
+    may_cancel(&before)?;
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .company_read()

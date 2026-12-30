@@ -20,11 +20,33 @@ use crate::model::Line;
 /// The future is boxed so the host can hold one implementation. An action
 /// handler is a function pointer and cannot carry the value itself.
 pub trait Delivered: Send + Sync {
+    /// A host with stock and invoicing checks the same records as the guards.
+    fn restrictions<'a>(
+        &'a self,
+        _handle: &'a Handle,
+        _order: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<Restrictions>> + Send + 'a>> {
+        Box::pin(async { Ok(Restrictions::default()) })
+    }
+
     fn delivered<'a>(
         &'a self,
         handle: &'a Handle,
         order_line: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<Decimal>> + Send + 'a>>;
+}
+
+#[derive(Default)]
+pub struct Restrictions {
+    pub shipped: bool,
+    pub invoiced: bool,
+}
+
+pub(crate) async fn restrictions(handle: &Handle, order: &str) -> Result<Restrictions> {
+    match PORT.get() {
+        Some(port) => port.restrictions(handle, order).await,
+        None => Ok(Restrictions::default()),
+    }
 }
 
 /// The one implementation the host wired. Empty until `wire`, and a second

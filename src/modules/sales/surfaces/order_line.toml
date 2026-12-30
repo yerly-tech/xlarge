@@ -55,7 +55,7 @@ type = "Detail"
 parent = "root"
 record = "/line"
 update = "sales.update_order_line"
-when = "/line/confirmed"
+when = "/line/vatEditable"
 rows = [
   { field = "item", label = "sales.field.item" },
   { field = "variant", label = "sales.field.variant" },
@@ -76,7 +76,7 @@ id = "as_sent"
 type = "Detail"
 parent = "root"
 record = "/line"
-when = "/line/cancelled"
+when = "/line/readOnly"
 rows = [
   { field = "item", label = "sales.field.item" },
   { field = "variant", label = "sales.field.variant" },

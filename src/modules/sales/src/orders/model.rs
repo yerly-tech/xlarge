@@ -81,6 +81,9 @@ pub struct Order {
     pub vat_by_rate: Vec<VatShare>,
     pub places: i64,
     pub draft: bool,
+    pub confirmable: bool,
+    pub takes_lines: bool,
+    pub cancellable: bool,
     pub confirmed: bool,
     pub cancelled: bool,
     /// Whether the quote it came from can be opened from it: a list, so a
@@ -110,6 +113,8 @@ pub struct OrderLineView {
     pub line: Line,
     pub order_code: String,
     pub order_ref: Vec<QuoteRef>,
+    pub vat_editable: bool,
+    pub read_only: bool,
     pub draft: bool,
     /// Confirmed, and not yet the end of the order: a new line and its VAT
     /// can still change (spec 178, A40).

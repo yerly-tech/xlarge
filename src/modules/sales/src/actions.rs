@@ -184,6 +184,8 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Quote> {
         payment_pending,
         draft: row.state == "draft",
         sent: row.state == "sent",
+        sendable: false,
+        acceptable: false,
         revisable: ["sent", "rejected"].contains(&row.state.as_str()),
         row,
         lines: worked.lines,
@@ -328,6 +330,15 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
 
 /// A quote as a screen reads it: each line's margin filled from the cost port.
 async fn shown(ctx: &Ctx, mut quote: Quote) -> Result<Quote> {
+    let valid = decisions::still_valid(&quote.row, &ctx.today().to_string()).is_ok();
+    quote.sendable =
+        valid && a_draft(&quote.row).is_ok() && decisions::has_lines(&quote.lines).is_ok();
+    quote.acceptable = valid
+        && decisions::a_sent_one(&quote.row).is_ok()
+        && quote.row.prepayment_percent.is_none_or(|percent| {
+            u32::try_from(quote.places)
+                .is_ok_and(|places| decisions::advance(quote.gross, places, percent).is_ok())
+        });
     crate::cost::fill(ctx, &quote.row.currency, &mut quote.lines).await?;
     Ok(quote)
 }

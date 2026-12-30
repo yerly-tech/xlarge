@@ -347,6 +347,47 @@ pub async fn list_price(
     crate::actions::listed_price(handle, product).await
 }
 
+/// Products with the VAT code an order line needs, and whether they
+/// also have a list price. A carrier rule can supply the price instead.
+pub async fn shipping_products(
+    handle: &Handle,
+    products: Vec<String>,
+) -> Result<std::collections::BTreeMap<String, bool>> {
+    #[derive(SurrealValue)]
+    struct Entry {
+        product: String,
+        price: Option<Decimal>,
+        vat: Option<String>,
+    }
+    let mut response = handle
+        .conn()
+        .query(
+            "LET $records = $keys.map(|$key| type::record('list_price', $key));
+             SELECT record::id(product) AS product, price, vat FROM list_price
+             WHERE id IN $records",
+        )
+        .bind((
+            "keys",
+            products
+                .iter()
+                .map(|id| crate::actions::price_key(false, id))
+                .collect::<Vec<_>>(),
+        ))
+        .await
+        .map_err(AppError::from)?
+        .check()
+        .map_err(AppError::from)?;
+    let entries: Vec<Entry> = response.take(1).map_err(AppError::from)?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| {
+            crate::orders::required_vat(entry.vat)
+                .ok()
+                .map(|_| (entry.product, entry.price.is_some()))
+        })
+        .collect())
+}
+
 /// The price a rule gives this sale, in the workspace's currency, or nothing
 /// when no rule matches. Quotes, orders and the till fall back to [`list_price`].
 /// `partner` is none for a walk-in. `list` is the catalog price, when there is one.

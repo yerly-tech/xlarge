@@ -141,6 +141,8 @@ pub struct Quote {
     /// while sent, a revision while sent or rejected.
     pub draft: bool,
     pub sent: bool,
+    pub sendable: bool,
+    pub acceptable: bool,
     pub revisable: bool,
     /// Accepted and with no order written from it yet (spec 015).
     pub orderable: bool,

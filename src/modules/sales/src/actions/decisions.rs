@@ -11,7 +11,7 @@ use crate::model::{At, LineRow, Quote, QuoteRow};
 use super::{ACCEPTED, a_draft, get, label, line_row, lines_of, places_of, row};
 
 /// Refused once the quote's last valid day has passed, in the workspace's day.
-fn still_valid(row: &QuoteRow, today: &str) -> Result<()> {
+pub(super) fn still_valid(row: &QuoteRow, today: &str) -> Result<()> {
     match &row.valid_until {
         Some(until) if until.as_str() < today => Err(AppError::new("sales.quote_expired")
             .with("validUntil", until)
@@ -28,6 +28,13 @@ pub(crate) fn moved(changed: &[String]) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn has_lines<T>(lines: &[T]) -> Result<()> {
+    if lines.is_empty() {
+        return Err(AppError::new("sales.quote_has_no_lines"));
+    }
+    Ok(())
+}
+
 /// Send a draft: it has lines, and its last valid day has not passed.
 pub async fn send(ctx: &Ctx, at: At) -> Result<Quote> {
     let handle = ctx.handle();
@@ -35,12 +42,7 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Quote> {
     a_draft(&before)?;
     let today = ctx.today().to_string();
     still_valid(&before, &today)?;
-    if lines_of(handle, std::slice::from_ref(&before.id))
-        .await?
-        .is_empty()
-    {
-        return Err(AppError::new("sales.quote_has_no_lines"));
-    }
+    has_lines(&lines_of(handle, std::slice::from_ref(&before.id)).await?)?;
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .company_read()
@@ -63,7 +65,7 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Quote> {
     get(handle, &at.id).await
 }
 
-fn a_sent_one(row: &QuoteRow) -> Result<()> {
+pub(super) fn a_sent_one(row: &QuoteRow) -> Result<()> {
     if row.state == "sent" {
         Ok(())
     } else {
@@ -185,6 +187,14 @@ async fn resume_payment(ctx: &Ctx, quote: &str) {
     }
 }
 
+pub(super) fn advance(gross: Decimal, places: u32, percent: i64) -> Result<i64> {
+    let amount = crate::prepay::prepaid_minor(crate::prepay::minor_of(gross, places)?, percent);
+    if amount <= 0 {
+        return Err(AppError::new("sales.prepayment_empty").on_field("prepaymentPercent"));
+    }
+    Ok(amount)
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn commit_prepaid(
     ctx: &Ctx,
@@ -201,11 +211,7 @@ async fn commit_prepaid(
     let places = places_of(handle, &before.currency).await?;
     let worked =
         crate::totals::work_out_with_discount(lines.to_vec(), places, before.loyalty_discount)?;
-    let amount =
-        crate::prepay::prepaid_minor(crate::prepay::minor_of(worked.gross, places)?, percent);
-    if amount <= 0 {
-        return Err(AppError::new("sales.prepayment_empty").on_field("prepaymentPercent"));
-    }
+    let amount = advance(worked.gross, places, percent)?;
     let accepted_version = at
         .version
         .checked_add(1)

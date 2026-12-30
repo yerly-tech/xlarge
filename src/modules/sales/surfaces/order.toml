@@ -1,7 +1,7 @@
 # One sales order (spec 015): who it is for, what it asks for line by line,
 # what it comes to, and what happens to it. While it is a draft its header is
-# corrected by clicking it and lines are added; once confirmed it is what is
-# delivered, and stock reserves and ships against it in the card it hangs here.
+# corrected by clicking it. A confirmed order takes new lines until
+# invoicing. Stock reserves and ships against it on the delivery card.
 
 surface = "sales.order"
 title = "sales.title.order"
@@ -58,7 +58,7 @@ label = "sales.action.confirm_order"
 variant = "primary"
 action = "sales.confirm_order"
 version = "/order/version"
-when = "/order/draft"
+when = "/order/confirmable"
 after = "screen:sales.order"
 icon = "check"
 
@@ -69,7 +69,7 @@ parent = "root"
 label = "sales.action.cancel_order"
 action = "sales.cancel_order"
 version = "/order/version"
-unless = "/order/cancelled"
+when = "/order/cancellable"
 after = "screen:sales.order"
 icon = "x"
 
@@ -148,7 +148,7 @@ icon = "flask"
 title = "sales.action.add_panel"
 submit = "sales.add_order_line"
 submit_label = "sales.action.add_panel"
-when = "/order/draft"
+when = "/order/takesLines"
 after = "screen:sales.order"
 
 [[components]]
@@ -214,7 +214,7 @@ icon = "package"
 title = "sales.action.add_product"
 submit = "sales.add_order_line"
 submit_label = "sales.action.add_product"
-when = "/order/draft"
+when = "/order/takesLines"
 after = "screen:sales.order"
 
 [[components]]
@@ -280,7 +280,7 @@ icon = "layers"
 title = "sales.action.matrix"
 submit = "sales.apply_matrix"
 submit_label = "sales.action.matrix"
-when = "/order/draft"
+when = "/order/takesLines"
 after = "screen:sales.order"
 matrix = "sales.order_matrix"
 matrix_field = "product"
@@ -307,7 +307,7 @@ icon = "file-text"
 title = "sales.action.add_text"
 submit = "sales.add_order_line"
 submit_label = "sales.action.add_text"
-when = "/order/draft"
+when = "/order/takesLines"
 after = "screen:sales.order"
 
 [[components]]

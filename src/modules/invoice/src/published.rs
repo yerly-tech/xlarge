@@ -479,6 +479,19 @@ pub async fn mark_e_invoice(ctx: &Ctx, partner: &str, e_invoice: bool) -> Result
     Ok(())
 }
 
+/// A draft already holds the order, just as an issued invoice does.
+pub async fn order_has_invoice(handle: &Handle, order: &str) -> Result<bool> {
+    let there: Vec<serde_json::Value> = handle
+        .conn()
+        .query("SELECT VALUE id FROM type::record('invoice_of_order', $order)")
+        .bind(("order", order.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    Ok(!there.is_empty())
+}
+
 /// Sales orders that already have an invoice, by the order's id (spec 178,
 /// A40). The id of `invoice_of_order` is the order's. A caller that offers
 /// an open order drops these.

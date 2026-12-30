@@ -17,7 +17,7 @@ A sales order holds what the customer asked to be delivered. It is written from 
 6. For an order that is called off, click **Cancel the order**.
 
 ## Good to know
-- An order needs a line before you can confirm it. After confirmation you can’t add lines on screen. You can still open a line and change **VAT** until the order has an invoice. A cancelled order can’t be changed.
+- **Confirm** appears after the first line. After confirmation you can add lines and change **VAT** until the order has an invoice. A cancelled order can’t be changed.
 - On confirming, as much as is free on the shelves is reserved for each stocked product; confirming is never refused for want of stock. The **Reserved and shipped** card on the order shows what is held and shipped.
 - An order whose goods have been shipped cannot be cancelled. A cancelled order's reserved goods are free again.
 - A quote becomes an order only once.

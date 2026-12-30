@@ -18,7 +18,7 @@ A quote tells a customer what you offer, line by line, in one currency.
 
 ## Good to know
 - If the product or panel has a list price and the quote is in the workspace's own currency, an empty unit price and VAT come from it.
-- A quote is sent with at least one line and before its last valid day. Once sent, its customer, currency, lines and note no longer change.
+- You can send a quote with lines and record acceptance through the last valid day. Any requested advance must be above zero. Once sent, its customer, currency, lines and note no longer change.
 - An optional line is shown on the quote and stays out of the total until you or the customer add it. Making the order copies only the lines that are in the total.
 - A quote template fills a draft's lines. Its note and how many days it stays valid are written onto the quote only when those are still empty.
 - Extra PDF pages uploaded on a draft are appended to the printed quote, in the order you set. A sent quote keeps the pages it had.
