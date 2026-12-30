@@ -361,17 +361,12 @@ pub(crate) fn maintenance(docker: &dyn Docker, dir: &Path, on: bool) -> Result<(
 }
 
 fn take_backup(journal: &Journal, docker: &dyn Docker) -> Result<(), Error> {
-    let part = journal
-        .backup_dir
-        .join(format!(".{}.part", journal.backup_id()));
     if journal.backup_folder.exists() {
+        crate::private::whole(&journal.backup_folder)?;
         std::fs::remove_dir_all(&journal.backup_folder).map_err(|source| Error::Io {
             path: journal.backup_folder.clone(),
             source,
         })?;
-    }
-    if part.exists() {
-        std::fs::remove_dir_all(&part).ok();
     }
     let plan = backup::BackupPlan {
         request: backup::BackupRequest {
@@ -382,13 +377,9 @@ fn take_backup(journal: &Journal, docker: &dyn Docker) -> Result<(), Error> {
         },
         folder: journal.backup_folder.clone(),
         prune: journal.prune.clone(),
+        spare: None,
     };
-    let taken = backup::backup(&plan, docker)?;
-    if journal.moves_store {
-        crate::erasure_move::save(&plan.folder, taken, |query| {
-            docker.platform_sql(&journal.install_dir, query)
-        })?;
-    }
+    backup::compose_backup(&plan, docker, journal.moves_store)?;
     Ok(())
 }
 

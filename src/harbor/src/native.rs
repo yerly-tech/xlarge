@@ -26,6 +26,7 @@ use crate::check::{self, CheckRequest};
 use crate::firewall::{self, Firewall};
 use crate::install::{self, Installed};
 use crate::manifest::ReleaseManifest;
+use crate::private::{self, Holds};
 use crate::runtime::{Env, Runtime};
 use crate::status::StatusReport;
 use crate::system::System;
@@ -282,12 +283,22 @@ pub struct Native<'a> {
 
 impl Runtime for Native<'_> {
     fn perform(&self, action: &str, env: &Env) -> Result<serde_json::Value, Error> {
+        // Check before an install creates folders or an update enters maintenance.
+        if cfg!(windows) && matches!(action, "install" | "update" | "restore" | "backup") {
+            crate::plan::check_folders(&self.places.install, &env.backup_dir)?;
+        }
+        if matches!(
+            action,
+            "install" | "update" | "restore" | "backup" | "rollback"
+        ) {
+            self.look_at_folders(env)?;
+        }
         match action {
             "check" => stamped(&self.check(env)?),
             "install" => stamped(&self.install(env)?),
             "status" => stamped(&self.status_report()?),
             "logs" => stamped(&self.logs(env)?),
-            "backup" => stamped(&self.backup(env)?),
+            "backup" => stamped(&self.backup(env, false)?),
             "restore" => self.restore(env),
             "update" => self.update(env),
             "rollback" => self.rollback(env),

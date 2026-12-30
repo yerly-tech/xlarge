@@ -405,6 +405,20 @@ fn draw_backups(frame: &mut Frame, ui: &FleetUi, area: Rect) {
             style,
         )));
     }
+    if let Some(names) = ui.backups.left_alone_names() {
+        lines.push(Line::from(say(
+            language,
+            "harbor.backups.left_alone",
+            &[("names", &names)],
+        )));
+    }
+    if let Some(names) = ui.backups.unreadable_names() {
+        lines.push(Line::from(say(
+            language,
+            "harbor.backups.unreadable",
+            &[("names", &names)],
+        )));
+    }
     push_notice(&mut lines, ui);
     frame.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), inner);
 }

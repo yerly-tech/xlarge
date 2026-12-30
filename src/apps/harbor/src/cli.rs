@@ -225,15 +225,7 @@ pub fn dispatch(
                     Ok(0)
                 }
                 Some(BackupCommand::Verify { id, json }) => {
-                    let workspace = request.backup_dir.join(format!(".verify-{id}"));
-                    let drill = match store::verify_into(&request.backup_dir, &id, &workspace) {
-                        Ok(drill) => drill,
-                        Err(error) => {
-                            let _ = std::fs::remove_dir_all(&workspace);
-                            return Err(error.into());
-                        }
-                    };
-                    let _ = std::fs::remove_dir_all(&workspace);
+                    let drill = store::verify_beside(&request.backup_dir, &id)?;
                     if json {
                         println!("{}", xlarge_harbor::action_json_pretty(&drill)?);
                     } else {
@@ -272,8 +264,10 @@ pub fn dispatch(
                             taken.files,
                             human_bytes(taken.bytes)
                         );
-                        if !plan.prune.is_empty() {
-                            println!("removed {} older backup(s)", plan.prune.len());
+                        let gone = |id: &&String| !request.backup_dir.join(id).exists();
+                        let removed = plan.prune.iter().filter(gone).count();
+                        if removed > 0 {
+                            println!("removed {removed} older backup(s)");
                         }
                     }
                     Ok(0)

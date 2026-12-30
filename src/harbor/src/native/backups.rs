@@ -4,15 +4,15 @@ use super::*;
 use crate::backup::Stack;
 
 impl Native<'_> {
-    pub(super) fn backup(&self, env: &Env) -> Result<Backup, Error> {
+    pub(super) fn backup(&self, env: &Env, moves_store: bool) -> Result<Backup, Error> {
         let request = BackupRequest::new(self.places.install.clone(), env.backup_dir.clone());
         let plan = BackupPlan::new(&request, self.system)?;
-        self.write_backup(&plan)
+        self.write_backup(&plan, moves_store)
     }
 
-    fn write_backup(&self, plan: &BackupPlan) -> Result<Backup, Error> {
+    fn write_backup(&self, plan: &BackupPlan, moves_store: bool) -> Result<Backup, Error> {
         let id = plan.id();
-        install::private_folder(&plan.request.backup_dir)?;
+        private::take(&plan.request.backup_dir, Holds::Backups)?;
         let part = plan.request.backup_dir.join(format!(".{id}.part"));
         if plan.folder.exists() {
             return Err(Error::Plan(format!(
@@ -20,38 +20,16 @@ impl Native<'_> {
                 plan.folder.display()
             )));
         }
-        if part.exists() {
-            std::fs::remove_dir_all(&part).map_err(|source| Error::Io {
-                path: part.clone(),
-                source,
-            })?;
-        }
-        install::private_folder(&part)?;
+        let held = backup::start(&part)?;
         let result = self.copy_backup(&part, &id);
-        match result {
-            Ok(taken) => {
-                std::fs::rename(&part, &plan.folder).map_err(|source| Error::Io {
-                    path: part.clone(),
-                    source,
+        backup::publish(plan, &part, held, result, |folder, taken| {
+            if moves_store {
+                crate::erasure_move::save(folder, taken.clone(), |query| {
+                    self.host.platform_sql(&self.places.install, query)
                 })?;
-                let taken = backup::seal(&plan.folder, taken)?;
-                backup::restrict_tree(&plan.folder)?;
-                for old in &plan.prune {
-                    let folder = plan.request.backup_dir.join(old);
-                    if folder.is_dir() {
-                        std::fs::remove_dir_all(&folder).map_err(|source| Error::Io {
-                            path: folder,
-                            source,
-                        })?;
-                    }
-                }
-                Ok(taken)
             }
-            Err(error) => {
-                std::fs::remove_dir_all(&part).ok();
-                Err(error)
-            }
-        }
+            Ok(())
+        })
     }
 
     fn copy_backup(&self, folder: &Path, id: &str) -> Result<Backup, Error> {
@@ -144,12 +122,24 @@ impl Native<'_> {
     /// Prove a fresh export of the live workspace under a throwaway name.
     /// The original backup cannot prove the running store is readable.
     pub(super) fn verify_restored_store(&self, backup_dir: &Path) -> Result<(), Error> {
-        let path = backup_dir.join(".rollback-check.xlarge");
-        let file = owned_path(&path)?;
+        if cfg!(windows) {
+            private::take(backup_dir, Holds::Backups)?;
+        }
+        private::look(backup_dir, Holds::Backups)?;
+        // What an earlier version left there.
+        for left in backup::ROLLBACK_CHECK_FILES {
+            install::take_away(&backup_dir.join(left))?;
+        }
+        // The older release writes this export, under a second name first, with
+        // the rights of the folder it is in. So it gets a new one of its own.
+        let path = backup_dir.join(backup::ROLLBACK_CHECK);
+        let held = backup::start(&path)?;
+        let file = owned_path(&path.join("database.xlarge"))?;
         let checked = self
             .admin_tenant(&["export", "--tenant", backup::TENANT, "--out", &file])
             .and_then(|_| self.admin_tenant(&["restore-check", "--file", &file]));
-        let removed = std::fs::remove_file(&path);
+        held.release();
+        let removed = std::fs::remove_dir_all(&path);
         checked?;
         removed.map_err(|source| Error::Io { path, source })?;
         self.give_the_data_to_the_service()
@@ -170,7 +160,7 @@ impl Stack for Native<'_> {
     }
 
     fn back_up(&self, plan: &BackupPlan) -> Result<Backup, Error> {
-        self.write_backup(plan)
+        self.write_backup(plan, false)
     }
 
     fn copy_in(&self, entry: &Path) -> Result<(), Error> {

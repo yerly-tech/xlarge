@@ -22,6 +22,9 @@ impl Native<'_> {
                 for step in crate::windows_native::stop_steps() {
                     let _ = self.run_step(&step);
                 }
+                // A run stopped while it took the folders left the services
+                // out of them.
+                self.grant_windows()?;
                 for step in crate::windows_native::start_steps() {
                     self.run_step(&step)?;
                 }

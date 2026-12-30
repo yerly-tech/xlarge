@@ -48,15 +48,7 @@ impl Native<'_> {
             self.step(&mut journal, "drain", env, |this| this.stop_writer())?;
         }
         let backup = self.step(&mut journal, "backup", env, |this| {
-            let backup = this.backup(env)?;
-            if moves_store {
-                crate::erasure_move::save(
-                    &backup.folder(&env.backup_dir),
-                    backup.clone(),
-                    |query| this.host.platform_sql(&this.places.install, query),
-                )?;
-            }
-            Ok(backup)
+            this.backup(env, moves_store)
         })?;
         journal.backup = backup.id.clone();
         journal.save()?;
@@ -76,7 +68,7 @@ impl Native<'_> {
             })?;
         }
         self.step(&mut journal, "swap", env, |this| {
-            this.lay_down(&manifest, &pins, &bytes, env)?;
+            this.lay_down(&manifest, &pins, &bytes, env, true)?;
             Ok(())
         })?;
         self.step(&mut journal, "start", env, |this| {
@@ -437,6 +429,12 @@ impl Native<'_> {
                 .run("chown", &[&owner, &owned_path(&store)?])
                 .map_err(Error::System)?;
             return Ok(());
+        }
+        if matches!(self.places.kind, OsKind::Windows) {
+            // A new folder in private data is this account's alone until the
+            // database's own is let in.
+            private::take(&store, Holds::Data)?;
+            return self.grant_windows();
         }
         std::fs::create_dir_all(&store).map_err(|source| Error::Io {
             path: store,

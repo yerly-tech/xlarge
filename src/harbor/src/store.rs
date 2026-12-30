@@ -15,6 +15,8 @@ use serde::Serialize;
 
 use crate::Error;
 use crate::backup::{self, Backup};
+use crate::install;
+use crate::private;
 use crate::secrets::{self, SecretFile};
 
 /// Seven daily, four weekly, twelve monthly. The default the spec names.
@@ -262,7 +264,7 @@ pub fn get_store(
                 source,
             })?;
         }
-        std::fs::write(&path, bytes).map_err(|source| Error::Io { path, source })?;
+        install::write_private(&path, &bytes)?;
     }
     Ok(())
 }
@@ -289,10 +291,9 @@ pub struct Drill {
 /// Copy `id` into `workspace`, check its checksum, and count. The copy is the
 /// throwaway. This does not start a database.
 pub fn verify_into(backup_dir: &Path, id: &str, workspace: &Path) -> Result<Drill, Error> {
-    if id.contains('/') || id.contains("..") || id.is_empty() {
-        return Err(Error::Usage("the backup's name is not usable".into()));
-    }
-    let source = backup_dir.join(id);
+    let source = backup::folder_of(backup_dir, id)?;
+    // The copy below belongs to this account whoever owned the original.
+    private::whole(&source)?;
     let dest = workspace.join(id);
     copy_to(&source, &dest)?;
     backup::verify(&dest)?;
@@ -306,6 +307,18 @@ pub fn verify_into(backup_dir: &Path, id: &str, workspace: &Path) -> Result<Dril
         files: backup.files,
         bytes: backup.bytes,
     })
+}
+
+/// [`verify_into`] a throwaway folder beside the backups, which is removed
+/// again. A backup folder that is refused is left as it is.
+pub fn verify_beside(backup_dir: &Path, id: &str) -> Result<Drill, Error> {
+    backup::folder_of(backup_dir, id)?;
+    let workspace = backup_dir.join(format!(".verify-{id}"));
+    let held = backup::start(&workspace)?;
+    let drill = verify_into(backup_dir, id, &workspace);
+    held.release();
+    let _ = std::fs::remove_dir_all(&workspace);
+    drill
 }
 
 /// Whether the last verified backup is too old, or there has never been one.
@@ -376,7 +389,12 @@ pub fn place(backup: &Path, files_dir: &Path, database_file: &Path) -> Result<()
             source,
         })?;
     }
-    std::fs::copy(&from_db, database_file).map_err(|source| Error::Io {
+    let mut export = std::fs::File::open(&from_db).map_err(|source| Error::Io {
+        path: from_db.clone(),
+        source,
+    })?;
+    let mut placed = install::new_private_file(database_file)?;
+    std::io::copy(&mut export, &mut placed).map_err(|source| Error::Io {
         path: database_file.to_path_buf(),
         source,
     })?;
@@ -421,11 +439,7 @@ pub fn runtime_of(backup: &Path) -> Option<RuntimeKind> {
 /// Seal `files` into `secrets.enc` and recompute the backup's checksum.
 pub fn protect(folder: &Path, passphrase: &str, files: &[SecretFile]) -> Result<(), Error> {
     let sealed = secrets::seal(passphrase, files)?;
-    let path = folder.join("secrets.enc");
-    std::fs::write(&path, sealed).map_err(|source| Error::Io {
-        path: path.clone(),
-        source,
-    })?;
+    install::write_private(&folder.join("secrets.enc"), &sealed)?;
     let meta = folder.join("backup.json");
     let text = std::fs::read_to_string(&meta).map_err(|source| Error::Io {
         path: meta.clone(),
@@ -466,19 +480,13 @@ pub fn apply_retention(
     policy: Retention,
     yes: bool,
 ) -> Result<Vec<String>, Error> {
-    let listed = backup::list(backup_dir)?;
-    let ids: Vec<String> = listed.entries.into_iter().map(|backup| backup.id).collect();
-    let drop = prune(&ids, policy);
+    // Chosen from what is there once nobody else can change it.
+    if yes && backup_dir.is_dir() {
+        private::take(backup_dir, private::Holds::Backups)?;
+    }
+    let drop = prune(&backup::own_names(backup_dir)?, policy);
     if yes {
-        for id in &drop {
-            let path = backup_dir.join(id);
-            if path.is_dir() {
-                std::fs::remove_dir_all(&path).map_err(|source| Error::Io {
-                    path: path.clone(),
-                    source,
-                })?;
-            }
-        }
+        backup::remove(backup_dir, &drop)?;
     }
     Ok(drop)
 }
@@ -670,6 +678,18 @@ mod tests {
         std::fs::write(&copy, bytes).expect("tamper");
         assert!(verify_into(&request.backup_dir, &id, &root.join("again")).is_ok());
         assert!(backup::verify(&workspace.join(&id)).is_err());
+        // What a drill that was stopped left is no reason to refuse the next.
+        let beside = request.backup_dir.join(format!(".verify-{id}"));
+        std::fs::create_dir_all(beside.join("left")).expect("left");
+        assert_eq!(
+            verify_beside(&request.backup_dir, &id).expect("drill"),
+            drill
+        );
+        assert!(!beside.exists());
+        for name in ["../drill", "", "20990101T000000Z"] {
+            let _ = verify_beside(&request.backup_dir, name).expect_err("no such backup");
+        }
+        assert!(root.join("throwaway").is_dir());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -700,7 +720,11 @@ mod tests {
         mark_runtime(&packed, RuntimeKind::Native).expect("mark");
         let compose_files = root.join("compose").join("files");
         let compose_db = root.join("compose").join("database.xlarge");
+        std::fs::create_dir_all(root.join("compose")).expect("compose");
+        std::fs::write(root.join("kept"), b"kept").expect("a file");
+        std::fs::hard_link(root.join("kept"), &compose_db).expect("a second name");
         place(&packed, &compose_files, &compose_db).expect("back to compose");
+        assert_eq!(std::fs::read(root.join("kept")).expect("kept"), b"kept");
         assert_eq!(
             std::fs::read(&compose_db).expect("compose db"),
             b"export-bytes"

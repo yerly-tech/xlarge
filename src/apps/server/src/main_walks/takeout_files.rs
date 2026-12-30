@@ -14,6 +14,12 @@ async fn a_takeout_to_a_file_is_there_whole_or_not_at_all() -> Result<()> {
     std::fs::create_dir_all(&folder).expect("a folder");
     let out = folder.join("acme.xlarge");
     let partial = folder.join("acme.xlarge.part");
+    // What an export that was killed left. The next one writes a file of its
+    // own: another name of the old file still has the old text.
+    let kept = folder.join("kept");
+    std::fs::write(&partial, "stopped half way").expect("a partial file");
+    let _ = std::fs::remove_file(&kept);
+    std::fs::hard_link(&partial, &kept).expect("a second name");
 
     tenant_command(
         &db,
@@ -25,6 +31,10 @@ async fn a_takeout_to_a_file_is_there_whole_or_not_at_all() -> Result<()> {
     )
     .await?;
     assert!(out.exists() && !partial.exists());
+    assert_eq!(
+        std::fs::read(&kept).expect("the old file"),
+        b"stopped half way"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

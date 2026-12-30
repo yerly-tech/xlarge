@@ -27,6 +27,10 @@ pub fn dictionary(language: Language) -> &'static str {
 /// One code in one language, with its `{name}` holes filled. An unknown code
 /// comes out as itself, which is easier to see than a blank label.
 pub fn say(language: Language, code: &str, params: &[(&str, &str)]) -> String {
+    let code = match code {
+        "harbor.error.path.relative" if cfg!(windows) => "harbor.error.path.windows",
+        other => other,
+    };
     let table: toml::Table = toml::from_str(dictionary(language)).unwrap_or_default();
     let mut text = table
         .get(code)
@@ -61,6 +65,17 @@ mod tests {
     fn a_word_comes_out_in_the_language_asked_for() {
         assert_eq!(say(Language::En, "harbor.status", &[]), "Status");
         assert_eq!(say(Language::Tr, "harbor.status", &[]), "Durum");
+    }
+
+    #[test]
+    fn the_path_hint_matches_the_host() {
+        for language in [Language::En, Language::Tr] {
+            let hint = say(language, "harbor.error.path.relative", &[]);
+            assert!(
+                hint.contains(if cfg!(windows) { r"C:\" } else { "/" }),
+                "{hint}"
+            );
+        }
     }
 
     #[test]

@@ -903,10 +903,14 @@ fn empty_rollback_recovers_erasures_before_reopening() {
                 native(&world).perform("update", &world.env).expect("move");
             } else {
                 set_halt(Some("start"));
-                let _stopped = native(&world)
+                let stopped = native(&world)
                     .perform("update", &world.env)
                     .expect_err("failed move");
                 set_halt(None);
+                assert!(
+                    matches!(&stopped, Error::Plan(step) if step == "stopped after start"),
+                    "{stopped}"
+                );
             }
             write_on_41(&world);
             std::fs::remove_dir_all(world.places.data.join("database-0.1.0")).unwrap();
@@ -1459,7 +1463,20 @@ fn recovery_verifies_a_returned_restore_without_deleting_again() {
             assert_eq!(imports(&world), before + 1);
             let start = world.host.commands().len();
             *world.host.database.borrow_mut() = WRITTEN_AFTER.to_vec();
+            // Left by an earlier check that was killed, each under a second
+            // name: this check's export goes into neither file.
+            let left = [".rollback-check.xlarge", ".rollback-check.xlarge.part"];
+            for name in left {
+                let kept = world.root.join(format!("kept{name}"));
+                std::fs::write(&kept, "kept").expect("left");
+                std::fs::hard_link(&kept, world.env.backup_dir.join(name)).expect("named");
+            }
             native(&world).perform(resume, &world.env).expect("resume");
+            for name in left {
+                let kept = std::fs::read(world.root.join(format!("kept{name}")));
+                assert_eq!(kept.expect("kept"), b"kept");
+                assert!(!world.env.backup_dir.join(name).exists());
+            }
             assert_eq!(imports(&world), before + 1);
             let commands = world.host.commands();
             for (action, expected) in [("delete", false), ("export", true), ("restore-check", true)]
@@ -1523,10 +1540,14 @@ fn healthy_update_finishes_history_once_through_either_command() {
     for command in ["update", "rollback"] {
         let world = on_3x(&format!("healthy-tail-{command}"));
         set_halt(Some("health"));
-        let _ = native(&world)
+        let stopped = native(&world)
             .perform("update", &world.env)
             .expect_err("stop");
         set_halt(None);
+        assert!(
+            matches!(&stopped, Error::Plan(step) if step == "stopped after health"),
+            "{stopped}"
+        );
         let backup = journal_of(&world)["backup"].clone();
         let before = imports(&world);
         assert!(world.places.data.join("files/maintenance").exists());

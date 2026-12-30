@@ -332,6 +332,24 @@ pub async fn make(db: &Db, store: &Store, takeout: &Takeout) -> Result<Takeout> 
     Ok(found)
 }
 
+/// The file a takeout is written into, made by this call and read by nobody
+/// else. One an earlier run left under that name is taken away, not opened and
+/// emptied: a file that is there keeps its owner and its permissions.
+pub fn new_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    match std::fs::remove_file(path) {
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 /// The file itself: the workspace's takeout into `part`, flushed to the disk,
 /// and put in the store. Answers how many files it carried and its size.
 async fn write(
@@ -344,7 +362,7 @@ async fn write(
         tracing::error!(error = %err, path = %part.display(), "a takeout could not be written to the disk");
         AppError::internal("takeout.not_written")
     };
-    let file = std::fs::File::create(part).map_err(unwritten)?;
+    let file = new_file(part).map_err(unwritten)?;
     let mut out = std::io::BufWriter::new(file);
     let files = crate::tenant::export_to(db, store, &takeout.tenant, &mut out).await?;
     let file = out

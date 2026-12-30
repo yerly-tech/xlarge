@@ -41,17 +41,18 @@ xlarge install --manifest release.json \
   --domain "${domain:?}" --email "${owner:?}"
 ```
 
-`install` writes the stack under `/opt/yerly-xl` (change it with
-`--install-dir`), creates the database and admin secrets in
-the mode-0700 folder `/opt/yerly-xl/secrets`, and starts the Compose project.
+`install` writes the stack under `/opt/yerly-xl` on Unix or
+`C:\Program Files\Yerly XL` on Windows (change it with `--install-dir`).
+It creates the database and admin secrets in the private `secrets` folder
+and starts the Compose project.
 It waits for a healthy database, provisions the owner in a
 temporary container without HTTP and then starts the server and Caddy.
 
 The admin command creates the `acme` workspace and makes the install's e-mail
 address its owner, then prints the initial password (also in `secrets/admin_password`). Open the `https://`
-address and sign in with the e-mail address and password. Backup folders are
-mode 0700 and their files mode 0600, including folders an earlier install left
-more open. The command prints the firewall rules it would add and applies them
+address and sign in with the e-mail address and password. On Unix, the secrets
+and backup folders are mode 0700 and their files mode 0600, including folders an earlier install left
+more open. A backup folder that holds other things too keeps its mode; see Backups. The command prints the firewall rules it would add and applies them
 only with `--yes`.
 
 ```sh
@@ -239,10 +240,68 @@ xlarge backup schedule --yes   # write it and turn it on
 A backup is the takeout the server already offers — `xlarge-server admin tenant export`,
 the one `deploy/server/backup.sh` writes every night — plus the data folder, in
 one folder named by the moment it was taken (`20260601T120000Z`), and the newest
-fourteen are kept (`--keep N` changes that). It is written under a temporary
+fourteen are kept (`--keep N` changes that). The folder's name is what makes it
+a backup: one with another kind of name, one whose `backup.json` gives another
+name, and a link are not listed, restored, counted or removed, and `xlarge
+backup list` says which ones it left alone. It also names a backup whose
+`backup.json` cannot be read; that one is not used or removed either. Which
+backups are too many is decided after the new one is in place, from what the
+folder holds then. A backup is written under a temporary
 name and moved into place only when both parts are there, so a list or a
 restore never picks up half a backup. The folder is the wizard's fourth answer
-(`--backup-dir`, `/var/backups/yerly-xl` when nothing is said).
+(`--backup-dir`). It defaults to `/var/backups/yerly-xl` on Unix and
+`C:\ProgramData\Yerly XL Backups` on Windows, outside the folders removed
+by a native uninstall with `--purge`.
+
+A folder that holds only backups is closed to every other account. The top of
+a disk, a folder every account may add to, and a folder that holds anything
+else, may be somebody else's too. It keeps its own permissions, each backup in
+it is made private by itself, and what has another name is not entered, changed
+or removed. Such a folder is refused when other accounts may rename or remove
+what is in it. On Linux and macOS that is when they may write in it and it does
+not keep each entry for its owner (the sticky bit, as on `/tmp`). On Windows it
+is when its access list lets an account other than the one running the command,
+Administrators, SYSTEM or Windows itself delete what is in it, or change the
+list or the owner; the list Windows gives a new disk does not. A list that
+cannot be read is refused too. On Windows a backup is also held open while it
+is written or restored, so nobody can move it. A folder for the backups alone
+is the better choice.
+
+On Linux and macOS more than one account can keep backups in one folder, for
+example root every night and a person by hand. A run changes, counts and removes
+only the backups of the account it runs as, so each account keeps its own newest
+fourteen. Root's are believed by everybody and are readable by root alone: for
+another account `xlarge backup list` names them among those it cannot read, and
+root restores them. In a folder every account may add to (the sticky bit), a
+backup of any other account is left alone, and a restore of it says what to do.
+
+On Windows, use a drive and a root for both folders, for example
+`D:\Backups`. Run backups and restores under the same account. Only that
+account gets access to the backup tree. The `secrets` and backup folders are
+created with that account as their owner and alone on their access list. One
+that is already there is used only when it is a real folder, not a link or a
+junction, and belongs to that account, Administrators or SYSTEM. The same holds
+for what is directly in it. In a backup folder it holds for what has a name the
+installer gives, and for what is directly in each backup; a backup that is read
+back or removed is looked at whole. The top of the disk Windows is on may
+belong to Windows itself. Otherwise the
+command stops before writing into the folder, names the folder or the entry in
+it, and says what to do. It removes nothing that belongs to another account. To
+read back backups of another account, from another computer or an earlier
+Windows, copy them into a new folder and give that one, or take ownership of
+their folder. A folder of Administrators needs a terminal opened with "Run as administrator".
+The folder has to be on a drive that keeps owners, such as NTFS: not FAT or
+exFAT, and not a network drive that does not let the account own a folder. For
+a disk mounted on a folder, give a folder on that disk.
+The parent folders of a folder you name yourself are yours to keep safe.
+The data folders of an install without containers follow the same rule; there
+the three services own what they wrote, and the installer keeps the right to
+let them in again.
+
+Before renaming the temporary folder, the installer writes the final checksum
+and flushes each file, and an older backup is removed only after the rename. On
+Linux and macOS it then flushes the backup folder. On Windows it requests a
+write-through move; Windows provides no equivalent directory flush here.
 
 A restore replaces the existing workspace. For an empty server see
 [self-host](self-host.md#5-backups). It deletes nothing until the backup is proved good: its checksum and file

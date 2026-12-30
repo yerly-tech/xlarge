@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::docker::Docker;
+use crate::private::{self, Holds};
 use crate::status::StatusReport;
 use crate::system::System;
 use crate::update::{self, HealthCheck};
@@ -14,6 +15,7 @@ use super::model::BackupRequest;
 use super::model::DATA_DIR;
 use super::model::RESTORE_DIR;
 use super::model::RESTORE_IN_CONTAINER;
+use super::model::RESTORING;
 use super::take::backup;
 use super::take::list;
 use super::take::with_server_read_access;
@@ -34,12 +36,7 @@ impl RestorePlan {
     /// Find one backup and plan its restore. Nothing is changed here.
     pub fn new(request: &BackupRequest, id: &str, system: &dyn System) -> Result<Self, Error> {
         let backups = list(&request.backup_dir)?;
-        let backup = backups.find(id).cloned().ok_or_else(|| {
-            Error::Plan(format!(
-                "{} has no backup called {id}",
-                request.backup_dir.display()
-            ))
-        })?;
+        let backup = backups.named(id)?.clone();
         let folder = backup.folder(&request.backup_dir);
         if !folder.join("database.xlarge").is_file() {
             return Err(Error::Plan(format!(
@@ -50,6 +47,7 @@ impl RestorePlan {
         let mut safety = BackupPlan::new(request, system)?;
         // The copy taken first must not push out the backup being restored.
         safety.prune.retain(|old| old != id);
+        safety.spare = Some(id.to_string());
         Ok(Self {
             request: request.clone(),
             backup,
@@ -120,11 +118,6 @@ pub(crate) trait Stack {
 /// the server's to change, and every later upload would be refused.
 const THE_SERVERS_OWN: [&str; 3] = ["tenants", "takeouts", "maintenance"];
 
-/// Left in the backup folder while a workspace is being replaced, naming the
-/// copy taken first. A restore that finds it, after a power cut say, does not
-/// take the half workspace for the one that copy holds.
-const RESTORING: &str = ".restoring";
-
 /// What a restore says in place of a safety copy when the workspace was already
 /// deleted: there was nothing to copy.
 const NO_COPY: &str = "-";
@@ -142,6 +135,8 @@ fn prove(stack: &dyn Stack, folder: &Path) -> Result<(), Error> {
 
 /// Delete the workspace and put a backup in its place.
 fn swap(stack: &dyn Stack, folder: &Path, tenant: &str) -> Result<(), Error> {
+    let _held = private::hold(folder)?;
+    private::whole(folder)?;
     let file = stack.stage(&folder.join("database.xlarge"))?;
     // A workspace that is not there is nothing to delete, and one that could
     // not be deleted is refused by the import.
@@ -179,6 +174,19 @@ fn state_of(stack: &dyn Stack, tenant: &str) -> Result<Option<String>, Error> {
     }))
 }
 
+/// The copy an unfinished restore names is a backup of this folder, or it is
+/// not put back: the name comes from a file.
+fn a_copy_here(backup_dir: &Path, marker: &Path, named: &str) -> Result<(), Error> {
+    if named == NO_COPY || list(backup_dir)?.find(named).is_some() {
+        return Ok(());
+    }
+    Err(Error::Restore(format!(
+        "an earlier restore did not finish, and {} names no backup in {}. Nothing was changed. See which backup holds the workspace, then remove that file and run the restore again",
+        marker.display(),
+        backup_dir.display()
+    )))
+}
+
 /// Put a backup back: proved first, then with the server refusing writes and
 /// everybody signed out, and only after a copy of what is there. A restore that
 /// stops after that puts the copy back by itself and names it.
@@ -186,12 +194,30 @@ pub(crate) fn restore_stack(plan: &RestorePlan, stack: &dyn Stack) -> Result<Res
     let tenant = plan.request.tenant.as_str();
     let folder = plan.backup.folder(&plan.request.backup_dir);
     let marker = plan.request.backup_dir.join(RESTORING);
+    // Before the backup is read, where a folder's own list keeps others out.
+    if cfg!(windows) {
+        private::take(&plan.request.backup_dir, Holds::Backups)?;
+    }
+    private::entry(&marker)?;
+    // From the proof until it is back, it is the same folder.
+    let _held = private::hold(&folder)?;
     prove(stack, &folder)?;
 
     let state = state_of(stack, tenant)?;
-    let unfinished = std::fs::read_to_string(&marker).ok();
+    let unfinished = match std::fs::read_to_string(&marker) {
+        Err(source) if source.kind() != std::io::ErrorKind::NotFound => {
+            return Err(Error::Io {
+                path: marker,
+                source,
+            });
+        }
+        read => read.ok(),
+    };
     let copied = match (state.as_deref(), unfinished) {
-        (Some("deleted" | "suspended"), Some(earlier)) => stack.maintenance(true).map(|()| earlier),
+        (Some("deleted" | "suspended"), Some(earlier)) => {
+            a_copy_here(&plan.request.backup_dir, &marker, &earlier)?;
+            stack.maintenance(true).map(|()| earlier)
+        }
         (Some("deleted"), None) => stack.maintenance(true).map(|()| NO_COPY.to_string()),
         _ => stack
             .maintenance(true)
@@ -200,10 +226,7 @@ pub(crate) fn restore_stack(plan: &RestorePlan, stack: &dyn Stack) -> Result<Res
             .map(|taken| taken.id),
     };
     let ready = copied.and_then(|safety| {
-        std::fs::write(&marker, &safety).map_err(|source| Error::Io {
-            path: marker.clone(),
-            source,
-        })?;
+        crate::install::replace_private(&marker, safety.as_bytes())?;
         Ok(safety)
     });
     let safety = match ready {
@@ -379,9 +402,11 @@ pub(crate) fn verify_live(
 }
 
 pub(crate) fn put_back_on(stack: &dyn Stack, folder: &Path, tenant: &str) -> Result<(), Error> {
+    let _held = private::hold(folder)?;
     prove(stack, folder)?;
     swap(stack, folder, tenant)
 }
+
 /// Put a backup back, after proving it and taking one of the stack as it is.
 pub fn restore(
     plan: &RestorePlan,

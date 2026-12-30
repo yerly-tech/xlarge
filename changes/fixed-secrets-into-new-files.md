@@ -1,0 +1,1 @@
+- The installer and the server write each secret, export and takeout into a file they create themselves, private from its first byte. A file or link that is already there under that name is replaced, never opened and emptied.

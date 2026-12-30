@@ -960,12 +960,22 @@ mod tests {
 
     #[test]
     fn the_program_is_started_without_a_shell() {
-        // A shell would run `true ; false` and end on false. Arguments are
-        // not read that way: true ignores them and succeeds.
+        // Run the test harness in list mode. Both shell separators must
+        // reach it as ordinary filters along with the actual test name.
+        let exe = std::env::current_exe().expect("test executable");
+        let name = "transport::tests::the_program_is_started_without_a_shell";
         let output = SystemProgram
-            .output(&["/usr/bin/true".into(), ";".into(), "false".into()])
-            .expect("true");
+            .output(&[
+                exe.to_str().expect("test path").into(),
+                "--list".into(),
+                "--exact".into(),
+                ";".into(),
+                "&".into(),
+                name.into(),
+            ])
+            .expect("list tests");
         assert!(output.status.success());
+        assert!(String::from_utf8_lossy(&output.stdout).contains(name));
     }
 
     #[test]
@@ -1013,6 +1023,23 @@ mod tests {
                 action.name
             );
         }
+    }
+
+    #[test]
+    fn golden_paths_use_the_same_separators_on_both_hosts() {
+        let value = serde_json::json!([
+            r"C:\test\install\secrets\db_password",
+            r"D:\test\backups\20260601T120000Z",
+            r"other\text",
+        ]);
+        assert_eq!(
+            walk(&value, r"C:\test\install", r"D:\test\backups"),
+            serde_json::json!([
+                "/opt/yerly-xl/secrets/db_password",
+                "/var/backups/yerly-xl/20260601T120000Z",
+                r"other\text",
+            ])
+        );
     }
 
     #[test]
@@ -1274,10 +1301,17 @@ mod tests {
 
     fn walk(value: &Value, install: &str, backup: &str) -> Value {
         match value {
-            Value::String(text) => Value::String(
-                text.replace(install, "/opt/yerly-xl")
-                    .replace(backup, "/var/backups/yerly-xl"),
-            ),
+            Value::String(text) => {
+                for (root, golden) in [
+                    (install, "/opt/yerly-xl"),
+                    (backup, "/var/backups/yerly-xl"),
+                ] {
+                    if let Some(rest) = text.strip_prefix(root) {
+                        return Value::String(format!("{golden}{}", rest.replace('\\', "/")));
+                    }
+                }
+                value.clone()
+            }
             Value::Array(items) => Value::Array(
                 items
                     .iter()

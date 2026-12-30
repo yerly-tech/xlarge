@@ -110,10 +110,10 @@ fn render_firewall(outcome: &FirewallOutcome) -> String {
 
 /// The backups as a person reads them.
 pub fn render_backup_list(backups: &xlarge_harbor::Backups) -> String {
-    if backups.is_empty() {
-        return format!("no backups in {}\n", backups.folder.display());
-    }
     let mut out = String::new();
+    if backups.is_empty() {
+        out.push_str(&format!("no backups in {}\n", backups.folder.display()));
+    }
     for backup in &backups.entries {
         out.push_str(&format!(
             "{:<18} {:<10} {:>6} files  {:>9}  {}\n",
@@ -123,6 +123,12 @@ pub fn render_backup_list(backups: &xlarge_harbor::Backups) -> String {
             human_bytes(backup.bytes),
             backup.tenant
         ));
+    }
+    if let Some(names) = backups.left_alone_names() {
+        out.push_str(&format!("left alone, not a backup of this tool: {names}\n"));
+    }
+    if let Some(names) = backups.unreadable_names() {
+        out.push_str(&format!("not used, backup.json cannot be read: {names}\n"));
     }
     out
 }

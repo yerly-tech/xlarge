@@ -15,6 +15,7 @@ use crate::docker::Docker;
 use crate::firewall::{self, Firewall, FirewallOutcome};
 use crate::manifest::ReleaseManifest;
 use crate::plan::Answers;
+use crate::private::{self, Holds};
 use crate::signature::ReleaseKeys;
 use crate::system::System;
 use crate::update;
@@ -115,9 +116,8 @@ pub fn install(
         path: dir.clone(),
         source,
     })?;
-    for folder in [secrets.clone(), plan.answers.backup_dir.clone()] {
-        private_folder(&folder)?;
-    }
+    private::take(&secrets, Holds::Secrets)?;
+    private::take(&plan.answers.backup_dir, Holds::Backups)?;
 
     let mut files = Vec::new();
     let db_password = secret(&secrets.join("db_password"), 24, system)?;
@@ -236,14 +236,18 @@ pub(crate) fn grant_container_reads(dir: &Path, mut compose: String) -> Result<S
 }
 
 /// Make a folder private, including one an earlier install left readable.
+/// On Windows a folder that belongs to another account is refused. A folder
+/// whose content will be believed is taken with [`private::take`].
 pub(crate) fn private_folder(path: &Path) -> Result<(), Error> {
-    std::fs::create_dir_all(path).map_err(|source| Error::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    #[cfg(windows)]
+    crate::private::windows::folder(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
+        std::fs::create_dir_all(path).map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).map_err(
             |source| Error::Io {
                 path: path.to_path_buf(),
@@ -251,11 +255,6 @@ pub(crate) fn private_folder(path: &Path) -> Result<(), Error> {
             },
         )?;
     }
-    #[cfg(windows)]
-    restrict_to_current_user(path).map_err(|source| Error::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
     Ok(())
 }
 
@@ -272,7 +271,10 @@ pub(crate) fn private_file(path: &Path) -> Result<(), Error> {
         )?;
     }
     #[cfg(windows)]
-    restrict_secret(path)?;
+    crate::private::windows::file(path).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
     Ok(())
 }
 
@@ -290,151 +292,120 @@ pub(crate) fn secret(path: &Path, bytes: usize, system: &dyn System) -> Result<S
     Ok(value)
 }
 
+/// A file for a secret or an export, made by this call and private from its
+/// first byte. One that is there under that name is taken away, not opened and
+/// emptied: a file that is there keeps its owner and its permissions, and a
+/// link leads to another place.
+pub(crate) fn new_private_file(path: &Path) -> Result<std::fs::File, Error> {
+    take_away(path)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path).map_err(|source| Error::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    private_file(path)?;
+    Ok(file)
+}
+
+/// Write a secret, or a part of a backup, into a file of its own.
+pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    new_private_file(path)?
+        .write_all(bytes)
+        .map_err(|source| Error::Io {
+            path: path.to_path_buf(),
+            source,
+        })
+}
+
+/// Flush a file to its drive, as far as the drive can be asked.
+pub(crate) fn flush(file: &std::fs::File) -> std::io::Result<()> {
+    match file.sync_all() {
+        #[cfg(target_os = "macos")]
+        Err(refused) if refused.raw_os_error().is_some_and(is_no_full_flush) => plain_flush(file),
+        flushed => flushed,
+    }
+}
+
+/// macOS is asked to empty the drive's own cache too (`F_FULLFSYNC`), which a
+/// network share may not know: ENODEV, ENOTTY, ENOTSUP or EOPNOTSUPP.
+#[cfg(target_os = "macos")]
+fn is_no_full_flush(errno: i32) -> bool {
+    matches!(errno, 19 | 25 | 45 | 102)
+}
+
+// unsafe_code: the standard library offers the full flush alone on macOS.
+#[cfg(target_os = "macos")]
+#[allow(unsafe_code)]
+fn plain_flush(file: &std::fs::File) -> std::io::Result<()> {
+    unsafe extern "C" {
+        fn fsync(file: std::os::fd::RawFd) -> i32;
+    }
+    // SAFETY: the descriptor belongs to `file`, which is open for the call.
+    if unsafe { fsync(std::os::fd::AsRawFd::as_raw_fd(file)) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// Write a private file in one step: under a name beside it, flushed, then
+/// renamed. Whoever is stopped half way leaves the file that was there.
+pub(crate) fn replace_private(path: &Path, bytes: &[u8]) -> Result<(), Error> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".part");
+    let beside = path.with_file_name(name);
+    let mut file = new_private_file(&beside)?;
+    let written = file.write_all(bytes).and_then(|()| flush(&file));
+    drop(file);
+    written
+        .and_then(|()| std::fs::rename(&beside, path))
+        .map_err(|source| {
+            std::fs::remove_file(&beside).ok();
+            Error::Io {
+                path: path.to_path_buf(),
+                source,
+            }
+        })
+}
+
+/// Take away what is under a name this tool is about to write. A folder is
+/// not taken away, and nothing there is nothing to do.
+pub(crate) fn take_away(path: &Path) -> Result<(), Error> {
+    private::entry(path)?;
+    match std::fs::remove_file(path) {
+        Err(source) if source.kind() != std::io::ErrorKind::NotFound => Err(Error::Io {
+            path: path.to_path_buf(),
+            source,
+        }),
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn write(path: &Path, text: &str, secret: bool) -> Result<(), Error> {
+    if secret {
+        return write_private(path, text.as_bytes());
+    }
     let mut options = std::fs::OpenOptions::new();
     options.create(true).truncate(true).write(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(if secret { 0o600 } else { 0o644 });
+        options.mode(0o644);
     }
     let mut file = options.open(path).map_err(|source| Error::Io {
         path: path.to_path_buf(),
         source,
     })?;
-    file.write_all(text.as_bytes())
-        .map_err(|source| Error::Io {
-            path: path.to_path_buf(),
-            source,
-        })?;
-    // `mode` applies only to a file this call creates. A file that was already
-    // there keeps its own mode, so a secret made before this version is made
-    // private again here.
-    if secret {
-        private_file(path)?;
-    }
-    Ok(())
-}
-
-/// The current user may read and write `path`. Nobody else has an ACE, and
-/// the parent folder's ACEs are not inherited. Service accounts are task 5.
-#[cfg(windows)]
-fn restrict_secret(path: &Path) -> Result<(), Error> {
-    restrict_to_current_user(path).map_err(|source| Error::Io {
+    file.write_all(text.as_bytes()).map_err(|source| Error::Io {
         path: path.to_path_buf(),
         source,
     })
-}
-
-#[cfg(windows)]
-// unsafe_code: a file's ACL is set through Win32 (advapi32) calls; std has no ACL API.
-#[allow(unsafe_code)]
-fn restrict_to_current_user(path: &Path) -> std::io::Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    let mut name: Vec<u16> = path.as_os_str().encode_wide().collect();
-    name.push(0);
-
-    const TOKEN_QUERY: u32 = 0x0008;
-    const TOKEN_USER: u32 = 1;
-    const ACL_REVISION: u32 = 2;
-    const SE_FILE_OBJECT: i32 = 1;
-    const DACL_SECURITY_INFORMATION: u32 = 0x0000_0004;
-    const PROTECTED_DACL_SECURITY_INFORMATION: u32 = 0x8000_0000;
-    // FILE_GENERIC_READ | FILE_GENERIC_WRITE. AddAccessAllowedAce does not
-    // map GENERIC_READ, so these are the specific rights 0600 names.
-    const FILE_READ_WRITE: u32 = 0x0012_0089 | 0x0012_0116;
-
-    unsafe extern "system" {
-        fn GetCurrentProcess() -> *mut std::ffi::c_void;
-        fn CloseHandle(handle: *mut std::ffi::c_void) -> i32;
-    }
-    #[link(name = "advapi32")]
-    unsafe extern "system" {
-        fn OpenProcessToken(
-            process: *mut std::ffi::c_void,
-            access: u32,
-            token: *mut *mut std::ffi::c_void,
-        ) -> i32;
-        fn GetTokenInformation(
-            token: *mut std::ffi::c_void,
-            class: u32,
-            information: *mut std::ffi::c_void,
-            length: u32,
-            returned: *mut u32,
-        ) -> i32;
-        fn GetLengthSid(sid: *mut std::ffi::c_void) -> u32;
-        fn InitializeAcl(acl: *mut u8, length: u32, revision: u32) -> i32;
-        fn AddAccessAllowedAce(
-            acl: *mut u8,
-            revision: u32,
-            access: u32,
-            sid: *mut std::ffi::c_void,
-        ) -> i32;
-        fn SetNamedSecurityInfoW(
-            name: *mut u16,
-            object_type: i32,
-            security_info: u32,
-            owner: *mut std::ffi::c_void,
-            group: *mut std::ffi::c_void,
-            dacl: *mut u8,
-            sacl: *mut u8,
-        ) -> u32;
-    }
-
-    // SAFETY: the token is this process's and is closed on every path. The
-    // SID pointer from TokenUser points into `token_user`, which stays alive
-    // until SetNamedSecurityInfoW has copied what it needs.
-    unsafe {
-        let mut token: *mut std::ffi::c_void = std::ptr::null_mut();
-        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        let mut needed = 0u32;
-        GetTokenInformation(token, TOKEN_USER, std::ptr::null_mut(), 0, &mut needed);
-        if needed == 0 {
-            CloseHandle(token);
-            return Err(std::io::Error::last_os_error());
-        }
-        let mut token_user = vec![0u8; needed as usize];
-        let ok = GetTokenInformation(
-            token,
-            TOKEN_USER,
-            token_user.as_mut_ptr().cast(),
-            needed,
-            &mut needed,
-        );
-        CloseHandle(token);
-        if ok == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        let sid = std::ptr::read_unaligned(token_user.as_ptr().cast::<*mut std::ffi::c_void>());
-        let sid_len = GetLengthSid(sid);
-        if sid_len == 0 {
-            return Err(std::io::Error::other("the current user has no SID"));
-        }
-        // ACL (8) + ACCESS_ALLOWED_ACE minus its trailing DWORD (8) + the SID.
-        let acl_len = 16u32.saturating_add(sid_len);
-        let mut acl = vec![0u8; acl_len as usize];
-        if InitializeAcl(acl.as_mut_ptr(), acl_len, ACL_REVISION) == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        if AddAccessAllowedAce(acl.as_mut_ptr(), ACL_REVISION, FILE_READ_WRITE, sid) == 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        let status = SetNamedSecurityInfoW(
-            name.as_mut_ptr(),
-            SE_FILE_OBJECT,
-            DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            acl.as_mut_ptr(),
-            std::ptr::null_mut(),
-        );
-        if status != 0 {
-            return Err(std::io::Error::from_raw_os_error(status as i32));
-        }
-        Ok(())
-    }
 }
 
 /// The compose project install writes.
@@ -605,6 +576,24 @@ mod tests {
     use crate::manifest::{Images, PinnedImage};
     use crate::plan::Language;
     use std::cell::RefCell;
+
+    /// A share that knows no full flush gets the plain one, and any other
+    /// refusal is still told.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_file_is_flushed_as_far_as_its_drive_can_be_asked() {
+        let (no_space, broken, denied) = (28, 5, 13);
+        assert!(![no_space, broken, denied].into_iter().any(is_no_full_flush));
+        let path = std::env::temp_dir().join(format!("harbor-flush-{}", std::process::id()));
+        let file = std::fs::File::create(&path).expect("file");
+        flush(&file).expect("the full flush");
+        // This one refuses the full flush, and takes the plain one.
+        let asked = std::fs::File::options().write(true).open("/dev/null");
+        let asked = asked.expect("the null device");
+        asked.sync_all().expect_err("the full flush alone");
+        flush(&asked).expect("the plain flush");
+        std::fs::remove_file(&path).ok();
+    }
 
     fn manifest() -> ReleaseManifest {
         ReleaseManifest {
@@ -950,7 +939,8 @@ mod tests {
     fn cfg_gap_a_secret_is_private_on_unix_and_restricted_on_windows() {
         let source = include_str!("install.rs");
         assert!(source.contains(concat!("std::os::unix::fs::", "OpenOptionsExt")));
-        assert!(source.contains(concat!("fn restrict_", "to_current_user")));
+        assert!(source.contains(concat!("private::windows::", "file(path)")));
+        assert!(source.contains(concat!("private::windows::", "folder(path)")));
         assert!(source.contains(concat!("#[cfg(", "unix)]")));
         assert!(source.contains(concat!("#[cfg(", "windows)]")));
     }
@@ -970,6 +960,34 @@ mod tests {
             std::fs::read_to_string(plan.answers.install_dir.join("secrets").join("db_password"))
                 .expect("db password");
         assert_eq!(password.trim(), "ab".repeat(24));
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    /// Another name of the old file, or whoever has it open, keeps the old text.
+    #[test]
+    fn a_secret_is_written_into_a_new_file_and_not_into_the_one_there() {
+        let folder = temp_folder("new-secret");
+        let kept = folder.join("kept");
+        let secret_file = folder.join("database.env");
+        std::fs::write(&kept, "kept").expect("a file");
+        std::fs::hard_link(&kept, &secret_file).expect("a second name");
+        write(&secret_file, "new", true).expect("written");
+        assert_eq!(std::fs::read(&kept).expect("kept"), b"kept");
+        assert_eq!(std::fs::read(&secret_file).expect("secret"), b"new");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = secret_file.metadata().expect("secret").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+            std::fs::remove_file(&secret_file).expect("removed");
+            std::os::unix::fs::symlink(&kept, &secret_file).expect("a link");
+            write(&secret_file, "newer", true).expect("in place of the link");
+            assert_eq!(std::fs::read(&kept).expect("kept"), b"kept");
+        }
+        std::fs::remove_file(&secret_file).expect("removed");
+        std::fs::create_dir(&secret_file).expect("a folder in the way");
+        let _ = write(&secret_file, "new", true).expect_err("a folder is not taken away");
+        assert!(secret_file.is_dir());
         std::fs::remove_dir_all(&folder).ok();
     }
 

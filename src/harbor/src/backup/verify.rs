@@ -3,13 +3,18 @@ use std::path::Path;
 use sha2::{Digest, Sha256};
 
 use crate::Error;
+use crate::private::{self, Holds};
 
 use super::model::{Backup, CHECKSUM_FILE};
 use super::take::write_metadata;
 
 /// Read a backup's checksum file and its file count, and refuse it when either
-/// no longer matches the folder. An update does this before it changes an image.
+/// no longer matches the folder, or when its record is another backup's. An update does this before it changes an image.
 pub fn verify(folder: &Path) -> Result<(), Error> {
+    if let Some(backups) = folder.parent() {
+        private::look(backups, Holds::Backups)?;
+    }
+    private::whole(folder)?;
     let recorded =
         std::fs::read_to_string(folder.join(CHECKSUM_FILE)).map_err(|source| Error::Io {
             path: folder.join(CHECKSUM_FILE),
@@ -20,7 +25,21 @@ pub fn verify(folder: &Path) -> Result<(), Error> {
             path: folder.join("backup.json"),
             source,
         })?;
-    let backup: Backup = serde_json::from_str(&metadata)?;
+    let backup: Backup = serde_json::from_str(&metadata).map_err(|error| {
+        Error::Plan(format!(
+            "{} cannot be read: {error}",
+            folder.join("backup.json").display()
+        ))
+    })?;
+    if !folder
+        .file_name()
+        .is_some_and(|name| backup.is_in(&name.to_string_lossy()))
+    {
+        return Err(Error::Plan(format!(
+            "{} is not a backup: its name is not the one its backup.json gives",
+            folder.display()
+        )));
+    }
     let (hex, count) = parse_checksum(&recorded).ok_or_else(|| {
         Error::Plan(format!(
             "{} has a checksum that cannot be read",
@@ -46,7 +65,7 @@ fn write_checksum(folder: &Path, files: u64) -> Result<(), Error> {
         )));
     }
     let path = folder.join(CHECKSUM_FILE);
-    crate::install::write(&path, &format!("{hex} {count}\n"), true)
+    crate::install::replace_private(&path, format!("{hex} {count}\n").as_bytes())
 }
 
 fn parse_checksum(text: &str) -> Option<(String, u64)> {

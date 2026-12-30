@@ -4,7 +4,7 @@
 //! types, which is why the wizard can be tested with no release and no
 //! terminal (spec 147, task 2).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -144,14 +144,39 @@ impl Answers {
         if !is_email(self.email.trim()) {
             errors.push(field_error(Field::Email, "email.invalid"));
         }
-        if !self.install_dir.is_absolute() {
+        if !full_path(&self.install_dir) {
             errors.push(field_error(Field::InstallDir, "path.relative"));
         }
-        if !self.backup_dir.is_absolute() {
+        if !full_path(&self.backup_dir) {
             errors.push(field_error(Field::BackupDir, "path.relative"));
         }
         errors
     }
+}
+
+pub(crate) fn check_folders(install: &Path, backup: &Path) -> Result<(), crate::Error> {
+    if !full_path(install) || !full_path(backup) {
+        return Err(crate::Error::Plan(
+            "the install and backup folders must be full paths".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn full_path(path: &Path) -> bool {
+    path.is_absolute() && rooted_on_disk(path, cfg!(windows))
+}
+
+// Windows also calls network and device prefixes absolute. Install and
+// backup folders need a drive. Only inspect ASCII, leaving the name intact.
+fn rooted_on_disk(path: &Path, windows: bool) -> bool {
+    let bytes = path.as_os_str().as_encoded_bytes();
+    if !windows {
+        return bytes.starts_with(b"/");
+    }
+    let verbatim = bytes.strip_prefix(br"\\?\");
+    matches!(verbatim.unwrap_or(bytes), [drive, b':', sep, ..]
+        if drive.is_ascii_alphabetic() && (*sep == b'\\' || (verbatim.is_none() && *sep == b'/')))
 }
 
 fn field_error(field: Field, code: &str) -> FieldError {
@@ -191,6 +216,43 @@ mod tests {
         assert!(answers.validate().is_empty());
         assert!(answers.install_dir.is_absolute());
         assert!(answers.backup_dir.is_absolute());
+    }
+
+    #[test]
+    fn install_and_backup_require_a_root_and_on_windows_a_drive() {
+        for (name, unix, windows) in [
+            ("/opt/xlarge", true, false),
+            (r"C:\Program Files\Yerly XL", false, true),
+            ("d:/backups", false, true),
+            (r"\\?\D:\backups", false, true),
+            (r"\\server\share", false, false),
+            (r"\backups", false, false),
+            ("C:backups", false, false),
+            ("C:", false, false),
+            (r"1:\bad", false, false),
+            ("opt/xlarge", false, false),
+            ("", false, false),
+        ] {
+            let path = Path::new(name);
+            assert_eq!(rooted_on_disk(path, false), unix, "{name}");
+            assert_eq!(rooted_on_disk(path, true), windows, "{name}");
+            let answers = Answers {
+                install_dir: path.into(),
+                backup_dir: path.into(),
+                ..Answers::default()
+            };
+            let valid = if cfg!(windows) { windows } else { unix };
+            assert_eq!(check_folders(path, path).is_ok(), valid, "{name}");
+            let expected = if valid {
+                vec![]
+            } else {
+                vec![
+                    field_error(Field::InstallDir, "path.relative"),
+                    field_error(Field::BackupDir, "path.relative"),
+                ]
+            };
+            assert_eq!(answers.validate(), expected, "{name}");
+        }
     }
 
     #[test]

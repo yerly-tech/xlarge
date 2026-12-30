@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use super::model::written_out;
 #[cfg(unix)]
-use super::take::with_server_read_access;
+use super::take::{restrict_tree, with_server_read_access};
 use super::*;
 use crate::Error;
 use crate::fake::{FakeDocker, FakeSystem, WorkspaceBytes, at};
@@ -129,20 +129,53 @@ fn a_backup_writes_the_export_and_the_data_folder_under_one_name() {
     std::fs::remove_dir_all(&folder).ok();
 }
 
-#[cfg(unix)]
 #[test]
 fn a_backup_and_everything_in_it_is_private_even_when_the_folder_already_exists() {
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
 
     let folder = temp_folder("private");
     let request = stack(&folder);
     std::fs::create_dir_all(&request.backup_dir).expect("backup folder");
+    #[cfg(unix)]
     std::fs::set_permissions(&request.backup_dir, std::fs::Permissions::from_mode(0o777))
         .expect("world-readable backup folder");
     let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
     backup(&plan, &FakeDocker::default()).expect("backup");
 
+    #[cfg(windows)]
+    {
+        // Check actual SIDs, independent of translated account names.
+        let output = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .env("BACKUP_ROOT", &request.backup_dir)
+            // Started from PowerShell 7 it would look for its modules there.
+            .env_remove("PSModulePath")
+            .arg(r#"
+                $ErrorActionPreference = 'Stop'
+                $me = [Security.Principal.WindowsIdentity]::GetCurrent().User
+                $items = @(Get-Item -LiteralPath $env:BACKUP_ROOT)
+                $items += Get-ChildItem -LiteralPath $env:BACKUP_ROOT -Force -Recurse
+                foreach ($item in $items) {
+                    $acl = $item.GetAccessControl()
+                    $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+                    if (!$acl.AreAccessRulesProtected -or $rules.Count -ne 1 -or
+                        $rules[0].IdentityReference.Value -ne $me.Value -or
+                        $rules[0].AccessControlType -ne 'Allow') { throw $item.FullName }
+                }
+            "#)
+            .output()
+            .expect("inspect Windows permissions");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(unix)]
     let mut paths = vec![request.backup_dir.clone()];
+    #[cfg(unix)]
     while let Some(path) = paths.pop() {
         let metadata = std::fs::metadata(&path).expect("metadata");
         let expected = if metadata.is_dir() { 0o700 } else { 0o600 };
@@ -158,7 +191,109 @@ fn a_backup_and_everything_in_it_is_private_even_when_the_folder_already_exists(
             }
         }
     }
-    std::fs::remove_dir_all(&folder).ok();
+    std::fs::remove_dir_all(&folder).expect("the account can remove the private tree");
+}
+
+#[test]
+fn staged_publication_flushes_the_whole_backup_before_rename() {
+    let root = temp_folder("staging");
+    let request = stack(&root);
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    let part = request.backup_dir.join(format!(".{}.part", plan.id()));
+    crate::install::private_folder(&request.backup_dir).unwrap();
+    crate::install::private_folder(&part).unwrap();
+    std::fs::create_dir_all(part.join("files/nested")).unwrap();
+    std::fs::write(part.join("files/nested/note"), "kept").unwrap();
+    let taken = Backup {
+        id: plan.id(),
+        time: written_out(&plan.id()),
+        tenant: TENANT.into(),
+        version: None,
+        bytes: 0,
+        files: 0,
+    };
+    let held = || crate::private::hold(&part).unwrap();
+    let missing = take::publish_staged(
+        &part,
+        &plan.folder,
+        held(),
+        taken.clone(),
+        |_, _| Ok(()),
+        take::sync_file,
+    )
+    .expect_err("a missing export stops the move");
+    assert!(matches!(missing, Error::Plan(_)));
+    assert!(!plan.folder.exists());
+    std::fs::write(part.join("database.xlarge"), "rows").unwrap();
+    let error = take::publish_staged(
+        &part,
+        &plan.folder,
+        held(),
+        taken.clone(),
+        |_, _| Ok(()),
+        |path| {
+            if path.ends_with("note") {
+                return Err(std::io::Error::other("flush failed"));
+            }
+            take::sync_file(path)
+        },
+    )
+    .expect_err("a failed file flush stops the move");
+    assert!(matches!(error, Error::Io { path, .. } if path.ends_with("note")));
+    assert!(!plan.folder.exists());
+    assert!(list(&request.backup_dir).unwrap().is_empty());
+
+    #[cfg(windows)]
+    {
+        let note = part.join("files/nested/note");
+        let mut permissions = note.metadata().unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(note, permissions).unwrap();
+    }
+    let mut flushed = Vec::new();
+    take::publish_staged(
+        &part,
+        &plan.folder,
+        held(),
+        taken,
+        |folder, backup| {
+            assert_eq!(folder, part);
+            crate::erasure_move::save(folder, backup.clone(), |_| Ok("[[]]".into()))
+        },
+        |path| {
+            assert!(!plan.folder.exists());
+            flushed.push(path.strip_prefix(&part).unwrap().to_path_buf());
+            take::sync_file(path)
+        },
+    )
+    .expect("publish");
+    flushed.sort();
+    assert_eq!(
+        flushed,
+        [
+            Path::new("backup.json"),
+            Path::new(CHECKSUM_FILE),
+            Path::new("database.xlarge"),
+            Path::new("files/nested/note"),
+            Path::new("platform-erasures.json"),
+        ]
+    );
+    assert!(!part.exists());
+    verify(&plan.folder).expect("the final checksum includes the ledger");
+    #[cfg(windows)]
+    assert!(
+        plan.folder
+            .join("files/nested/note")
+            .metadata()
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    assert_eq!(
+        std::fs::read(plan.folder.join("files/nested/note")).unwrap(),
+        b"kept"
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[cfg(unix)]
@@ -208,6 +343,37 @@ fn the_newest_are_kept_and_the_rest_go() {
     assert_eq!(listed.entries.len(), 3);
     assert_eq!(listed.entries[0].id, taken.id);
     assert!(listed.find(&old[0]).is_none());
+    std::fs::remove_dir_all(&folder).ok();
+}
+
+/// The folder is not the one the plan saw: what was there is gone, and what is
+/// removed is chosen from what is there once the folder is taken.
+#[test]
+fn what_is_pruned_is_chosen_after_the_folder_is_taken() {
+    let folder = temp_folder("changes");
+    let mut request = stack(&folder);
+    request.keep = 3;
+    let old = older_backups(&request, 2);
+    let system = days_later(400);
+    let newer = ["20270101T000000Z", "20270102T000000Z", "20270103T000000Z"];
+    for id in newer {
+        folder_that_says(&request, id, id);
+    }
+    let plan = BackupPlan::new(&request, &system).expect("plan");
+    assert_eq!(plan.prune, [newer[0], &old[1], &old[0]]);
+    for id in newer {
+        std::fs::remove_dir_all(request.backup_dir.join(id)).expect("gone again");
+    }
+    backup(&plan, &FakeDocker::default()).expect("backup");
+    assert!(old.iter().all(|id| request.backup_dir.join(id).is_dir()));
+
+    // And the other way: more than the plan saw.
+    let plan = BackupPlan::new(&request, &days_later(401)).expect("plan");
+    assert_eq!(plan.prune, [old[0].clone()]);
+    folder_that_says(&request, newer[0], newer[0]);
+    backup(&plan, &FakeDocker::default()).expect("backup");
+    assert!(old.iter().all(|id| !request.backup_dir.join(id).exists()));
+    assert_eq!(list(&request.backup_dir).expect("list").entries.len(), 3);
     std::fs::remove_dir_all(&folder).ok();
 }
 
@@ -615,4 +781,480 @@ fn restoring_the_oldest_backup_does_not_delete_it() {
     restore(&plan, &FakeDocker::default(), &FakeSystem::default()).expect("restore");
     assert!(old.iter().all(|id| request.backup_dir.join(id).is_dir()));
     std::fs::remove_dir_all(&folder).ok();
+}
+
+#[test]
+fn a_name_is_a_moment_digit_for_digit() {
+    for name in ["20260601T120000Z", "20240229T235959Z"] {
+        assert!(is_name(name), "{name}");
+    }
+    for name in [
+        "",
+        "20260601",
+        "20260601T120000",
+        "20260601t120000z",
+        "20260601T120000Z ",
+        "2026061T120000Z",
+        "+20260601T120000Z",
+        "20261301T120000Z",
+        "20260229T120000Z",
+        "20260601T120000Z/..",
+        "../20260601T120000Z",
+        ".20260601T120000Z.part",
+        "database.xlarge",
+    ] {
+        assert!(!is_name(name), "{name}");
+    }
+}
+
+#[test]
+fn only_the_names_this_tool_gives_are_its_own() {
+    for name in [
+        "20260601T120000Z",
+        ".20260601T120000Z.part",
+        ".20260601t120000z.PART",
+        ".verify-20260601T120000Z",
+        ".restoring",
+        ".Restoring",
+        ".restoring.part",
+        ".rollback-check",
+        ".rollback-check.xlarge",
+        ".rollback-check.xlarge.part",
+    ] {
+        assert!(is_own(name), "{name}");
+    }
+    for name in [
+        "",
+        ".",
+        "photos",
+        "System Volume Information",
+        "$RECYCLE.BIN",
+        "lost+found",
+        ".DS_Store",
+        ".Trashes",
+        ".part",
+        ".photos.part",
+        ".verify-",
+        "20260601T120000Z.txt",
+        "20260601t120000z",
+        "20260601T120000Z.part",
+        "backup.json",
+    ] {
+        assert!(!is_own(name), "{name}");
+    }
+}
+
+/// A record that is there and cannot be read is said to be that. Nobody has
+/// called the backup somebody else's, and nothing removes it.
+#[test]
+fn a_record_that_cannot_be_read_is_called_that() {
+    let root = temp_folder("unreadable");
+    let mut request = stack(&root);
+    request.keep = 1;
+    let old = older_backups(&request, 1);
+    let broken = "20260401T033000Z";
+    let folder = folder_that_says(&request, broken, broken);
+    for text in ["", "{\"id\": \"202604", "\u{0}\u{0}"] {
+        std::fs::write(folder.join("backup.json"), text).expect("record");
+        let listed = list(&request.backup_dir).expect("list");
+        assert_eq!(listed.entries.len(), 1);
+        assert!(listed.left_alone.is_empty());
+        assert_eq!(listed.unreadable_names().as_deref(), Some(broken));
+        for error in [
+            RestorePlan::new(&request, broken, &FakeSystem::default()).expect_err("restore"),
+            verify(&folder).expect_err("verify"),
+        ] {
+            assert!(error.to_string().contains("cannot be read"), "{error}");
+        }
+    }
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    backup(&plan, &FakeDocker::default()).expect("backup");
+    assert!(folder.join("database.xlarge").is_file());
+    assert!(!request.backup_dir.join(&old[0]).exists());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// The record is replaced in one step: a write that stops leaves the old one.
+#[test]
+fn a_record_is_there_whenever_its_writing_stops() {
+    let root = temp_folder("record");
+    let request = stack(&root);
+    let id = older_backups(&request, 1).remove(0);
+    let folder = request.backup_dir.join(&id);
+    let there = list(&request.backup_dir).expect("list").entries.remove(0);
+    let changed = Backup {
+        tenant: "another".into(),
+        ..there.clone()
+    };
+    let beside = folder.join("backup.json.part");
+    std::fs::create_dir(&beside).expect("in the way");
+    let _ = take::write_metadata(&folder, &changed).expect_err("stopped");
+    assert_eq!(list(&request.backup_dir).expect("list").entries, [there]);
+    std::fs::remove_dir(&beside).expect("out of the way");
+    std::fs::write(&beside, "half a rec").expect("left by a crash");
+    take::write_metadata(&folder, &changed).expect("written");
+    assert_eq!(list(&request.backup_dir).expect("list").entries, [changed]);
+    assert!(!beside.exists());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// A folder somebody keeps other things in, the way the top of a disk is: it
+/// and they stay as they are, each backup in it is private, and list, backup,
+/// restore and prune work.
+#[cfg(unix)]
+#[test]
+fn a_shared_folder_stays_open_and_the_backups_in_it_are_private() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| path.metadata().expect("metadata").permissions().mode() & 0o7777;
+    let set = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    for shared in [0o755, 0o1777] {
+        let root = temp_folder(&format!("shared-{shared:o}"));
+        let mut request = stack(&root);
+        request.keep = 2;
+        let old = older_backups(&request, 2);
+        let theirs = request.backup_dir.join("photos");
+        std::fs::create_dir(&theirs).expect("theirs");
+        std::fs::write(theirs.join("one"), "theirs").expect("theirs");
+        std::os::unix::fs::symlink(&root, request.backup_dir.join("elsewhere")).expect("link");
+        set(&theirs, 0o755);
+        set(&request.backup_dir.join(&old[1]), 0o755);
+        set(&request.backup_dir, shared);
+
+        let docker = lived_in("workspace-alpha\n");
+        let system = FakeSystem::default();
+        let plan = BackupPlan::new(&request, &system).expect("plan");
+        let taken = backup(&plan, &docker).expect("backup");
+        assert!(!request.backup_dir.join(&old[0]).exists(), "pruned");
+        let later = days_later(1);
+        let plan = RestorePlan::new(&request, &taken.id, &later).expect("plan");
+        let restored = restore(&plan, &docker, &later).expect("restore");
+
+        assert_eq!(mode(&request.backup_dir), shared);
+        assert_eq!(mode(&theirs), 0o755);
+        assert_eq!(std::fs::read(theirs.join("one")).expect("one"), b"theirs");
+        let listed = list(&request.backup_dir).expect("list");
+        let ids: Vec<&str> = listed.entries.iter().map(|one| one.id.as_str()).collect();
+        assert_eq!(ids, [&restored.safety, &taken.id]);
+        assert_eq!(listed.left_alone, ["elsewhere", "photos"]);
+        for id in ids {
+            assert_eq!(mode(&request.backup_dir.join(id)), 0o700, "{id}");
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
+}
+
+/// A folder every account may add to is never closed around what others put in
+/// it, and only a backup's own mode is changed: not a link's target, and not a
+/// file that has another name elsewhere.
+#[cfg(unix)]
+#[test]
+fn a_folder_everybody_adds_to_stays_open_and_no_link_is_followed() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| path.metadata().expect("metadata").permissions().mode() & 0o7777;
+    let set = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    let root = temp_folder("everybody");
+    let request = stack(&root);
+    let old = older_backups(&request, 1);
+    let dir = &request.backup_dir;
+    let (target, file) = (root.join("target"), root.join("file"));
+    std::fs::create_dir(&target).expect("target");
+    std::fs::write(&file, "kept").expect("file");
+    std::os::unix::fs::symlink(&target, dir.join("20200101T000000Z")).expect("link");
+    std::fs::hard_link(&file, dir.join(".rollback-check.xlarge")).expect("second name");
+    for path in [&target, &dir.join(&old[0])] {
+        set(path, 0o755);
+    }
+    set(&file, 0o644);
+    set(dir, 0o1777);
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    backup(&plan, &FakeDocker::default()).expect("backup");
+    assert_eq!(mode(dir), 0o1777);
+    assert_eq!(mode(&dir.join(&old[0])), 0o700);
+    assert_eq!((mode(&target), mode(&file)), (0o755, 0o644));
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// An old backup is removed only once the new one is in its place.
+#[test]
+fn a_backup_that_does_not_get_into_place_removes_no_older_one() {
+    let root = temp_folder("in-place");
+    let mut request = stack(&root);
+    request.keep = 1;
+    let old = older_backups(&request, 1);
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    assert_eq!(plan.prune, old);
+    let part = request.backup_dir.join(format!(".{}.part", plan.id()));
+    let write = || {
+        let held = take::start(&part).expect("start");
+        std::fs::create_dir(part.join("files")).expect("files");
+        std::fs::write(part.join("database.xlarge"), "rows").expect("export");
+        let taken = Backup {
+            id: plan.id(),
+            time: written_out(&plan.id()),
+            tenant: TENANT.into(),
+            version: None,
+            bytes: 0,
+            files: 0,
+        };
+        (held, Ok(taken))
+    };
+    let (held, taken) = write();
+    let error = take::publish(&plan, &part, held, taken, |folder, _| {
+        assert_eq!(folder, part);
+        Err(Error::Plan("stopped".into()))
+    })
+    .expect_err("stopped");
+    assert!(matches!(error, Error::Plan(_)), "{error}");
+    assert!(!part.exists() && !plan.folder.exists());
+    assert!(request.backup_dir.join(&old[0]).is_dir());
+    let (held, taken) = write();
+    take::publish(&plan, &part, held, taken, |_, _| Ok(())).expect("published");
+    verify(&plan.folder).expect("whole");
+    assert!(!request.backup_dir.join(&old[0]).exists());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// Where others may rename what is in a shared folder, nothing keeps a backup
+/// in its place. One that holds backups alone is closed instead.
+#[cfg(unix)]
+#[test]
+fn a_shared_folder_where_others_can_move_the_backups_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = temp_folder("moved");
+    let request = stack(&root);
+    older_backups(&request, 1);
+    let dir = &request.backup_dir;
+    let mode = || dir.metadata().expect("metadata").permissions().mode() & 0o7777;
+    std::fs::write(dir.join("note.txt"), "theirs").expect("theirs");
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o777)).expect("mode");
+    let error = BackupPlan::new(&request, &FakeSystem::default()).expect_err("refused");
+    assert!(
+        matches!(&error, Error::Folder { path, code }
+            if path == dir && *code == "harbor.error.folder.shared"),
+        "{error}"
+    );
+    assert_eq!(mode(), 0o777, "nothing was changed");
+    std::fs::remove_file(dir.join("note.txt")).expect("moved away");
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    backup(&plan, &FakeDocker::default()).expect("backup");
+    assert_eq!(mode(), 0o700);
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// A folder called `name` that would pass for a backup by its files, with a
+/// record that calls itself `id`.
+fn folder_that_says(request: &BackupRequest, name: &str, id: &str) -> PathBuf {
+    let folder = request.backup_dir.join(name);
+    std::fs::create_dir_all(folder.join("files")).expect("folder");
+    std::fs::write(folder.join("database.xlarge"), "rows").expect("export");
+    let record = Backup {
+        id: id.into(),
+        time: id.into(),
+        version: Some("0.1.0".into()),
+        tenant: TENANT.into(),
+        bytes: 4,
+        files: 2,
+    };
+    seal(&folder, record).expect("seal");
+    folder
+}
+
+#[test]
+fn a_backup_is_one_by_its_folder_and_the_rest_is_left_alone() {
+    let root = temp_folder("by-folder");
+    let mut request = stack(&root);
+    request.keep = 2;
+    let old = older_backups(&request, 2);
+    let beside = root.join("beside");
+    std::fs::create_dir_all(&beside).expect("beside");
+    std::fs::write(beside.join("kept"), "kept").expect("kept");
+    let absolute = beside.display().to_string();
+    let odd = [
+        ("20990101T000000Z", "20990102T000000Z"),
+        ("20990103T000000Z", "../beside"),
+        ("20990104T000000Z", absolute.as_str()),
+        ("photos", "photos"),
+        ("zz-named", old[0].as_str()),
+    ];
+    for (name, id) in odd {
+        folder_that_says(&request, name, id);
+    }
+    std::fs::create_dir(request.backup_dir.join("20990105T000000Z")).expect("no record");
+    std::fs::write(request.backup_dir.join("note.txt"), "a file").expect("file");
+    #[cfg(unix)]
+    {
+        let elsewhere = folder_that_says(&request, "../20990106T000000Z", "20990106T000000Z");
+        std::os::unix::fs::symlink(elsewhere, request.backup_dir.join("20990106T000000Z"))
+            .expect("link");
+    }
+
+    let listed = list(&request.backup_dir).expect("list");
+    let ids: Vec<&str> = listed.entries.iter().map(|one| one.id.as_str()).collect();
+    assert_eq!(ids, [&old[1], &old[0]]);
+    let mut left = vec![
+        "20990101T000000Z",
+        "20990103T000000Z",
+        "20990104T000000Z",
+        "20990105T000000Z",
+    ];
+    if cfg!(unix) {
+        left.push("20990106T000000Z");
+    }
+    left.extend(["photos", "zz-named"]);
+    assert_eq!(listed.left_alone, left);
+    let said = listed.left_alone_names().expect("names");
+    assert!(said.starts_with("20990101T000000Z, "), "{said}");
+    assert!(said.ends_with(&format!("… ({})", left.len())), "{said}");
+
+    // None of them can be asked for, by the folder's name or by the record's.
+    for (name, id) in odd {
+        for asked in [name, id] {
+            if !old.iter().any(|real| real == asked) {
+                let error = RestorePlan::new(&request, asked, &FakeSystem::default())
+                    .expect_err("not a backup");
+                assert!(error.to_string().contains("no backup called"), "{error}");
+            }
+        }
+        let error = verify(&request.backup_dir.join(name)).expect_err("not a backup");
+        assert!(error.to_string().contains("is not a backup"), "{error}");
+    }
+
+    // None of them counts: two are kept, the new one and the newest real one.
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    assert_eq!(plan.prune, [old[0].clone()]);
+    backup(&plan, &FakeDocker::default()).expect("backup");
+    let after = list(&request.backup_dir).expect("list");
+    assert_eq!(after.entries.len(), 2);
+    assert_eq!(after.left_alone, left);
+    assert!(!request.backup_dir.join(&old[0]).exists());
+    assert_eq!(std::fs::read(beside.join("kept")).expect("kept"), b"kept");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// An update keeps the names to remove in its journal, which is a file.
+#[test]
+fn what_is_pruned_is_found_in_the_folder_and_not_made_from_a_name() {
+    let root = temp_folder("prune-names");
+    let request = stack(&root);
+    let old = older_backups(&request, 1);
+    let beside = folder_that_says(&request, "../20990101T000000Z", "20990101T000000Z");
+    let odd = folder_that_says(&request, "photos", "photos");
+    let mut plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    plan.prune = vec![
+        beside.display().to_string(),
+        "../20990101T000000Z".into(),
+        "20990101T000000Z".into(),
+        "photos".into(),
+        String::new(),
+        ".".into(),
+    ];
+    backup(&plan, &FakeDocker::default()).expect("backup");
+    assert!(beside.join("database.xlarge").is_file());
+    assert!(odd.join("database.xlarge").is_file());
+    assert_eq!(list(&request.backup_dir).expect("list").entries.len(), 2);
+    plan.prune = old.clone();
+    take::remove(&request.backup_dir, &plan.prune).expect("a real one goes");
+    assert!(!request.backup_dir.join(&old[0]).exists());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// Byte for byte what an earlier version left: the record, and the checksum it
+/// counted. It is listed, restored and, when its turn comes, removed.
+#[test]
+fn a_backup_an_earlier_version_made_is_still_one() {
+    let root = temp_folder("earlier");
+    let mut request = stack(&root);
+    let id = "20260401T033000Z";
+    let folder = request.backup_dir.join(id);
+    std::fs::create_dir_all(folder.join("files")).expect("folder");
+    std::fs::write(folder.join("files/note.txt"), "kept").expect("note");
+    std::fs::write(folder.join("database.xlarge"), "rows").expect("export");
+    std::fs::write(
+        folder.join("backup.json"),
+        r#"{
+  "id": "20260401T033000Z",
+  "time": "20260401T033000Z",
+  "version": "0.1.0",
+  "tenant": "acme",
+  "bytes": 141,
+  "files": 3
+}
+"#,
+    )
+    .expect("record");
+    std::fs::write(
+        folder.join("checksum"),
+        "d3095c7e574a825704a88b830f47a94a0490ed38e7829431f53cde4fc13cb5b6 3\n",
+    )
+    .expect("checksum");
+
+    let listed = list(&request.backup_dir).expect("list");
+    assert_eq!(listed.entries.len(), 1);
+    assert_eq!(listed.entries[0].id, id);
+    assert!(listed.left_alone.is_empty());
+    // The checksum covers the names, and these were written with a slash.
+    #[cfg(not(windows))]
+    {
+        verify(&folder).expect("its checksum still holds");
+        let plan = RestorePlan::new(&request, id, &FakeSystem::default()).expect("plan");
+        let restored = restore(&plan, &FakeDocker::default(), &FakeSystem::default());
+        assert_eq!(restored.expect("restore").from, id);
+    }
+    request.keep = 1;
+    let plan = BackupPlan::new(&request, &days_later(1)).expect("plan");
+    assert!(plan.prune.contains(&id.to_string()));
+    backup(&plan, &FakeDocker::default()).expect("backup");
+    assert!(!folder.exists());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn an_unfinished_restore_goes_on_only_with_a_backup_of_this_folder() {
+    let root = temp_folder("marker");
+    let request = stack(&root);
+    let docker = lived_in("workspace-alpha\n");
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    let taken = backup(&plan, &docker).expect("backup");
+    folder_that_says(&request, "../20990101T000000Z", "20990101T000000Z");
+    workspace(&docker).database.clear();
+    workspace(&docker).deleted = true;
+    let marker = request.backup_dir.join(".restoring");
+    let later = days_later(1);
+    let plan = RestorePlan::new(&request, &taken.id, &later).expect("plan");
+    for named in ["../20990101T000000Z", "20990101T000000Z", ""] {
+        std::fs::write(&marker, named).expect("marker");
+        let said = restore(&plan, &docker, &later)
+            .expect_err("names no backup here")
+            .to_string();
+        assert!(said.contains(".restoring names no backup"), "{said}");
+        assert!(workspace(&docker).deleted, "nothing was changed");
+        assert!(!workspace(&docker).maintenance());
+    }
+    std::fs::write(&marker, &taken.id).expect("marker");
+    restore(&plan, &docker, &later).expect("restore");
+    assert_eq!(workspace(&docker).database, b"workspace-alpha\n");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// Longer than the 260 characters Windows gives a path without its prefix.
+#[test]
+fn a_backup_folder_with_a_long_path_is_written_listed_and_restored() {
+    let root = temp_folder("long");
+    let mut request = stack(&root);
+    while request.backup_dir.as_os_str().len() < 320 {
+        request.backup_dir.push("a-name-of-thirty-characters-xx");
+    }
+    let docker = lived_in("workspace-alpha\n");
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    let taken = backup(&plan, &docker).expect("backup");
+    assert_eq!(list(&request.backup_dir).expect("list").entries.len(), 1);
+    let later = days_later(1);
+    let plan = RestorePlan::new(&request, &taken.id, &later).expect("plan");
+    restore(&plan, &docker, &later).expect("restore");
+    assert_eq!(list(&request.backup_dir).expect("list").entries.len(), 2);
+    std::fs::remove_dir_all(&root).expect("clean up");
 }
