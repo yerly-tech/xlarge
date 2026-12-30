@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
-import { DEVELOPER_EMAIL, labels, press, revealEntry, signIn, unique } from "./session";
+import { DEVELOPER_EMAIL, labels, press, revealEntry, signIn, unfold, unique } from "./session";
 
 // Work orders (spec 110), walked at a phone's width and a laptop's and
 // photographed: a job written and given to the person signed in, begun,
-// asked to be closed, refused their own approval, sent back; an overdue one
+// asked to be closed, offered no approval of their own, sent back; an overdue one
 // banded on the list and found in the palette by its number. Two people,
 // the bell, a manager's own close approved by another, the rehearsal of
 // eight at once and the links to quality are `work_orders/tests/rules.rs`
@@ -62,7 +62,8 @@ for (const [width, height, name] of [
     await expect(page.getByRole("heading", { level: 1, name: /^IS-\d{4}-\d{4,}/ })).toBeVisible();
     await fits();
 
-    // Begun, asked to be closed, and refused its own approval.
+    // Begun, and asked to be closed. Whoever asked is offered no approval, and
+    // is refused one that is sent anyway.
     await press(page.getByRole("button", { name: text("work_orders.action.start"), exact: true }));
     await expect(page.getByRole("heading").getByText(text("work_orders.state.in_progress"))).toBeVisible();
     await press(page.getByRole("button", { name: text("work_orders.action.ask_close"), exact: true }));
@@ -70,15 +71,17 @@ for (const [width, height, name] of [
     await asking.getByLabel(text("work_orders.field.asked_note"), { exact: true }).fill("All six pass");
     await asking.getByRole("button", { name: text("work_orders.action.ask_close"), exact: true }).click();
     await expect(page.getByRole("heading").getByText(text("work_orders.state.waiting"))).toBeVisible();
-    await press(page.getByRole("button", { name: text("work_orders.action.approve"), exact: true }));
-    const confirming = page.getByRole("alertdialog");
-    if (await confirming.isVisible()) {
-      await confirming.getByRole("button", { name: text("action.yes_go_ahead"), exact: true }).click();
-    }
-    await expect(page.getByText(text("work_orders.needs_another"), { exact: true })).toBeVisible();
+    const sendBack = await unfold(page.getByRole("button", { name: text("work_orders.action.send_back"), exact: true }));
+    await expect(page.getByRole("button", { name: text("work_orders.action.approve"), exact: true })).toHaveCount(0);
+    const [waiting] = (await call("work_orders.list", { query: title })).rows;
+    const own = await page.request.post("/api/v1/action", {
+      headers: { authorization: `Bearer ${token}` },
+      data: { surfaceId: "", action: "work_orders.approve", context: { id: waiting.id, version: waiting.version } },
+    });
+    expect((await own.json()).code).toBe("work_orders.needs_another");
 
     // Sent back, with the reason.
-    await press(page.getByRole("button", { name: text("work_orders.action.send_back"), exact: true }));
+    await sendBack.click();
     const back = page.getByRole("dialog");
     await back.getByLabel(text("work_orders.field.reason"), { exact: true }).fill("Hood 4 is unlabelled");
     await back.getByRole("button", { name: text("work_orders.action.send_back"), exact: true }).click();

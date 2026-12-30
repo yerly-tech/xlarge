@@ -58,7 +58,7 @@ async function answering(page: Page, action: string, how: (route: Route) => Prom
     const body = route.request().postDataJSON() as { action?: string | { name?: string } } | null;
     const name = typeof body?.action === "string" ? body.action : body?.action?.name;
     if (name === action) await how(route);
-    else await route.continue();
+    else await route.fallback();
   });
 }
 
@@ -134,10 +134,25 @@ test("a payment that was saved but not shown is stored once when it is entered a
 test("a stored card keeps its charge key after the provider did not answer", async ({ page }) => {
   await signIn(page);
   const text = await labels(page);
+  // This server has no key of a card provider, so no card is kept and the form
+  // is not offered. The screen is told of one; what follows is the page's own.
+  const kept = (value: unknown): void => {
+    if (typeof value !== "object" || value === null) return;
+    if ("hasCards" in value) Object.assign(value, { hasCards: true, choices: [{ id: "test-card", name: "Test 4242" }] });
+    Object.values(value).forEach(kept);
+  };
+  await page.route("**/api/v1/action", async route => {
+    const answer = await route.fetch();
+    const body = await answer.text();
+    if (!body.includes('"hasCards"')) return route.fulfill({ response: answer, body });
+    const json = JSON.parse(body);
+    kept(json);
+    await route.fulfill({ response: answer, json });
+  });
   await openEntry(page, text("payment.nav.cards"));
   const charge = page.getByRole("button", { name: text("payment.action.charge_card"), exact: true });
   const form = page.locator("form").filter({ has: charge });
-  await form.getByLabel(text("payment.field.card_id")).fill("test-card");
+  await form.getByLabel(text("payment.field.card_id")).selectOption({ label: "Test 4242" });
   await form.getByLabel(text("payment.field.card_amount")).fill("12345");
 
   // The door refused the request but the provider may have taken the money.
