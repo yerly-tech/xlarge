@@ -165,8 +165,13 @@ fn has_invoice(ctx: &Ctx) -> bool {
 pub async fn job(ctx: &Ctx, id: &str) -> Result<Job> {
     let row = job_row(ctx.handle(), id).await?;
     let (views, net, vat, charged) = totals(&row.used, places(ctx).await?);
+    let open = still_open(&row).is_ok();
+    let can_work = open && may_work(ctx, &row).is_ok();
     Ok(Job {
-        open: ["planned", "in_progress"].contains(&row.state.as_str()),
+        open,
+        can_work,
+        can_reassign: open && admin(ctx),
+        time_only: can_work && !admin(ctx),
         planned: row.state == "planned",
         in_progress: row.state == "in_progress",
         done: row.state == "done",
@@ -354,8 +359,12 @@ pub async fn reschedule(ctx: &Ctx, input: Rescheduling) -> Result<JobRow> {
         return Err(stale(&input.id));
     }
     still_open(&before)?;
-    let planned = match input
-        .planned_at
+    let planned_at = match (input.planned_at, tidy(input.planned_time)) {
+        (at, None) => at,
+        (None, Some(time)) => Some(format!("{}T{time}", before.planned_on)),
+        _ => return Err(AppError::new("service.bad_time").on_field("plannedTime")),
+    };
+    let planned = match planned_at
         .as_deref()
         .map(str::trim)
         .filter(|t| !t.is_empty())
@@ -369,7 +378,7 @@ pub async fn reschedule(ctx: &Ctx, input: Rescheduling) -> Result<JobRow> {
         None => None,
     };
     if !admin(ctx) {
-        let theirs = before.technician_id.as_deref() == Some(ctx.principal().user.as_str());
+        let theirs = may_work(ctx, &before).is_ok();
         let same_day = planned
             .as_ref()
             .is_none_or(|(_, day)| *day == before.planned_on);

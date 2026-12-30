@@ -307,6 +307,7 @@ pub async fn project(ctx: &Ctx, id: &str) -> Result<Project> {
     let (invoiced_kurus, profit_kurus) = invoiced_of(ctx, &row, &hours, cost_kurus).await?;
     let latest = latest_of(handle, &row.id).await?;
     Ok(Project {
+        can_bill: super::billing::can_bill(ctx, &row),
         active: row.state == "active",
         todo: of("todo"),
         doing: of("doing"),

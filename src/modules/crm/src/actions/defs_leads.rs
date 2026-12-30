@@ -29,7 +29,8 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&pipeline::lead(&ctx, &at.id).await?)
+                    let card = pipeline::lead(&ctx, &at.id).await?;
+                    with_unfinished(&card, &card.activities)
                 })
             },
         },
@@ -188,7 +189,7 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let at: At = read(input)?;
+                    let at = selected_activity(input)?;
                     out(&pipeline::done_activity(&ctx, at).await?)
                 })
             },

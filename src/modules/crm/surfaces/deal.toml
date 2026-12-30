@@ -175,6 +175,27 @@ parent = "root"
 title = "crm.title.activities"
 
 [[components]]
+id = "finish_activity"
+type = "Form"
+parent = "activities_card"
+submit = "crm.done_activity"
+submit_label = "crm.field.done"
+when = "/deal/unfinished/0/selection"
+after = "screen:crm.deal"
+
+[[components]]
+id = "unfinished"
+type = "Field"
+parent = "finish_activity"
+field = "id"
+label = "crm.field.text"
+input = "choice"
+options_at = "/deal/unfinished"
+show = "text"
+value = "selection"
+checks = ["required"]
+
+[[components]]
 id = "activities"
 type = "Table"
 parent = "activities_card"

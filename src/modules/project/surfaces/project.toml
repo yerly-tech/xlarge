@@ -250,6 +250,7 @@ dialog = true
 icon = "file-text"
 title = "project.action.bill"
 submit = "project.bill"
+when = "/project/canBill"
 submit_label = "project.action.bill"
 version = "/project/version"
 

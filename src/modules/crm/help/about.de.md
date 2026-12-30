@@ -15,7 +15,7 @@ Ein Lead ist ein Verkauf vor dem Angebot: eine Firma oder Person, die kaufen kö
 
 ## Weiterbringen
 1. Klicken Sie auf **In eine Stufe verschieben** und wählen Sie die Stufe, in der er jetzt ist.
-2. Klicken Sie für einen Anruf, ein Treffen, eine E-Mail, eine Notiz oder eine Aufgabe auf **Aktivität hinzufügen**. Die beim Anlegen zuständige Verkaufsperson erhält bei der täglichen Prüfung eine Erinnerung für heute fällige Aktivitäten.
+2. Klicken Sie für einen Anruf, ein Treffen, eine E-Mail, eine Notiz oder eine Aufgabe auf **Aktivität hinzufügen**. Wählen Sie beim Lead oder der Verkaufschance eine offene Aktivität und klicken Sie auf **Erledigt**. Die beim Anlegen zuständige Verkaufsperson erhält bei der täglichen Prüfung eine Erinnerung für heute fällige Aktivitäten.
 3. Klicken Sie auf **Gewonnen**, wenn er gewonnen ist, oder auf **Verloren** mit einem der Gründe oder eigenen Worten. **Wieder öffnen** stellt ihn in seine Stufe zurück.
 
 ## Gewonnen

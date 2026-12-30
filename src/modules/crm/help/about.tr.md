@@ -15,7 +15,7 @@ Aday, tekliften önceki satıştır: satın alabilecek bir firma ya da kişi, ne
 
 ## İlerletmek
 1. **Aşamaya taşı**'ya tıklayın ve şimdi bulunduğu aşamayı seçin.
-2. Arama, görüşme, e-posta, not ya da yapılacak iş için **Etkinlik ekle**'ye basın. Adayın bir satış sorumlusu varsa günlük kontrolde o güne ait etkinlikler için bildirim alır.
+2. Arama, görüşme, e-posta, not ya da yapılacak iş için **Etkinlik ekle**'ye basın. Adayda veya fırsatta açık bir etkinlik seçip **Yapıldı** düğmesine basın. Adayın bir satış sorumlusu varsa günlük kontrolde o güne ait etkinlikler için bildirim alır.
 3. Kazanılınca **Kazanıldı**'ya, kaybedilince nedenlerden biriyle ya da kendi sözlerinizle **Kaybedildi**'ye tıklayın. **Yeniden aç**, adayı bulunduğu aşamaya geri koyar.
 
 ## Kazanıldı

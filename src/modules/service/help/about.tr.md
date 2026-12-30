@@ -11,11 +11,11 @@ Servis işinde müşteri ziyareti, teknisyen, kullanılan parçalar ve çalışm
 ## İş planlamak
 1. Sahip ya da yönetici **Ticari** altında **Servis işleri** ekranını açıp **İş planla**'ya tıklar.
 2. **Müşteri**, **Planlanan zaman** ve **Yapılacak iş** alanlarını doldurun. **Teknisyen** seçimini şimdi yapabilirsiniz. Kaydettikten sonra işte **Adres** ve **Parçaların yeri** alanlarını kontrol edin. Başlangıçta müşterinin adresi ve ilk stok rafı kullanılır.
-3. Atanan teknisyene haber gider. Teknisyen **Yeniden planla** ile aynı gün içinde saati değiştirebilir. Günü veya teknisyeni sahip ya da yönetici değiştirebilir.
+3. Atanan teknisyene haber gider. Teknisyen **Yeniden planla** ile aynı gün için yeni bir saat girebilir (örneğin 16:30). Günü veya teknisyeni sahip ya da yönetici değiştirebilir.
 
 ## İşi yapmak
 1. Teknisyen **Ana iş süreçleri** altında **Bugünkü işlerim**'i açar, işi açar ve **Başla**'ya tıklar.
-2. **Parça ekle**'ye basıp ürün kodunu ve miktarı girin. Garantideki parça için de liste fiyatı ve satış KDV oranı kayıtlı olmalıdır. Bu durumda **Müşteriye yansıtılır** işaretini kaldırın.
+2. **Parça ekle**'ye basıp ürün kodunu ve miktarı girin. Garanti kapsamında da eksikse fiyatı ve satış KDV kodunu girin. Bu durumda **Müşteriye yansıtılır** işaretini kaldırın.
 3. **İşçilik ekle**'ye basın. Yapılan işi, çeyrek saatlik adımlarla süreyi, saat ücretini ve **KDV oranı** alanını doldurun.
 4. Ne yapıldığını bir notla yazıp **Tamamla**'ya tıklayın. Parçalar işin stoktaki yerinden, örneğin teknisyenin aracından düşer ve iş kalıcı olarak biter.
 
