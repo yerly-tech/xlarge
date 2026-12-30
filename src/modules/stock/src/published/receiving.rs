@@ -455,8 +455,9 @@ pub async fn come_back(
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(product) AS product, qty FROM stock_move
-             WHERE product IN $products.map(|$id| type::record('product', $id))
+            "LET $sold = $products.map(|$id| type::record('product', $id));
+             SELECT record::id(product) AS product, qty FROM stock_move
+             WHERE product IN $sold
                AND reference = $reference AND reason = 'return' AND qty > 0dec
                AND location.kind = 'internal'{READ_AND}"
         ))
@@ -465,8 +466,9 @@ pub async fn come_back(
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
+        .and_then(|response| response.check())
         .map_err(AppError::from)?;
-    let rows: Vec<Back> = response.take(0).map_err(AppError::from)?;
+    let rows: Vec<Back> = response.take(1).map_err(AppError::from)?;
     let mut back = std::collections::HashMap::new();
     for row in rows {
         *back.entry(row.product).or_insert(Decimal::ZERO) += row.qty;

@@ -401,7 +401,11 @@ fn back(sale: &Sale, sku: String, qty: Decimal) -> xlarge_module_stock::publishe
 
 /// The books' names for the three halves of a sale's reversal.
 fn books_back(id: &str) -> [String; 3] {
-    ["cash", "card", "transfer"].map(|half| format!("pos_sale:{id}:{half}_back"))
+    [
+        format!("pos_sale:{id}:cash_back"),
+        format!("pos_sale:{id}:card_back"),
+        format!("pos_sale:{id}:transfer_back"),
+    ]
 }
 
 /// What a reversal the version before stopped half way still owes, or none
