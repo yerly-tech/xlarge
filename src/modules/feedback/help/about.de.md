@@ -16,7 +16,7 @@ Ein **Vorschlag** wird mit Ihrem Namen oder ohne gesendet. Eine **Umfrage** sind
 5. Alle beantworten eine offene Umfrage einmal auf ihrem Bildschirm. Ihre Ergebnisse sieht eine Führungskraft, sobald fünf geantwortet haben.
 
 ## Gut zu wissen
-- Ein anonymer Vorschlag erscheint nicht in Ihrer eigenen Liste. Sie erhalten dazu keine Nachrichten.
+- Ein Vorschlag ohne Namen erscheint nicht in Ihrer eigenen Liste. Sie erhalten dazu keine Nachrichten.
 - Umfrageantworten werden ohne Namen gespeichert. Die Teilnahme wird getrennt erfasst, damit jede Person nur einmal antwortet.
 - Eine Umfrage hat höchstens zwölf Fragen. Eine Führungskraft oder der Inhaber kann sie mit **Schließen** sofort beenden. Die Antworten bleiben erhalten.
 - Mitarbeiterumfragen haben keinen öffentlichen Link. Öffentliche Umfragen nehmen täglich bis zu vierzig Antworten an. Sie können hier noch keine anlegen.

@@ -11,7 +11,7 @@ Sayacı **Elektrik (kWh)**, **Doğalgaz (m³)** ya da **Su (m³)** sayan cihaz b
 ## Nasıl yapılır
 1. Sayacı **Cihazlar** ekranında cihaz olarak ekleyin. Listeden açıp **Sayaç birimi** alanına tıklayın ve birimi seçin.
 2. Cihazın ekranında **Okuma kaydet**'e basın. Değer önceki okumadan düşük olamaz.
-3. **Ana iş süreçleri** altında **Enerji**'yi açın. Elektrik, doğal gaz ya da suyu seçip **Göster**'e basın. Tabloda her sayacın son değeri ve bu ayki tüketimi, grafikte on iki ayın toplam tüketimi görünür.
+3. **Ana iş süreçleri** altında **Enerji**'yi açın. Elektrik, doğalgaz ya da suyu seçip **Göster**'e basın. Tabloda her sayacın son değeri ve bu ayki tüketimi, grafikte on iki ayın toplam tüketimi görünür.
 
 ## Bilmekte yarar var
 - Geçerli iki ardışık okuma arasındaki fark, son okumanın yapıldığı ayın tüketimine eklenir.

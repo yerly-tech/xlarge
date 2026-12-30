@@ -6,7 +6,7 @@ title = "Departman eklemek ve kapatmak"
 screens = ["departments.list", "departments.form", "departments.department", "departments.closed"]
 asks = ["departman eklemek", "departman kodunu değiştirebilir miyim", "departman kapatmak"]
 +++
-Departmanlar kalite, üretim veya laboratuvar gibi şirket bölümleridir.
+Departmanlar kalite, üretim veya laboratuvar gibi bölümlerdir.
 
 ## Nasıl yapılır
 1. Menüde **Kurumsal** altında **Departmanlar**'ı açın ve **Departman ekle**'ye basın.

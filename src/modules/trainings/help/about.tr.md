@@ -10,7 +10,7 @@ asks = ["birinin eğitimi bitirdiğini kaydet", "kimin sertifikası yakında bit
 
 ## Nasıl yapılır
 1. Yönetici veya çalışma alanı sahibi **Kurumsal** altında **Eğitim kataloğu**'nu açıp **Eğitim ekle**'ye basabilir. **Kod**, **Başlık** ve **Tür** girin. Biliyorsanız **Saat** bilgisini ekleyin. Süresizse **Geçerlilik (ay)** kutusunu boş bırakın.
-2. **Eğitimler ve sertifikalar** altında **Eğitim ya da sertifika kaydet**'e basın. **Kişi** seçin. **Eğitim** seçin veya **Sertifika (eğitim değil)** kutusuna belge adını yazın. **Tamamlandı** tarihini girip varsa **Sertifika dosyası** ekleyin. Başka tarih girmezseniz bitiş tarihi eğitimin geçerlilik süresine göre belirlenir.
+2. **Eğitimler ve sertifikalar** altında **Eğitim ya da sertifika kaydet**'e basın. **Kişi** seçin. **Eğitim** seçin veya **Sertifika (eğitim değil)** kutusuna sertifikanın adını yazın. **Tamamlandı** tarihini girip varsa **Sertifika dosyası** ekleyin. Başka tarih girmezseniz bitiş tarihi eğitimin geçerlilik süresine göre belirlenir.
 3. **Durum** listeyi **30 gün içinde bitiyor**, **Süresi doldu** ya da **Geçerli** olanlara daraltır.
 4. Yönetici veya çalışma alanı sahibi **Rozetler** altında **Rozet ekle** ve **Rozet ver** düğmelerini kullanabilir.
 

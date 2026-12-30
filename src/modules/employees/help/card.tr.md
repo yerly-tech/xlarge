@@ -21,4 +21,4 @@ asks = ["yeni işe başlayan personeli kaydetmek", "çalışanın amirini belirl
 - Pozisyon kodu büyük harfle yazılır, tektir ve sonradan değişmez. Yeni bir çalışma alanında hazır pozisyonlar bulunur.
 - Kart ve pozisyon silinmez.
 - Kartın altında **Ona bağlı çalışanlar** ve kartta kimin neyi ne zaman değiştirdiği görünür. **Kurumsal** altındaki **Organizasyon şeması** herkesi bir ağaç olarak gösterir.
-- Sahip **Personel ayarları** altında açtıysa **Ayrıldı olarak işaretle** önce ikinci bir yöneticiye sorar; kayıt ancak o onaylayınca arşivlenir.
+- Sahip ayarlardan açtıysa **Ayrıldı olarak işaretle** önce ikinci bir yöneticiye sorar; kayıt ancak o onaylayınca arşivlenir.
