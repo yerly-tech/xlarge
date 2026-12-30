@@ -1003,11 +1003,12 @@ fn a_backup_that_does_not_get_into_place_removes_no_older_one() {
         (held, Ok(taken))
     };
     let (held, taken) = write();
-    take::publish(&plan, &part, held, taken, |folder, _| {
+    let error = take::publish(&plan, &part, held, taken, |folder, _| {
         assert_eq!(folder, part);
         Err(Error::Plan("stopped".into()))
     })
     .expect_err("stopped");
+    assert!(matches!(error, Error::Plan(_)), "{error}");
     assert!(!part.exists() && !plan.folder.exists());
     assert!(request.backup_dir.join(&old[0]).is_dir());
     let (held, taken) = write();
