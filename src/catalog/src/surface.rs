@@ -35,6 +35,9 @@ pub const OWN_FIELDS_KEY: &str = "custom";
 pub const RECORD_ACTIVITIES: &str = "record_activities";
 pub const RECORD_ACTIVITIES_LIST: &str = "record_activities_list";
 pub const RECORD_ACTIVITIES_KEY: &str = "recordActivities";
+/// A form, a button or a detail that only the owner of the workspace works
+/// (`docs/module-contract.md`). The door asks it; a client never hears of it.
+pub const OWNER_ONLY: &str = "owner_only";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct SurfaceDef {
@@ -328,6 +331,12 @@ impl SurfaceDef {
                         Some(toml::Value::String(k)) if k == crate::input::RECORD
                     );
                 for (key, value) in &def.properties {
+                    // Whose control it is, the door settles before a screen is
+                    // sent (`owner_only`): a client is not told of a question
+                    // it cannot answer.
+                    if key == OWNER_ONLY {
+                        continue;
+                    }
                     // `group`, `card` and the rest name a key of the row, which
                     // arrives camel case. `move` is an action and `group_prefix`
                     // is a dictionary code, so neither is translated: that would
