@@ -349,6 +349,50 @@ async fn an_incident_is_investigated_one_step_at_a_time_and_closed_when_its_jobs
     )
     .await?;
     assert!(looking.investigating);
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/incident.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    let check = |item: &xlarge_module_ohs::model::Incident, causes: bool, add: bool| {
+        let data = serde_json::json!({"incident":item});
+        for (button, allowed) in [("causes", causes), ("add_action", add)] {
+            assert_eq!(
+                data.pointer(control(button)["when"].as_str().expect("visibility")),
+                Some(&serde_json::json!(allowed)),
+                "{button}"
+            );
+        }
+    };
+    let other = signed_in(
+        &ready.db,
+        &ready.handle,
+        "acme",
+        "writer@example.com",
+        Role::Operator,
+    )
+    .await?;
+    check(&incidents::incident(&other, &id).await?, false, false);
+    check(&looking, true, false);
+    xlarge_platform::entitlement::revoke(&ready.db, "acme", "work_orders").await?;
+    let without = signed_in(
+        &ready.db,
+        &ready.handle,
+        "acme",
+        "supervisor@example.com",
+        Role::Manager,
+    )
+    .await?;
+    check(&incidents::incident(&without, &id).await?, true, false);
+    xlarge_platform::entitlement::grant(&ready.db, "acme", "work_orders", None, None).await?;
+
     assert!(
         told(&ready.handle, ready.other_manager.actor())
             .await?
@@ -376,6 +420,10 @@ async fn an_incident_is_investigated_one_step_at_a_time_and_closed_when_its_jobs
     )
     .await?;
     assert!(acting.in_actions);
+    check(&acting, false, true);
+    check(&incidents::incident(&without, &id).await?, false, false);
+    check(&incidents::incident(&other, &id).await?, false, false);
+
     for title in ["Anti-slip mats on ramp 2", "Wrap pallets twice"] {
         incidents::add_action(
             &ready.other_manager,
@@ -464,6 +512,35 @@ async fn an_incident_is_investigated_one_step_at_a_time_and_closed_when_its_jobs
     )
     .await?;
     assert!(again.investigating);
+
+    // The assigned investigator need not be a manager.
+    let mut second = a_near_miss(None);
+    second.occurred_at = "2026-10-14T08:30".into();
+    let second = incidents::report(&ready.staff, second).await?;
+    let assigned = incidents::investigate(
+        &ready.manager,
+        Investigating {
+            id: second.listed.id.clone(),
+            version: second.listed.version,
+            investigator: "writer@example.com".into(),
+        },
+    )
+    .await?;
+    check(
+        &incidents::incident(&other, &assigned.listed.id).await?,
+        true,
+        false,
+    );
+    let acting = incidents::to_actions(
+        &other,
+        Causing {
+            id: assigned.listed.id.clone(),
+            version: assigned.listed.version,
+            causes: "Wet floor".into(),
+        },
+    )
+    .await?;
+    check(&acting, false, true);
     Ok(())
 }
 
@@ -493,6 +570,37 @@ async fn a_risk_is_scored_banded_reviewed_and_rung_a_week_before_once() -> Resul
         (risk.listed.score_after, risk.listed.band_after.as_str()),
         (4, "low")
     );
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/risk.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    let other = signed_in(
+        &ready.db,
+        &ready.handle,
+        "acme",
+        "writer@example.com",
+        Role::Operator,
+    )
+    .await?;
+    for (ctx, allowed) in [
+        (&other, false),
+        (&ready.manager, true),
+        (&ready.other_manager, true),
+    ] {
+        let data = serde_json::json!({"risk":risks::risk(ctx,&risk.listed.row.id).await?});
+        assert_eq!(
+            data.pointer(control("review")["when"].as_str().expect("visibility")),
+            Some(&serde_json::json!(allowed))
+        );
+    }
     assert_eq!(risk.listed.row.next_review, "2026-11-14");
     assert_eq!(risks::band(12), "medium");
     let mut bad = NewRisk {
@@ -568,6 +676,8 @@ async fn a_risk_is_scored_banded_reviewed_and_rung_a_week_before_once() -> Resul
         .await,
         "ohs.not_yours",
     );
+    let archived = risks::set_archived(&ready.manager, &risk.listed.row.id, true).await?;
+    assert!(!archived.may_review);
     Ok(())
 }
 

@@ -6,7 +6,7 @@ title = "Toplantılar: kayıt, tutanak ve aksiyonlar"
 screens = ["meetings.list", "meetings.meeting", "meetings.actions", "meetings.action"]
 asks = ["bir toplantı planla", "toplantının tutanağını yaz", "birine aksiyon ver", "toplantılardan bana kalan işler neler"]
 +++
-Toplantıya numara verilir (TOP-2026-0001) ve iptal edilmedikçe takvimde görünür. Toplantıyı düzenleyen kişi veya bir yönetici toplantıyı değiştirebilir, davet gönderebilir ve aksiyon verebilir.
+Toplantıya numara verilir (TOP-2026-0001) ve iptal edilmedikçe takvimde görünür. Düzenleyen veya yönetici, planlanan toplantının davetlerini değiştirebilir ve toplantı iptal edilmedikçe aksiyon ekleyebilir.
 
 ## Nasıl yapılır
 1. **Kurumsal** grubunda **Toplantılar**'ı açıp **Yeni toplantı**'ya basın. **Başlık**, **Başlangıç**, **Yer** ve **Gündem** bilgilerini girin. **Bitiş** belirtmezseniz toplantı bir saat sürer.

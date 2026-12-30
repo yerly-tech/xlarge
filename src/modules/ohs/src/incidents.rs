@@ -218,19 +218,20 @@ pub async fn incident(ctx: &Ctx, id: &str) -> Result<Incident> {
         Vec::new()
     };
     let admin = is_admin(ctx);
-    let investigator = row.investigator.is_some()
-        && xlarge_platform::identity::get_by_id(handle, ctx.actor())
-            .await
-            .is_ok_and(|me| Some(me.email) == row.investigator);
+    let worker = may_work(ctx, &row).await.is_ok();
+    let investigating = in_state(&row, INVESTIGATING).is_ok();
+    let in_actions = in_state(&row, ACTIONS).is_ok();
     let state = row.state.clone();
     Ok(Incident {
         reported: state == "reported",
-        investigating: state == "investigating",
-        in_actions: state == "actions",
+        investigating,
+        in_actions,
         closed: state == "closed",
         may_investigate: admin && state == "reported",
-        may_work: (admin || investigator) && matches!(state.as_str(), "investigating" | "actions"),
-        may_close: admin && state == "actions",
+        may_work: worker && (investigating || in_actions),
+        may_write_causes: worker && investigating,
+        may_add_action: worker && action_ready(ctx, &row).is_ok(),
+        may_close: admin && in_actions,
         may_reopen: admin && state == "closed",
         health_reader: reader,
         no_health_readers,
@@ -459,9 +460,7 @@ async fn step(
     if was.version != at.version {
         return Err(stale(&at.id));
     }
-    if was.state != from {
-        return Err(AppError::new("ohs.not_now").on_field("state"));
-    }
+    in_state(&was, from)?;
     handle
         .guarded(format!(
             "LET $moved = (UPDATE type::record('ohs_incident', $id) SET state = $to, {set},
@@ -510,8 +509,27 @@ pub async fn investigate(ctx: &Ctx, input: Investigating) -> Result<Incident> {
     incident(ctx, &now.id).await
 }
 
-fn may_work(ctx: &Ctx, row: &IncidentRow, me: &str) -> Result<()> {
-    if is_admin(ctx) || row.investigator.as_deref() == Some(me) {
+const INVESTIGATING: &str = "investigating";
+const ACTIONS: &str = "actions";
+
+fn in_state(was: &IncidentRow, from: &str) -> Result<()> {
+    if was.state != from {
+        return Err(AppError::new("ohs.not_now").on_field("state"));
+    }
+    Ok(())
+}
+
+fn action_ready(ctx: &Ctx, was: &IncidentRow) -> Result<()> {
+    in_state(was, ACTIONS)?;
+    if !ctx.workspace_has("work_orders") {
+        return Err(AppError::new("ohs.no_work_orders"));
+    }
+    Ok(())
+}
+
+async fn may_work(ctx: &Ctx, row: &IncidentRow) -> Result<()> {
+    let me = my_email(ctx).await?;
+    if is_admin(ctx) || row.investigator.as_deref() == Some(&me) {
         Ok(())
     } else {
         Err(AppError::forbidden("ohs.not_yours"))
@@ -529,7 +547,7 @@ async fn my_email(ctx: &Ctx) -> Result<String> {
 /// Its causes written, by its investigator or a manager: on to its actions.
 pub async fn to_actions(ctx: &Ctx, input: Causing) -> Result<Incident> {
     let was = row(ctx.handle(), &input.id).await?;
-    may_work(ctx, &was, &my_email(ctx).await?)?;
+    may_work(ctx, &was).await?;
     let causes = tidy(Some(input.causes))
         .ok_or_else(|| AppError::new("ohs.causes_needed").on_field("causes"))?;
     let now = step(
@@ -538,8 +556,8 @@ pub async fn to_actions(ctx: &Ctx, input: Causing) -> Result<Incident> {
             id: input.id,
             version: input.version,
         },
-        "investigating",
-        "actions",
+        INVESTIGATING,
+        ACTIONS,
         "causes = $said",
         Some(causes),
         None,
@@ -553,13 +571,8 @@ pub async fn to_actions(ctx: &Ctx, input: Causing) -> Result<Incident> {
 pub async fn add_action(ctx: &Ctx, input: NewAction) -> Result<Incident> {
     let handle = ctx.handle();
     let was = row(handle, &input.id).await?;
-    may_work(ctx, &was, &my_email(ctx).await?)?;
-    if was.state != "actions" {
-        return Err(AppError::new("ohs.not_now").on_field("state"));
-    }
-    if !ctx.workspace_has("work_orders") {
-        return Err(AppError::new("ohs.no_work_orders"));
-    }
+    may_work(ctx, &was).await?;
+    action_ready(ctx, &was)?;
     let title = tidy(Some(input.title))
         .ok_or_else(|| AppError::new("ohs.title_needed").on_field("title"))?;
     let kind = tidy(input.kind).unwrap_or_else(|| "general".into());

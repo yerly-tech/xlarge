@@ -28,7 +28,7 @@ icon = "user-check"
 title = "meetings.action.invite"
 submit = "meetings.invite"
 submit_label = "meetings.action.invite"
-when = "/meeting/planned"
+when = "/meeting/mayPlan"
 after = "screen:meetings.meeting"
 
 [[components]]
@@ -52,7 +52,7 @@ icon = "user-x"
 title = "meetings.action.uninvite"
 submit = "meetings.uninvite"
 submit_label = "meetings.action.uninvite"
-when = "/meeting/planned"
+when = "/meeting/mayUninvite"
 after = "screen:meetings.meeting"
 
 [[components]]
@@ -62,7 +62,7 @@ parent = "uninvite"
 field = "person"
 label = "meetings.field.person"
 input = "choice"
-options_at = "/meeting/attendees"
+options_at = "/meeting/removable"
 show = "email"
 value = "email"
 checks = ["required"]
@@ -76,7 +76,7 @@ icon = "list-checks"
 title = "meetings.action.add_action"
 submit = "meetings.add_action"
 submit_label = "meetings.action.add_action"
-when = "/meeting/open"
+when = "/meeting/mayAddAction"
 after = "screen:meetings.meeting"
 
 [[components]]
@@ -120,7 +120,7 @@ title = "meetings.action.hold"
 submit = "meetings.hold"
 submit_label = "meetings.action.hold"
 version = "/meeting/version"
-when = "/meeting/planned"
+when = "/meeting/mayPlan"
 after = "screen:meetings.meeting"
 
 [[components]]
@@ -143,7 +143,7 @@ title = "meetings.action.cancel"
 submit = "meetings.cancel"
 submit_label = "meetings.action.cancel"
 version = "/meeting/version"
-when = "/meeting/planned"
+when = "/meeting/mayPlan"
 after = "screen:meetings.meeting"
 
 [[components]]
@@ -161,15 +161,55 @@ id = "details"
 type = "Detail"
 parent = "root"
 record = "/meeting"
-update = "meetings.update"
 rows = [
   { field = "code", label = "meetings.field.code" },
-  { field = "place", label = "meetings.field.place", edit = { input = "text", example = "meetings.example.place" } },
   { field = "organiserEmail", label = "meetings.field.organiser", enum_prefix = "" },
-  { field = "agenda", label = "meetings.field.agenda", edit = { input = "note", example = "meetings.example.agenda" } },
-  { field = "minutes", label = "meetings.field.minutes", edit = { input = "note", example = "meetings.example.minutes" } },
   { field = "reason", label = "meetings.field.reason" },
   { field = "openActions", label = "meetings.field.open_actions", format = "number" },
+]
+
+[[components]]
+id = "plans"
+type = "Detail"
+parent = "root"
+record = "/meeting"
+when = "/meeting/mayPlan"
+update = "meetings.update"
+rows = [
+  { field = "place", label = "meetings.field.place", edit = { input = "text", example = "meetings.example.place" } },
+  { field = "agenda", label = "meetings.field.agenda", edit = { input = "note", example = "meetings.example.agenda" } },
+]
+
+[[components]]
+id = "plans_read"
+type = "Detail"
+parent = "root"
+record = "/meeting"
+unless = "/meeting/mayPlan"
+rows = [
+  { field = "place", label = "meetings.field.place" },
+  { field = "agenda", label = "meetings.field.agenda" },
+]
+
+[[components]]
+id = "minutes"
+type = "Detail"
+parent = "root"
+record = "/meeting"
+when = "/meeting/mayAddAction"
+update = "meetings.update"
+rows = [
+  { field = "minutes", label = "meetings.field.minutes", edit = { input = "note", example = "meetings.example.minutes" } },
+]
+
+[[components]]
+id = "minutes_read"
+type = "Detail"
+parent = "root"
+record = "/meeting"
+unless = "/meeting/mayAddAction"
+rows = [
+  { field = "minutes", label = "meetings.field.minutes" },
 ]
 
 [[components]]

@@ -16,4 +16,4 @@ An **announcement** is a **Title** and a **Text** **For** everybody, a departmen
 ## Good to know
 - Each person sees the announcements for everybody, for their department and for their teams.
 - Opening one the first time marks it read, once.
-- The author, a manager or the owner can change **Pinned**. To correct the text or dates, use **Withdraw** and post a new announcement.
+- The author, a manager or the owner can change **Pinned** until withdrawal. To correct the text or dates, use **Withdraw** and post a new announcement.

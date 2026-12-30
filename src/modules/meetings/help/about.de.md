@@ -6,7 +6,7 @@ title = "Besprechungen: Verzeichnis, Protokoll und Aufgaben"
 screens = ["meetings.list", "meetings.meeting", "meetings.actions", "meetings.action"]
 asks = ["eine Besprechung planen", "das Protokoll einer Besprechung schreiben", "jemandem eine Aufgabe geben", "was habe ich aus Besprechungen noch zu tun"]
 +++
-Eine Besprechung hat eine Nummer (TOP-2026-0001) und steht bis zu einer Absage im Kalender. Wer sie organisiert oder eine Führungsposition hat, kann sie ändern, Personen einladen und Aufgaben vergeben.
+Eine Besprechung hat eine Nummer (TOP-2026-0001) und steht bis zu einer Absage im Kalender. Organisatoren und Führungskräfte können bei geplanten Besprechungen Einladungen ändern und bis zur Absage Aufgaben vergeben.
 
 ## So geht es
 1. Öffnen Sie **Besprechungen** in der Gruppe **Organisation** und klicken Sie auf **Neue Besprechung**: **Titel**, **Beginn** (eine Stunde lang, solange Sie kein **Ende** angeben), **Ort** und **Tagesordnung**.

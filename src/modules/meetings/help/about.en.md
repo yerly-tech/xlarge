@@ -6,7 +6,7 @@ title = "Meetings: the register, the minutes and the action items"
 screens = ["meetings.list", "meetings.meeting", "meetings.actions", "meetings.action"]
 asks = ["plan a meeting", "write the minutes of a meeting", "give somebody an action item", "what do I still have to do from meetings"]
 +++
-A meeting has a number (TOP-2026-0001) and appears on the calendar unless cancelled. The organiser or a manager can change it, invite people and assign action items.
+A meeting has a number (TOP-2026-0001) and appears on the calendar unless cancelled. The organiser or a manager can change invitations while the meeting is planned and add action items until cancellation.
 
 ## How to do it
 1. Open **Meetings** in the **Organisation** group and press **New meeting**: a **Title**, when it **Starts** (an hour long unless you say when it **Ends**), **Where** and the **Agenda**.

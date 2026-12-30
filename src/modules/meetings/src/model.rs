@@ -76,6 +76,10 @@ pub struct Meeting {
     /// "2026-10-20 09:30 – 11:00", for the card.
     pub when: String,
     pub attendees: Vec<Attendee>,
+    pub removable: Vec<Attendee>,
+    pub may_plan: bool,
+    pub may_uninvite: bool,
+    pub may_add_action: bool,
     /// Not `rows`: an answer with rows is read as a list.
     #[serde(rename = "items")]
     pub actions: Vec<ActionItem>,

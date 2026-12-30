@@ -11,9 +11,9 @@ Anybody who signs in reports an **incident** — an injury, a near miss or damag
 ## How to do it
 1. Open **Report an incident** in the **Daily work** group and press **Report**: what kind, **When**, the **Department** and **Where**, **What happened**, and, if somebody was hurt, **Who was hurt** and **The injury**, with a photo. It is numbered like ISG-2026-0001 and the managers are told.
 2. A manager opens it in **Incidents** (the **Quality** group) and presses **Start the investigation**, naming who investigates.
-3. The investigator or a manager chooses **Write the causes**. If the business uses work orders, **Add an action** opens one for each action. Assigning a person is optional.
+3. The investigator or a manager chooses **Write the causes**. With Work orders enabled, they can then choose **Add an action**. Assigning a person is optional.
 4. When every action's work order is closed or cancelled, a manager presses **Close**. **Reopen** brings it back, with a reason.
-5. In **Risk register**, a manager or the owner uses **New risk** to rate likelihood and severity from 1 to 5 before and after controls. The risk owner or a manager can press **Review** to record the review and set the next date.
+5. In **Risk register**, a manager or the owner uses **New risk** to rate likelihood and severity from 1 to 5 before and after controls. For an active risk, its owner or a manager can press **Review** to record the review and set the next date.
 
 ## Good to know
 - Who was hurt and how is health data. Only the **health readers** see it. Only the owner can add or remove people in **Health readers** (the **System** group). A manager does not see it, nor does the owner unless they name themself. Every name added or taken off is kept in the record of changes; the record never holds anybody's injury, only the incident's number.

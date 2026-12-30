@@ -11,9 +11,9 @@ Giriş yapan herkes bir **olay** bildirir — yaralanmalı kaza, ramak kala ya d
 ## Nasıl yapılır
 1. **Ana iş süreçleri** grubundan **Olay bildir**'i açın ve **Bildir**'e basın: türü, **Ne zaman**, **Bölüm** ve **Nerede**, **Ne oldu**, biri yaralandıysa **Kim yaralandı** ve **Yaralanma**, bir fotoğrafla. ISG-2026-0001 gibi numaralanır ve yöneticilere haber verilir.
 2. Bir yönetici onu **İş kazaları ve olaylar**'da (**Kalite** grubu) açar ve inceleyeni seçerek **İncelemeyi başlat**'a basar.
-3. İnceleyen kişi veya yönetici **Nedenleri yaz**'ı seçer. İş emirleri kullanılıyorsa **Aksiyon ekle** ile her aksiyon için bir iş emri açılır. Kişi atamak isteğe bağlıdır.
+3. İnceleyen kişi veya yönetici **Nedenleri yaz**'ı seçer. İş emirleri açıksa ardından **Aksiyon ekle** ile iş emri açabilirler. Kişi atamak isteğe bağlıdır.
 4. Her aksiyonun iş emri kapanınca ya da iptal edilince yönetici **Kapat**'a basar. **Yeniden aç** bir nedenle geri açar.
-5. Yönetici veya çalışma alanı sahibi **Risk değerlendirmesi** ekranında **Yeni risk** ile önlem öncesi ve sonrası olasılık ve şiddeti 1–5 arasında puanlar. Risk sorumlusu veya yönetici **Gözden geçir** ile incelemeyi kaydedip sonraki tarihi belirler.
+5. Yönetici veya çalışma alanı sahibi **Risk değerlendirmesi** ekranında **Yeni risk** ile önlem öncesi ve sonrası olasılık ve şiddeti 1–5 arasında puanlar. Arşivlenmemiş risklerde sorumlu veya yönetici **Gözden geçir** ile incelemeyi kaydedip sonraki tarihi belirler.
 
 ## Bilmekte yarar var
 - Kimin nasıl yaralandığı sağlık verisidir. Onu yalnız **sağlık verisi okuyucuları** görür. **Sağlık verisi okuyucuları** listesine (**Sistem** grubu) yalnızca sahip kişi ekleyebilir veya listeden kişi çıkarabilir. Yönetici görmez; sahip de kendini eklemedikçe görmez. Her ekleme ve çıkarma değişiklik kaydında tutulur; kayıt kimsenin yaralanmasını değil, yalnız olayın numarasını tutar.

@@ -244,7 +244,17 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&register::action(&ctx, &at.id).await?)
+                    let item = register::action(&ctx, &at.id).await?;
+                    let mut answer = out(&item)?;
+                    let may_move = register::may_move(&ctx, &item.row).await.is_ok();
+                    let may_delete = item.open
+                        && register::row(ctx.handle(), &item.row.meeting)
+                            .await
+                            .is_ok_and(|meeting| register::may_change(&ctx, &meeting).is_ok());
+                    answer["mayClose"] = (item.open && may_move).into();
+                    answer["mayReopen"] = (item.closed && may_move).into();
+                    answer["mayDelete"] = may_delete.into();
+                    Ok(answer)
                 })
             },
         },

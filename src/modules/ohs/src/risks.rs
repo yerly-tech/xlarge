@@ -108,6 +108,17 @@ pub async fn row(handle: &Handle, id: &str) -> Result<RiskRow> {
     one.ok_or_else(|| AppError::not_found("ohs.no_such_risk").with("id", id))
 }
 
+async fn may_review(ctx: &Ctx, was: &RiskRow) -> Result<()> {
+    let me = xlarge_platform::identity::get_by_id(ctx.handle(), ctx.actor()).await?;
+    if me.email != was.owner && !crate::incidents::is_admin(ctx) {
+        return Err(AppError::forbidden("ohs.not_yours"));
+    }
+    if was.archived {
+        return Err(AppError::new("ohs.archived").on_field("state"));
+    }
+    Ok(())
+}
+
 /// One risk, with its reviews newest first.
 pub async fn risk(ctx: &Ctx, id: &str) -> Result<Risk> {
     let row = row(ctx.handle(), id).await?;
@@ -123,6 +134,7 @@ pub async fn risk(ctx: &Ctx, id: &str) -> Result<Risk> {
         .map_err(AppError::from)?;
     let reviews: Vec<Review> = found.take(0).map_err(AppError::from)?;
     Ok(Risk {
+        may_review: may_review(ctx, &row).await.is_ok(),
         listed: listed(row, &today(ctx)),
         reviews,
     })
@@ -307,13 +319,7 @@ pub async fn update(ctx: &Ctx, change: RiskChange) -> Result<Risk> {
 pub async fn review(ctx: &Ctx, input: Reviewing) -> Result<Risk> {
     let handle = ctx.handle();
     let was = row(handle, &input.id).await?;
-    let me = xlarge_platform::identity::get_by_id(handle, ctx.actor()).await?;
-    if me.email != was.owner && !crate::incidents::is_admin(ctx) {
-        return Err(AppError::forbidden("ohs.not_yours"));
-    }
-    if was.archived {
-        return Err(AppError::new("ohs.archived").on_field("state"));
-    }
+    may_review(ctx, &was).await?;
     if was.version != input.version {
         return Err(AppError::new("ohs.stale").on_field("version"));
     }

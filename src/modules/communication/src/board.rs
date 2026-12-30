@@ -290,12 +290,12 @@ async fn for_whom(ctx: &Ctx, row: &AnnouncementRow) -> Result<Option<String>> {
 async fn shown(ctx: &Ctx, row: AnnouncementRow, read: bool) -> Result<Announcement> {
     let standing = standing(&row, &today(ctx));
     let mine = row.written_by == ctx.actor();
-    let may = mine || is_admin(ctx);
+    let may = may_change(ctx, &row).is_ok();
     Ok(Announcement {
         for_whom: for_whom(ctx, &row).await?,
         read,
         may_change: may && standing == "coming",
-        may_withdraw: may && standing != "withdrawn",
+        may_withdraw: may && not_withdrawn(&standing).is_ok(),
         mine,
         standing,
         row,
@@ -594,6 +594,13 @@ fn may_change(ctx: &Ctx, row: &AnnouncementRow) -> Result<()> {
     }
 }
 
+fn not_withdrawn(standing: &str) -> Result<()> {
+    if standing == "withdrawn" {
+        return Err(AppError::new("communication.withdrawn").on_field("pinned"));
+    }
+    Ok(())
+}
+
 /// Its words and days before its first day, or its pin while it runs, at
 /// the version read; who wrote it never changes (923).
 pub async fn update(ctx: &Ctx, change: Change) -> Result<Announcement> {
@@ -607,9 +614,7 @@ pub async fn update(ctx: &Ctx, change: Change) -> Result<Announcement> {
     if words && standing != "coming" {
         return Err(AppError::new("communication.begun").on_field("fromOn"));
     }
-    if standing == "withdrawn" {
-        return Err(AppError::new("communication.withdrawn").on_field("pinned"));
-    }
+    not_withdrawn(&standing)?;
     let title = change
         .title
         .as_deref()
