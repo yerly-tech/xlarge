@@ -24,6 +24,6 @@ Produkte sind das, was der Arbeitsbereich einkauft, verkauft, auf Lager hält od
 - Sobald ein Produkt im Lager bewegt wurde, lässt sich seine Einheit nicht mehr ändern, und es kann keine Dienstleistung werden.
 - **Abrechnung** ist die bestellte Menge, bis Sie die gelieferte Menge wählen. Die Rechnung nimmt dann nur, was geliefert wurde.
 - **Website-Beschreibung** ist der Text, den der Shop zeigt.
-- Ein Produkt wird nie gelöscht: **Archivieren** nimmt es aus dem Gebrauch, **Wiederherstellen** holt es zurück.
+- **Archivieren** nimmt ein Produkt aus dem Gebrauch. Das Produkt wird nie gelöscht. Markieren Sie **Archiviert**, suchen Sie das Produkt und wählen Sie auf der Karte **Wiederherstellen**.
 - Wenn Sie das Verkaufsmodul nutzen, geben Sie auf der Karte **Verkäufe** Listenpreis und MwSt.-Satz ein. Mit dem Bestandsmodul können Sie unter **Bestand** den Meldebestand eintragen.
 - Schlagwörter, Alternativen und Zubehör können Sie hier noch nicht zuweisen.

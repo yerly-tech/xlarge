@@ -23,6 +23,25 @@ label = "employees.action.create"
 action = "screen:employees.form"
 
 [[components]]
+id = "filter"
+type = "Form"
+parent = "root"
+when = "/employees.tags/0/id"
+filters = "table"
+submit_label = "list.search"
+
+[[components]]
+id = "tag"
+type = "Field"
+parent = "filter"
+field = "tag"
+label = "employees.field.tag"
+input = "record"
+from = "employees.tags"
+show = "name"
+value = "id"
+
+[[components]]
 id = "table"
 type = "Table"
 parent = "root"

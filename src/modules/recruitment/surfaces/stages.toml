@@ -121,6 +121,7 @@ type = "Detail"
 parent = "keeping"
 record = "/settings"
 update = "recruitment.set_settings"
+owner_only = true
 rows = [
   { field = "keepDays", label = "recruitment.field.keep_days", format = "number", edit = { input = "number" } },
 ]

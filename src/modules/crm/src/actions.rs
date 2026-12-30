@@ -30,6 +30,38 @@ mod subjects;
 
 pub use subjects::SUBJECTS;
 
+fn with_unfinished<T: Serialize>(
+    card: &T,
+    items: &[crate::model::Activity],
+) -> Result<serde_json::Value> {
+    let mut answer = out(card)?;
+    let choices: Vec<_> = items
+        .iter()
+        .filter(|a| !a.done)
+        .map(|a| {
+            serde_json::json!({
+                "id": a.id,
+                "text": a.text,
+                "selection": format!("{}:{}", a.id, a.version),
+            })
+        })
+        .collect();
+    answer["unfinished"] = choices.into();
+    Ok(answer)
+}
+
+// A card sends the activity as one choice. Direct callers send both fields.
+fn selected_activity(mut input: serde_json::Value) -> Result<At> {
+    if input.get("version").is_none()
+        && let Some((id, version)) = input["id"].as_str().and_then(|v| v.rsplit_once(':'))
+        && let Ok(version) = version.parse::<i64>()
+    {
+        input["id"] = id.to_owned().into();
+        input["version"] = version.into();
+    }
+    read(input)
+}
+
 fn out<T: Serialize>(value: &T) -> Result<serde_json::Value> {
     serde_json::to_value(value).map_err(|_| AppError::internal("action.bad_output"))
 }

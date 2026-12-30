@@ -6,7 +6,7 @@ title = "Expenses: claims with their receipts, approved by another and paid"
 screens = ["expense.list", "expense.review", "expense.claim", "expense.line", "expense.categories", "expense.category"]
 asks = ["claim my taxi and hotel", "why can't I approve my own claim", "read a receipt for me", "where does an expense post"]
 +++
-An **expense claim** is what you paid for the business out of your own pocket in one month, asked back: each expense a day, a category, the amount paid with its VAT, a note and the receipt. Each company numbers its own, like MSR-2026-0001, and a claim goes from draft to waiting for approval, then approved, then paid.
+An expense claim is what you paid for the business out of your own pocket in one month, asked back: each expense a day, a category, the amount paid with its VAT, a note and the receipt. Each company numbers its own, like MSR-2026-0001, and a claim goes from draft to waiting for approval, then approved, then paid.
 
 ## How to do it
 1. Open **My expenses** in the **Account** group and press **New claim**. Say **What for** and the **Month**, and press **New claim**.
@@ -21,4 +21,4 @@ An **expense claim** is what you paid for the business out of your own pocket in
 - Approved, each category's expenses go to its own account (770 unless the owner or a manager changes it in **Expense categories**), the VAT to 191, and what is owed to you to 335. Paid, 335 is cleared against the account it was paid from. The entries reach the journal with the night's posting run.
 - Nothing is paid from here: **Record as paid** says the business paid, by the bank or in cash.
 - A claim is never deleted, and a paid one is kept as it is. A note on an expense is yours, and goes with your account if it is erased.
-- Before recording payment, the owner or a manager can use **Re-invoice to a customer** on an approved claim. First enter the product code under **Re-invoice product** for each category. Each expense uses the net amount and the product's sales VAT. Enter the customer code. XL adds the expenses to a confirmed, uninvoiced order. If several qualify, enter the order number. If the VAT is wrong, correct it on the order line before invoicing. If none qualify, XL creates a draft invoice. A second attempt is refused.
+- **Re-invoice to a customer** appears for the owner or a manager on an approved or paid claim until it has been added to an order or invoice. First enter the product code under **Re-invoice product** for each category. Each expense uses the net amount and the product's sales VAT. Enter the customer code. XL adds the expenses to a confirmed, uninvoiced order. If several qualify, enter the order number. If the VAT is wrong, correct it on the order line before invoicing. If none qualify, XL creates a draft invoice. A second attempt is refused.

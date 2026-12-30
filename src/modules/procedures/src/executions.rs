@@ -43,13 +43,22 @@ async fn steps(handle: &Handle, id: &str) -> Result<Vec<ExecutionStepRow>> {
     found.take(0).map_err(AppError::from)
 }
 
+fn another_person(ctx: &Ctx, execution: &ExecutionRow) -> bool {
+    execution.operator != ctx.actor()
+}
+
 pub async fn get(ctx: &Ctx, id: &str) -> Result<Execution> {
     let row = row(ctx.handle(), id).await?;
     let steps = steps(ctx.handle(), &row.id).await?;
+    let completed = row.state == "completed";
+    let reviewed = row.state == "reviewed";
+    let other = another_person(ctx, &row);
     Ok(Execution {
+        can_review: completed && other,
+        can_approve: reviewed && other,
         open: row.state == "in_progress",
-        completed: row.state == "completed",
-        reviewed: row.state == "reviewed",
+        completed,
+        reviewed,
         row,
         steps,
     })
@@ -142,7 +151,7 @@ pub async fn record(ctx: &Ctx, input: Recording) -> Result<Execution> {
     if current.row.state != "in_progress" {
         return Err(AppError::new("procedures.not_open").on_field("id"));
     }
-    if current.row.operator != ctx.actor() {
+    if another_person(ctx, &current.row) {
         return Err(AppError::new("procedures.not_the_operator").on_field("id"));
     }
     let Some(step) = current
@@ -194,7 +203,7 @@ async fn move_to(ctx: &Ctx, id: &str, from: &str, to: &str, by: &str) -> Result<
 
 pub async fn complete(ctx: &Ctx, id: &str) -> Result<Execution> {
     let current = get(ctx, id).await?;
-    if current.row.operator != ctx.actor() {
+    if another_person(ctx, &current.row) {
         return Err(AppError::new("procedures.not_the_operator").on_field("id"));
     }
     if current.steps.iter().any(|step| step.text.is_none()) {
@@ -205,7 +214,7 @@ pub async fn complete(ctx: &Ctx, id: &str) -> Result<Execution> {
 
 pub async fn review(ctx: &Ctx, id: &str) -> Result<Execution> {
     let current = row(ctx.handle(), id).await?;
-    if current.operator == ctx.actor() {
+    if !another_person(ctx, &current) {
         return Err(AppError::new("procedures.four_eyes").on_field("id"));
     }
     move_to(ctx, id, "completed", "reviewed", "reviewed_by").await
@@ -213,7 +222,7 @@ pub async fn review(ctx: &Ctx, id: &str) -> Result<Execution> {
 
 pub async fn approve(ctx: &Ctx, id: &str) -> Result<Execution> {
     let current = row(ctx.handle(), id).await?;
-    if current.operator == ctx.actor() {
+    if !another_person(ctx, &current) {
         return Err(AppError::new("procedures.four_eyes").on_field("id"));
     }
     move_to(ctx, id, "reviewed", "approved", "approved_by").await

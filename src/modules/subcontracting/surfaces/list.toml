@@ -24,6 +24,7 @@ icon = "plus"
 title = "subcontracting.action.create"
 submit = "subcontracting.create"
 submit_label = "subcontracting.action.create"
+when = "/stock.shelves/0/code"
 
 [[components]]
 id = "subcontractor"
@@ -48,6 +49,17 @@ from = "subcontracting.bills"
 show = "name"
 value = "id"
 checks = ["required"]
+
+[[components]]
+id = "shelf"
+type = "Field"
+parent = "create"
+field = "shelf"
+label = "subcontracting.field.shelf"
+input = "record"
+from = "stock.shelves"
+show = "label"
+value = "code"
 
 [[components]]
 id = "qty"

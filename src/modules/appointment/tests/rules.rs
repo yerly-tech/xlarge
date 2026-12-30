@@ -352,6 +352,22 @@ async fn a_customer_books_and_cancels_in_the_portal_and_sees_only_their_own() ->
     assert_eq!((booked.row.taker_email, booked.row.note), (None, None));
     // Today's at nine is within the owner's day: too late to cancel.
     let soon = booking::portal_book(&acme, &format!("{kind}@2026-10-14T09:00")).await?;
+    let screen =
+        xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/portal_appointment.toml"))
+            .expect("valid screen");
+    let cancel = screen
+        .components
+        .iter()
+        .find(|c| c.id == "cancel")
+        .expect("screen control");
+    for (id, allowed) in [(&soon.row.id, false), (&booked.row.id, true)] {
+        let view = booking::portal_appointment(&acme, id).await?;
+        let data = serde_json::json!({"appointment": view});
+        assert_eq!(
+            data.pointer(cancel.properties["when"].as_str().expect("visibility path")),
+            Some(&serde_json::json!(allowed))
+        );
+    }
     refused_with(
         booking::portal_cancel(&acme, moved(&soon.row.id, soon.row.version)).await,
         "appointment.too_late",

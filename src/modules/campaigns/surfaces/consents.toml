@@ -123,6 +123,7 @@ type = "Detail"
 parent = "switch_card"
 record = "/settings"
 update = "campaigns.set_settings"
+owner_only = true
 rows = [
   { field = "sendingOn", label = "campaigns.field.sending_on", format = "flag", edit = { input = "flag" } },
 ]

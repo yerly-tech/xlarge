@@ -166,7 +166,7 @@ pub async fn board(ctx: &Ctx) -> Result<Board> {
 /// A figure's amber and red counts, set in place, one row a figure (1074):
 /// the owner's alone.
 pub async fn set_thresholds(ctx: &Ctx, input: Thresholds) -> Result<Board> {
-    if ctx.role() != xlarge_platform::identity::Role::Owner {
+    if !ctx.administers_workspace() {
         return Err(AppError::forbidden("emergency.owner_sets_this"));
     }
     if !FIGURES.iter().any(|(key, ..)| *key == input.figure) {

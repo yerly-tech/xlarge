@@ -432,6 +432,12 @@ impl Ctx {
         self.principal.role
     }
 
+    /// Settings reserved to the workspace owner do not travel with a
+    /// delegation or an extra grant. Check the person's own authority.
+    pub fn administers_workspace(&self) -> bool {
+        crate::permission::allows(self.role(), "tenant.admin")
+    }
+
     /// Whether this tenant may use the module an action belongs to. The
     /// platform's own actions are not modules and are always available: without
     /// that, a tenant with no grants could not sign in to be told so.

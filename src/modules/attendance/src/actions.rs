@@ -14,6 +14,31 @@ use crate::model::{
 };
 use crate::{calendar, clock, entries, kiosk, leave, leave_types, people, roster, whereabouts};
 
+// Opening the roster on a day also carries that day to its forms.
+// Shift definitions and handovers have no calendar day of their own.
+fn without_roster_day(mut input: serde_json::Value) -> serde_json::Value {
+    if let Some(fields) = input.as_object_mut() {
+        fields.remove("day");
+    }
+    input
+}
+
+fn taking_off(mut input: serde_json::Value) -> Result<TakingOff> {
+    // The selected shift can be on another day of the displayed week.
+    if let Some(fields) = input.as_object_mut()
+        && !fields.contains_key("person")
+        && let Some((person, day)) = fields
+            .get("assignment")
+            .and_then(|v| v.as_str()?.rsplit_once('@'))
+    {
+        let selected = (person.to_owned(), day.to_owned());
+        fields.remove("assignment");
+        fields.insert("person".into(), selected.0.into());
+        fields.insert("day".into(), selected.1.into());
+    }
+    read(input)
+}
+
 fn out<T: Serialize>(value: &T) -> Result<serde_json::Value> {
     serde_json::to_value(value).map_err(|_| AppError::internal("action.bad_output"))
 }
@@ -364,9 +389,10 @@ pub fn definitions() -> Vec<ActionDef> {
             summary: "A new shift: a name, the hour it starts and the hour it ends",
             personal: &[],
             handler: |ctx, input| {
-                Box::pin(
-                    async move { out(&roster::add_shift(&ctx, read::<NewShift>(input)?).await?) },
-                )
+                Box::pin(async move {
+                    let shift: NewShift = read(without_roster_day(input))?;
+                    out(&roster::add_shift(&ctx, shift).await?)
+                })
             },
         },
         ActionDef {
@@ -402,7 +428,7 @@ pub fn definitions() -> Vec<ActionDef> {
             summary: "Take a person off the roster on a day",
             personal: &[],
             handler: |ctx, input| {
-                Box::pin(async move { roster::take_off(&ctx, read::<TakingOff>(input)?).await })
+                Box::pin(async move { roster::take_off(&ctx, taking_off(input)?).await })
             },
         },
         ActionDef {
@@ -442,7 +468,8 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    page(&roster::hand_over(&ctx, read::<HandingOver>(input)?).await?)
+                    let note: HandingOver = read(without_roster_day(input))?;
+                    page(&roster::hand_over(&ctx, note).await?)
                 })
             },
         },

@@ -93,6 +93,27 @@ async fn an_equipment_code_is_unique_without_case() -> Result<()> {
         true,
     )
     .await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/list.toml"))
+        .expect("valid screen");
+    let filter = screen
+        .components
+        .iter()
+        .find(|c| c.properties.get("filters").and_then(|v| v.as_str()) == Some("table"))
+        .expect("delivery value");
+    let toggle = screen
+        .components
+        .iter()
+        .find(|c| c.parent.as_ref() == Some(&filter.id))
+        .expect("archive toggle");
+    assert_eq!(toggle.properties["input"].as_str(), Some("flag"));
+    let key = toggle.properties["field"].as_str().expect("input name");
+    let filter: xlarge_module_equipment::model::Filter =
+        serde_json::from_value(serde_json::json!({(key):true})).expect("list filter");
+    assert!(filter.include_archived);
+    for include in [false, filter.include_archived] {
+        let list = actions::list(&handle, Page::default(), include).await?;
+        assert_eq!(list.rows.iter().any(|one| one.id == old.id), include);
+    }
     let err = refused(instrument(&handle, "old-1").await, "an archived code");
     assert_eq!(err.code, "equipment.code_taken");
     assert_eq!(count(&handle, "equipment").await?, 3);

@@ -143,6 +143,7 @@ type = "Detail"
 parent = "keeping"
 record = "/settings"
 update = "visitors.set_settings"
+owner_only = true
 rows = [
   { field = "keepDays", label = "visitors.field.keep_days", format = "number", edit = { input = "number", example = "90" } },
 ]

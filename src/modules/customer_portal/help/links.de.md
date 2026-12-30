@@ -17,7 +17,7 @@ Sie können einem Kunden einen Link zu einer Seite geben, auf der er seine eigen
 
 ## Gut zu wissen
 - Mit **Als PDF herunterladen** erhält der Kunde die Originaldatei der zuletzt ausgestellten Berichtsversion. Der Dateiname enthält die Berichtsnummer und den Revisionsstand. Solange noch kein Bericht vorliegt, erscheint auf der Probenseite ein entsprechender Hinweis.
-- **Mein Konto** zeigt Aufträge, Lieferstatus und Adressen. Kunden können über **Adresse hinzufügen** eine Adresse anlegen. **Ihre Angebote** und **Ihre Rechnungen** sind getrennt.
+- **Mein Konto** zeigt Aufträge, Lieferstatus und Adressen. Kunden können über **Adresse hinzufügen** eine Adresse anlegen. Wählen Sie für **Adresse ändern** oder **Als Standard setzen** eine gespeicherte Adresse nach Namen aus. **Ihre Angebote** und **Ihre Rechnungen** sind getrennt.
 - Ein Link wird nur einmal angezeigt und lässt sich nicht erneut anzeigen. Geht er verloren, stellen Sie einen neuen aus.
 - Pro Firma gilt ein Link je Kunde. Ein neuer Link ersetzt den alten und beendet den Zugriff darüber.
 - Ein Link gilt neunzig Tage; danach stellen Sie einen neuen aus.

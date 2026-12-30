@@ -54,6 +54,7 @@ dialog = true
 icon = "check"
 title = "payroll.action.accept"
 submit = "payroll.accept"
+owner_only = true
 submit_label = "payroll.action.accept"
 after = "screen:payroll.rates"
 

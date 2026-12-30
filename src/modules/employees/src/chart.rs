@@ -144,7 +144,7 @@ pub async fn settings(handle: &Handle) -> Result<Settings> {
 /// Four eyes before leaving turned on or off, by the owner alone: a gate
 /// that keeps managers to a second yes is not one they may lift.
 pub async fn set_settings(ctx: &Ctx, change: SettingsChange) -> Result<Settings> {
-    if ctx.role() != xlarge_platform::identity::Role::Owner {
+    if !ctx.administers_workspace() {
         return Err(AppError::forbidden("employees.owner_sets_this"));
     }
     let guarded = if change.version == 0 {

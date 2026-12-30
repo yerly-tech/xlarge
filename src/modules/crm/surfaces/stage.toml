@@ -1,5 +1,5 @@
 # One stage of the pipeline (spec 091): renamed where it is read, archived and
-# brought back; removed when no lead was ever in it.
+# brought back; removed while it holds no lead or deal.
 
 surface = "crm.stage"
 title = "crm.title.stage"
@@ -43,6 +43,7 @@ type = "Button"
 parent = "root"
 label = "crm.action.remove_stage"
 action = "crm.remove_stage"
+when = "/stage/removable"
 version = "/stage/version"
 after = "screen:crm.stages"
 icon = "trash"

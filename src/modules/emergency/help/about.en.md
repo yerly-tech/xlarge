@@ -6,7 +6,7 @@ title = "Emergencies: plans, drills, contacts and the crisis centre"
 screens = ["emergency.plans", "emergency.plan", "emergency.contacts", "emergency.board"]
 asks = ["write a fire plan", "log this morning's evacuation drill", "the fire brigade's number", "what is wrong right now"]
 +++
-An **emergency plan** is what to do for one **Hazard** (a fire, an earthquake, a chemical spill): **What to do**, the **Assembly point** and **Who leads it**, with a drill every so many months.
+An emergency plan is what to do for one **Hazard** (a fire, an earthquake, a chemical spill): **What to do**, the **Assembly point** and **Who leads it**, with a drill every so many months.
 
 ## How to do it
 1. Open **Emergency plans** in the **Quality** group and press **New plan**.
@@ -16,5 +16,5 @@ An **emergency plan** is what to do for one **Hazard** (a fire, an earthquake, a
 ## The crisis centre
 - **Crisis centre** shows what is wrong now: plans whose drill is overdue, and where the workspace has them, incidents not closed, instruments out of calibration and products at or below their reorder point.
 - It is read again within a minute of a change. A figure that cannot be read says so; the rest is shown.
-- The owner sets under **Thresholds** from how many a figure turns amber and red; 0 colours nothing.
+- Anyone who can open the board can read the amber and red counts. Only the owner can change them under **Thresholds**. Set a threshold to 0 to turn its colour off.
 - Managers get one alert per overdue drill date.

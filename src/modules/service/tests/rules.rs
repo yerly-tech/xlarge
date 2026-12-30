@@ -554,6 +554,39 @@ async fn one_workspace_never_sees_another_s_jobs() -> Result<()> {
 async fn a_technician_works_on_their_own_jobs_and_moves_them_within_the_day() -> Result<()> {
     let world = ready().await?;
     let job = jobs::plan(&world.owner, a_job(&world, Some("tech@example.com"))).await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/job.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    for (ctx, can_move, full) in [
+        (&world.other, false, false),
+        (&world.tech, true, false),
+        (&world.owner, true, true),
+    ] {
+        let data = json!({"job":jobs::job(ctx,&job.id).await?});
+        for (field, allowed) in [
+            ("reschedule", can_move),
+            ("add_part", can_move),
+            ("new_time", full),
+            ("new_technician", full),
+            ("same_day", can_move && !full),
+        ] {
+            assert_eq!(
+                data.pointer(control(field)["when"].as_str().expect("visibility path")),
+                Some(&json!(allowed)),
+                "{field}"
+            );
+        }
+    }
+    assert_eq!(control("same_day")["input"], "text");
     // Somebody else's job is not theirs to start.
     let refused = jobs::start(
         &world.other,
@@ -570,12 +603,17 @@ async fn a_technician_works_on_their_own_jobs_and_moves_them_within_the_day() ->
     let later = jobs::reschedule(
         &world.tech,
         serde_json::from_value(json!({
-            "id": job.id, "version": job.version, "plannedAt": "2026-10-13T16:30"
+            "id": job.id, "version": job.version, (control("same_day")["field"].as_str().expect("time")): "16:30"
         }))
         .expect("a move"),
     )
     .await?;
     assert_eq!(later.planned_on, "2026-10-13");
+    assert_eq!(
+        later.planned_at,
+        xlarge_platform::clock::instant("2026-10-13T16:30", world.tech.timezone())
+            .expect("local time")
+    );
     for moving in [
         json!({ "id": job.id, "version": later.version, "plannedAt": "2026-10-14T09:00" }),
         json!({ "id": job.id, "version": later.version, "technician": "other@example.com" }),
@@ -709,11 +747,46 @@ async fn an_account_is_named_on_the_item_it_services() -> Result<()> {
 async fn a_price_past_the_currency_s_places_is_stored_rounded_and_invoiced_so() -> Result<()> {
     let world = ready().await?;
     let job = started(&world).await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/job.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    for (id, field) in [("part_price", "price"), ("part_vat", "vat")] {
+        assert!(
+            screen
+                .components
+                .iter()
+                .any(|c| c.id == id && c.parent.as_deref() == Some("add_part"))
+        );
+        assert_eq!(control(id)["field"], field);
+        assert!(control(id)["default"].is_null());
+    }
+    xlarge_platform::entitlement::revoke(&world.db, "acme", "sales").await?;
+    let without_sales = person(&world.db, "acme", "dispatcher@example.com", Role::Manager).await?;
+    let mut missing = part(&job, job.version, "FILTER", "1", true);
+    let refused = jobs::add_part(&without_sales, part(&job, job.version, "FILTER", "1", true))
+        .await
+        .expect_err("no list price");
+    assert_eq!(code(&refused), "service.price_needed");
+    missing.price = Some(d("10.125"));
+    let refused = jobs::add_part(&without_sales, missing)
+        .await
+        .expect_err("no list VAT");
+    assert_eq!(code(&refused), "service.vat_needed");
     let with = jobs::add_part(
-        &world.tech,
+        &without_sales,
         serde_json::from_value(json!({
             "id": job.id, "version": job.version, "product": "FILTER", "qty": "1",
-            "price": "10.125", "chargeable": true,
+            (control("part_price")["field"].as_str().expect("price")): "10.125",
+            (control("part_vat")["field"].as_str().expect("VAT")): "KDV20", "chargeable": true,
         }))
         .expect("a part"),
     )
@@ -742,6 +815,23 @@ async fn a_price_past_the_currency_s_places_is_stored_rounded_and_invoiced_so() 
         },
     )
     .await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/job.toml"))
+        .expect("valid screen");
+    let button = screen
+        .components
+        .iter()
+        .find(|c| c.id == "invoice")
+        .expect("screen control");
+    xlarge_platform::entitlement::revoke(&world.db, "acme", "invoice").await?;
+    let without = person(&world.db, "acme", "second@example.com", Role::Owner).await?;
+    xlarge_platform::entitlement::grant(&world.db, "acme", "invoice", None, None).await?;
+    for (ctx, allowed) in [(&without, false), (&world.owner, true)] {
+        let data = json!({"job": jobs::job(ctx, &job.id).await?});
+        assert_eq!(
+            data.pointer(button.properties["when"].as_str().expect("visibility path")),
+            Some(&json!(allowed))
+        );
+    }
     let invoiced = jobs::invoice(
         &world.owner,
         At {

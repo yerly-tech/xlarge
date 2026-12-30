@@ -27,7 +27,7 @@ pub async fn settings(handle: &Handle) -> Result<Settings> {
 /// Booking in the portal turned on or off, and the hours before a customer
 /// may still cancel: the owner's alone.
 pub async fn set_settings(ctx: &Ctx, change: SettingsChange) -> Result<Settings> {
-    if ctx.role() != xlarge_platform::identity::Role::Owner {
+    if !ctx.administers_workspace() {
         return Err(AppError::forbidden("appointment.owner_sets_this"));
     }
     if change

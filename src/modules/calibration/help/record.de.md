@@ -12,7 +12,7 @@ Mit einem Gerät lässt sich nur dann ein Ergebnis erfassen, wenn seine Kalibrie
 1. Öffnen Sie im Menü unter **Qualität** den Eintrag **Kalibrierung**. Das Gerät muss zuerst unter **Geräte** stehen.
 2. Für ein neues Gerät klicken Sie auf **In die Kalibrierung aufnehmen**, wählen das **Gerät**, tragen **Alle (Tage)** ein und klicken auf **Speichern**.
 3. Kommt ein Zertifikat, klicken Sie auf **Kalibrierung erfassen**. Tragen Sie **Gerät**, den Tag unter **Kalibriert**, **Ergebnis** und **Zertifikatnummer** ein und klicken Sie auf **Speichern**. Bleibt **Fällig** leer, wird es aus Kalibriertag und Abstand berechnet.
-4. Für Geräte, die in dreißig Tagen fällig oder schon überfällig sind, öffnen Sie **Bald fällig**; das nächste steht oben.
+4. Für Geräte, die innerhalb von dreißig Tagen fällig oder schon überfällig sind, öffnen Sie **Bald fällig**; das nächste steht oben.
 
 ## Gut zu wissen
 - Die Spalte **Heute** zeigt den heutigen Stand jedes Geräts. Nur ein **Gültig** markiertes Gerät ist für Ergebnisse nutzbar; ein nie aufgenommenes nicht.

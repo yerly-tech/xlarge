@@ -47,7 +47,8 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&deals::deal(&ctx, &at.id).await?)
+                    let card = deals::deal(&ctx, &at.id).await?;
+                    with_unfinished(&card, &card.activities)
                 })
             },
         },

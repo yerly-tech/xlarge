@@ -25,8 +25,8 @@ Führungskräfte und der Inhaber können Projekte anlegen, bearbeiten, schließe
 
 ## Gut zu wissen
 - Das Projekt zeigt erledigte und überfällige Aufgaben sowie geplante und erfasste Stunden je Person.
-- Für die Abrechnung eines hier angelegten Projekts brauchen Sie die Auftragsfunktion. Füllen Sie **Kunde** und **Stundensatz** aus und wählen Sie unter **Dienstleistung** ein Dienstleistungsprodukt. Klicken Sie auf **Stunden abrechnen**, tragen Sie unter **Bis** den letzten Tag ein und bestätigen Sie. Ohne Datum zählen die Stunden bis einschließlich heute.
+- **Stunden abrechnen** setzt das Modul **Verkauf** voraus. Für ein hier angelegtes Projekt müssen Sie Aufträge anlegen können. Füllen Sie **Kunde** und **Stundensatz** aus und wählen Sie unter **Dienstleistung** ein Dienstleistungsprodukt. Klicken Sie auf **Stunden abrechnen**, tragen Sie unter **Bis** den letzten Tag ein und bestätigen Sie. Ohne Datum zählen die Stunden bis einschließlich heute.
 - Die offenen Stunden bis zum gewählten Tag kommen zu diesem Satz in einen Auftragsentwurf mit einer Zeile je Aufgabe.
-- Entstand das Projekt aus einer Dienstleistungsposition im Auftrag, brauchen Sie die Rechnungsfunktion. Jeder offene Zeiteintrag bis zum gewählten Tag kommt zum Auftragspreis in eine eigene Zeile des Rechnungsentwurfs.
+- Entstand das Projekt aus einer Dienstleistungsposition im Auftrag, brauchen Sie zusätzlich Schreibzugriff auf das Modul **Rechnungen**. Jeder offene Zeiteintrag bis zum gewählten Tag kommt zum Auftragspreis in eine eigene Zeile des Rechnungsentwurfs.
 - Abgerechnete Stunden sind gesperrt. Sie können die Stunden erneut abrechnen, wenn der Auftrag storniert oder der Rechnungsentwurf mit diesen Stunden gelöscht wird.
 - Ein Projekt kann nicht geschlossen werden, solange eine Aufgabe **In Arbeit** ist, und ein geschlossenes Projekt nimmt keine neuen Aufgaben oder Stunden an.

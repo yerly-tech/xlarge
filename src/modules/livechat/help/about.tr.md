@@ -16,8 +16,8 @@ Yönetici veya çalışma alanı sahibi **Canlı sohbet** ekranında **Sohbet ay
 
 1. Listeden bir konuşma açın.
 2. **Yanıtla** ile yanıt verin. Yanıtınızı ziyaretçi ve ekibiniz görür.
-3. Ziyaretçi e-posta adresi bıraktıysa **Dökümü postala** iki tarafın mesajlarını hemen bu adrese gönderilmek üzere sıraya alır. Bunu gerekiyorsa sohbeti kapatmadan önce yapın. **Kapat**'ı onayladıktan sonra sohbet yeniden açılamaz. Ziyaretçi tekrar yazarsa yeni bir sohbet başlar.
+3. **Dökümü postala** yalnızca sohbeti kapatmadan önce ve ziyaretçi e-posta adresi bıraktıysa görünür. Düğmeye basınca iki tarafın mesajları hemen bu adrese gönderilmek üzere sıraya alınır. **Kapat**'ı onayladıktan sonra sohbet yeniden açılamaz. Ziyaretçi tekrar yazarsa yeni bir sohbet başlar.
 
 ## Döküm
 
-Adres bırakan bir ziyaretçi sözleri postayla isteyebilir. İlk seferde adrese, günde en çok bir kez, bir bağlantı postalanır; sözler, adresin sahibi bağlantıyı açıp düğmeye basınca gider. Bir konuşma dakikada en çok bir kez postalanır, ziyaretçi dakikada en çok yirmi mesaj yazar ve site dakikada en çok yirmi yeni sohbet açar.
+Adres bırakan bir ziyaretçi konuşmanın dökümünü e-postayla isteyebilir. İlk seferde adrese, günde en çok bir kez, bir bağlantı gönderilir; döküm, adresin sahibi bağlantıyı açıp düğmeye basınca gider. Bir konuşma dakikada en çok bir kez postalanır, ziyaretçi dakikada en çok yirmi mesaj yazar ve site dakikada en çok yirmi yeni sohbet açar.

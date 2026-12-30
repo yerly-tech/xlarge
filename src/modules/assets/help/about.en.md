@@ -6,7 +6,7 @@ title = "Fixed assets: the register, custody and depreciation"
 screens = ["assets.list", "assets.asset", "assets.categories", "assets.category"]
 asks = ["add a laptop as an asset", "who has the projector", "how much is this machine worth now", "post this month's depreciation"]
 +++
-A **fixed asset** is something the business owns and uses for years: a machine, a vehicle, furniture, a computer. Each has a code, a category, the day it was acquired, what it cost, what it will be worth at the end (its salvage value) and its useful life in months.
+A fixed asset is something the business owns and uses for years: a machine, a vehicle, furniture, a computer. Each has a code, a category, the day it was acquired, what it cost, what it will be worth at the end (its salvage value) and its useful life in months.
 
 ## How to do it
 1. Open **Fixed assets** in the **Commercial** group and press **New asset**. Give its **Code**, **Name**, **Category**, **Acquired on**, **Cost**, **Salvage value** and **Useful life (months)**, and press **New asset**.
@@ -17,5 +17,5 @@ A **fixed asset** is something the business owns and uses for years: a machine, 
 ## Good to know
 - Depreciation starts the month after acquisition. The plan spreads cost less salvage value over the useful life. The last unposted month takes the remaining amount so rounding does not change the total.
 - Each night XL reports the last full month's depreciation once per asset. The category sets the accounts (770 and 257 by default). For a month that has ended, the owner or a manager can use **Post a month's depreciation** in **Asset categories**.
-- Depreciation stops in the month of retirement. After the first posting you can change only the name and note. After retirement you can no longer edit the asset.
+- Depreciation stops in the month of retirement. After the first posting you can change only the name and note. A retired asset opens read-only.
 - Within one company, codes ignore letter case. DB-001 and db-001 are the same asset.

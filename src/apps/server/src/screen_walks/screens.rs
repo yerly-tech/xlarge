@@ -686,3 +686,114 @@ async fn today_opens_on_the_persons_own_work_then_the_figures_then_the_charts() 
         );
     }
 }
+
+#[tokio::test]
+async fn only_the_owner_gets_the_settings_controls() {
+    let server = ready().await;
+    let owner = server.owner().await;
+    let manager = server.joins(Role::Manager).await;
+    for (screen, id, property, action) in [
+        (
+            "accounting.periods",
+            "close",
+            "submit",
+            "accounting.close_period",
+        ),
+        (
+            "accounting.periods",
+            "reopen",
+            "submit",
+            "accounting.reopen_period",
+        ),
+        (
+            "accounting.periods",
+            "grant",
+            "submit",
+            "accounting.grant_exception",
+        ),
+        (
+            "appointment.types",
+            "portal",
+            "update",
+            "appointment.set_settings",
+        ),
+        (
+            "campaigns.consents",
+            "switch",
+            "update",
+            "campaigns.set_settings",
+        ),
+        (
+            "emergency.board",
+            "thresholds",
+            "submit",
+            "emergency.set_thresholds",
+        ),
+        (
+            "employees.settings",
+            "details",
+            "update",
+            "employees.set_settings",
+        ),
+        (
+            "helpdesk.settings",
+            "details",
+            "update",
+            "helpdesk.set_settings",
+        ),
+        ("ohs.readers", "add", "submit", "ohs.add_health_reader"),
+        (
+            "ohs.readers",
+            "remove",
+            "submit",
+            "ohs.remove_health_reader",
+        ),
+        ("payroll.rates", "accept", "submit", "payroll.accept"),
+        (
+            "payroll.settings",
+            "details",
+            "update",
+            "payroll.set_settings",
+        ),
+        (
+            "recruitment.stages",
+            "keeping_details",
+            "update",
+            "recruitment.set_settings",
+        ),
+        (
+            "visitors.list",
+            "keeping_days",
+            "update",
+            "visitors.set_settings",
+        ),
+    ] {
+        for (person, editable) in [(&owner, true), (&manager, false)] {
+            let (status, answer) = server
+                .post(server.action(&format!("screen:{screen}")), Some(person))
+                .await;
+            assert_eq!(status, 200, "{screen} {answer}");
+            let components = answer[1]["updateComponents"]["components"]
+                .as_array()
+                .expect("components");
+            let control = components.iter().find(|c| c["id"] == id);
+            if property == "update" {
+                let detail = control.expect("the values remain readable");
+                let rows = detail["rows"].as_array().expect("screen rows");
+                assert!(!rows.is_empty());
+                assert_eq!(
+                    rows.iter().any(|row| row.get("edit").is_some()),
+                    editable,
+                    "{screen}"
+                );
+            } else {
+                assert_eq!(control.is_some(), editable, "{action}");
+            }
+            assert_eq!(
+                control.and_then(|c| c[property].as_str()),
+                editable.then_some(action),
+                "{screen}"
+            );
+        }
+    }
+}

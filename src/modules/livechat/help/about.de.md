@@ -16,7 +16,7 @@ Eine Führungskraft oder der Inhaber klickt im **Live-Chat** unter **Chat-Einste
 
 1. Öffnen Sie eine Unterhaltung aus der Liste.
 2. Klicken Sie auf **Antworten**. Der Besucher und Ihr Team sehen die Antwort.
-3. Hat der Besucher eine E-Mail-Adresse hinterlassen, merkt **Verlauf mailen** die Nachrichten beider Seiten sofort zum Versand an diese Adresse vor. Nutzen Sie die Funktion bei Bedarf vor dem Schließen. Sobald Sie **Schließen** bestätigen, lässt sich der Chat nicht mehr öffnen. Schreibt der Besucher erneut, beginnt ein neuer Chat.
+3. **Verlauf mailen** erscheint nur vor dem Schließen und nur, wenn der Besucher eine E-Mail-Adresse hinterlassen hat. Ein Klick merkt die Nachrichten beider Seiten sofort zum Versand an diese Adresse vor. Sobald Sie **Schließen** bestätigen, lässt sich der Chat nicht mehr öffnen. Schreibt der Besucher erneut, beginnt ein neuer Chat.
 
 ## Der Verlauf
 

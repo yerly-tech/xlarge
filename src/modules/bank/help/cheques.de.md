@@ -11,13 +11,13 @@ Die Liste zeigt offene Schecks nach Fälligkeit. Anzahl und Summe darüber umfas
 ## So geht es
 1. Öffnen Sie im Menü unter **Kaufmännisch** den Eintrag **Schecks** und klicken Sie auf **Scheck hinzufügen**.
 2. Wählen Sie die **Art**, **Erhalten** oder **Ausgestellt**; geben Sie **Geschäftspartner**, **Bank**, **Betrag** und **Fällig** ein. Ein erhaltener Scheck braucht die **Nummer** auf dem Papier. Ein ausgestellter Scheck nimmt die nächste Nummer der Nummernserie des Unternehmens, wenn keine getippt wird. Klicken Sie erneut auf **Scheck hinzufügen**.
-3. Geschieht etwas mit einem Scheck, öffnen Sie ihn in der Liste und klicken auf **Scheck weiterbewegen**.
+3. Öffnen Sie den Scheck in der Liste. **Scheck weiterbewegen** zeigt nur die möglichen Folgezustände. Gibt es keine, fehlt die Schaltfläche.
 4. Wählen Sie unter **Nach**, was geschehen ist, und bestätigen Sie.
 
 ## Ein vornummeriertes Scheckbuch
 1. Der Inhaber oder ein Manager öffnet im Bankkonto **Scheckdruck-Einstellungen**, aktiviert **Vornummeriertes Scheckbuch** und legt die nächste Blattnummer, die Positionen in Millimetern und den Druck des Abschnitts fest.
 2. Wählen Sie beim Erfassen eines ausgestellten Schecks dieses Konto unter **Bankkonto**.
-3. Öffnen Sie am Konto das **Scheckbuch** und wählen Sie **Scheckstapel drucken**. Vergleichen Sie die vorgeschlagene erste Blattnummer mit dem Papier und korrigieren Sie sie bei Bedarf. Nach Ihrer Bestätigung nummeriert XL alle ausgestellten Schecks dieses Kontos ohne zugeordnetes Blatt nach Fälligkeit.
+3. Öffnen Sie am Konto das **Scheckbuch**. **Scheckstapel drucken** erscheint nur bei aktiver Vornummerierung. Vergleichen Sie die vorgeschlagene erste Blattnummer mit dem Papier und korrigieren Sie sie bei Bedarf. Nach Ihrer Bestätigung nummeriert XL alle ausgestellten Schecks dieses Kontos ohne zugeordnetes Blatt nach Fälligkeit.
 4. Um ein bereits erfasstes Blatt zu stornieren, wählen Sie **Scheckblatt stornieren**, geben Sie die Nummer ein und bestätigen Sie. Das Blatt bleibt als storniert erhalten und seine Nummer wird nie wieder vergeben. Der Scheck wird in späteren Stapeln übersprungen und erhält keine neue Blattnummer.
 
 ## Gut zu wissen

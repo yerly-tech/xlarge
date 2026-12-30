@@ -113,4 +113,6 @@ pub struct Execution {
     pub completed: bool,
     /// Waiting for somebody else to approve.
     pub reviewed: bool,
+    pub can_review: bool,
+    pub can_approve: bool,
 }

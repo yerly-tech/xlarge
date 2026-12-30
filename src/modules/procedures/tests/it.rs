@@ -208,6 +208,26 @@ async fn an_active_procedure_freezes_and_an_execution_copies_its_version() -> Re
 
 /// The operator records every check and completes. Review and approval are
 /// somebody else. A recorded check cannot be rewritten.
+async fn check_execution_action(world: &World, execution: &str, action: &str) -> Result<()> {
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/execution.toml"))
+        .expect("valid screen");
+    let button = screen
+        .components
+        .iter()
+        .find(|c| c.id == action)
+        .expect("screen control");
+    let path = button.properties["when"].as_str().expect("visibility path");
+    for (who, offered) in [(&world.operator, false), (&world.manager, true)] {
+        let view = ask(who, "procedures.execution", json!({"id": execution})).await?;
+        assert_eq!(
+            json!({"execution": view}).pointer(path),
+            Some(&json!(offered))
+        );
+    }
+
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_execution_is_approved_by_somebody_else_and_a_check_is_kept() -> Result<()> {
     let world = ready().await?;
@@ -277,6 +297,7 @@ async fn an_execution_is_approved_by_somebody_else_and_a_check_is_kept() -> Resu
     )
     .await?;
     assert_eq!(completed["state"], "completed");
+    check_execution_action(&world, &execution, "review").await?;
 
     let self_review = ask(
         &world.operator,
@@ -309,6 +330,7 @@ async fn an_execution_is_approved_by_somebody_else_and_a_check_is_kept() -> Resu
     )
     .await?;
     assert_eq!(reviewed["state"], "reviewed");
+    check_execution_action(&world, &execution, "approve").await?;
 
     let self_approve = ask(
         &world.operator,

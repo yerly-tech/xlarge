@@ -15,11 +15,11 @@ Eine normale Buchung erscheint in **VUK** und **TFRS/IFRS**. Eine Anpassung für
 2. Geben Sie das **Datum** ein (leer bedeutet heute) und eine **Beschreibung**.
 3. Wählen Sie **Soll-Konto** und **Haben-Konto** aus dem Kontenplan und geben Sie den **Betrag** ein.
 4. Klicken Sie erneut auf **Buchung erfassen** und dann auf **Ja, fortfahren**. Der Buchungssatz erhält eine Nummer wie YEV-2026-000001.
-5. Stornieren Sie eine Buchung nur, um einen Fehler zu korrigieren. Wählen Sie bei einer normalen Buchung im **Journal** das Ledger **VUK**. Öffnen Sie die Buchung und klicken Sie auf **Stornieren**. Lassen Sie **Datum** für heute leer. Geben Sie bei einer Ledger-Anpassung auch den **Grund** an. Nach der Bestätigung entsteht eine neue Buchung mit vertauschtem Soll und Haben. Erfassen Sie dann die richtige Buchung.
+5. Stornieren Sie eine Buchung nur, um einen Fehler zu korrigieren. Wählen Sie bei einer normalen Buchung im **Journal** das Ledger **VUK**. Öffnen Sie die Buchung und klicken Sie auf **Stornieren**. Lassen Sie **Datum** für heute leer. Nur bei einer Ledger-Anpassung ist **Grund** Pflicht. Nach der Bestätigung entsteht eine neue Buchung mit vertauschtem Soll und Haben. Erfassen Sie dann die richtige Buchung.
 
 ## Gut zu wissen
 - Ein erfasster Buchungssatz wird nie geändert oder gelöscht; die einzige Korrektur ist das Storno. Jeder Buchungssatz wird nur einmal storniert.
-- Das Storno eines Basis-Buchungssatzes storniert sein Paar. Das Storno einer Ledger-Anpassung schreibt dagegen nur in ihrem Ledger die Gegenbuchung und verlangt einen Grund.
+- Das Storno eines Basis-Buchungssatzes storniert sein Paar. Das Storno einer Ledger-Anpassung schreibt dagegen nur in ihrem Ledger die Gegenbuchung.
 - Es zählt das Stornodatum. Ist der laufende Monat offen, lassen Sie **Datum** leer, um eine Buchung aus einem abgeschlossenen Monat heute zu stornieren. Nur wenn die neue Buchung in einen abgeschlossenen Monat fällt, brauchen Sie vom Inhaber eine Ausnahme für jedes betroffene Ledger.
 - Die Seite eines Buchungssatzes zeigt seine Zeilen mit Soll und Haben, wer ihn erfasst hat und gegebenenfalls sein Storno.
 - Die Spalte **Herkunft** sagt, ob er **Manuell**, aus einem Beleg **Gebucht**, eine **Ledger-Anpassung** oder ein **Storno** ist.

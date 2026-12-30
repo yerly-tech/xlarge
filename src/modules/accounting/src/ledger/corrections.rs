@@ -346,6 +346,22 @@ pub(crate) async fn replace_entry(
     correct_entry(handle, by, id, day, None, Some(replacement)).await
 }
 
+impl Entry {
+    pub(crate) fn reversal_needs_reason(&self) -> Result<bool> {
+        let adjustment = self.source == "adjustment";
+        if self.ledger != LedgerKind::VUK && !adjustment {
+            return Err(AppError::not_found("accounting.no_such_entry").on_field("id"));
+        }
+        Ok(adjustment)
+    }
+    pub(crate) fn ensure_unreversed(&self) -> Result<()> {
+        if self.reversed_by.is_some() {
+            return Err(AppError::new("accounting.already_reversed").on_field("id"));
+        }
+        Ok(())
+    }
+}
+
 async fn correct_entry(
     handle: &Handle,
     by: &str,
@@ -355,10 +371,7 @@ async fn correct_entry(
     replacement: Option<Draft>,
 ) -> Result<String> {
     let found = entry_for_reversal(handle, id).await?;
-    let adjustment = found.source == "adjustment";
-    if found.ledger != LedgerKind::VUK && !adjustment {
-        return Err(AppError::not_found("accounting.no_such_entry").on_field("id"));
-    }
+    let adjustment = found.reversal_needs_reason()?;
     if adjustment && replacement.is_some() {
         return Err(AppError::internal("accounting.adjustment_not_replaced"));
     }
@@ -366,9 +379,7 @@ async fn correct_entry(
     if adjustment && reason.is_none() {
         return Err(AppError::new("field.required").on_field("reason"));
     }
-    if found.reversed_by.is_some() {
-        return Err(AppError::new("accounting.already_reversed").on_field("id"));
-    }
+    found.ensure_unreversed()?;
     let (open, companies) = scope(handle);
     let mut response = handle
         .company_read()

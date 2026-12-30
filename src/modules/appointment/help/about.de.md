@@ -14,6 +14,6 @@ Jede Terminart hat eine feste Dauer, etwa für eine Probenabgabe. Öffnen Sie di
 3. Im Termin: **Erledigt**, **Nicht erschienen** oder **Absagen**; ein abgesagter gibt seinen Platz frei.
 
 ## Kunden buchen selbst
-- Markieren Sie **Kunden dürfen buchen** an einer Art, und der Inhaber schaltet **Kunden buchen im Portal** ein.
-- Unter **Termin buchen** wählen Kunden einen freien Termin in den nächsten zwei Wochen und klicken auf **Diesen Termin buchen**. Öffnen Sie zum Absagen den Termin unter **Meine Termine** und klicken Sie auf **Meinen Termin absagen**. Sagen Sie mindestens 24 Stunden vor Beginn ab, sofern der Inhaber keine andere Frist festlegt.
+- Markieren Sie **Kunden dürfen buchen** an der Art. Der Inhaber muss auch **Kunden buchen im Portal** einschalten. Nur er kann diese Einstellung und die Stornofrist ändern.
+- Wählen Sie unter **Termin buchen** einen freien Termin in den nächsten zwei Wochen und klicken Sie auf **Diesen Termin buchen**. Öffnen Sie zum Absagen die Buchung unter **Meine Termine**, klicken Sie auf **Meinen Termin absagen** und bestätigen Sie. Die Schaltfläche bleibt bis zum Fristende sichtbar, normalerweise 24 Stunden vor Beginn.
 - Ein Kunde sieht nur seine eigenen Termine, nie, wer sie übernimmt, oder was das Personal notiert hat.

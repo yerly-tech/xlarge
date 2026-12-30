@@ -89,6 +89,8 @@ pub struct Incident {
     pub closed: bool,
     pub may_investigate: bool,
     pub may_work: bool,
+    pub may_write_causes: bool,
+    pub may_add_action: bool,
     pub may_close: bool,
     pub may_reopen: bool,
     /// This reader reads the health details.
@@ -283,6 +285,7 @@ pub struct Review {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Risk {
+    pub may_review: bool,
     #[serde(flatten)]
     pub listed: RiskListed,
     #[serde(rename = "items")]

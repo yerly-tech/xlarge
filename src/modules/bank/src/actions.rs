@@ -505,7 +505,11 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&cheques::get(ctx.handle(), &at.id).await?)
+                    let cheque = cheques::get(ctx.handle(), &at.id).await?;
+                    let mut card = out(&cheque)?;
+                    card["destinations"] =
+                        out(&cheques::destinations(ctx.handle(), &cheque.state).await?)?;
+                    Ok(card)
                 })
             },
         },

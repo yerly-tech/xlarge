@@ -81,7 +81,7 @@ async fn settings_in(handle: &Handle, company_id: &str) -> Result<Settings> {
 
 /// Sending turned on or off, by the owner alone: it writes to people outside.
 pub async fn set_settings(ctx: &Ctx, change: SettingsChange) -> Result<Settings> {
-    if ctx.role() != xlarge_platform::identity::Role::Owner {
+    if !ctx.administers_workspace() {
         return Err(AppError::forbidden("campaigns.owner_sets_this"));
     }
     let company_id = company::write_company(ctx.handle(), None)?;

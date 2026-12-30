@@ -10,7 +10,7 @@ Visitors can read published pages. In **Website**, search by title and check **A
 
 - Under **Shop terms**, enter the terms and press **Save**. Use **Save extra line** to turn a checkout question on or off.
 - To take orders, you need two published pages on the site, the distance sales contract and the preliminary information form. You cannot select these pages on screen. The customer must accept both before paying. If you enter shop terms, the customer must accept those too.
-- Under **Redirects**, enter the old and new paths, each starting with a slash, and press **Add redirect**. Using the same old path replaces its redirect.
+- Under **Redirects**, enter the old and new paths, each starting with a slash, and press **Add redirect**. Reuse the old path to replace a redirect, or select it under **Remove redirect** and confirm.
 - **Visitors** shows the country and pages visited.
 
 ## What visitors can do

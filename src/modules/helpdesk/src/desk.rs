@@ -116,7 +116,7 @@ fn hour_count(hours: Option<i64>, field: &'static str) -> Result<Option<i64>> {
 /// How many days a customer may reopen, the hours a priority is due by, and
 /// whether the knowledge base is shown in the portal: the owner's alone.
 pub async fn set_settings(ctx: &Ctx, change: SettingsChange) -> Result<Settings> {
-    if ctx.role() != xlarge_platform::identity::Role::Owner {
+    if !ctx.administers_workspace() {
         return Err(AppError::forbidden("helpdesk.owner_sets_this"));
     }
     if change

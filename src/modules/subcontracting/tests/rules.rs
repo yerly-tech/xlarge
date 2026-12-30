@@ -362,6 +362,58 @@ async fn order_with_fee(shop: &Shop, qty: &str, fee: &str) -> Result<Order> {
 async fn an_order_is_sent_and_received_once_at_the_components_cost_and_the_fee() -> Result<()> {
     let shop = shop().await?;
     let order = an_order(&shop, "10").await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/list.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    let field = control("shelf");
+    assert_eq!(field["from"], "stock.shelves");
+    assert_eq!(field["value"], "code");
+    assert!(field["checks"].is_null());
+    let picker = xlarge_module_stock::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "stock.shelves")
+        .expect("shelves");
+    xlarge_module_stock::actions::add_location(
+        &shop.handle,
+        serde_json::from_value(
+            json!({"code":"WORK","name":"Workshop","kind":"internal","parent":"STOCK"}),
+        )
+        .expect("shelf"),
+    )
+    .await?;
+    let shelves = (picker.handler)(shop.owner.clone(), json!({})).await?;
+    let data = json!({"stock.shelves":shelves["rows"]});
+    let path = control("create")["when"]
+        .as_str()
+        .expect("shelf available")
+        .to_owned();
+    assert!(data.pointer(&path).is_some());
+    assert!(json!({"stock.shelves":[]}).pointer(&path).is_none());
+    let choice = shelves["rows"]
+        .as_array()
+        .expect("choices")
+        .iter()
+        .find(|v| v["code"] == "WORK")
+        .expect("workshop");
+    let with_shelf = orders::create(
+        &shop.owner,
+        serde_json::from_value(json!({
+        "subcontractor":order.row.subcontractor,"bill":shop.bill,"qty":"1","fee":"5",
+        (field["field"].as_str().expect("field")):choice[field["value"].as_str().expect("code")]
+        }))
+        .expect("selected shelf"),
+    )
+    .await?;
+    assert_eq!(with_shelf.row.shelf, "WORK");
     assert!(order.row.code.starts_with("URT-F-"), "{}", order.row.code);
     assert_eq!(order.components[0].qty, d("20"));
     let place = order.row.place.clone().expect("a place");

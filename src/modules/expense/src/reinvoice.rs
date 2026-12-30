@@ -248,9 +248,7 @@ async fn write_lines(
     Ok(Landed::Order(open.id.clone()))
 }
 
-pub async fn reinvoice(ctx: &Ctx, input: ReInvoicing) -> Result<Claim> {
-    let handle = ctx.handle();
-    let was = claims::row(handle, &input.id).await?;
+pub(crate) fn eligible(ctx: &Ctx, was: &crate::model::ClaimRow) -> Result<()> {
     if !claims::is_admin(ctx) {
         return Err(AppError::forbidden("expense.not_yours"));
     }
@@ -260,6 +258,13 @@ pub async fn reinvoice(ctx: &Ctx, input: ReInvoicing) -> Result<Claim> {
     if was.reinvoice.is_some() {
         return Err(AppError::new("expense.invoiced_already").on_field("state"));
     }
+    Ok(())
+}
+
+pub async fn reinvoice(ctx: &Ctx, input: ReInvoicing) -> Result<Claim> {
+    let handle = ctx.handle();
+    let was = claims::row(handle, &input.id).await?;
+    eligible(ctx, &was)?;
     let named = tidy(Some(input.customer))
         .ok_or_else(|| AppError::new("expense.customer_needed").on_field("customer"))?;
     let partner = customer(handle, &named).await?;

@@ -298,7 +298,12 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&issues::nonconformity(ctx.handle(), &at.id).await?)
+                    let found = issues::nonconformity(ctx.handle(), &at.id).await?;
+                    let outcomes = issues::outcomes(&ctx, &found);
+                    let mut answer = out(&found)?;
+                    answer["closable"] = out(&!outcomes.is_empty())?;
+                    answer["outcomes"] = out(&outcomes)?;
+                    Ok(answer)
                 })
             },
         },

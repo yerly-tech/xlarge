@@ -25,6 +25,7 @@ dialog = true
 icon = "settings"
 title = "emergency.action.set_thresholds"
 submit = "emergency.set_thresholds"
+owner_only = true
 submit_label = "emergency.action.set_thresholds"
 after = "screen:emergency.board"
 

@@ -15,6 +15,30 @@ use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::tenant;
 
+async fn check_reinvoice(ctx: &Ctx, id: &str, expected: bool) -> Result<()> {
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/claim.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    let data = serde_json::json!({"claim":claims::claim(ctx,id).await?});
+    assert_eq!(
+        data.pointer(
+            control("reinvoice")["when"]
+                .as_str()
+                .expect("visibility path")
+        ),
+        Some(&serde_json::json!(expected))
+    );
+    Ok(())
+}
 async fn workspace(db: &Db, key: &str) -> Result<Handle> {
     tenant::create(
         db,
@@ -165,6 +189,7 @@ async fn a_company_card_pays_from_its_own_account() -> Result<()> {
     )
     .await?;
     assert_eq!(claim.listed.row.state, "paid");
+    check_reinvoice(&manager, &claim.listed.row.id, true).await?;
     assert_eq!(claim.listed.row.paid_from.as_deref(), Some("329"));
     Ok(())
 }
@@ -276,6 +301,8 @@ async fn an_approved_claim_is_re_invoiced_to_a_customer_once() -> Result<()> {
     reinvoice_product(&manager, "REINV").await?;
 
     let claim = approved(&ada, &manager, "1200").await?;
+    check_reinvoice(&manager, &claim.listed.row.id, true).await?;
+    check_reinvoice(&ada, &claim.listed.row.id, false).await?;
     let net = claim.lines[0].net;
     assert_eq!(net, d("1000.00"));
     let claim =
@@ -283,6 +310,7 @@ async fn an_approved_claim_is_re_invoiced_to_a_customer_once() -> Result<()> {
             .await?;
     assert_eq!(claim.listed.row.bill_to.as_deref(), Some("Ankara Ltd"));
     assert_eq!(claim.listed.row.project.as_deref(), Some("Ankara office"));
+    check_reinvoice(&manager, &claim.listed.row.id, false).await?;
     let advice = claim.listed.row.reinvoice.clone().expect("a re-invoice");
     let made = xlarge_module_expense::reinvoice::row(&handle, &advice).await?;
     assert_eq!(made.customer, "Ankara Ltd");

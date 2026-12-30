@@ -15,13 +15,13 @@ A lead is a sale before the quote: a company or a person who may buy, what it ma
 
 ## Moving it on
 1. Click **Move to a stage** and choose the stage it is in now.
-2. Click **Add an activity** for a call, meeting, e-mail, note or to-do. For a reminder, set **Due**. If the activity is still open at that day's check, XL reminds the person listed as the lead's **Salesperson** when you added it.
+2. Click **Add an activity** for a call, meeting, e-mail, note or to-do. For a reminder, set **Due**. If the activity is still open at that day's check, XL reminds the person listed as the lead's **Salesperson** when you added it. On a lead or deal, select an unfinished activity and click **Done**.
 3. Click **Won** when it is won, or **Lost** with one of the reasons or your own words. **Reopen** puts it back in the stage it was in.
 
 ## Won
 - If a customer is already linked, **Won** opens a deal in the default pipeline.
 - Otherwise click **Make the customer** after winning. The name comes from the company, contact or title, in that order. The e-mail and phone carry over. A deal then opens.
-- If the workspace can create sales quotes, it also creates a draft. **Make a quote** reuses the same draft. Nothing is sent automatically.
+- If the workspace can create sales quotes, it also creates a draft. With **Sales** enabled, **Make a quote** reuses that draft. The lead must be won, linked to a customer and not merged into another lead. Nothing is sent automatically.
 - The customer's screen shows their leads.
 
 ## Deals
@@ -34,4 +34,4 @@ A lead is a sale before the quote: a company or a person who may buy, what it ma
 
 ## Good to know
 - **Pipeline** shows, for each stage, how many leads are in it, what they may be worth and that weighted by their likelihood, then the won and lost of the last twelve months and why leads were lost.
-- Managers and the owner can rename or archive a stage under **Pipeline stages**. **Remove** works only when no lead or deal is still in that stage.
+- Managers and the owner can rename or archive a stage under **Pipeline stages**. **Remove** appears only when no lead or deal is still in that stage.

@@ -274,6 +274,23 @@ async fn a_job_is_asked_to_close_sent_back_and_closed_by_somebody_else() -> Resu
     let own = jobs::create(&ready.manager, new_job("Mine", &["mia@example.com"])).await?;
     let own = jobs::start(&ready.manager, at(&own)).await?;
     let own = jobs::ask_close(&ready.manager, saying(&own, "Done")).await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/order.toml"))
+        .expect("valid screen");
+    let approve = screen
+        .components
+        .iter()
+        .find(|c| c.id == "approve")
+        .expect("screen control");
+    let path = approve.properties["when"]
+        .as_str()
+        .expect("visibility path");
+    for (who, offered) in [(&ready.manager, false), (&ready.other_manager, true)] {
+        let card = jobs::job(who, &own.listed.row.id).await?;
+        assert_eq!(
+            serde_json::json!({"job": card}).pointer(path),
+            Some(&serde_json::json!(offered))
+        );
+    }
     let refused = jobs::approve(&ready.manager, at(&own))
         .await
         .expect_err("four eyes");

@@ -15,5 +15,5 @@ A **visit** is somebody coming: their **Name**, **Company**, **Purpose**, whom t
 
 ## Good to know
 - **In the building** lists who has checked in and not out.
-- The nightly cleanup skips visitors still in the building. It clears the name, company, purpose and note once the expected day is more than 90 days past. The owner can change this under **How long visitors are kept** (maximum 180 days).
+- The nightly cleanup skips visitors still in the building. It clears the name, company, purpose and note once the expected day is more than 90 days past. Only the owner can change this under **How long visitors are kept** (maximum 180 days).
 - No copy of an identity card is taken, nor its number.

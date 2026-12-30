@@ -15,11 +15,11 @@ Olağan bir fiş hem **VUK** hem **TFRS/UFRS** defterine yazılır. Bu ekranlard
 2. **Tarih** girin (boş bırakırsanız bugün) ve **Açıklama** yazın.
 3. **Borçlu hesap** ve **Alacaklı hesap**'ı hesap planından seçin, **Tutar**'ı yazın.
 4. Yine **Fiş yaz**'a tıklayıp **Evet, devam et** deyin. Fiş YEV-2026-000001 gibi bir numarayla yevmiyeye girer.
-5. Yalnızca hatalı bir fişi düzeltmek için ters kayıt yapın. Olağan bir fiş için **Yevmiye**'de **VUK** defterini seçin. Fişi açıp **Ters kayıt**'a tıklayın. Bugün için **Tarih** alanını boş bırakın. Defter düzeltmesinde **Neden** alanını da doldurun. Onayladığınızda borç ve alacağın yer değiştirdiği yeni bir fiş oluşur. Ardından doğru fişi yazın.
+5. Yalnızca hatalı bir fişi düzeltmek için ters kayıt yapın. Olağan bir fiş için **Yevmiye**'de **VUK** defterini seçin. Fişi açıp **Ters kayıt**'a tıklayın. Bugün için **Tarih** alanını boş bırakın. **Neden** yalnızca defter düzeltmesinde zorunludur. Onayladığınızda borç ve alacağın yer değiştirdiği yeni bir fiş oluşur. Ardından doğru fişi yazın.
 
 ## Bilmeniz gerekenler
 - Yazılan fiş değiştirilmez ve silinmez; tek düzeltme ters kayıttır. Bir fişin yalnızca bir ters kaydı olur.
-- Temel fişin ters kaydı çiftini de ters çevirir. Defter düzeltmesinin ters kaydı ise yalnız düzeltmenin defterine karşıt satırları yazar ve neden ister.
+- Temel fişin ters kaydı çiftini de ters çevirir. Defter düzeltmesinin ters kaydı ise yalnız düzeltmenin defterine karşıt satırları yazar.
 - Ters kaydın tarihi önemlidir. Bu ay açıksa **Tarih** alanını boş bırakarak kapalı bir aydaki fişi bugün ters çevirebilirsiniz. Yalnızca kapalı bir aya kayıt yapacaksanız sahibin ilgili her defter için istisna vermesi gerekir.
 - Fişin ekranı satırlarını, borç ve alacak tutarlarıyla, kimin yazdığını ve varsa ters kaydını gösterir.
 - **Kaynak** sütunu fişin **Elle**, **Kayıt çalışması**, **Defter düzeltmesi** ya da **Ters kayıt** olarak yazıldığını gösterir.

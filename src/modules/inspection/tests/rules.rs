@@ -1186,6 +1186,32 @@ async fn the_revision_wall_keeps_reports_from_before_it() -> Result<()> {
 }
 
 #[tokio::test]
+async fn the_issue_form_needs_authority_over_this_visit() -> Result<()> {
+    let world = ready().await?;
+    let visit = ready_to_issue(&world).await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/one.toml"))
+        .expect("valid screen");
+    let form = screen
+        .components
+        .iter()
+        .find(|c| c.id == "issue")
+        .expect("screen control");
+    let read = xlarge_module_inspection::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "inspection.get")
+        .expect("registered action");
+    for (who, offered) in [(&world.b, false), (&world.owner, true)] {
+        let view = (read.handler)(who.clone(), json!({"id": visit.row.id})).await?;
+        assert_eq!(
+            json!({"one": view})
+                .pointer(form.properties["when"].as_str().expect("visibility path")),
+            Some(&json!(offered))
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_new_report_requires_a_purpose_and_a_finite_future_retention() -> Result<()> {
     let world = ready().await?;
     let ready = ready_to_issue(&world).await?;

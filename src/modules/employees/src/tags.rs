@@ -134,11 +134,17 @@ pub fn definitions() -> Vec<ActionDef> {
             script_safe: true,
             summary: "The tags an employee's card can carry",
             personal: PERSONAL,
-            handler: |ctx, _input| {
+            handler: |ctx, input| {
                 Box::pin(async move {
-                    actions::answer(serde_json::json!({
-                        "rows": tags(ctx.handle()).await?,
-                    }))
+                    let page: xlarge_platform::page::Page = xlarge_platform::wire::read(input)?;
+                    let mut rows = tags(ctx.handle()).await?;
+                    if let Some(query) = page.searched() {
+                        let needle = xlarge_platform::i18n::fold_key(query);
+                        rows.retain(|tag| {
+                            xlarge_platform::i18n::fold_key(&tag.name).contains(&needle)
+                        });
+                    }
+                    actions::answer(serde_json::json!({ "rows": rows }))
                 })
             },
         },

@@ -6,7 +6,7 @@ title = "Demirbaşlar: kayıt, zimmet ve amortisman"
 screens = ["assets.list", "assets.asset", "assets.categories", "assets.category"]
 asks = ["dizüstü bilgisayarı demirbaş olarak eklemek", "projeksiyon kimin zimmetinde", "bu makinenin şimdiki değeri ne", "bu ayın amortismanını kaydetmek"]
 +++
-**Demirbaş**, işletmenin sahip olduğu ve yıllarca kullandığı şeydir: makine, taşıt, mobilya, bilgisayar. Her birinin kodu, türü, edinme günü, maliyeti, ömrünün sonundaki değeri (hurda değeri) ve ay olarak faydalı ömrü vardır.
+Demirbaş, işletmenin sahip olduğu ve yıllarca kullandığı şeydir: makine, taşıt, mobilya, bilgisayar. Her birinin kodu, türü, edinme günü, maliyeti, ömrünün sonundaki değeri (hurda değeri) ve ay olarak faydalı ömrü vardır.
 
 ## Nasıl yapılır
 1. **Ticari** gruptan **Demirbaşlar**'ı açın ve **Yeni demirbaş**'a basın. **Kod**, **Ad**, **Tür**, **Edinme günü**, **Maliyet**, **Hurda değeri** ve **Faydalı ömür (ay)** yazın, **Yeni demirbaş**'a basın.
@@ -17,5 +17,5 @@ asks = ["dizüstü bilgisayarı demirbaş olarak eklemek", "projeksiyon kimin zi
 ## Bilmekte yarar var
 - Amortisman edinme gününü izleyen ay başlar. Plan, maliyetten hurda değerini düşüp kalanı faydalı ömre yayar. Henüz kaydedilmemiş son aya kalan tutar yazılır. Böylece yuvarlama toplamı değiştirmez.
 - XL her gece bir önceki ayın amortismanını kontrol eder ve her demirbaş için bir kez muhasebeye bildirir. Hesaplar türe göre belirlenir (varsayılan 770 ve 257). Sahip ya da yönetici, bitmiş bir ay için **Demirbaş türleri** ekranında **Bir ayın amortismanını kaydet**'e basabilir.
-- Elden çıkarıldığı aydan itibaren demirbaş için amortisman ayrılmaz. İlk kayıttan sonra yalnızca adı ve notu değiştirebilirsiniz. Elden çıkardıktan sonra değişiklik yapamazsınız.
+- Elden çıkarıldığı aydan itibaren demirbaş için amortisman ayrılmaz. İlk kayıttan sonra yalnızca adı ve notu değiştirebilirsiniz. Elden çıkarılan demirbaşın kartı salt okunur açılır.
 - Aynı şirkette kodlarda büyük ve küçük harf ayrımı yapılmaz. DB-001 ile db-001 aynı demirbaştır.

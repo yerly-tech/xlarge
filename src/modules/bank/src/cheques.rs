@@ -39,6 +39,30 @@ pub fn first_state(kind: &str) -> Option<&'static str> {
     }
 }
 
+// The schema event is the only transition table. Use its literal map on
+// the single-cheque read too, without a second list of states in Rust.
+fn cheque_ways() -> &'static str {
+    let (_, event) = crate::SCHEMA
+        .split_once("EVENT OVERWRITE cheque_moves_along_its_ways ")
+        .expect("cheque movement event");
+    let (_, ways) = event.split_once("LET $ways =").expect("cheque transitions");
+    let (map, _) = ways.split_once(';').expect("end of cheque transitions");
+    map
+}
+
+pub(crate) async fn destinations(handle: &Handle, state: &str) -> Result<Vec<String>> {
+    let mut answer = handle
+        .conn()
+        .query(format!(
+            "LET $ways = {}; RETURN $ways[$state] ?? [];",
+            cheque_ways()
+        ))
+        .bind(("state", state.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    answer.take(1).map_err(AppError::from)
+}
+
 pub async fn get(handle: &Handle, id: &str) -> Result<Cheque> {
     let (open, companies) = company::bound(handle);
     let mut response = handle

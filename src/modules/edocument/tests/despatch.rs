@@ -38,6 +38,29 @@ async fn a_delivery_file_is_stable_and_a_missing_note_is_refused() -> Result<()>
     whole_seller(&world).await?;
     let customer = company(&world, "Deniz Su", "1111111114").await?;
     let id = shipped(&world, &customer).await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(xlarge_module_edocument::SURFACES[2].1)
+        .expect("valid screen");
+    let picker = &screen
+        .components
+        .iter()
+        .find(|c| c.id == "delivery")
+        .expect("screen control")
+        .properties;
+    assert_eq!(picker["input"].as_str(), Some("record"));
+    assert_eq!(picker["from"].as_str(), Some("stock.deliveries"));
+    assert_eq!(picker["field"].as_str(), Some("id"));
+    let notes =
+        xlarge_module_stock::delivery::deliveries(&world.handle, Default::default()).await?;
+    let note = serde_json::to_value(&notes.rows[0]).expect("delivery row");
+    let number = note[picker["show"].as_str().expect("display field")]
+        .as_str()
+        .expect("delivery number");
+    assert_eq!(number, notes.rows[0].code);
+    assert!(despatch::file(&world.ctx, driven(number)).await.is_err());
+    let selected = note[picker["value"].as_str().expect("stored field")]
+        .as_str()
+        .expect("delivery ID");
+    assert_eq!(selected, id);
     let empty = empty_note(&world, &id).await?;
 
     let missing = despatch::file(&world.ctx, driven("missing"))
@@ -79,7 +102,7 @@ async fn a_delivery_file_is_stable_and_a_missing_note_is_refused() -> Result<()>
     }
 
     // Nothing above took a number.
-    let first = despatch::file(&world.ctx, driven(&id)).await?;
+    let first = despatch::file(&world.ctx, driven(selected)).await?;
     assert_eq!(first.number, "EIR2026000000001");
     assert_eq!(first.filename, "EIR2026000000001.xml");
     let checked = despatch::check(&first.xml)?;

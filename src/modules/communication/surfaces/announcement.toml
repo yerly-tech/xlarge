@@ -45,11 +45,26 @@ id = "details"
 type = "Detail"
 parent = "root"
 record = "/announcement"
+when = "/announcement/mayWithdraw"
 update = "communication.update"
 rows = [
   { field = "body", label = "communication.field.body" },
   { field = "fromOn", label = "communication.field.from_on", format = "date" },
   { field = "untilOn", label = "communication.field.until_on", format = "date" },
   { field = "pinned", label = "communication.field.pinned", format = "flag", edit = { input = "flag" } },
+  { field = "writerEmail", label = "communication.field.writer", enum_prefix = "" },
+]
+
+[[components]]
+id = "read_only"
+type = "Detail"
+parent = "root"
+record = "/announcement"
+unless = "/announcement/mayWithdraw"
+rows = [
+  { field = "body", label = "communication.field.body" },
+  { field = "fromOn", label = "communication.field.from_on", format = "date" },
+  { field = "untilOn", label = "communication.field.until_on", format = "date" },
+  { field = "pinned", label = "communication.field.pinned", format = "flag" },
   { field = "writerEmail", label = "communication.field.writer", enum_prefix = "" },
 ]

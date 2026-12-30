@@ -25,6 +25,7 @@ type = "Detail"
 parent = "root"
 record = "/settings"
 update = "payroll.set_settings"
+owner_only = true
 rows = [
   { field = "treasuryDiscount", label = "payroll.field.treasury_discount_taken", format = "flag", edit = { input = "flag" } },
   { field = "manufacturing", label = "payroll.field.manufacturing", format = "flag", edit = { input = "flag" } },

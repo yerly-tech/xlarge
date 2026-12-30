@@ -269,14 +269,24 @@ async fn a_rate_put_away_is_kept_and_comes_back() -> Result<()> {
     let away = actions::archive(&handle, &made.id, made.version).await?;
     assert!(away.archived);
     assert!(in_use(&handle, Filter::default()).await?.is_empty());
-    let everything = in_use(
-        &handle,
-        Filter {
-            include_archived: true,
-            ..Filter::default()
-        },
-    )
-    .await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/list.toml"))
+        .expect("valid screen");
+    let filter = screen
+        .components
+        .iter()
+        .find(|c| c.properties.get("filters").and_then(|v| v.as_str()) == Some("table"))
+        .expect("delivery value");
+    let toggle = screen
+        .components
+        .iter()
+        .find(|c| c.parent.as_ref() == Some(&filter.id))
+        .expect("archive toggle");
+    assert_eq!(toggle.properties["input"].as_str(), Some("flag"));
+    let key = toggle.properties["field"].as_str().expect("input name");
+    let filter: xlarge_module_tax::model::Filter =
+        serde_json::from_value(serde_json::json!({(key):true})).expect("list filter");
+    assert!(filter.include_archived);
+    let everything = in_use(&handle, filter).await?;
     assert_eq!(everything, ["KDV18"]);
     let found = xlarge_module_tax::published::by_code(&handle, "KDV18")
         .await?

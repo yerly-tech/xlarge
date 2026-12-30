@@ -26,6 +26,7 @@ type = "Detail"
 parent = "root"
 record = "/settings"
 update = "employees.set_settings"
+owner_only = true
 rows = [
   { field = "leavingNeedsTwo", label = "employees.field.leaving_needs_two", format = "flag", edit = { input = "flag" } },
 ]

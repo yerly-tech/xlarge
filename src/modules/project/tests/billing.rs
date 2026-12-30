@@ -296,6 +296,44 @@ async fn rate_hours(world: &World) -> Result<Billing> {
 }
 
 #[tokio::test]
+async fn bill_hours_needs_sales_and_a_service_line_also_needs_invoicing() -> Result<()> {
+    let world = ready().await?;
+    let rate = rate_hours(&world).await?;
+    let (service, _) = service_task(&world).await?;
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/project.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    let db = world.ctx.db();
+    for (remove, ordinary, from_line) in [
+        (None, true, true),
+        (Some("invoice"), true, false),
+        (Some("sales"), false, false),
+    ] {
+        if let Some(module) = remove {
+            xlarge_platform::entitlement::revoke(db, "acme", module).await?;
+        }
+        let ctx = Ctx::system(db, &Store::in_memory(), "acme").await?;
+        for (id, allowed) in [(&rate.id, ordinary), (&service, from_line)] {
+            let data = serde_json::json!({"project":work::project(&ctx,id).await?});
+            assert_eq!(
+                data.pointer(control("bill")["when"].as_str().expect("visibility path")),
+                Some(&serde_json::json!(allowed))
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn billing_resumes_a_pending_order_instead_of_drafting_the_hours_again() -> Result<()> {
     let world = ready().await?;
     let billing = rate_hours(&world).await?;

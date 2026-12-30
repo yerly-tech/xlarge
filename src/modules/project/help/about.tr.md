@@ -25,8 +25,8 @@ Yöneticiler ve çalışma alanı sahibi proje açabilir, düzenleyebilir, kapat
 
 ## Bilmekte yarar var
 - Projede biten ve geciken görevleri, kişi başına planlanan ve yazılan saatleri görebilirsiniz.
-- Burada açtığınız bir projenin saatlerini faturalamak için satış siparişi oluşturabilmeniz gerekir. **Müşteri** ve **Saat ücreti** bilgilerini girin. **Hizmet** olarak hizmet türünde bir ürün seçin. **Saatleri faturala**'ya basın. **Şu güne kadar** alanına son günü girip onaylayın. Boş bırakırsanız bugün dahil edilir.
+- **Saatleri faturala** için **Satış** açık olmalıdır. Burada açtığınız bir projenin saatlerini faturalamak için satış siparişi oluşturabilmeniz gerekir. **Müşteri** ve **Saat ücreti** bilgilerini girin. **Hizmet** olarak hizmet türünde bir ürün seçin. **Saatleri faturala**'ya basın. **Şu güne kadar** alanına son günü girip onaylayın. Boş bırakırsanız bugün dahil edilir.
 - Seçtiğiniz güne kadar faturalanmamış saatler bu ücretle tek bir taslak satış siparişine aktarılır. Her görev ayrı bir satırdır.
-- Proje satış siparişindeki bir hizmet satırından açıldıysa fatura oluşturabilmeniz gerekir. Seçtiğiniz güne kadar faturalanmamış her saat kaydı, siparişteki fiyatla taslak faturaya ayrı bir satır olarak eklenir.
+- Proje satış siparişindeki bir hizmet satırından açıldıysa ayrıca **Faturalar** modülünde fatura oluşturabilmeniz gerekir. Seçtiğiniz güne kadar faturalanmamış her saat kaydı, siparişteki fiyatla taslak faturaya ayrı bir satır olarak eklenir.
 - Faturalanan saatler değiştirilemez. Sipariş iptal edilirse ya da bu saatlerin yer aldığı taslak fatura silinirse saatler yeniden faturalanabilir.
 - **Yapılıyor**'da görev varken proje kapatılamaz; kapalı projeye yeni görev ya da saat yazılmaz.

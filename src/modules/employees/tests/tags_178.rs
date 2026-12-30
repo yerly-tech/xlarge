@@ -103,6 +103,57 @@ async fn a_catalogue_tags_one_card_many_times_and_the_list_keeps_that_tag() -> R
     assert!(both.tags.contains(&shift.id) && both.tags.contains(&night.id));
     assert_eq!(both.version, ada.version + 1);
 
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/card.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    let field = control("tags");
+    assert_eq!(field["input"], "records");
+    assert_eq!(field["from"], "employees.tags");
+    assert_eq!(field["value"], "id");
+    let form = control("set_tags");
+    assert_eq!(form["submit"], "employees.set_tags");
+    for employee in [&both, &ben] {
+        let data = serde_json::json!({"employee":actions::get(&handle,&employee.id).await?,"employees.tags":catalogue});
+        assert_eq!(
+            data.pointer(field["default"].as_str().expect("initial tags")),
+            Some(&serde_json::json!(employee.tags))
+        );
+        assert_eq!(
+            data.pointer(form["version"].as_str().expect("version")),
+            Some(&serde_json::json!(employee.version))
+        );
+        let shown = form["when"].as_str().expect("visibility");
+        assert!(data.pointer(shown).is_some());
+        assert!(
+            serde_json::json!({"employees.tags":[]})
+                .pointer(shown)
+                .is_none()
+        );
+    }
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/list.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    assert_eq!(control("filter")["filters"], "table");
+    assert_eq!(control("tag")["field"], "tag");
+    assert_eq!(control("tag")["from"], "employees.tags");
     let only_night = tags::set_tags(
         &handle,
         SetTags {

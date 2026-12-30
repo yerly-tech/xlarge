@@ -15,10 +15,10 @@ Wer hier arbeitet, hat eine Karte; Laborergebnisse, Kalibrierungen und Wartungsa
 4. Fehlt eine Position, klicken Sie unter **Positionen** auf **Position hinzufügen**, tragen **Code**, **Name** und **Beschäftigtengruppe** ein und speichern.
 
 ## Gut zu wissen
-- Die Karte zeigt berufliche Angaben, Fähigkeiten und Lebenslaufeinträge. Unter **Schlagwörter** können Sie Schlagwörter anlegen. Am Bildschirm lassen sie sich noch nicht zuweisen oder als Mitarbeiterfilter nutzen.
+- Die Karte zeigt berufliche Angaben, Fähigkeiten und Lebenslaufeinträge. Legen Sie unter **Schlagwörter** Schlagwörter an. Sobald es welche gibt, öffnen Sie auf der Karte **Schlagwörter setzen**. Die bisherigen Einträge sind ausgewählt. Wählen Sie Schlagwörter aus oder ab und speichern Sie die gesamte Auswahl. Filtern Sie die Mitarbeiterliste nach **Schlagwort**.
 - Niemand kann sein eigener Manager sein, und eine Berichtslinie kann nicht im Kreis laufen.
 - Die Änderungshistorie hält fest, dass sich die Telefonnummer geändert hat, nie die Nummer selbst.
 - Ein Positionscode steht in Großbuchstaben, ist eindeutig und ändert sich nie. Ein neuer Arbeitsbereich bringt fertige Positionen mit.
 - Karten und Positionen werden nie gelöscht.
 - Die Karte zeigt **Unterstellte Mitarbeiter** und wer wann was an ihr geändert hat. **Organigramm** unter **Organisation** zeigt alle als Baum.
-- Hat der Inhaber es unter **Personaleinstellungen** eingeschaltet, fragt **Als ausgeschieden markieren** zuerst einen zweiten Manager; archiviert wird erst nach dessen Ja.
+- Nur der Inhaber kann die **Personaleinstellungen** ändern. Bei aktiver Freigabe archiviert **Als ausgeschieden markieren** die Karte erst nach Zustimmung eines zweiten Managers.

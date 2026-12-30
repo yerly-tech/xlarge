@@ -35,6 +35,36 @@ async fn pending_billing(handle: &Handle, project: &str) -> Result<Option<String
     response.take(0).map_err(AppError::from)
 }
 
+fn require_sales(ctx: &Ctx) -> Result<()> {
+    if !ctx.workspace_has("sales") {
+        return Err(AppError::new("project.no_sales"));
+    }
+    Ok(())
+}
+
+enum Destination {
+    Order,
+    Invoice,
+}
+
+// Check the destination before marking the hours or writing either draft.
+fn destination(ctx: &Ctx, project: &ProjectRow) -> Result<Destination> {
+    if project.sale_line.is_some() {
+        if !ctx.workspace_has("invoice") {
+            return Err(AppError::new("project.no_invoice"));
+        }
+        ctx.refuse_read_only("invoice", "project.bill")?;
+        Ok(Destination::Invoice)
+    } else {
+        ctx.refuse_read_only("sales", "project.bill")?;
+        Ok(Destination::Order)
+    }
+}
+
+pub(super) fn can_bill(ctx: &Ctx, project: &ProjectRow) -> bool {
+    require_sales(ctx).is_ok() && destination(ctx, project).is_ok()
+}
+
 /// The hours not yet billed up to a day become one draft sales order for the
 /// project's customer, a line per task at the project's rate, and are marked
 /// billed by it. Hours on a project a service line opened are different: each
@@ -42,17 +72,15 @@ async fn pending_billing(handle: &Handle, project: &str) -> Result<Option<String
 /// price, once (spec 178, A38).
 pub async fn bill(ctx: &Ctx, billing: Billing) -> Result<Billed> {
     let handle = ctx.handle();
-    if !ctx.workspace_has("sales") {
-        return Err(AppError::new("project.no_sales"));
-    }
+    require_sales(ctx)?;
     let project = project_row(handle, &billing.id).await?;
     if project.version != billing.version {
         return Err(stale(&billing.id));
     }
-    if project.sale_line.is_some() {
-        return bill_service(ctx, &billing, project).await;
+    match destination(ctx, &project)? {
+        Destination::Invoice => bill_service(ctx, &billing, project).await,
+        Destination::Order => bill_at_rate(ctx, &billing, project).await,
     }
-    bill_at_rate(ctx, &billing, project).await
 }
 
 /// One draft sales order, a line per task at the project's own rate.
@@ -64,8 +92,6 @@ async fn bill_at_rate(ctx: &Ctx, billing: &Billing, project: ProjectRow) -> Resu
         task_name: String,
         hours: Decimal,
     }
-    // The hours are marked before the order is written: asked before both.
-    ctx.refuse_read_only("sales", "project.bill")?;
     let handle = ctx.handle();
     company::write_company(handle, Some(&project.company))?;
     let partner = project
@@ -199,10 +225,6 @@ async fn bill_service(ctx: &Ctx, billing: &Billing, project: ProjectRow) -> Resu
         hours: Decimal,
         day: String,
     }
-    if !ctx.workspace_has("invoice") {
-        return Err(AppError::new("project.no_invoice"));
-    }
-    ctx.refuse_read_only("invoice", "project.bill")?;
     let partner = project
         .partner
         .clone()

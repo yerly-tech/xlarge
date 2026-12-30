@@ -15,5 +15,5 @@ Ein **Besuch** ist jemand, der kommt: **Name**, **Firma**, **Zweck**, wen er **B
 
 ## Gut zu wissen
 - **Im Haus** listet, wer angemeldet und nicht abgemeldet ist.
-- Die nächtliche Löschung überspringt Gäste im Haus. Liegt der erwartete Tag mehr als 90 Tage zurück, werden Name, Firma, Zweck und Notiz gelöscht. Der Inhaber kann die Frist unter **Wie lange Besucher aufbewahrt werden** ändern (höchstens 180 Tage).
+- Die nächtliche Löschung überspringt Gäste im Haus. Liegt der erwartete Tag mehr als 90 Tage zurück, werden Name, Firma, Zweck und Notiz gelöscht. Nur der Inhaber kann die Frist unter **Wie lange Besucher aufbewahrt werden** ändern (höchstens 180 Tage).
 - Es wird keine Ausweiskopie genommen und keine Ausweisnummer gespeichert.

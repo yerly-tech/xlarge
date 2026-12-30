@@ -91,10 +91,14 @@ fn standing(row: &ActionRow, today: &str) -> String {
     }
 }
 
+fn is_open(row: &ActionRow) -> bool {
+    row.state == "open"
+}
+
 fn item(row: ActionRow, today: &str) -> ActionItem {
     ActionItem {
         standing: standing(&row, today),
-        open: row.state == "open",
+        open: is_open(&row),
         closed: row.state == "closed",
         row,
     }
@@ -133,16 +137,37 @@ fn when(row: &MeetingRow, timezone: &str) -> String {
     }
 }
 
+fn planned(row: &MeetingRow) -> bool {
+    row.state == "planned"
+}
+fn not_cancelled(row: &MeetingRow) -> bool {
+    row.state != "cancelled"
+}
+fn may_remove(row: &MeetingRow, person: &str) -> bool {
+    person != row.organiser
+}
+
 /// One meeting, with who attends and its action items.
 pub async fn meeting(ctx: &Ctx, id: &str) -> Result<Meeting> {
     let handle = ctx.handle();
     let row = row(handle, id).await?;
     let attendees = attendees(handle, &row.id).await?;
     let actions = actions_of(ctx, &row.id).await?;
+    let may = may_change(ctx, &row).is_ok();
+    let may_plan = may && planned(&row);
+    let removable: Vec<_> = attendees
+        .iter()
+        .filter(|a| may_plan && a.email.is_some() && may_remove(&row, &a.person))
+        .cloned()
+        .collect();
     Ok(Meeting {
+        may_plan,
+        may_uninvite: !removable.is_empty(),
+        removable,
+        may_add_action: may && not_cancelled(&row),
         when: when(&row, ctx.timezone()),
-        planned: row.state == "planned",
-        open: row.state != "cancelled",
+        planned: planned(&row),
+        open: not_cancelled(&row),
         row,
         attendees,
         actions,
@@ -348,7 +373,7 @@ pub(crate) async fn plan_for_deal(
     Ok(now)
 }
 
-fn may_change(ctx: &Ctx, row: &MeetingRow) -> Result<()> {
+pub(crate) fn may_change(ctx: &Ctx, row: &MeetingRow) -> Result<()> {
     if is_admin(ctx) || row.organiser == ctx.actor() {
         Ok(())
     } else {
@@ -363,10 +388,10 @@ pub async fn update(ctx: &Ctx, change: MeetingChange) -> Result<Meeting> {
     let was = row(handle, &change.id).await?;
     may_change(ctx, &was)?;
     let plans = change.title.is_some() || change.place.is_some() || change.agenda.is_some();
-    if plans && was.state != "planned" {
+    if plans && !planned(&was) {
         return Err(AppError::new("meetings.not_planned").on_field("state"));
     }
-    if change.minutes.is_some() && was.state == "cancelled" {
+    if change.minutes.is_some() && !not_cancelled(&was) {
         return Err(AppError::new("meetings.cancelled").on_field("minutes"));
     }
     handle
@@ -456,7 +481,7 @@ pub async fn invite(ctx: &Ctx, input: Inviting) -> Result<Meeting> {
     let handle = ctx.handle();
     let was = row(handle, &input.id).await?;
     may_change(ctx, &was)?;
-    if was.state != "planned" {
+    if !planned(&was) {
         return Err(AppError::new("meetings.not_planned").on_field("person"));
     }
     let whom = person(ctx, &input.person, "person").await?;
@@ -500,11 +525,11 @@ pub async fn uninvite(ctx: &Ctx, input: Inviting) -> Result<Meeting> {
     let handle = ctx.handle();
     let was = row(handle, &input.id).await?;
     may_change(ctx, &was)?;
-    if was.state != "planned" {
+    if !planned(&was) {
         return Err(AppError::new("meetings.not_planned").on_field("person"));
     }
     let whom = person(ctx, &input.person, "person").await?;
-    if whom == was.organiser {
+    if !may_remove(&was, &whom) {
         return Err(AppError::new("meetings.organiser_attends").on_field("person"));
     }
     handle
@@ -586,16 +611,12 @@ pub async fn add_action(ctx: &Ctx, input: NewAction) -> Result<Meeting> {
 }
 
 /// Whoever it is given to, whoever organised the meeting, or a manager.
-async fn may_move(ctx: &Ctx, action: &ActionRow) -> Result<()> {
+pub(crate) async fn may_move(ctx: &Ctx, action: &ActionRow) -> Result<()> {
     if is_admin(ctx) || action.person == ctx.actor() {
         return Ok(());
     }
     let meeting = row(ctx.handle(), &action.meeting).await?;
-    if meeting.organiser == ctx.actor() {
-        Ok(())
-    } else {
-        Err(AppError::forbidden("meetings.not_yours"))
-    }
+    may_change(ctx, &meeting)
 }
 
 async fn step(ctx: &Ctx, at: ActionAt, from: &str, to: &str) -> Result<ActionItem> {
@@ -639,7 +660,7 @@ pub async fn delete_action(ctx: &Ctx, id: &str) -> Result<serde_json::Value> {
     };
     let meeting = row(handle, &was.meeting).await?;
     may_change(ctx, &meeting)?;
-    if was.state != "open" {
+    if !is_open(&was) {
         return Err(AppError::new("meetings.closed_is_kept").on_field("state"));
     }
     let gone = handle

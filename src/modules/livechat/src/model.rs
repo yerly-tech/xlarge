@@ -107,6 +107,7 @@ pub struct Chat {
     /// True while the conversation is not closed. A screen shows its answer
     /// and its close only while this is set; a false flag is the same as unset.
     pub open: bool,
+    pub may_mail: bool,
     pub items: Vec<ChatMessage>,
     /// The bot's step waiting for the visitor, when a script is running.
     pub bot: Option<BotPrompt>,

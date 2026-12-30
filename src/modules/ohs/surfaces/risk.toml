@@ -30,7 +30,7 @@ title = "ohs.action.review_risk"
 submit = "ohs.review_risk"
 submit_label = "ohs.action.review_risk"
 version = "/risk/version"
-unless = "/risk/archived"
+when = "/risk/mayReview"
 after = "screen:ohs.risk"
 
 [[components]]

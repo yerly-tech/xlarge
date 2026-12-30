@@ -90,7 +90,7 @@ title = "quality.action.close_nonconformity"
 submit = "quality.close_nonconformity"
 submit_label = "quality.action.close_nonconformity"
 version = "/nonconformity/version"
-unless = "/nonconformity/done"
+when = "/nonconformity/closable"
 after = "screen:quality.nonconformity"
 
 [[components]]
@@ -100,9 +100,9 @@ parent = "close"
 field = "state"
 label = "quality.field.outcome"
 input = "choice"
-options = ["closed", "cancelled"]
+options_at = "/nonconformity/outcomes"
 option_prefix = "quality.nonconformity_state."
-default = "closed"
+checks = ["required"]
 
 [[components]]
 id = "closing_note"

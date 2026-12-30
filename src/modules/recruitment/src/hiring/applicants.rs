@@ -60,7 +60,21 @@ struct MoveRead {
     at: chrono::DateTime<chrono::Utc>,
 }
 
+fn open_for_hiring(opening: &Opening) -> bool {
+    opening.state == "open"
+}
+
 pub async fn applicant(ctx: &Ctx, id: &str) -> Result<ApplicantShown> {
+    let mut shown = candidate(ctx, id).await?;
+    if shown.may_hire {
+        shown.may_hire = open_for_hiring(&opening_row(ctx.handle(), &shown.row.opening).await?);
+    }
+    Ok(shown)
+}
+
+// The write checks the stage before the opening so it can report each
+// refusal separately, including when resuming an unfinished hire.
+async fn candidate(ctx: &Ctx, id: &str) -> Result<ApplicantShown> {
     let handle = ctx.handle();
     let row = applicant_row(handle, id).await?;
     let (open, companies) = company::bound(handle);
@@ -138,7 +152,7 @@ pub async fn add_applicant(ctx: &Ctx, input: NewApplicant) -> Result<ApplicantSh
         .ok_or_else(|| AppError::new("recruitment.say_which_opening").on_field("opening"))?;
     let opening = opening_row(handle, &named).await?;
     company::write_company(handle, Some(&opening.company))?;
-    if opening.state != "open" {
+    if !open_for_hiring(&opening) {
         return Err(AppError::new("recruitment.opening_closed").on_field("opening"));
     }
     let name = input.name.trim();
@@ -360,13 +374,13 @@ pub async fn hire(ctx: &Ctx, at: At) -> Result<ApplicantShown> {
     if row.version != at.version {
         return Err(stale(&row.id));
     }
-    let shown = applicant(ctx, &row.id).await?;
+    let shown = candidate(ctx, &row.id).await?;
     if !shown.may_hire {
         return Err(AppError::new("recruitment.cannot_hire").on_field("stage"));
     }
     let opening = opening_row(handle, &row.opening).await?;
     company::write_company(handle, Some(&row.company))?;
-    if opening.state != "open" {
+    if !open_for_hiring(&opening) {
         return Err(AppError::new("recruitment.opening_closed").on_field("opening"));
     }
     if still_hiring(handle, &row.id).await?

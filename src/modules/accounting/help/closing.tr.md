@@ -17,7 +17,7 @@ Kesilen faturalar, tahsilatlar ve iadeler her gece deftere kaydedilir. Sahip, de
 6. Bir kişinin kapalı aya kayıt yapması gerekiyorsa sahip ayı ve kişinin e-posta adresini girer. **Defter**'i seçer, iznin son gününü ve nedenini yazar. **Kilit istisnası ver**'e tıklar ve onaylar. İstisna değiştirilemez veya silinemez.
 
 ## Bilmeniz gerekenler
-- Ayı yalnızca sahip kapatır ve yeniden açar; yeniden açmanın nedeni kayıtta kalır.
+- Ayı kapatma, yeniden açma ve istisna verme formlarını yalnızca sahip görür. Yeniden açma nedeni kayıtta kalır.
 - İstisna, çalışma alanının saat diliminde seçilen günün sonuna kadar geçerlidir. Olağan bir fiş için aynı kişiye hem VUK hem TFRS/UFRS istisnası gerekir. Tek defterdeki düzeltme için o defterin istisnası yeterlidir.
 - Son günü dikkatli seçin. Aynı kişiye aynı defter ve ay için ikinci bir istisna verilemez. Süre yetmezse sahip ayı yeniden açabilir.
 - Kaydetmeyi yeniden çalıştırmak bir belgeyi ikinci kez kaydetmez. Kaydedilmiş bir fatura iptal edilirse ters kaydı yazılır.

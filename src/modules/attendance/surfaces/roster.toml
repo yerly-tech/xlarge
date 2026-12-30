@@ -9,6 +9,7 @@ profile = "full"
 [query]
 action = "attendance.roster"
 key = "roster"
+about = "day"
 
 [[reads]]
 action = "attendance.shifts"
@@ -23,6 +24,25 @@ id = "root"
 type = "Card"
 title = "attendance.title.roster"
 subtitle = "/roster/monday"
+
+[[components]]
+id = "week"
+type = "Form"
+parent = "root"
+row = true
+submit = "screen:attendance.roster"
+submit_label = "period.action.show"
+
+[[components]]
+id = "week_day"
+type = "Field"
+parent = "week"
+field = "day"
+label = "attendance.field.day"
+input = "date"
+example = "attendance.example.from"
+default = "/roster/day"
+checks = ["required"]
 
 [[components]]
 id = "add_shift"
@@ -63,6 +83,29 @@ field = "ends"
 label = "attendance.field.ends"
 input = "text"
 example = "attendance.example.ends"
+checks = ["required"]
+
+[[components]]
+id = "take_off"
+type = "Form"
+parent = "root"
+dialog = true
+title = "attendance.action.take_off"
+submit = "attendance.take_off"
+submit_label = "attendance.action.take_off"
+when = "/roster/items/0/id"
+after = "screen:attendance.roster"
+
+[[components]]
+id = "assignment"
+type = "Field"
+parent = "take_off"
+field = "assignment"
+label = "attendance.field.shift"
+input = "choice"
+options_at = "/roster/items"
+show = "label"
+value = "id"
 checks = ["required"]
 
 [[components]]

@@ -30,6 +30,7 @@
 "attendance.action.set_balance" = "Grant leave days"
 "attendance.action.set_settings" = "Working days and holidays"
 "attendance.action.add_shift" = "New shift"
+"attendance.action.take_off" = "Take off a shift"
 "attendance.action.put_on" = "Put on a shift"
 "attendance.action.hand_over" = "Write a handover"
 "attendance.action.acknowledge" = "Acknowledge a handover"

@@ -20,6 +20,7 @@ type = "Detail"
 parent = "root"
 record = "/settings"
 update = "helpdesk.set_settings"
+owner_only = true
 rows = [
   { field = "reopenDays", label = "helpdesk.field.reopen_days", format = "number", edit = { input = "number" } },
   { field = "portalArticles", label = "helpdesk.field.portal_articles", format = "flag", edit = { input = "flag" } },

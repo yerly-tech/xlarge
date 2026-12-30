@@ -76,7 +76,7 @@ pub struct Task {
     /// The hours logged past the plan, or zero when the plan still covers them.
     pub over_hours: Decimal,
     /// What the hours spent on it cost, from each person's hourly rate, in
-    /// whole kuruş (spec 178, C53). Nought while no line has a rate.
+    /// minor currency units (spec 178, C53). Nought while no line has a rate.
     pub cost_kurus: i64,
     pub late: bool,
 }
@@ -112,7 +112,7 @@ pub struct ByPerson {
     pub person: String,
     pub planned: Decimal,
     pub logged: Decimal,
-    /// What their hours cost, in whole kuruş.
+    /// What their hours cost, in minor currency units.
     pub cost_kurus: i64,
 }
 
@@ -121,6 +121,7 @@ pub struct ByPerson {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Project {
+    pub can_bill: bool,
     #[serde(flatten)]
     pub row: ProjectRow,
     pub active: bool,
@@ -138,12 +139,12 @@ pub struct Project {
     pub planned: Decimal,
     pub logged: Decimal,
     pub unbilled: Decimal,
-    /// What the logged hours cost, in whole kuruş (spec 178, C53).
+    /// What the logged hours cost, in minor currency units (spec 178, C53).
     pub cost_kurus: i64,
-    /// What the billed hours were invoiced at, in whole kuruş, at the sales
+    /// What the billed hours were invoiced at, in minor currency units, at the sales
     /// line's price (spec 178, A38). Nought when this project has no sales line.
     pub invoiced_kurus: i64,
-    /// Invoiced minus the hours' cost, in whole kuruş. Negative when the
+    /// Invoiced minus the hours' cost, in minor currency units. Negative when the
     /// hours cost more than was invoiced.
     pub profit_kurus: i64,
     pub by_person: Vec<ByPerson>,
@@ -396,7 +397,7 @@ pub struct Timesheet {
 pub struct DayTotal {
     pub day: String,
     pub hours: Decimal,
-    /// Whole kuruş per hour of this person's time, in force on this day.
+    /// Minor currency units per hour of this person's time, in force on this day.
     /// Absent when the workspace keeps no such rate. Not the price the
     /// project bills at.
     #[serde(skip_serializing_if = "Option::is_none")]

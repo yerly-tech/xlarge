@@ -88,21 +88,34 @@ title = "service.action.reschedule"
 submit = "service.reschedule"
 submit_label = "service.action.reschedule"
 version = "/job/version"
-when = "/job/open"
+when = "/job/canWork"
 after = "screen:service.job"
 
 [[components]]
 id = "new_time"
 type = "Field"
 parent = "reschedule"
+when = "/job/canReassign"
 field = "plannedAt"
 label = "service.field.planned_at"
 input = "datetime"
 
 [[components]]
+id = "same_day"
+type = "Field"
+parent = "reschedule"
+field = "plannedTime"
+label = "service.field.time"
+input = "text"
+example = "16:30"
+when = "/job/timeOnly"
+checks = ["required"]
+
+[[components]]
 id = "new_technician"
 type = "Field"
 parent = "reschedule"
+when = "/job/canReassign"
 field = "technician"
 label = "service.field.technician"
 input = "record"
@@ -120,7 +133,7 @@ title = "service.action.add_part"
 submit = "service.add_part"
 submit_label = "service.action.add_part"
 version = "/job/version"
-when = "/job/open"
+when = "/job/canWork"
 after = "screen:service.job"
 
 [[components]]
@@ -143,6 +156,24 @@ input = "decimal"
 example = "1"
 default = "1"
 checks = ["required"]
+
+[[components]]
+id = "part_price"
+type = "Field"
+parent = "add_part"
+field = "price"
+label = "service.field.price"
+input = "decimal"
+example = "100"
+
+[[components]]
+id = "part_vat"
+type = "Field"
+parent = "add_part"
+field = "vat"
+label = "service.field.vat"
+input = "text"
+example = "KDV20"
 
 [[components]]
 id = "part_chargeable"

@@ -6,7 +6,7 @@ title = "Duyurular: pano, sabitlenenler ve kim okudu"
 screens = ["communication.list", "communication.announcement", "communication.receipts"]
 asks = ["herkese kantinin erken kapandığını duyur", "bir departmana duyuru yap", "duyurumu kim okudu"]
 +++
-**Duyuru**, **Kime** (herkese, bir departmana ya da ekibe) gönderilen bir **Başlık** ve **Metin**dir; **Başlangıç** gününden **Bitiş** gününe kadar.
+Duyuru, **Kime** (herkese, bir departmana ya da ekibe) gönderilen bir **Başlık** ve **Metin**dir; **Başlangıç** gününden **Bitiş** gününe kadar.
 
 ## Nasıl yapılır
 1. **Kurumsal** grubunda **Duyurular**'ı açıp **Yeni duyuru**'ya basın. Alıcılarına ilk günü haber verilir.
@@ -16,4 +16,4 @@ asks = ["herkese kantinin erken kapandığını duyur", "bir departmana duyuru y
 ## Bilmekte yarar var
 - Herkes, herkese yapılan, kendi departmanına ve ekiplerine yapılan duyuruları görür.
 - Bir duyuruyu ilk açış okundu sayılır, bir kez.
-- Duyuruyu yazan kişi, yönetici veya çalışma alanı sahibi **Sabitlendi** seçimini değiştirebilir. Metni ya da tarihleri düzeltmek için **Geri çek**'e basıp yeni bir duyuru yayımlayın. Geri çekilen duyuru silinmez.
+- Duyuruyu yazan kişi, yönetici veya çalışma alanı sahibi duyuru geri çekilene kadar **Sabitlendi** seçimini değiştirebilir. Metni ya da tarihleri düzeltmek için **Geri çek**'e basıp yeni bir duyuru yayımlayın. Geri çekilen duyuru silinmez.

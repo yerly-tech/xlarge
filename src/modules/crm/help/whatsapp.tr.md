@@ -28,10 +28,10 @@ WhatsApp, müşterinin mesajlarını numarasının ait olduğu müşteri adayın
 ## Kim yazdı
 - Meta, kişiyi telefon numarasıyla, işletmeye özel bir kullanıcı kimliğiyle ya da ikisiyle birden adlandırabilir. Konuşma ikisini de saklar. Sonradan gelen bir numara aynı konuşmaya ve müşteri adayına yazılır, ikincisini açmaz.
 - Yanıt, konuşmada kullanıcı kimliği varsa ona, yoksa numaraya gider.
-- Numarası olmayan bir konuşma, mesajın taşıdığı profil adını gösterir ve **WhatsApp'tan yaz** bağlantısını çizmez, çünkü o bağlantı bir numara ister.
+- Numarası olmayan bir konuşma, mesajın taşıdığı profil adını gösterir ve **WhatsApp'tan yaz** bağlantısını göstermez, çünkü o bağlantı bir numara ister.
 
 ## Kişisel veriler
 - Numara, kullanıcı kimliği, mesajın taşıdığı profil adı ve metin kişiseldir. Bildirilir, bir dışa aktarımda tutulur ve müşteri adayıyla birlikte silinir; adayın başlığı kalır.
-- Zincir, bir mesajın alındığını ya da gönderildiğini kaydeder; sözlerini asla.
+- Değişiklik kaydı bir mesajın alındığını ya da gönderildiğini tutar, içeriğini tutmaz.
 
 Yanıtı yalnızca bir kişi gönderebilir. Otomatik yanıt gönderilmez.

@@ -10,7 +10,7 @@ Ziyaretçiler yayımlanan sayfaları okuyabilir. **Site** ekranında başlığa 
 
 - **Mağaza koşulları** ekranında koşulları girip **Kaydet**'e basın. Ödeme sırasında sorulan ek bir soruyu açıp kapatmak için **Ek satırı kaydet**'i kullanın.
 - Sipariş alabilmek için mesafeli satış sözleşmesi ve ön bilgilendirme formu sitede ayrı ayrı yayımlanmış olmalıdır. Bu sayfaları ekrandan seçemezsiniz. Müşteri ödemeden önce ikisini de onaylamalıdır. Mağaza koşulları bunların yerine geçmez. Koşulları kaydettiyseniz müşteri onları da onaylar.
-- **Yönlendirmeler** ekranında eski ve yeni yolu eğik çizgiyle başlatarak girin. **Yönlendirme ekle**'ye basın. Aynı eski yolu kullanırsanız yönlendirme değişir.
+- **Yönlendirmeler** ekranında eski ve yeni yolu eğik çizgiyle başlatarak girin. **Yönlendirme ekle**'ye basın. Yönlendirmeyi değiştirmek için aynı eski yolu kullanın. Kaldırmak için **Yönlendirmeyi kaldır** altında eski yolu seçip onaylayın.
 - **Ziyaretçiler** ekranında ülke ve ziyaret edilen sayfalar görünür.
 
 ## Ziyaretçiler ne yapabilir?

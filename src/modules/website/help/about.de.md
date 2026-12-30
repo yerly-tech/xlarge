@@ -10,7 +10,7 @@ Besucher können veröffentlichte Seiten lesen. Suchen Sie unter **Website** nac
 
 - Geben Sie unter **Shop-Bedingungen** die Bedingungen ein und klicken Sie auf **Speichern**. Mit **Zusatzzeile speichern** schalten Sie eine zusätzliche Frage an der Kasse ein oder aus.
 - Für Bestellungen müssen der Fernabsatzvertrag und das Vorabinformationsformular jeweils als eigene Seite veröffentlicht sein. Die Seiten lassen sich am Bildschirm nicht auswählen. Der Kunde muss vor dem Bezahlen beiden zustimmen. Hinterlegen Sie Shop-Bedingungen, muss er auch diesen zustimmen.
-- Geben Sie unter **Weiterleitungen** den alten und den neuen Pfad jeweils mit einem Schrägstrich am Anfang ein. Klicken Sie auf **Weiterleitung hinzufügen**. Derselbe alte Pfad ersetzt die bisherige Weiterleitung.
+- Geben Sie unter **Weiterleitungen** den alten und den neuen Pfad jeweils mit einem Schrägstrich am Anfang ein. Klicken Sie auf **Weiterleitung hinzufügen**. Verwenden Sie denselben alten Pfad zum Ersetzen oder wählen Sie ihn unter **Weiterleitung entfernen** und bestätigen Sie.
 - **Besucher** zeigt das Land und die besuchten Seiten.
 
 ## Was Besucher tun können

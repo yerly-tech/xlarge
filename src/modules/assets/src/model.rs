@@ -132,6 +132,7 @@ pub struct Asset {
     /// No month of it is in the books yet: its cost, salvage, life, day and
     /// category may still change.
     pub unposted: bool,
+    pub edit_basis: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

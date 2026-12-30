@@ -10,7 +10,7 @@ The owner or a manager prepares payroll using rates the owner has accepted. Each
 
 ## How to do it
 1. Open **Payroll rates** in the **System** group. **Load a rates file** writes a year's rates (Turkey, 2026, and 2027 as far as it is published), each with the address it was read at; a secondary source is marked. A figure nobody has published yet is listed by name, with no estimate, and a month that needs it does not work out. Or type one with **New rate**. Nothing works out yet.
-2. The owner reads them and presses **Accept a period**: from now on runs of those days work out on them.
+2. Only the owner can change **Payroll settings** and choose **Accept a period** to apply the rates to those days.
 3. Under **Payroll**, open **Pay cards**. Use **New pay card** to enter the gross monthly wage and start date. For a raise, add a later card. Each card covers its own days. The contract wage on the last of those days takes precedence over the card wage. A full month counts as 30 insurance days. If the first card starts later, only days from then count. Meal and travel allowances and disability grade come from the card in force at month end. Closed months stay unchanged.
 4. **Payroll**: **New run** for a month, then **Work out**. Open a line to see every figure, and **Change** what is paid beside the wage while it is a draft.
 5. **Mark reviewed**, then **Close the month**: the payslips are final, and the books are told once.

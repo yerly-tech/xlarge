@@ -24,6 +24,6 @@ asks = ["Yeni malzeme kartı nasıl açılır?", "Ürün kodunu yanlış yazdım
 - Ürün stokta hareket ettikten sonra birimi değiştirilemez ve hizmete çevrilemez.
 - **Faturalama** sipariş miktarıdır; teslim edilen miktarı seçerseniz fatura yalnızca teslim edileni alır.
 - **Web sitesi açıklaması** mağazanın gösterdiği metindir.
-- Ürün silinmez; **Arşivle** ile kullanımdan kalkar, **Geri al** ile geri gelir.
+- **Arşivle** ürünü kullanımdan kaldırır. Ürün silinmez. **Arşivlenmiş** kutusunu işaretleyip listede arayın, ürünü açın ve **Geri al** düğmesine basın.
 - Satış modülünü kullanıyorsanız ürünün **Satış** kartına liste fiyatını ve KDV oranını girin. Stok modülünü kullanıyorsanız yeniden sipariş noktasını **Stok** kartına yazın.
 - Henüz bu ekranlarda etiket, alternatif ürün ya da aksesuar seçemezsiniz.

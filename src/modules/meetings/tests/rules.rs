@@ -142,6 +142,26 @@ async fn a_meeting_of_three_is_held_with_its_minutes_and_its_action_items_kept()
     );
     assert!(on_the_month(&mia, "2026-10-15").await?, "on the month");
 
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/meeting.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    let other = signed_in(&db, &handle, "acme", "writer@example.com", Role::Operator).await?;
+    let data = serde_json::json!({"meeting":register::meeting(&other,&id).await?});
+    for field in ["invite", "uninvite", "hold", "cancel", "add_action"] {
+        assert_eq!(
+            data.pointer(control(field)["when"].as_str().expect("visibility")),
+            Some(&serde_json::json!(false))
+        );
+    }
     // invariant 899, 959: held from planned only, at the version read, with
     // its minutes.
     refused_with(
@@ -178,6 +198,37 @@ async fn a_meeting_of_three_is_held_with_its_minutes_and_its_action_items_kept()
     )
     .await?;
     assert_eq!(held.row.state, "held");
+    for (meeting, plan, action, removable) in [
+        (&first, true, true, 0),
+        (&three, true, true, 2),
+        (&held, false, true, 0),
+    ] {
+        let data = serde_json::json!({"meeting":meeting});
+        for (id, allowed) in [
+            ("invite", plan),
+            ("uninvite", removable > 0),
+            ("hold", plan),
+            ("cancel", plan),
+            ("add_action", action),
+        ] {
+            assert_eq!(
+                data.pointer(control(id)["when"].as_str().expect("visibility")),
+                Some(&serde_json::json!(allowed)),
+                "{id}"
+            );
+        }
+        let choices = data
+            .pointer(
+                control("uninvite_person")["options_at"]
+                    .as_str()
+                    .expect("choices"),
+            )
+            .and_then(|v| v.as_array())
+            .expect("guests");
+        assert_eq!(choices.len(), removable);
+        assert!(choices.iter().all(|c| c["person"] != mia.actor()));
+    }
+
     refused_with(
         register::cancel(
             &mia,
@@ -257,6 +308,47 @@ async fn a_meeting_of_three_is_held_with_its_minutes_and_its_action_items_kept()
         ("closed", Some("2026-10-14"))
     );
     assert_eq!(register::meeting(&mia, &id).await?.row.open_actions, 1);
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/action.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    let read = xlarge_module_meetings::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "meetings.action")
+        .expect("action");
+    for (ctx, move_it, delete) in [
+        (&ada, true, false),
+        (&bob, false, false),
+        (&mia, true, true),
+    ] {
+        for (item, is_open) in [(&adas, false), (&bobs, true)] {
+            let data = serde_json::json!({"action":(read.handler)(ctx.clone(),serde_json::json!({"id":item.id})).await?});
+            let can_move = if is_open {
+                ctx.actor() == bob.actor() || delete
+            } else {
+                move_it
+            };
+            for (button, allowed) in [
+                ("close", is_open && can_move),
+                ("reopen", !is_open && can_move),
+                ("delete", is_open && delete),
+            ] {
+                assert_eq!(
+                    data.pointer(control(button)["when"].as_str().expect("visibility")),
+                    Some(&serde_json::json!(allowed)),
+                    "{button}"
+                );
+            }
+        }
+    }
     let reopened = register::reopen_action(
         &ada,
         ActionAt {

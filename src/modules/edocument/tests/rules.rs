@@ -169,9 +169,17 @@ async fn confirming_without_an_order_names_the_order_and_sends_nothing() -> Resu
     assert_eq!(err.code, "edocument.not_wired");
 
     let screen = xlarge_module_edocument::SURFACES[0].1;
-    assert!(screen.contains("export:invoice.sheet?shape=pdf"));
-    assert!(screen.contains("export:stock.delivery_sheet?shape=pdf"));
-    assert!(screen.contains("stock.despatch_not_written"));
+    assert!(!screen.contains("export:invoice.sheet?shape=pdf"));
+    assert!(
+        include_str!("../../invoice/surfaces/invoice.toml")
+            .contains("export:invoice.sheet?shape=pdf")
+    );
+    assert!(!screen.contains("export:stock.delivery_sheet?shape=pdf"));
+    assert!(
+        include_str!("../../stock/surfaces/delivery.toml")
+            .contains("export:stock.delivery_sheet?shape=pdf")
+    );
+
     assert!(!screen.contains("edocument.send"));
 
     let schema = xlarge_module_edocument::SCHEMA.to_ascii_lowercase();

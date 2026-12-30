@@ -100,12 +100,17 @@ pub async fn roster(ctx: &Ctx, week: Week) -> Result<serde_json::Value> {
         .await
         .map_err(AppError::from)?;
     let rows: Vec<RosterRow> = found.take(0).map_err(AppError::from)?;
+    let mut items = serde_json::json!(&rows);
+    for (i, row) in rows.iter().enumerate() {
+        items[i]["label"] = format!("{} · {} · {}", row.day, row.email, row.shift_name).into();
+    }
     Ok(serde_json::json!({
         "monday": monday.format("%Y-%m-%d").to_string(),
         "sunday": sunday.format("%Y-%m-%d").to_string(),
         // Not `rows`: an answer with rows is read as a list, and the week's
         // days would be lost.
-        "items": rows,
+        "day": day.to_string(),
+        "items": items,
     }))
 }
 

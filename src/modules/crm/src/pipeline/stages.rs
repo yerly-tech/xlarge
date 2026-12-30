@@ -74,14 +74,26 @@ pub async fn first_stage_in(handle: &Handle, company_ref: &str) -> Result<Option
     Ok(found.into_iter().next())
 }
 
+// Evaluate the delete event's own occupancy test for this stage. The
+// event still decides at deletion time, including after a concurrent move.
+fn occupied() -> String {
+    let (_, event) = crate::SCHEMA
+        .split_once("EVENT OVERWRITE crm_stage_with_leads_stays ")
+        .expect("stage deletion event");
+    let (condition, _) = event.split_once("THEN").expect("stage deletion condition");
+    let (_, occupied) = condition.split_once("AND").expect("stage occupancy test");
+    occupied.replace("$before.id", "type::record('crm_stage', $id)")
+}
+
 pub async fn stage(handle: &Handle, id: &str) -> Result<Stage> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT {STAGE_FIELDS} FROM type::record('crm_stage', $id)
-             WHERE {READ_IN_REF}"
+            "SELECT {STAGE_FIELDS}, !{} AS removable FROM type::record('crm_stage', $id)
+             WHERE {READ_IN_REF}",
+            occupied()
         ))
         .bind(("id", id.to_string()))
         .bind(("xl_open", open))

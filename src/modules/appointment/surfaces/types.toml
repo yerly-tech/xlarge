@@ -147,6 +147,7 @@ type = "Detail"
 parent = "portal_card"
 record = "/settings"
 update = "appointment.set_settings"
+owner_only = true
 rows = [
   { field = "portalOn", label = "appointment.field.portal_on", format = "flag", edit = { input = "flag" } },
   { field = "cancelHours", label = "appointment.field.cancel_hours", format = "number", edit = { input = "number", example = "24" } },

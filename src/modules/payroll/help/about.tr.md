@@ -10,7 +10,7 @@ Bordroyu sahip ya da yönetici, sahibin kabul ettiği parametrelerle hazırlar. 
 
 ## Nasıl yapılır
 1. **Sistem** grubunda **Bordro parametreleri**'ni açın. **Parametre dosyası yükle** bir yılın parametrelerini (Türkiye, 2026 ve yayımlandığı kadarıyla 2027) okunduğu adresle yazar; ikincil kaynak işaretlidir. Henüz yayımlanmamış bir tutar tahmin verilmeden adıyla listelenir ve ona ihtiyaç duyan ay hesaplanmaz. Ya da **Yeni parametre** ile kendiniz yazın. Henüz hiçbir şey hesaplanmaz.
-2. Sahip bunları okur ve **Dönemi kabul et**'e basar: o günlerin dönemleri artık bunlarla hesaplanır.
+2. **Bordro ayarları** bölümünü yalnızca sahip değiştirebilir. Oranları o günlere uygulamak için **Dönemi kabul et** düğmesini yalnızca sahip görür.
 3. **Bordro** ekranında **Ücret kartları**'nı açın. **Yeni ücret kartı** ile aylık brüt ücreti ve başlangıç tarihini girin. Zam için daha ileri tarihli bir kart açın. Her kartın ay içinde geçerli olduğu günler ayrı hesaplanır. Bu günlerin sonuncusunda geçerli bir sözleşme varsa sözleşmedeki ücret esas alınır. Tam ay 30 SGK günü sayılır. İlk kart ay içinde başlarsa yalnız o tarihten itibaren gün sayılır. Yemek, yol ve engellilik derecesi ay sonunda geçerli karttan alınır. Kapanmış aylar değişmez.
 4. **Bordro**: bir ay için **Yeni dönem**, sonra **Hesapla**. Her rakamı görmek için bir satırı açın; taslakken ücret dışında ödeneni **Değiştir** ile yazın.
 5. **İncelendi**, sonra **Ayı kapat**: bordro pusulaları kesinleşir, muhasebeye bir kez kaydedilir.

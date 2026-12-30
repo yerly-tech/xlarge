@@ -57,7 +57,7 @@ title = "ohs.action.to_actions"
 submit = "ohs.to_actions"
 submit_label = "ohs.action.to_actions"
 version = "/incident/version"
-when = "/incident/investigating"
+when = "/incident/mayWriteCauses"
 after = "screen:ohs.incident"
 
 [[components]]
@@ -170,7 +170,7 @@ icon = "plus"
 title = "ohs.action.add_action"
 submit = "ohs.add_action"
 submit_label = "ohs.action.add_action"
-when = "/incident/inActions"
+when = "/incident/mayAddAction"
 after = "screen:ohs.incident"
 
 [[components]]

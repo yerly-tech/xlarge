@@ -15,5 +15,5 @@ asks = ["yarın bir ziyaretçi bekle", "ziyaretçinin girişini yap", "şu anda 
 
 ## Bilmekte yarar var
 - **Binada** giriş yapıp çıkış yapmamış olanları listeler.
-- Gece temizliğinde hâlâ binada olanlar atlanır. Beklenen günün üzerinden 90 günden fazla geçince ad, şirket, amaç ve not silinir. Çalışma alanı sahibi **Ziyaretçiler ne kadar saklanır** altında süreyi değiştirebilir (en çok 180 gün).
+- Gece temizliğinde hâlâ binada olanlar atlanır. Beklenen günün üzerinden 90 günden fazla geçince ad, şirket, amaç ve not silinir. Yalnızca çalışma alanı sahibi **Ziyaretçiler ne kadar saklanır** altında süreyi değiştirebilir (en çok 180 gün).
 - Kimlik fotokopisi alınmaz, kimlik numarası da tutulmaz.

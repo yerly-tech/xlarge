@@ -12,7 +12,7 @@ You can see your own leave, shifts and clock entries. Managers and the owner can
 1. To clock in, open **My clock** in the **Daily work** group and press **Clock in**. **Start a break**, **Back from the break** and **Clock out** follow the day; the minutes worked today and this week are counted for you.
 2. Under **Account**, open **My leave** and click **Ask for leave**. Choose **Kind**, **From** and **To**. For hourly leave, choose **Hours** under **Whole day or hours**, use the same date twice and fill in **From the hour** and **To the hour**. Leaving **Whole day** selected ignores the times and counts a full day unless you tick a half day.
 3. Managers and the owner can open **Leave** under **Organisation** to see **On leave today**. Open a request and click **Approve** or give a **Reason** and click **Refuse**. Some types need two approvals. Use **Grant leave days** for annual leave and **Working days and holidays** for the work calendar.
-4. In **Roster**, managers and the owner create shifts with **New shift**. Click **Put on a shift** and choose the person, date and shift. You can enter next week's dates even though the table shows this week.
+4. In **Roster**, managers and the owner create shifts with **New shift**. Click **Put on a shift** and choose the person, date and shift. To see any week, choose a day in it and click **Show**. To remove an assignment, click **Take off a shift**, select the day, email address and shift together and submit.
 5. Managers and the owner can add a missing entry in **Clock lines**. Click **Correct the clock** and choose the **Person**. **What** defaults to **Out**. Select the missing event and fill in **When** and **Reason**. This adds a line and leaves existing entries intact.
 
 ## Good to know
@@ -24,4 +24,4 @@ You can see your own leave, shifts and clock entries. Managers and the owner can
 - A sick leave's note is about your health and is erased with your account.
 - Use **Write a handover** in **Roster** to leave a note. Someone else can confirm it once with **Acknowledge a handover**.
 - A break longer than eleven hours ended the shift when it began. The next day press **Clock in** or **Back from the break**: either one starts a new shift.
-- Overtime for Monday through Sunday counts on Sunday. Payroll can pay the final week early when a contract ends.
+- Overtime for Monday through Sunday counts on Sunday. Payroll can pay the final week early when the last contract ends.

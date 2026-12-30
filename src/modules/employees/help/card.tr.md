@@ -15,10 +15,10 @@ asks = ["yeni işe başlayan personeli kaydetmek", "çalışanın amirini belirl
 4. Pozisyon listede yoksa **Pozisyonlar** altında **Pozisyon ekle**'ye basın. **Kod** ve **Yaka** bilgilerini girin. **Ad soyad** kutusuna pozisyonun adını yazıp kaydedin.
 
 ## Bilmeniz gerekenler
-- Kartta iş bilgileri, yetkinlikler ve özgeçmiş satırları görünür. **Etiketler** altında etiket ekleyebilirsiniz. Ekranlarda henüz çalışana etiket verme veya çalışanları etikete göre süzme seçeneği yok.
+- Kartta iş bilgileri, yetkinlikler ve özgeçmiş satırları görünür. **Etiketler** altında etiket ekleyin. Etiket varsa kartta **Etiketleri yaz**'ı açın. Mevcut etiketler seçili gelir. Etiketleri işaretleyin veya işaretlerini kaldırın. Seçimin tamamını kaydedin. Çalışan listesini **Etiket** alanından süzün.
 - Kimse kendi yöneticisi olamaz ve yöneticilik zinciri kendi üstüne dönemez.
 - Değişiklik kaydı iş telefonunun değiştiğini yazar, numaranın kendisini yazmaz.
 - Pozisyon kodu büyük harfle yazılır, tektir ve sonradan değişmez. Yeni bir çalışma alanında hazır pozisyonlar bulunur.
 - Kart ve pozisyon silinmez.
 - Kartın altında **Ona bağlı çalışanlar** ve kartta kimin neyi ne zaman değiştirdiği görünür. **Kurumsal** altındaki **Organizasyon şeması** herkesi bir ağaç olarak gösterir.
-- Sahip ayarlardan açtıysa **Ayrıldı olarak işaretle** önce ikinci bir yöneticiye sorar; kayıt ancak o onaylayınca arşivlenir.
+- Çalışan ayarlarını yalnızca sahip değiştirebilir. Onay açıksa **Ayrıldı olarak işaretle** ile kart ancak ikinci bir yönetici onaylayınca arşivlenir.

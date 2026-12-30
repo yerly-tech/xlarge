@@ -25,8 +25,8 @@ Managers and the owner can create, edit, close and reopen projects and bill hour
 
 ## Good to know
 - The project shows completed and overdue tasks and compares planned and logged hours per person.
-- Billing hours for a project you created here requires sales orders. Set the **Customer** and **Hourly rate** and choose a service product under **Service**. Click **Bill hours**, enter the last day under **Up to** and confirm. A blank date includes hours through today.
+- **Bill hours** requires **Sales**. For a project you created here, you must be able to create sales orders. Set the **Customer** and **Hourly rate** and choose a service product under **Service**. Click **Bill hours**, enter the last day under **Up to** and confirm. A blank date includes hours through today.
 - This creates a draft sales order at that rate for unbilled hours up to the chosen day, one line per task.
-- If a sales order service line created the project, billing requires invoicing. Each unbilled entry through the chosen day goes on a separate draft invoice line at the price on the order.
+- If a sales order service line created the project, you also need write access to **Invoices**. Each unbilled entry through the chosen day goes on a separate draft invoice line at the price on the order.
 - Billed hours are locked. If the order is cancelled or the draft invoice containing those hours is deleted, you can bill them again.
 - A project cannot be closed while a task is in **Doing**, and a closed project takes no new tasks or hours.

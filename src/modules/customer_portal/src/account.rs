@@ -32,6 +32,8 @@ pub struct PortalOrder {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PortalAddress {
+    /// A choice carries the version that was on screen when it was picked.
+    pub selection: String,
     pub id: String,
     pub name: String,
     /// `contact`, `invoice` or `delivery`.
@@ -91,6 +93,7 @@ fn customer(ctx: &Ctx) -> Result<String> {
 
 fn shown(place: Partner) -> PortalAddress {
     PortalAddress {
+        selection: format!("{}:{}", place.id, place.version),
         id: place.id,
         name: place.name,
         place: place.relation,
@@ -164,6 +167,21 @@ pub async fn add_address(ctx: &Ctx, input: NewAddress) -> Result<PortalAddress> 
     )
     .await?;
     Ok(shown(made))
+}
+
+fn address_change(mut input: serde_json::Value) -> Result<AddressChange> {
+    // Direct callers already send both fields. Never reread a newer version
+    // in place of the one the customer selected.
+    if input.get("id").is_none()
+        && input.get("version").is_none()
+        && let Some(choice) = input.get("address").and_then(|v| v.as_str())
+        && let Some((id, version)) = choice.rsplit_once(':')
+        && let Ok(version) = version.parse::<i64>()
+    {
+        input["id"] = id.to_owned().into();
+        input["version"] = version.into();
+    }
+    xlarge_platform::wire::read(input)
 }
 
 pub async fn edit_address(ctx: &Ctx, input: AddressChange) -> Result<PortalAddress> {
@@ -529,7 +547,7 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let input: AddressChange = xlarge_platform::wire::read(input)?;
+                    let input = address_change(input)?;
                     out(&edit_address(&ctx, input).await?)
                 })
             },

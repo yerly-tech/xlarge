@@ -9,14 +9,19 @@ use super::conversations::{messages_of, row};
 use super::widget::word;
 use super::{PROOF_WAIT, TRANSCRIPT_WAIT};
 
+pub(super) fn address(conversation: &crate::model::Conversation) -> Result<&str> {
+    conversation
+        .email
+        .as_deref()
+        .ok_or_else(|| AppError::new("livechat.no_address").on_field("email"))
+}
+
 /// The transcript mailed to the address the visitor gave, once a minute. It
 /// carries the words of both sides and nothing else.
 pub async fn transcript(ctx: &Ctx, id: &str, now: DateTime<Utc>, language: &str) -> Result<bool> {
     let (conversation, channel) = row(ctx.handle(), id).await?;
     company::write_company(ctx.handle(), Some(&conversation.company))?;
-    let Some(address) = conversation.email.clone() else {
-        return Err(AppError::new("livechat.no_address").on_field("email"));
-    };
+    let address = address(&conversation)?.to_owned();
     if conversation
         .transcript_at
         .is_some_and(|at| now - at < Duration::seconds(TRANSCRIPT_WAIT))
@@ -83,9 +88,7 @@ pub async fn visitor_transcript(
 ) -> Result<bool> {
     let (conversation, _channel) = row(ctx.handle(), id).await?;
     company::write_company(ctx.handle(), Some(&conversation.company))?;
-    let Some(address) = conversation.email.clone() else {
-        return Err(AppError::new("livechat.no_address").on_field("email"));
-    };
+    let address = address(&conversation)?.to_owned();
     if email_proved(ctx.handle(), id).await? {
         return transcript(ctx, id, now, language).await;
     }

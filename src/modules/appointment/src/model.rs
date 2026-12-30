@@ -62,6 +62,7 @@ pub struct Appointment {
     pub when: String,
     /// For the screen: whether it may still be moved.
     pub booked: bool,
+    pub can_cancel: bool,
 }
 
 /// One place on a type's grid, read, never kept: its id the type and the

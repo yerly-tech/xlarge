@@ -264,6 +264,36 @@ async fn a_department_s_announcement_reaches_its_people_once_and_its_writer_sees
     )
     .await?;
     assert_eq!(withdrawn.standing, "withdrawn");
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/announcement.toml"))
+        .expect("valid screen");
+    let control = |id: &str| {
+        serde_json::json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("screen control")
+                .properties
+        )
+    };
+    for (entry, allowed) in [
+        (&current, true),
+        (&withdrawn, false),
+        (
+            adas.iter().find(|a| a.row.id == id).expect("audience"),
+            false,
+        ),
+    ] {
+        let data = serde_json::json!({"announcement":entry});
+        let editor = control("details");
+        assert_eq!(editor["update"], "communication.update");
+        assert_eq!(
+            data.pointer(editor["when"].as_str().expect("pin visibility")),
+            Some(&serde_json::json!(allowed))
+        );
+        assert!(control("read_only")["update"].is_null());
+    }
+
     assert_eq!(withdrawn.row.written_by, mia.actor());
     assert!(
         !board::pinned(&ada)

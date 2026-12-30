@@ -152,6 +152,7 @@ pub struct Claim {
     pub may_submit: bool,
     pub may_decide: bool,
     pub may_pay: bool,
+    pub may_reinvoice: bool,
     /// The workspace has a model to read a receipt with (spec 033); no
     /// model, no button.
     pub may_read: bool,

@@ -11,13 +11,13 @@ Listede henüz sonuçlanmamış çekler vade sırasıyla görünür. Üstteki ad
 ## Nasıl yapılır
 1. Menüde **Ticari** altında **Çekler**'i açın ve **Çek ekle**'ye tıklayın.
 2. **Tür** olarak **Alınan** ya da **Verilen** seçin; **Cari**, **Banka**, **Tutar** ve **Vade** girin. Alınan çek kâğıttaki **Numara**'yı ister. Verilen çek, numara yazılmazsa şirketin serisinden sıradakini alır. Yine **Çek ekle**'ye tıklayın.
-3. Çekin durumu değiştiğinde çeki listeden açın ve **Çekin durumunu değiştir**'e tıklayın.
+3. Çeki listeden açın. **Çekin durumunu değiştir** yalnızca geçebileceğiniz durumları gösterir. Seçenek yoksa düğme görünmez.
 4. **Yeni durum** alanında olanı seçin ve onaylayın.
 
 ## Ön numaralı çek defteri
 1. Sahip ya da yönetici banka hesabında **Çek yazdırma ayarları**'nı açar. **Ön numaralı çek defteri**'ni seçip sıradaki yaprak numarasını, alanların milimetre cinsinden konumlarını ve koçan yazdırma seçimini kaydeder.
 2. Verilen çek eklerken **Banka hesabı** alanında bu hesabı seçin.
-3. Hesapta **Çek defteri**'ni açıp **Çek grubunu yazdır**'ı seçin. Önerilen ilk yaprak numarasını kâğıttakiyle karşılaştırın. Gerekirse düzeltin. Onayladığınızda XL bu hesaptan verilen ve henüz yaprak atanmamış tüm çekleri vade sırasına göre numaralar.
+3. Hesapta **Çek defteri**'ni açın. **Çek grubunu yazdır** yalnızca ön numaralandırma açıksa görünür. Önerilen ilk yaprak numarasını kâğıttakiyle karşılaştırın. Gerekirse düzeltin. Onayladığınızda XL bu hesaptan verilen ve henüz yaprak atanmamış tüm çekleri vade sırasına göre numaralar.
 4. Deftere kayıtlı yaprağı iptal etmek için **Çek yaprağını iptal et**'i seçip numarasını girin ve onaylayın. Yaprak defterde iptal edilmiş olarak kalır ve numarası bir daha kullanılmaz. Yaprağını iptal ettiğiniz çek sonraki gruba girmez ve yeni yaprak numarası almaz.
 
 ## Bilmeniz gerekenler

@@ -6,7 +6,7 @@ title = "Anlagen: das Verzeichnis, die Verwahrung und die Abschreibung"
 screens = ["assets.list", "assets.asset", "assets.categories", "assets.category"]
 asks = ["einen Laptop als Anlage erfassen", "wer hat den Beamer", "was ist diese Maschine jetzt wert", "die Abschreibung dieses Monats buchen"]
 +++
-Eine **Anlage** ist etwas, das dem Unternehmen gehört und jahrelang genutzt wird: eine Maschine, ein Fahrzeug, Möbel, ein Computer. Jede hat einen Code, eine Art, den Tag der Anschaffung, die Anschaffungskosten, was sie am Ende noch wert ist (ihren Restwert) und ihre Nutzungsdauer in Monaten.
+Eine Anlage ist etwas, das dem Unternehmen gehört und jahrelang genutzt wird: eine Maschine, ein Fahrzeug, Möbel, ein Computer. Jede hat einen Code, eine Art, den Tag der Anschaffung, die Anschaffungskosten, was sie am Ende noch wert ist (ihren Restwert) und ihre Nutzungsdauer in Monaten.
 
 ## So geht es
 1. Öffnen Sie **Anlagen** in der Gruppe **Kaufmännisch** und drücken Sie **Neue Anlage**. Geben Sie **Code**, **Name**, **Art**, **Angeschafft am**, **Anschaffungskosten**, **Restwert** und **Nutzungsdauer (Monate)** an und drücken Sie **Neue Anlage**.
@@ -17,5 +17,5 @@ Eine **Anlage** ist etwas, das dem Unternehmen gehört und jahrelang genutzt wir
 ## Gut zu wissen
 - Die Abschreibung beginnt im Monat nach der Anschaffung. Der Plan verteilt die Kosten abzüglich Restwert auf die Nutzungsdauer. Der letzte noch nicht gebuchte Monat erhält den Restbetrag, damit die Summe trotz Rundung stimmt.
 - XL meldet die Abschreibung des Vormonats im Nachtlauf einmal je Anlage. Die Konten hängen von der Anlageart ab (Vorgabe 770 und 257). Für einen abgelaufenen Monat können Inhaber und Manager unter **Anlagearten** auf **Abschreibung eines Monats buchen** klicken.
-- Die Abschreibung endet mit Beginn des Monats der Ausmusterung. Nach der ersten Buchung können Sie nur noch Name und Notiz ändern. Nach der Ausmusterung sind keine Änderungen mehr möglich.
+- Die Abschreibung endet mit Beginn des Monats der Ausmusterung. Nach der ersten Buchung können Sie nur noch Name und Notiz ändern. Ausgemusterte Anlagen öffnen sich schreibgeschützt.
 - Innerhalb eines Unternehmens spielt die Großschreibung beim Code keine Rolle. DB-001 und db-001 sind dieselbe Anlage.

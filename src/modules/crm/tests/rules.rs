@@ -31,6 +31,66 @@ struct World {
     token: String,
 }
 
+async fn finish_on_card(ctx: &Ctx, card: &str, id: &str, activity: &str) -> Result<()> {
+    let screen = xlarge_catalog::SurfaceDef::parse(match card {
+        "lead" => include_str!("../surfaces/lead.toml"),
+        _ => include_str!("../surfaces/deal.toml"),
+    })
+    .expect("screen");
+    let control = |id: &str| {
+        json!(
+            &screen
+                .components
+                .iter()
+                .find(|c| c.id == id)
+                .expect("control")
+                .properties
+        )
+    };
+    let field = control("unfinished");
+    let form = control("finish_activity");
+    let action = |name: &str| {
+        xlarge_module_crm::actions::definitions()
+            .into_iter()
+            .find(|a| a.name == name)
+            .expect("action")
+    };
+    let read = action(&format!("crm.{card}"));
+    let finish = action(form["submit"].as_str().expect("submit"));
+    let mut sent = serde_json::Value::Null;
+    for after in [false, true] {
+        let data = json!({(card):(read.handler)(ctx.clone(),json!({"id":id})).await?});
+        let choices = data
+            .pointer(field["options_at"].as_str().expect("choices"))
+            .and_then(|v| v.as_array())
+            .expect("list");
+        assert_eq!(
+            data.pointer(form["when"].as_str().expect("visibility path"))
+                .is_some(),
+            !choices.is_empty()
+        );
+        let choice = choices.iter().find(|v| v["id"] == activity);
+        if after {
+            assert!(choice.is_none());
+            assert_eq!(
+                (finish.handler)(ctx.clone(), sent.clone())
+                    .await
+                    .expect_err("old version")
+                    .code,
+                "crm.stale"
+            );
+        } else {
+            let picked =
+                &choice.expect("unfinished activity")[field["value"].as_str().expect("selection")];
+            sent = json!({"id":id,(field["field"].as_str().expect("field")):picked});
+            let answer = (finish.handler)(ctx.clone(), sent.clone()).await?;
+            assert_eq!(answer["id"], activity);
+            assert_eq!(answer["done"], true);
+        }
+    }
+    Ok(())
+}
+
 fn d(text: &str) -> Decimal {
     Decimal::from_str_exact(text).expect("a number")
 }
@@ -304,6 +364,29 @@ async fn the_first_stage_is_the_open_one_lowest_in_the_order() -> Result<()> {
     Ok(())
 }
 
+async fn check_stage_removal(world: &World, occupied: &str, empty: &str) -> Result<()> {
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/stage.toml"))
+        .expect("valid screen");
+    let remove = screen
+        .components
+        .iter()
+        .find(|c| c.id == "remove")
+        .expect("screen control");
+    let read = xlarge_module_crm::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "crm.stage")
+        .expect("registered action");
+    for (id, allowed) in [(occupied, false), (empty, true)] {
+        let view = (read.handler)(world.owner.clone(), json!({"id": id})).await?;
+        let data = json!({"stage": view});
+        assert_eq!(
+            data.pointer(remove.properties["when"].as_str().expect("visibility path")),
+            Some(&json!(allowed))
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_stage_with_leads_stays_and_one_without_is_removed() -> Result<()> {
     let world = ready().await?;
@@ -313,6 +396,7 @@ async fn a_stage_with_leads_stays_and_one_without_is_removed() -> Result<()> {
         .iter()
         .find(|stage| stage.id == lead.stage)
         .expect("its stage");
+    check_stage_removal(&world, &in_use.id, &stages.last().expect("empty stage").id).await?;
     let refused = pipeline::remove_stage(
         &world.handle,
         At {
@@ -351,6 +435,7 @@ async fn a_stage_a_deal_is_in_stays() -> Result<()> {
         .iter()
         .find(|stage| stage.id == deal.stage)
         .expect("its stage");
+    check_stage_removal(&world, &in_use.id, &stages.last().expect("empty stage").id).await?;
     let refused = pipeline::remove_stage(
         &world.handle,
         At {
@@ -1378,6 +1463,20 @@ async fn a_won_lead_keeps_one_quote_draft_and_an_open_lead_is_not_quoted() -> Re
     let draft = deal.quote.clone().expect("the win's draft");
     assert_eq!(quote_ids(&world.handle).await?, vec![draft.clone()]);
 
+    let screen = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/lead.toml"))
+        .expect("valid screen");
+    let button = screen
+        .components
+        .iter()
+        .find(|c| c.id == "quote")
+        .expect("screen control");
+    for (ctx, allowed) in [(&world.seller, false), (&seller, true)] {
+        let data = json!({"lead": pipeline::lead(ctx, &won.id).await?});
+        assert_eq!(
+            data.pointer(button.properties["when"].as_str().expect("visibility path")),
+            Some(&json!(allowed))
+        );
+    }
     let quoted = pipeline::quote(&seller, at(&won)).await?;
     let again = pipeline::quote(&seller, at(&won)).await?;
     assert_eq!(quoted, draft);
@@ -1570,14 +1669,7 @@ async fn a_lead_activity_is_copied_and_the_old_row_stays() -> Result<()> {
         on_lead.iter().all(|row| row.summary != "nobody"),
         "nobody to assign, so it stays only on the lead"
     );
-    pipeline::done_activity(
-        &world.seller,
-        At {
-            id: written.id.clone(),
-            version: written.version,
-        },
-    )
-    .await?;
+    finish_on_card(&world.seller, "lead", &lead.id, &written.id).await?;
     let done = xlarge_platform::activities::of(
         &world.seller,
         &json!({ "id": lead.id, "table": "crm.lead" }),
@@ -1663,6 +1755,7 @@ async fn the_robot_writes_one_to_do_for_a_stay_in_the_reader_s_words() -> Result
     .await?;
     let in_english = deals::deal(&english, &other.id).await?;
     assert_eq!(in_english.activities[0].text, "Move this deal on");
+    finish_on_card(&english, "deal", &other.id, &in_english.activities[0].id).await?;
 
     let stages = pipeline::stages(&world.handle).await?;
     let elsewhere = stages

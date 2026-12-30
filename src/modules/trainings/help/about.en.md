@@ -6,7 +6,7 @@ title = "Trainings, certificates and badges"
 screens = ["trainings.records", "trainings.catalogue", "trainings.badges", "employees.card"]
 asks = ["record that someone finished a training", "whose certificates expire soon", "add a forklift licence", "give someone a badge"]
 +++
-The **training catalogue** lists what people are trained in; **Trainings and certificates** records who completed which training, or holds which certificate, and when it expires.
+The **Training catalogue** lists what people are trained in; **Trainings and certificates** records who completed which training, or holds which certificate, and when it expires.
 
 ## How to do it
 1. Under **Organisation**, a manager or the owner can open **Training catalogue** and press **Add a training**. Enter **Code**, **Title** and **Kind**. Add **Hours** if known. Leave **Good for (months)** blank for no expiry.
