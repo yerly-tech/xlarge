@@ -1,6 +1,6 @@
 use super::*;
 
-pub(super) fn ready_to_issue(found: &Invoice) -> Result<()> {
+fn ready_to_issue(found: &Invoice) -> Result<()> {
     if found.row.state != "draft" {
         return Err(AppError::new("invoice.not_a_draft").on_field("state"));
     }

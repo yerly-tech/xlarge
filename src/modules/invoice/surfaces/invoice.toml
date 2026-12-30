@@ -522,7 +522,9 @@ title = "invoice.action.issue"
 submit = "invoice.issue"
 submit_label = "invoice.action.issue"
 version = "/invoice/version"
-when = "/invoice/issuable"
+# On an empty draft too: the first guide ends on it, and the refusal says what
+# is missing.
+when = "/invoice/draft"
 after = "screen:invoice.invoice"
 
 [[components]]

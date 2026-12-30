@@ -304,7 +304,7 @@ async fn a_payment_never_takes_more_than_is_open_and_is_voided_never_deleted() -
     controls(
         &world.ctx,
         &draft.row.id,
-        &[("issue", false), ("cancel", false)],
+        &[("issue", true), ("cancel", false)],
     )
     .await?;
     let err = collections::record_payment(&world.ctx, paying(&draft.row.id, "10", "2026-09-30"))

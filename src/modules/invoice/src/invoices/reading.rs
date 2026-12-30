@@ -323,7 +323,6 @@ pub async fn presented(handle: &Handle, id: &str) -> Result<serde_json::Value> {
     let invoice = get(handle, id).await?;
     let mut answer =
         serde_json::to_value(&invoice).map_err(|_| AppError::internal("action.bad_output"))?;
-    answer["issuable"] = issuing::ready_to_issue(&invoice).is_ok().into();
     answer["cancellable"] = match issuing::can_cancel(handle, &invoice).await {
         Ok(()) => true,
         Err(err)
