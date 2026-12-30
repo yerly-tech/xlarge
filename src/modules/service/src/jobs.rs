@@ -91,9 +91,9 @@ async fn person(handle: &Handle, email: &str) -> Result<String> {
 }
 
 /// The instant a person meant, typed where the workspace is, and its day.
-fn when(ctx: &Ctx, typed: &str) -> Result<(String, String)> {
+fn when(ctx: &Ctx, typed: &str, field: &str) -> Result<(String, String)> {
     let at = xlarge_platform::clock::instant(typed, ctx.timezone())
-        .ok_or_else(|| AppError::new("service.bad_time").on_field("plannedAt"))?;
+        .ok_or_else(|| AppError::new("service.bad_time").on_field(field))?;
     let day = xlarge_platform::clock::LocalDay::of(at, ctx.timezone())
         .date
         .format("%Y-%m-%d")
@@ -170,6 +170,8 @@ pub async fn job(ctx: &Ctx, id: &str) -> Result<Job> {
     Ok(Job {
         open,
         can_work,
+        can_start: can_work && row.state == "planned",
+        can_complete: can_work && row.state == "in_progress",
         can_reassign: open && admin(ctx),
         time_only: can_work && !admin(ctx),
         planned: row.state == "planned",
@@ -265,7 +267,7 @@ pub async fn plan(ctx: &Ctx, input: NewJob) -> Result<JobRow> {
             .collect();
         (!parts.is_empty()).then(|| parts.join(", "))
     });
-    let (at, day) = when(ctx, &input.planned_at)?;
+    let (at, day) = when(ctx, &input.planned_at, "plannedAt")?;
     let technician = match tidy(input.technician) {
         Some(email) => Some(person(handle, &email).await?),
         None => None,
@@ -359,9 +361,9 @@ pub async fn reschedule(ctx: &Ctx, input: Rescheduling) -> Result<JobRow> {
         return Err(stale(&input.id));
     }
     still_open(&before)?;
-    let planned_at = match (input.planned_at, tidy(input.planned_time)) {
-        (at, None) => at,
-        (None, Some(time)) => Some(format!("{}T{time}", before.planned_on)),
+    let (planned_at, typed_in) = match (input.planned_at, tidy(input.planned_time)) {
+        (at, None) => (at, "plannedAt"),
+        (None, Some(time)) => (Some(format!("{}T{time}", before.planned_on)), "plannedTime"),
         _ => return Err(AppError::new("service.bad_time").on_field("plannedTime")),
     };
     let planned = match planned_at
@@ -369,7 +371,7 @@ pub async fn reschedule(ctx: &Ctx, input: Rescheduling) -> Result<JobRow> {
         .map(str::trim)
         .filter(|t| !t.is_empty())
     {
-        Some(typed) => Some(when(ctx, typed)?),
+        Some(typed) => Some(when(ctx, typed, typed_in)?),
         None => None,
     };
     let technician = match input.technician.map(tidy) {

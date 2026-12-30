@@ -77,6 +77,8 @@ pub struct Job {
     pub done: bool,
     pub invoiceable: bool,
     pub can_work: bool,
+    pub can_start: bool,
+    pub can_complete: bool,
     pub can_reassign: bool,
     pub time_only: bool,
 }

@@ -29,7 +29,7 @@ label = "service.action.start"
 action = "service.start"
 variant = "primary"
 version = "/job/version"
-when = "/job/planned"
+when = "/job/canStart"
 after = "screen:service.job"
 icon = "check"
 
@@ -194,7 +194,7 @@ title = "service.action.add_labour"
 submit = "service.add_labour"
 submit_label = "service.action.add_labour"
 version = "/job/version"
-when = "/job/open"
+when = "/job/canWork"
 after = "screen:service.job"
 
 [[components]]
@@ -298,7 +298,7 @@ title = "service.action.remove_line"
 submit = "service.remove_line"
 submit_label = "service.action.remove_line"
 version = "/job/version"
-when = "/job/open"
+when = "/job/canWork"
 after = "screen:service.job"
 
 [[components]]
@@ -333,7 +333,7 @@ title = "service.action.complete"
 submit = "service.complete"
 submit_label = "service.action.complete"
 version = "/job/version"
-when = "/job/inProgress"
+when = "/job/canComplete"
 after = "screen:service.job"
 
 [[components]]

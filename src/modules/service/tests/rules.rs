@@ -575,6 +575,10 @@ async fn a_technician_works_on_their_own_jobs_and_moves_them_within_the_day() ->
         for (field, allowed) in [
             ("reschedule", can_move),
             ("add_part", can_move),
+            ("add_labour", can_move),
+            ("remove_line", can_move),
+            ("start", can_move),
+            ("complete", false),
             ("new_time", full),
             ("new_technician", full),
             ("same_day", can_move && !full),
@@ -587,6 +591,18 @@ async fn a_technician_works_on_their_own_jobs_and_moves_them_within_the_day() ->
         }
     }
     assert_eq!(control("same_day")["input"], "text");
+    // A time nobody can read is said at the box it was typed in.
+    let unread = jobs::reschedule(
+        &world.tech,
+        serde_json::from_value(json!({
+            "id": job.id, "version": job.version, "plannedTime": "after lunch"
+        }))
+        .expect("a move"),
+    )
+    .await
+    .expect_err("not a time");
+    assert_eq!(code(&unread), "service.bad_time");
+    assert_eq!(unread.field.as_deref(), Some("plannedTime"));
     // Somebody else's job is not theirs to start.
     let refused = jobs::start(
         &world.other,
@@ -623,6 +639,29 @@ async fn a_technician_works_on_their_own_jobs_and_moves_them_within_the_day() ->
                 .await
                 .expect_err("a manager's");
         assert_eq!(code(&refused), "service.not_yours_to_move");
+    }
+    // Once begun, it is finished by the same two.
+    jobs::start(
+        &world.tech,
+        At {
+            id: job.id.clone(),
+            version: later.version,
+        },
+    )
+    .await?;
+    for (ctx, theirs) in [
+        (&world.other, false),
+        (&world.tech, true),
+        (&world.owner, true),
+    ] {
+        let data = json!({"job": jobs::job(ctx, &job.id).await?});
+        for (field, allowed) in [("start", false), ("complete", theirs)] {
+            assert_eq!(
+                data.pointer(control(field)["when"].as_str().expect("visibility path")),
+                Some(&json!(allowed)),
+                "{field} once begun"
+            );
+        }
     }
     Ok(())
 }
