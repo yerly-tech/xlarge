@@ -1,0 +1,1 @@
+- When the connection returns while another tab is sending sales, the till sends any sales still waiting as soon as that tab finishes. They could previously wait for the next 30-second retry.

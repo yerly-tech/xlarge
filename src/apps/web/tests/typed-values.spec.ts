@@ -1431,6 +1431,39 @@ test("full localStorage leaves the other tab free to book its sale", async ({ pa
   expect(await a.booked()).toBe(2);
 });
 
+test("a reconnect sends the sale when a busy sender lets go without a word", async ({ page, context }) => {
+  const a = await openSession(page);
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
+  });
+  await ringSale(a, a.sku);
+  await expect(a.waiting).toHaveAttribute("data-pos-waiting", "1");
+
+  // Stand in for a sender that took its snapshot before this sale. Release
+  // only after the browser has handled the reconnect's request for the lock.
+  await page.evaluate(() => new Promise<void>(ready => {
+    const locks = navigator.locks;
+    void locks.request("pos-offline", () => new Promise<void>(release => {
+      locks.request = new Proxy(locks.request, {
+        apply(request, target, args) {
+          const asked = Reflect.apply(request, target, args);
+          if (args[0] === "pos-offline") {
+            Reflect.deleteProperty(locks, "request");
+            void locks.query().then(() => release());
+          }
+          return asked;
+        },
+      });
+      ready();
+    }));
+  }));
+  await context.setOffline(false);
+  await expect.poll(a.booked).toBe(1);
+  await expect(a.waiting).toHaveCount(0);
+  expect(await a.kept()).toEqual([]);
+  expect(await a.booked()).toBe(1);
+});
+
 test("an online tab finishes a handover interrupted by close within half a minute", async ({ page, context }) => {
   await page.clock.install();
   const b = await openSession(page);

@@ -174,10 +174,11 @@ export function PosOffline(props: {
     );
   }
 
-  // One flush after another: a sale stored while a batch is on its way goes in
-  // the next one, and not in a second batch beside the first.
+  // Store one line at a time, even while another tab holds the send lock.
   let flushing: Promise<void> = Promise.resolve();
   let queued = false;
+  let waitingForLock = false;
+  const sender = new AbortController();
   function settle(): Promise<void> {
     if (queued) return flushing;
     queued = true;
@@ -189,15 +190,22 @@ export function PosOffline(props: {
     queued = false;
     if (!spec()) return;
     await storeLine(bag());
+    if (!lineIsUp() || waitingForLock) return;
+    if (!navigator.locks) return sendStored();
+    // The current sender may have read the queue before our sale and
+    // release the lock without announcing a change. Keep one turn in line
+    // without making the next storeLine wait for a suspended tab.
+    waitingForLock = true;
+    void navigator.locks.request("pos-offline", { signal: sender.signal }, sendStored)
+      .catch(() => { waitingForLock = false; });
+  }
+
+  async function sendStored(): Promise<void> {
+    waitingForLock = false;
     const named = spec();
     if (!named || !lineIsUp()) return;
     try {
-      // Leave replay to the current sender. Waiting for a suspended tab
-      // here would also block this tab's next storeLine.
-      const flush = () => replay(bag(), (body, key) => send(named.action, body, key));
-      const sent = await (navigator.locks
-        ? navigator.locks.request("pos-offline", { ifAvailable: true }, lock => lock ? flush() : 0)
-        : flush());
+      const sent = await replay(bag(), (body, key) => send(named.action, body, key));
       if (sent) queueChanged();
       else await refresh();
     } catch {
@@ -239,6 +247,7 @@ export function PosOffline(props: {
   window.addEventListener("online", up);
   window.addEventListener("offline", down);
   onCleanup(() => {
+    sender.abort();
     clearInterval(retry);
     document.removeEventListener("visibilitychange", shown);
     window.removeEventListener("online", up);
