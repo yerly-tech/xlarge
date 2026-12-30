@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use crate::Error;
 use crate::docker::Docker;
-use crate::private::{self, Held, Holds};
+use crate::private::{self, Held, Holds, Whose};
 
 use super::model::Backup;
 use super::model::BackupPlan;
@@ -79,8 +79,9 @@ pub(crate) fn start(part: &Path) -> Result<Held, Error> {
     Ok(held)
 }
 
-/// Both runtimes add the platform ledger only for a store move. On Windows
-/// its final checksum must also be in place before the directory is renamed.
+/// Move a backup into place once it is whole and flushed, and only then remove
+/// what falls past `keep`. Both runtimes add the platform ledger only for a
+/// store move, before the final checksum.
 pub(crate) fn publish(
     plan: &BackupPlan,
     part: &Path,
@@ -96,24 +97,11 @@ pub(crate) fn publish(
             return Err(error);
         }
     };
-    if cfg!(windows) {
-        let taken = publish_staged(part, &plan.folder, held, taken, finish, sync_file)
-            .inspect_err(|_| {
-                std::fs::remove_dir_all(part).ok();
-            })?;
-        prune(plan)?;
-        return Ok(taken);
-    }
-    held.release();
-
-    move_into_place(part, &plan.folder).map_err(|source| Error::Io {
-        path: part.to_path_buf(),
-        source,
-    })?;
-    let taken = seal(&plan.folder, taken)?;
-    restrict_tree(&plan.folder)?;
+    let taken =
+        publish_staged(part, &plan.folder, held, taken, finish, sync_file).inspect_err(|_| {
+            std::fs::remove_dir_all(part).ok();
+        })?;
     prune(plan)?;
-    finish(&plan.folder, &taken)?;
     Ok(taken)
 }
 
@@ -133,7 +121,7 @@ pub(super) fn publish_staged(
     }
     let taken = seal(part, taken)?;
     finish(part, &taken)?;
-    // Windows cannot sync a directory like a file. Flush and close each file before the move.
+    // Flush and close each file before the move.
     restrict_tree_with(part, flush)?;
     held.release();
     move_into_place(part, folder).map_err(|source| Error::Io {
@@ -166,7 +154,15 @@ pub(super) fn sync_file(path: &Path) -> std::io::Result<()> {
 
 #[cfg(not(windows))]
 fn move_into_place(part: &Path, folder: &Path) -> std::io::Result<()> {
-    std::fs::rename(part, folder)
+    std::fs::rename(part, folder)?;
+    // The new name too, where the drive can flush a folder. The backup is in
+    // place either way.
+    if let Some(above) = folder.parent() {
+        std::fs::File::open(above)
+            .and_then(|above| above.sync_all())
+            .ok();
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -190,20 +186,46 @@ fn move_into_place(part: &Path, folder: &Path) -> std::io::Result<()> {
 
 /// Remove what falls past `keep`, chosen from what the folder holds now. It was
 /// taken before this backup was written, so nobody else's changes are in the
-/// choice; what the plan foresaw may have been.
+/// choice; what the plan foresaw may have been. Each account keeps that many of
+/// its own: those with the owner of the one just written.
 fn prune(plan: &BackupPlan) -> Result<(), Error> {
-    let dir = &plan.request.backup_dir;
-    let there = read(dir)?.backups.into_iter().map(|(_, backup)| backup.id);
-    remove(dir, &plan.past_keep(there))
+    let mut own = read(&plan.request.backup_dir)?.backups;
+    own.retain(|(folder, _)| private::same_owner(folder, &plan.folder));
+    let past = plan.past_keep(own.iter().map(|(_, backup)| backup.id.clone()));
+    remove_from(own, &past)
 }
 
-/// Remove the backups called `ids`. What is removed is what reading the folder
-/// finds now, never a path made from a name: the names may come from a file.
+/// Remove this account's backups called `ids`. What is removed is what reading
+/// the folder finds now, never a path made from a name: the names may come from
+/// a file.
 pub(crate) fn remove(backup_dir: &Path, ids: &[String]) -> Result<(), Error> {
     if ids.is_empty() {
         return Ok(());
     }
-    for (folder, backup) in read(backup_dir)?.backups {
+    private::look(backup_dir, Holds::Backups)?;
+    remove_from(own(read(backup_dir)?)?, ids)
+}
+
+/// Those of the backups found that are this account's own.
+fn own(found: Found) -> Result<Vec<(PathBuf, Backup)>, Error> {
+    let mut own = Vec::new();
+    for (folder, backup) in found.backups {
+        if private::whose(&folder)? == Whose::Own {
+            own.push((folder, backup));
+        }
+    }
+    Ok(own)
+}
+
+/// The names of this account's own backups in a folder: those a backup counts
+/// and may remove.
+pub(crate) fn own_names(backup_dir: &Path) -> Result<Vec<String>, Error> {
+    let own = own(look(backup_dir)?)?;
+    Ok(own.into_iter().map(|(_, backup)| backup.id).collect())
+}
+
+fn remove_from(backups: Vec<(PathBuf, Backup)>, ids: &[String]) -> Result<(), Error> {
+    for (folder, backup) in backups {
         if ids.contains(&backup.id) {
             private::whole(&folder)?;
             std::fs::remove_dir_all(&folder).map_err(|source| Error::Io {
@@ -373,11 +395,7 @@ pub(super) fn with_server_read_access<T>(
 /// The backups in one folder, newest first. A folder that is not there yet is
 /// a folder with no backups, which is what a first `backup list` should say.
 pub fn list(backup_dir: &Path) -> Result<Backups, Error> {
-    private::look(backup_dir, Holds::Backups)?;
-    let found = match read(backup_dir) {
-        Err(refused @ Error::Folder { .. }) => return Err(refused),
-        read => read.unwrap_or_default(),
-    };
+    let found = look(backup_dir)?;
     let mut entries: Vec<Backup> = found
         .backups
         .into_iter()
@@ -390,6 +408,14 @@ pub fn list(backup_dir: &Path) -> Result<Backups, Error> {
         left_alone: found.left_alone,
         unreadable: found.unreadable,
     })
+}
+
+fn look(backup_dir: &Path) -> Result<Found, Error> {
+    private::look(backup_dir, Holds::Backups)?;
+    match read(backup_dir) {
+        Err(refused @ Error::Folder { .. }) => Err(refused),
+        read => Ok(read.unwrap_or_default()),
+    }
 }
 
 /// The folder of the backup called `id`, when the backup folder has it.
@@ -432,7 +458,10 @@ fn read(backup_dir: &Path) -> Result<Found, Error> {
             found.left_alone.push(name);
             continue;
         }
-        private::one(&path)?;
+        if private::whose(&path)? == Whose::Alone {
+            found.left_alone.push(name);
+            continue;
+        }
         let recorded = match std::fs::read(path.join("backup.json")) {
             Ok(text) => serde_json::from_slice::<Backup>(&text).ok(),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

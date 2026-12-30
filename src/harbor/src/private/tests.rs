@@ -1,6 +1,8 @@
 use std::path::Path;
 
 use super::rule::*;
+// By its name, because the module above has one too.
+use super::rule::whose;
 use super::*;
 use crate::plan::Language;
 
@@ -175,28 +177,105 @@ fn the_top_of_a_disk_may_belong_to_windows_itself() {
 
 #[test]
 fn a_mode_says_whether_others_can_move_or_add_what_is_in_a_folder() {
-    for (mode, moves) in [
-        (0o700, false),
-        (0o755, false),
-        (0o775, true),
-        (0o777, true),
-        (0o1777, false),
+    for (mode, moves, adds) in [
+        (0o700, false, false),
+        (0o755, false, false),
+        (0o775, true, false),
+        (0o777, true, false),
+        (0o1755, false, false),
+        (0o1777, false, true),
     ] {
         assert_eq!(anybody_moves(mode), moves, "{mode:o}");
+        assert_eq!(everybody_adds(mode), adds, "{mode:o}");
     }
+}
+
+/// Two accounts and root in one folder: each changes its own backups alone,
+/// everybody believes root's, and where everybody may add, nobody believes what
+/// another person put there.
+#[test]
+fn each_account_has_its_own_backups_in_a_folder_more_than_one_uses() {
     let (root, me, another) = (0, 501, 502);
-    for (mode, owner, theirs) in [
-        (0o1777, another, true),
-        (0o1777, me, false),
-        (0o1777, root, false),
-        (0o755, another, false),
-        (0o1755, another, false),
+    let closed = [0o700, 0o755, 0o1755];
+    for folder in closed.into_iter().chain([0o1777, 0o1775]) {
+        for account in [root, me, another] {
+            assert_eq!(whose(account, account, folder), Whose::Own, "{folder:o}");
+        }
+        for person in [me, another] {
+            assert_eq!(whose(person, root, folder), Whose::Believed, "{folder:o}");
+        }
+        let expected = if closed.contains(&folder) {
+            Whose::Believed
+        } else {
+            Whose::Alone
+        };
+        for (runs, owner) in [(root, me), (me, another), (another, me)] {
+            assert_eq!(whose(runs, owner, folder), expected, "{folder:o} {runs}");
+        }
+    }
+}
+
+/// An access list as Windows keeps it: each entry's kind, flags, rights and
+/// account.
+fn list(entries: &[(u8, u8, u32, &[u8])]) -> Vec<u8> {
+    let mut all = Vec::new();
+    for (kind, flags, rights, who) in entries {
+        all.extend([*kind, *flags]);
+        all.extend((8 + who.len() as u16).to_le_bytes());
+        all.extend(rights.to_le_bytes());
+        all.extend(*who);
+    }
+    let mut list = vec![2, 0];
+    list.extend((8 + all.len() as u16).to_le_bytes());
+    list.extend((entries.len() as u16).to_le_bytes());
+    list.extend([0, 0]);
+    list.extend(all);
+    list
+}
+
+#[test]
+fn an_access_list_says_whether_others_can_move_what_is_in_a_folder() {
+    const FULL: u32 = 0x001F_01FF;
+    const MODIFY: u32 = 0x0013_01BF;
+    const READ: u32 = 0x0012_00A9;
+    const SIGNED_IN: [u8; 12] = [1, 1, 0, 0, 0, 0, 0, 5, 11, 0, 0, 0];
+    let me = account(10);
+    let another = account(11);
+    // What Windows gives a new disk, and a folder made on it.
+    let ordinary = [
+        (0, 3, FULL, &ADMINISTRATORS[..]),
+        (0, 3, FULL, &SYSTEM),
+        (0, 0, MODIFY, &SIGNED_IN),
+        (0, 11, 0x1000_0000, &SIGNED_IN),
+        (0, 3, READ, &USERS),
+        (0, 3, FULL, &me),
+        (0, 0, FULL, &TRUSTED_INSTALLER),
+    ];
+    assert_eq!(others_move(&list(&ordinary), &me), Some(false));
+    assert_eq!(others_move(&list(&[]), &me), Some(false));
+    for (kind, flags, rights, who, moves) in [
+        (0, 3, FULL, &another[..], true),
+        (0, 0x13, FULL, &EVERYONE, true),
+        (0, 0, 0x40, &USERS, true),
+        (0, 0, 0x0004_0000, &another, true),
+        (0, 0, 0x0008_0000, &another, true),
+        (0, 0, 0x1000_0000, &another, true),
+        // With a condition, and a kind that is not read.
+        (9, 0, FULL, &another, true),
+        (9, 0, FULL, &me, false),
+        (5, 0, FULL, &me, true),
+        // For what is made in it later, and a refusal.
+        (0, 11, FULL, &another, false),
+        (1, 0, FULL, &another, false),
     ] {
-        assert_eq!(
-            added_by_another(mode, owner, me),
-            theirs,
-            "{mode:o} {owner}"
-        );
+        let mut entries = ordinary.to_vec();
+        entries.push((kind, flags, rights, who));
+        let said = others_move(&list(&entries), &me);
+        assert_eq!(said, Some(moves), "{kind} {flags} {rights:x} {who:?}");
+    }
+    let whole = list(&ordinary);
+    for end in 0..whole.len() {
+        assert_eq!(others_move(&whole[..end], &me), None, "{end}");
     }
 }
 
@@ -285,7 +364,7 @@ pub(crate) mod on_windows {
 
     use crate::Error;
     use crate::install::{private_file, private_folder, take_away};
-    use crate::private::rule::{DISK, LINK, OWNER, SERVICES};
+    use crate::private::rule::{DISK, LINK, OWNER, SERVICES, SHARED};
     use crate::private::windows::{Private, make};
     use crate::private::{Holds, hold, look, take, whole};
 
@@ -646,6 +725,61 @@ pub(crate) mod on_windows {
         // Empty, so its own list does not matter: the folder it is in allows it.
         std::fs::remove_dir(&closed).ok();
         std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A folder that keeps its own list: used with the one a new disk has, and
+    /// not where another account may delete what is in it, or let itself.
+    #[test]
+    fn a_shared_folder_where_others_can_move_the_backups_is_refused() {
+        let root = temp_folder("movable");
+        let folder = root.join("office");
+        let backup = folder.join("20260601T120000Z");
+        a_backup(&backup);
+        let record = r#"{"id":"20260601T120000Z","time":"","version":null,"tenant":"acme","bytes":0,"files":0}"#;
+        std::fs::write(backup.join("backup.json"), record).expect("record");
+        std::fs::create_dir(folder.join("photos")).expect("theirs");
+        let icacls = |args: &[&str]| {
+            let ran = Command::new("icacls.exe")
+                .arg(native(&folder))
+                .args(args)
+                .output()
+                .expect("icacls");
+            assert!(ran.status.success(), "{args:?}: {ran:?}");
+        };
+        let ids = ["20260601T120000Z".to_string()];
+        // Administrators and SYSTEM, everybody signed in, and Users.
+        icacls(&[
+            "/inheritance:r",
+            "/grant:r",
+            "*S-1-5-32-544:(OI)(CI)(F)",
+            "*S-1-5-18:(OI)(CI)(F)",
+            "*S-1-5-11:(OI)(CI)(M)",
+            "*S-1-5-32-545:(OI)(CI)(RX)",
+        ]);
+        look(&folder, Holds::Backups).expect("the list of a new disk");
+        take(&folder, Holds::Backups).expect("taken");
+
+        for right in ["(OI)(CI)(F)", "(DC)", "(WDAC)", "(WO)"] {
+            icacls(&["/grant:r", &format!("*{GUESTS}:{right}")]);
+            let before = rights(&folder, "$true");
+            says(look(&folder, Holds::Backups), &folder, SHARED);
+            says(take(&folder, Holds::Backups), &folder, SHARED);
+            says(crate::backup::list(&folder).map(|_| ()), &folder, SHARED);
+            says(crate::backup::verify(&backup), &folder, SHARED);
+            says(crate::backup::remove(&folder, &ids), &folder, SHARED);
+            assert_eq!(rights(&folder, "$true"), before, "{right}");
+            assert!(backup.join("database.xlarge").exists());
+        }
+        icacls(&["/remove:g", &format!("*{GUESTS}")]);
+        crate::backup::remove(&folder, &ids).expect("removed");
+        assert!(!backup.exists() && folder.join("photos").exists());
+
+        // One that holds backups alone is closed instead.
+        icacls(&["/grant:r", &format!("*{GUESTS}:(OI)(CI)(F)")]);
+        std::fs::remove_dir(folder.join("photos")).expect("moved away");
+        take(&folder, Holds::Backups).expect("closed");
+        holds(&folder, ONLY_ME);
+        std::fs::remove_dir_all(&root).expect("clean up");
     }
 
     /// The disk Windows is on: its top is not this account's, and Windows keeps

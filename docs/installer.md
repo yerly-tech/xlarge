@@ -254,15 +254,26 @@ restore never picks up half a backup. The folder is the wizard's fourth answer
 by a native uninstall with `--purge`.
 
 A folder that holds only backups is closed to every other account. The top of
-a disk, and a folder that holds anything else, may be somebody else's too. It
-keeps its own permissions, each backup in it is made private by itself, and
-what has another name is not entered, changed or removed. On Linux and macOS
-such a folder is refused when other accounts may write in it and it does not
-keep each entry for its owner (the sticky bit, as on `/tmp`), because they
-could rename the backups. Where it does, a backup in it has to belong to the
-account running the command or to root. On Windows a backup is held open while
-it is written or restored, so nobody can move it. A folder for the backups
-alone is the better choice.
+a disk, a folder every account may add to, and a folder that holds anything
+else, may be somebody else's too. It keeps its own permissions, each backup in
+it is made private by itself, and what has another name is not entered, changed
+or removed. Such a folder is refused when other accounts may rename or remove
+what is in it. On Linux and macOS that is when they may write in it and it does
+not keep each entry for its owner (the sticky bit, as on `/tmp`). On Windows it
+is when its access list lets an account other than the one running the command,
+Administrators, SYSTEM or Windows itself delete what is in it, or change the
+list or the owner; the list Windows gives a new disk does not. A list that
+cannot be read is refused too. On Windows a backup is also held open while it
+is written or restored, so nobody can move it. A folder for the backups alone
+is the better choice.
+
+On Linux and macOS more than one account can keep backups in one folder, for
+example root every night and a person by hand. A run changes, counts and removes
+only the backups of the account it runs as, so each account keeps its own newest
+fourteen. Root's are believed by everybody and are readable by root alone: for
+another account `xlarge backup list` names them among those it cannot read, and
+root restores them. In a folder every account may add to (the sticky bit), a
+backup of any other account is left alone, and a restore of it says what to do.
 
 On Windows, use a drive and a root for both folders, for example
 `D:\Backups`. Run backups and restores under the same account. Only that
@@ -286,9 +297,11 @@ The parent folders of a folder you name yourself are yours to keep safe.
 The data folders of an install without containers follow the same rule; there
 the three services own what they wrote, and the installer keeps the right to
 let them in again.
-Before renaming the temporary folder,
-the installer writes the final checksum and flushes each file. It requests
-a write-through move. Windows provides no equivalent directory flush here.
+
+Before renaming the temporary folder, the installer writes the final checksum
+and flushes each file, and an older backup is removed only after the rename. On
+Linux and macOS it then flushes the backup folder. On Windows it requests a
+write-through move; Windows provides no equivalent directory flush here.
 
 A restore replaces the existing workspace. For an empty server see
 [self-host](self-host.md#5-backups). It deletes nothing until the backup is proved good: its checksum and file

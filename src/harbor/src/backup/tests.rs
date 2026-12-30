@@ -945,6 +945,78 @@ fn a_shared_folder_stays_open_and_the_backups_in_it_are_private() {
     }
 }
 
+/// A folder every account may add to is never closed around what others put in
+/// it, and only a backup's own mode is changed: not a link's target, and not a
+/// file that has another name elsewhere.
+#[cfg(unix)]
+#[test]
+fn a_folder_everybody_adds_to_stays_open_and_no_link_is_followed() {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &Path| path.metadata().expect("metadata").permissions().mode() & 0o7777;
+    let set = |path: &Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("mode");
+    };
+    let root = temp_folder("everybody");
+    let request = stack(&root);
+    let old = older_backups(&request, 1);
+    let dir = &request.backup_dir;
+    let (target, file) = (root.join("target"), root.join("file"));
+    std::fs::create_dir(&target).expect("target");
+    std::fs::write(&file, "kept").expect("file");
+    std::os::unix::fs::symlink(&target, dir.join("20200101T000000Z")).expect("link");
+    std::fs::hard_link(&file, dir.join(".rollback-check.xlarge")).expect("second name");
+    for path in [&target, &dir.join(&old[0])] {
+        set(path, 0o755);
+    }
+    set(&file, 0o644);
+    set(dir, 0o1777);
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    backup(&plan, &FakeDocker::default()).expect("backup");
+    assert_eq!(mode(dir), 0o1777);
+    assert_eq!(mode(&dir.join(&old[0])), 0o700);
+    assert_eq!((mode(&target), mode(&file)), (0o755, 0o644));
+    std::fs::remove_dir_all(&root).ok();
+}
+
+/// An old backup is removed only once the new one is in its place.
+#[test]
+fn a_backup_that_does_not_get_into_place_removes_no_older_one() {
+    let root = temp_folder("in-place");
+    let mut request = stack(&root);
+    request.keep = 1;
+    let old = older_backups(&request, 1);
+    let plan = BackupPlan::new(&request, &FakeSystem::default()).expect("plan");
+    assert_eq!(plan.prune, old);
+    let part = request.backup_dir.join(format!(".{}.part", plan.id()));
+    let write = || {
+        let held = take::start(&part).expect("start");
+        std::fs::create_dir(part.join("files")).expect("files");
+        std::fs::write(part.join("database.xlarge"), "rows").expect("export");
+        let taken = Backup {
+            id: plan.id(),
+            time: written_out(&plan.id()),
+            tenant: TENANT.into(),
+            version: None,
+            bytes: 0,
+            files: 0,
+        };
+        (held, Ok(taken))
+    };
+    let (held, taken) = write();
+    take::publish(&plan, &part, held, taken, |folder, _| {
+        assert_eq!(folder, part);
+        Err(Error::Plan("stopped".into()))
+    })
+    .expect_err("stopped");
+    assert!(!part.exists() && !plan.folder.exists());
+    assert!(request.backup_dir.join(&old[0]).is_dir());
+    let (held, taken) = write();
+    take::publish(&plan, &part, held, taken, |_, _| Ok(())).expect("published");
+    verify(&plan.folder).expect("whole");
+    assert!(!request.backup_dir.join(&old[0]).exists());
+    std::fs::remove_dir_all(&root).ok();
+}
+
 /// Where others may rename what is in a shared folder, nothing keeps a backup
 /// in its place. One that holds backups alone is closed instead.
 #[cfg(unix)]

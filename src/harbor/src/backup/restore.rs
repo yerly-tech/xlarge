@@ -198,12 +198,21 @@ pub(crate) fn restore_stack(plan: &RestorePlan, stack: &dyn Stack) -> Result<Res
     if cfg!(windows) {
         private::take(&plan.request.backup_dir, Holds::Backups)?;
     }
+    private::entry(&marker)?;
     // From the proof until it is back, it is the same folder.
     let _held = private::hold(&folder)?;
     prove(stack, &folder)?;
 
     let state = state_of(stack, tenant)?;
-    let unfinished = std::fs::read_to_string(&marker).ok();
+    let unfinished = match std::fs::read_to_string(&marker) {
+        Err(source) if source.kind() != std::io::ErrorKind::NotFound => {
+            return Err(Error::Io {
+                path: marker,
+                source,
+            });
+        }
+        read => read.ok(),
+    };
     let copied = match (state.as_deref(), unfinished) {
         (Some("deleted" | "suspended"), Some(earlier)) => {
             a_copy_here(&plan.request.backup_dir, &marker, &earlier)?;

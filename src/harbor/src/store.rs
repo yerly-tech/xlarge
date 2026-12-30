@@ -484,9 +484,7 @@ pub fn apply_retention(
     if yes && backup_dir.is_dir() {
         private::take(backup_dir, private::Holds::Backups)?;
     }
-    let listed = backup::list(backup_dir)?;
-    let ids: Vec<String> = listed.entries.into_iter().map(|backup| backup.id).collect();
-    let drop = prune(&ids, policy);
+    let drop = prune(&backup::own_names(backup_dir)?, policy);
     if yes {
         backup::remove(backup_dir, &drop)?;
     }
