@@ -27,21 +27,6 @@ variant = "primary"
 action = "screen:partners.form"   # opens a surface, does not write
 
 [[components]]
-id = "filter"
-type = "Form"
-parent = "root"
-filters = "table"
-submit_label = "list.search"
-
-[[components]]
-id = "include_archived"
-type = "Field"
-parent = "filter"
-field = "includeArchived"
-label = "partners.archived.true"
-input = "flag"
-
-[[components]]
 id = "table"
 type = "Table"
 parent = "root"
@@ -76,3 +61,20 @@ label = "partners.field.email"
 field = "archived"
 label = "partners.archived.true"
 format = "flag"
+
+# Under the list: above it, the box took the place of five rows and of the
+# button an empty list offers (spec 213).
+[[components]]
+id = "filter"
+type = "Form"
+parent = "root"
+filters = "table"
+submit_label = "list.search"
+
+[[components]]
+id = "include_archived"
+type = "Field"
+parent = "filter"
+field = "includeArchived"
+label = "partners.archived.true"
+input = "flag"

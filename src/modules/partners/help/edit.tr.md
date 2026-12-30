@@ -13,7 +13,7 @@ Bir carinin bilgileri değiştiğinde ya da onunla artık çalışmadığınızd
 2. Satıra tıklayın; **Cari** ekranı açılır.
 3. Düzeltmek istediğiniz değerin üzerine tıklayın (örneğin **Unvan**, **Adres** ya da **Vergi numarası**), yenisini yazın ve kaydedin.
 4. Cariyle artık çalışmıyorsanız **Arşivle**'ye tıklayın. Cari listeden çekilir ama kayıtlarda kalır.
-5. Geri almak için listede **Arşivlenmiş** kutusunu işaretleyip arayın, cariyi açıp **Geri al**'a tıklayın.
+5. Geri almak için listenin altında **Arşivlenmiş** kutusunu işaretleyip **Bu listede ara**'ya basın, cariyi açıp **Geri al**'a tıklayın.
 
 ## Bilmeniz gerekenler
 - **Kod** değiştirilemez; belgeler cariyi bu kodla anar.
