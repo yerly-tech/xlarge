@@ -733,7 +733,9 @@ pub async fn confirm(ctx: &Ctx, input: Matching) -> Result<Line> {
 const LINE_MOVED: &str = r#"{"code":"bank.stale","field":"version"}"#;
 
 /// A match undone: its payment voided, which the posting run reverses — the
-/// journal is never edited (466) — and the line open again (468).
+/// journal is never edited (466) — and the line open again (468). A payment
+/// voided on its invoice already stays as it was voided, and the line alone is
+/// opened.
 pub async fn undo(ctx: &Ctx, at: At) -> Result<Line> {
     let handle = ctx.handle();
     let found = line(handle, &at.id).await?;
@@ -741,37 +743,87 @@ pub async fn undo(ctx: &Ctx, at: At) -> Result<Line> {
     if found.state != "matched" {
         return Err(AppError::new("bank.line_not_matched").on_field("state"));
     }
-    // The payment voided and the line opened again in one transaction, so a
-    // payment is never voided while its line still says matched (spec 071).
     let payment = found
         .payment
         .as_deref()
         .ok_or_else(|| AppError::internal("bank.match_names_its_payment"))?;
-    struct Held {
-        statement: String,
-        bind: &'static str,
-        values: serde_json::Value,
+    let voiding = voided(ctx, &found, payment).await?;
+    let live = voiding.is_some();
+    if let Err(err) = open_again(ctx, &found, voiding).await {
+        // Voided on the invoice since it was read here: a void is for good, so
+        // the line is opened alone. Any other refusal stands.
+        if !live || !matches!(voided(ctx, &found, payment).await, Ok(None)) {
+            return Err(err);
+        }
+        open_again(ctx, &found, None).await?;
     }
-    let voided = if found.direction == "out" {
-        let written =
-            xlarge_module_purchase::published::transfer_voided(ctx, payment, "bank.match_undone")
-                .await?;
-        Held {
-            statement: written.statement,
-            bind: written.bind,
-            values: written.values,
-        }
+    line(handle, &found.id).await
+}
+
+/// What another module's write needs to run inside this one's transaction.
+struct Held {
+    statement: String,
+    bind: &'static str,
+    values: serde_json::Value,
+}
+
+/// The write that voids a match's payment, or none when it is void already.
+async fn voided(ctx: &Ctx, found: &Line, payment: &str) -> Result<Option<Held>> {
+    let written = if found.direction == "out" {
+        xlarge_module_purchase::published::transfer_voided(ctx, payment, "bank.match_undone")
+            .await
+            .map(|written| Held {
+                statement: written.statement,
+                bind: written.bind,
+                values: written.values,
+            })
     } else {
-        let written =
-            xlarge_module_invoice::published::transfer_voided(ctx, payment, "bank.match_undone")
-                .await?;
-        Held {
-            statement: written.statement.to_string(),
-            bind: written.bind,
-            values: written.values,
-        }
+        xlarge_module_invoice::published::transfer_voided(ctx, payment, "bank.match_undone")
+            .await
+            .map(|written| Held {
+                statement: written.statement.to_string(),
+                bind: written.bind,
+                values: written.values,
+            })
     };
+    match written {
+        Ok(held) => Ok(Some(held)),
+        Err(err)
+            if matches!(
+                err.code.as_str(),
+                "invoice.already_voided" | "purchase.already_voided"
+            ) =>
+        {
+            Ok(None)
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Whether a matched line's payment was voided on its invoice, which the
+/// line's screen says.
+pub async fn payment_voided(ctx: &Ctx, found: &Line) -> Result<bool> {
+    let Some(payment) = found.payment.as_deref() else {
+        return Ok(false);
+    };
+    let live = if found.direction == "out" {
+        xlarge_module_purchase::published::payment_is_live(ctx.handle(), payment).await?
+    } else {
+        xlarge_module_invoice::published::payment_is_live(ctx.handle(), payment).await?
+    };
+    Ok(!live)
+}
+
+/// The line opened and its payment voided in one transaction, so a payment is
+/// never voided while its line still says matched (spec 071).
+async fn open_again(ctx: &Ctx, found: &Line, voiding: Option<Held>) -> Result<()> {
+    let handle = ctx.handle();
     let (open, companies) = company::bound(handle);
+    let voided = voiding.unwrap_or(Held {
+        statement: String::new(),
+        bind: "voided_payment",
+        values: serde_json::Value::Null,
+    });
     handle
         .guarded(format!(
             "LET $opened = (UPDATE type::record('bank_line', $id) SET state = 'open',
@@ -786,11 +838,11 @@ pub async fn undo(ctx: &Ctx, at: At) -> Result<Line> {
         .bind("xl_companies", companies)
         .bind("id", found.id.clone())
         .bind("by", ctx.principal().user.clone())
-        .bind("version", at.version)
+        .bind("version", found.version)
         .bind(voided.bind, voided.values)
         .run()
         .await?;
-    line(handle, &found.id).await
+    Ok(())
 }
 
 /// A line ignored: nothing posted (467); opened again the same way.

@@ -233,6 +233,8 @@ pub fn definitions() -> Vec<ActionDef> {
                     value["canSms"] =
                         (sale.reversible && counter::communication(&ctx).is_ok()).into();
                     value["canReverse"] = counter::can_reverse(ctx.handle(), &sale).await?.into();
+                    value["reversalUnfinished"] =
+                        counter::reversal_unfinished(&ctx, &sale).await?.into();
                     Ok(value)
                 })
             },

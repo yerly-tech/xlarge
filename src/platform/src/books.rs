@@ -274,6 +274,34 @@ pub fn statement() -> &'static str {
          last_error = NONE, script_depth = $script_depth"
 }
 
+/// How long before and after its moment a document's entry is looked for.
+const NEAR: chrono::Duration = chrono::Duration::minutes(10);
+
+/// Whether the books were told of any of these documents around `at`: for a
+/// module that finishes what an earlier version wrote in steps, so that it
+/// tells them once.
+pub async fn told(
+    handle: &crate::db::Handle,
+    documents: Vec<String>,
+    at: chrono::DateTime<chrono::Utc>,
+) -> Result<bool> {
+    let mut response = handle
+        .conn()
+        .query(
+            "SELECT VALUE payload.document FROM _outbox
+             WHERE name = $due AND at >= <datetime> $from AND at <= <datetime> $until
+               AND payload.document IN $documents LIMIT 1",
+        )
+        .bind(("due", DUE))
+        .bind(("from", (at - NEAR).to_rfc3339()))
+        .bind(("until", (at + NEAR).to_rfc3339()))
+        .bind(("documents", documents))
+        .await
+        .map_err(AppError::from)?;
+    let found: Vec<String> = response.take(0).map_err(AppError::from)?;
+    Ok(!found.is_empty())
+}
+
 /// An event's payload read back, refused by name when it is not one.
 pub fn read(payload: &serde_json::Value) -> Result<Due> {
     let refused = || AppError::internal("books.payload_unreadable").on_field("payload");

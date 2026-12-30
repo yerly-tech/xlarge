@@ -208,7 +208,10 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&banking::line(ctx.handle(), &at.id).await?)
+                    let line = banking::line(ctx.handle(), &at.id).await?;
+                    let mut value = out(&line)?;
+                    value["paymentVoided"] = banking::payment_voided(&ctx, &line).await?.into();
+                    Ok(value)
                 })
             },
         },

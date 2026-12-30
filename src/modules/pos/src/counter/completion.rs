@@ -365,71 +365,122 @@ pub(crate) async fn can_reverse(handle: &Handle, sale: &Sale) -> Result<bool> {
     }
 }
 
-/// Undo a completed sale: its goods back on the shelf (their cost back in the
-/// books), and its revenue, VAT and money taken out of them.
+/// How long a reversal written by the version before may still be at work. It
+/// marked the sale first and wrote the rest after, inside one request, and a
+/// request is cut long before this.
+const STILL_AT_WORK: chrono::Duration = chrono::Duration::minutes(1);
+
+/// What reversing a sale still has to do.
+struct Owed {
+    goods: Vec<xlarge_module_stock::published::Selling>,
+    books: bool,
+}
+
+impl Owed {
+    /// A completed sale: every line and the books.
+    fn whole(sale: &Sale) -> Self {
+        let goods = sale
+            .row
+            .lines
+            .iter()
+            .map(|line| back(sale, line.sku.clone(), line.qty))
+            .collect();
+        Self { goods, books: true }
+    }
+}
+
+fn back(sale: &Sale, sku: String, qty: Decimal) -> xlarge_module_stock::published::Selling {
+    xlarge_module_stock::published::Selling {
+        sku,
+        lot: None,
+        shelf: sale.row.shelf.clone(),
+        qty,
+        reference: sale.row.code.clone().unwrap_or_default(),
+    }
+}
+
+/// The books' names for the three halves of a sale's reversal.
+fn books_back(id: &str) -> [String; 3] {
+    ["cash", "card", "transfer"].map(|half| format!("pos_sale:{id}:{half}_back"))
+}
+
+/// What a reversal the version before stopped half way still owes, or none
+/// when nothing is missing. Its goods that came back are counted by the sale's
+/// number, line by line, and its books are the outbox's.
+async fn still_owed(ctx: &Ctx, sale: &Sale) -> Result<Option<Owed>> {
+    let (Some(at), Some(code)) = (sale.row.reversed_at, sale.row.code.as_deref()) else {
+        return Ok(None);
+    };
+    if sale.row.state != "reversed" || chrono::Utc::now() - at < STILL_AT_WORK {
+        return Ok(None);
+    }
+    let handle = ctx.handle();
+    let products = sale
+        .row
+        .lines
+        .iter()
+        .map(|line| line.product.clone())
+        .collect();
+    let mut returned = xlarge_module_stock::published::come_back(handle, code, products).await?;
+    let mut goods = Vec::new();
+    for line in &sale.row.lines {
+        let here = returned.entry(line.product.clone()).or_default();
+        let counted = line.qty.min(*here);
+        *here -= counted;
+        if counted < line.qty {
+            goods.push(back(sale, line.sku.clone(), line.qty - counted));
+        }
+    }
+    let books =
+        !sale.due.is_zero() && !books::told(handle, books_back(&sale.row.id).to_vec(), at).await?;
+    Ok((books || !goods.is_empty()).then_some(Owed { goods, books }))
+}
+
+/// Whether a reversed sale is one the version before left half done, which
+/// reversing it again finishes.
+pub async fn reversal_unfinished(ctx: &Ctx, sale: &Sale) -> Result<bool> {
+    Ok(still_owed(ctx, sale).await?.is_some())
+}
+
+/// Undo a completed sale in one transaction: the sale marked, its goods back
+/// on the shelf (their cost back in the books), and its revenue, VAT and money
+/// taken out of them. A line the shelf refuses leaves all of it as it was. A
+/// sale the version before left half reversed is taken up where it stopped,
+/// with the reason it was given then.
+///
+/// The points the sale earned, the invoice written from it and a payment by
+/// its link are other records, and stay as they are.
 pub async fn reverse(ctx: &Ctx, reversing: Reversing) -> Result<Sale> {
     let handle = ctx.handle();
     let now = sale(ctx, &reversing.id).await?;
-    if !now.reversible {
+    let left = still_owed(ctx, &now).await?;
+    if !now.reversible && left.is_none() {
         return Err(AppError::new("pos.not_completed"));
     }
     if now.row.version != reversing.version {
         return Err(stale(&reversing.id));
     }
-    // A closed session's Z report is final: its sales are not reversed (spec
-    // 178, A46).
-    let reason = reversing
-        .reason
-        .trim()
-        .chars()
-        .take(500)
-        .collect::<String>();
-    if reason.is_empty() {
+    let reason = match &left {
+        Some(_) => now.row.reason.clone().unwrap_or_default(),
+        None => reversing.reason.trim().chars().take(500).collect(),
+    };
+    if left.is_none() && reason.is_empty() {
         return Err(AppError::new("pos.reason_needed").on_field("reason"));
     }
+    ctx.refuse_read_only("stock", "pos.reverse")?;
+    // A closed session's Z report is final: its sales are not reversed (spec
+    // 178, A46). It left out a sale that was marked before it closed.
+    let rung_in = if left.is_some() {
+        None
+    } else {
+        now.row.session.clone()
+    };
+    let owed = left.unwrap_or_else(|| Owed::whole(&now));
     let today = ctx.today().date.format("%Y-%m-%d").to_string();
     let code = now.row.code.clone().unwrap_or_default();
-    let (open, companies) = company::bound(handle);
-    // The goods go back after the sale is marked: asked before both.
-    ctx.refuse_read_only("stock", "pos.reverse")?;
-    // Taken first, at the version read, so two reversals at once make one.
-    handle
-        .guarded(format!(
-            "-- A sale from before the till had sessions belongs to none.
-             IF ($rung_in ?? NONE) != NONE {{
-                 LET $own = (UPDATE type::record('pos_session', $rung_in) SET version += 1
-                     WHERE state = $session_open{READ_AND} RETURN VALUE id);
-                 IF array::len($own) = 0 {{
-                     THROW '{{\"code\":\"pos.session_closed\"}}'
-                 }};
-             }};
-             LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'reversed',
-                 reason = $reason, reversed_at = time::now(), version = version + 1
-             WHERE version = $version AND state = 'completed'{READ_AND} RETURN VALUE id);
-             IF array::len($moved) = 0 {{
-                 THROW '{{\"code\":\"pos.stale\",\"field\":\"version\"}}'
-             }};",
-        ))
-        .bind("rung_in", now.row.session.clone())
-        .bind("session_open", REVERSIBLE_SESSION)
-        .bind("id", &reversing.id)
-        .bind("version", reversing.version)
-        .bind("reason", &reason)
-        .bind("xl_open", open)
-        .bind("xl_companies", companies)
-        .run()
-        .await?;
     let by = ctx.principal().user.clone();
-    for line in &now.row.lines {
-        let back = xlarge_module_stock::published::Selling {
-            sku: line.sku.clone(),
-            lot: None,
-            shelf: now.row.shelf.clone(),
-            qty: line.qty,
-            reference: code.clone(),
-        };
-        xlarge_module_stock::published::unsell(handle, &by, back, &today).await?;
-    }
+    let goods =
+        xlarge_module_stock::published::unsell_moves(handle, &by, owed.goods, &today).await?;
     let card = now.row.card.unwrap_or(Decimal::ZERO);
     let transfer = now.row.transfer.unwrap_or(Decimal::ZERO);
     let (_, places) = currency(ctx).await?;
@@ -449,16 +500,41 @@ pub async fn reverse(ctx: &Ctx, reversing: Reversing) -> Result<Sale> {
         the_books("$card_"),
         the_books("$transfer_"),
     );
-    handle
+    let [cash_document, card_document, transfer_document] = books_back(&reversing.id);
+    let moves = &goods.statement;
+    let (open, companies) = company::bound(handle);
+    // The sale is taken first, at the version read, so two at once make one.
+    let mut write = handle
         .guarded(format!(
-            "IF <decimal>$cash_amount > 0dec {{ {cash_books}; }};
-             IF <decimal>$card_amount > 0dec {{ {card_books}; }};
-             IF <decimal>$transfer_amount > 0dec {{ {transfer_books}; }};"
+            "-- A sale from before the till had sessions belongs to none.
+             IF ($rung_in ?? NONE) != NONE {{
+                 LET $own = (UPDATE type::record('pos_session', $rung_in) SET version += 1
+                     WHERE state = $session_open{READ_AND} RETURN VALUE id);
+                 IF array::len($own) = 0 {{
+                     THROW '{{\"code\":\"pos.session_closed\"}}'
+                 }};
+             }};
+             LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'reversed',
+                 reason = $why, reversed_at = time::now(), version = version + 1
+             WHERE version = $version AND state = $was{READ_AND} RETURN VALUE id);
+             IF array::len($moved) = 0 {{
+                 THROW '{{\"code\":\"pos.stale\",\"field\":\"version\"}}'
+             }};
+             {moves};
+             IF $tell AND <decimal>$cash_amount > 0dec {{ {cash_books}; }};
+             IF $tell AND <decimal>$card_amount > 0dec {{ {card_books}; }};
+             IF $tell AND <decimal>$transfer_amount > 0dec {{ {transfer_books}; }};",
         ))
-        .bind(
-            "cash_document",
-            format!("pos_sale:{}:cash_back", reversing.id),
-        )
+        .bind("rung_in", rung_in)
+        .bind("session_open", REVERSIBLE_SESSION)
+        .bind("id", &reversing.id)
+        .bind("version", reversing.version)
+        .bind("was", &now.row.state)
+        .bind("why", &reason)
+        .bind("tell", owed.books)
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .bind("cash_document", cash_document)
         .bind("cash_kind", books::kind::COUNTER_CASH_BACK)
         .bind("cash_day", &today)
         .bind("cash_reference", &code)
@@ -466,10 +542,7 @@ pub async fn reverse(ctx: &Ctx, reversing: Reversing) -> Result<Sale> {
         .bind("cash_amount", (now.due - card - transfer).to_string())
         .bind("cash_vat", (now.vat - card_vat - transfer_vat).to_string())
         .bind("cash_company", &company)
-        .bind(
-            "card_document",
-            format!("pos_sale:{}:card_back", reversing.id),
-        )
+        .bind("card_document", card_document)
         .bind("card_kind", books::kind::COUNTER_CARD_BACK)
         .bind("card_day", &today)
         .bind("card_reference", &code)
@@ -477,18 +550,27 @@ pub async fn reverse(ctx: &Ctx, reversing: Reversing) -> Result<Sale> {
         .bind("card_amount", card.to_string())
         .bind("card_vat", card_vat.to_string())
         .bind("card_company", &company)
-        .bind(
-            "transfer_document",
-            format!("pos_sale:{}:transfer_back", reversing.id),
-        )
+        .bind("transfer_document", transfer_document)
         .bind("transfer_kind", books::kind::COUNTER_TRANSFER_BACK)
         .bind("transfer_day", &today)
         .bind("transfer_reference", &code)
         .bind("transfer_partner", now.row.partner.clone())
         .bind("transfer_amount", transfer.to_string())
         .bind("transfer_vat", transfer_vat.to_string())
-        .bind("transfer_company", &company)
-        .run()
-        .await?;
+        .bind("transfer_company", &company);
+    for (key, value) in goods.binds {
+        write = write.bind(key, value);
+    }
+    if let Err(err) = write.run().await {
+        // The answer was lost and the write may be there: the row says so.
+        if err.outcome_is_unknown()
+            && let Ok(after) = sale(ctx, &reversing.id).await
+            && after.row.state == "reversed"
+            && after.row.version == reversing.version + 1
+        {
+            return Ok(after);
+        }
+        return Err(err);
+    }
     sale(ctx, &reversing.id).await
 }

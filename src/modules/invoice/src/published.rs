@@ -242,6 +242,11 @@ pub async fn payment_unwritten(ctx: &Ctx, input: NewPayment) -> Result<(String, 
     ))
 }
 
+/// Whether a payment still counts: false once it was voided on its invoice.
+pub async fn payment_is_live(handle: &Handle, id: &str) -> Result<bool> {
+    Ok(crate::collections::payment(handle, id).await?.live)
+}
+
 /// That payment voided, with a reason, when the match that made it is undone
 /// (spec 028): the posting run reverses it, and the journal is never edited.
 /// A payment something was given back of is refused.

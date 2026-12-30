@@ -396,6 +396,8 @@ pub struct Paying {
 pub struct Reversing {
     pub id: String,
     pub version: i64,
+    /// Asked of a completed sale. One left half reversed has its reason.
+    #[serde(default)]
     pub reason: String,
 }
 

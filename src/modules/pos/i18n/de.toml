@@ -17,6 +17,8 @@
 "pos.action.remove_line" = "Zeile entfernen"
 "pos.action.complete" = "Zahlung annehmen"
 "pos.action.reverse" = "Verkauf rückgängig machen"
+"pos.action.finish_reversal" = "Rücknahme abschließen"
+"pos.text.reversal_unfinished" = "Dieser Verkauf wurde rückgängig gemacht, aber die Rücknahme blieb auf halbem Weg stehen: Ware ist nicht zurück im Regal, oder die Bücher wissen nichts davon. Der Abschluss holt nur das Fehlende nach, einmal."
 "pos.metric.sales" = "Verkäufe heute"
 "pos.metric.gross" = "Heute eingenommen"
 "pos.metric.cash" = "Bar"

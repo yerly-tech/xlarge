@@ -104,6 +104,7 @@
 "bank.invoice_does_not_fit" = "That invoice does not fit this line: its open amount or its currency differs."
 "bank.no_such_suggestion" = "There is no such suggestion now."
 "bank.match_undone" = "Bank match undone"
+"bank.text.payment_voided" = "The payment this line recorded was voided on the invoice. Undo the match to open the line and match it again."
 "bank.no_such_cheque" = "There is no such cheque."
 "bank.no_such_kind" = "A cheque is received or issued."
 "bank.no_such_partner" = "There is no such partner."

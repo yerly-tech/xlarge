@@ -1,4 +1,6 @@
 use rust_decimal::Decimal;
+use surrealdb::types::SurrealValue;
+use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::event;
@@ -373,9 +375,9 @@ pub async fn sale_moves(
     on_day: &str,
 ) -> Result<SaleMoves> {
     let to = customer_place(handle).await?;
-    let mut rows = Vec::with_capacity(selling.len());
-    for one in selling {
-        let moving = crate::model::Moving {
+    let moving = selling
+        .into_iter()
+        .map(|one| crate::model::Moving {
             sku: one.sku,
             lot: one.lot,
             from: one.shelf,
@@ -384,8 +386,49 @@ pub async fn sale_moves(
             unit: None,
             value: None,
             reference: Some(one.reference),
-        };
-        rows.push(crate::actions::prepared(handle, "issue", moving).await?);
+        })
+        .collect();
+    unwritten(handle, by, "issue", moving, on_day).await
+}
+
+/// The goods of a counter sale undone, each as [`unsell`] moves it, handed
+/// back unwritten as [`sale_moves`] does: the till runs them in the one
+/// transaction that reverses the sale. They come back together, so a shelf's
+/// rule about what it takes is asked of the shelf as it stands before them.
+pub async fn unsell_moves(
+    handle: &Handle,
+    by: &str,
+    selling: Vec<Selling>,
+    on_day: &str,
+) -> Result<SaleMoves> {
+    let from = customer_place(handle).await?;
+    let moving = selling
+        .into_iter()
+        .map(|one| crate::model::Moving {
+            sku: one.sku,
+            lot: one.lot,
+            from: from.clone(),
+            to: one.shelf,
+            qty: one.qty,
+            unit: None,
+            value: None,
+            reference: Some(one.reference),
+        })
+        .collect();
+    unwritten(handle, by, "return", moving, on_day).await
+}
+
+/// Several moves of one reason, checked and named, not yet written.
+async fn unwritten(
+    handle: &Handle,
+    by: &str,
+    reason: &str,
+    moving: Vec<crate::model::Moving>,
+    on_day: &str,
+) -> Result<SaleMoves> {
+    let mut rows = Vec::with_capacity(moving.len());
+    for one in moving {
+        rows.push(crate::actions::prepared(handle, reason, one).await?);
     }
     let mut binds = crate::actions::move_binds(handle, by, on_day)?;
     binds.push(("moves", serde_json::Value::Array(rows)));
@@ -393,6 +436,42 @@ pub async fn sale_moves(
         statement: crate::actions::moves_statement(),
         binds,
     })
+}
+
+/// How much of each product, by its id, came back onto a shelf under a
+/// reference: what a counter sale's reversal has taken back so far.
+pub async fn come_back(
+    handle: &Handle,
+    reference: &str,
+    products: Vec<String>,
+) -> Result<std::collections::HashMap<String, Decimal>> {
+    #[derive(serde::Deserialize, SurrealValue)]
+    struct Back {
+        product: String,
+        qty: Decimal,
+    }
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT record::id(product) AS product, qty FROM stock_move
+             WHERE product IN $products.map(|$id| type::record('product', $id))
+               AND reference = $reference AND reason = 'return' AND qty > 0dec
+               AND location.kind = 'internal'{READ_AND}"
+        ))
+        .bind(("products", products))
+        .bind(("reference", reference.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?;
+    let rows: Vec<Back> = response.take(0).map_err(AppError::from)?;
+    let mut back = std::collections::HashMap::new();
+    for row in rows {
+        *back.entry(row.product).or_insert(Decimal::ZERO) += row.qty;
+    }
+    Ok(back)
 }
 
 /// Goods of a counter sale undone, back onto the shelf they left (spec 088):

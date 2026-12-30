@@ -345,6 +345,11 @@ pub async fn transfer(
     ))
 }
 
+/// Whether a payment still counts: false once it was voided on the supplier's invoice.
+pub async fn payment_is_live(handle: &Handle, id: &str) -> Result<bool> {
+    Ok(crate::payments::payment(handle, id).await?.live)
+}
+
 /// That payment voided, with a reason, when the match that made it is undone.
 /// Handed back unwritten, so the payment voided and the line opened again are
 /// one transaction. The hand-typed void stays with a manager or the owner;

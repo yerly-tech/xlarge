@@ -278,6 +278,9 @@ pub struct Buyer {
     pub ip: String,
 }
 
+/// The one currency the form asks for. An amount in another is not sent.
+pub const CURRENCY: &str = "TRY";
+
 /// One checkout: our order id, the amount in kurus, where iyzico sends the
 /// browser back, and the buyer.
 #[derive(Debug, Clone)]
@@ -368,7 +371,7 @@ pub async fn initialize(
         "conversationId": checkout.conversation_id,
         "price": price,
         "paidPrice": price,
-        "currency": "TRY",
+        "currency": CURRENCY,
         "basketId": checkout.conversation_id,
         "paymentGroup": "PRODUCT",
         "callbackUrl": checkout.callback_url,

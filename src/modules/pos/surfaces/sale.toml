@@ -446,6 +446,26 @@ when = "/sale/resumable"
 version = "/sale/version"
 after = "screen:pos.sale"
 
+# A sale the version before left half reversed: what is still missing is done
+# once, with the reason it was given then.
+[[components]]
+id = "reversal_unfinished"
+type = "Text"
+parent = "root"
+code = "pos.text.reversal_unfinished"
+when = "/sale/reversalUnfinished"
+
+[[components]]
+id = "finish_reversal"
+type = "Button"
+parent = "root"
+label = "pos.action.finish_reversal"
+action = "pos.reverse"
+icon = "check"
+when = "/sale/reversalUnfinished"
+version = "/sale/version"
+after = "screen:pos.sale"
+
 [[components]]
 id = "settle_pay"
 type = "Button"

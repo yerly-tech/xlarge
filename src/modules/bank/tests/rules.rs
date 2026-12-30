@@ -1846,3 +1846,174 @@ async fn concurrent_prenumbered_batches_never_duplicate_a_leaf() -> Result<()> {
     );
     Ok(())
 }
+
+/// Undone at the version the line stands at now.
+async fn undone(ctx: &Ctx, line: &str) -> Result<xlarge_module_bank::model::Line> {
+    let now = banking::line(ctx.handle(), line).await?;
+    let at = At {
+        id: now.id,
+        version: now.version,
+    };
+    banking::undo(ctx, at).await
+}
+
+/// The payment was voided on its invoice after the match. Undoing the match
+/// opens the line and touches nothing else, and the line pays the invoice
+/// again.
+#[tokio::test]
+async fn a_line_whose_payment_was_voided_on_the_invoice_is_opened_and_matched_again() -> Result<()>
+{
+    let world = ready().await?;
+    let invoice = an_invoice(&world, None, "1000").await?;
+    let line =
+        banking::add_line(&world.ctx, a_line(&world, Some("B-1"), "1200", "Deniz Su")).await?;
+    let matching = |version| Matching {
+        id: line.id.clone(),
+        version,
+        invoice: invoice.row.id.clone(),
+    };
+    let matched = banking::confirm(&world.ctx, matching(line.version)).await?;
+    let id = matched.payment.clone().expect("the line's payment");
+    let payment = collections::payment(&world.handle, &id).await?;
+    let voided = collections::void_payment(
+        &world.ctx,
+        xlarge_module_invoice::model::Voiding {
+            id: id.clone(),
+            version: payment.version,
+            void_reason: Some("Entered twice".into()),
+        },
+    )
+    .await?;
+    let before = invoices::get(&world.handle, &invoice.row.id).await?;
+    let now = banking::line(&world.handle, &line.id).await?;
+    assert!(banking::payment_voided(&world.ctx, &now).await?);
+    assert!(
+        !banking::payment_voided(&world.ctx, &line).await?,
+        "never matched"
+    );
+
+    let opened = undone(&world.ctx, &line.id).await?;
+    assert_eq!(
+        (opened.state.as_str(), opened.payment.clone()),
+        ("open", None)
+    );
+    let still = collections::payment(&world.handle, &id).await?;
+    assert_eq!(still.void_reason.as_deref(), Some("Entered twice"));
+    assert_eq!(
+        (still.voided_at, still.version),
+        (voided.voided_at, voided.version)
+    );
+    let after = invoices::get(&world.handle, &invoice.row.id).await?;
+    assert_eq!(
+        after.row.version, before.row.version,
+        "the invoice did not move"
+    );
+
+    let again = banking::confirm(&world.ctx, matching(opened.version)).await?;
+    assert_ne!(again.payment, Some(id));
+    let paid = invoices::get(&world.handle, &invoice.row.id).await?;
+    assert_eq!(paid.open, d("0"));
+    assert_eq!(paid.payments.iter().filter(|one| one.live).count(), 1);
+    Ok(())
+}
+
+/// The match undone twice and the payment voided on the invoice, all at once:
+/// the line is opened once and the payment voided once.
+#[tokio::test]
+async fn a_match_undone_while_its_payment_is_voided_opens_the_line_once() -> Result<()> {
+    for _ in 0..5 {
+        let world = ready().await?;
+        let invoice = an_invoice(&world, None, "1000").await?;
+        let line =
+            banking::add_line(&world.ctx, a_line(&world, Some("B-1"), "1200", "Deniz Su")).await?;
+        let matched = banking::confirm(
+            &world.ctx,
+            Matching {
+                id: line.id.clone(),
+                version: line.version,
+                invoice: invoice.row.id.clone(),
+            },
+        )
+        .await?;
+        let id = matched.payment.clone().expect("the line's payment");
+        let payment = collections::payment(&world.handle, &id).await?;
+        let at = || At {
+            id: line.id.clone(),
+            version: matched.version,
+        };
+        let (one, other, _voided) = tokio::join!(
+            banking::undo(&world.ctx, at()),
+            banking::undo(&world.ctx, at()),
+            collections::void_payment(
+                &world.ctx,
+                xlarge_module_invoice::model::Voiding {
+                    id: id.clone(),
+                    version: payment.version,
+                    void_reason: Some("Entered twice".into()),
+                },
+            )
+        );
+        assert_eq!(
+            usize::from(one.is_ok()) + usize::from(other.is_ok()),
+            1,
+            "{one:?} {other:?}"
+        );
+        let now = banking::line(&world.handle, &line.id).await?;
+        assert_eq!(
+            (now.state.as_str(), now.version),
+            ("open", matched.version + 1)
+        );
+        let after = collections::payment(&world.handle, &id).await?;
+        assert_eq!((after.live, after.version), (false, payment.version + 1));
+        let after = invoices::get(&world.handle, &invoice.row.id).await?;
+        assert_eq!(after.open, d("1200"));
+    }
+    Ok(())
+}
+
+/// The same for money out: the supplier's payment stays voided as it was, and
+/// the books hear of it once.
+#[tokio::test]
+async fn a_line_whose_supplier_payment_was_voided_is_opened_and_matched_again() -> Result<()> {
+    use xlarge_module_purchase::payments;
+
+    let world = buying().await?;
+    let (invoice, open) = billed(&world, &world.supplier, "10", "100", None, "SUP-1").await?;
+    let line =
+        banking::add_line(&world.owner, money_out(&world, "OUT-1", open, "Reagent Co")).await?;
+    let matching = |version| Matching {
+        id: line.id.clone(),
+        version,
+        invoice: invoice.clone(),
+    };
+    let matched = banking::confirm(&world.owner, matching(line.version)).await?;
+    let id = matched.payment.clone().expect("the line's payment");
+    let payment = payments::payment(&world.handle, &id).await?;
+    let voided = payments::void(
+        &world.owner,
+        xlarge_module_purchase::model::VoidSupplierPayment {
+            id: id.clone(),
+            version: payment.version,
+            void_reason: Some("Entered twice".into()),
+        },
+    )
+    .await?;
+
+    let opened = undone(&world.owner, &line.id).await?;
+    assert_eq!(
+        (opened.state.as_str(), opened.payment.clone()),
+        ("open", None)
+    );
+    let still = payments::payment(&world.handle, &id).await?;
+    assert_eq!(still.void_reason.as_deref(), Some("Entered twice"));
+    assert_eq!(still.version, voided.version);
+    let kinds = book_kinds(&world.handle).await?;
+    let back = |kind: &&String| kind.as_str() == "supplier.payment.transfer_back";
+    assert_eq!(kinds.iter().filter(back).count(), 1, "{kinds:?}");
+
+    banking::confirm(&world.owner, matching(opened.version)).await?;
+    let paid = payments::settled(&world.handle, &invoice).await?;
+    assert!(paid.open.is_zero());
+    assert_eq!(paid.payments.iter().filter(|one| one.live).count(), 1);
+    Ok(())
+}

@@ -1,0 +1,1 @@
+- A bank line whose payment was voided on its invoice, a customer's or a supplier's, says so on its screen. Undoing its match opens the line and leaves the payment as it was voided, and the line can be matched again.

@@ -1,0 +1,1 @@
+- A hosted month is paid by card only where it is priced in lira, the one currency the card form asks for. In dollars or euros the card is not offered, and the price of three months and of a year by transfer is shown instead.

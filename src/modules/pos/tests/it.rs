@@ -7,6 +7,7 @@ mod company;
 mod discount;
 mod offline;
 mod pay;
+mod reversal;
 mod rules;
 mod scale;
 mod sms;

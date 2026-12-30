@@ -117,7 +117,8 @@ label = "workspace.field.price"
 field = "days"
 label = "workspace.field.free_days"
 
-# A month by card. What is bought, the total with KDV, how it is paid,
+# A month by card, where the price is in lira: iyzico's form asks for nothing
+# else. What is bought, the total with KDV, how it is paid,
 # that it does not renew, and the withdrawal sentence sit in this form,
 # immediately before its button. The three boxes start unticked.
 
@@ -127,7 +128,7 @@ type = "Form"
 parent = "root"
 submit = "workspace.buy"
 submit_label = "pay.action.confirm_card"
-when = "/sub/mayPay"
+when = "/sub/mayPayCard"
 
 [[components]]
 id = "pay_month_lines"

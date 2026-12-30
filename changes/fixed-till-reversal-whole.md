@@ -1,0 +1,1 @@
+- Reversing a till sale is one step: the sale is marked, its goods go back on the shelf and the books are told, or nothing changes. A sale an earlier version left half reversed shows what happened and is finished from its own screen, without repeating what was done.

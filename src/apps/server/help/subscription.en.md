@@ -15,6 +15,7 @@ The owner pays for the apps this workspace uses. A month is paid by card on iyzi
 4. The team marks the transfer received from its console. That same step moves the paid-until day.
 
 ## Good to know
+- The card takes lira only. Where the price is in dollars or euros, the card is not offered: pay three months or a year by transfer.
 - Only the owner pays by card or asks for a transfer. A manager sees the prices and does not pay.
 - A transfer that does not arrive in seven days lapses. The workspace keeps the day it already has.
 - The IBAN is checked before it is shown: the server shows only a valid IBAN, never a mistyped one. A transfer request keeps the IBAN and the account holder's name it showed while it waits, even if the team's account changes.

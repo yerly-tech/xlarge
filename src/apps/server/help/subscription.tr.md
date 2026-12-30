@@ -15,6 +15,7 @@ Sahip, bu çalışma alanının kullandığı uygulamalar için öder. Bir ay iy
 4. Ekip havaleyi konsolundan alınan olarak işaretler. Aynı adım ödendiği günü ileri alır.
 
 ## Bilmeniz gerekenler
+- Kartla yalnız lira ödenir. Fiyat dolar ya da avro ise kart sunulmaz: üç ayı ya da yılı havaleyle ödeyin.
 - Kartla ödeyen ve havale isteyen yalnız sahibidir. Yönetici fiyatları görür, ödemez.
 - Yedi günde gelmeyen havale düşer. Çalışma alanı elindeki günü korur.
 - IBAN gösterilmeden önce denetlenir: sunucu yalnız geçerli bir IBAN gösterir, yanlış yazılmış olanı asla. Bekleyen havale isteği, ekibin hesabı değişse bile gösterdiği IBAN'ı ve hesap sahibinin adını korur.

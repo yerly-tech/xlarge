@@ -56,6 +56,14 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   refused. Only sales numbered with `atomic_handover` can resume. A person
   checks older sales because some goods may already have left the shelf.
   Rehearsed in `scripts/rehearse/pos.sh`.
+- Reversing is one write: the sale marked, every line back on the shelf and the
+  books told (`counter.cash_back`, `counter.card_back`,
+  `counter.transfer_back`). A line the shelf refuses leaves the sale completed.
+  Until this version the three were written one after another; a sale that
+  stopped between them is recognised a minute later by what is missing (its
+  goods counted by its number in the stock moves, its books in the outbox) and
+  `pos.reverse` does the rest once, in any session, with the first reason. The
+  points it earned, its invoice and a payment by link are left as they are.
 - Cash, card and transfer add up to the total; the card and the transfer never
   take more than the total, so the change comes out of the cash. The VAT is
   split between the three halves in proportion, at the currency's places.

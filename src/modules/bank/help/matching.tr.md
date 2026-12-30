@@ -16,7 +16,7 @@ Gelen parayı müşteri faturasıyla eşleştirin. Satın alma işlemlerini de b
 5. Faturayla ilgisi olmayan bir satır için **Yok say**'a tıklayın; gerekirse **Yeniden aç** ile geri getirin.
 
 ## Bilmeniz gerekenler
-- Eşleşmeyi onayladığınızda ödeme faturaya **Havale / EFT** olarak yazılır. Ödemeyi faturaya tekrar girmeyin. Referans olarak bankanın satır kimliği, o yoksa açıklaması yazılır. **Eşleşmeyi geri al** ödemeyi iptal eder ve satırı yeniden açar. Para iadesi yapıldıysa eşleşme geri alınamaz.
+- Eşleşmeyi onayladığınızda ödeme faturaya **Havale / EFT** olarak yazılır. Ödemeyi faturaya tekrar girmeyin. Referans olarak bankanın satır kimliği, o yoksa açıklaması yazılır. **Eşleşmeyi geri al** ödemeyi iptal eder ve satırı yeniden açar. Ödeme faturada zaten iptal edildiyse yalnız satırı açar. Para iadesi yapıldıysa eşleşme geri alınamaz.
 - Bankanın satır kimliği aynı hesapta zaten kayıtlıysa satır ikinci kez eklenmez.
 - XL, IBAN'ın uzunluğunu ve kontrol hanelerini denetler.
 - Sahip ya da yönetici **Toplu eşleştir** ile **En düşük puan** değerini girip onaylar. XL her açık satırda bu puana ulaşan en iyi öneriyi eşleştirir ve ödemeyi faturaya yazar. Bir eşleşme başarısız olsa da diğerleri işlenir.

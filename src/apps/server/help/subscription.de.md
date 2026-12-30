@@ -15,6 +15,7 @@ Der Inhaber zahlt für die Apps, die dieser Arbeitsbereich nutzt. Ein Monat wird
 4. Das Team markiert die Überweisung an seiner Konsole als eingegangen. Derselbe Schritt rückt den bezahlt-bis-Tag.
 
 ## Gut zu wissen
+- Die Karte nimmt nur Lira. Steht der Preis in Dollar oder Euro, wird die Karte nicht angeboten: Zahlen Sie drei Monate oder ein Jahr per Überweisung.
 - Nur der Inhaber zahlt per Karte oder fragt eine Überweisung an. Eine Führungskraft sieht die Preise und zahlt nicht.
 - Eine Überweisung, die in sieben Tagen nicht ankommt, verfällt. Der Arbeitsbereich behält den Tag, den er schon hat.
 - Die IBAN wird geprüft, bevor sie erscheint: Der Server zeigt nur eine gültige IBAN, nie eine vertippte. Eine wartende Überweisungsanfrage behält die IBAN und den Namen des Kontoinhabers, die sie gezeigt hat, auch wenn sich das Konto des Teams ändert.

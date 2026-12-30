@@ -21,7 +21,8 @@ Ein Tresenverkauf geschieht in einem Schritt: Sie fügen hinzu, was der Kunde ka
 - Ein Produkt ohne Listenpreis oder Umsatzsteuersatz kann hier nicht verkauft werden; legen Sie beides zuerst am Produkt fest.
 - Zu einem anderen Preis als dem der Liste verkauft nur ein Manager oder der Inhaber.
 - Hat das Regal die Menge einer Zeile nicht, wird der Verkauf nicht abgeschlossen und nichts verlässt das Regal.
-- Ein abgeschlossener Verkauf wird nie geändert. Vor dem Sitzungsende kann ein Manager oder der Inhaber ihn mit einem Grund rückgängig machen: die Ware geht ins Regal zurück, das Geld aus den Büchern.
+- Ein abgeschlossener Verkauf wird nie geändert. Vor dem Sitzungsende kann ein Manager oder der Inhaber ihn mit einem Grund rückgängig machen: die Ware geht ins Regal zurück, das Geld aus den Büchern, alles oder nichts. Nimmt das Regal eine Zeile nicht an, bleibt der Verkauf abgeschlossen.
+- Drei Dinge bleiben nach der Rücknahme bei Ihnen: Die gesammelten Treuepunkte bleiben auf der Karte, eine daraus erstellte Rechnung bleibt bestehen, und eine Zahlung per Link wird nicht zurückgeschickt.
 
 - Eine Kasse ist nur in einer Sitzung offen: das gezählte Anfangsgeld, die Verkäufe, dann das gezählte Schlussgeld. Eine Sitzung je Kasse; der Z-Bericht einer geschlossenen Sitzung ändert sich nie.
 - Bar, Karte und Überweisung können sich die Zahlung teilen; sie müssen den Gesamtbetrag ergeben, und das Wechselgeld kommt aus dem Bargeld.

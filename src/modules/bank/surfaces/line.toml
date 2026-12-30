@@ -22,6 +22,15 @@ type = "Card"
 title = "bank.title.line"
 heading = "/line/description"
 
+# The payment was voided on its invoice since: the line still says matched, and
+# undoing the match opens it.
+[[components]]
+id = "payment_voided"
+type = "Text"
+parent = "root"
+code = "bank.text.payment_voided"
+when = "/line/paymentVoided"
+
 [[components]]
 id = "undo"
 type = "Button"

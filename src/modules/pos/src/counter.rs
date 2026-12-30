@@ -9,6 +9,9 @@
 //! `counter.card`). A shortage rolls back the whole handover. An ordinary
 //! sale keeps its number as failed, and a paid link keeps it for another
 //! attempt once the shelf is filled (docs/invariants.md 243, 256).
+//!
+//! Reversing a sale is one write, whole: the sale marked, its goods back and
+//! the books told, or none of it.
 
 use rust_decimal::{Decimal, RoundingStrategy};
 use xlarge_platform::company::{self, READ_AND, READ_IN};
@@ -204,7 +207,7 @@ mod sessions;
 mod till_setup;
 
 pub(crate) use completion::can_reverse;
-pub use completion::{complete, reverse};
+pub use completion::{complete, reversal_unfinished, reverse};
 pub(crate) use completion::{complete_paid, finish_sale};
 pub(crate) use drafts::{Queued, open_queued};
 pub use drafts::{

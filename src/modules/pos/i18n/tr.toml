@@ -17,6 +17,8 @@
 "pos.action.remove_line" = "Satır çıkar"
 "pos.action.complete" = "Ödemeyi al"
 "pos.action.reverse" = "Satışı geri al"
+"pos.action.finish_reversal" = "Geri almayı tamamla"
+"pos.text.reversal_unfinished" = "Bu satış geri alındı, ama işlem yarıda kaldı: mal rafa dönmedi ya da defterlere yazılmadı. Tamamlamak yalnız eksik kalanı, bir kez yapar."
 "pos.metric.sales" = "Bugünkü satış"
 "pos.metric.gross" = "Bugün alınan"
 "pos.metric.cash" = "Nakit"

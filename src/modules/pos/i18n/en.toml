@@ -17,6 +17,8 @@
 "pos.action.remove_line" = "Remove a line"
 "pos.action.complete" = "Take payment"
 "pos.action.reverse" = "Reverse the sale"
+"pos.action.finish_reversal" = "Finish the reversal"
+"pos.text.reversal_unfinished" = "This sale was reversed, but the reversal stopped half way: goods are not back on the shelf, or the books were not told. Finishing it does what is missing, once."
 "pos.metric.sales" = "Sales today"
 "pos.metric.gross" = "Taken today"
 "pos.metric.cash" = "In cash"
