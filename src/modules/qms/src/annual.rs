@@ -108,7 +108,16 @@ async fn already(handle: &Handle, year: i32) -> Result<bool> {
     Ok(!found.is_empty())
 }
 
-async fn counted(handle: &Handle, year: i32) -> Result<(i64, i64, i64, i64)> {
+async fn counted(ctx: &Ctx, year: i32) -> Result<(i64, i64, i64, i64)> {
+    let handle = ctx.handle();
+    let start = |year| -> Result<_> {
+        Ok(xlarge_platform::clock::LocalDay {
+            date: chrono::NaiveDate::from_ymd_opt(year, 1, 1)
+                .ok_or_else(|| AppError::new("qms.bad_year"))?,
+            timezone: ctx.timezone().into(),
+        }
+        .starts_at())
+    };
     let from = format!("{year}-01-01");
     let to = format!("{year}-12-31");
     let mut response = handle
@@ -118,30 +127,24 @@ async fn counted(handle: &Handle, year: i32) -> Result<(i64, i64, i64, i64)> {
                  WHERE planned_on >= $from AND planned_on <= $to GROUP ALL;
              SELECT VALUE count() FROM management_review
                  WHERE held_on >= $from AND held_on <= $to GROUP ALL;
-             SELECT opened_at FROM capa;",
+             SELECT VALUE count() FROM capa
+                 WHERE opened_at >= $start AND opened_at < $end GROUP ALL;",
         )
+        .bind(("start", start(year)?))
+        .bind(("end", start(year + 1)?))
         .bind(("from", from.clone()))
         .bind(("to", to.clone()))
         .await
         .map_err(AppError::from)?;
     let audits: Vec<i64> = response.take(0).map_err(AppError::from)?;
     let reviews: Vec<i64> = response.take(1).map_err(AppError::from)?;
-    let capas: Vec<serde_json::Value> = response.take(2).map_err(AppError::from)?;
+    let capas: Vec<i64> = response.take(2).map_err(AppError::from)?;
     let complaints =
         xlarge_module_quality::published::complaints_received(handle, &from, &to).await?;
-    let prefix = year.to_string();
-    let capas = capas
-        .iter()
-        .filter(|row| {
-            row.get("opened_at")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|at| at.starts_with(&prefix))
-        })
-        .count() as i64;
     Ok((
         audits.first().copied().unwrap_or(0),
         reviews.first().copied().unwrap_or(0),
-        capas,
+        capas.first().copied().unwrap_or(0),
         complaints,
     ))
 }
@@ -200,7 +203,7 @@ async fn trainings(ctx: &Ctx, year: i32) -> Result<(i64, String, i64)> {
 }
 
 async fn assemble(ctx: &Ctx, year: i32) -> Result<Frozen> {
-    let (audits, reviews, capas, complaints) = counted(ctx.handle(), year).await?;
+    let (audits, reviews, capas, complaints) = counted(ctx, year).await?;
     let objectives = objectives(ctx.handle(), year).await?;
     let satisfaction = satisfaction::of_year(ctx.handle(), year).await?.months;
     let (completed, hours, expired) = trainings(ctx, year).await?;

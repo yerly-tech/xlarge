@@ -208,3 +208,30 @@ async fn the_annual_report_is_made_signed_and_frozen() -> Result<()> {
     assert_eq!(listed[0].id, made.id);
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_count_capas_in_the_workspace_year() -> Result<()> {
+    let world = ready().await?;
+    world
+        .handle
+        .guarded(
+            "CREATE capa SET number = 'CAPA-2027-0001', title = 'Review',
+                 source_kind = 'incident', source_id = 'one',
+                 opened_by = type::record('app_user', $by),
+                 opened_at = d'2026-12-31T21:30:00Z';",
+        )
+        .bind("by", world.owner.actor())
+        .run()
+        .await?;
+    let report = annual::make(
+        &world.owner,
+        NewReport {
+            year: 2027,
+            password: Some(PASSWORD.into()),
+            app_code: None,
+        },
+    )
+    .await?;
+    assert_eq!(report.frozen.capas, 1);
+    Ok(())
+}

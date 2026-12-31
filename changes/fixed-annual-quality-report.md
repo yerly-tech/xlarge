@@ -1,0 +1,1 @@
+- The annual quality report counts corrective actions in the year they opened in the workspace’s time zone.
