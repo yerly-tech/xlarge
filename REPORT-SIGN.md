@@ -11,14 +11,14 @@ Paths are under `src/modules/esign/`; `walks` is `src/apps/server/src/signature_
 
 ## Size and time
 
-Signature 3,405 bytes (4,569 characters; was 88). Public key 2,049 bytes (2,765 characters). Debug build, this Mac: make a key 0.06 ms, sign 0.17 ms, check 0.13 ms. A list row carries the signature, so 50 rows are about 230 KB.
+Signature 3,405 bytes (4,569 characters; was 88). Public key 2,049 bytes (2,765 characters). Debug build: make a key 0.06 ms, sign 0.17 ms, check 0.13 ms. A list row carries the signature, so 50 rows are about 230 KB.
 
 ## What a caller must change
 
 `sign`, `sign_bytes`, `verify`, `digest` keep their form. The digest stays SHA-256.
 
 - `signature` and `publicKey` are `name:base64 name:base64`, no longer one base64. A check without the server is over `statement`, not the document's bytes. Use `published::check(ctx, id, bytes)`: it takes old ones too.
-- New fields: `Signature` (`key`, `algorithm`, `digest_algorithm`, `ways`), `Checked` (those and `statement`), `Published` (`id`). Code that builds these types by hand must fill them.
+- New fields: `Signature` (`key`, `algorithm`, `digest_algorithm`, `ways`), `Checked` (those and `statement`), `Published` (`id`). Code building these by hand must fill them.
 - `verify` can refuse with `esign.does_not_hold`; signing with `esign.key_elsewhere` or `esign.key_changed`.
 - A test that reads `signing_key:the` must ask for the key's id. A vertical that prints its own proof adds the sentence itself (`esign.page.two`).
 
@@ -29,7 +29,7 @@ Signature 3,405 bytes (4,569 characters; was 88). Public key 2,049 bytes (2,765 
 - Bu imza doğrulanamadı. Bu imzaya güvenmeyin.
 - Bu sunucu, çalışma alanının imza anahtarını açamıyor. Bir yönetici "Anahtarı üret" düğmesine basıp yenisini üretebilir. Atılmış imzalar olduğu gibi kalır.
 - İmza anahtarı az önce değişti. Hiçbir şey imzalanmadı. Yeniden imzalayın.
-- Labels: Nasıl imzalandı, İki yöntemle, Tek yöntemle, İmza anahtarı, İmzalanan metin, Özet algoritması, Algoritma. One help paragraph.
+- Labels: Nasıl imzalandı, İki yöntemle, Tek yöntemle, İmza anahtarı, İmzalanan metin, Özet algoritması, Algoritma.
 
 ## Left
 
@@ -37,6 +37,6 @@ Signature 3,405 bytes (4,569 characters; was 88). Public key 2,049 bytes (2,765 
 - Audit chain labels: an optional algorithm column, absent meaning SHA-256.
 - Other sealed secrets: a label in the sealed text, a ring of server keys, one command for every table.
 - Password hashes: hash again at sign-in when the settings changed.
-- The public page does not check an old signature: it needs the document. `check` does.
+- The public page cannot check an old signature without the document; `check` does.
 - There is no separate printed proof here: the page and the list's PDF are what is printed. The annual report's PDF is made before it is signed, so it cannot say so.
 - The web guide was not read: its command starts with `env`, which is refused here.
