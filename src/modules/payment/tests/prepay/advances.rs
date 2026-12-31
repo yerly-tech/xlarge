@@ -640,3 +640,43 @@ async fn a_customer_waits_for_a_new_request_even_when_invoices_are_read_only() -
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_draft_can_retry_when_sales_reopens() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    let h = a.ctx.handle();
+    h.guarded("UPDATE sales_order_line SET qty=2dec, version+=1")
+        .run()
+        .await?;
+    let token = identity::sign_in(h, "owner@acme.test", PASSWORD)
+        .await?
+        .token;
+    xlarge_platform::entitlement::mark_read_only(
+        &a.db.platform().await?,
+        "acme",
+        &["sales".into()],
+    )
+    .await?;
+    let seller = Ctx::open(&a.db, &Store::in_memory(), "acme", &token)
+        .await?
+        .with_language("en");
+    assert!(seller.is_read_only("sales"));
+    assert_eq!(
+        engine::order_instructions(&seller, &a.order)
+            .await?
+            .unwrap(),
+        "Sales is read-only. Once you can edit orders again, confirm this draft to send a new payment request."
+    );
+    xlarge_platform::entitlement::grant(&a.db, "acme", "sales", None, None).await?;
+    let seller = Ctx::open(&a.db, &Store::in_memory(), "acme", &token)
+        .await?
+        .with_language("en");
+    assert!(!seller.is_read_only("sales"));
+    assert!(
+        engine::order_instructions(&seller, &a.order)
+            .await?
+            .unwrap()
+            .starts_with("Confirm the draft")
+    );
+    Ok(())
+}

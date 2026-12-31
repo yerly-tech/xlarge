@@ -252,6 +252,7 @@
 "payment.quote_review" = "Prüfen Sie die Zahlung zum Angebot anhand des Auftrags und seiner Rechnungen."
 "payment.advance_read_only" = "Rechnungen sind schreibgeschützt. Sie können derzeit keine neue Zahlungsanforderung senden."
 "payment.advance_payment_read_only" = "Zahlungen sind schreibgeschützt. Sie können derzeit keine neue Zahlungsanforderung senden."
+"payment.advance_sales_read_only" = "Der Verkauf ist schreibgeschützt. Sobald Sie Aufträge wieder bearbeiten können, bestätigen Sie diesen Entwurf, um eine neue Zahlungsanforderung zu senden."
 "payment.advance_unavailable" = "Die Zahlungsanforderung passt nicht mehr zum Auftrag. Für diesen Auftrag können Sie keine neue Zahlungsanforderung senden."
 "payment.advance_replace" = "Bestätigen Sie den Auftragsentwurf, um es erneut zu versuchen. Wenn Sie nur die Notiz ändern, wird keine neue Zahlungsanforderung gesendet."
 "payment.advance_stale" = "Bitte warten Sie auf eine neue Zahlungsanforderung."

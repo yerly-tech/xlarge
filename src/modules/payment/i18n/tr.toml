@@ -252,6 +252,7 @@
 "payment.quote_review" = "Ödemeyi işlemeden önce teklifi, siparişi ve faturaları karşılaştırın."
 "payment.advance_read_only" = "Şu anda fatura kesemediğiniz için yeni ödeme talebi gönderemezsiniz."
 "payment.advance_payment_read_only" = "Ödemeleri şu anda yalnızca görüntüleyebilirsiniz. Yeni ödeme talebi gönderemezsiniz."
+"payment.advance_sales_read_only" = "Şu anda siparişleri yalnızca görüntüleyebilirsiniz. Siparişleri tekrar düzenleyebildiğinizde bu taslağı onaylayıp yeni bir ödeme talebi gönderebilirsiniz."
 "payment.advance_unavailable" = "Ödeme talebi artık siparişle uyuşmuyor. Bu siparişten yeni bir talep gönderemezsiniz."
 "payment.advance_replace" = "Yeniden denemek için taslak siparişi onaylayın. Yalnızca notu değiştirirseniz yeni ödeme talebi gönderilmez."
 "payment.advance_stale" = "Ödeme talebi artık siparişle uyuşmuyor. Lütfen yeni talebi bekleyin."
