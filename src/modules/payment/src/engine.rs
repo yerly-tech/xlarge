@@ -57,7 +57,12 @@ use script::{overlap, stopped};
 
 /// One rule for selecting work and for the transaction that delivers it.
 /// The transaction marker also covers notices without a separate PayTR try.
-const CAN_FINISH: &str = "state = 'done' AND refunded_kurus = 0 AND dealt_at = NONE
+/// A transfer still held for a quote can follow its order with the amount
+/// kept. Once linked, later refunds belong to the existing receipt.
+const CAN_FINISH: &str = "((state = 'done' AND refunded_kurus = 0)
+    OR (state = 'partly_refunded' AND provider = 'transfer' AND invoice_payment = NONE
+        AND (document_kind = 'quote' OR (document_kind = 'order' AND advance_due = true))))
+    AND dealt_at = NONE
     AND (unrecorded ?? '') NOTINSIDE ['payment.paytr_given_back', 'payment.iyzico_late',
         'payment.iyzico_twice', 'payment.iyzico_amount', 'payment.iyzico_no_place']
     AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)";
@@ -200,6 +205,7 @@ struct Document<'a> {
     /// [`document_company`].
     company: Option<&'a str>,
     attach: Option<Guarded<'a>>,
+    replacing: Option<&'a Attempt>,
 }
 
 impl<'a> Document<'a> {
@@ -209,6 +215,7 @@ impl<'a> Document<'a> {
             id,
             company: None,
             attach: None,
+            replacing: None,
         }
     }
 }
@@ -478,17 +485,6 @@ pub async fn booth_methods(ctx: &Ctx, currency: &str, amount: i64) -> Result<Vec
     Ok(kinds)
 }
 
-/// A transfer visible to the person confirming it.
-pub async fn pending_booth_transfer(ctx: &Ctx, id: &str) -> Result<Option<String>> {
-    let row = settled(ctx.handle(), id).await?;
-    Ok(
-        (row.provider == "transfer"
-            && row.document_kind == "event_booth"
-            && row.state == "pending")
-            .then_some(row.document_id),
-    )
-}
-
 async fn begin_with_key(
     ctx: &Ctx,
     provider: &str,
@@ -504,7 +500,9 @@ async fn begin_with_key(
     if !payable_document(document_kind) || document_id.is_empty() {
         return Err(AppError::new("payment.cannot_move").on_field("documentKind"));
     }
-    if let Some(existing) = existing_document(ctx.handle(), document_kind, document_id).await? {
+    if let Some(existing) = existing_document(ctx.handle(), document_kind, document_id).await?
+        && document.replacing.is_none_or(|old| old.id != existing)
+    {
         return load(ctx.handle(), &existing).await;
     }
     let kind = kind_of(provider)?;
@@ -543,9 +541,10 @@ async fn begin_with_key(
                  fee_profile = IF $fee_profile = '' THEN NONE ELSE $fee_profile END,
                  reference = IF $reference = '' THEN NONE ELSE $reference END,
                  iban = IF $iban = '' THEN NONE ELSE $iban END";
-    let write = match document.attach {
-        Some(write) => write.and(create),
-        None => ctx.handle().guarded(create),
+    let write = match (document.replacing, document.attach) {
+        (Some(old), _) => orders::retiring(ctx, old).and(create),
+        (_, Some(write)) => write.and(create),
+        _ => ctx.handle().guarded(create),
     };
     let inserted = write
         .bind("id", id.clone())
@@ -824,26 +823,24 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
     let mut row = settled(ctx.handle(), &attempt.id).await?;
     // All of it given back before the order was confirmed: nothing was kept, so
     // no invoice is made for it and the order stays a draft.
+    let still = attempt.amount_kurus - attempt.refunded_kurus;
     let whole_of_a_draft = row.advance_due == Some(true)
-        && asked_kurus == attempt.amount_kurus
+        && asked_kurus == still
         && xlarge_module_sales::published::prepayments_received(
             ctx.handle(),
             vec![row.document_id.clone()],
         )
         .await?
         .is_empty();
-    if row.advance_due == Some(true)
-        && !whole_of_a_draft
-        && (1..=attempt.amount_kurus).contains(&asked_kurus)
-    {
+    if row.advance_due == Some(true) && !whole_of_a_draft && (1..=still).contains(&asked_kurus) {
         // Use the link even if another delivery won the receipt. Only a
         // complete refund can leave an advance without a receipt.
         attempt = finish_for(ctx, &attempt.id, Finish::Refund).await?;
-        if attempt.state != "done" || attempt.refunded_kurus != 0 {
+        if attempt.amount_kurus - attempt.refunded_kurus != still {
             return Err(AppError::conflict("payment.stale").on_field("version"));
         }
         row = settled(ctx.handle(), &attempt.id).await?;
-        if row.invoice_payment.is_none() && asked_kurus != attempt.amount_kurus {
+        if row.invoice_payment.is_none() && asked_kurus != still {
             return Err(unrecorded());
         }
     }
@@ -876,7 +873,6 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
     if !matches!(attempt.state.as_str(), "done" | "partly_refunded") {
         return Err(AppError::new("payment.cannot_move").on_field("state"));
     }
-    let still = attempt.amount_kurus - attempt.refunded_kurus;
     let given = provider_for(&attempt.provider)?.give_back(still, asked_kurus)?;
     let mut refused = None;
     let paid = if let Some(invoice) = invoice {
@@ -927,9 +923,13 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
         };
         payment.map(|id| (id, invoice.places))
     } else {
-        if row.document_kind == "order" {
-            refused = attempt.unrecorded.as_deref();
-        }
+        // What is left of it still waits for a person, for the same reason. A
+        // quote's money waits with none until its order takes it, and part of
+        // it is not taken any more.
+        refused = match attempt.unrecorded.as_deref() {
+            None if row.document_kind == "quote" => Some(paytr::NOT_YET),
+            why => why,
+        };
         None
     };
     // A busy guarded write has exhausted conflict retries without a commit.
@@ -1347,6 +1347,7 @@ async fn write_the_invoice_payment(
                  invoice_payment = $payment, fee_posted = fee_posted OR $posted,
                  advance_due = NONE, unrecorded = NONE, version = version + 1
              WHERE {CAN_FINISH} AND (invoice_payment ?? '') = ''
+               AND amount_kurus - refunded_kurus = $recording
                AND (document_kind != 'order' OR advance_due = true) RETURN VALUE id);
              IF array::len($taken) = 0 {{ THROW '{PAID_ALREADY}' }};
              {}",
@@ -1354,6 +1355,7 @@ async fn write_the_invoice_payment(
         ))
         .bind("id", row.id.clone())
         .bind("payment", payment)
+        .bind("recording", row.amount_kurus)
         .bind("posted", posted)
         .bind(written.bind, written.values)
         .run()

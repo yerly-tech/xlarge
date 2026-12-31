@@ -137,6 +137,11 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "modules/accounting/src/ledger/journal.rs",
+        "previous",
+        "write_company_and_head returns the fixed head lookup. The checked company is bound separately.",
+    ),
+    (
+        "modules/accounting/src/ledger/journal.rs",
         "entry.sql",
         "the journal entry's own `format!` in `prepare`, which splices only the \
          series' `taking` statements (a key checked by `series::taking`); every \
@@ -277,6 +282,16 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "modules/accounting/src/ledger.rs",
+        "number",
+        "A fixed assignment or series::taking for the checked ledger key and the year of the entry.",
+    ),
+    (
+        "modules/accounting/src/ledger.rs",
+        "previous",
+        "write_company_and_head returns the fixed head lookup. The checked company is bound separately.",
+    ),
+    (
+        "modules/accounting/src/ledger.rs",
         "base_count",
         "the first fixed SELECT from journal_counts, with no input",
     ),
@@ -287,15 +302,24 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "modules/accounting/src/ledger/corrections.rs",
+        "previous",
+        "write_company_and_head returns the fixed head lookup. The checked company is bound separately.",
+    ),
+    (
+        "modules/accounting/src/ledger/corrections.rs",
         "take",
         "`series::taking(...)` for a journal entry's number, counted in the year \
          of its day (spec 027)",
     ),
     (
         "modules/accounting/src/ledger/entries.rs",
+        "reversal_query()",
+        "The fixed reversal lookup with only the platform READ_AND predicate interpolated.",
+    ),
+    (
+        "modules/accounting/src/ledger/entries.rs",
         "fields",
-        "`entry_fields()` is this file's own column list plus the platform's \
-         `READ_AND` constant. Nothing a caller typed reaches it (spec 189)",
+        "`statement_fields()` returns the ledger's fixed column list (spec 189)",
     ),
     (
         "modules/accounting/src/ledger/entries.rs",
@@ -1121,6 +1145,11 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "modules/stock/src/levels.rs",
+        "level_queries",
+        "Two booleans select fixed stock projections and predicates. The product key is bound.",
+    ),
+    (
+        "modules/stock/src/levels.rs",
         "timeout",
         "`db::read_timeout_clause()`: `TIMEOUT <n>s` built from the constant `db::READ_DEADLINE`, which nothing outside the crate sets; each shelf read carries it",
     ),
@@ -1579,6 +1608,11 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "statement",
         "a `&'static str`: one of the two literals `Count::take` writes, one per \
          count table, the key and the cap bound (spec 076)",
+    ),
+    (
+        "platform/src/page.rs",
+        "id_page",
+        "Only the checked source and fixed order, filter and cursor fragments enter the statement. Values are bound.",
     ),
     (
         "platform/src/page.rs",

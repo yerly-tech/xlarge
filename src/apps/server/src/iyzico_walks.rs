@@ -1101,3 +1101,26 @@ async fn the_settings_say_which_address_iyzico_is_given() {
         says("payment.field.iyzico_notice_address");
     }
 }
+
+#[tokio::test]
+async fn a_review_after_the_page_ended_is_followed() {
+    with_iyzico(async |fake, shop| {
+        let payment = shop.sends_to_iyzico("event_booth").await;
+        let token = fake.token_for(&payment);
+        shop.rows(&format!(
+            "UPDATE payment_transaction:⟨{payment}⟩ SET version += 1,
+             pages[0].said = 'ended', pages[0].until = 1, pages[0].next = NONE RETURN NONE"
+        ))
+        .await;
+        fake.set_fraud(&token, Some(0));
+        assert_eq!(shop.notice(fake, &payment).await, OK);
+        let page = shop.payment(&payment).await["pages"][0].clone();
+        assert_eq!(page["said"], "review");
+        assert!(page["next"].is_i64());
+        shop.runs_out().await;
+        let listed = shop.listed().await;
+        assert_eq!(listed.len(), 1);
+        assert!(listed[0].to_string().contains("payment.iyzico_in_review"));
+    })
+    .await;
+}

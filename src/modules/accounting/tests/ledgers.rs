@@ -875,3 +875,131 @@ async fn late_documents_check_the_mirror_chain_too() -> Result<()> {
     assert_eq!(report.broken.as_deref(), Some("YEV-2025-000007"));
     Ok(())
 }
+
+async fn checked_general(world: &World) -> Result<xlarge_module_accounting::model::SealReport> {
+    ledger::check_seal(
+        &world.ctx,
+        xlarge_module_accounting::model::SealAsk {
+            journal: "general".into(),
+        },
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_recovered_journal_never_reads_an_old_entry_to_post_again() -> Result<()> {
+    let world = ready().await?;
+    let first = ledger::add_entry(&world.ctx, hand("before upgrade")).await?;
+    let db = world.handle.conn();
+    db.query("DELETE journal_watermark; DELETE number_series;")
+        .await?
+        .check()?;
+    let second = ledger::add_entry(&world.ctx, hand("recover")).await?;
+    assert_eq!(second.number, "YEV-2026-000002");
+    assert!(checked_general(&world).await?.ok);
+
+    // Make reading a historical row fail in either ledger. Both the seal
+    // and the printed number used to read this column on every posting.
+    db.query(
+        "DEFINE FIELD OVERWRITE journal ON journal_entry COMPUTED {
+        IF number = 'YEV-2026-000001' { THROW 'old entry read' };
+        RETURN 'general';
+    };",
+    )
+    .await?
+    .check()?;
+    assert!(
+        db.query("SELECT journal FROM type::record('journal_entry', $id)")
+            .bind(("id", first.id))
+            .await?
+            .check()
+            .is_err()
+    );
+    let next = ledger::add_entry(&world.ctx, hand("next")).await?;
+    assert_eq!(next.number, "YEV-2026-000003");
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_check_detects_a_missing_last_entry_even_in_a_single_entry_chain() -> Result<()> {
+    let world = ready().await?;
+    ledger::add_entry(&world.ctx, hand("only")).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "REMOVE EVENT journal_entry_is_kept ON journal_entry;
+         DELETE journal_entry WHERE ledger = 'TFRS_IFRS';",
+        )
+        .await?
+        .check()?;
+    let report = checked_general(&world).await?;
+    assert!(!report.ok);
+    assert_eq!(report.broken.as_deref(), Some("YEV-2026-000001"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_old_post_and_its_late_mirror_extend_their_own_chains() -> Result<()> {
+    let world = ready().await?;
+    let first = ledger::add_entry(&world.ctx, hand("first")).await?;
+    let rows = stored(&world.handle).await?;
+    let first = entry(&rows, &first.id, "VUK");
+    let previous = first.seal.as_deref().unwrap();
+    let number = "YEV-2026-000002";
+    let seal = ledger::seal_digest(previous, number, &first.day, "general", "10.01", "old");
+    // An older build writes only the base. Its stamp predates the first
+    // entry. A new pair can commit before the next startup adds its mirror.
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE journal_entry:old SET number = $number, journal = 'general',
+             day = '2026-09-30', period = '2026-09', source = 'manual',
+             lines = (SELECT VALUE lines FROM type::record('journal_entry', $first))[0],
+             created_at = d'2026-01-01T00:00:00Z', created_by = 'owner',
+             description = 'old', seal_previous = $previous, seal = $seal;",
+        )
+        .bind(("number", number))
+        .bind(("first", first.id.clone()))
+        .bind(("previous", previous.to_string()))
+        .bind(("seal", seal))
+        .await?
+        .check()?;
+    ledger::add_entry(&world.ctx, hand("before repair")).await?;
+    xlarge_module_accounting::migrate(&world.handle).await?;
+    ledger::add_entry(&world.ctx, hand("after repair")).await?;
+    let report = checked_general(&world).await?;
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.checked, 4);
+    let rows = stored(&world.handle).await?;
+    assert_eq!(rows.len(), 8);
+    let mirror = mirror_of(&rows, entry(&rows, "old", "VUK"));
+    assert_eq!(mirror.number, "YEV-2026-000003");
+    Ok(())
+}
+
+#[tokio::test]
+async fn simultaneous_posts_extend_both_recovered_heads_across_years() -> Result<()> {
+    let world = ready().await?;
+    let mut earlier = hand("earlier");
+    earlier.day = Some("2025-12-31".into());
+    ledger::add_entry(&world.ctx, earlier.clone()).await?;
+    ledger::add_entry(&world.ctx, hand("later")).await?;
+    world
+        .handle
+        .conn()
+        .query("DELETE journal_watermark; DELETE number_series;")
+        .await?
+        .check()?;
+    let (a, b) = tokio::join!(
+        ledger::add_entry(&world.ctx, hand("one")),
+        ledger::add_entry(&world.ctx, earlier)
+    );
+    assert_eq!(a?.number, "YEV-2026-000002");
+    assert_eq!(b?.number, "YEV-2025-000002");
+    let report = checked_general(&world).await?;
+    assert!(report.ok, "{report:?}");
+    assert_eq!(report.checked, 4);
+    Ok(())
+}

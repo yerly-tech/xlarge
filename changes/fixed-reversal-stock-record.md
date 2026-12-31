@@ -1,0 +1,1 @@
+- A reversal finished without changing stock shows who chose that option and the quantities left out. Other reversals omit the question about goods already returned.

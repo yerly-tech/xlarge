@@ -1,0 +1,1 @@
+- Refreshing a list after clearing its search avoids a second request for the same rows.

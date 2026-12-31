@@ -1,0 +1,1 @@
+- Stock levels count goods in transit in the same pass as shelf balances. Reordering reads only shelf balances and item settings. Reserving a kit checks deliveries for the lines of that order.

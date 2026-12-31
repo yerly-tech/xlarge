@@ -495,8 +495,34 @@ rows = [
   { field = "reason", label = "pos.field.reason" },
   { field = "reversedAt", label = "pos.field.reversed_at", format = "datetime" },
   { field = "reversalFinishedAt", label = "pos.field.reversal_finished_at", format = "datetime" },
-  { field = "goodsAlreadyBack", label = "pos.field.goods_already_back", format = "flag" },
 ]
+
+[[components]]
+id = "stock_exception"
+type = "Detail"
+parent = "root"
+record = "/sale"
+when = "/sale/goodsAlreadyBack"
+rows = [
+  { field = "goodsAlreadyBack", label = "pos.field.goods_already_back", format = "flag" },
+  { field = "stockSkippedBy", label = "pos.field.stock_skipped_by" },
+]
+
+[[components]]
+id = "stock_skipped"
+type = "Table"
+parent = "root"
+rows = "/sale/stockSkipped"
+when = "/sale/stockSkippedBy"
+
+[[components.columns]]
+field = "sku"
+label = "pos.field.product"
+
+[[components.columns]]
+field = "qty"
+label = "pos.field.qty"
+format = "decimal"
 
 [[components]]
 id = "settle_pay"

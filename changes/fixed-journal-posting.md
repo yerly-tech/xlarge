@@ -1,0 +1,1 @@
+- Each journal keeps its last seal and numbering progress for both ledgers. Posting can continue from that point even when an older server writes during an upgrade. A full check still follows every link and now checks the last seal against the stored one.

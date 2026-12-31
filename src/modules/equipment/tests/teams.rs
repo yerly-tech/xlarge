@@ -238,8 +238,11 @@ async fn a_request_lands_on_its_team_and_a_part_leaves_the_shelf() -> Result<()>
         "equipment.bad_qty"
     );
     assert_eq!(on_hand(&handle, &product.id).await?, d("2"));
-    let taken =
-        teams::use_part(&handle, &user, "2026-10-13", true, part_of(landed.version)).await?;
+    let taken = xlarge_platform::db::reply_lost(
+        |body| body.contains("CREATE type::record('maintenance_part'"),
+        teams::use_part(&handle, &user, "2026-10-13", true, part_of(landed.version)),
+    )
+    .await?;
     assert_eq!(taken.sku, "FILTER");
     assert_eq!(taken.qty, d("1"));
     assert_eq!(taken.request, landed.id);

@@ -1,0 +1,1 @@
+- Payments for cancelled events stay in review without confirming a ticket or booth.

@@ -230,3 +230,49 @@ async fn a_line_added_while_it_is_issued_is_never_unchecked() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn invoice_and_payment_headers_skip_the_rows_of_computed_totals() -> Result<()> {
+    let world = ready().await?;
+    let sold = issue(&world, &draft(&world, &LINES).await?).await?;
+    let id = &sold.row.id;
+    let payment = xlarge_module_invoice::collections::record_payment(
+        &world.ctx,
+        xlarge_module_invoice::model::NewPayment {
+            id: id.clone(),
+            paid_on: "2026-09-30".into(),
+            method: "cash".into(),
+            amount: d("1"),
+            reference: None,
+        },
+    )
+    .await?;
+    query(
+        &world.handle,
+        "DEFINE FIELD OVERWRITE total ON invoice COMPUTED { THROW 'unneeded total' }",
+        id,
+    )
+    .await?;
+    assert!(
+        query(
+            &world.handle,
+            "SELECT total FROM invoice WHERE id = type::record('invoice', $id)",
+            id
+        )
+        .await
+        .is_err()
+    );
+    let read = invoices::get(&world.handle, id).await?;
+    assert_eq!(read.payments[0].invoice_number, sold.row.number);
+    let paid = xlarge_module_invoice::collections::payment(&world.handle, &payment.id).await?;
+    assert_eq!(paid.invoice_number, sold.row.number);
+    assert_eq!(paid.currency, sold.row.currency);
+    let posted = xlarge_module_invoice::published::to_post(&world.ctx, "UTC").await?;
+    assert!(
+        posted
+            .iter()
+            .any(|row| row.document == format!("payment:{}", payment.id))
+    );
+    assert_eq!(read.gross, sold.gross);
+    Ok(())
+}

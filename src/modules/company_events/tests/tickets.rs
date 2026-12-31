@@ -922,3 +922,30 @@ async fn an_unpaid_ticket_is_refused_at_the_door() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_late_payment_cannot_confirm_a_cancelled_events_ticket() -> Result<()> {
+    let db = fresh().await?;
+    let handle = workspace(&db, "acme").await?;
+    let manager = signed_in(&db, &handle, "acme", "manager@example.com", Role::Manager).await?;
+    let event = an_event(&manager, "Open day").await?;
+    let paid =
+        tickets::create_ticket_type(&manager, &event, a_ticket("Standard", 25000, 5)).await?;
+    let seat = tickets::register(
+        &handle,
+        a_registration(&paid.id, "Guest", "guest@example.com"),
+    )
+    .await?;
+    let version = agenda::row(&handle, &event).await?.version;
+    agenda::cancel(
+        &manager,
+        xlarge_module_company_events::model::Cancelling {
+            id: event,
+            version,
+            reason: "Weather".into(),
+        },
+    )
+    .await?;
+    assert!(tickets::confirm(&handle, &seat.id).await.is_err());
+    Ok(())
+}

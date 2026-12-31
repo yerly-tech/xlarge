@@ -50,7 +50,8 @@ taken, each registration carrying a secret ticket code for its QR. The public li
   paid one is reserved for about 15 minutes. The form does not offer
   bank transfers. When an earlier transfer arrives after release, it
   books the booth only if still free. Payments without a confirmed
-  booth appear in Payments to review.
+  booth appear in Payments to review. A payment received after cancellation
+  stays on that list and confirms neither a booth nor a ticket.
 - A ticket type's seat limit holds: two registrations at once take one seat,
   and a seat held by a registration written straight into the table counts
   too. A full ticket puts the next person on the waiting list, and a

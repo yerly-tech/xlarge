@@ -8,7 +8,7 @@ use xlarge_module_payment::model::Save;
 use xlarge_module_payment::settings;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, TenantId};
-use xlarge_platform::error::Result;
+use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::files::Store;
 use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::registry::Registry;
@@ -111,8 +111,67 @@ async fn excess_transfer_is_in_the_invoice_review_list() -> Result<()> {
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].order, payment.id);
     assert_eq!(listed[0].why, "payment.unrecorded.more_than_open");
+    engine::refund(&owner, &payment.id, 20_000).await?;
+    assert_eq!(open().await.unwrap_err().code, "payment.invoice_waiting");
+    let left = engine::look_at(&owner).await?;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].order, payment.id);
+    assert_eq!(left[0].amount, 1000.into());
+    assert!(left[0].may_be_dealt_with);
     engine::dealt_with(&owner, &payment.id).await?;
     assert_eq!(open().await?.amount_kurus, 100_000);
+    Ok(())
+}
+
+/// A quote's or an event's money given back in part: the rest still waits for a
+/// person, and is on the list until they have seen to it.
+#[tokio::test]
+async fn the_rest_of_a_part_refund_stays_on_the_list() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let owner = workspace(&db, "acme").await?;
+    settings::save(&owner, save("transfer", 0, Some("TRY"), Some(TRY_IBAN))).await?;
+    for (kind, id, no_reason) in [
+        ("quote", "one", false),
+        ("quote", "two", true),
+        ("event_booth", "one", false),
+    ] {
+        let paid = engine::begin(&owner, "transfer", kind, id, 100_000, "TRY").await?;
+        engine::confirm(&owner, &paid.id).await?;
+        if no_reason {
+            // A quote's money that waits for its order carries no reason.
+            owner
+                .handle()
+                .conn()
+                .query(
+                    "UPDATE type::record('payment_transaction', $id) SET unrecorded = NONE,
+                         version = version + 1",
+                )
+                .bind(("id", paid.id.clone()))
+                .await
+                .map_err(AppError::from)?
+                .check()
+                .map_err(AppError::from)?;
+        }
+        let before = engine::look_at(&owner).await?;
+        assert_eq!(before.len(), 1, "{kind} {id}");
+        assert_eq!(before[0].why == "payment.unrecorded.not_yet", no_reason);
+        engine::refund(&owner, &paid.id, 20_000).await?;
+        let left = engine::look_at(&owner).await?;
+        assert_eq!(left.len(), 1, "{kind} {id}");
+        assert_eq!(left[0].amount, 800.into(), "{kind} {id}");
+        assert_eq!(left[0].why, before[0].why, "{kind} {id}");
+        engine::dealt_with(&owner, &left[0].order).await?;
+        let history = engine::dealt(&owner).await?;
+        assert_eq!(
+            history
+                .iter()
+                .find(|row| row.order == left[0].order)
+                .expect("closed payment")
+                .amount,
+            800.into()
+        );
+        assert!(engine::look_at(&owner).await?.is_empty(), "{kind}");
+    }
     Ok(())
 }
 

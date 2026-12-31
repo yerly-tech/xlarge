@@ -66,7 +66,9 @@ struct Shelved {
     product: String,
     sku: String,
     name: String,
-    company: String,
+    // None is the place between two depots, which is every company's: it says
+    // which products to ask the moves about, and nothing else.
+    company: Option<String>,
     qty: Decimal,
 }
 
@@ -129,43 +131,73 @@ async fn on_their_way(handle: &Handle, products: Vec<String>) -> Result<Vec<Summ
 /// Every product with something on a shelf, held, or a reorder point, by SKU;
 /// one product's when `product` is given.
 pub async fn levels(handle: &Handle, product: Option<&str>) -> Result<Vec<Level>> {
-    let (open, companies) = company::bound(handle);
+    read_levels(handle, product, true).await
+}
+
+/// Reordering only depends on our internal shelves. The public list also
+/// includes products solely held for an order or in transit.
+pub(crate) async fn shelf_levels(handle: &Handle, product: Option<&str>) -> Result<Vec<Level>> {
+    read_levels(handle, product, false).await
+}
+
+fn level_queries(one: bool, full: bool) -> String {
     let timeout = xlarge_platform::db::read_timeout_clause();
-    let mut response = handle
-        .conn()
-        .query(format!(
-            "LET $one = IF $product = NONE THEN NONE ELSE type::record('product', $product) END;
-             SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
-                    record::id(location.warehouse.company ?? type::record('company', 'the'))
-                        AS company,
-                    math::sum(qty) AS qty
-                 FROM stock_on_hand
-                 WHERE location.kind = 'internal' AND owner = NONE
-                   AND ($one = NONE OR product = $one){SHELF_AND}
-                 GROUP BY product, sku, name, company {timeout};
-             SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
+    // An optional filter expressed as an OR hides the product indexes.
+    let filter = if one { "product = $one" } else { "true" };
+    let item_filter = if one {
+        "WHERE id = type::record('stock_item', $product)"
+    } else {
+        ""
+    };
+    let internal = "location.kind = 'internal' AND owner = NONE";
+    let company = "record::id(location.warehouse.company ?? type::record('company', 'the'))";
+    let (places, of) = if full {
+        (
+            format!("(({internal}{SHELF_AND}) OR (location.kind = 'transit' AND qty != 0dec))"),
+            format!("IF location.kind = 'transit' THEN NONE ELSE {company} END"),
+        )
+    } else {
+        (format!("{internal}{SHELF_AND}"), company.to_string())
+    };
+    let mut queries = format!(
+        "LET $one = IF $product = NONE THEN NONE ELSE type::record('product', $product) END;
+         SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
+                {of} AS company, math::sum(qty) AS qty
+             FROM stock_on_hand
+             WHERE {filter} AND {places}
+             GROUP BY product, sku, name, company {timeout};
+         SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
+                reorder_point, version, cas, hazards, storage, shelf_life_days,
+                use_days, removal_days, alert_days, weight_kg, low_since, low_since_in
+             FROM stock_item {item_filter} {timeout};"
+    );
+    if full {
+        queries.push_str(&format!(
+            "SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
                     math::sum(qty) AS qty
                  FROM stock_reservation
-                 WHERE ($one = NONE OR product = $one){ORDER_AND}
-                 GROUP BY product, sku, name {timeout};
-             SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
-                    reorder_point, version, cas, hazards, storage, shelf_life_days,
-                    use_days, removal_days, alert_days, weight_kg, low_since, low_since_in
-                 FROM stock_item
-                 WHERE $one = NONE OR product = $one {timeout};
-             RETURN array::distinct((SELECT VALUE record::id(product) FROM stock_on_hand
-                 WHERE location.kind = 'transit' AND qty != 0dec
-                   AND ($one = NONE OR product = $one) {timeout}));",
-        ))
+                 WHERE {filter}{ORDER_AND}
+                 GROUP BY product, sku, name {timeout};"
+        ));
+    }
+    queries
+}
+
+async fn read_levels(handle: &Handle, product: Option<&str>, full: bool) -> Result<Vec<Level>> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .conn()
+        .query(level_queries(product.is_some(), full))
         .bind(("product", product.map(str::to_string)))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     let there: Vec<Shelved> = response.take(1).map_err(AppError::from)?;
-    let held: Vec<Summed> = response.take(2).map_err(AppError::from)?;
-    let kept: Vec<Kept> = response.take(3).map_err(AppError::from)?;
-    let travelling: Vec<String> = response.take(4).map_err(AppError::from)?;
+    let kept: Vec<Kept> = response.take(2)?;
+    let held: Vec<Summed> = if full { response.take(3)? } else { Vec::new() };
+    let travelling = there.iter().filter(|row| row.company.is_none());
+    let travelling = travelling.map(|row| row.product.clone()).collect();
     let travelling = on_their_way(handle, travelling).await?;
     let mut levels: BTreeMap<String, Level> = BTreeMap::new();
     let mut entry = |product: &str, sku: &str, name: &str| -> String {
@@ -199,10 +231,10 @@ pub async fn levels(handle: &Handle, product: Option<&str>) -> Result<Vec<Level>
     let mut holds = BTreeMap::new();
     let mut points = BTreeMap::new();
     for row in there {
-        on_hand
-            .entry(entry(&row.product, &row.sku, &row.name))
-            .or_default()
-            .insert(row.company, row.qty);
+        if let Some(company) = row.company {
+            let key = entry(&row.product, &row.sku, &row.name);
+            on_hand.entry(key).or_default().insert(company, row.qty);
+        }
     }
     for row in held {
         holds.insert(entry(&row.product, &row.sku, &row.name), row.qty);
@@ -498,7 +530,7 @@ pub async fn tell_low(handle: &Handle, today: &str) -> Result<usize> {
         whole: all.iter().all(sees),
     };
     let mut low = 0;
-    for level in levels(handle, None).await? {
+    for level in shelf_levels(handle, None).await? {
         let Some(point) = level.reorder_point else {
             continue;
         };
@@ -713,4 +745,51 @@ pub fn definitions() -> Vec<ActionDef> {
             },
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xlarge_platform::db::{Db, TenantId};
+
+    async fn plans(handle: &Handle, one: bool, full: bool) -> Result<String> {
+        let queries = level_queries(one, full);
+        let mut statements = queries.split(';').filter(|s| !s.trim().is_empty());
+        let mut sql = statements.next().unwrap().to_string();
+        for select in statements {
+            sql.push_str(&format!("; EXPLAIN {select}"));
+        }
+        let mut answer = handle
+            .conn()
+            .query(sql)
+            .bind(("product", one.then_some("sample")))
+            .bind(("xl_open", true))
+            .bind(("xl_companies", Vec::<String>::new()))
+            .await?
+            .check()?;
+        let mut plans = String::new();
+        for i in 1..answer.num_statements() {
+            let plan: Option<String> = answer.take(i)?;
+            plans.push_str(&plan.unwrap());
+        }
+        Ok(plans)
+    }
+
+    #[tokio::test]
+    async fn one_product_uses_its_indexes_and_the_list_reads_shelves_once() -> Result<()> {
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        crate::migrate(&handle).await?;
+        for full in [true, false] {
+            let one = plans(&handle, true, full).await?;
+            assert!(!one.contains("TableScan"), "{one}");
+            assert!(one.contains("stock_on_hand_product"), "{one}");
+            assert_eq!(one.contains("stock_reservation_product"), full, "{one}");
+            let list = plans(&handle, false, full).await?;
+            assert_eq!(list.matches("table: stock_on_hand,").count(), 1, "{list}");
+            assert_eq!(list.contains("transit"), full, "{list}");
+            assert_eq!(list.contains("stock_reservation"), full, "{list}");
+        }
+        Ok(())
+    }
 }

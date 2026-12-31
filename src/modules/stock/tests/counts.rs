@@ -1625,3 +1625,54 @@ async fn route_picker_searches_warehouse_names_and_submits_codes() -> Result<()>
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_transfer_checks_the_shelf_before_departure() -> Result<()> {
+    use xlarge_module_stock::putaway::{self, NewStorageCategory};
+    let (_db, h, keeper, _) = ready().await?;
+    let cat = putaway::add_storage_category(
+        &h,
+        NewStorageCategory {
+            name: "Strict".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    putaway::set_storage(&h, "LAB", &cat.id).await?;
+    let transfer = transfers::new_transfer(
+        &keeper,
+        transfers::NewTransfer {
+            from: "STOCK".into(),
+            to: "LAB".into(),
+            note: None,
+        },
+    )
+    .await?;
+    for sku in ["ACID", "BASE"] {
+        transfers::add_line(&keeper, line(&transfer.id, sku, "1")).await?;
+    }
+    putaway::set_allow_new(&h, &cat.id, "same").await?;
+    assert_eq!(
+        transfers::send(&keeper, &transfer.id)
+            .await
+            .unwrap_err()
+            .code,
+        "stock.shelf_same_product"
+    );
+    putaway::set_allow_new(&h, &cat.id, "empty").await?;
+    moving(&keeper, "transfer", "ACID", "STOCK", "LAB", "1").await?;
+    assert_eq!(
+        transfers::send(&keeper, &transfer.id)
+            .await
+            .unwrap_err()
+            .code,
+        "stock.shelf_not_empty"
+    );
+    assert_eq!(on_hand(&h, "BASE", "TRANSIT").await?, Decimal::ZERO);
+    moving(&keeper, "transfer", "ACID", "LAB", "STOCK", "1").await?;
+    transfers::send(&keeper, &transfer.id).await?;
+    moving(&keeper, "transfer", "ACID", "STOCK", "LAB", "1").await?;
+    transfers::receive(&keeper, &transfer.id).await?;
+    assert_eq!(on_hand(&h, "BASE", "LAB").await?, d("1"));
+    Ok(())
+}

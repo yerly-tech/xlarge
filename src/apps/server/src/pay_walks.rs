@@ -522,7 +522,7 @@ async fn a_waiting_transfer_keeps_its_quoted_currency() {
 }
 
 #[tokio::test]
-async fn a_transfer_from_before_currency_was_kept_uses_the_subscription_currency() {
+async fn an_older_transfer_has_no_known_currency() {
     let server = ready().await;
     plant_in(&server, "EUR").await;
     let platform = server.db.platform().await.expect("platform");
@@ -541,9 +541,10 @@ async fn a_transfer_from_before_currency_was_kept_uses_the_subscription_currency
     assert_eq!(status, 200, "{shown}");
     let transfer = &shown["transfer"];
     assert_eq!(transfer["reference"], "XLLEGACY");
+    assert_eq!(pay::waiting(&platform).await.unwrap()[0].currency, None);
     for key in ["amount", "kdv", "total"] {
         assert!(
-            transfer[key].as_str().expect("money").ends_with(" EUR"),
+            transfer[key].as_str().expect("money").ends_with(" —"),
             "{transfer}"
         );
     }

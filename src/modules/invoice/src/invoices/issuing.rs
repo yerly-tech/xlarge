@@ -148,8 +148,7 @@ pub(crate) async fn issue_checked<'a>(
     let (open, companies) = company::bound(handle);
     let mut issuing = handle
         .guarded(format!(
-            "LET $draft = (SELECT state, version FROM type::record('invoice', $id)
-                 WHERE {READ_IN})[0];
+            "LET $draft = (SELECT state, version FROM invoice WHERE id = type::record('invoice', $id) AND {READ_IN})[0];
              IF $draft = NONE {{
                  THROW '{{\"code\":\"invoice.no_such_invoice\",\"field\":\"id\"}}'
              }};

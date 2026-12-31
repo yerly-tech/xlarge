@@ -250,6 +250,8 @@
 "payment.quote_revised" = "The quote was revised. Check the payment against the new quote."
 "payment.quote_refused" = "The customer declined the quote. Return the money or agree how to use it."
 "payment.quote_review" = "Check the quote payment against the order and its invoices before applying it."
+"payment.advance_read_only" = "Invoices are read-only. The advance request could not be updated."
+"payment.advance_stale" = "The payment request no longer matches the order. Please wait for a new request."
 "payment.no_method" = "This workspace is not taking payment."
 "payment.charge_unknown" = "We could not confirm whether the card was charged. Check with the provider before charging again."
 "payment.invoice_waiting" = "A payment for this invoice is already awaiting review. Check the payment list before opening another link."

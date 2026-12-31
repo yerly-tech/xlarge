@@ -564,7 +564,7 @@ pub fn buyer_from(user_id: &str, email: &str, name: &str, country: &str) -> Buye
 /// reference, until when.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SurrealValue)]
 pub struct TransferAsked {
-    /// A request with an older, generated id uses the subscription currency.
+    /// Older requests with generated ids did not store a currency.
     #[serde(default)]
     pub currency: Option<String>,
     pub tenant: String,

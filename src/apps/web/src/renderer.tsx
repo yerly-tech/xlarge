@@ -84,7 +84,7 @@ export type RenderContext = {
    *  the screen it was drawn for. */
   surface: () => string | null;
   /** The tables currently asking for a search or showing saved filters. */
-  searchBoxes: Map<string, symbol>;
+  searchBoxes: Map<string, () => void>;
   filterLists: Set<() => Promise<void>>;
   /** What was typed into the list under this key, while its screen is open. */
   searchText: (key: string) => string | undefined;

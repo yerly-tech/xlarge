@@ -12,7 +12,7 @@
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
-use xlarge_platform::company::{self, READ_AND};
+use xlarge_platform::company;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
@@ -66,30 +66,17 @@ const KINDS: [&str; 5] = ["asset", "liability", "equity", "income", "expense"];
 
 const ACCOUNT_FIELDS: &str = "record::id(id) AS id, code, name, kind, archived, version";
 
-/// One entry as a list and a statement read it. The reversal's number is a
-/// second read of the same table, kept to the same companies. Built once:
-/// a list's projection has to be a static string.
-fn entry_fields() -> &'static str {
-    static FIELDS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-    FIELDS.get_or_init(|| {
-        format!(
-            "record::id(id) AS id, number, day, period, description, source, \
+const ENTRY_FIELDS: &str = "record::id(id) AS id, number, day, period, description, source, \
              journal ?? 'general' AS journal, ledger ?? 'VUK' AS ledger, \
              IF base = NONE THEN NONE ELSE record::id(base) END AS base, \
              IF adjusts = NONE THEN NONE ELSE record::id(adjusts) END AS adjusts, posting, \
              IF reverses = NONE THEN NONE ELSE reverses.number END AS reverses, \
-             {{ LET $entry = $this.id; \
-                 (SELECT VALUE number FROM journal_entry WHERE reverses = $entry \
-                   AND (ledger ?? 'VUK') = ($entry.ledger ?? 'VUK') {READ_AND} ORDER BY id LIMIT 1)[0] }} \
-             AS reversed_by, reason, \
+             reason, \
              lines.account.code AS accounts, lines.account.name AS account_names, \
              array::map(lines.partner, |$partner| IF $partner = NONE THEN NONE ELSE record::id($partner) END) \
                  AS partners, \
              lines.partner.name AS partner_names, lines.debit AS debits, lines.credit AS credits, \
-             lines.note AS notes, fn::who(created_by) AS created_by"
-        )
-    })
-}
+             lines.note AS notes, fn::who(created_by) AS created_by";
 
 /// The projection a statement reads: its day and its lines, without the
 /// reversal lookup and the address lookup a list needs. A statement reads
@@ -210,6 +197,11 @@ pub(crate) fn a_day(text: &str, field: &str) -> Result<String> {
 #[derive(Deserialize, SurrealValue)]
 struct UnmirroredEntry {
     id: String,
+    amount: Decimal,
+    company: String,
+    journal: String,
+    day: String,
+    number: String,
 }
 
 // The journal is immutable. Each eligible base has at most one mirror.
@@ -256,7 +248,10 @@ pub(crate) async fn backfill_ledgers(handle: &Handle) -> Result<()> {
         let mut response = handle
             .conn()
             .query(
-                "SELECT record::id(id) AS id FROM journal_entry
+                "SELECT record::id(id) AS id, math::sum(lines.debit) AS amount,
+                        record::id(company ?? company:the) AS company,
+                        journal ?? 'general' AS journal, day, number, created_at
+                 FROM journal_entry
                  WHERE ledger = 'VUK' AND source != 'adjustment'
                    AND (reverses = NONE OR reverses.source != 'adjustment')
                    AND id NOT IN (SELECT VALUE base FROM journal_entry
@@ -272,31 +267,66 @@ pub(crate) async fn backfill_ledgers(handle: &Handle) -> Result<()> {
             break;
         }
         for row in missing {
+            let (company, previous) = journal::write_company_and_head(handle, Some(&row.company))?;
+            // An independent adjustment can already hold the old base's
+            // number. Preserve it whenever it is still available.
+            let used: Vec<String> = handle
+                .conn()
+                .query(
+                    "SELECT VALUE number FROM journal_entry WHERE company = type::record('company', $company)
+                       AND ledger = 'TFRS_IFRS' AND number = $number LIMIT 1",
+                )
+                .bind(("company", row.company.clone()))
+                .bind(("number", row.number))
+                .await?
+                .take(0)?;
+            let number = if used.is_empty() {
+                "LET $number = $source.number;".to_string()
+            } else {
+                let key =
+                    journal::the_series(handle, &row.journal, &row.company, LedgerKind::TfrsIfrs)
+                        .await?;
+                xlarge_platform::series::taking(&key, &row.day[..4], "number")?
+            };
             handle
-                .guarded(
+                .guarded(format!(
                     "CREATE type::record('ledger_backfill_active', 'write');
                      LET $source = (SELECT * FROM type::record('journal_entry', $id))[0];
                      LET $existing = (SELECT VALUE id FROM journal_entry
                          WHERE ledger = 'TFRS_IFRS' AND base = $source.id LIMIT 1)[0];
-                     IF $source != NONE AND $source.ledger = 'VUK' AND $existing = NONE {
+                     IF $source != NONE AND $source.ledger = 'VUK' AND $existing = NONE {{
+                         {number}
+                         LET $ledger = 'TFRS_IFRS';
+                         LET $previous = IF $source.seal = NONE THEN NONE ELSE {{
+                             {previous}
+                             $seal_previous
+                         }} END;
+                         LET $seal = IF $source.seal = NONE THEN NONE
+                             ELSE IF $source.seal_previous = $previous AND $number = $source.number
+                             THEN $source.seal
+                             ELSE crypto::sha256($previous + '|' + $number + '|' + $source.day + '|'
+                                 + $journal + '|' + $amount + '|' + $source.description) END;
                          LET $reverses = IF $source.reverses = NONE THEN NONE
                              ELSE (SELECT VALUE id FROM journal_entry
                                  WHERE ledger = 'TFRS_IFRS' AND base = $source.reverses LIMIT 1)[0]
                              END;
                          CREATE journal_entry SET
                              ledger = 'TFRS_IFRS', base = $source.id,
-                             number = $source.number, day = $source.day, period = $source.period,
+                             number = $number, day = $source.day, period = $source.period,
                              description = $source.description, source = $source.source,
                              journal = $source.journal ?? 'general',
                              company = $source.company ?? type::record('company', 'the'),
                              posting = $source.posting ?? NONE, reverses = $reverses,
                              document = $source.document ?? NONE, lines = $source.lines,
                              created_by = $source.created_by, created_at = $source.created_at,
-                             seal = $source.seal ?? NONE, seal_previous = $source.seal_previous ?? NONE;
-                     };
-                     DELETE type::record('ledger_backfill_active', 'write');",
-                )
+                             seal = $seal, seal_previous = $previous;
+                     }};
+                     DELETE type::record('ledger_backfill_active', 'write');"
+                ))
                 .bind("id", row.id)
+                .bind("amount", row.amount.normalize().to_string())
+                .bind("company", company)
+                .bind("journal", row.journal)
                 .run()
                 .await?;
         }
@@ -305,7 +335,7 @@ pub(crate) async fn backfill_ledgers(handle: &Handle) -> Result<()> {
     let mut response = handle
         .conn()
         .query(
-            "SELECT record::id(id) AS id FROM journal_entry
+            "SELECT VALUE record::id(id) FROM journal_entry
              WHERE ledger = 'VUK' AND source != 'adjustment'
                AND (reverses = NONE OR reverses.source != 'adjustment')
                AND id NOT IN (SELECT VALUE base FROM journal_entry
@@ -314,9 +344,9 @@ pub(crate) async fn backfill_ledgers(handle: &Handle) -> Result<()> {
         )
         .await
         .map_err(AppError::from)?;
-    let missing: Option<UnmirroredEntry> = response.take(0).map_err(AppError::from)?;
+    let missing: Option<String> = response.take(0).map_err(AppError::from)?;
     if let Some(row) = missing {
-        return Err(AppError::new("accounting.ledger_backfill_stuck").with("entry", row.id));
+        return Err(AppError::new("accounting.ledger_backfill_stuck").with("entry", row));
     }
     Ok(())
 }

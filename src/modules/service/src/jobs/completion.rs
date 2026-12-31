@@ -94,7 +94,7 @@ async fn rollback_refusal(
         let at_customer = xlarge_module_stock::published::qty_of(
             handle,
             line.sku.as_deref().unwrap_or_default(),
-            "CUSTOMER",
+            &xlarge_module_stock::published::customer_place(handle).await?,
             None,
         )
         .await?;

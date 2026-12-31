@@ -293,14 +293,16 @@ pub(crate) async fn resume(ctx: &Ctx, quote: &str) -> Result<()> {
     Ok(())
 }
 
-pub(crate) async fn refresh(ctx: &Ctx, order: &str) -> Result<()> {
+/// An edit is committed before this call. A refused replacement leaves
+/// the old request intact and the order can ask again on confirmation.
+pub async fn refresh_advance(ctx: &Ctx, order: &str) {
     if let Some(port) = PORT.get()
         && ctx.workspace_has("payment")
         && !ctx.is_read_only("payment")
+        && let Err(err) = port.refresh(ctx, order).await
     {
-        port.refresh(ctx, order).await?;
+        tracing::warn!(reason = %err.code, "the edited order still needs a payment request");
     }
-    Ok(())
 }
 
 pub(crate) async fn instructions(ctx: &Ctx, order: &str) -> Result<Option<String>> {

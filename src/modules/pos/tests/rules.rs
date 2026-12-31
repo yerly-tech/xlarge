@@ -32,7 +32,11 @@ async fn person(db: &Db, handle: &Handle, email: &str, role: Role) -> Result<Ctx
         handle,
         NewUser {
             email: email.into(),
-            name: email.into(),
+            name: match role {
+                Role::Owner => "Store owner",
+                _ => "Cashier",
+            }
+            .into(),
             role,
             password: Some("a long enough password".into()),
         },
@@ -1804,7 +1808,7 @@ async fn a_cashier_pin_is_hashed_locks_after_five_tries_and_signs_a_session() ->
     let printed = counter::receipt(&world.clerk, &sold.row.id).await?;
     let heading = values_of(&printed, "heading");
     assert!(
-        heading.iter().any(|value| value == "clerk@example.com"),
+        heading.iter().any(|value| value == "Cashier"),
         "{heading:?}"
     );
 

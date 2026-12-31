@@ -223,7 +223,14 @@ async fn a_package_inside_a_package_moves_as_one() -> Result<()> {
         },
     )
     .await?;
-    let nested = packages::nest(&world.handle, &world.keeper, "IN", "OUT", "2026-10-02").await?;
+    packages::move_package(&world.handle, &world.keeper, "IN", "PACK", "2026-10-02").await?;
+    let stopped = xlarge_platform::db::stopped_after(
+        |body| body.contains("CREATE type::record('stock_move'"),
+        packages::nest(&world.handle, &world.keeper, "IN", "OUT", "2026-10-02"),
+    )
+    .await;
+    assert!(stopped.is_none());
+    let nested = packages::package(&world.handle, "IN").await?;
     assert_eq!(nested.parent.as_deref(), Some(outer.id.as_str()));
     let refused = packages::nest(&world.handle, &world.keeper, "OUT", "IN", "2026-10-02").await;
     match refused {

@@ -371,6 +371,7 @@ async fn a_whole_reversal_needs_no_stock_or_books_history() -> Result<()> {
     let world = ready().await?;
     let sale = sold(&world).await?;
     let back = reverse(&world, &sale, "Returned").await?;
+    crate::rules::sale_buttons(&world.owner, &back.row.id, &[("stock_exception", false)]).await?;
     // Old enough for recovery, with neither history available to read.
     asked(
         &world,
@@ -421,6 +422,11 @@ async fn a_shelf_already_counted_is_left_alone_when_finishing() -> Result<()> {
     assert_eq!(told_back(&world, &sale).await?, all_of_it());
     assert_eq!(finished["reason"], "Wrong goods");
     assert_eq!(finished["goodsAlreadyBack"], true);
+    assert_eq!(finished["stockSkippedBy"], "Store owner");
+    assert_eq!(finished["stockSkipped"], json!([{"sku":"PAPER","qty":"1"}]));
+    let saved = counter::sale(&world.owner, &sale.row.id).await?;
+    assert_eq!(json!(saved)["stockSkipped"], finished["stockSkipped"]);
+    crate::rules::sale_buttons(&world.owner, &sale.row.id, &[("stock_exception", true)]).await?;
     assert_eq!(finished["reversedAt"], json!(half.row.reversed_at));
     assert!(finished["reversalFinishedAt"].is_string());
     crate::rules::sale_buttons(&world.owner, &sale.row.id, &[("finish_reversal", false)]).await?;
@@ -441,5 +447,46 @@ async fn a_normal_reversal_cannot_leave_goods_out() -> Result<()> {
     assert!(answer.is_err());
     assert_eq!(on_hand(&world, "PAPER").await?, d("2"));
     assert!(told_back(&world, &sale).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_empty_shelf_takes_every_line_of_one_reversal() -> Result<()> {
+    let world = ready().await?;
+    let sale = a_sale_of(&world, "2").await?;
+    let sale = counter::add_line(
+        &world.clerk,
+        NewLine {
+            id: sale.row.id.clone(),
+            version: sale.row.version,
+            product: "PAPER".into(),
+            qty: d("3"),
+            price: None,
+        },
+    )
+    .await?;
+    let sale = counter::complete(
+        &world.clerk,
+        Paying {
+            id: sale.row.id.clone(),
+            version: sale.row.version,
+            cash: Some(d("600")),
+            card: None,
+            transfer: None,
+        },
+    )
+    .await?;
+    assert_eq!(sale.row.lines.len(), 2);
+    assert_eq!(on_hand(&world, "PAPER").await?, Decimal::ZERO);
+    asked(
+        &world,
+        "CREATE stock_storage_category:alone SET name = 'Empty', allow_new = 'empty';
+        UPDATE stock_location SET storage_category = stock_storage_category:alone,
+        version += 1 WHERE code = 'STOCK' AND $id != '';",
+        &sale.row.id,
+    )
+    .await?;
+    reverse(&world, &sale, "Returned").await?;
+    assert_eq!(on_hand(&world, "PAPER").await?, d("5"));
     Ok(())
 }

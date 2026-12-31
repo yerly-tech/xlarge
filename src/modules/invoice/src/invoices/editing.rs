@@ -135,7 +135,7 @@ pub async fn update(ctx: &Ctx, change: InvoiceChange) -> Result<Invoice> {
 /// What a line's quantity times its price stays below, so that a total can sum
 /// lines. The schema holds the rule (`qty` and `unit_price` on
 /// `invoice_line`); here it is asked first, so the refusal can say the limit.
-const LINE_BOUND: i64 = 1_000_000_000_000_000;
+pub(super) const LINE_BOUND: i64 = 1_000_000_000_000_000;
 
 /// A line added to a draft (390): numbered after the last, a product's words
 /// and unit when it names one.

@@ -1,0 +1,1 @@
+- When a service job runs short of a part, it takes back earlier parts from the same customer location.

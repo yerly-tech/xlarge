@@ -1401,6 +1401,7 @@ test("a refresh shows the rows the server has now, and asks the kept search agai
   } });
   await view.dispatch("screen:people");
   flush();
+  const table = box(view.ctx);
   view.ctx.setSearchText("people", "Ada");
   await view.narrow("people", "people", { query: "Ada" });
   await view.more("pages");
@@ -1411,7 +1412,6 @@ test("a refresh shows the rows the server has now, and asks the kept search agai
   await view.refresh();
   flush();
   assert.deepEqual(view.model().pages, ["change 2"]);
-  const table = box(view.ctx);
   await new Promise((resolve) => setTimeout(resolve, 0));
   await new Promise((resolve) => setTimeout(resolve, 0));
   flush();
@@ -1598,5 +1598,55 @@ test("a failed follow-up read leaves the new comment on the record", async () =>
   flush();
   assert.equal(reads, 2);
   assert.deepEqual(view.model().notes, ["first", "sent"]);
+  view.dispose();
+});
+
+for (const redraw of [false, true]) {
+  test("clearing the palette search before a refresh with " + (redraw ? "a new table" : "the same table"), async () => {
+    const calls = [];
+    const view = screen({ request: async (_, init) => {
+      const { name, context } = JSON.parse(init.body).action;
+      if (name.startsWith("screen:")) return Response.json(pageOf({ people: ["Ada"] }));
+      calls.push(context);
+      return Response.json({ rows: ["Ada", "Bob"] });
+    } });
+    await view.dispatch("screen:people");
+    flush();
+    const draw = () => box(view.ctx, { p: () => ({ searchAction: "people.list", searchText: "Ada" }) });
+    let table = draw();
+    table.lookFor("");
+    await view.refresh();
+    flush();
+    if (redraw) {
+      table.dispose();
+      table = draw();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await tick();
+    flush();
+    assert.deepEqual(view.model().people, ["Ada", "Bob"]);
+    assert.deepEqual(calls, [{}]);
+    table.dispose();
+    view.dispose();
+  });
+}
+
+test("refreshing an unfiltered list after clearing asks only for the screen", async () => {
+  const calls = [];
+  const view = screen({ request: async (_, init) => {
+    const { name } = JSON.parse(init.body).action;
+    calls.push(name);
+    return Response.json(name.startsWith("screen:") ? pageOf({ people: ["Ada", "Bob"] }) : { rows: ["Ada", "Bob"] });
+  } });
+  await view.dispatch("screen:people");
+  flush();
+  const table = box(view.ctx);
+  table.lookFor("");
+  await view.refresh();
+  flush();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await tick();
+  assert.deepEqual(calls, ["screen:people", "screen:people"]);
+  table.dispose();
   view.dispose();
 });

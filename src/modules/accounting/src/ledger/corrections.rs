@@ -1,7 +1,7 @@
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
-use xlarge_platform::company::{self, READ_AND, READ_IN};
+use xlarge_platform::company::{READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -12,7 +12,7 @@ use crate::model::{AdjustmentLine, Entry, LedgerKind, NewAdjustment, Reversing};
 use super::entries::entry_for_reversal;
 use super::entries::entry_in_ledger;
 use super::journal::ensure_postable_in;
-use super::journal::the_series;
+use super::journal::{NUMBERED, the_series, write_company_and_head};
 use super::{AnalyticBit, Draft, DraftLine, JOURNALS, a_day, by_code, scope, tidy, write};
 
 #[derive(Deserialize, SurrealValue)]
@@ -107,10 +107,10 @@ async fn write_ledger_adjustment(
     } else {
         "general".into()
     };
-    let company = company::write_company(handle, Some(&draft.company))?;
+    let (company, previous) = write_company_and_head(handle, Some(&draft.company))?;
     let year = &draft.day[..4];
     let _one_at_a_time = series::hold(handle).await;
-    let key = the_series(handle, &journal, &company, draft.ledger, year).await?;
+    let key = the_series(handle, &journal, &company, draft.ledger).await?;
     let take = series::taking(&key, year, "number")?;
     let id = ids::new_id();
     let period = draft.day[..7].to_string();
@@ -125,12 +125,7 @@ async fn write_ledger_adjustment(
     handle
         .guarded(format!(
             "{take}
-             LET $links = (SELECT seal, seal_previous FROM journal_entry
-                 WHERE journal = $journal
-                   AND company = type::record('company', $company)
-                   AND (ledger ?? 'VUK') = $ledger
-                   AND seal != NONE);
-             LET $seal_previous = array::complement($links.seal, $links.seal_previous)[0] ?? '';
+             {previous}
              LET $seal = crypto::sha256($seal_previous + '|' + $number + '|' + $day + '|'
                  + $journal + '|' + $seal_amount + '|' + $description);
              LET $written = array::map($lines, |$line| {{
@@ -153,7 +148,8 @@ async fn write_ledger_adjustment(
                  reverses = IF ($reverses ?? NONE) = NONE THEN NONE
                             ELSE type::record('journal_entry', $reverses) END,
                  document = $document ?? NONE, lines = $written, created_by = $by,
-                 created_at = <datetime> $created_at, seal = $seal, seal_previous = $seal_previous;"
+                 created_at = <datetime> $created_at, seal = $seal, seal_previous = $seal_previous;
+             {NUMBERED};"
         ))
         .bind("company", company)
         .bind("seal_amount", seal_amount)

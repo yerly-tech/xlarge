@@ -1,0 +1,1 @@
+- A refreshed list follows the current search box, including when the words have just been cleared.

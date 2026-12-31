@@ -136,6 +136,13 @@ DEFINE TABLE OVERWRITE ledger_backfill_active SCHEMAFULL PERMISSIONS FOR select 
 -- event and the upgrade write it, never a record session directly.
 DEFINE TABLE OVERWRITE journal_watermark SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE newest ON journal_watermark TYPE datetime;
+-- The head moves in posting order, including entries from an older writer.
+-- A missing head on upgrade is recovered from the links on the first write.
+DEFINE FIELD OVERWRITE head ON journal_watermark TYPE option<string>;
+DEFINE FIELD OVERWRITE head_number ON journal_watermark TYPE option<string>;
+-- Which prefix has already had its historical counts restored. A write
+-- outside the series (including a missing mirror) needs another recovery.
+DEFINE FIELD OVERWRITE numbered ON journal_watermark TYPE option<string>;
 DEFINE EVENT OVERWRITE journal_entry_is_whole_and_balanced ON TABLE journal_entry
     WHEN $event = "CREATE"
     THEN {
@@ -176,9 +183,10 @@ DEFINE EVENT OVERWRITE journal_entry_is_whole_and_balanced ON TABLE journal_entr
                       $after.ledger ?? 'VUK', $after.journal ?? 'general'];
         LET $newest = (SELECT VALUE newest FROM type::record('journal_watermark', $scope))[0];
         LET $at = time::max([$newest ?? $after.created_at, $after.created_at]);
-        IF $newest = NONE OR $at > $newest {
-            UPSERT type::record('journal_watermark', $scope) SET newest = $at;
-        };
+        UPSERT type::record('journal_watermark', $scope) SET newest = $at,
+            head = $after.seal ?? head,
+            head_number = IF $after.seal = NONE THEN head_number ELSE $after.number END,
+            numbered = NONE;
         -- A closed month still refuses a posting, unless the owner granted
         -- this writer a lock exception for this month that has not run out
         -- (spec 196). The person is the user id stored on the entry.

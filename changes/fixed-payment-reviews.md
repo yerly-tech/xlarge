@@ -1,0 +1,1 @@
+- Payment reviews show the amount left after refunds, including trial payments. Closed card reviews show who closed them and when.

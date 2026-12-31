@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 57 |
+| Schema version | 58 |
 
 ## What it holds
 
@@ -281,7 +281,12 @@ hold. None is no limit. A **putaway rule** (`stock_putaway_rule`) sends one
 product, or every product of one category, to a shelf inside the place a
 receipt was headed. A product rule wins over a category rule. A shelf that
 cannot take the quantity is skipped, and with nowhere that fits the goods
-stay where the route sent them (spec 181).
+stay where the route sent them (spec 181). A shelf restricted to one product
+checks every line of a package, including when it starts empty. A shelf that
+must be empty takes a whole delivery at once. Arrivals on either kind of
+shelf write its version so a competing delivery checks again. A warehouse
+transfer checks the destination before sending. Goods already in transit
+can always be received if the shelf fills up.
 
 A shelf's **removal** strategy, or the product category's `stock_removal` which
 wins, orders the lots a reservation picks. `fifo` opens the oldest lot,
@@ -290,8 +295,8 @@ With none set, the pick list stays the soonest expiry first.
 
 A **package type** is a box or a pallet, with a size in millimetres and the
 most it may weigh, in grams. A **package** sits on one shelf and lists what
-was packed into it. The package changes shelves in the same transaction
-that moves its lines through the ledger. Moving it again to the same shelf
+was packed into it. A pallet, its boxes and all their contents change shelves
+in one transaction. Moving it again to the same shelf
 also checks its children.
 Its SSCC is eighteen digits: extension digit 0, this workspace's own serial,
 and the GS1 check digit. There is no company prefix in it (spec 181).
@@ -317,6 +322,7 @@ company that has a warehouse.
 
 A **kit** (`stock_kit`) lists the components a phantom bill names for a
 product. A sale reserves all components of a kit together and ships them.
+Reservations count deliveries again when writing the hold.
 The order line counts the kits, and the shelves cover as many kits as the
 shortest component does.
 

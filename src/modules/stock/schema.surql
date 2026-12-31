@@ -1,3 +1,4 @@
+-- stock, schema version 58: arrivals on a restricted shelf share its version.
 -- stock, schema version 57 (spec 189): the day a product fell low is kept for
 -- each company. Optional: the one day kept before is the first company's.
 --
@@ -456,6 +457,14 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
             };
             THROW '{"code":"stock.lot_would_go_negative","field":"qty","params":{'
                 + $short + ',"lot":"' + fn::json_text($after.lot.code) + '"}}'
+        };
+
+        -- Two products have separate balances. Write the shelf too so a
+        -- concurrent arrival retries its shelf check against the new stock.
+        -- Even goods already on their way must take part in this write.
+        IF $after.qty > 0dec AND $after.location.kind = 'internal'
+           AND $after.location.storage_category.allow_new IN ['empty', 'same'] {
+            UPDATE type::record('stock_location', record::id($after.location)) SET version += 1;
         };
 
         -- An expired lot is not issued to work, and the exemption belongs to

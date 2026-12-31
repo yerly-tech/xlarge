@@ -231,14 +231,6 @@ async fn settle(ctx: &Ctx, made: BoothBooking, ask: &BookAsk) -> Result<BoothBoo
     Ok(row)
 }
 
-pub(crate) async fn check_event(handle: &Handle, id: &str) -> Result<()> {
-    let booking = booking(handle, id).await?;
-    if crate::agenda::row(handle, &booking.event).await?.state == "cancelled" {
-        return Err(AppError::new("company_events.booths.cancelled"));
-    }
-    Ok(())
-}
-
 /// A paid booking whose payment is done becomes booked, and the booth with it.
 /// One already booked is answered as it is.
 pub async fn confirm_paid(handle: &Handle, id: &str) -> Result<BoothBooking> {
@@ -269,7 +261,7 @@ pub async fn confirm_paid(handle: &Handle, id: &str) -> Result<BoothBooking> {
     };
     let write = write.and(
             r#"LET $booked = (UPDATE type::record('event_booth_booking', $confirmed) SET state = 'booked'
-                 WHERE state = 'pending_payment' RETURN VALUE id);
+                 WHERE state = 'pending_payment' AND event.state != 'cancelled' RETURN VALUE id);
              LET $spot = (UPDATE type::record('event_booth', $spot_id) SET state = 'booked'
                  WHERE state = 'reserved' RETURN VALUE id);
              IF array::len($booked) = 0 OR array::len($spot) = 0 {

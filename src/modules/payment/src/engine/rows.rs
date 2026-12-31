@@ -66,7 +66,8 @@ pub(super) async fn enabled(handle: &Handle, kind: &str) -> Result<bool> {
     Ok(enabled.unwrap_or(false))
 }
 
-/// A row that has reached `done`, with what a payment and a fee need.
+/// The amount available for settlement. The attempt keeps the original
+/// amount and refund separately for the provider and for later refunds.
 #[derive(Debug, Deserialize, SurrealValue)]
 pub(super) struct Settled {
     pub(super) id: String,
@@ -97,7 +98,7 @@ pub(super) async fn settled(handle: &Handle, id: &str) -> Result<Settled> {
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, state, amount_kurus, currency, fee_kurus, provider,
+            "SELECT record::id(id) AS id, state, amount_kurus - refunded_kurus AS amount_kurus, currency, fee_kurus, provider,
                     document_kind, document_id, advance_due, invoice_payment, fee_profile, fee_posted,
                     done_on, test, version, ({CAN_FINISH}) AS can_finish
              FROM type::record('payment_transaction', $id) WHERE {READ_IN}"

@@ -631,3 +631,36 @@ async fn before(handle: &Handle) -> Result<()> {
         .map_err(AppError::from)?;
     Ok(())
 }
+
+#[tokio::test]
+async fn only_the_charges_company_can_close_its_review() -> Result<()> {
+    let world = world().await?;
+    world
+        .ready
+        .handle
+        .guarded(
+            "CREATE card_charge:unanswered SET company=company:south,
+        card=stored_card:gone,provider='iyzico',amount_kurus=1000,currency='TRY',
+        reference='old',state='review',created_by=type::record('app_user',$by)",
+        )
+        .bind("by", &world.south.principal().user)
+        .run()
+        .await?;
+    let close = |who| {
+        world
+            .registry
+            .call(who, "payment.dealt_with", json!({"order":"unanswered"}))
+    };
+    assert_eq!(
+        close(&world.first).await.unwrap_err().code,
+        "payment.nothing_to_deal_with"
+    );
+    close(&world.south).await?;
+    assert!(
+        !engine::look_at(&world.south)
+            .await?
+            .iter()
+            .any(|p| p.order == "unanswered")
+    );
+    Ok(())
+}

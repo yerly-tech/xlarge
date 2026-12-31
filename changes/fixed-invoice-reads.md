@@ -1,0 +1,1 @@
+- Reading an invoice header and finding payments for the journal no longer calculate invoice totals that the action does not use.

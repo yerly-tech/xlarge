@@ -213,16 +213,53 @@ pub(crate) async fn kept_lines(
 pub async fn get(handle: &Handle, id: &str) -> Result<Invoice> {
     let row = row(handle, id).await?;
     let places = u32::try_from(row.places).unwrap_or(2);
+    // A projected header skips the computed totals. Keep their protection
+    // for old data that predates the decimal bound, including voided rows.
+    // Each child lookup is by the visible invoice's indexed record link.
+    let bound = Decimal::from(editing::LINE_BOUND);
     let mut response = handle
         .conn()
         .query(format!(
             "SELECT {LINE_FIELDS} FROM invoice_line
-             WHERE invoice = type::record('invoice', $id) ORDER BY position"
+             WHERE invoice = type::record('invoice', $id) ORDER BY position;
+             SELECT VALUE true FROM invoice_payment
+                 WHERE invoice = type::record('invoice', $id) AND math::abs(amount) >= $bound LIMIT 1;
+             SELECT VALUE true FROM invoice_return_line
+                 WHERE invoice = type::record('invoice', $id) AND math::abs(qty) >= $bound LIMIT 1;
+             SELECT VALUE true FROM invoice_note_line
+                 WHERE invoice = type::record('invoice', $id) AND math::abs(net) >= $bound LIMIT 1"
         ))
+        .bind(("bound", bound))
         .bind(("id", row.id.clone()))
         .await
         .map_err(AppError::from)?;
     let rows: Vec<LineRow> = response.take(0).map_err(AppError::from)?;
+    for index in 1..=3 {
+        let unsafe_amount: Option<bool> = response.take(index)?;
+        if unsafe_amount == Some(true) {
+            return Err(AppError::new("invoice.amount_too_large").on_field("total"));
+        }
+    }
+    if row.rounding.abs() >= bound
+        || rows.iter().any(|line| {
+            [
+                line.qty,
+                line.unit_price,
+                line.discount,
+                line.vat_rate,
+                line.signed_gross.unwrap_or_default(),
+                line.withholding_fraction.unwrap_or_default(),
+            ]
+            .iter()
+            .any(|amount| amount.abs() >= bound)
+                || line
+                    .qty
+                    .checked_mul(line.unit_price)
+                    .is_none_or(|value| value.abs() >= bound)
+        })
+    {
+        return Err(AppError::new("invoice.amount_too_large").on_field("total"));
+    }
     let kept = if row.state == "draft" {
         None
     } else {
@@ -266,7 +303,7 @@ pub async fn get(handle: &Handle, id: &str) -> Result<Invoice> {
     // The lines' gross, plus the cash-rounding plug stored at issue (spec 178).
     // Net and VAT stay the lines'. The plug is its own posting.
     let gross = net + vat + row.rounding;
-    let settled = crate::collections::settled(handle, &row.id, places, &lines).await?;
+    let settled = crate::collections::settled(handle, &row, places, &lines).await?;
     // A counter sale collected what the customer paid (spec 088): the gross
     // less any withholding. No payment row: a draft cannot take one, and a
     // payment would be posted again.
@@ -463,15 +500,16 @@ pub async fn list(
 
 /// Whether this invoice was written from a counter sale (spec 088).
 ///
-/// The field is added by pos where that module is on. The read is `*`, so a
-/// workspace without the field simply has no key, and this is false.
+/// The field is added by pos where that module is on. Only read the link.
+/// A dynamic FROM would load the whole invoice, including both computed
+/// totals and all their line and payment reads, even for this one field.
 pub(crate) async fn paid_by_counter_sale(handle: &Handle, id: &str) -> Result<bool> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT * FROM type::record('invoice', $id) WHERE {READ_IN}"
+            "SELECT pos_sale FROM invoice WHERE id = type::record('invoice', $id) AND {READ_IN}"
         ))
         .bind(("id", id.trim().to_string()))
         .bind(("xl_open", open))

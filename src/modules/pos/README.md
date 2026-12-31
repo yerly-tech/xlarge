@@ -67,7 +67,8 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   without a finish record need a check of the stock moves and books outbox.
   After a minute a manager can finish one in any session, keeping its first
   reason. If all outstanding goods were already returned by hand, choose
-  **Finish without changing stock**. Both choices record how the reversal
+  **Finish without changing stock**. The sale shows who chose this and the
+  quantities already counted by hand. Both choices record how the reversal
   finished and send any outstanding amounts to the books. The
   points it earned, its invoice and a payment by link are left as they are.
 - Cash, card and transfer add up to the total; the card and the transfer never

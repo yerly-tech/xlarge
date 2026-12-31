@@ -16,7 +16,7 @@ pub use crate::levels::{LevelGroup, NamedPartner, groups_html, partner_groups};
 pub use crate::orders::settle_prepayment_checked;
 pub use crate::prepay::{
     Head as OrderPrepay, checked, minor_of, money_of, prepaid_minor, quote_instructions,
-    split_gross,
+    refresh_advance, split_gross,
 };
 /// What a company set for a person and a month, and that month weighed
 /// against it.

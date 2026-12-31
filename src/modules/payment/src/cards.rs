@@ -809,7 +809,7 @@ async fn charge_by_key(
 }
 
 fn answered(row: KeptCharge) -> Result<Charged> {
-    if row.state == "review" {
+    if matches!(row.state.as_str(), "review" | "reviewed") {
         return Err(AppError::new("payment.charge_unknown"));
     }
     if row.state == "held" {

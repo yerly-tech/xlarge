@@ -1,0 +1,1 @@
+- A person can close a stored card charge review. The payment key stays reserved.

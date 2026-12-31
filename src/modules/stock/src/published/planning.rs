@@ -22,7 +22,7 @@ pub struct PlanLevel {
 /// What is on the internal shelves for one product, in its own unit (gap B19).
 /// A product with no row is nought: it is not in stock.
 pub async fn on_hand(handle: &Handle, product: &str) -> Result<Decimal> {
-    Ok(crate::levels::levels(handle, Some(product))
+    Ok(crate::levels::shelf_levels(handle, Some(product))
         .await?
         .into_iter()
         .next()
@@ -105,8 +105,13 @@ async fn on_hand_named(handle: &Handle, product: &str, variant: &str) -> Result<
 
 /// Every product with a reorder point, or one product's.
 pub async fn plan_levels(handle: &Handle, product: Option<&str>) -> Result<Vec<PlanLevel>> {
-    Ok(crate::levels::levels(handle, product)
-        .await?
+    // A single product can exist here solely because it is in transit.
+    let levels = if product.is_some() {
+        crate::levels::levels(handle, product).await?
+    } else {
+        crate::levels::shelf_levels(handle, None).await?
+    };
+    Ok(levels
         .into_iter()
         .filter(|level| product.is_some() || level.reorder_point.is_some())
         .map(|level| PlanLevel {
@@ -173,7 +178,7 @@ pub async fn send_to(
 /// How many products are at or below their reorder point (spec 126: the
 /// crisis centre).
 pub async fn below_reorder_point(handle: &Handle) -> Result<i64> {
-    let low = crate::levels::levels(handle, None)
+    let low = crate::levels::shelf_levels(handle, None)
         .await?
         .into_iter()
         .filter(|level| level.low)

@@ -1,0 +1,1 @@
+- A shelf for one product refuses a mixed package even when empty.

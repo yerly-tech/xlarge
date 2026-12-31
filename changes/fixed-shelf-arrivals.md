@@ -1,0 +1,1 @@
+- Competing deliveries respect shelf rules. Warehouse transfers check the destination before dispatch and can still arrive if the shelf fills up.

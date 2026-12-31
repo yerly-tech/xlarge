@@ -23,7 +23,7 @@ pub use crate::meet::meet_for_test;
 use crate::model::{Line, Payment, ReturnRow};
 
 const PAYMENT_FIELDS: &str = "record::id(id) AS id, record::id(invoice) AS invoice, \
-     invoice.number AS invoice_number, invoice.currency AS currency, paid_on, amount, \
+     $header.number AS invoice_number, $header.currency AS currency, paid_on, amount, \
      refunded, held, \
      IF voided_at != NONE THEN 'voided' ELSE IF refunded = 0dec THEN 'recorded' \
         ELSE IF held > 0dec THEN 'partly_refunded' ELSE 'refunded' END AS state, \
@@ -119,7 +119,7 @@ pub(crate) struct Settled {
 /// worked them out.
 pub(crate) async fn settled(
     handle: &Handle,
-    invoice: &str,
+    header: &crate::model::InvoiceRow,
     places: u32,
     lines: &[Line],
 ) -> Result<Settled> {
@@ -131,6 +131,9 @@ pub(crate) async fn settled(
         line: String,
         qty: Decimal,
     }
+    // The header is already visible. Following each payment's invoice
+    // link would work out all its totals again for the number and currency.
+    let invoice = header.id.as_str();
     let mut response = handle
         .conn()
         .query(format!(
@@ -142,6 +145,10 @@ pub(crate) async fn settled(
                  WHERE invoice = type::record('invoice', $id) AND document.voided_at = NONE;"
         ))
         .bind(("id", invoice.to_string()))
+        .bind((
+            "header",
+            serde_json::json!({"number":header.number, "currency":header.currency}),
+        ))
         .await
         .map_err(AppError::from)?;
     let payments: Vec<Payment> = response.take(0).map_err(AppError::from)?;

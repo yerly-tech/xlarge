@@ -8,10 +8,16 @@ pub(super) async fn order_named(handle: &Handle, id: &str) -> Result<OrderToDeli
         .ok_or_else(|| AppError::not_found("stock.no_such_order").on_field("order"))
 }
 
+const SHIPPED: &str = "SELECT order_line AS line,
+                    math::sum(IF counts = NONE THEN qty ELSE counts END) AS qty
+                 FROM stock_delivery_line
+                 WHERE order_line IN $lines AND delivery.sales_order = type::record('sales_order', $order)
+                 GROUP BY order_line";
+
 /// What is held and what has left, per line of one order.
 async fn held_and_shipped(
     handle: &Handle,
-    order: &str,
+    order: &OrderToDeliver,
 ) -> Result<(BTreeMap<String, Decimal>, BTreeMap<String, Decimal>)> {
     #[derive(Deserialize, SurrealValue)]
     struct Row {
@@ -20,16 +26,20 @@ async fn held_and_shipped(
     }
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT record::id(id) AS line, qty FROM stock_reservation
                  WHERE sales_order = type::record('sales_order', $order);
-             SELECT order_line AS line,
-                    math::sum(IF counts = NONE THEN qty ELSE counts END) AS qty
-                 FROM stock_delivery_line
-                 WHERE delivery.sales_order = type::record('sales_order', $order)
-                 GROUP BY order_line",
-        )
-        .bind(("order", order.to_string()))
+             {SHIPPED}",
+        ))
+        .bind(("order", order.id.clone()))
+        .bind((
+            "lines",
+            order
+                .lines
+                .iter()
+                .map(|line| line.id.clone())
+                .collect::<Vec<_>>(),
+        ))
         .await
         .map_err(AppError::from)?;
     let held: Vec<Row> = response.take(0).map_err(AppError::from)?;
@@ -54,7 +64,7 @@ async fn kinds_of(handle: &Handle, lines: &[LineToDeliver]) -> Result<BTreeMap<S
 }
 
 pub(super) async fn line_states(handle: &Handle, order: &OrderToDeliver) -> Result<Vec<LineState>> {
-    let (held, shipped) = held_and_shipped(handle, &order.id).await?;
+    let (held, shipped) = held_and_shipped(handle, order).await?;
     let kinds = kinds_of(handle, &order.lines).await?;
     let mut states = Vec::new();
     for line in &order.lines {
@@ -268,57 +278,50 @@ pub async fn reserve_order(handle: &Handle, id: &str, today: &str) -> Result<Ord
         let variant =
             crate::actions::receipt_variant(handle, &product, line.variant.as_deref()).await?;
         let parts = crate::kits::components(handle, &product).await?;
-        if parts.is_empty() {
-            let take =
-                needs.min(free_of(handle, &product, variant.as_deref(), &order.company).await?);
-            if take > Decimal::ZERO {
-                hold(
-                    handle,
-                    &order.id,
-                    &state.line,
-                    &product,
-                    variant.as_deref(),
-                    take,
-                )
-                .await?;
-            }
-            continue;
-        }
         let mut take = needs;
-        for part in &parts {
-            let can = crate::kits::kits_from(
-                free_of(handle, &part.component, None, &order.company).await?,
-                part.qty,
-            );
-            take = take.min(can);
+        let mut components = Vec::new();
+        if parts.is_empty() {
+            take = take.min(free_of(handle, &product, variant.as_deref(), &order.company).await?);
+            components.push(serde_json::json!({
+                "line": state.line, "product": product, "variant": variant, "units": "1"
+            }));
+        } else {
+            for part in parts {
+                let free = free_of(handle, &part.component, None, &order.company).await?;
+                take = take.min(crate::kits::kits_from(free, part.qty));
+                components.push(serde_json::json!({
+                    "line": format!("{}-kit-{}", state.line, part.component),
+                    "product": part.component, "units": part.qty.to_string()
+                }));
+            }
         }
         if take > Decimal::ZERO {
-            // All components reach the same number of kits together. A
-            // concurrent reservation for this line may already cover them.
-            let components: Vec<_> = parts
-                .iter()
-                .map(|part| {
-                    serde_json::json!({
-                        "line": format!("{}-kit-{}", state.line, part.component),
-                        "product": part.component,
-                        "qty": ((state.reserved + take) * part.qty).to_string(),
-                    })
-                })
-                .collect();
-            handle
-                .guarded(
-                    "FOR $part IN $components {
-                     UPSERT type::record('stock_reservation', $part.line) SET
-                         sales_order = type::record('sales_order', $order),
-                         product = type::record('product', $part.product),
-                         variant = NONE, qty = math::max([qty ?? 0dec, type::decimal($part.qty)]),
-                         at = time::now();
+            // Delivery counts kits once across all their components. Recheck
+            // that count in the write, including on a conflict retry.
+            handle.guarded(
+                "LET $shipped = math::sum(SELECT VALUE counts ?? qty FROM stock_delivery_line
+                     WHERE order_line = $line);
+                 LET $still_held = math::max([0dec, type::decimal($covered) - $shipped]);
+                 LET $target = math::min([$still_held + type::decimal($take), type::decimal($ordered) - $shipped]);
+                 IF $target > 0dec {
+                     FOR $part IN $components {
+                         UPSERT type::record('stock_reservation', $part.line) SET
+                             sales_order = type::record('sales_order', $order),
+                             product = type::record('product', $part.product),
+                             variant = IF $part.variant THEN type::record('product_variant', $part.variant) ELSE NONE END,
+                             qty = math::max([qty ?? 0dec, $target * type::decimal($part.units)]),
+                             at = time::now();
+                     };
                  };",
-                )
-                .bind("order", &order.id)
-                .bind("components", components)
-                .run()
-                .await?;
+            )
+            .bind("line", &state.line)
+            .bind("covered", (state.shipped + state.reserved).to_string())
+            .bind("take", take.to_string())
+            .bind("ordered", state.ordered.to_string())
+            .bind("order", &order.id)
+            .bind("components", components)
+            .run()
+            .await?;
         }
     }
     view(handle, id, today).await
@@ -356,4 +359,30 @@ pub async fn refuse_if_shipped(handle: &Handle, id: &str) -> Result<()> {
         return Err(AppError::new("stock.order_has_shipped").on_field("state"));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xlarge_platform::db::{Db, TenantId};
+
+    #[tokio::test]
+    async fn shipped_quantities_read_only_the_orders_lines() -> Result<()> {
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        crate::migrate(&handle).await?;
+        let plan: Option<String> = handle
+            .conn()
+            .query(format!("EXPLAIN {SHIPPED}"))
+            .bind(("order", "one"))
+            .bind(("lines", vec!["first", "second"]))
+            .await?
+            .take(0)?;
+        let plan = plan.unwrap();
+        assert!(
+            plan.contains("stock_delivery_line_order_line") && !plan.contains("TableScan"),
+            "{plan}"
+        );
+        Ok(())
+    }
 }

@@ -89,8 +89,10 @@ lead or a deal.
   payment attempt. The outside payment call follows the commit. A failed call
   leaves the accepted quote and order visible with a pending retry; retry or a
   concurrent second acceptance reuses the same order, intent, key and event.
-  If the draft's currency changes after payment opens, the invoice and
-  confirmation wait for the order to match the payment again.
+  Line edits, currency changes and loyalty discounts refresh an open advance.
+  A replacement and the closing of the old request commit together. A refused
+  replacement leaves the edit saved and hides outdated instructions. Confirming
+  the order tries again. Money received in another currency waits for review.
   Once the down-payment invoice is issued, the order stays confirmed even if
   recording the payment needs another attempt.
 - What a product and a test panel sell for is sales' own table,

@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 42 |
+| Schema version | 43 |
 
 ## What it holds
 
@@ -36,8 +36,9 @@ the ledger's card on the management overview.
   from the document's kind. An entry written by hand stays on the general
   journal. Schema 30 (spec 204) gives every entry a fixed ledger, `VUK` or
   `TFRS_IFRS`. The migration labels existing entries VUK and creates one linked
-  TFRS/IFRS base mirror of each, preserving its number, seal, company, dates,
-  lines, amounts and source keys. Repeating it adds nothing; running it again
+  TFRS/IFRS base mirror of each, preserving its company, dates, lines,
+  amounts and source keys. A late mirror keeps the original number if free,
+  takes the next otherwise and extends its own ledger's seal chain. Repeating it adds nothing; running it again
   after an interrupted backfill creates only a missing mirror and leaves
   separate TFRS adjustments alone. Every new journal write is one transaction
   with two linked, balanced base entries. Each ledger takes its own number and
@@ -54,8 +55,12 @@ the ledger's card on the management overview.
   base posting into a closed month needs both grants. The migration labels an
   existing grant VUK and preserves every other field, so it cannot be granted
   a second time under a different stored ledger value.
-  Each entry advances `journal_watermark` only if its stamp is newer for that
-  company, ledger and journal. Editor writes use the later of the two instants
+  Schema 43 stores the last seal and its number on `journal_watermark` for
+  each company, ledger and journal. The first posting recovers older chains
+  from their links and restores the counts for each year. Every insert moves
+  the seal in posting order, even from an older writer. The full check still
+  walks both chains and compares their ends with the stored seals.
+  The watermark's timestamp advances only for a newer stamp. Editor writes use the later of the two instants
   to check the grant. Record sessions use database time. The upgrade seeds the
   marks from stored entries without changing them.
   This single boundary covers hand-written, opening and provider-fee entries;

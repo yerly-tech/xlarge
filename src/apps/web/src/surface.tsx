@@ -520,6 +520,10 @@ export function createSurface(
           ? (update.value ?? {})
           : writeAt(bound, update.path, update.value);
       setModel(bound as Record<string, unknown>);
+      // A refresh can keep the table mounted while replacing its rows.
+      if (applyingRefresh && (update.path === "/" || update.path === "")) {
+        for (const search of ctx.searchBoxes.values()) search();
+      }
       return;
     }
     if ("deleteSurface" in message) {

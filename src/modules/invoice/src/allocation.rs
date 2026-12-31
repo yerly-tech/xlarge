@@ -733,7 +733,7 @@ pub(crate) async fn closings_of(handle: &Handle, id: &str) -> Result<Vec<Closing
         .company_read()
         .conn()
         .query(format!(
-            "SELECT VALUE reversal_closings ?? [] FROM type::record('invoice', $id) WHERE {READ_IN}"
+            "SELECT VALUE reversal_closings ?? [] FROM invoice WHERE id = type::record('invoice', $id) AND {READ_IN}"
         ))
         .bind(("id", id.to_string()))
         .bind(("xl_open", open))
@@ -762,7 +762,7 @@ pub(crate) async fn standing(
         .query(format!(
             "SELECT base_owed, settlement_fx.amount ?? [] AS differences,
                     reversal_closings ?? [] AS closings
-             FROM type::record('invoice', $id) WHERE {READ_IN}"
+             FROM invoice WHERE id = type::record('invoice', $id) AND {READ_IN}"
         ))
         .bind(("id", row.id.clone()))
         .bind(("xl_open", open))

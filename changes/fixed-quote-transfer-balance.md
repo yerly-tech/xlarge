@@ -1,0 +1,1 @@
+- After a partial refund of a quote transfer, the amount kept counts once toward the order.

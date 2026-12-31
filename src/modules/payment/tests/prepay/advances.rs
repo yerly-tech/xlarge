@@ -545,3 +545,20 @@ async fn cancellation_after_a_transfer_stop_leaves_the_money_for_review() -> Res
     assert!(invoices.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn an_old_page_cannot_charge_the_previous_advance() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    a.ctx
+        .handle()
+        .guarded(
+            "UPDATE sales_order_line SET qty=2dec, version+=1;
+        UPDATE payment_transaction SET provider='paytr', version+=1;
+        CREATE payment_provider:paytr SET kind='paytr',enabled=true,live=false",
+        )
+        .run()
+        .await?;
+    let page = engine::pay_page(&a.ctx, &a.id).await?;
+    assert!(!page.standing.may_start());
+    Ok(())
+}

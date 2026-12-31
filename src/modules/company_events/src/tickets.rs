@@ -1,7 +1,7 @@
 //! An event's tickets (spec 188): the kinds it sells, and who registered for
 //! one.
 //!
-//! The tables are the rule: a price is whole kuruş and nought is free, a seat
+//! The tables are the rule: a price is whole minor units and nought is free, a seat
 //! limit is positive, and a sale window ends after it opens. This file makes a
 //! ticket type and reads the ones an event has.
 
@@ -131,7 +131,7 @@ pub async fn registrations_for(ctx: &Ctx, event: &str) -> Result<Vec<Registratio
     registrations(ctx.handle(), event).await
 }
 
-/// A kind of ticket for an event: its name, its price in whole kuruş (nought
+/// A kind of ticket for an event: its name, its price in whole minor units (nought
 /// is free), how many seats it has and the window it sells in. The event's
 /// organiser, or a manager, makes one.
 pub async fn create_ticket_type(
@@ -395,7 +395,7 @@ pub async fn confirm(handle: &Handle, id: &str) -> Result<Registration> {
         .guarded(
             "LET $moved = (UPDATE type::record('event_registration', $id) SET
                  state = 'confirmed', confirmed_at = <datetime>$now
-                 WHERE state = 'pending_payment' RETURN VALUE id);
+                 WHERE state = 'pending_payment' AND event.state != 'cancelled' RETURN VALUE id);
              IF array::len($moved) = 0 {
                  THROW '{\"code\":\"company_events.not_pending_payment\",\"field\":\"state\"}'
              };",

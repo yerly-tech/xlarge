@@ -1,4 +1,6 @@
--- payment, schema version 18: an iyzico payment keeps every page that was
+-- payment, schema version 19: a stored card charge records who closed
+-- its review and when. Earlier reviews have no such record.
+-- Version 18: an iyzico payment keeps every page that was
 -- opened for it, with when iyzico is next asked about each (`pages`). A row
 -- written before version 18 has the token of its last page alone
 -- (`provider_ref`), and is asked about by that.
@@ -355,6 +357,10 @@ DEFINE FIELD OVERWRITE amount_kurus ON card_charge TYPE int ASSERT $value > 0;
 DEFINE FIELD OVERWRITE currency ON card_charge TYPE string;
 DEFINE FIELD OVERWRITE created_at ON card_charge TYPE datetime DEFAULT time::now();
 DEFINE FIELD OVERWRITE created_by ON card_charge TYPE record<app_user>;
+DEFINE FIELD OVERWRITE dealt_at ON card_charge TYPE option<datetime>
+    ASSERT $value = NONE OR $this.state = 'reviewed';
+DEFINE FIELD OVERWRITE dealt_by ON card_charge TYPE option<record<app_user>>
+    ASSERT ($value != NONE) = ($this.dealt_at != NONE);
 -- A second click with the same key is the same charge. NONE is not a key:
 -- a UNIQUE index skips it, so a charge that names no key is still its own row.
 DEFINE FIELD OVERWRITE idempotency_key ON card_charge TYPE option<string>

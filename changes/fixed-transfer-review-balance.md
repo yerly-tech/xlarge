@@ -1,0 +1,1 @@
+- A transfer with only the excess returned stays in review. Transfers received in a different currency from the order also appear there.

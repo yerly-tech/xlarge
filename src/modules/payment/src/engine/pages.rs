@@ -473,7 +473,7 @@ async fn heard(ctx: &Ctx, id: &str, token: &str, answer: &Retrieved, by: By) -> 
         Standing::Review => Did::Review,
         Standing::Unpaid | Standing::Underway => Did::Waiting,
     };
-    remember(ctx, id, token).await?;
+    remember(ctx, id, token, did).await?;
     Ok(Heard {
         attempt: load(ctx.handle(), id).await?,
         did,
@@ -483,13 +483,23 @@ async fn heard(ctx: &Ctx, id: &str, token: &str, answer: &Retrieved, by: By) -> 
 }
 
 /// A page we had no line for is given one, so that the pass asks about it.
-async fn remember(ctx: &Ctx, id: &str, token: &str) -> Result<()> {
+/// A late review resumes questions about an expired page. Repeated notices
+/// leave the next question and the number already asked alone.
+async fn remember(ctx: &Ctx, id: &str, token: &str, did: Did) -> Result<()> {
     for _ in 0..TRIES {
         let row = found(ctx, id).await?;
-        if row.page(token).is_some() {
+        if let Some(page) = row.page(token)
+            && (page.said != "ended" || did != Did::Review)
+        {
             return Ok(());
         }
-        let pages = row.with(ctx.now().timestamp(), token, |_| {});
+        let now = ctx.now().timestamp();
+        let pages = row.with(now, token, |page| {
+            if did == Did::Review {
+                page.said = "review".into();
+                page.next = Some(now + ASK_AFTER[0] * 60);
+            }
+        });
         if write(ctx, &row, &pages, row.unrecorded.as_deref()).await? {
             return Ok(());
         }

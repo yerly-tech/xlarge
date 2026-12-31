@@ -1,0 +1,1 @@
+- A low stock alert keeps each company's first day of shortage even when the other companies have enough.

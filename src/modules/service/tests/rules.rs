@@ -435,6 +435,17 @@ async fn completing_takes_the_parts_off_the_van_and_tells_the_books_their_cost()
 #[tokio::test]
 async fn a_part_the_van_has_not_got_refuses_the_completion_and_moves_nothing() -> Result<()> {
     let world = ready().await?;
+    xlarge_module_stock::actions::add_location(
+        &world.handle,
+        xlarge_module_stock::model::NewLocation {
+            code: "A-CUSTOMER".into(),
+            name: "Local customers".into(),
+            kind: "customer".into(),
+            issues_to_work: false,
+            parent: None,
+        },
+    )
+    .await?;
     let job = started(&world).await?;
     let with = jobs::add_part(&world.tech, part(&job, job.version, "FILTER", "1", true)).await?;
     let with = jobs::add_part(&world.tech, part(&job, with.row.version, "SEAL", "5", true)).await?;

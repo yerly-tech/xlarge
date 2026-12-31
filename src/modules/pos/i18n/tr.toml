@@ -22,6 +22,7 @@
 "pos.action.finish_without_stock" = "Stokları değiştirmeden tamamla"
 "pos.field.reversed_at" = "Geri alma tarihi"
 "pos.field.reversal_finished_at" = "Tamamlanma tarihi"
+"pos.field.stock_skipped_by" = "Stoğu değiştirmeden tamamlayan"
 "pos.field.goods_already_back" = "Ürünler daha önce stoğa alındı"
 "pos.metric.sales" = "Bugünkü satış"
 "pos.metric.gross" = "Bugün alınan"

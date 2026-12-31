@@ -117,6 +117,9 @@ async fn a_changed_order_currency_waits_for_correction_or_a_full_refund() -> Res
         a.change_currency("USD").await?;
         a.confirm().await?;
         a.waiting("payment.order_currency").await?;
+        let listed = engine::look_at(&a.ctx).await?;
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].why, "payment.order_currency");
         let h = a.ctx.handle();
         assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
         let ids: Vec<String> = h

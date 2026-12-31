@@ -429,7 +429,12 @@ DEFINE FIELD OVERWRITE completed_on ON pos_sale TYPE option<string>
 DEFINE FIELD OVERWRITE reversed_at ON pos_sale TYPE option<datetime>;
 -- Kept by the transaction that finishes the reversal. Older sales have no receipt.
 DEFINE FIELD OVERWRITE reversal_finish ON pos_sale TYPE option<object> FLEXIBLE
-    ASSERT $value = NONE OR (type::is_datetime($value.at) AND type::is_bool($value.goods_already_back));
+    ASSERT $value = NONE OR (type::is_datetime($value.at) AND type::is_bool($value.goods_already_back)
+        AND (($value.by = NONE AND $value.skipped = NONE)
+            OR ($value.goods_already_back AND record::tb($value.by) = 'app_user'
+                AND type::is_array($value.skipped) AND array::all($value.skipped, |$line|
+                    type::is_string($line.sku) AND type::is_decimal($line.qty)
+                    AND $line.qty > 0dec AND $line.qty < 1000000000000000dec))));
 DEFINE FIELD OVERWRITE version ON pos_sale TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE pos_sale_code ON pos_sale FIELDS code UNIQUE;
 DEFINE INDEX OVERWRITE pos_sale_day ON pos_sale FIELDS till, completed_on;

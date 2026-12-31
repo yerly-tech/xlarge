@@ -107,8 +107,7 @@ async fn stored(handle: &Handle, table: &str, id: &str) -> Result<Stored> {
                 .company_read()
                 .conn()
                 .query(format!(
-                    "SELECT base_net, base_vat, base_owed FROM type::record('invoice', $id)
-                     WHERE {READ_IN}"
+                    "SELECT base_net, base_vat, base_owed FROM invoice WHERE id = type::record('invoice', $id) AND {READ_IN}"
                 ))
                 .bind(("id", id.to_string()))
                 .bind(("xl_open", open))
@@ -226,21 +225,67 @@ fn day_of(instant: &str, timezone: &str) -> Option<String> {
 }
 
 #[derive(Deserialize, SurrealValue)]
-struct Paid {
-    amount: Decimal,
+struct PaymentInvoice {
     id: String,
     partner: String,
-    paid_on: String,
-    method: String,
-    reference: Option<String>,
-    invoice_number: Option<String>,
-    invoice: String,
-    voided_at: Option<String>,
+    number: Option<String>,
     currency: String,
     base_currency: String,
     company: String,
+}
+
+#[derive(Deserialize, SurrealValue)]
+struct Paid {
+    amount: Decimal,
+    id: String,
+    paid_on: String,
+    method: String,
+    reference: Option<String>,
+    invoice: String,
+    voided_at: Option<String>,
     base_settled: i64,
     base_cash: i64,
+}
+
+// Following payment.invoice loads both computed totals, even just to
+// check brought. Read the visible headers once and use the payment index
+// for their receipts. Keep both reads in the same snapshot.
+const RECEIPTS: &str = "SELECT record::id(id) AS id, paid_on, method, reference,
+                    record::id(invoice) AS invoice,
+                    IF voided_at = NONE THEN NONE ELSE <string> voided_at END AS voided_at,
+                    amount, base_settled, base_cash
+             FROM invoice_payment WHERE invoice IN $parents ORDER BY paid_on, id";
+
+async fn receipts(
+    handle: &Handle,
+) -> Result<(std::collections::HashMap<String, PaymentInvoice>, Vec<Paid>)> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "BEGIN;
+             LET $headers = SELECT id AS link, record::id(id) AS id, record::id(partner) AS partner,
+                     number, currency, base_currency,
+                     record::id(company ?? type::record('company', 'the')) AS company
+                 FROM invoice WHERE brought != true AND (pos_sale = NONE OR pos_sale = NULL) {READ_AND};
+             $headers;
+             LET $parents = $headers.link;
+             {RECEIPTS};
+             COMMIT;"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .check()?;
+    let invoices: Vec<PaymentInvoice> = response.take(2)?;
+    Ok((
+        invoices
+            .into_iter()
+            .map(|row| (row.id.clone(), row))
+            .collect(),
+        response.take(4)?,
+    ))
 }
 
 /// The realised difference of a payment or a refund, as its own document: a
@@ -558,35 +603,15 @@ pub async fn to_post(ctx: &Ctx, timezone: &str) -> Result<Vec<ToPost>> {
     }
 
     // Payments, at their invoice's rate.
-    let mut response = handle
-        .conn()
-        .query(format!(
-            "SELECT record::id(id) AS id, record::id(invoice.partner) AS partner, paid_on,
-                    method, reference, invoice.number AS invoice_number,
-                    record::id(invoice) AS invoice,
-                    IF voided_at = NONE THEN NONE ELSE <string> voided_at END AS voided_at,
-                    invoice.currency AS currency,
-                    invoice.base_currency AS base_currency,
-                    record::id(invoice.company ?? type::record('company', 'the')) AS company,
-                    amount, base_settled, base_cash
-             FROM invoice_payment WHERE invoice.brought != true AND {THROUGH_INVOICE}
-             ORDER BY paid_on, id",
-        ))
-        .bind(("xl_open", open))
-        .bind(("xl_companies", companies.clone()))
-        .await
-        .map_err(AppError::from)?;
-    let paid: Vec<Paid> = response.take(0).map_err(AppError::from)?;
+    let (parents, paid) = receipts(handle).await?;
     for payment in paid {
-        if crate::invoices::paid_by_counter_sale(handle, &payment.invoice).await? {
-            continue;
-        }
-        let places = places_of(&payment.base_currency).await?;
+        let invoice = &parents[&payment.invoice];
+        let places = places_of(&invoice.base_currency).await?;
         // An old void could leave cash rounding in the next settlement.
         // In local currency the receipt itself is the amount off 120.
-        let local = payment
+        let local = invoice
             .currency
-            .eq_ignore_ascii_case(&payment.base_currency);
+            .eq_ignore_ascii_case(&invoice.base_currency);
         let invoice_base = if local {
             in_base(payment.amount, None, places)
         } else {
@@ -595,7 +620,7 @@ pub async fn to_post(ctx: &Ctx, timezone: &str) -> Result<Vec<ToPost>> {
         let reference = payment
             .reference
             .clone()
-            .or(payment.invoice_number.clone())
+            .or(invoice.number.clone())
             .unwrap_or_default();
         let undone = payment
             .voided_at
@@ -605,7 +630,7 @@ pub async fn to_post(ctx: &Ctx, timezone: &str) -> Result<Vec<ToPost>> {
             document: format!("payment:{}", payment.id),
             profile: format!("payment.{}", payment.method),
             day: payment.paid_on.clone(),
-            partner: payment.partner.clone(),
+            partner: invoice.partner.clone(),
             reference,
             live: payment.voided_at.is_none(),
             undone_on: undone,
@@ -619,7 +644,7 @@ pub async fn to_post(ctx: &Ctx, timezone: &str) -> Result<Vec<ToPost>> {
             other_debits: Vec::new(),
             settlement_fx: false,
             contra: None,
-            company: Some(payment.company.clone()),
+            company: Some(invoice.company.clone()),
         };
         // The money arrived at the rate of the payment day. The payment
         // clears the receivable at the invoice's rate. What is left is the
@@ -1030,4 +1055,30 @@ pub async fn sold(handle: &Handle, from: &str, to: &str) -> Result<Vec<Sold>> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+    use xlarge_platform::db::{Db, TenantId};
+
+    #[tokio::test]
+    async fn posting_reads_payments_by_invoice_index() -> Result<()> {
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        crate::migrate(&handle).await?;
+        let plan: Option<String> = handle
+            .conn()
+            .query(format!(
+                "LET $parents=[invoice:one, invoice:two]; EXPLAIN {RECEIPTS}"
+            ))
+            .await?
+            .take(1)?;
+        let plan = plan.unwrap();
+        assert!(
+            plan.contains("invoice_payment_of") && !plan.contains("TableScan"),
+            "{plan}"
+        );
+        Ok(())
+    }
 }

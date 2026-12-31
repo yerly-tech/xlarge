@@ -1,0 +1,1 @@
+- An older transfer with no recorded currency shows a dash in place of the currency.

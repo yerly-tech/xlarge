@@ -141,9 +141,7 @@ async fn ship(
     // sales publishes, not a caller's text.
     #[allow(non_snake_case)]
     let ORDER_CONFIRMED = xlarge_module_sales::published::order_confirmed_statement();
-    let to = crate::actions::first_outside(handle, "customer")
-        .await?
-        .ok_or_else(|| AppError::new("stock.no_customer_place"))?;
+    let to = crate::published::customer_place(handle).await?;
     let (open, companies) = company::bound(handle);
     let writer = company::write_company(handle, None)?;
     let restricted = handle.company_scope().restricted;

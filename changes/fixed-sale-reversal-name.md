@@ -1,0 +1,1 @@
+- A sale shows the name of the person who finished its reversal without changing stock.

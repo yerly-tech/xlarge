@@ -656,6 +656,10 @@ async fn read_with<T: SurrealValue>(
             "SELECT {} FROM {} {where_clause} LIMIT $limit {timeout}",
             source.fields, source.table,
         ))
+    } else if source.sort_key == SortKey::Id && source.order_by == "id" {
+        reading
+            .conn()
+            .query(id_page(&source, &where_clause, direction, &timeout))
     } else {
         reading.conn().query(format!(
             "SELECT {} FROM {} {where_clause} ORDER BY {} {direction}{tiebreak} LIMIT $limit {timeout}",
@@ -700,9 +704,57 @@ async fn read_with<T: SurrealValue>(
     Ok(listing)
 }
 
+// Sorting by the projected string (record::id(id) AS id) sorts the
+// whole result. Order by the record itself so the scan can stop at the
+// probe. OMIT keeps this private sort column out of every response.
+fn id_page(source: &Source<'_>, filter: &str, direction: &str, timeout: &str) -> String {
+    format!(
+        "SELECT {}, id AS __page_id OMIT __page_id FROM {} {filter} ORDER BY __page_id {direction} LIMIT $limit {timeout}",
+        source.fields, source.table
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn an_id_page_stops_at_the_probe_in_both_directions() -> Result<()> {
+        use crate::db::{Db, TenantId};
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        handle
+            .conn()
+            .query("DEFINE TABLE sample SCHEMALESS")
+            .await?
+            .check()?;
+        for direction in ["ASC", "DESC"] {
+            let source = Source {
+                table: "sample",
+                fields: "record::id(id) AS id",
+                order_by: "id",
+                sort_key: SortKey::Id,
+                newest_first: direction == "DESC",
+                filter: &[],
+            };
+            let query = id_page(&source, "", direction, "");
+            let plan: Option<String> = handle
+                .conn()
+                .query(format!("EXPLAIN {query}"))
+                .bind(("limit", 51u32))
+                .await?
+                .take(0)?;
+            let plan = plan.unwrap();
+            assert!(
+                !plan.contains("Sort")
+                    && plan
+                        .lines()
+                        .any(|line| line.contains("TableScan") && line.contains("limit: $limit")),
+                "{plan}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn a_limit_is_clamped_not_trusted() {

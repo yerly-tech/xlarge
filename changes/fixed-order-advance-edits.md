@@ -1,0 +1,1 @@
+- An order refreshes its payment request after a line edit, currency change or loyalty discount. If a replacement fails, the edit stays saved and outdated instructions disappear.

@@ -443,8 +443,6 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
     props.ctx.searchText(key()) ??
     (typeof p().searchText === "string" ? String(p().searchText) : "");
   const list = untrack(key);
-  const box = Symbol();
-  context.searchBoxes.set(list, box);
   const stillHere = (text: string) =>
     context.searchBoxes.get(list) === box && context.surface() === drawnOn && context.searchText(list) === text;
   let pause: ReturnType<typeof setTimeout> | undefined;
@@ -456,6 +454,7 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
     if (!stillHere(text)) return;
     const asked = { ...input };
     if (text.trim()) asked.query = text.trim();
+    else delete asked.query;
     context.narrow(list, action, asked);
   };
   const lookFor = (text: string) => {
@@ -472,14 +471,22 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
   // The same screen read again brings the whole list, while the box keeps the
   // words already asked for: ask for them again once the answer is in place, or
   // the box would say one thing and the rows another.
-  const kept = untrack(() => (searchable() ? context.searchText(list) : undefined));
-  if (kept?.trim()) {
+  const box = () => {
+    const kept = untrack(() => (searchable() ? context.searchText(list) : undefined));
+    // An explicit clear also replaces a query supplied by the palette.
+    if (kept === undefined) return;
+    clearTimeout(pause);
+    pending = undefined;
+    const supplied = untrack(() => p().searchText);
+    if (!kept.trim() && !(typeof supplied === "string" && supplied.trim())) return;
     pending = kept;
     pause = setTimeout(() => {
       pending = undefined;
       ask(kept);
     }, 0);
-  }
+  };
+  context.searchBoxes.set(list, box);
+  box();
   onCleanup(() => {
     clearTimeout(pause);
     // The list is drawn again when its answer arrives, and this box goes with

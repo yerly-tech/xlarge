@@ -230,6 +230,9 @@ pub async fn update(ctx: &Ctx, change: OrderChange) -> Result<Order> {
         .map_err(AppError::from)?;
     let changed: Vec<String> = response.take(0).map_err(AppError::from)?;
     moved(&changed)?;
+    if change.currency.is_some() && before.prepayment_state.as_deref() == Some("due") {
+        crate::prepay::refresh_advance(ctx, &change.id).await;
+    }
     get(ctx, &change.id).await
 }
 
@@ -543,7 +546,7 @@ pub(crate) async fn lines_added(ctx: &Ctx, order: &str) -> Result<()> {
 async fn lines_changed(ctx: &Ctx, order: &OrderRow) -> Result<()> {
     reprice_delivery(ctx, &order.id).await?;
     if order.prepayment_state.as_deref() == Some("due") {
-        crate::prepay::refresh(ctx, &order.id).await?;
+        crate::prepay::refresh_advance(ctx, &order.id).await;
     }
     Ok(())
 }

@@ -158,10 +158,19 @@ pub struct SaleRow {
     pub reversed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub reversal_finished_at: Option<chrono::DateTime<chrono::Utc>>,
     pub goods_already_back: Option<bool>,
+    pub stock_skipped_by: Option<String>,
+    pub stock_skipped: Option<Vec<SkippedStock>>,
     pub version: i64,
     /// The company the sale was made in: its invoice is that company's.
     #[serde(skip)]
     pub(crate) company: String,
+}
+
+/// A quantity already counted outside the reversal.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
+pub struct SkippedStock {
+    pub sku: String,
+    pub qty: Decimal,
 }
 
 /// One line as a screen shows it, with what it comes to.

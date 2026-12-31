@@ -1,0 +1,1 @@
+- If the reply is lost after a part leaves the shelf, the request shows the saved part.

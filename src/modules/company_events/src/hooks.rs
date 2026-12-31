@@ -51,24 +51,6 @@ pub fn definitions() -> Vec<HookDef> {
     };
     vec![
         HookDef {
-            name: "company_events.check_booth_transfer",
-            action: "payment.confirm",
-            when: When::Before,
-            summary: "Check the event before confirming a booth transfer",
-            handler: |ctx, input, _| {
-                Box::pin(async move {
-                    if let Some(id) = input["id"].as_str()
-                        && let Some(booking) =
-                            xlarge_module_payment::published::pending_booth_transfer(&ctx, id)
-                                .await?
-                    {
-                        crate::booths::check_event(ctx.handle(), &booking).await?;
-                    }
-                    Ok(())
-                })
-            },
-        },
-        HookDef {
             name: "company_events.transfer_confirms",
             action: "payment.confirm",
             ..paid

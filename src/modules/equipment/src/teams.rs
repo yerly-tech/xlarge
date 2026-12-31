@@ -284,7 +284,15 @@ pub async fn use_part(
         .bind("set_lot", lot.is_some())
         .bind("lot", lot.unwrap_or_default())
         .bind("shelf", shelf);
-    goods.append_to(write).run().await?;
+    if let Err(err) = goods.append_to(write).run().await {
+        // Only this attempt could have written the freshly allocated part id.
+        if err.outcome_is_unknown()
+            && let Ok(saved) = part(handle, &id).await
+        {
+            return Ok(saved);
+        }
+        return Err(err);
+    }
     part(handle, &id).await
 }
 

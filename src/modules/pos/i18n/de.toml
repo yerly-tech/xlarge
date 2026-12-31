@@ -22,6 +22,7 @@
 "pos.action.finish_without_stock" = "Ohne Bestandsänderung abschließen"
 "pos.field.reversed_at" = "Zurückgenommen am"
 "pos.field.reversal_finished_at" = "Abgeschlossen am"
+"pos.field.stock_skipped_by" = "Ohne Bestandsänderung abgeschlossen von"
 "pos.field.goods_already_back" = "Ware bereits zurückgebucht"
 "pos.metric.sales" = "Verkäufe heute"
 "pos.metric.gross" = "Heute eingenommen"

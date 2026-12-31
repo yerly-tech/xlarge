@@ -808,6 +808,22 @@ async fn an_expired_charge_is_never_submitted_as_a_new_payment() -> Result<()> {
     let listed = xlarge_module_payment::engine::look_at(&ctx).await?;
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[0].why, "payment.charge_unknown");
+    assert!(listed.iter().all(|row| row.may_be_dealt_with));
+    xlarge_module_payment::engine::dealt_with(&ctx, "older").await?;
+    let history = xlarge_module_payment::engine::dealt(&ctx).await?;
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].order, "older");
+    assert_eq!(history[0].why, "payment.charge_unknown");
+    assert_eq!(history[0].dealt_by.as_deref(), Some("Owner"));
+    assert!(history[0].dealt_at.is_some());
+    let left = xlarge_module_payment::engine::look_at(&ctx).await?;
+    assert_eq!(left.len(), 1);
+    assert_eq!(left[0].order, "other");
+    assert!(
+        xlarge_module_payment::engine::dealt_with(&ctx, "older")
+            .await
+            .is_err()
+    );
     assert_eq!(
         cards::charge(
             &ctx,

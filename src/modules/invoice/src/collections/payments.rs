@@ -1,7 +1,7 @@
 use rust_decimal::Decimal;
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
-use xlarge_platform::company;
+use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -21,17 +21,35 @@ const METHODS: [&str; 5] = ["cash", "transfer", "card", "cheque", "other"];
 pub async fn payment(handle: &Handle, id: &str) -> Result<Payment> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
         .query(format!(
-            "SELECT {PAYMENT_FIELDS} FROM type::record('invoice_payment', $id)
-             WHERE {THROUGH_INVOICE}"
+            "LET $parent = (SELECT VALUE record::id(invoice) FROM invoice_payment
+                 WHERE id = type::record('invoice_payment', $id))[0];
+             SELECT record::id(id) AS id, number, currency FROM invoice
+                 WHERE id = type::record('invoice', $parent) AND {READ_IN}"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .bind(("id", id.trim().to_string()))
-        .await
-        .map_err(AppError::from)?;
-    let found: Option<Payment> = response.take(0).map_err(AppError::from)?;
+        .await?
+        .check()?;
+    let header: Option<serde_json::Value> = response.take(1)?;
+    let header =
+        header.ok_or_else(|| AppError::not_found("invoice.no_such_payment").on_field("id"))?;
+    // The company reader cannot resolve user names. Read them in the
+    // editor session only for a payment of the invoice just authorized.
+    let found: Option<Payment> = handle
+        .conn()
+        .query(format!(
+            "SELECT {PAYMENT_FIELDS} FROM invoice_payment
+             WHERE id = type::record('invoice_payment', $id)
+               AND invoice = type::record('invoice', $header.id)"
+        ))
+        .bind(("id", id.trim().to_string()))
+        .bind(("header", header))
+        .await?
+        .take(0)?;
     found.ok_or_else(|| AppError::not_found("invoice.no_such_payment").on_field("id"))
 }
 

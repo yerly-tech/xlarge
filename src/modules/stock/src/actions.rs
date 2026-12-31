@@ -33,7 +33,7 @@ pub use places::{
 pub use publishing::{SUBJECTS, definitions};
 
 pub(crate) use lots::{lot_by_code, product_named, receipt_variant, return_variant};
-pub(crate) use moving::move_stock_booked;
+pub(crate) use moving::{FILLED, SHELF_RULE, move_stock_booked};
 pub(crate) use moving::{move_binds, moves_statement, prepared, return_moves_statement};
 #[cfg(test)]
 pub(crate) use places::sown_places;

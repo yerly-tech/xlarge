@@ -17,10 +17,27 @@ pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>
     let payment = order_payment(ctx, order, head.quote.as_deref()).await?;
     if let Some(id) = payment {
         let attempt = super::load(ctx.handle(), &id).await?;
+        // The edit was saved even if its replacement failed. Derive the
+        // warning on every read, including the customer's copy of the quote.
         if attempt.state == "pending"
-            && head
-                .advance_minor
-                .is_none_or(|amount| amount == attempt.amount_kurus)
+            && (attempt.currency != head.currency
+                || head
+                    .advance_minor
+                    .is_some_and(|amount| amount != attempt.amount_kurus))
+        {
+            let code = if ctx.is_read_only("invoice") {
+                "payment.advance_read_only"
+            } else {
+                "payment.advance_stale"
+            };
+            return Ok(Some(xlarge_platform::i18n::say_from(
+                crate::dictionary,
+                ctx.language(),
+                code,
+                &[],
+            )));
+        }
+        if attempt.state == "pending"
             && super::enabled(ctx.handle(), &attempt.provider).await?
             && let Ok(Some(text)) = super::instructions(ctx, &id).await
         {
@@ -70,15 +87,29 @@ pub async fn refresh_order(ctx: &Ctx, order: &str) -> Result<()> {
         return Ok(());
     };
     let payment = super::load(ctx.handle(), &id).await?;
-    if payment.state == "pending" && payment.amount_kurus != amount {
+    if payment.state == "pending"
+        && (payment.amount_kurus != amount || payment.currency != head.currency)
+    {
         let methods = super::methods(ctx, &head.company, &head.currency, amount, true).await?;
-        retire(ctx, &payment).await?;
         if let Some(provider) = methods
             .iter()
             .find(|&&kind| kind == payment.provider)
             .or(methods.first())
         {
-            super::begin(ctx, provider, "order", order, amount, &head.currency).await?;
+            begin_with_key(
+                ctx,
+                provider,
+                Document {
+                    replacing: Some(&payment),
+                    ..Document::of("order", order)
+                },
+                amount,
+                &head.currency,
+                None,
+            )
+            .await?;
+        } else {
+            retire(ctx, &payment).await?;
         }
     }
     Ok(())
@@ -121,16 +152,23 @@ async fn take_order_inner(
     if let Some(attempt) = carry_payment(ctx, &head).await? {
         return Ok(attempt);
     }
-    // The acceptance intent keeps the quote's original amount across edits.
+    // A resumed acceptance may carry both the original amount and currency.
+    let currency = if head.advance_minor.is_some() {
+        head.currency.as_str()
+    } else {
+        currency
+    };
+    let mut replacing = None;
     let amount_kurus = head.advance_minor.unwrap_or(amount_kurus);
     let mut current = None;
     if let Some(id) = super::existing_document(ctx.handle(), "order", order).await? {
         let payment = super::load(ctx.handle(), &id).await?;
         if payment.state == "pending"
             && (payment.amount_kurus != amount_kurus
+                || payment.currency != currency
                 || !super::enabled(ctx.handle(), &payment.provider).await?)
         {
-            retire(ctx, &payment).await?;
+            replacing = Some(payment);
         } else {
             current = Some(payment);
         }
@@ -139,13 +177,18 @@ async fn take_order_inner(
         payment
     } else {
         let company = super::document_company(ctx, "order", order).await?;
-        let provider = super::methods(ctx, &company, currency, amount_kurus, true)
+        let Some(provider) = super::methods(ctx, &company, currency, amount_kurus, true)
             .await?
             .into_iter()
             .next()
-            .ok_or_else(|| AppError::new("payment.no_method").on_field("kind"))?;
+        else {
+            if let Some(old) = &replacing {
+                retire(ctx, old).await?;
+            }
+            return Err(AppError::new("payment.no_method").on_field("kind"));
+        };
         // The original intent key may still identify the retired page.
-        let mut key = key;
+        let mut key = key.filter(|key| replacing.as_ref().is_none_or(|old| old.id != *key));
         if let Some(original) = key
             && let Ok(row) = settled(ctx.handle(), original).await
             && row.state == "failed"
@@ -156,7 +199,10 @@ async fn take_order_inner(
         begin_with_key(
             ctx,
             provider,
-            Document::of("order", order),
+            Document {
+                replacing: replacing.as_ref(),
+                ..Document::of("order", order)
+            },
             amount_kurus,
             currency,
             key,
@@ -166,6 +212,7 @@ async fn take_order_inner(
     let attempt = match attempt.state.as_str() {
         "pending" => collect(ctx, &attempt.id).await?,
         "done" => finish(ctx, &attempt.id).await?,
+        "partly_refunded" => return finish(ctx, &attempt.id).await,
         _ => return Ok(attempt),
     };
     if attempt.unrecorded.is_none()
@@ -273,27 +320,25 @@ pub async fn release_failed(ctx: &Ctx, id: &str) -> Result<()> {
 
 /// Preserve the page and provider orders for any late notice. A retired
 /// order attempt frees its document slot, just like a closed cart page.
-async fn retire(ctx: &Ctx, payment: &Attempt) -> Result<()> {
+pub(super) fn retiring<'a>(ctx: &'a Ctx, payment: &Attempt) -> xlarge_platform::db::Guarded<'a> {
     let (open, companies) = super::bound(ctx.handle());
-    let mut changed = ctx
-        .handle()
+    ctx.handle()
         .guarded(format!(
-            "UPDATE type::record('payment_transaction', $id) SET state = 'failed',
+            "LET $retired = (UPDATE type::record('payment_transaction', $old) SET state = 'failed',
              document_id = IF document_kind = 'order'
-                 THEN string::concat('closed:', document_id, ':', $id) ELSE document_id END,
+                 THEN string::concat('closed:', document_id, ':', $old) ELSE document_id END,
              version += 1
-         WHERE state = 'pending' AND version = $seen {READ_AND} RETURN VALUE record::id(id)"
+             WHERE state = 'pending' AND version = $seen {READ_AND} RETURN VALUE id);
+             IF array::len($retired) = 0 {{ THROW '{{\"code\":\"payment.stale\"}}' }}"
         ))
-        .bind("id", &payment.id)
+        .bind("old", &payment.id)
         .bind("seen", payment.version)
         .bind("xl_open", open)
         .bind("xl_companies", companies)
-        .run()
-        .await?;
-    if changed.answer::<Vec<String>>()?.is_empty() {
-        return Err(AppError::conflict("payment.stale"));
-    }
-    Ok(())
+}
+
+async fn retire(ctx: &Ctx, payment: &Attempt) -> Result<()> {
+    retiring(ctx, payment).run().await.map(|_| ())
 }
 
 /// Use an accepted quote's money before requesting an advance. The

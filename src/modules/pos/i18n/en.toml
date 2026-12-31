@@ -22,6 +22,7 @@
 "pos.action.finish_without_stock" = "Finish without changing stock"
 "pos.field.reversed_at" = "Reversed at"
 "pos.field.reversal_finished_at" = "Finished at"
+"pos.field.stock_skipped_by" = "Finished without changing stock by"
 "pos.field.goods_already_back" = "Goods already returned"
 "pos.metric.sales" = "Sales today"
 "pos.metric.gross" = "Taken today"

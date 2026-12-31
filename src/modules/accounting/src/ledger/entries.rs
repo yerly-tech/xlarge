@@ -10,22 +10,62 @@ use xlarge_platform::page::{Cursor, Listing, Page};
 use crate::model::{Entry, LedgerKind, NewEntry};
 
 use super::{
-    Draft, DraftLine, EntryRow, a_day, entry_fields, scope, statement_fields, tidy, who_wrote,
+    Draft, DraftLine, ENTRY_FIELDS, EntryRow, a_day, scope, statement_fields, tidy, who_wrote,
     write,
 };
+
+// A correlated subquery for each entry scans the whole journal, even
+// when returning one new posting. A bound list uses journal_entry_reverses.
+const ORIGINALS: &str = "LET $entries = array::map($ids, |$id| type::record('journal_entry', $id))";
+
+fn reversal_query() -> String {
+    format!(
+        "SELECT id, record::id(reverses) AS original, number FROM journal_entry
+             WHERE reverses IN $entries AND (ledger ?? 'VUK') = (reverses.ledger ?? 'VUK')
+             {READ_AND} ORDER BY id"
+    )
+}
+
+async fn reversals(handle: &Handle, rows: &mut [EntryRow]) -> Result<()> {
+    if rows.is_empty() {
+        return Ok(());
+    }
+    #[derive(SurrealValue)]
+    struct Reversal {
+        original: String,
+        number: String,
+    }
+    let (open, companies) = scope(handle);
+    let ids = rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>();
+    let reversed: Vec<Reversal> = handle
+        .company_read()
+        .conn()
+        .query(format!("{ORIGINALS}; {}", reversal_query()))
+        .bind(("ids", ids))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(1)?;
+    for row in rows {
+        row.reversed_by = reversed
+            .iter()
+            .find(|r| r.original == row.id)
+            .map(|r| r.number.clone());
+    }
+    Ok(())
+}
 
 pub(super) async fn entry_in_ledger(
     handle: &Handle,
     id: &str,
     ledger: LedgerKind,
 ) -> Result<Entry> {
-    let fields = entry_fields();
     let (open, companies) = scope(handle);
     let mut response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT {fields} FROM type::record('journal_entry', $id)
+            "SELECT {ENTRY_FIELDS} FROM type::record('journal_entry', $id)
              WHERE {READ_IN} AND (ledger ?? 'VUK') = $ledger"
         ))
         .bind(("id", id.trim().to_string()))
@@ -37,18 +77,18 @@ pub(super) async fn entry_in_ledger(
     let found: Option<EntryRow> = response.take(0).map_err(AppError::from)?;
     let mut found =
         found.ok_or_else(|| AppError::not_found("accounting.no_such_entry").on_field("id"))?;
+    reversals(handle, std::slice::from_mut(&mut found)).await?;
     found.created_by = who_wrote(handle, &found.created_by).await;
     Ok(found.into())
 }
 
 pub(super) async fn entry_for_reversal(handle: &Handle, id: &str) -> Result<Entry> {
-    let fields = entry_fields();
     let (open, companies) = scope(handle);
     let mut response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT {fields} FROM type::record('journal_entry', $id) WHERE {READ_IN}"
+            "SELECT {ENTRY_FIELDS} FROM type::record('journal_entry', $id) WHERE {READ_IN}"
         ))
         .bind(("id", id.trim().to_string()))
         .bind(("xl_open", open))
@@ -58,6 +98,7 @@ pub(super) async fn entry_for_reversal(handle: &Handle, id: &str) -> Result<Entr
     let found: Option<EntryRow> = response.take(0).map_err(AppError::from)?;
     let mut found =
         found.ok_or_else(|| AppError::not_found("accounting.no_such_entry").on_field("id"))?;
+    reversals(handle, std::slice::from_mut(&mut found)).await?;
     found.created_by = who_wrote(handle, &found.created_by).await;
     Ok(found.into())
 }
@@ -107,7 +148,7 @@ pub async fn entries_page_in_ledger(
         handle,
         xlarge_platform::page::Source {
             table: "journal_entry",
-            fields: entry_fields(),
+            fields: ENTRY_FIELDS,
             order_by: "id",
             sort_key: xlarge_platform::page::SortKey::Id,
             newest_first: true,
@@ -119,6 +160,7 @@ pub async fn entries_page_in_ledger(
     )
     .await?;
     let mut rows = listing.rows;
+    reversals(handle, &mut rows).await?;
     for row in &mut rows {
         row.created_by = who_wrote(handle, &row.created_by).await;
     }
@@ -355,4 +397,33 @@ pub async fn add_simple_entry(ctx: &Ctx, input: crate::model::SimpleEntry) -> Re
         },
     )
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xlarge_platform::db::{Db, TenantId};
+
+    #[tokio::test]
+    async fn an_entry_and_a_page_find_reversals_by_index() -> Result<()> {
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        crate::migrate(&handle).await?;
+        for ids in [vec!["first"], vec!["first", "second"]] {
+            let plan: Option<String> = handle
+                .conn()
+                .query(format!("{ORIGINALS}; EXPLAIN {}", reversal_query()))
+                .bind(("ids", ids))
+                .bind(("xl_open", true))
+                .bind(("xl_companies", Vec::<String>::new()))
+                .await?
+                .take(1)?;
+            let plan = plan.unwrap();
+            assert!(
+                plan.contains("journal_entry_reverses") && !plan.contains("TableScan"),
+                "{plan}"
+            );
+        }
+        Ok(())
+    }
 }

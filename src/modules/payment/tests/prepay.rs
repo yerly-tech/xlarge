@@ -716,3 +716,78 @@ async fn two_paid_provider_orders_on_one_quote_give_one_advance() -> Result<()> 
     assert_eq!(invoices::get(&h, &bills[0]).await?.payments.len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_trial_quote_lists_the_amount_kept() -> Result<()> {
+    let (_db, h, ctx, sent) = sent_quote(None).await?;
+    h.guarded(
+        "CREATE payment_transaction:trial SET provider='demo', document_kind='quote',
+        document_id=$quote, amount_kurus=100000, currency='TRY', link='trial', state='done',
+        unrecorded='payment.quote_waiting'",
+    )
+    .bind("quote", sent.row.id)
+    .run()
+    .await?;
+    engine::refund(&ctx, "trial", 20000).await?;
+    let listed = engine::look_at(&ctx).await?;
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].amount, d("800"));
+    engine::dealt_with(&ctx, &listed[0].order).await?;
+    assert_eq!(engine::dealt(&ctx).await?[0].amount, d("800"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_quote_transfer_credits_only_the_rest_once() -> Result<()> {
+    let (_db, h, ctx, sent) = sent_quote(None).await?;
+    let quote = sent.row.id;
+    h.guarded(
+        "CREATE payment_transaction:paid SET provider='transfer', document_kind='quote',
+        document_id=$quote, amount_kurus=120000, currency='TRY', link='paid', state='done',
+        unrecorded='payment.quote_review'",
+    )
+    .bind("quote", &quote)
+    .run()
+    .await?;
+    engine::refund(&ctx, "paid", 40000).await?;
+    actions::accept(
+        &ctx,
+        At {
+            id: quote.clone(),
+            version: sent.row.version,
+        },
+    )
+    .await?;
+    let order = orders::from_quote(&ctx, xlarge_module_sales::model::ById { id: quote }).await?;
+    assert!(
+        xlarge_platform::db::stopped_after(
+            |body| body.contains("document_kind = 'order', document_id = $order"),
+            engine::take_order(&ctx, &order.row.id, 80000, "TRY"),
+        )
+        .await
+        .is_none()
+    );
+    engine::paytr_ask(&ctx).await?;
+    for _ in 0..2 {
+        let payment = engine::take_order(&ctx, &order.row.id, 80000, "TRY").await?;
+        assert_eq!(payment.id, "paid");
+        assert_eq!(payment.refunded_kurus, 40000);
+        engine::paytr_ask(&ctx).await?;
+    }
+    assert!(engine::look_at(&ctx).await?.is_empty());
+    let bills: Vec<String> = h
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM invoice")
+        .await?
+        .take(0)?;
+    assert_eq!(bills.len(), 1);
+    let bill = invoices::get(&h, &bills[0]).await?;
+    assert_eq!(bill.gross, d("800"));
+    assert_eq!(bill.open, Decimal::ZERO);
+    assert_eq!(bill.payments.len(), 1);
+    assert_eq!(
+        invoices::from_order(&ctx, &order.row.id).await?.gross,
+        d("200.01")
+    );
+    Ok(())
+}

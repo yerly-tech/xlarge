@@ -868,8 +868,7 @@ async fn an_empty_order_still_opens_while_its_advance_is_due() {
     assert!(order["lines"].as_array().unwrap().is_empty());
 }
 
-#[tokio::test]
-async fn edited_lines_keep_the_current_advance_instructions() {
+async fn waiting_advance() -> (Fixture, String, String) {
     let s = ready().await;
     s.sells().await;
     let o = s.owner().await;
@@ -881,6 +880,106 @@ async fn edited_lines_keep_the_current_advance_instructions() {
     )
     .await;
     let id = an_order_with_a_prepayment(&s, &o).await;
+    (s, o, id)
+}
+
+#[tokio::test]
+async fn a_refused_request_does_not_fail_a_saved_line() {
+    let (s, o, id) = waiting_advance().await;
+    read_only(&s, "invoice", true).await;
+    done(
+        &s,
+        &o,
+        "sales.add_order_line",
+        json!({"id":id,"description":"More","qty":"1","unitPrice":"100","vatCode":"KDV20"}),
+    )
+    .await;
+    assert_eq!(counted(&s, "SELECT id FROM sales_order_line").await, 2);
+    assert_eq!(
+        counted(
+            &s,
+            "SELECT id FROM payment_transaction WHERE state='pending'"
+        )
+        .await,
+        1
+    );
+    let order = done(&s, &o, "sales.order", json!({"id":id})).await;
+    let message = order["instructions"]
+        .as_str()
+        .expect("why the request was not replaced");
+    assert_eq!(
+        message,
+        xlarge_platform::i18n::say_from(
+            xlarge_module_payment::dictionary,
+            "en",
+            "payment.advance_read_only",
+            &[],
+        )
+    );
+    assert!(!message.is_empty() && !message.contains("36 TRY") && !message.contains("TR42"));
+}
+
+#[tokio::test]
+async fn currency_changes_retire_the_old_transfer() {
+    let (s, o, id) = waiting_advance().await;
+    let order = done(&s, &o, "sales.order", json!({"id":id})).await;
+    let old = rows(
+        &s,
+        "SELECT record::id(id) AS id FROM payment_transaction WHERE state='pending'",
+    )
+    .await;
+    let changed = done(
+        &s,
+        &o,
+        "sales.update_order",
+        json!({"id":id,"version":order["version"],"currency":"EUR"}),
+    )
+    .await;
+    assert!(
+        !changed["instructions"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("TRY")
+    );
+    assert_eq!(
+        counted(
+            &s,
+            "SELECT id FROM payment_transaction WHERE currency='TRY' AND state='pending'"
+        )
+        .await,
+        0
+    );
+    let owner = Ctx::open(&s.db, &s.files, "acme", &o).await.unwrap();
+    engine::confirm(&owner, old[0]["id"].as_str().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(engine::look_at(&owner).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn loyalty_reprices_an_open_advance() {
+    let (s, o, id) = waiting_advance().await;
+    a_code(&s, &o).await;
+    done(
+        &s,
+        &o,
+        "loyalty.apply",
+        json!({"code":"WELCOME10","documentKind":"order","document":id}),
+    )
+    .await;
+    assert_eq!(
+        rows(
+            &s,
+            "SELECT amount_kurus FROM payment_transaction WHERE state='pending'"
+        )
+        .await,
+        [json!({"amount_kurus":3240})]
+    );
+}
+
+#[tokio::test]
+async fn edited_lines_keep_the_current_advance_instructions() {
+    let (s, o, id) = waiting_advance().await;
     let order = done(&s, &o, "sales.order", json!({"id":id})).await;
     let line = &order["lines"][0];
     let edited = done(

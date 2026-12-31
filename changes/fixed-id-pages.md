@@ -1,0 +1,1 @@
+- Lists ordered by record ID can stop reading once they have enough rows for a page and know whether another page follows.

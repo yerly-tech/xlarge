@@ -342,7 +342,7 @@ pub async fn return_move(
 }
 
 /// The first customer place, which goods sold go to and come back from.
-async fn customer_place(handle: &Handle) -> Result<String> {
+pub async fn customer_place(handle: &Handle) -> Result<String> {
     crate::actions::first_outside(handle, "customer")
         .await?
         .ok_or_else(|| AppError::new("stock.no_customer_place"))
@@ -435,8 +435,8 @@ pub(super) async fn outward_moves(
 
 /// The goods of a counter sale undone, each as [`unsell`] moves it, handed
 /// back unwritten as [`sale_moves`] does: the till runs them in the one
-/// transaction that reverses the sale. They come back together, so a shelf's
-/// rule about what it takes is asked of the shelf as it stands before them.
+/// transaction that reverses the sale. An empty-only shelf is checked before
+/// the first return. A single-product shelf also counts earlier returns.
 pub async fn unsell_moves(
     handle: &Handle,
     by: &str,

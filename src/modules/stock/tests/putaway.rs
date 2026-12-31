@@ -286,3 +286,166 @@ async fn a_category_rule_sends_a_product_that_has_no_rule_of_its_own() -> Result
     assert_eq!(on_hand(&world, "ACID", "CHEM").await?, Decimal::ZERO);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_mixed_package_cannot_fill_a_single_product_shelf() -> Result<()> {
+    use xlarge_module_stock::packages::{self, NewPackage, PackLine};
+    let world = world().await?;
+    let h = &world.handle;
+    shelf(&world, "BIN").await?;
+    let category = putaway::add_storage_category(
+        h,
+        NewStorageCategory {
+            name: "Strict".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    putaway::set_storage(h, "BIN", &category.id).await?;
+    putaway::set_allow_new(h, &category.id, "same").await?;
+    let mut lines = Vec::new();
+    for sku in ["ACID", "BASE"] {
+        routes::receive_in(h, &world.keeper, sku, d("1"), "2026-10-02").await?;
+        lines.push(PackLine {
+            sku: sku.into(),
+            lot: None,
+            qty: d("1"),
+        });
+    }
+    packages::pack(
+        h,
+        NewPackage {
+            code: "MIX".into(),
+            package_type: None,
+            location: "STOCK".into(),
+            lines,
+        },
+    )
+    .await?;
+    let moved = packages::move_package(h, &world.keeper, "MIX", "BIN", "2026-10-02").await;
+    assert_eq!(moved.unwrap_err().code, "stock.shelf_same_product");
+    assert_eq!(packages::package(h, "MIX").await?.location, "STOCK");
+    assert_eq!(on_hand(&world, "ACID", "BIN").await?, Decimal::ZERO);
+    Ok(())
+}
+
+/// A shelf that takes goods only while empty takes all of what is put on it
+/// together, and nothing after.
+#[tokio::test]
+async fn an_empty_shelf_takes_a_whole_package_and_then_nothing() -> Result<()> {
+    use xlarge_module_stock::packages::{self, NewPackage, PackLine};
+    let world = world().await?;
+    let h = &world.handle;
+    shelf(&world, "BIN").await?;
+    let category = NewStorageCategory {
+        name: "Alone".into(),
+        max_qty: None,
+    };
+    let category = putaway::add_storage_category(h, category).await?;
+    putaway::set_storage(h, "BIN", &category.id).await?;
+    putaway::set_allow_new(h, &category.id, "empty").await?;
+    for code in ["TWO", "LATE"] {
+        let mut lines = Vec::new();
+        for sku in ["ACID", "BASE"] {
+            routes::receive_in(h, &world.keeper, sku, d("1"), "2026-10-02").await?;
+            lines.push(PackLine {
+                sku: sku.into(),
+                lot: None,
+                qty: d("1"),
+            });
+        }
+        let package = NewPackage {
+            code: code.into(),
+            package_type: None,
+            location: "STOCK".into(),
+            lines,
+        };
+        packages::pack(h, package).await?;
+    }
+    packages::move_package(h, &world.keeper, "TWO", "BIN", "2026-10-02").await?;
+    for sku in ["ACID", "BASE"] {
+        assert_eq!(on_hand(&world, sku, "BIN").await?, d("1"), "{sku}");
+    }
+    let late = packages::move_package(h, &world.keeper, "LATE", "BIN", "2026-10-02").await;
+    assert_eq!(late.unwrap_err().code, "stock.shelf_not_empty");
+    assert_eq!(on_hand(&world, "ACID", "BIN").await?, d("1"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn competing_arrivals_share_the_shelf() -> Result<()> {
+    for rule in ["same", "empty"] {
+        let world = world().await?;
+        let h = &world.handle;
+        shelf(&world, "BIN").await?;
+        let category = category_of(&world, "Strict", "10").await?;
+        putaway::set_storage(h, "BIN", &category).await?;
+        putaway::set_allow_new(h, &category, rule).await?;
+        for sku in ["ACID", "BASE"] {
+            routes::receive_in(h, &world.keeper, sku, d("1"), "2026-10-02").await?;
+        }
+        let (acid, base) = tokio::join!(move_to(&world, "ACID", "1"), move_to(&world, "BASE", "1"));
+        assert_ne!(acid.is_ok(), base.is_ok(), "{rule}: {acid:?}, {base:?}");
+        let refused = acid.err().or(base.err()).expect("one refusal");
+        assert_eq!(
+            refused.code,
+            if rule == "same" {
+                "stock.shelf_same_product"
+            } else {
+                "stock.shelf_not_empty"
+            }
+        );
+        assert_eq!(
+            on_hand(&world, "ACID", "BIN").await? + on_hand(&world, "BASE", "BIN").await?,
+            d("1")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pallet_moves_as_one_or_stays_put() -> Result<()> {
+    use xlarge_module_stock::packages::{self, NewPackage, PackLine};
+    let world = world().await?;
+    let h = &world.handle;
+    let day = "2026-10-02";
+    shelf(&world, "BIN").await?;
+    let category = category_of(&world, "Strict", "10").await?;
+    putaway::set_storage(h, "BIN", &category).await?;
+    for (code, sku) in [("PALLET", "ACID"), ("BOX", "BASE")] {
+        routes::receive_in(h, &world.keeper, sku, d("1"), day).await?;
+        packages::pack(
+            h,
+            NewPackage {
+                code: code.into(),
+                package_type: None,
+                location: "STOCK".into(),
+                lines: vec![PackLine {
+                    sku: sku.into(),
+                    lot: None,
+                    qty: d("1"),
+                }],
+            },
+        )
+        .await?;
+    }
+    packages::nest(h, &world.keeper, "BOX", "PALLET", day).await?;
+    putaway::set_allow_new(h, &category, "same").await?;
+    let err = packages::move_package(h, &world.keeper, "PALLET", "BIN", day)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, "stock.shelf_same_product");
+    for code in ["PALLET", "BOX"] {
+        assert_eq!(packages::package(h, code).await?.location, "STOCK");
+    }
+    assert_eq!(on_hand(&world, "ACID", "BIN").await?, Decimal::ZERO);
+    putaway::set_allow_new(h, &category, "empty").await?;
+    packages::move_package(h, &world.keeper, "PALLET", "BIN", day).await?;
+    for code in ["PALLET", "BOX"] {
+        assert_eq!(packages::package(h, code).await?.location, "BIN");
+    }
+    for sku in ["ACID", "BASE"] {
+        assert_eq!(on_hand(&world, sku, "BIN").await?, d("1"));
+    }
+    Ok(())
+}

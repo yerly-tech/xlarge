@@ -316,7 +316,7 @@ pub(crate) async fn row(handle: &Handle, id: &str) -> Result<InvoiceRow> {
         .company_read()
         .conn()
         .query(format!(
-            "SELECT {FIELDS} FROM type::record('invoice', $id) WHERE {READ_IN}"
+            "SELECT {FIELDS} FROM invoice WHERE id = type::record('invoice', $id) AND {READ_IN}"
         ))
         .bind(("id", id.trim().to_string()))
         .bind(("xl_open", open))
@@ -346,7 +346,7 @@ pub(crate) async fn company_of(handle: &Handle, id: &str) -> Result<String> {
         .conn()
         .query(format!(
             "SELECT VALUE record::id(company ?? type::record('company', 'the')) \
-             FROM type::record('invoice', $id) WHERE {READ_IN}"
+             FROM invoice WHERE id = type::record('invoice', $id) AND {READ_IN}"
         ))
         .bind(("id", id.trim().to_string()))
         .bind(("xl_open", open))

@@ -1,0 +1,1 @@
+- A payment reported under review after its page expired is checked again.

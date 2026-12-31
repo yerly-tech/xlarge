@@ -1,0 +1,1 @@
+- Reserving an order counts deliveries made while checking stock, including deliveries of kits.

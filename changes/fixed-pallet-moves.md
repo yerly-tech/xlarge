@@ -1,0 +1,1 @@
+- A pallet and all its boxes move together. A refused move leaves them all in place.

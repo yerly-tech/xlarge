@@ -257,6 +257,9 @@ pub async fn apply(ctx: &Ctx, input: Apply) -> Result<Applied> {
                 err
             }
         })?;
+    if kind == "order" {
+        xlarge_module_sales::published::refresh_advance(ctx, &input.document).await;
+    }
     let after = gross_of(ctx, &kind, &input.document)
         .await?
         .ok_or_else(|| AppError::not_found("loyalty.no_such_document").on_field("document"))?;

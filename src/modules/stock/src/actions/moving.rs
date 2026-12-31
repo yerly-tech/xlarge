@@ -199,7 +199,6 @@ pub(crate) async fn move_stock_booked(
         qty,
         unit,
     } = named(handle, &input).await?;
-    crate::putaway::shelf_allows(handle, &to, &product).await?;
     let writer = company::write_company(handle, None)?;
     let restricted = handle.company_scope().restricted;
     let (out_id, in_id) = (ids::new_id(), ids::new_id());
@@ -216,7 +215,9 @@ pub(crate) async fn move_stock_booked(
     let write = || {
         handle
             .guarded(format!(
-                "{body}
+                "LET $going = [type::record('stock_location', $to_id)];
+             {FILLED}
+             {body}
              RETURN SELECT {MOVE_FIELDS} FROM stock_move
                     WHERE product = $product ORDER BY at DESC LIMIT 2;"
             ))
@@ -295,6 +296,27 @@ async fn lines_of(handle: &Handle, out_id: &str, in_id: &str) -> Result<Vec<Move
     Ok(lines)
 }
 
+/// The shelves this write goes to that take goods only while empty, and hold
+/// some before its first move: read once, ahead of [`move_body`].
+pub(crate) const FILLED: &str = "LET $strict = (SELECT VALUE id FROM stock_location
+             WHERE id IN $going AND storage_category.allow_new = 'empty');
+         LET $filled = IF array::len($strict) = 0 { [] } ELSE {
+             (SELECT VALUE location FROM stock_on_hand WHERE location IN $strict AND qty > 0dec)
+         };";
+
+/// Check an arrival or a whole load before dispatch. Goods in transit
+/// have to reach their destination even if the shelf changes on the way.
+pub(crate) const SHELF_RULE: &str = r#"IF $to IN $filled {
+             THROW '{"code":"stock.shelf_not_empty","field":"to"}'
+         };
+         IF (SELECT VALUE storage_category.allow_new FROM stock_location WHERE id = $to)[0] = 'same' {
+             LET $held = SELECT VALUE product FROM stock_on_hand
+                 WHERE location = $to AND qty > 0dec;
+             IF array::len(array::distinct(array::concat($held, $incoming))) > 1 {
+                 THROW '{"code":"stock.shelf_same_product","field":"to"}'
+             };
+         };"#;
+
 /// The statements that write one move: its two lines, the guard's checks about
 /// the pair, and what the books are owed. Every per-move value is a parameter
 /// (`$product_id`, `$qty`, ...), so `move_stock` binds them and
@@ -322,6 +344,13 @@ fn move_body(books: &str) -> String {
              -- as a third receipt.
              LET $from_is_a_shelf = (SELECT VALUE kind FROM $from)[0] = 'internal';
              LET $to_is_a_shelf = (SELECT VALUE kind FROM $to)[0] = 'internal';
+             -- Whether a shelf was empty is asked of it as it stood before this
+             -- write ($filled), so what is put there together fits together.
+             -- Earlier moves of the write do count for the one product.
+             IF $to_is_a_shelf {{
+                 LET $incoming = [$product];
+                 {SHELF_RULE}
+             }};
              -- Two internal shelves of two companies do not move goods
              -- between them (spec 189). An intercompany sale is the way.
              -- A customer or supplier place can sit on Ana depo and still
@@ -442,7 +471,6 @@ pub(crate) async fn prepared(
         qty,
         unit,
     } = named(handle, &input).await?;
-    crate::putaway::shelf_allows(handle, &to, &product).await?;
     let books_reference = input
         .reference
         .as_deref()
@@ -476,7 +504,9 @@ pub(crate) fn return_moves_statement() -> String {
 
 fn each_move(reference: &'static str, books_reference: &'static str) -> String {
     format!(
-        "FOR $m IN $moves {{
+        "LET $going = $moves.map(|$m| type::record('stock_location', $m.to_id));
+         {FILLED}
+         FOR $m IN $moves {{
              LET $product_id = $m.product_id;
              LET $variant_id = $m.variant_id;
              LET $lot_id = $m.lot_id;

@@ -70,6 +70,8 @@ const SALE_FIELDS: &str = "record::id(id) AS id, code, local_code, record::id(ti
      IF table = NONE THEN NONE ELSE table.name END AS table_name, \
      reason, created_at, completed_at, completed_on, reversed_at, \
      reversal_finish.at AS reversal_finished_at, \
+     reversal_finish.by.name ?? fn::named(reversal_finish.by) AS stock_skipped_by, \
+     reversal_finish.skipped AS stock_skipped, \
      reversal_finish.goods_already_back AS goods_already_back, version, \
      record::id(company ?? type::record('company', 'the')) AS company";
 
