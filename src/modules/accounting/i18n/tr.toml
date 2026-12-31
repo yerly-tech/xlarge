@@ -374,7 +374,7 @@
 "accounting.field.until" = "Tarihine kadar"
 "accounting.field.granted_by" = "Veren"
 "accounting.example.person" = "defter@ornek.com"
-"accounting.example.until" = "2026-12-31"
+"accounting.example.until" = "2030-12-31"
 "accounting.example.journal" = "general"
 "accounting.bad_journal" = "Beş yevmiyeden birini yazın: satış, alış, banka, kasa veya genel."
 "accounting.the_owner_grants" = "Kilit istisnasını yalnız sahip verir."
