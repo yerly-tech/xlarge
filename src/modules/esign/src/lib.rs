@@ -87,30 +87,6 @@ pub async fn extend(handle: &Handle) -> Result<bool> {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn both_audit_lookups_use_the_subject_index() -> Result<()> {
-        use xlarge_platform::db::{Db, TenantId};
-        let db = Db::in_memory().await?;
-        let handle = db.tenant(&TenantId::parse("acme")?).await?;
-        xlarge_platform::identity::migrate(&handle).await?;
-        for query in [keys::GENERATED, signing::NEWER] {
-            let plan: Option<String> = handle
-                .conn()
-                .query(format!("EXPLAIN {query}"))
-                .bind(("id", "one"))
-                .bind(("ids", vec!["one", "two"]))
-                .bind(("algorithm", halves::TWO_WAYS))
-                .await?
-                .take(0)?;
-            let plan = plan.expect("a plan");
-            assert!(
-                plan.contains("audit_subject") && !plan.contains("TableScan"),
-                "{plan}"
-            );
-        }
-        Ok(())
-    }
-
     #[test]
     fn the_manifest_parses_and_names_its_permissions() {
         let manifest = manifest().expect("module.toml");

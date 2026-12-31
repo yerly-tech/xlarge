@@ -22,10 +22,6 @@ use crate::model::Published;
 
 /// The key every workspace had before a signature named its own.
 pub(crate) const FROM_BEFORE: &str = "the";
-pub(crate) const GENERATED: &str = "SELECT VALUE subject_id FROM audit WITH INDEX audit_subject
-         WHERE subject_kind = 'signing_key' AND subject_id = $id
-           AND action = 'esign.generate_key' AND after.id = $id
-           AND after.algorithm = $algorithm LIMIT 1";
 
 const FIELDS: &str = "record::id(id) AS id, public_key, private_sealed, key_id, algorithm";
 
@@ -229,15 +225,11 @@ async fn create(ctx: &Ctx, was: Option<&str>) -> Result<Published> {
 /// The workspace is the database containing the chain. Its current name
 /// and its current sealing key may both have changed since a takeout.
 pub(crate) async fn generated_here(handle: &Handle, id: &str) -> Result<bool> {
-    let mut found = handle
-        .conn()
-        .query(GENERATED)
-        .bind(("id", id.to_owned()))
-        .bind(("algorithm", halves::TWO_WAYS))
-        .await
-        .map_err(AppError::from)?;
-    let entry: Option<String> = found.take(0).map_err(AppError::from)?;
-    Ok(entry.is_some())
+    let entries = audit::changes_for(handle, "esign.generate_key", "signing_key", &[id]).await?;
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| entry.after)
+        .any(|after| after["id"] == id && after["algorithm"] == halves::TWO_WAYS))
 }
 
 async fn every(handle: &Handle) -> Result<Vec<Key>> {

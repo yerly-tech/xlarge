@@ -26,10 +26,6 @@ use crate::model::{Checked, Filter, Published, Sign, Signature};
 /// The digest a signature records. One from before does not name it.
 const SHA256: &str = "sha256";
 
-pub(crate) const NEWER: &str = "SELECT VALUE subject_id FROM audit WITH INDEX audit_subject
-         WHERE subject_kind = 'signature' AND subject_id IN $ids
-           AND action = 'esign.sign' AND after.key != NONE";
-
 /// Old rows lack all three fields. Never fill a missing field in a new
 /// row and then check it as if that value had been stored.
 const FIELDS: &str = "record::id(id) AS id, record::id(company) AS company, \
@@ -423,7 +419,7 @@ async fn classify_old(handle: &Handle, rows: &mut [Signature]) -> Result<Option<
     let ids: Vec<_> = rows
         .iter()
         .filter(|row| row.ways == "one")
-        .map(|row| row.id.clone())
+        .map(|row| row.id.as_str())
         .collect();
     if ids.is_empty() {
         return Ok(None);
@@ -431,13 +427,12 @@ async fn classify_old(handle: &Handle, rows: &mut [Signature]) -> Result<Option<
     let key = keys::one(handle, keys::FROM_BEFORE)
         .await?
         .filter(|key| key.algorithm == halves::BEFORE && halves::old_public_key(&key.public_key));
-    let mut found = handle
-        .conn()
-        .query(NEWER)
-        .bind(("ids", ids))
-        .await
-        .map_err(AppError::from)?;
-    let newer: Vec<String> = found.take(0).map_err(AppError::from)?;
+    let newer: std::collections::HashSet<_> =
+        audit::changes_for(handle, "esign.sign", "signature", &ids)
+            .await?
+            .into_iter()
+            .filter_map(|entry| entry.after?.get("key").map(|_| entry.subject_id))
+            .collect();
     for row in rows.iter_mut().filter(|row| row.ways == "one") {
         if key.is_none() || newer.contains(&row.id) || !halves::is_from_before(&row.signature) {
             row.ways = "invalid".into();
