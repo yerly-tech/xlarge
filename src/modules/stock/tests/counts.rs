@@ -1717,15 +1717,28 @@ async fn sent_goods_count_before_the_next_departure() -> Result<()> {
         let error = transfers::send(&keeper, &second).await.unwrap_err();
         assert_eq!(error.code, code);
         assert_eq!(error.field.as_deref(), Some("to"));
-        assert_eq!(
-            xlarge_platform::i18n::say_from(
-                xlarge_module_stock::dictionary,
+        // turkish-on-purpose: Check the exact advice in all three languages.
+        for (language, advice) in [
+            (
                 "en",
-                &error.code,
-                &[]
+                "A transfer is on its way to this shelf. Choose another shelf.",
             ),
-            "A transfer is on its way to this shelf. Receive it first or choose another shelf."
-        );
+            ("tr", "Bu rafa ürün geliyor. Başka bir raf seçin."),
+            (
+                "de",
+                "Eine Umlagerung zu diesem Regal ist unterwegs. Wählen Sie ein anderes Regal.",
+            ),
+        ] {
+            assert_eq!(
+                xlarge_platform::i18n::say_from(
+                    xlarge_module_stock::dictionary,
+                    language,
+                    &error.code,
+                    &[]
+                ),
+                advice
+            );
+        }
         assert!(error.params.is_empty());
         assert!(transfers::transfer(&h, &second).await?.draft);
         assert_eq!(
@@ -1832,6 +1845,22 @@ async fn rule_changes_share_the_departure_guard() -> Result<()> {
     transfers::send(&keeper, &first).await?;
     let sent = marked().await?;
     assert_ne!(assigned, sent, "even a mixed shelf can become restricted");
+    // Dispatch also wrote one category slot. The rule must overwrite
+    // that exact slot, whichever one dispatch picked.
+    let category_marks = || async {
+        let marks: Vec<chrono::DateTime<chrono::Utc>> = h
+            .conn()
+            .query(
+                "SELECT VALUE at FROM stock_shelf_guard
+                WHERE record::id(id)[0] = type::record('stock_storage_category', $category)",
+            )
+            .bind(("category", cat.id.clone()))
+            .await?
+            .take(0)?;
+        Ok::<_, AppError>(marks)
+    };
+    let sent_marks = category_marks().await?;
+    assert_eq!(sent_marks.len(), 1);
     let retry = xlarge_platform::clock::Clock::fixed("2026-12-31T09:00:00Z").expect("retry time");
     xlarge_platform::db::conflict_once(
         &db,
@@ -1841,9 +1870,10 @@ async fn rule_changes_share_the_departure_guard() -> Result<()> {
     )
     .await?;
     assert_eq!(h.now(), retry.now());
-    assert_ne!(
-        sent,
-        marked().await?,
+    let changed = category_marks().await?;
+    assert_eq!(changed.len(), 128);
+    assert!(
+        !changed.contains(&sent_marks[0]),
         "the rule and departure touch the same guard"
     );
     let fourth = to_lab(&keeper, "ACID").await?;
@@ -1917,5 +1947,50 @@ async fn putaway_skips_occupied_and_awaited_shelves() -> Result<()> {
     routes::receive_in(&h, by, "BASE", d("1"), "2026-10-02").await?;
     assert_eq!(on_hand(&h, "BASE", "STOCK").await?, d("11"));
     assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ZERO);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_pending_count_must_still_fit_at_approval() -> Result<()> {
+    use xlarge_module_stock::putaway::{self, NewStorageCategory};
+    let (_db, h, keeper, manager) = ready().await?;
+    let cat = putaway::add_storage_category(
+        &h,
+        NewStorageCategory {
+            name: "New rule".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    actions::ask_to_adjust(
+        &keeper,
+        Moving {
+            sku: "BASE".into(),
+            lot: None,
+            from: "COUNT".into(),
+            to: "LAB".into(),
+            qty: Decimal::ONE,
+            unit: None,
+            value: None,
+            reference: None,
+        },
+    )
+    .await?;
+    putaway::set_storage(&h, "LAB", &cat.id).await?;
+    moving(&keeper, "receipt", "ACID", "SUPPLIER", "LAB", "1").await?;
+    for (rule, code) in [
+        ("same", "stock.shelf_same_product"),
+        ("empty", "stock.shelf_not_empty"),
+    ] {
+        putaway::set_allow_new(&h, &cat.id, rule).await?;
+        assert_eq!(
+            approve_everything(&h, &manager).await.unwrap_err().code,
+            code
+        );
+        assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ZERO);
+    }
+    putaway::set_allow_new(&h, &cat.id, "mixed").await?;
+    assert_eq!(approve_everything(&h, &manager).await?, 1);
+    assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ONE);
     Ok(())
 }

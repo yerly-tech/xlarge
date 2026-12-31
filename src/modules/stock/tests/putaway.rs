@@ -486,3 +486,185 @@ async fn putaway_counts_earlier_lines_in_the_picking() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn twenty_mixed_receipts_spread_the_writes() -> Result<()> {
+    use xlarge_module_stock::published::{Receiving, receipt_move};
+    let world = world().await?;
+    let h = &world.handle;
+    let mut writes = Vec::new();
+    for n in 0..20 {
+        let sku = format!("GOOD-{n}");
+        xlarge_module_products::actions::create(
+            h,
+            NewRecord {
+                sku: sku.clone(),
+                name: sku.clone(),
+                barcode: None,
+                customs_code: None,
+                unit: "KG".into(),
+                kind: Some("stocked".into()),
+            },
+        )
+        .await?;
+        let receipt = receipt_move(
+            h,
+            &world.keeper,
+            Receiving {
+                sku,
+                lot: None,
+                produced_on: None,
+                expires_on: None,
+                to: "STOCK".into(),
+                qty: Decimal::ONE,
+                unit: None,
+                value: Decimal::ONE,
+                reference: format!("R-{n}"),
+                rate: None,
+                variant: None,
+            },
+            "2026-10-02",
+            "the",
+        )
+        .await?;
+        let mut write = h.guarded(receipt.statement);
+        for (key, value) in receipt.binds {
+            write = write.bind(key, value);
+        }
+        writes.push(write);
+    }
+    let start = std::time::Instant::now();
+    let results = futures::future::join_all(writes.into_iter().map(|write| write.run())).await;
+    eprintln!("20 receipts in {:?}", start.elapsed());
+    for result in results {
+        result?;
+    }
+    for n in 0..20 {
+        assert_eq!(
+            on_hand(&world, &format!("GOOD-{n}"), "STOCK").await?,
+            Decimal::ONE
+        );
+    }
+    let guards: Vec<i64> = h
+        .conn()
+        .query("SELECT VALUE count() FROM stock_shelf_guard GROUP ALL")
+        .await?
+        .take(0)?;
+    assert!(guards[0] > 1, "unrelated receipts all wrote one key");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_thousand_shelves_change_rule_during_receipts() -> Result<()> {
+    let world = world().await?;
+    let h = &world.handle;
+    let cat = category_of(&world, "Large", "100").await?;
+    putaway::set_storage(h, "STOCK", &cat).await?;
+    h.guarded(
+        "FOR $n IN $numbers {
+        CREATE stock_location SET kind='internal', code='BIN-' + <string>$n,
+            name='Bin', storage_category=type::record('stock_storage_category',$cat);
+    }",
+    )
+    .bind("numbers", (1..1000).collect::<Vec<_>>())
+    .bind("cat", &cat)
+    .run()
+    .await?;
+    let receive = || routes::receive_in(h, &world.keeper, "ACID", Decimal::ONE, "2026-10-02");
+    let (rule, first, second) = tokio::join!(
+        putaway::set_allow_new(h, &cat, "same"),
+        receive(),
+        receive()
+    );
+    first?;
+    second?;
+    let count = |rule: &'static str| async move {
+        let result: Vec<i64> = h.conn().query(
+            "SELECT VALUE count() FROM stock_location WHERE storage_category.allow_new = $rule GROUP ALL"
+        ).bind(("rule",rule)).await?.take(0)?;
+        Ok::<_, xlarge_platform::error::AppError>(result)
+    };
+    if let Err(err) = rule {
+        assert_eq!(err.code, "db.busy");
+        assert_eq!(count("mixed").await?, [1000]);
+        putaway::set_allow_new(h, &cat, "same").await?;
+    }
+    assert_eq!(count("same").await?, [1000]);
+    // Force the busy path midway through a second rule change. Even the
+    // first shelves must still see the previous rule.
+    h.conn()
+        .query(
+            r#"DEFINE EVENT OVERWRITE busy_slot ON TABLE stock_shelf_guard
+        WHEN record::id($after.id)[1] = 63 THEN { THROW '{"code":"db.busy"}' }"#,
+        )
+        .await?
+        .check()?;
+    let refused = putaway::set_allow_new(h, &cat, "mixed").await.unwrap_err();
+    assert_eq!(refused.code, "db.busy");
+    assert_eq!(count("same").await?, [1000]);
+    h.conn()
+        .query("REMOVE EVENT busy_slot ON TABLE stock_shelf_guard")
+        .await?
+        .check()?;
+    assert_eq!(on_hand(&world, "ACID", "STOCK").await?, d("2"));
+    assert_eq!(
+        routes::receive_in(h, &world.keeper, "BASE", Decimal::ONE, "2026-10-02")
+            .await
+            .unwrap_err()
+            .code,
+        "stock.shelf_same_product"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn old_shelf_guards_upgrade_once_and_cover_a_new_restriction() -> Result<()> {
+    let world = world().await?;
+    let h = &world.handle;
+    let cat = category_of(&world, "Old", "100").await?;
+    let receive = |sku| routes::receive_in(h, &world.keeper, sku, Decimal::ONE, "2026-10-02");
+    receive("ACID").await?;
+    h.conn()
+        .query(
+            "DELETE stock_shelf_guard;
+         LET $s = (SELECT VALUE id FROM stock_location WHERE code='STOCK')[0];
+         CREATE type::record('stock_shelf_guard',record::id($s)) SET at=time::now();
+         UPDATE _schema_version:stock SET version=60, fingerprint=NONE;",
+        )
+        .await?
+        .check()?;
+    assert!(xlarge_module_stock::migrate(h).await?);
+    assert!(!xlarge_module_stock::migrate(h).await?);
+    let marks = || async {
+        let times: Vec<chrono::DateTime<chrono::Utc>> = h
+            .conn()
+            .query("SELECT VALUE at FROM stock_shelf_guard")
+            .await?
+            .take(0)?;
+        Ok::<_, xlarge_platform::error::AppError>(times)
+    };
+    assert_eq!(marks().await?.len(), 1);
+    receive("ACID").await?;
+    let mixed = marks().await?;
+    assert_eq!(mixed.len(), 2);
+    putaway::set_storage(h, "STOCK", &cat).await?;
+    let assigned = marks().await?;
+    assert!(mixed.iter().all(|m| !assigned.contains(m)));
+    receive("ACID").await?;
+    let arrival = marks().await?;
+    let changed: Vec<_> = arrival.iter().filter(|m| !assigned.contains(m)).collect();
+    assert_eq!(changed.len(), 2, "one shelf slot and one category slot");
+    putaway::set_allow_new(h, &cat, "same").await?;
+    let restricted = marks().await?;
+    assert_eq!(
+        changed.iter().filter(|m| !restricted.contains(m)).count(),
+        1,
+        "the rule must overwrite the mixed arrival's category slot"
+    );
+    assert_eq!(
+        receive("BASE").await.unwrap_err().code,
+        "stock.shelf_same_product"
+    );
+    assert_eq!(on_hand(&world, "ACID", "STOCK").await?, d("3"));
+    Ok(())
+}

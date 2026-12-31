@@ -99,8 +99,10 @@ DEFINE FIELD OVERWRITE created_at ON stock_location TYPE datetime
     DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON stock_location TYPE int DEFAULT 1;
 
--- One key per shelf. Dispatch and arrival contend here without
--- changing the version of the shelf a person is editing.
+-- A shelf assignment writes all 128 slots for that shelf. A shared rule
+-- change writes all 128 for the category, regardless of its shelf count.
+-- Record ids include the table, so the two sets cannot overlap. The old
+-- single key remains the meeting point for restricted arrivals and sends.
 DEFINE TABLE OVERWRITE stock_shelf_guard SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE at ON stock_shelf_guard TYPE datetime;
 
@@ -466,12 +468,47 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
                 + $short + ',"lot":"' + fn::json_text($after.lot.code) + '"}}'
         };
 
-        -- Two products have separate balances. Write the shelf guard so a
-        -- concurrent arrival retries its shelf check against the new stock.
-        -- Even goods already on their way must take part in this write.
-        -- A mixed shelf can become restricted during this write.
+        -- Even an unrestricted arrival must collide with an assignment or
+        -- rule change. A random slot spreads unrelated writes, even for
+        -- product ids with a common prefix. Restricted arrivals also take
+        -- the same shelf key as dispatch, regardless of product.
         IF $after.qty > 0dec AND $after.location.kind = 'internal' {
-            UPSERT type::record('stock_shelf_guard', record::id($after.location)) SET at = time::now();
+            LET $shelf = $after.location;
+            LET $category = $shelf.storage_category;
+            LET $slot = rand::int(0, 127);
+            IF $category != NONE {
+                UPSERT type::record('stock_shelf_guard', [$category, $slot]) SET at = time::now();
+            };
+            LET $rule = $category.allow_new;
+            -- Approval writes a single line directly, sometimes days after
+            -- the request. Check it here, against this company's shelf and
+            -- transfers. Grouped moves check the whole delivery together.
+            IF $rule IN ['empty', 'same'] AND $after.reason IN ['adjustment', 'issue'] {
+                IF $place_company != $after.company {
+                    THROW '{"code":"stock.other_company","field":"to"}'
+                };
+                LET $sent = SELECT VALUE id FROM stock_transfer
+                    WHERE to_location = $shelf AND state = 'sent'
+                      AND (company ?? company:the) = $place_company;
+                IF array::len($sent) > 0 AND ($rule = 'empty' OR array::len(
+                    SELECT VALUE id FROM stock_transfer_line
+                    WHERE transfer IN $sent AND product != $after.product LIMIT 1
+                ) > 0) {
+                    THROW '{"code":"stock.shelf_in_transit","field":"to"}'
+                };
+                IF array::len(SELECT VALUE id FROM stock_on_hand
+                    WHERE location = $shelf AND qty > 0dec
+                      AND (location.warehouse.company ?? company:the) = $place_company
+                      AND ($rule = 'empty' OR product != $after.product) LIMIT 1) > 0 {
+                    IF $rule = 'empty' {
+                        THROW '{"code":"stock.shelf_not_empty","field":"to"}'
+                    };
+                    THROW '{"code":"stock.shelf_same_product","field":"to"}'
+                };
+            };
+            LET $key = IF $rule IN ['empty', 'same']
+                       THEN record::id($shelf) ELSE [$shelf, $slot] END;
+            UPSERT type::record('stock_shelf_guard', $key) SET at = time::now();
         };
 
         -- An expired lot is not issued to work, and the exemption belongs to
@@ -892,6 +929,10 @@ DEFINE EVENT OVERWRITE stock_transfer_claims_shelf ON TABLE stock_transfer
     WHEN $after.state = 'sent' AND $before.state != 'sent'
     THEN {
         UPSERT type::record('stock_shelf_guard', record::id($after.to_location)) SET at = time::now();
+        LET $category = $after.to_location.storage_category;
+        IF $category != NONE {
+            UPSERT type::record('stock_shelf_guard', [$category, rand::int(0, 127)]) SET at = time::now();
+        };
     };
 DEFINE FIELD OVERWRITE by ON stock_transfer TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE at ON stock_transfer TYPE datetime DEFAULT time::now() READONLY;
@@ -1680,14 +1721,17 @@ DEFINE INDEX OVERWRITE stock_location_storage ON stock_location FIELDS storage_c
 DEFINE EVENT OVERWRITE stock_rule_claims_shelves ON TABLE stock_storage_category
     WHEN $event = "UPDATE" AND $before.allow_new != $after.allow_new
     THEN {
-        FOR $shelf IN (SELECT VALUE id FROM stock_location WHERE storage_category = $after.id) {
-            UPSERT type::record('stock_shelf_guard', record::id($shelf)) SET at = time::now();
+        FOR $slot IN 0..128 {
+            UPSERT type::record('stock_shelf_guard', [$after.id, $slot]) SET at = time::now();
         };
     };
 DEFINE EVENT OVERWRITE stock_shelf_changes_category ON TABLE stock_location
     WHEN $event = "UPDATE" AND $before.storage_category != $after.storage_category
     THEN {
         UPSERT type::record('stock_shelf_guard', record::id($after.id)) SET at = time::now();
+        FOR $slot IN 0..128 {
+            UPSERT type::record('stock_shelf_guard', [$after.id, $slot]) SET at = time::now();
+        };
     };
 
 -- recompute

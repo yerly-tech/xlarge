@@ -1,1 +1,1 @@
-- Putaway skips shelves that cannot accept a delivery. A transfer on its way reserves space, and a refusal tells the keeper to receive it first or choose another shelf. Changing a shelf rule takes effect between transfers.
+- Putaway skips shelves that cannot accept a delivery. A transfer on its way reserves space, and a refusal tells the keeper to choose another shelf. Changing a shelf rule takes effect between transfers.
