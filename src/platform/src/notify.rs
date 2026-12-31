@@ -172,18 +172,21 @@ pub async fn roles_to_tell(handle: &Handle, company: &str, roles: &[Role]) -> Re
     let mut response = handle
         .conn()
         .query(
-            "RETURN IF array::len(SELECT VALUE id FROM company LIMIT 2) < 2 THEN NONE ELSE
-                 array::distinct(SELECT VALUE user.role FROM company_member
-                     WHERE company = type::record('company', $company)
-                       AND user.state = 'active') END",
+            "RETURN array::len(SELECT VALUE id FROM company LIMIT 2) > 1;
+             RETURN array::distinct(SELECT VALUE user.role FROM company_member
+                 WHERE company = type::record('company', $company)
+                   AND user.state = 'active')",
         )
         .bind(("company", company.to_string()))
         .await
         .map_err(AppError::from)?;
-    let held: Option<Vec<String>> = response.take(0).map_err(AppError::from)?;
-    let Some(held) = held else {
+    let several: Option<bool> = response.take(0).map_err(AppError::from)?;
+    if several != Some(true) {
         return Ok(roles.to_vec());
-    };
+    }
+    // Asked for as a list: a company whose people all have one role answers
+    // with a list of one.
+    let held: Vec<String> = response.take(1).map_err(AppError::from)?;
     let held: Vec<Role> = held.iter().filter_map(|role| role.parse().ok()).collect();
     let mut to_the_owner = false;
     Ok(roles
