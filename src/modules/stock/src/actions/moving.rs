@@ -212,11 +212,13 @@ pub(crate) async fn move_stock_booked(
         .unwrap_or(&input.sku)
         .to_string();
 
+    let (open, companies) = company::bound(handle);
+    let loads = shelf_loads();
     let write = || {
         handle
             .guarded(format!(
                 "LET $going = [type::record('stock_location', $to_id)];
-             {FILLED}
+             {loads}
              {body}
              RETURN SELECT {MOVE_FIELDS} FROM stock_move
                     WHERE product = $product ORDER BY at DESC LIMIT 2;"
@@ -246,6 +248,8 @@ pub(crate) async fn move_stock_booked(
             .bind("books_day", on_day)
             .bind("books_reference", &books_reference)
             .bind("books_partner", Option::<String>::None)
+            .bind("xl_open", open)
+            .bind("xl_companies", &companies)
             .bind("writer", &writer)
             .bind("restricted", restricted)
             .run()
@@ -296,23 +300,34 @@ async fn lines_of(handle: &Handle, out_id: &str, in_id: &str) -> Result<Vec<Move
     Ok(lines)
 }
 
-/// The shelves this write goes to that take goods only while empty, and hold
-/// some before its first move: read once, ahead of [`move_body`].
-pub(crate) const FILLED: &str = "LET $strict = (SELECT VALUE id FROM stock_location
-             WHERE id IN $going AND storage_category.allow_new = 'empty');
-         LET $filled = IF array::len($strict) = 0 { [] } ELSE {
-             (SELECT VALUE location FROM stock_on_hand WHERE location IN $strict AND qty > 0dec)
-         };";
+/// Read loads in the caller's companies once, before the first move.
+/// A delivery may put several lines on a shelf that started empty.
+pub(crate) fn shelf_loads() -> String {
+    format!(
+        "LET $strict = (SELECT id, storage_category.allow_new AS rule FROM stock_location
+             WHERE id IN $going AND storage_category.allow_new IN ['empty', 'same']);
+         LET $loads = IF array::len($strict) = 0 {{ [] }} ELSE {{
+             (SELECT id, to_location FROM stock_transfer
+              WHERE to_location IN $strict.id AND state = 'sent' {READ_AND})
+         }};
+         LET $empty = $strict.filter(|$shelf| $shelf.rule = 'empty').map(|$shelf| $shelf.id);
+         LET $filled = IF array::len($empty) = 0 {{ [] }} ELSE {{
+             (SELECT VALUE location FROM stock_on_hand WHERE location IN $empty AND qty > 0dec)
+         }};"
+    )
+}
 
 /// Check an arrival or a whole load before dispatch. Goods in transit
 /// have to reach their destination even if the shelf changes on the way.
-pub(crate) const SHELF_RULE: &str = r#"IF $to IN $filled {
+pub(crate) const SHELF_RULE: &str = r#"LET $sent = $loads.filter(|$load| $load.to_location = $to).map(|$load| $load.id);
+         IF $to IN $filled OR ($to IN $empty AND array::len($sent) > 0) {
              THROW '{"code":"stock.shelf_not_empty","field":"to"}'
          };
          IF (SELECT VALUE storage_category.allow_new FROM stock_location WHERE id = $to)[0] = 'same' {
              LET $held = SELECT VALUE product FROM stock_on_hand
                  WHERE location = $to AND qty > 0dec;
-             IF array::len(array::distinct(array::concat($held, $incoming))) > 1 {
+             LET $expected = SELECT VALUE product FROM stock_transfer_line WHERE transfer IN $sent;
+             IF array::len(array::distinct(array::concat($held, $expected, $incoming))) > 1 {
                  THROW '{"code":"stock.shelf_same_product","field":"to"}'
              };
          };"#;
@@ -503,9 +518,10 @@ pub(crate) fn return_moves_statement() -> String {
 }
 
 fn each_move(reference: &'static str, books_reference: &'static str) -> String {
+    let loads = shelf_loads();
     format!(
         "LET $going = $moves.map(|$m| type::record('stock_location', $m.to_id));
-         {FILLED}
+         {loads}
          FOR $m IN $moves {{
              LET $product_id = $m.product_id;
              LET $variant_id = $m.variant_id;
@@ -538,7 +554,7 @@ pub(crate) fn move_binds(
 ) -> Result<Vec<(&'static str, serde_json::Value)>> {
     let writer = company::write_company(handle, None)?;
     let restricted = handle.company_scope().restricted;
-    Ok(vec![
+    let mut binds = vec![
         ("by", by.into()),
         ("on_day", on_day.into()),
         ("delivery_cost", books::kind::DELIVERY_COST.into()),
@@ -547,7 +563,9 @@ pub(crate) fn move_binds(
         ("books_partner", serde_json::Value::Null),
         ("writer", serde_json::json!(writer)),
         ("restricted", restricted.into()),
-    ])
+    ];
+    company::extend_binds(handle, &mut binds);
+    Ok(binds)
 }
 
 pub async fn moves(handle: &Handle, page: Page) -> Result<Listing<Move>> {

@@ -227,6 +227,11 @@ impl Kept {
                              currency = $unsaid_currency, provider = 'iyzico',
                              document_kind = $unsaid_kind, document_id = $line.document,
                              company = $kept[0], link = $line.link, unrecorded = $line.why;
+                     }} ELSE {{
+                         UPDATE type::record('payment_transaction', $line.id) SET
+                             unrecorded = $line.why, version += 1
+                         WHERE provider = 'iyzico' AND state = 'failed' AND dealt_at = NONE
+                             AND unrecorded != $line.why {READ_AND};
                      }};
                  }};
                  FOR $line IN $said {{
@@ -550,29 +555,6 @@ async fn marked(
     went(row.beside(write, beside)).await
 }
 
-/// Whether a person has closed the line of this page.
-async fn seen_to(ctx: &Ctx, row: &Kept, token: &str) -> Result<bool> {
-    let Some(line) = row.line_of(token) else {
-        return Ok(false);
-    };
-    let (open, companies) = bound(ctx.handle());
-    let mut found = ctx
-        .handle()
-        .company_read()
-        .conn()
-        .query(format!(
-            "SELECT VALUE record::id(id) FROM type::record('payment_transaction', $line)
-             WHERE dealt_at != NONE {READ_AND}"
-        ))
-        .bind(("line", line))
-        .bind(("xl_open", open))
-        .bind(("xl_companies", companies))
-        .await
-        .map_err(AppError::from)?;
-    let found: Vec<String> = found.take(0).map_err(AppError::from)?;
-    Ok(!found.is_empty())
-}
-
 async fn taken_in(ctx: &Ctx, id: &str, token: &str, answer: &Retrieved, by: By) -> Result<Heard> {
     for _ in 0..TRIES {
         let row = found(ctx, id).await?;
@@ -595,7 +577,7 @@ async fn taken_in(ctx: &Ctx, id: &str, token: &str, answer: &Retrieved, by: By) 
         } else if row.state == "pending" || closed_cart {
             // A person saw to this one by hand while iyzico had not said: what
             // comes now is theirs to look at too.
-            let late = closed_cart || row.dealt || seen_to(ctx, &row, token).await?;
+            let late = closed_cart || row.dealt;
             done(ctx, &row, token, number, late, by).await?
         } else if row.state == "failed" {
             apart(ctx, &row, token, answer, LATE, by).await?
@@ -621,27 +603,36 @@ async fn done(
     by: By,
 ) -> Result<Option<Did>> {
     let now = ctx.now().timestamp();
-    let given = !late && delivers(&row.document_kind);
+    let given = delivers(&row.document_kind);
     let pages = row.with(now, token, |page| {
         page.said = "paid".to_string();
         page.asks = 0;
         page.next = given.then_some(now);
         page.unnoted = by == By::Door;
     });
+    let mut late_pages = pages.clone();
+    if let Some(page) = late_pages.iter_mut().find(|page| page.token == token) {
+        page.next = None;
+    }
     let beside = Beside {
         said: row.line_of(token).into_iter().collect(),
         ..Beside::default()
     };
     let (open, companies) = bound(ctx.handle());
+    // Clearing the line below writes the same record as a concurrent
+    // closure. A retry reads the decision again before scheduling delivery.
     let write = ctx
         .handle()
         .guarded(format!(
-            "LET $kept = (UPDATE type::record('payment_transaction', $id) SET
+            "LET $late = $closed OR IF $page_line = NONE THEN false ELSE
+                 (SELECT VALUE dealt_at FROM type::record('payment_transaction', $page_line)
+                  WHERE {READ_IN})[0] != NONE END;
+             LET $kept = (UPDATE type::record('payment_transaction', $id) SET
                  state = 'done', provider_payment_id = $number, done_on = $day,
-                 provider_ref = $page_token ?? NONE, checkout_page = NONE,
-                 unrecorded = $unrecorded ?? NONE, dealt_at = NONE, dealt_by = NONE,
+                 provider_ref = IF $late THEN NONE ELSE $page_token END, checkout_page = NONE,
+                 unrecorded = IF $late THEN $late_reason ELSE $unrecorded ?? NONE END, dealt_at = NONE, dealt_by = NONE,
                  advance_due = IF document_kind = 'order' AND !$late THEN true ELSE NONE END,
-                 pages = $pages, version = version + 1
+                 pages = IF $late THEN $late_pages ELSE $pages END, version = version + 1
              WHERE version = $version{READ_AND}
              RETURN VALUE company ?? type::record('company', 'the'));
              {STILL}"
@@ -652,20 +643,30 @@ async fn done(
         .bind("version", row.version)
         .bind("number", number)
         .bind("day", ctx.today().to_string())
-        .bind("page_token", (!late).then_some(token))
+        .bind("page_token", token)
         .bind(
             "unrecorded",
             match row.document_kind.as_str() {
-                _ if late => Some(LATE),
                 "event" => Some(NO_SEAT_YET),
                 "event_booth" => Some(NO_BOOTH_YET),
                 _ => None,
             },
         )
-        .bind("late", late)
+        .bind("page_line", row.line_of(token))
+        .bind("closed", late)
+        .bind("late_reason", LATE)
+        .bind("late_pages", late_pages)
         .bind("pages", pages);
-    let did = if late { Did::Unplaced } else { Did::Paid };
-    Ok(went(row.beside(write, &beside)).await?.then_some(did))
+    let write = row.beside(write, &beside).and("RETURN $late");
+    match write.run().await {
+        Ok(mut result) => Ok(Some(if result.answer::<Option<bool>>()? == Some(true) {
+            Did::Unplaced
+        } else {
+            Did::Paid
+        })),
+        Err(err) if err.code == "payment.stale" => Ok(None),
+        Err(err) => Err(err),
+    }
 }
 
 /// Money this payment cannot take, in a line of its own with why: what was
@@ -1027,4 +1028,106 @@ async fn due(ctx: &Ctx) -> Result<Vec<(String, String)>> {
     due.sort();
     due.truncate(MOST_AT_ONCE);
     Ok(due.into_iter().map(|(_, id, token)| (id, token)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use xlarge_platform::{
+        db::{Db, TenantId},
+        files::Store,
+        identity, tenant,
+    };
+
+    async fn unanswered() -> Result<Ctx> {
+        let db = Db::in_memory().await?;
+        tenant::create(
+            &db,
+            tenant::NewTenant {
+                key: "acme".into(),
+                name: "Acme".into(),
+                timezone: None,
+                base_currency: None,
+                state: None,
+            },
+        )
+        .await?;
+        let h = db.tenant(&TenantId::parse("acme")?).await?;
+        identity::migrate(&h).await?;
+        crate::migrate(&h).await?;
+        let ctx = Ctx::system(&db, &Store::in_memory(), "acme").await?;
+        let company = xlarge_platform::company::write_company(&h, None)?;
+        h.guarded(
+            "CREATE payment_transaction:seat SET company=type::record('company',$company), provider='iyzico', document_kind='event',
+            document_id='seat', link='seat', amount_kurus=1000, currency='TRY',
+            pages=[{token:'page',until:1,next:1,asks:10,said:'open',unnoted:false}]",
+        )
+        .bind("company", company)
+        .run()
+        .await?;
+        turned(&ctx, "seat", "page", "unanswered").await?;
+        assert_eq!(
+            found(&ctx, "seatq0").await?.unrecorded.as_deref(),
+            Some(NOT_SAID)
+        );
+        Ok(ctx)
+    }
+
+    async fn close(ctx: &Ctx) -> Result<()> {
+        let (open, companies) = bound(ctx.handle());
+        ctx.handle()
+            .guarded(format!(
+                "UPDATE payment_transaction:seatq0 SET dealt_at=time::now(),
+                dealt_by=app_user:owner, version+=1 WHERE {READ_IN}"
+            ))
+            .bind("xl_open", open)
+            .bind("xl_companies", companies)
+            .run()
+            .await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_late_review_reopens_only_a_cleared_line() -> Result<()> {
+        for closed in [false, true] {
+            let ctx = unanswered().await?;
+            if closed {
+                close(&ctx).await?;
+            }
+            turned(&ctx, "seat", "page", "open").await?;
+            if !closed {
+                assert!(found(&ctx, "seatq0").await?.unrecorded.is_none());
+            }
+            remember(&ctx, "seat", "page", Did::Review).await?;
+            let (open, companies) = bound(ctx.handle());
+            ctx.handle()
+                .guarded(format!("UPDATE payment_transaction:seat SET pages[0].next=1, version+=1 WHERE {READ_IN}"))
+                .bind("xl_open", open)
+                .bind("xl_companies", companies)
+                .run()
+                .await?;
+            turned(&ctx, "seat", "page", "review").await?;
+            let line = found(&ctx, "seatq0").await?;
+            assert_eq!(line.dealt, closed);
+            assert_eq!(
+                line.unrecorded.as_deref(),
+                Some(if closed { NOT_SAID } else { IN_REVIEW })
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn closing_a_page_between_read_and_write_prevents_delivery() -> Result<()> {
+        let ctx = unanswered().await?;
+        let row = found(&ctx, "seat").await?;
+        close(&ctx).await?;
+        let did = done(&ctx, &row, "page", "paid", false, By::Action).await?;
+        assert_eq!(did, Some(Did::Unplaced));
+        let paid = found(&ctx, "seat").await?;
+        assert_eq!(paid.unrecorded.as_deref(), Some(LATE));
+        assert_eq!(paid.page("page").unwrap().next, None);
+        assert!(found(&ctx, "seatq0").await?.dealt);
+        Ok(())
+    }
 }

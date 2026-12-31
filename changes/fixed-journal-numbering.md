@@ -1,0 +1,1 @@
+- Journal postings check the counter again before marking numbering complete. The seal check finds the last entry from the links when the saved seal is missing.

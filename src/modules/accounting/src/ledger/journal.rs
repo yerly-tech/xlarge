@@ -46,6 +46,13 @@ pub(crate) struct Draft {
     pub lines: Vec<DraftLine>,
 }
 
+/// What the recovery scan saw before the posting transaction began.
+#[derive(Serialize)]
+pub(super) struct Recovery {
+    prefix: String,
+    entries: usize,
+}
+
 /// The company's own series for this journal and ledger. The first company and
 /// VUK keep the keys the books already count on. TFRS/IFRS counts independently.
 pub(super) async fn the_series(
@@ -53,7 +60,7 @@ pub(super) async fn the_series(
     journal: &str,
     company: &str,
     ledger: LedgerKind,
-) -> Result<String> {
+) -> Result<(String, Option<Recovery>)> {
     let (base, prefix) = series_of(journal);
     let company = company::write_company(handle, Some(company))?;
     let company_key = company::series_key(base, &company);
@@ -85,7 +92,7 @@ pub(super) async fn the_series(
         .await?
         .take(0)?;
     if recovered.as_deref() == Some(&current.prefix) && !current.period.is_empty() {
-        return Ok(key);
+        return Ok((key, None));
     }
     let numbers: Vec<String> = handle
         .conn()
@@ -118,7 +125,13 @@ pub(super) async fn the_series(
             series::advance_to_in_period(handle, &key, year, highest).await?;
         }
     }
-    Ok(key)
+    Ok((
+        key,
+        Some(Recovery {
+            prefix: current.prefix,
+            entries: numbers.len(),
+        }),
+    ))
 }
 
 // Run after taking the number, inside the same guarded transaction. The
@@ -130,7 +143,13 @@ pub(super) fn write_company_and_head(
 ) -> Result<(String, &'static str)> {
     let company = company::write_company(handle, requested)?;
     let previous = "
-    LET $head = (SELECT VALUE head FROM type::record('journal_watermark', [$company, $ledger, $journal]))[0];
+    LET $mark = (SELECT head, numbered FROM type::record('journal_watermark', [$company, $ledger, $journal]))[0];
+    LET $counted = $mark.numbered = $series_row.prefix OR ($recovery != NONE
+        AND $recovery.prefix = $series_row.prefix
+        AND $recovery.entries = ((SELECT VALUE count() FROM journal_entry
+            WHERE journal = $journal AND company = type::record('company', $company)
+              AND (ledger ?? 'VUK') = $ledger GROUP ALL)[0] ?? 0));
+    LET $head = $mark.head;
     LET $seal_previous = IF $head != NONE THEN $head ELSE {
         LET $links = (SELECT seal, seal_previous FROM journal_entry
             WHERE journal = $journal AND company = type::record('company', $company)
@@ -140,8 +159,13 @@ pub(super) fn write_company_and_head(
     Ok((company, previous))
 }
 
-// A successful write through the counter proves the prefix is current.
-pub(super) const NUMBERED: &str = "UPDATE type::record('journal_watermark', [$company, $ledger, $journal]) SET numbered = $series_row.prefix";
+// The insert clears numbered. Restore it only if it was current when
+// this transaction began, or the scan still covers every earlier entry.
+// Entries cannot be deleted. A concurrent insert writes this same watermark.
+pub(super) const NUMBERED: &str = "
+    IF $counted {
+        UPDATE type::record('journal_watermark', [$company, $ledger, $journal]) SET numbered = $series_row.prefix
+    }";
 
 /// Whether a month is closed.
 pub async fn closed(handle: &Handle, period: &str) -> Result<bool> {
@@ -259,8 +283,9 @@ async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
         "general".into()
     };
     let (company, previous) = write_company_and_head(handle, draft.company.as_deref())?;
-    let key = the_series(handle, &journal, &company, LedgerKind::VUK).await?;
-    let mirror_key = the_series(handle, &journal, &company, LedgerKind::TfrsIfrs).await?;
+    let (key, recovery) = the_series(handle, &journal, &company, LedgerKind::VUK).await?;
+    let (mirror_key, mirror_recovery) =
+        the_series(handle, &journal, &company, LedgerKind::TfrsIfrs).await?;
     let take = series::taking(&key, &draft.day[..4], "number")?;
     let mirror_take = series::taking(&mirror_key, &draft.day[..4], "mirror_number")?;
     let id = ids::new_id();
@@ -297,6 +322,7 @@ async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
              {NUMBERED};
              {mirror_take}
              LET $ledger = 'TFRS_IFRS';
+             LET $recovery = $mirror_recovery;
              {previous}
              LET $mirror_seal = crypto::sha256($seal_previous + '|' + $mirror_number + '|'
                  + $day + '|' + $journal + '|' + $seal_amount + '|' + $description);
@@ -334,6 +360,8 @@ async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
         })
         .collect::<Vec<_>>();
     let binds = vec![
+        ("recovery", serde_json::json!(recovery)),
+        ("mirror_recovery", serde_json::json!(mirror_recovery)),
         ("company", serde_json::json!(company)),
         ("seal_amount", serde_json::json!(seal_amount)),
         ("id", serde_json::json!(id)),

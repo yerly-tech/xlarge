@@ -1,0 +1,1 @@
+- When an advance request no longer matches the order, the seller sees how to replace it and the customer sees when to wait.

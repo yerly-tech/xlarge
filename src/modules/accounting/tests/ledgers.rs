@@ -1003,3 +1003,43 @@ async fn simultaneous_posts_extend_both_recovered_heads_across_years() -> Result
     assert_eq!(report.checked, 4);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_counter_invalidated_during_posting_stays_due_for_recovery() -> Result<()> {
+    let world = ready().await?;
+    ledger::add_entry(&world.ctx, hand("first")).await?;
+    let db = world.handle.conn();
+    // Simulate a late mirror clearing the mark after the preliminary read.
+    db.query("DEFINE EVENT invalidate ON TABLE number_series WHEN $event = 'UPDATE' AND $after.next > $before.next THEN {
+        UPDATE journal_watermark SET numbered = NONE;
+    }").await?.check()?;
+    ledger::add_entry(&world.ctx, hand("next")).await?;
+    let marks: Vec<String> = db
+        .query("SELECT VALUE numbered FROM journal_watermark WHERE numbered != NONE")
+        .await?
+        .take(0)?;
+    assert!(marks.is_empty(), "{marks:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_head_still_checks_the_last_number_against_the_links() -> Result<()> {
+    let world = ready().await?;
+    ledger::add_entry(&world.ctx, hand("first")).await?;
+    let db = world.handle.conn();
+    db.query("DELETE journal_watermark").await?.check()?;
+    assert!(checked_general(&world).await?.ok);
+    let last = ledger::add_entry(&world.ctx, hand("last")).await?;
+    db.query(
+        "UPDATE journal_watermark SET head = NONE;
+        REMOVE EVENT journal_entry_is_kept ON journal_entry;
+        DELETE journal_entry WHERE ledger = 'TFRS_IFRS' AND number = $number",
+    )
+    .bind(("number", last.number.clone()))
+    .await?
+    .check()?;
+    let report = checked_general(&world).await?;
+    assert!(!report.ok);
+    assert_eq!(report.broken, Some(last.number));
+    Ok(())
+}

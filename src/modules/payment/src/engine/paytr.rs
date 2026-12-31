@@ -1406,7 +1406,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
         .handle()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS order, payment.amount_kurus AS amount_kurus,
+            "SELECT record::id(id) AS order, payment.amount_kurus - (payment.refunded_kurus ?? 0) AS amount_kurus,
                     payment.currency AS currency, test, unplaced, refused_notice, trouble,
                     {RETURNED} AS returned,
                     state != 'open' OR returned_at != NONE AS over, created_at, id
@@ -1498,16 +1498,16 @@ pub async fn dealt(ctx: &Ctx) -> Result<Vec<Dealt>> {
         .handle()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS order, payment.amount_kurus ?? 0 AS amount_kurus,
+            "SELECT record::id(id) AS order, dealt_kurus ?? (payment.amount_kurus - (payment.refunded_kurus ?? 0)) ?? 0 AS amount_kurus,
                     payment.currency ?? 'TRY' AS currency, test, unplaced, refused_notice,
-                    {RETURNED} AS returned, true AS over, created_at, fn::named(dealt_by) AS dealt_by, dealt_at
+                    {RETURNED} AS returned, true AS over, created_at, dealt_by.name ?? fn::named(dealt_by) AS dealt_by, dealt_at
              FROM payment_try
              WHERE dealt_at != NONE AND {THROUGH_PAYMENT}
                    AND (({RETURNED}) != NONE OR unplaced != NONE OR refused_notice != NONE)
              ORDER BY dealt_at DESC LIMIT {MOST_LISTED};
-             SELECT ({REVIEW_ID}) AS order, amount_kurus - refunded_kurus AS amount_kurus, currency,
+             SELECT ({REVIEW_ID}) AS order, dealt_kurus ?? (amount_kurus - refunded_kurus) AS amount_kurus, currency,
                     test ?? false AS test, unrecorded, true AS over, created_at,
-                    fn::named(dealt_by) AS dealt_by, dealt_at
+                    dealt_by.name ?? fn::named(dealt_by) AS dealt_by, dealt_at
              FROM payment_transaction WHERE dealt_at != NONE {READ_AND}
              ORDER BY dealt_at DESC LIMIT {MOST_LISTED};
              SELECT record::id(id) AS order, amount_kurus, currency, false AS test,
@@ -1593,6 +1593,7 @@ pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
         .handle()
         .guarded(format!(
             "LET $orders = (UPDATE type::record('payment_try', $order) SET
+                 dealt_kurus = payment.amount_kurus - (payment.refunded_kurus ?? 0),
                  dealt_at = <datetime>$now, dealt_by = type::record('app_user', $by)
              WHERE dealt_at = NONE AND {THROUGH_PAYMENT}
                    AND (returned_at != NONE
@@ -1602,6 +1603,7 @@ pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
                  state = 'lapsed', holds = NONE, page = NONE
              WHERE state = 'open' AND id IN $orders;
              LET $payments = (UPDATE payment_transaction SET
+                 dealt_kurus = amount_kurus - refunded_kurus,
                  dealt_at = <datetime>$now, dealt_by = type::record('app_user', $by),
                  version = version + 1
              WHERE {REVIEWABLE} AND dealt_at = NONE AND unrecorded != NONE

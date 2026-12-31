@@ -110,7 +110,7 @@ async fn write_ledger_adjustment(
     let (company, previous) = write_company_and_head(handle, Some(&draft.company))?;
     let year = &draft.day[..4];
     let _one_at_a_time = series::hold(handle).await;
-    let key = the_series(handle, &journal, &company, draft.ledger).await?;
+    let (key, recovery) = the_series(handle, &journal, &company, draft.ledger).await?;
     let take = series::taking(&key, year, "number")?;
     let id = ids::new_id();
     let period = draft.day[..7].to_string();
@@ -151,6 +151,7 @@ async fn write_ledger_adjustment(
                  created_at = <datetime> $created_at, seal = $seal, seal_previous = $seal_previous;
              {NUMBERED};"
         ))
+        .bind("recovery", recovery)
         .bind("company", company)
         .bind("seal_amount", seal_amount)
         .bind("id", id.clone())

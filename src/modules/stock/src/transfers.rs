@@ -23,7 +23,7 @@ use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::{ids, series};
 
 use crate::actions::{
-    FILLED, SHELF_RULE, location_by_code, lot_by_code, place_warehouse, product_named,
+    SHELF_RULE, location_by_code, lot_by_code, place_warehouse, product_named, shelf_loads,
 };
 
 /// The transfer series: TRF-2026-0001, counted again each year.
@@ -385,6 +385,7 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
     let transit = location_by_code(handle, TRANSIT, "to")
         .await
         .map_err(|_| AppError::new("stock.no_transit_place"))?;
+    let loads = shelf_loads();
     // Out of where the goods are, into where they go next.
     let (out_of, into) = if to_state == "sent" {
         ("from", "transit")
@@ -412,7 +413,7 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
              }};
              IF $state = 'sent' {{
                  LET $going = [$to];
-                 {FILLED}
+                 {loads}
                  LET $incoming = $lines.map(|$line| type::record('product', $line.product));
                  {SHELF_RULE}
              }};

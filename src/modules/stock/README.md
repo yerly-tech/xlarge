@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 58 |
+| Schema version | 59 |
 
 ## What it holds
 
@@ -283,9 +283,9 @@ receipt was headed. A product rule wins over a category rule. A shelf that
 cannot take the quantity is skipped, and with nowhere that fits the goods
 stay where the route sent them (spec 181). A shelf restricted to one product
 checks every line of a package, including when it starts empty. A shelf that
-must be empty takes a whole delivery at once. Arrivals on either kind of
-shelf write its version so a competing delivery checks again. A warehouse
-transfer checks the destination before sending. Goods already in transit
+must be empty takes a whole delivery at once. Both rules count goods already
+on their way to the shelf. Sending a transfer and receiving goods write
+the same guard without changing the shelf's edit version. Goods already in transit
 can always be received if the shelf fills up.
 
 A shelf's **removal** strategy, or the product category's `stock_removal` which

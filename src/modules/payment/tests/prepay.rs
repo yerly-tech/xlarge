@@ -791,3 +791,38 @@ async fn a_quote_transfer_credits_only_the_rest_once() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_refund_after_closure_keeps_the_amount_and_reason_seen() -> Result<()> {
+    let (_db, h, ctx, sent) = sent_quote(None).await?;
+    h.guarded(
+        "CREATE payment_transaction:trial SET provider='demo', document_kind='quote',
+        document_id=$quote, amount_kurus=100000, currency='TRY', link='trial', state='done',
+        unrecorded='payment.quote_waiting'",
+    )
+    .bind("quote", sent.row.id)
+    .run()
+    .await?;
+    engine::refund(&ctx, "trial", 20000).await?;
+    engine::dealt_with(&ctx, "trial").await?;
+    let before = engine::dealt(&ctx).await?;
+    engine::refund(&ctx, "trial", 80000).await?;
+    let history = engine::dealt(&ctx).await?;
+    assert_eq!(history[0].amount, d("800"));
+    assert_eq!(history[0].why, before[0].why);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_closure_keeps_its_balance_across_an_upgrade() -> Result<()> {
+    let (_db, h, ctx, sent) = sent_quote(None).await?;
+    h.guarded("CREATE payment_transaction:prior SET provider='demo', document_kind='quote',
+        document_id=$quote, amount_kurus=100000, currency='TRY', link='prior', state='done',
+        dealt_by=type::record('app_user',$user), dealt_at=time::now(), unrecorded='payment.quote_waiting';
+        UPDATE _schema_version:payment SET version=19, fingerprint=NONE")
+        .bind("user",&ctx.principal().user).bind("quote",sent.row.id).run().await?;
+    xlarge_module_payment::migrate(&h).await?;
+    engine::refund(&ctx, "prior", 100000).await?;
+    assert_eq!(engine::dealt(&ctx).await?[0].amount, d("1000"));
+    Ok(())
+}

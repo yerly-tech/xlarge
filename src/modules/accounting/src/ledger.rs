@@ -283,7 +283,7 @@ pub(crate) async fn backfill_ledgers(handle: &Handle) -> Result<()> {
             let number = if used.is_empty() {
                 "LET $number = $source.number;".to_string()
             } else {
-                let key =
+                let (key, _) =
                     journal::the_series(handle, &row.journal, &row.company, LedgerKind::TfrsIfrs)
                         .await?;
                 xlarge_platform::series::taking(&key, &row.day[..4], "number")?

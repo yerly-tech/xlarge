@@ -33,7 +33,7 @@ pub(crate) const WORKSPACE: &[(&str, &str)] = &[
     (
         "A row two writes meet on, so that one waits for the other. Its id says what they \
          meet on, a company's year or journal among them, and no person reads it.",
-        "journal_watermark loyalty_present_gate payroll_year",
+        "journal_watermark loyalty_present_gate payroll_year stock_shelf_guard",
     ),
     (
         "The workspace's own settings, menus and words, the same for every company.",

@@ -372,14 +372,13 @@ async fn a_person_marks_an_unplaced_payment_as_dealt_with() -> Result<()> {
             .await?;
     }
     assert!(road.unplaced().await?.is_empty());
+    road.rows("UPDATE app_user SET name='Reviewer', version+=1")
+        .await?;
     let shown = settings(&road).await?;
     let dealt = shown["dealtWith"].as_array().expect("a list");
     assert_eq!(dealt.len(), 2, "{shown}");
     for one in dealt {
-        assert!(
-            one["dealtBy"].as_str().is_some_and(|who| who.contains('@')),
-            "{one}"
-        );
+        assert_eq!(one["dealtBy"], "Reviewer", "{one}");
         assert!(one["dealtAt"].is_string(), "{one}");
     }
     assert!(
@@ -1250,5 +1249,27 @@ async fn a_notice_ends_the_asking_about_an_order_with_no_return() -> Result<()> 
         assert_eq!(road.ask().await?.asked, 0, "paid {paid}");
         assert_eq!(road.payments().await?, payments, "paid {paid}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_provider_order_keeps_its_net_amount_and_closers_name() -> Result<()> {
+    let road = Road::open(false).await?;
+    let order = road.start().await?;
+    left_half_way(&road, &order).await?;
+    road.rows(
+        "UPDATE app_user SET name='Seller', version+=1;
+        UPDATE payment_transaction SET state='partly_refunded', refunded_kurus=20000, version+=1;
+        UPDATE payment_try SET unplaced='payment.paytr_paid_twice'",
+    )
+    .await?;
+    let listed = engine::look_at(road.ctx()).await?;
+    assert_eq!(listed[0].amount, rust_decimal::Decimal::from(1000));
+    engine::dealt_with(road.ctx(), &order).await?;
+    road.rows("UPDATE payment_transaction SET state='refunded', refunded_kurus=120000, version+=1")
+        .await?;
+    let history = engine::dealt(road.ctx()).await?;
+    assert_eq!(history[0].amount, listed[0].amount);
+    assert_eq!(history[0].dealt_by.as_deref(), Some("Seller"));
     Ok(())
 }

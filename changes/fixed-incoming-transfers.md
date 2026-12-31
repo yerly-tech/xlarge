@@ -1,0 +1,1 @@
+- Restricted shelves count transfers already on the way. Receiving goods leaves open shelf edits valid.

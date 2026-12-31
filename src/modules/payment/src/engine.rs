@@ -975,7 +975,8 @@ async fn write_the_refund(
         "LET $taken = (UPDATE type::record('payment_transaction', $id) SET
              state = IF (refunded_kurus + $given) = amount_kurus
                  THEN 'refunded' ELSE 'partly_refunded' END,
-             unrecorded = $unrecorded ?? NONE, advance_due = NONE,
+             unrecorded = IF dealt_at = NONE THEN $unrecorded ?? NONE ELSE unrecorded END,
+             advance_due = NONE,
              refunded_kurus = refunded_kurus + $given,
              version = version + 1
          WHERE version = $version

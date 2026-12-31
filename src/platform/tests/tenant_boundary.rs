@@ -1085,6 +1085,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "modules/stock/src/actions/moving.rs",
+        "loads",
+        "`shelf_loads()` uses only literal statements and the fixed company predicate. \
+         The caller binds company ids and destinations.",
+    ),
+    (
+        "modules/stock/src/actions/moving.rs",
         "body",
         "`move_body(books::statement())`: the literal statements of one move, \
          whose only hole is the platform's literal books statement; every \
@@ -1135,6 +1141,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
         "a literal `UPDATE` that closes the picking from draft, then \
          `actions::moves_statement()`, the literal statements of one move run \
          per row of the bound `$moves`; every value is bound",
+    ),
+    (
+        "modules/stock/src/transfers.rs",
+        "loads",
+        "`shelf_loads()` uses only literal statements and the fixed company predicate. \
+         The caller binds company ids and destinations.",
     ),
     (
         "modules/stock/src/transfers.rs",

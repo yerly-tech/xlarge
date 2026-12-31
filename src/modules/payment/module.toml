@@ -4,7 +4,7 @@ name = "Payment"
 # names every community module (spec 081).
 group = "commercial"
 edition = "community"
-schema_version = 19
+schema_version = 20
 depends_on = ["bank", "invoice", "sales", "partners"]
 # The fee is posted only where the workspace has the ledger (spec 081, spec 185).
 uses = ["accounting"]
@@ -61,6 +61,8 @@ quantities = [
   "payment_transaction.refunded_kurus",
   "payment_transaction.version",
   "payment_try.asks",
+  "payment_try.dealt_kurus",
+  "payment_transaction.dealt_kurus",
 ]
 
 [invariants.later]

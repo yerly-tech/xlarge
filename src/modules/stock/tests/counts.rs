@@ -1671,8 +1671,127 @@ async fn a_transfer_checks_the_shelf_before_departure() -> Result<()> {
     assert_eq!(on_hand(&h, "BASE", "TRANSIT").await?, Decimal::ZERO);
     moving(&keeper, "transfer", "ACID", "LAB", "STOCK", "1").await?;
     transfers::send(&keeper, &transfer.id).await?;
+    putaway::set_allow_new(&h, &cat.id, "mixed").await?;
     moving(&keeper, "transfer", "ACID", "STOCK", "LAB", "1").await?;
+    putaway::set_allow_new(&h, &cat.id, "empty").await?;
     transfers::receive(&keeper, &transfer.id).await?;
     assert_eq!(on_hand(&h, "BASE", "LAB").await?, d("1"));
+    Ok(())
+}
+
+async fn to_lab(keeper: &Ctx, sku: &str) -> Result<String> {
+    let transfer = transfers::new_transfer(
+        keeper,
+        transfers::NewTransfer {
+            from: "STOCK".into(),
+            to: "LAB".into(),
+            note: None,
+        },
+    )
+    .await?;
+    transfers::add_line(keeper, line(&transfer.id, sku, "1")).await?;
+    Ok(transfer.id)
+}
+
+#[tokio::test]
+async fn sent_goods_count_before_the_next_departure() -> Result<()> {
+    use xlarge_module_stock::putaway::{self, NewStorageCategory};
+    let (_db, h, keeper, _) = ready().await?;
+    let cat = putaway::add_storage_category(
+        &h,
+        NewStorageCategory {
+            name: "Strict".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    putaway::set_storage(&h, "LAB", &cat.id).await?;
+    let first = to_lab(&keeper, "ACID").await?;
+    let second = to_lab(&keeper, "BASE").await?;
+    let third = to_lab(&keeper, "ACID").await?;
+    putaway::set_allow_new(&h, &cat.id, "empty").await?;
+    transfers::send(&keeper, &first).await?;
+    for (rule, code) in [
+        ("empty", "stock.shelf_not_empty"),
+        ("same", "stock.shelf_same_product"),
+    ] {
+        putaway::set_allow_new(&h, &cat.id, rule).await?;
+        let error = transfers::send(&keeper, &second).await.unwrap_err();
+        assert_eq!(error.code, code);
+        assert!(error.params.is_empty());
+        assert!(transfers::transfer(&h, &second).await?.draft);
+        assert_eq!(
+            moving(&keeper, "transfer", "BASE", "STOCK", "LAB", "1")
+                .await
+                .unwrap_err()
+                .code,
+            code
+        );
+    }
+    transfers::send(&keeper, &third).await?;
+    putaway::set_allow_new(&h, &cat.id, "empty").await?;
+    transfers::receive(&keeper, &third).await?;
+    transfers::receive(&keeper, &first).await?;
+    assert_eq!(on_hand(&h, "ACID", "LAB").await?, d("2"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn arrivals_leave_the_shelf_edit_version_alone() -> Result<()> {
+    use xlarge_module_stock::putaway::{self, NewStorageCategory};
+    let (_db, h, keeper, _) = ready().await?;
+    let cat = putaway::add_storage_category(
+        &h,
+        NewStorageCategory {
+            name: "Strict".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    putaway::set_storage(&h, "LAB", &cat.id).await?;
+    putaway::set_allow_new(&h, &cat.id, "same").await?;
+    let ids: Vec<String> = h
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM stock_location WHERE code='LAB'")
+        .await?
+        .take(0)?;
+    let before = actions::location(&h, &ids[0]).await?;
+    moving(&keeper, "transfer", "ACID", "STOCK", "LAB", "1").await?;
+    let edited = actions::update_location(
+        &h,
+        xlarge_module_stock::model::LocationChange {
+            id: before.id,
+            version: before.version,
+            name: Some("New shelf".into()),
+            parent: None,
+        },
+    )
+    .await?;
+    assert_eq!(edited.version, before.version + 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_dispatches_compete_for_one_empty_shelf() -> Result<()> {
+    use xlarge_module_stock::putaway::{self, NewStorageCategory};
+    let (_db, h, keeper, _) = ready().await?;
+    let cat = putaway::add_storage_category(
+        &h,
+        NewStorageCategory {
+            name: "Strict".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    putaway::set_storage(&h, "LAB", &cat.id).await?;
+    putaway::set_allow_new(&h, &cat.id, "empty").await?;
+    let acid = to_lab(&keeper, "ACID").await?;
+    let base = to_lab(&keeper, "BASE").await?;
+    let (a, b) = tokio::join!(
+        transfers::send(&keeper, &acid),
+        transfers::send(&keeper, &base)
+    );
+    assert_ne!(a.is_ok(), b.is_ok(), "{a:?} {b:?}");
+    assert_eq!(a.err().or(b.err()).unwrap().code, "stock.shelf_not_empty");
     Ok(())
 }

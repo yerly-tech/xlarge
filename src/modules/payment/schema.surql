@@ -1,4 +1,5 @@
--- payment, schema version 19: a stored card charge records who closed
+-- payment, schema version 20: a payment keeps the balance when a review closes.
+-- Version 19: a stored card charge records who closed
 -- its review and when. Earlier reviews have no such record.
 -- Version 18: an iyzico payment keeps every page that was
 -- opened for it, with when iyzico is next asked about each (`pages`). A row
@@ -188,6 +189,10 @@ DEFINE FIELD OVERWRITE test ON payment_transaction TYPE option<bool>;
 -- Who saw to money that is not on its invoice, and when: given back at the
 -- provider, or agreed otherwise (schema version 14). Nothing records it after.
 DEFINE FIELD OVERWRITE dealt_at ON payment_transaction TYPE option<datetime>;
+-- The amount a person closed can change afterwards through a refund.
+DEFINE FIELD OVERWRITE dealt_kurus ON payment_transaction TYPE option<int>
+    VALUE IF $this.dealt_at = NONE THEN NONE ELSE $value END
+    ASSERT $value = NONE OR $value >= 0;
 DEFINE FIELD OVERWRITE dealt_by ON payment_transaction TYPE option<record<app_user>>
     ASSERT ($value != NONE) = ($this.dealt_at != NONE);
 DEFINE FIELD OVERWRITE created_at ON payment_transaction TYPE datetime DEFAULT time::now() READONLY;
@@ -298,6 +303,10 @@ DEFINE FIELD OVERWRITE refused_notice ON payment_try TYPE option<string>
         'payment.notice.no_test_mark', 'payment.notice.unreadable'];
 -- Who saw to what this order is listed for, and when.
 DEFINE FIELD OVERWRITE dealt_at ON payment_try TYPE option<datetime>;
+-- The amount a person closed can change afterwards through a refund.
+DEFINE FIELD OVERWRITE dealt_kurus ON payment_try TYPE option<int>
+    VALUE IF $this.dealt_at = NONE THEN NONE ELSE $value END
+    ASSERT $value = NONE OR $value >= 0;
 DEFINE FIELD OVERWRITE dealt_by ON payment_try TYPE option<record<app_user>>
     ASSERT ($value != NONE) = ($this.dealt_at != NONE);
 DEFINE FIELD OVERWRITE created_at ON payment_try TYPE datetime DEFAULT time::now() READONLY;
@@ -315,6 +324,11 @@ DEFINE INDEX OVERWRITE payment_try_payment ON payment_try FIELDS payment;
 DEFINE EVENT OVERWRITE payment_try_return_stays ON TABLE payment_try
     WHEN $event = "UPDATE" AND $before.returned_at != NONE AND $after.returned_at = NONE
     THEN { THROW '{"code":"payment.cannot_move","field":"returnedAt"}' };
+-- Older closures have only the balance still on record at upgrade.
+UPDATE payment_transaction SET dealt_kurus = amount_kurus - (refunded_kurus ?? 0), version += 1
+    WHERE dealt_at != NONE AND dealt_kurus = NONE;
+UPDATE payment_try SET dealt_kurus = payment.amount_kurus - (payment.refunded_kurus ?? 0)
+    WHERE dealt_at != NONE AND dealt_kurus = NONE AND payment.amount_kurus != NONE;
 -- An earlier build of this version kept a return as the last trouble.
 UPDATE payment_try SET returned_at = time::now()
     WHERE trouble = 'payment.paytr_given_back' AND returned_at = NONE;

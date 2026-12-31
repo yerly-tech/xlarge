@@ -1,0 +1,1 @@
+- Payment reviews show the balance after refunds. History keeps the amount at closure and names the person who closed the review. A page under review returns to the list unless a person closed it. Money received after closure goes to review.

@@ -1,3 +1,4 @@
+-- stock, schema version 59: restricted shelves have a separate guard.
 -- stock, schema version 58: arrivals on a restricted shelf share its version.
 -- stock, schema version 57 (spec 189): the day a product fell low is kept for
 -- each company. Optional: the one day kept before is the first company's.
@@ -96,6 +97,11 @@ DEFINE FIELD OVERWRITE archived ON stock_location TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE created_at ON stock_location TYPE datetime
     DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON stock_location TYPE int DEFAULT 1;
+
+-- One key per restricted shelf. Dispatch and arrival contend here without
+-- changing the version of the shelf a person is editing.
+DEFINE TABLE OVERWRITE stock_shelf_guard SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE at ON stock_shelf_guard TYPE datetime;
 
 DEFINE INDEX OVERWRITE stock_location_code ON stock_location FIELDS code_key UNIQUE;
 
@@ -459,12 +465,12 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
                 + $short + ',"lot":"' + fn::json_text($after.lot.code) + '"}}'
         };
 
-        -- Two products have separate balances. Write the shelf too so a
+        -- Two products have separate balances. Write the shelf guard so a
         -- concurrent arrival retries its shelf check against the new stock.
         -- Even goods already on their way must take part in this write.
         IF $after.qty > 0dec AND $after.location.kind = 'internal'
            AND $after.location.storage_category.allow_new IN ['empty', 'same'] {
-            UPDATE type::record('stock_location', record::id($after.location)) SET version += 1;
+            UPSERT type::record('stock_shelf_guard', record::id($after.location)) SET at = time::now();
         };
 
         -- An expired lot is not issued to work, and the exemption belongs to
@@ -880,6 +886,13 @@ DEFINE FIELD OVERWRITE sent_on ON stock_transfer TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE received_on ON stock_transfer TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+DEFINE INDEX OVERWRITE stock_transfer_incoming ON stock_transfer FIELDS to_location, state;
+DEFINE EVENT OVERWRITE stock_transfer_claims_shelf ON TABLE stock_transfer
+    WHEN $after.state = 'sent' AND $before.state != 'sent'
+         AND $after.to_location.storage_category.allow_new IN ['empty', 'same']
+    THEN {
+        UPSERT type::record('stock_shelf_guard', record::id($after.to_location)) SET at = time::now();
+    };
 DEFINE FIELD OVERWRITE by ON stock_transfer TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE at ON stock_transfer TYPE datetime DEFAULT time::now() READONLY;
 DEFINE EVENT OVERWRITE stock_transfer_between_shelves ON TABLE stock_transfer

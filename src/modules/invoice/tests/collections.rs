@@ -1799,3 +1799,13 @@ async fn late_documents_date_return_forms_by_document() -> Result<()> {
     assert_eq!(form.row.document_number, "IAF-2025-0001");
     Ok(())
 }
+
+#[tokio::test]
+async fn an_unknown_payment_has_no_invoice_to_look_up() -> Result<()> {
+    let world = ready().await?;
+    let error = collections::payment(world.ctx.handle(), "missing")
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "invoice.no_such_payment");
+    Ok(())
+}

@@ -25,10 +25,12 @@ pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>
                     .advance_minor
                     .is_some_and(|amount| amount != attempt.amount_kurus))
         {
-            let code = if ctx.is_read_only("invoice") {
+            let code = if ctx.principal().portal.is_some() {
+                "payment.advance_stale"
+            } else if ctx.is_read_only("invoice") {
                 "payment.advance_read_only"
             } else {
-                "payment.advance_stale"
+                "payment.advance_replace"
             };
             return Ok(Some(xlarge_platform::i18n::say_from(
                 crate::dictionary,

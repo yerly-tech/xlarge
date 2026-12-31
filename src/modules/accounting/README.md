@@ -59,7 +59,9 @@ the ledger's card on the management overview.
   each company, ledger and journal. The first posting recovers older chains
   from their links and restores the counts for each year. Every insert moves
   the seal in posting order, even from an older writer. The full check still
-  walks both chains and compares their ends with the stored seals.
+  walks both chains and compares their ends with the stored seals. If a
+  seal is missing from the watermark, the check finds the end from the links.
+  A posting restores the numbering mark only while the count is current.
   The watermark's timestamp advances only for a newer stamp. Editor writes use the later of the two instants
   to check the grant. Record sessions use database time. The upgrade seeds the
   marks from stored entries without changing them.

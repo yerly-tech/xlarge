@@ -103,6 +103,20 @@ fn verify(journal: &str, rows: Vec<SealedRow>, expected: Option<Head>) -> SealRe
             broken.get_or_insert(other.number);
         }
     }
+    // Before the first posting after an upgrade there may be no kept
+    // seal. Find the uncited seal independently of the forward walk.
+    let expected = expected.unwrap_or(Head {
+        head: None,
+        head_number: None,
+    });
+    let end = expected.head.or_else(|| {
+        successors
+            .values()
+            .filter_map(|row| row.seal.as_ref())
+            .find(|seal| !successors.contains_key(*seal))
+            .cloned()
+    });
+    let mut last = None;
     let mut previous = String::new();
     let mut checked = 0;
     while let Some(row) = successors.remove(&previous) {
@@ -119,6 +133,7 @@ fn verify(journal: &str, rows: Vec<SealedRow>, expected: Option<Head>) -> SealRe
             broken = Some(row.number);
             break;
         }
+        last = Some(row.number);
         previous = digest;
         checked += 1;
     }
@@ -127,8 +142,9 @@ fn verify(journal: &str, rows: Vec<SealedRow>, expected: Option<Head>) -> SealRe
     // Read the anchor in the same snapshot. Even a valid shorter chain
     // must not pass when its last entry was removed or stripped.
     let broken = broken.or_else(|| {
-        let mark = expected?;
-        (mark.head? != previous).then_some(mark.head_number.unwrap_or_default())
+        let wrong_number = expected.head_number.is_some() && expected.head_number != last;
+        (wrong_number || end.unwrap_or_default() != previous)
+            .then(|| expected.head_number.or(last).unwrap_or_default())
     });
     SealReport {
         journal: journal.to_string(),
