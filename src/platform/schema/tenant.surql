@@ -644,6 +644,9 @@ DEFINE FIELD OVERWRITE every_seconds ON job TYPE option<int>;
 DEFINE FIELD OVERWRITE at_hour ON job TYPE option<int>;
 DEFINE FIELD OVERWRITE at_minute ON job TYPE option<int>;
 
+-- A manual press while a run holds the lease belongs to the next run.
+DEFINE FIELD OVERWRITE asked_by ON job TYPE option<array<string>>;
+DEFINE FIELD OVERWRITE running_askers ON job TYPE option<array<string>>;
 DEFINE FIELD OVERWRITE next_run_at ON job TYPE option<datetime>;
 DEFINE FIELD OVERWRITE next_run_ns ON job TYPE option<int> VALUE fn::at_ns(next_run_at);
 DEFINE FIELD OVERWRITE last_run_at ON job TYPE option<datetime>;
@@ -824,6 +827,8 @@ DEFINE FIELD OVERWRITE delivered ON _outbox TYPE array<string> DEFAULT [];
 DEFINE FIELD OVERWRITE delivered_at ON _outbox TYPE option<datetime>;
 DEFINE FIELD OVERWRITE last_error ON _outbox TYPE option<string>;
 -- How many script runs already sit behind this event (spec 136).
+-- The raising call's accounts, including its actor when an account.
+DEFINE FIELD OVERWRITE asked_by ON _outbox TYPE option<array<string>> READONLY;
 DEFINE FIELD OVERWRITE script_depth ON _outbox TYPE int DEFAULT 0;
 
 -- Who is delivering this event right now, and until when.
@@ -1089,6 +1094,11 @@ DEFINE FIELD OVERWRITE requested_by ON approval_request TYPE record<app_user>;
 -- Version 119: who asked for the write this request came out of, the first to
 -- ask first, as deep as it goes. NONE where nobody but its own asker had a hand
 -- in it, and on every request from before.
+-- Version 121. A pass retains its authority. Its caller is not an additional asker.
+DEFINE FIELD OVERWRITE on_delivery ON approval_request TYPE option<bool> READONLY;
+-- Version 120 adds missing legacy links without unlocking the original list.
+DEFINE FIELD OVERWRITE recovered_askers ON approval_request TYPE option<array<record<app_user>>>
+    ASSERT $before = NONE OR $value = $before;
 DEFINE FIELD OVERWRITE asked_before ON approval_request
     TYPE option<array<record<app_user>>> READONLY;
 
@@ -1397,6 +1407,11 @@ DEFINE FIELD OVERWRITE created_at ON import_job TYPE datetime DEFAULT time::now(
 DEFINE FIELD OVERWRITE claim ON import_job TYPE option<string>;
 -- Version 119: who asked for the start, when it waited for a yes and so ran
 -- as somebody else. They asked for every row of the job.
+-- Version 121. A pass retains its authority. Its caller is not an additional asker.
+DEFINE FIELD OVERWRITE on_delivery ON import_job TYPE option<bool> READONLY;
+-- Version 120 adds missing legacy links without unlocking the original list.
+DEFINE FIELD OVERWRITE recovered_askers ON import_job TYPE option<array<record<app_user>>>
+    ASSERT $before = NONE OR $value = $before;
 DEFINE FIELD OVERWRITE asked_before ON import_job TYPE option<array<record<app_user>>> READONLY;
 -- Version 109: the companies the start resolved, the ones whose people see
 -- and handle the job: a person sees it when they may read every one. Empty for
@@ -2424,6 +2439,7 @@ DEFINE FIELD OVERWRITE wall_ms ON script_version TYPE int DEFAULT 2000
     ASSERT $value > 0 AND $value <= 2000;
 DEFINE FIELD OVERWRITE calls ON script_version TYPE int DEFAULT 50
     ASSERT $value > 0 AND $value <= 50;
+DEFINE FIELD OVERWRITE authors ON script_version TYPE option<array<string>>;
 DEFINE FIELD OVERWRITE approved_by ON script_version TYPE option<string>;
 DEFINE FIELD OVERWRITE approved_at ON script_version TYPE option<datetime>;
 DEFINE FIELD OVERWRITE created_at ON script_version TYPE datetime DEFAULT time::now() READONLY;
@@ -2444,6 +2460,7 @@ DEFINE FIELD OVERWRITE personal ON script_run TYPE bool DEFAULT false;
 DEFINE FIELD OVERWRITE event ON script_run TYPE option<string>;
 
 DEFINE TABLE OVERWRITE script_subscription SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE asked_by ON script_subscription TYPE option<array<string>> READONLY;
 DEFINE FIELD OVERWRITE script ON script_subscription TYPE string READONLY;
 DEFINE FIELD OVERWRITE event ON script_subscription TYPE string READONLY
     ASSERT $value = /^[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*$/;
@@ -2870,6 +2887,7 @@ DEFINE INDEX OVERWRITE push_auth_endpoint ON push_auth FIELDS endpoint UNIQUE;
 DEFINE TABLE OVERWRITE automation_rule SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE name ON automation_rule TYPE string
     ASSERT string::len(string::trim($value)) > 0 AND string::len($value) <= 80;
+DEFINE FIELD OVERWRITE asked_before ON automation_rule TYPE option<array<string>> READONLY;
 DEFINE FIELD OVERWRITE owner ON automation_rule TYPE record<app_user>
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE model ON automation_rule TYPE string

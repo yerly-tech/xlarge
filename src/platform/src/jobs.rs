@@ -76,6 +76,8 @@ pub struct Job {
     pub failures: i64,
     pub locked_by: Option<String>,
     pub locked_until: Option<DateTime<Utc>>,
+    #[serde(skip)]
+    running_askers: Option<Vec<String>>,
 }
 
 impl Job {
@@ -144,7 +146,7 @@ pub struct NewJob {
 }
 
 const FIELDS: &str = "key, action, input, enabled, schedule, every_seconds, at_hour, at_minute, \
-                      next_run_at, last_run_at, last_error, runs, failures, locked_by, locked_until";
+                      next_run_at, last_run_at, last_error, runs, failures, locked_by, locked_until, running_askers";
 
 /// Declare a job. Safe to run twice: a job that is already here keeps when it
 /// is next due, so a server restarting does not make every job run at once.
@@ -182,6 +184,7 @@ pub async fn ensure(handle: &Handle, input: NewJob, timezone: &str) -> Result<Jo
         failures: 0,
         locked_by: None,
         locked_until: None,
+        running_askers: None,
     };
     let next_run_at = draft.after(Utc::now(), timezone);
 
@@ -321,11 +324,18 @@ pub async fn list(handle: &Handle) -> Result<Vec<Job>> {
 
 /// Ask for a job to run at the next tick, whatever its schedule says.
 pub async fn run_now(handle: &Handle, key: &str) -> Result<Job> {
+    request_run(handle, key, Vec::new()).await
+}
+
+pub(crate) async fn request_run(handle: &Handle, key: &str, people: Vec<String>) -> Result<Job> {
     let mut response = handle
         .conn()
         .query(format!(
-            "UPDATE type::record('job', $key) SET next_run_at = time::now() RETURN {FIELDS}"
+            "UPDATE type::record('job', $key) SET next_run_at = time::now(),
+                 asked_by = array::distinct(array::concat(asked_by ?? [], $people))
+             RETURN {FIELDS}"
         ))
+        .bind(("people", people))
         .bind(("key", key.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -343,7 +353,8 @@ pub async fn claim(handle: &Handle, key: &str, runner: &str) -> Result<Option<Jo
         .conn()
         .query(format!(
             "UPDATE type::record('job', $key) SET
-                 locked_by = $runner, locked_until = time::now() + {LEASE_MINUTES}m
+                 running_askers = array::distinct(array::concat(running_askers ?? [], asked_by ?? [])),
+                 asked_by = NONE, locked_by = $runner, locked_until = time::now() + {LEASE_MINUTES}m
              WHERE enabled = true
                AND next_run_ns IS NOT NONE AND next_run_ns <= time::nano()
                AND (locked_until IS NONE OR locked_until < time::now())
@@ -412,7 +423,8 @@ pub async fn release(
             "UPDATE type::record('job', $key) SET
                  locked_by = NONE, locked_until = NONE,
                  last_run_at = time::now(), last_error = $error,
-                 next_run_at = $next, runs += 1,
+                 running_askers = NONE,
+                 next_run_at = IF asked_by = NONE THEN $next ELSE next_run_at END, runs += 1,
                  failures = IF $failed THEN failures + 1 ELSE failures END
              RETURN {FIELDS}"
         ))
@@ -453,7 +465,8 @@ pub async fn tick(ctx: &Ctx, registry: &Registry, timezone: &str, runner: &str) 
             continue;
         };
         let input = claimed.input.clone().unwrap_or(serde_json::json!({}));
-        let outcome = registry.dispatch(ctx, &claimed.action, input).await;
+        let run = ctx.for_delivery(claimed.running_askers.unwrap_or_default());
+        let outcome = registry.dispatch(&run, &claimed.action, input).await;
         match &outcome {
             Ok(did) if did.approval.is_some() => {
                 pass.waiting += 1;
@@ -521,6 +534,7 @@ mod tests {
             failures: 0,
             locked_by: None,
             locked_until: None,
+            running_askers: None,
         }
     }
 

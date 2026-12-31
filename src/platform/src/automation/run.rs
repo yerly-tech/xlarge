@@ -316,7 +316,11 @@ async fn author_of(
     record: &Value,
     actions: &[ActionRow],
 ) -> Option<Ctx> {
-    let author = ctx.as_rules_author(&rule.owner).await.ok()?;
+    let author = ctx
+        .as_rules_author(&rule.owner)
+        .await
+        .ok()?
+        .also_asked_by(rule.asked_before.clone());
     let holds = |permission: &str| permission::allows_for(author.principal(), permission);
     let reads = |table: &str| {
         registry
@@ -441,7 +445,7 @@ async fn load_rules(ctx: &Ctx, model: Option<&str>, triggers: &[&str]) -> Result
         .handle()
         .conn()
         .query(
-            "SELECT record::id(id) AS id, record::id(owner) AS owner, model, trigger,
+            "SELECT record::id(id) AS id, record::id(owner) AS owner, asked_before ?? [] AS asked_before, model, trigger,
                     field, to_value, filter_field, filter_equals, enabled,
                     next_at, every_seconds, at_hour, version
              FROM automation_rule

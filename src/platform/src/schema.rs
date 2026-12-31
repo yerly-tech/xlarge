@@ -180,7 +180,27 @@ pub async fn backfill_checked(
     still_done: impl Future<Output = Result<bool>>,
     work: impl Future<Output = Result<()>>,
 ) -> Result<()> {
-    let key = module.key.as_str();
+    backfill_for(
+        handle,
+        &module.key,
+        module.schema_version,
+        version,
+        indexes,
+        still_done,
+        work,
+    )
+    .await
+}
+
+pub(crate) async fn backfill_for(
+    handle: &Handle,
+    key: &str,
+    schema_version: u32,
+    version: u32,
+    indexes: &'static str,
+    still_done: impl Future<Output = Result<bool>>,
+    work: impl Future<Output = Result<()>>,
+) -> Result<()> {
     let mut status = handle.conn().query(
         "SELECT * FROM ONLY type::record('_schema_version', $module);
          RETURN array::len((SELECT VALUE id FROM _backfill_import WHERE started < time::now() - 24h LIMIT 1)) > 0;"
@@ -196,7 +216,7 @@ pub async fn backfill_checked(
     } else {
         status.take(0)?
     }.ok_or_else(|| contended(handle, key))?;
-    if row.defined() > module.schema_version || row.backfill.is_some_and(|done| done > version) {
+    if row.defined() > schema_version || row.backfill.is_some_and(|done| done > version) {
         return Ok(());
     }
     // An old server may share the schema version but know no repair.

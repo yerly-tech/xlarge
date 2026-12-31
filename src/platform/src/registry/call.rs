@@ -199,7 +199,18 @@ impl Registry {
             },
             "action"
         );
-        let ctx = ctx.for_action(def.name);
+        let mut ctx = ctx.for_action(def.name);
+        if def.name == DECIDE
+            && let (Some(step), Some(decision)) =
+                (input["step"].as_str(), input["decision"].as_str())
+        {
+            ctx = crate::approval::prepare_decision(&ctx, step, decision).await?;
+        }
+        if def.name == "imports.commit"
+            && let Some(id) = input["id"].as_str()
+        {
+            ctx = crate::import::prepare_load(&ctx, id).await?;
+        }
         if let Some(expected) = approved {
             // Before even a guard or before-hook can write, compare the
             // destination as it stands now with the company that said yes.
@@ -379,17 +390,6 @@ impl Registry {
         // Read now: what an after-hook or a rule asks for below is not what
         // this write waits for.
         let waits = ctx.waiting_for();
-        // A yes that ran a module's own work in its transaction is the write
-        // somebody asked for: its hooks, its entry and the rules it sets off
-        // name them. A write gated as itself has a call and an entry of its
-        // own below.
-        let answered;
-        let ctx = if def.name == DECIDE && result["outcome"] == "approved" {
-            answered = ctx.also_asked_by(asked_for_the_effect(ctx, &result).await);
-            &answered
-        } else {
-            ctx
-        };
         // What this caller may see of it (spec 023).
         let result = if def.kind == ActionKind::Read && self.tables.policies.contains_key(def.name)
         {
@@ -440,7 +440,13 @@ impl Registry {
             // and how many records it answered — never what they said.
             record_a_read(ctx, def, input, &result).await;
         }
-        if def.name == DECIDE && result["outcome"] == "approved" {
+        if def.name == DECIDE
+            && result["outcome"] == "approved"
+            && ctx
+                .decision
+                .as_ref()
+                .is_some_and(|row| crate::approval::gated_write(&row.subject) == Some(&row.action))
+        {
             return self
                 .run_the_approved_write(ctx, result)
                 .await
@@ -546,7 +552,7 @@ impl Registry {
         if let Err(err) = &ran
             && err.is_read_only()
         {
-            crate::approval::asked_again(ctx.handle(), &request).await?;
+            crate::approval::asked_again(ctx, &request).await?;
             decided["ran"] = "waiting".into();
             decided["said"] = serde_json::json!({
                 "code": "approvals.write_waits_for_module",
@@ -586,23 +592,4 @@ impl Registry {
         }
         Ok(decided)
     }
-}
-
-/// Everybody who asked for the work a decision just ran in its own
-/// transaction; none where the request's write is the registry's to run. The
-/// decision stands whatever this read says, so a failure is logged.
-async fn asked_for_the_effect(ctx: &Ctx, decided: &serde_json::Value) -> Vec<String> {
-    let Some(request) = decided["request"].as_str() else {
-        return Vec::new();
-    };
-    crate::approval::asked_for_the_effect(ctx.handle(), request)
-        .await
-        .unwrap_or_else(|err| {
-            tracing::error!(
-                request,
-                error = %err,
-                "who asked for an approved request could not be read; its entry will not say"
-            );
-            Vec::new()
-        })
 }

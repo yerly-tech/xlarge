@@ -533,21 +533,6 @@ pub(crate) async fn lender_for(
     Ok(found)
 }
 
-/// The lender a decided step names, by their address.
-pub(crate) async fn named_on(handle: &Handle, step: &str) -> Result<Option<String>> {
-    let mut response = handle
-        .conn()
-        .query(
-            "SELECT VALUE on_behalf_of.email FROM type::record('approval_step', $step)
-             WHERE on_behalf_of != NONE",
-        )
-        .bind(("step", step.to_string()))
-        .await
-        .map_err(AppError::from)?;
-    let found: Option<String> = response.take(0).map_err(AppError::from)?;
-    Ok(found)
-}
-
 fn out<T: Serialize>(value: &T) -> Result<serde_json::Value> {
     serde_json::to_value(value).map_err(|_| AppError::internal("action.bad_output"))
 }

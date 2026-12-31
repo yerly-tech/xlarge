@@ -1062,27 +1062,38 @@ Whoever counts what was done (a job, an import, a runner) uses `dispatch` and
 counts `approval` as waiting. A call made in a context of its own
 (`Ctx::for_one_call`, or a task of its own) is not the caller's to wait for.
 
-**Who asked for a write that waited.** An approved write runs as whoever said
-the last yes, so `ctx.principal()` is the approver. `ctx.asked_by()` is
-everybody who had a hand in asking for it, as account ids, the first to ask
-first and without the one it runs as. A rule that keeps two people apart asks
-both:
+**Who asked for a write.** An approved write runs as the person who gave the
+last yes. `ctx.asked_by()` returns the other accounts involved, once each,
+first asker first. For a direct write it is empty. To keep checking separate
+from entering, record the actor as well as the accounts that asked.
 
 ```rust
 let me = &ctx.principal().user;
 let entered = [vec![me.clone()], ctx.asked_by()].concat(); // none of these may check it
 ```
 
-It is empty for a write nobody had to be asked about, and the same in the
-handler, its guards and hooks and every call made with that `ctx`. An effect
-has it as `$asked_by`, records like `$asker`. It follows a request asked from
-inside an approved write, as deep as that goes, and an import's rows name
-whoever started the import. What a script or an automation rule writes names
-whoever ran the script or set the rule off. A script or a portal's customer
-that asked is named as the request names it (`script:<id>`), which is no
-account. The core's own records say it; no input can. A subscriber runs after
-the write, as the machine, and is told of nobody: put who asked in the event if
-it needs to know.
+The registry resolves the list before guards run. The handler, hooks, audit
+entry and recovery of an unfinished write use that list. A decision that runs
+a module effect passes it as `$asked_by`, an array of `app_user` records.
+`$asker` is still the direct requester. If A asks, B's agent proposes the
+decision and C approves, the effect gets A and B. A gated action executed
+after the decision has its own call and entry. Nested writes inherit the
+accounts, including those behind proposals, import starts and loads.
+
+A rule runs as its author and carries the accounts behind its setup and
+the triggering write. A workspace script carries its version's writer,
+approval and subscription accounts plus the trigger. An event stores the
+raising write's accounts, including its human actor, outside the payload.
+A subscriber sees this origin even if one of those people drains the queue.
+Draining events or passing over waiting rules adds nobody. Pressing
+`jobs.run_now` adds the caller to that run. A timer adds nobody.
+
+Script, portal, guest and machine identities remain audit actors. Modules
+get no separate indication of a non-account asker. Only platform records
+supply these lists. The workspace-wide audit reader has the same access
+as before. Deleted accounts retain their ids and display as deleted.
+
+At upgrade, waiting requests and imports keep their direct asker and recover earlier accounts only from surviving links within the company. Old events have no origin.
 
 Use `approval::outcomes(ctx.handle(), &ids)` to read the requests your
 module raised. One query follows further approvals, with a budget of 200

@@ -212,6 +212,19 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     if previous.is_some_and(|version| version < APPROVAL_COMPANY_VERSION) {
         crate::approval::assign_companies(handle).await?;
     }
+    // A stop after definitions or a restore leaves this separate pass due.
+    if !handle.company_scope().restricted {
+        crate::schema::backfill_for(
+            handle,
+            "identity",
+            SCHEMA_VERSION,
+            1,
+            "",
+            async { Ok(true) },
+            super::ancestry::recover(handle),
+        )
+        .await?;
+    }
     // The figures mail, once a day. A workspace that already has the job
     // keeps when it is next due.
     crate::digest::prepare(handle).await?;

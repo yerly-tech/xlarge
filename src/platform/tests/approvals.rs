@@ -596,7 +596,7 @@ DEFINE FIELD OVERWRITE on_day ON posted TYPE option<string>;
 /// One effect per subject, because an effect is bound to the subject whose
 /// policy decides it: a request raised as a released result cannot run the
 /// work of a stock adjustment, however many managers say yes.
-static EFFECTS: [approval::EffectDef; 4] = [
+static EFFECTS: [approval::EffectDef; 5] = [
     approval::EffectDef {
         action: "stock.post_adjustment",
         subject: "stock.adjustment",
@@ -614,6 +614,13 @@ static EFFECTS: [approval::EffectDef; 4] = [
         subject: "lab.result",
         summary: "Release the result that was approved",
         body: "CREATE posted SET what = $input.move;",
+    },
+    approval::EffectDef {
+        action: "things.many",
+        subject: approval::BULK,
+        summary: "Record who asked for the batch",
+        body: "CREATE thing SET code = 'bulk', name = 'Bulk', created_by = $decider,
+                   asked = array::map($asked_by, |$one| record::id($one));",
     },
     // `asked_by.rs`'s: the effects are kept once for the whole test process.
     approval::EffectDef {

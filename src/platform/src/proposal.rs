@@ -216,7 +216,7 @@ pub async fn propose(ctx: &Ctx, def: &ActionDef, gate: &str, input: Value) -> Re
     // called with is shown as the chain shows any input: no secret, no
     // personal value.
     let shown = crate::registry::conceal(def.personal, crate::registry::redact(input));
-    let entry = crate::audit::write(
+    let entry = crate::audit::write_asked(
         ctx.handle(),
         crate::audit::Record {
             tenant: ctx.tenant().as_str(),
@@ -232,6 +232,7 @@ pub async fn propose(ctx: &Ctx, def: &ActionDef, gate: &str, input: Value) -> Re
             })),
             subject: Some(subject(&id)),
         },
+        &ctx.asked_by(),
     )
     .await?;
     ctx.handle()

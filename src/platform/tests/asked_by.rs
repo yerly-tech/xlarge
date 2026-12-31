@@ -301,11 +301,15 @@ async fn call(world: &World, who: &Ctx, action: &str, input: Value) -> Result<Va
 /// `who` says yes to what has waited for them longest.
 async fn yes(world: &World, who: &str) -> Result<Value> {
     let who = world.as_(who).await?;
-    let inbox = call(world, &who, "approvals.inbox", json!({})).await?;
+    yes_as(world, &who).await
+}
+
+async fn yes_as(world: &World, who: &Ctx) -> Result<Value> {
+    let inbox = call(world, who, "approvals.inbox", json!({})).await?;
     let step = inbox["rows"][0]["id"].clone();
     assert!(step.is_string(), "nothing waits for them: {inbox}");
     let input = json!({ "step": step, "decision": "approved" });
-    call(world, &who, "approvals.decide", input).await
+    call(world, who, "approvals.decide", input).await
 }
 
 fn thing(code: &str) -> Value {
@@ -418,6 +422,10 @@ async fn a_row_an_agent_proposes_names_who_started_the_import() -> Result<()> {
         .await?;
     let second = world.as_("second").await?;
     let waiting = call(&world, &second, "agents.proposals", json!({})).await?;
+    assert_eq!(
+        chained(&world, "things.confirmed").await?,
+        [["third", "manager"]]
+    );
     let input = json!({ "proposal": waiting["proposals"][0]["id"] });
     call(&world, &second, "agents.proposal_approve", input).await?;
     assert_eq!(made(&world, "one").await?, ["second", "manager", "third"]);
@@ -621,9 +629,10 @@ async fn a_script_names_who_ran_it() -> Result<()> {
     let script = manager.as_script("robot", grants);
     call(&world, &script, "things.create", thing("script")).await?;
     yes(&world, "second").await?;
+    assert_eq!(made(&world, "script").await?, ["second", "manager"]);
     assert_eq!(
-        made(&world, "script").await?,
-        ["second", "manager", "script:robot"]
+        chained(&world, "things.create").await?,
+        [vec!["script:robot", "manager"], vec!["second", "manager"]]
     );
     query(&world, "DELETE seen").await?;
     call(&world, &script, "things.note", json!({})).await?;
@@ -657,6 +666,15 @@ async fn a_rule_names_whose_write_set_it_off() -> Result<()> {
 /// for the next pass still says whose it was.
 #[tokio::test]
 async fn a_rule_left_for_the_next_pass_names_whose_write_set_it_off() -> Result<()> {
+    waiting_rule(false).await
+}
+
+#[tokio::test]
+async fn manual_pass_does_not_ask_for_waiting_writes() -> Result<()> {
+    waiting_rule(true).await
+}
+
+async fn waiting_rule(manual: bool) -> Result<()> {
     let world = gated(&["things.card"]).await?;
     let author = world.as_("third").await?;
     for at in 0..10 {
@@ -687,6 +705,11 @@ async fn a_rule_left_for_the_next_pass_names_whose_write_set_it_off() -> Result<
     )
     .await?;
     let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    let machine = if manual {
+        world.as_("owner").await?
+    } else {
+        machine
+    };
     call(&world, &machine, "automation.due", json!({})).await?;
     let all = all_seen(&world).await?;
     assert!(!all.is_empty(), "the pass ran no rule");
@@ -865,5 +888,425 @@ async fn a_request_waiting_since_before_the_upgrade_names_its_own_asker() -> Res
     assert_eq!(made(&world, "old").await?, ["second", "manager"]);
     world.commit(&world.as_("third").await?, &job).await?;
     assert_eq!(made(&world, "row").await?, ["third", "manager"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn proposed_decision_has_one_list() -> Result<()> {
+    let mut world = gated(&[]).await?;
+    world.registry.add_hooks(
+        [
+            ("things.deciding", When::Guard, on_guard as _),
+            ("things.decide_before", When::Before, on_before as _),
+            ("things.decided", When::After, on_after as _),
+        ]
+        .map(|(name, when, handler)| HookDef {
+            name,
+            when,
+            handler,
+            action: "approvals.decide",
+            summary: "Record the decision's askers",
+        }),
+    )?;
+    call(
+        &world,
+        &world.as_("manager").await?,
+        "things.adjust",
+        thing("value"),
+    )
+    .await?;
+    proposed_yes(&world).await?;
+    let expected = ["third", "manager", "second"].map(String::from).to_vec();
+    assert_eq!(made(&world, "value").await?, expected);
+    assert_eq!(
+        all_seen(&world).await?,
+        ["after", "before", "guard"].map(|at| (at.to_string(), expected.clone()))
+    );
+    assert_eq!(
+        chained(&world, "approvals.decide").await?,
+        [vec!["second".to_string()], expected]
+    );
+    Ok(())
+}
+
+async fn proposed_yes(world: &World) -> Result<()> {
+    let agent = world.as_("second").await?.as_an_agent();
+    let proposal = yes_as(world, &agent).await?;
+    let third = world.as_("third").await?;
+    let result = call(
+        world,
+        &third,
+        "agents.proposal_approve",
+        json!({"proposal":proposal["proposal"]}),
+    )
+    .await?;
+    assert_eq!(result["ran"], "done", "{result}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn stop_after_effect_before_entry() -> Result<()> {
+    let mut world = gated(&[]).await?;
+    world.registry.add_hooks([HookDef {
+        name: "things.pause",
+        action: "approvals.decide",
+        when: When::After,
+        summary: "Stop after commit",
+        handler: |ctx, _, _| {
+            Box::pin(async move {
+                seen(&ctx, "committed").await?;
+                std::future::pending().await
+            })
+        },
+    }])?;
+    call(
+        &world,
+        &world.as_("manager").await?,
+        "things.adjust",
+        thing("cut"),
+    )
+    .await?;
+    let wait = async |sql: &str| -> Result<()> {
+        tokio::time::timeout(xlarge_platform::db::TEST_BUDGET, async {
+            while read(&world, sql).await?.is_empty() {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+            Ok(())
+        })
+        .await
+        .expect("reached the expected point")
+    };
+    tokio::select! {
+        ended=yes(&world,"second")=>panic!("should stall {ended:?}"),
+        ready=wait("SELECT * FROM seen WHERE at = 'committed'")=>ready?,
+    }
+    assert_eq!(made(&world, "cut").await?, ["second", "manager"]);
+    wait("SELECT * FROM audit WHERE action = 'approvals.decide'").await?;
+    assert_eq!(
+        chained(&world, "approvals.decide").await?,
+        [["second", "manager"]]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn subscriber_keeps_origin_through_a_later_drain() -> Result<()> {
+    use xlarge_platform::event::{self, SubscriberDef};
+    let mut world = gated(&["things.publish"]).await?;
+    world.registry.add([def("things.publish", |ctx, _| {
+        Box::pin(async move {
+            event::publish(ctx.handle(), "things.sent", json!({})).await?;
+            ctx.handle()
+                .guarded(event::statement())
+                .bind("event_name", "things.sent")
+                .bind("event_payload", json!({}))
+                .run()
+                .await?;
+            Ok(json!({}))
+        })
+    })])?;
+    call(
+        &world,
+        &world.as_("manager").await?,
+        "things.publish",
+        json!({}),
+    )
+    .await?;
+    yes(&world, "second").await?;
+    let third = world.as_("third").await?;
+    let subscribers = [SubscriberDef {
+        name: "things.listen",
+        event: "things.sent",
+        summary: "Observe delivery",
+        handler: |ctx, _| Box::pin(async move { seen(&ctx, "subscriber").await }),
+    }];
+    let pass = event::drain(&third, third.handle(), &subscribers, "later").await?;
+    assert_eq!(pass.delivered, 2);
+    let seen = all_seen(&world).await?;
+    assert_eq!(seen.len(), 2);
+    for (_, people) in seen {
+        assert_eq!(&people[1..], ["manager", "second"]);
+    }
+    // The original asker can drain it too. An old event has no origin.
+    query(
+        &world,
+        "DELETE seen; CREATE _outbox SET name = 'things.sent', payload = {}",
+    )
+    .await?;
+    call(
+        &world,
+        &world.as_("manager").await?,
+        "things.publish",
+        json!({}),
+    )
+    .await?;
+    yes(&world, "second").await?;
+    let manager = world.as_("manager").await?;
+    assert_eq!(
+        event::drain(&manager, manager.handle(), &subscribers, "again")
+            .await?
+            .delivered,
+        3
+    );
+    let people: Vec<_> = all_seen(&world)
+        .await?
+        .into_iter()
+        .map(|(_, row)| row[1..].to_vec())
+        .collect();
+    assert_eq!(
+        people,
+        [vec![], vec!["manager", "second"], vec!["manager", "second"]]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn gated_rule_keeps_setup_and_trigger() -> Result<()> {
+    let world = gated(&["automation.put"]).await?;
+    let rule = json!({ "name":"Gated", "model":"card", "when":"created",
+        "actions":[{"kind":"write","field":"note","value":"set"}] });
+    call(&world, &world.as_("manager").await?, "automation.put", rule).await?;
+    assert_eq!(yes(&world, "second").await?["ran"], "done");
+    call(&world, &world.as_("third").await?, "things.card", json!({})).await?;
+    assert_eq!(
+        chained(&world, "things.set_note").await?,
+        [["second", "manager", "third"]]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn manual_job_names_the_presser_once() -> Result<()> {
+    use xlarge_platform::jobs::{self, NewJob, Schedule};
+    let world = gated(&[]).await?;
+    jobs::ensure(
+        &world.handle,
+        NewJob {
+            key: "things.manual".into(),
+            action: "things.note".into(),
+            input: None,
+            schedule: Schedule::Every,
+            every_seconds: Some(60),
+            at_hour: None,
+            at_minute: None,
+        },
+        "UTC",
+    )
+    .await?;
+    call(
+        &world,
+        &world.as_("owner").await?,
+        "jobs.run_now",
+        json!({"key":"things.manual"}),
+    )
+    .await?;
+    let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    jobs::tick(&machine, &world.registry, "UTC", "test").await?;
+    query(
+        &world,
+        "UPDATE job SET next_run_at = time::now() WHERE key = 'things.manual'",
+    )
+    .await?;
+    jobs::tick(&machine, &world.registry, "UTC", "test").await?;
+    assert_eq!(
+        chained(&world, "things.note").await?,
+        [vec!["system", "owner"], vec!["system"]]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn distinct_loader_and_starter_reach_a_proposed_decision() -> Result<()> {
+    let world = gated(&["imports.commit"]).await?;
+    let job = started(&world, "manager", &["row"], None).await?;
+    world.commit(&world.as_("fourth").await?, &job).await?;
+    proposed_yes(&world).await?;
+    assert_eq!(
+        made(&world, "row").await?,
+        ["third", "manager", "fourth", "second"]
+    );
+    assert_eq!(
+        chained(&world, "imports.commit").await?.last().unwrap(),
+        &["third", "manager", "fourth", "second"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn bulk_effect_keeps_the_proposer() -> Result<()> {
+    let mut world = gated(&[]).await?;
+    world.registry.add([def("things.many", notes)])?;
+    world.registry.acting_on_many(crate::approvals::effects());
+    query(&world,"CREATE approval_policy SET subject = 'platform.bulk', from_amount = 2dec, steps = ['manager']").await?;
+    call(
+        &world,
+        &world.as_("manager").await?,
+        "things.many",
+        json!({"ids":["one","two"]}),
+    )
+    .await?;
+    proposed_yes(&world).await?;
+    assert_eq!(made(&world, "bulk").await?, ["third", "manager", "second"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_upgrade_recovers_request_and_job_parents() -> Result<()> {
+    let world = gated(&["things.passes_on", "things.create", "imports.start"]).await?;
+    let job = started(&world, "manager", &["row"], Some("second")).await?;
+    call(
+        &world,
+        &world.as_("manager").await?,
+        "things.passes_on",
+        json!({"code":"outer","then":"things.create","with":thing("inner")}),
+    )
+    .await?;
+    yes(&world, "second").await?;
+    // Only the links from a completed parent's written field survive on 118.
+    query(&world,"DEFINE FIELD OVERWRITE asked_before ON approval_request TYPE option<array<record<app_user>>>;
+        DEFINE FIELD OVERWRITE asked_before ON import_job TYPE option<array<record<app_user>>>;
+        UPDATE approval_request SET asked_before = NONE WHERE state = 'pending';
+        UPDATE import_job SET asked_before = NONE;
+        REMOVE FIELD asked_before ON approval_request; REMOVE FIELD asked_before ON import_job;
+        UPDATE _schema_version:identity SET version = 118, fingerprint = NONE, backfill = NONE;").await?;
+    // Stop after definitions, before the data pass.
+    assert!(
+        schema::apply(
+            &world.handle,
+            "identity",
+            identity::SCHEMA_VERSION,
+            identity::SCHEMA
+        )
+        .await?
+    );
+    for _ in 0..2 {
+        identity::migrate(&world.handle).await?;
+    }
+    yes(&world, "third").await?;
+    assert_eq!(made(&world, "inner").await?, ["third", "manager", "second"]);
+    world.commit(&world.as_("third").await?, &job).await?;
+    yes(&world, "fourth").await?;
+    assert_eq!(
+        made(&world, "row").await?,
+        ["fourth", "manager", "second", "third"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn takeout_restores_old_and_new_entries() -> Result<()> {
+    use xlarge_platform::tenant;
+    let world = gated(&["things.create"]).await?;
+    let manager = world.as_("manager").await?;
+    query(
+        &world,
+        "REMOVE FIELD asked_by ON audit; REMOVE FIELD asked_by ON audit_open",
+    )
+    .await?;
+    call(&world, &manager, "things.note", json!({})).await?;
+    query(
+        &world,
+        "UPDATE _schema_version:identity SET version = 118, fingerprint = NONE",
+    )
+    .await?;
+    identity::migrate(&world.handle).await?;
+    let script = manager.as_script("robot", vec!["things.create".into()]);
+    call(&world, &script, "things.create", thing("new")).await?;
+    yes(&world, "second").await?;
+    let export = tenant::export(&world.db, manager.files(), "acme").await?;
+    let restored = tenant::import(&world.db, manager.files(), "again", "Again", &export).await?;
+    let back = world.db.tenant(&restored.id()?).await?;
+    assert!(matches!(audit::verify(&back).await?, Verdict::Whole { .. }));
+    let entries = audit::all(&back).await?;
+    assert_eq!(entries.len(), 4);
+    assert_eq!(entries[0].asked_by, None);
+    assert_eq!(entries[3].asked_by, Some(vec![manager.actor().to_string()]));
+    assert_eq!(
+        entries[3].hash,
+        audit::head(&world.handle).await?.unwrap().hash
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn proposed_decision_survives_a_reask() -> Result<()> {
+    let world = gated(&["things.shut"]).await?;
+    query(&world, "CREATE shut:now").await?;
+    call(
+        &world,
+        &world.as_("manager").await?,
+        "things.shut",
+        thing("retry"),
+    )
+    .await?;
+    proposed_yes(&world).await?;
+    query(&world, "DELETE shut:now").await?;
+    yes(&world, "fourth").await?;
+    assert_eq!(
+        made(&world, "retry").await?,
+        ["fourth", "manager", "second"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrade_follows_a_replaced_import_row_request() -> Result<()> {
+    let mut world = gated(&["things.create"]).await?;
+    let job = started(&world, "manager", &["row"], None).await?;
+    world.commit(&world.as_("second").await?, &job).await?;
+    query(&world, "DEFINE FIELD OVERWRITE asked_before ON approval_request TYPE option<array<record<app_user>>>;
+        UPDATE approval_request SET asked_before = NONE WHERE state = 'pending';").await?;
+    world.registry.add_hooks([HookDef {
+        name: "things.closed",
+        action: "things.create",
+        when: When::Guard,
+        summary: "The module is read-only",
+        handler: |_, _, _| Box::pin(async { Err(AppError::forbidden("entitlement.read_only")) }),
+    }])?;
+    let met = yes(&world, "third").await?;
+    assert_eq!(met["said"]["code"], "approvals.write_waits_for_module");
+    world.registry = registry()?;
+    // On 118 the row still points at the original, already decided request.
+    query(
+        &world,
+        "UPDATE approval_request SET asked_before = NONE WHERE state = 'pending';
+        REMOVE FIELD asked_before ON approval_request;
+        UPDATE _schema_version:identity SET version = 118, fingerprint = NONE, backfill = NONE;",
+    )
+    .await?;
+    identity::migrate(&world.handle).await?;
+    yes(&world, "fourth").await?;
+    assert_eq!(made(&world, "row").await?, ["fourth", "manager", "second"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn subscriber_approval_keeps_the_delivery_origin() -> Result<()> {
+    use xlarge_platform::event::{self, SubscriberDef};
+    let mut world = gated(&[]).await?;
+    world.registry.add([def("things.publish", |ctx, _| {
+        Box::pin(async move {
+            event::publish(ctx.handle(), "things.sent", json!({})).await?;
+            Ok(json!({}))
+        })
+    })])?;
+    call(
+        &world,
+        &world.as_("manager").await?,
+        "things.publish",
+        json!({}),
+    )
+    .await?;
+    let third = world.as_("third").await?;
+    let subscribers = [SubscriberDef {
+        name: "things.listen",
+        event: "things.sent",
+        summary: "Ask the module for an approval on delivery",
+        handler: |ctx, _| Box::pin(async move { adjusts(ctx, thing("sent")).await.map(|_| ()) }),
+    }];
+    let pass = event::drain(&third, third.handle(), &subscribers, "later").await?;
+    assert_eq!(pass.delivered, 1);
+    yes(&world, "fourth").await?;
+    assert_eq!(made(&world, "sent").await?, ["fourth", "manager"]);
     Ok(())
 }

@@ -176,6 +176,13 @@ mod xlsx;
 #[cfg(test)]
 mod tests;
 
+pub(crate) async fn prepare_load(
+    ctx: &crate::context::Ctx,
+    id: &str,
+) -> Result<crate::context::Ctx> {
+    Ok(ctx.also_asked_by(job::stored(ctx.handle(), id).await?.asked_by))
+}
+
 pub use doors::definitions;
 pub(crate) use job::job_company;
 pub use job::{Asking, ById, Continuing, Job, JobRow, Problem, Starting, job, start};

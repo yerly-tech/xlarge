@@ -111,7 +111,24 @@ impl Naming<'_> {
 
 /// Add an entry to the chain.
 pub async fn write(handle: &Handle, record: Record<'_>) -> Result<Entry> {
-    write_closing(handle, record, Naming::default(), Closing::Nothing).await
+    write_asked(handle, record, &[]).await
+}
+
+pub(crate) async fn write_asked(
+    handle: &Handle,
+    record: Record<'_>,
+    asked_by: &[String],
+) -> Result<Entry> {
+    write_closing(
+        handle,
+        record,
+        Naming {
+            asked_by,
+            ..Naming::default()
+        },
+        Closing::Nothing,
+    )
+    .await
 }
 
 /// The machine's lapse (spec 149). The actor carries no delegation, and the

@@ -95,7 +95,7 @@ pub(super) async fn drain_waits(registry: &Registry, ctx: &Ctx) -> Result<()> {
             continue;
         };
         // The pass is the machine's; the write it finishes was not.
-        let ctx = &ctx.also_asked_by(row.asked_by);
+        let ctx = &ctx.for_delivery(row.asked_by);
         if let Err(err) = Box::pin(after_write(
             registry,
             ctx,
