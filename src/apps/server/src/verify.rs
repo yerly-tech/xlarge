@@ -17,6 +17,8 @@ use xlarge_door::http::Api;
 pub fn router(api: Api) -> Router {
     Router::new()
         .route("/verify/{kind}/{code}", get(page))
+        .route("/verify/signature/", get(empty_signature))
+        .route("/verify/signature", get(empty_signature))
         .route_layer(axum::middleware::from_fn_with_state(
             api.clone(),
             xlarge_door::workspaces::one_turn_each,
@@ -225,6 +227,13 @@ fn wants_json(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value.contains("application/json"))
 }
 
+async fn empty_signature(headers: HeaderMap) -> Response {
+    let dict = xlarge_door::product()
+        .dictionary(&language(&headers))
+        .unwrap_or_else(|_| serde_json::json!({}));
+    missing(&headers, &dict)
+}
+
 fn missing(headers: &HeaderMap, dict: &serde_json::Value) -> Response {
     if wants_json(headers) {
         return (
@@ -286,8 +295,12 @@ async fn page(
     )
     .await
     {
-        Ok(value) => {
+        Ok(mut value) => {
             if wants_json(&headers) {
+                // The stranger context has no browser language.
+                if kind == "signature" && value["ways"] == "one" {
+                    value["notice"] = word(&dict, "esign.page.one").into();
+                }
                 return (
                     StatusCode::OK,
                     [(header::CACHE_CONTROL, "no-store")],
@@ -506,17 +519,17 @@ mod tests {
             (
                 "tr",
                 "Bu belge iki ayrı yöntemle imzalandı. İmza ancak ikisi de doğru çıkarsa geçerlidir.",
-                "Bu belge tek yöntemle imzalandı. O tarihte imzalar böyle atılıyordu.",
+                "Bu belge eski yöntemle imzalandı. İmzayı ancak belgenin aslıyla doğrulayabilirsiniz.",
             ),
             (
                 "en",
                 "This document is signed two ways. The signature is good only when both are.",
-                "This document is signed one way, as signatures were made at the time.",
+                "This document was signed one way, using the earlier method. The signature can be checked only with the original document.",
             ),
             (
                 "de",
                 "Dieses Dokument ist auf zwei Wegen signiert. Die Signatur gilt nur, wenn beide stimmen.",
-                "Dieses Dokument ist auf einem Weg signiert, wie es damals üblich war.",
+                "Dieses Dokument wurde nach dem früheren Verfahren signiert. Die Signatur lässt sich nur zusammen mit dem Originaldokument prüfen.",
             ),
         ] {
             let dict = crate::modules::dictionary(language).unwrap();

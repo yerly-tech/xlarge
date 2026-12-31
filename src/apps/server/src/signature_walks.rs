@@ -128,14 +128,42 @@ async fn the_page_and_the_file_say_how_a_document_is_signed() {
     let (status, body) = page(OLD.into()).await;
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("signed one way"), "{body}");
+    assert!(
+        body.contains("checked only with the original document"),
+        "{body}"
+    );
     assert!(body.contains("<dd class=\"fine\">Ed25519</dd>"), "{body}");
+    let request = |id: &str| {
+        axum::http::Request::builder()
+            .uri(format!("/verify/signature/{id}"))
+            .header("accept", "application/json")
+            .header("accept-language", "de")
+            .body(axum::body::Body::empty())
+            .expect("a request")
+    };
+    let (status, old) = fixture.send_json(request(OLD)).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        old["notice"],
+        crate::modules::dictionary("de").expect("the dictionary")["esign.page.one"]
+    );
+    assert!(old.get("holds").is_none() && old.get("statement").is_none());
+    let (status, empty) = fixture.send_json(request("")).await;
+    assert_eq!((status, empty), (404, json!({"found":false})));
 
     let token = fixture.owner().await;
     let csv = fixture
         .bytes("/api/v1/export/esign.list?shape=csv&language=en", &token)
         .await;
     let csv = String::from_utf8(csv).expect("text");
-    for said in ["How it is signed", "Two ways", "One way", NAMES, "Ed25519"] {
+    for said in [
+        "How it is signed",
+        "Two ways",
+        "One way",
+        "only with the original document",
+        NAMES,
+        "Ed25519",
+    ] {
         assert!(csv.contains(said), "{said}: {csv}");
     }
     let pdf = fixture
@@ -219,10 +247,63 @@ async fn a_restored_workspace_checks_every_signature_and_signs_on() {
     let there = Ctx::open(&fixture.db, &fixture.files, &copy.key, &grant.token)
         .await
         .expect("a session");
+    assert_ne!(there.tenant().as_str(), who.tenant().as_str());
+    assert!(
+        xlarge_platform::audit::verify(&handle)
+            .await
+            .expect("the chain")
+            .is_whole()
+    );
+    assert_eq!(
+        signing::verify(&there, &new.id)
+            .await
+            .expect("restored signature")
+            .key,
+        new.key
+    );
     for id in [new.id.as_str(), OLD] {
         published::check(&there, id, PAGE).await.expect(id);
     }
     assert_eq!(sign(&there, b"pH 7.2").await.key, new.key);
+    // Verification still works on a server that cannot open the old seals.
+    signing::seal_again(&handle, sealing(), &Key::generate())
+        .await
+        .expect("resealed");
+    for id in [new.id.as_str(), OLD] {
+        signing::verify(&there, id).await.expect(id);
+        published::check(&there, id, PAGE).await.expect(id);
+    }
+}
+
+#[tokio::test]
+async fn losing_the_key_installation_reply_keeps_the_creation_entry() {
+    let fixture = ready().await;
+    let who = owner(&fixture).await;
+    with_an_old_signature(&who).await;
+    let input = serde_json::from_value(json!({
+        "documentKind": "report", "documentId": "a-page", "meaning": "reviewed",
+        "password": "a long enough password",
+    }))
+    .expect("a sign input");
+    let lost = xlarge_platform::db::reply_lost(
+        |body| body.contains("CREATE type::record('signing_key',"),
+        published::sign_bytes(&who, input, PAGE),
+    )
+    .await
+    .expect_err("a lost reply");
+    assert_eq!(lost.code, "db.outcome_unknown");
+    let key = signing::public_key(&who).await.expect("a key");
+    let entry = xlarge_platform::audit::head(who.handle())
+        .await
+        .expect("the chain")
+        .expect("a creation entry");
+    assert_eq!(entry.action, "esign.generate_key");
+    assert_eq!(entry.subject_id.as_deref(), Some(key.id.as_str()));
+    let signed = sign(&who, PAGE).await;
+    assert_eq!(signed.key, key.id);
+    published::check(&who, &signed.id, PAGE)
+        .await
+        .expect("retried signature");
 }
 
 /// The operator's command seals every key again under a new server key, says so

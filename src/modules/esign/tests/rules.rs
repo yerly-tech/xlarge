@@ -304,6 +304,33 @@ async fn a_signed_report_keeps_its_digest_and_its_chain() -> Result<()> {
     assert_eq!(said["digestAlgorithm"], "sha256");
     assert_eq!(said["algorithm"], "ecdsa-p384-sha384+ml-dsa-65");
     assert_eq!(said["key"], made.id);
+    assert_eq!(said["kind"], "ordinary");
+    let scoped = |id: &str| signing::digest(format!("{}\n{id}", signed.id).as_bytes());
+    assert_eq!(said["signerAccountIdSha256"], scoped(signer.actor()));
+    assert_eq!(said["companyIdSha256"], scoped("the"));
+    assert!(!shown.contains("\"the\""));
+    assert!(!shown.contains(&signed.chain));
+    // The field order, spelling and time precision are part of the format.
+    // A reader built later must reconstruct these exact bytes.
+    assert_eq!(
+        statement,
+        format!(
+            concat!(
+                r#"{{"format":"xlarge-signature/2","id":"{}","kind":"ordinary","key":"{}","#,
+                r#""algorithm":"ecdsa-p384-sha384+ml-dsa-65","digestAlgorithm":"sha256","#,
+                r#""digest":"{}","documentKind":"report","documentId":"well-water","#,
+                r#""companyIdSha256":"{}","companyName":"Water Works","#,
+                r#""signerAccountIdSha256":"{}","signerName":"Somebody","#,
+                r#""meaning":"reviewed","at":"{}"}}"#,
+            ),
+            signed.id,
+            made.id,
+            signing::digest(&bytes),
+            scoped("the"),
+            scoped(signer.actor()),
+            signed.at.format("%Y-%m-%dT%H:%M:%S%.9fZ"),
+        )
+    );
     assert_eq!(made.id, signing::digest(checked.public_key.as_bytes()));
     let flipped_statement = statement.replacen("reviewed", "approved", 1);
     let halves: [(&str, &dyn aws_lc_rs::signature::VerificationAlgorithm); 2] = [

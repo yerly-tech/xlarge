@@ -117,6 +117,11 @@ pub(crate) fn hold(algorithm: &str, public: &str, signature: &str, message: &[u8
     }
 }
 
+/// An Ed25519 public key occupies 32 bytes.
+pub(crate) fn old_public_key(public: &str) -> bool {
+    STANDARD.decode(public).is_ok_and(|bytes| bytes.len() == 32)
+}
+
 /// Whether this has the shape of a signature from before: 64 bytes in base64.
 /// A two-way one with its names taken off does not.
 pub(crate) fn is_from_before(signature: &str) -> bool {

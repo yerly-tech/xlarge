@@ -338,7 +338,10 @@ leaves no entry:
 
 If it stops half way, run it again: it does what is left. When the old key is
 lost, "Generate the key" on the Signatures screen makes a new signing key, and
-earlier signatures are still checked with theirs.
+earlier signatures can still be checked with their public keys. Keep the
+workspace's audit chain with its keys when restoring a takeout. Verification
+of a two-way signature looks up the key's generation entry there. An earlier
+Ed25519 signature requires the original document.
 
 ### Comparing a saved audit head
 

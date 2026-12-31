@@ -375,8 +375,16 @@ async fn a_signature_by_a_key_the_workspace_never_made_is_refused() -> Result<()
     made.key = key.clone();
     made.digest = signing::digest(b"pH 9.9");
     made.meaning = "approved".into();
+    // Keep the private id digests consistent with the new signature id.
+    // The missing generation entry must be the only reason for refusal.
+    let scoped = |id: &str, owner: &str| signing::digest(format!("{id}\n{owner}").as_bytes());
     let text = statement_of(&who, &good.id)
         .await?
+        .replace(
+            &scoped(&good.id, &good.signer),
+            &scoped(&made.id, &made.signer),
+        )
+        .replace(&scoped(&good.id, "the"), &scoped(&made.id, "the"))
         .replace(&good.id, &made.id)
         .replace(&good.key, &key)
         .replace(&good.digest, &made.digest)
@@ -780,6 +788,16 @@ async fn a_signature_given_to_another_account_is_refused() -> Result<()> {
 }
 
 #[tokio::test]
+async fn a_signature_moved_to_another_company_is_refused() -> Result<()> {
+    let (db, handle, who) = ready().await?;
+    let good = sign(&who, PAGE).await?;
+    let stranger = Ctx::stranger(&db, &xlarge_platform::files::Store::in_memory(), "acme").await?;
+    let row = Row::keep(&handle, &stranger, &good.id, PAGE).await?;
+    row.refuses("company = type::record('company', $to)", "another")
+        .await
+}
+
+#[tokio::test]
 async fn very_long_and_odd_input_is_refused_in_time() -> Result<()> {
     let (_db, handle, who) = ready().await?;
     let good = sign(&who, PAGE).await?;
@@ -805,13 +823,7 @@ async fn very_long_and_odd_input_is_refused_in_time() -> Result<()> {
         let shown: String = id.chars().take(60).collect();
         for code in asked(&who, &id, PAGE).await {
             let code = code.unwrap_or_else(|| panic!("found: {shown:?}"));
-            // No id at all is an error of the database's, and still no answer.
-            let expected = if id.trim().is_empty() {
-                "db.unexpected"
-            } else {
-                "esign.no_such_signature"
-            };
-            assert_eq!(code, expected, "{shown:?}");
+            assert_eq!(code, "esign.no_such_signature", "{shown:?}");
         }
     }
     let row = Row::keep(&handle, &who, &good.id, PAGE).await?;

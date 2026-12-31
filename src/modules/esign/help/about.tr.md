@@ -16,5 +16,5 @@ asks = ["imza anahtarını üret", "bir raporu kim imzalayabilir", "bir imzayı 
 ## Bilmekte yarar var
 - Belge iki ayrı yöntemle imzalanır; imza ancak ikisi de doğru çıkarsa geçerlidir. Eskiden beri imza atılan çalışma alanında yeni anahtar, ilk imzada kendiliğinden üretilir. Eski imzalar olduğu gibi kalır.
 - İmzalar değiştirilemez veya silinemez. Ekranda henüz imza hakkını geri alma düğmesi yok.
-- İmzanın doğrulama sayfasını hesabı olmayan biri de açabilir. İmzalayanın adını gösterir, kişi hakkında başka bir şey göstermez. Açık anahtar o sayfadadır; imza çevrimdışı denetlenebilir.
+- İmzanın doğrulama sayfasını hesabı olmayan biri de açabilir. İmzalayanın adı görünür, hesap kimliği gizli kalır. Sayfadaki açık anahtarla imzayı çevrimdışı da doğrulayabilirsiniz. Eski imzaları doğrulamak için belgenin aslı gerekir.
 - Bu sıradan bir elektronik imzadır. Nitelikli bir imza burada atılmaz.

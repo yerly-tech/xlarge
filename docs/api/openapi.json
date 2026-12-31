@@ -5869,7 +5869,7 @@
     {
       "name": "esign.verify",
       "module": "esign",
-      "summary": "What a signature signed and by whom, with its public key. One made two ways is checked; one from before needs its document",
+      "summary": "Check both signatures over the statement. An earlier signature returns a notice that verification requires the original document",
       "permission": "esign.public",
       "kind": "read",
       "confirm": false

@@ -25,12 +25,21 @@ use crate::model::{Checked, Filter, Published, Sign, Signature};
 
 /// The digest a signature records. One from before does not name it.
 const SHA256: &str = "sha256";
-/// A signature with no key, algorithm or digest of its own is one from before.
-const FIELDS: &str = "record::id(id) AS id, document_kind, document_id, company_name, digest, \
+
+pub(crate) const NEWER: &str = "SELECT VALUE subject_id FROM audit WITH INDEX audit_subject
+         WHERE subject_kind = 'signature' AND subject_id IN $ids
+           AND action = 'esign.sign' AND after.key != NONE";
+
+/// Old rows lack all three fields. Never fill a missing field in a new
+/// row and then check it as if that value had been stored.
+const FIELDS: &str = "record::id(id) AS id, record::id(company) AS company, \
+     document_kind, document_id, company_name, digest, \
      sig AS signature, record::id(signer) AS signer, signer_name, meaning, at, chain, kind, \
      IF signing_key = NONE THEN 'the' ELSE record::id(signing_key) END AS key, \
      algorithm ?? 'ed25519' AS algorithm, digest_algorithm ?? 'sha256' AS digest_algorithm, \
-     IF (algorithm ?? '') CONTAINS '+' THEN 'two' ELSE 'one' END AS ways";
+     IF algorithm = NONE AND signing_key = NONE AND digest_algorithm = NONE THEN 'one' \
+     ELSE IF algorithm = 'ecdsa-p384-sha384+ml-dsa-65' AND signing_key != NONE \
+          AND digest_algorithm = 'sha256' THEN 'two' ELSE 'invalid' END AS ways";
 
 /// sha256 of the bytes that were signed, as 64 hex digits.
 pub fn digest(bytes: &[u8]) -> String {
@@ -125,7 +134,7 @@ pub async fn will_sign(ctx: &Ctx, input: &Sign) -> Result<()> {
 /// Make the workspace's key, both halves of it. Refused while the one in use
 /// works on this server.
 pub async fn generate(ctx: &Ctx) -> Result<Published> {
-    keys::generate(ctx.handle()).await
+    keys::generate(ctx).await
 }
 
 /// The published half of the key in use. A signature is checked with its own.
@@ -137,36 +146,51 @@ pub async fn public_key(ctx: &Ctx) -> Result<Published> {
 }
 
 /// What is signed, as JSON: the names a checker needs, the document's digest
-/// and what the signature says of the document. Everything in it is on the
-/// public page.
+/// and what the signature says of the document. The key id binds the public
+/// key, and the algorithm determines the number of ways. The signature is
+/// the result. The chain link is assigned afterwards by the audit append
+/// and is only a reference for internal readers.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Statement<'a> {
     format: &'static str,
     id: &'a str,
+    kind: &'a str,
     key: &'a str,
     algorithm: &'a str,
     digest_algorithm: &'a str,
     digest: &'a str,
     document_kind: &'a str,
     document_id: &'a str,
+    company_id_sha256: String,
     company_name: Option<&'a str>,
+    signer_account_id_sha256: String,
     signer_name: &'a str,
     meaning: &'a str,
     at: String,
 }
 
 fn statement(row: &Signature) -> Result<String> {
+    // Scope each private identifier to this signature so that the digest
+    // is not a stable public identifier across documents.
+    let private_id = |id: &str| digest(format!("{}\n{id}", row.id).as_bytes());
+    let company = row
+        .company
+        .as_deref()
+        .ok_or_else(|| AppError::conflict("esign.does_not_hold"))?;
     serde_json::to_string(&Statement {
         format: "xlarge-signature/2",
         id: &row.id,
+        kind: &row.kind,
         key: &row.key,
         algorithm: &row.algorithm,
         digest_algorithm: &row.digest_algorithm,
         digest: &row.digest,
         document_kind: &row.document_kind,
         document_id: &row.document_id,
+        company_id_sha256: private_id(company),
         company_name: row.company_name.as_deref(),
+        signer_account_id_sha256: private_id(&row.signer),
         signer_name: &row.signer_name,
         meaning: &row.meaning,
         at: row.at.to_rfc3339_opts(chrono::SecondsFormat::Nanos, true),
@@ -322,6 +346,7 @@ async fn write_signature(
         id: xlarge_platform::ids::new_id(),
         document_kind: kind.into(),
         document_id: document_id.into(),
+        company: Some(company.clone()),
         company_name,
         digest,
         signature: String::new(),
@@ -364,7 +389,7 @@ async fn write_signature(
                  document_kind = $kind, document_id = $document,
                  company_name = $company_name ?? NONE, digest = $digest, sig = $sig,
                  signer = type::record('app_user', $signer), signer_name = $name,
-                 meaning = $meaning, at = <datetime>$at, chain = $chain, kind = 'ordinary',
+                 meaning = $meaning, at = <datetime>$at, chain = $chain, kind = $signature_kind,
                  signing_key = type::record('signing_key', $key), algorithm = $algorithm,
                  digest_algorithm = $digest_algorithm;",
         )
@@ -380,6 +405,7 @@ async fn write_signature(
         .bind("meaning", &row.meaning)
         .bind("at", row.at.to_rfc3339())
         .bind("chain", &entry.hash)
+        .bind("signature_kind", &row.kind)
         .bind("key", &row.key)
         .bind("algorithm", &row.algorithm)
         .bind("digest_algorithm", &row.digest_algorithm)
@@ -388,7 +414,46 @@ async fn write_signature(
     get(ctx, &row.id).await
 }
 
+/// The single view and list use the same rules as the public lookup. Even
+/// with all three fields stripped, a new signature has a signing entry
+/// naming its key. Older signing entries did not name a key.
+async fn classify_old(handle: &Handle, rows: &mut [Signature]) -> Result<Option<Key>> {
+    let ids: Vec<_> = rows
+        .iter()
+        .filter(|row| row.ways == "one")
+        .map(|row| row.id.clone())
+        .collect();
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let key = keys::one(handle, keys::FROM_BEFORE)
+        .await?
+        .filter(|key| key.algorithm == halves::BEFORE && halves::old_public_key(&key.public_key));
+    let mut found = handle
+        .conn()
+        .query(NEWER)
+        .bind(("ids", ids))
+        .await
+        .map_err(AppError::from)?;
+    let newer: Vec<String> = found.take(0).map_err(AppError::from)?;
+    for row in rows.iter_mut().filter(|row| row.ways == "one") {
+        if key.is_none() || newer.contains(&row.id) || !halves::is_from_before(&row.signature) {
+            row.ways = "invalid".into();
+        }
+    }
+    Ok(key)
+}
+
 pub async fn get(ctx: &Ctx, id: &str) -> Result<Signature> {
+    Ok(read_one(ctx, id).await?.0)
+}
+
+async fn read_one(ctx: &Ctx, id: &str) -> Result<(Signature, Option<Key>)> {
+    let id = id.trim();
+    let missing = || AppError::not_found("esign.no_such_signature").with("id", id);
+    if id.is_empty() || id.len() > 80 {
+        return Err(missing());
+    }
     let (open, companies) = company::bound(ctx.handle());
     let mut found = ctx
         .handle()
@@ -399,11 +464,13 @@ pub async fn get(ctx: &Ctx, id: &str) -> Result<Signature> {
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
-        .bind(("id", id.trim().to_string()))
+        .bind(("id", id.to_owned()))
         .await
         .map_err(AppError::from)?;
     let row: Option<Signature> = found.take(0).map_err(AppError::from)?;
-    row.ok_or_else(|| AppError::not_found("esign.no_such_signature").with("id", id))
+    let mut row = row.ok_or_else(missing)?;
+    let key = classify_old(ctx.handle(), std::slice::from_mut(&mut row)).await?;
+    Ok((row, key))
 }
 
 pub async fn list(ctx: &Ctx, filter: Filter) -> Result<Listing<Signature>> {
@@ -421,7 +488,7 @@ pub async fn list(ctx: &Ctx, filter: Filter) -> Result<Listing<Signature>> {
               OR fn::fold_key(document_id) CONTAINS fn::fold_key($query))",
         );
     }
-    xlarge_platform::page::read(
+    let mut page = xlarge_platform::page::read(
         ctx.handle(),
         xlarge_platform::page::Source {
             table: "signature",
@@ -435,35 +502,13 @@ pub async fn list(ctx: &Ctx, filter: Filter) -> Result<Listing<Signature>> {
         binds,
         |row: &Signature| Cursor::by_id(row.id.clone()),
     )
-    .await
+    .await?;
+    classify_old(ctx.handle(), &mut page.rows).await?;
+    Ok(page)
 }
 
-/// Whether a signature holds, with its own key. With the document's bytes, it
-/// is of these bytes too. One from before can be checked only with them.
-fn holds(row: &Signature, key: &Key, bytes: Option<&[u8]>) -> Result<bool> {
-    if row.algorithm != key.algorithm
-        || row.digest_algorithm != SHA256
-        || bytes.is_some_and(|bytes| digest(bytes) != row.digest)
-    {
-        return Ok(false);
-    }
-    if row.algorithm == halves::BEFORE {
-        return Ok(match bytes {
-            Some(bytes) => halves::hold(halves::BEFORE, &key.public_key, &row.signature, bytes),
-            None => halves::is_from_before(&row.signature),
-        });
-    }
-    Ok(keys::id_of(&key.public_key) == key.id
-        && halves::hold(
-            &row.algorithm,
-            &key.public_key,
-            &row.signature,
-            statement(row)?.as_bytes(),
-        ))
-}
-
-/// What was signed and by whom. No address, no account id. A signature made
-/// two ways is checked, and refused when either half does not hold.
+/// The public lookup checks the signed statement and the key's origin.
+/// For earlier signatures it returns a notice that the document is needed.
 pub async fn verify(ctx: &Ctx, id: &str) -> Result<Checked> {
     checked(ctx, id, None).await
 }
@@ -475,24 +520,53 @@ pub async fn check(ctx: &Ctx, id: &str, bytes: &[u8]) -> Result<Checked> {
 }
 
 async fn checked(ctx: &Ctx, id: &str, bytes: Option<&[u8]>) -> Result<Checked> {
-    let row = get(ctx, id).await?;
+    let (row, old_key) = read_one(ctx, id).await?;
     let refused = || AppError::conflict("esign.does_not_hold").with("id", id);
-    let Some(key) = keys::one(ctx.handle(), &row.key).await? else {
-        return Err(if row.algorithm == halves::BEFORE {
-            AppError::not_found("esign.no_key")
-        } else {
-            refused()
-        });
-    };
-    if !holds(&row, &key, bytes)? {
+    if bytes.is_some_and(|bytes| digest(bytes) != row.digest) {
         return Err(refused());
     }
-    let statement = match row.ways.as_str() {
-        "two" => Some(statement(&row)?),
-        _ => None,
+    let (key, statement, notice) = match row.ways.as_str() {
+        "one" => {
+            let key = old_key.ok_or_else(refused)?;
+            if let Some(bytes) = bytes
+                && !halves::hold(halves::BEFORE, &key.public_key, &row.signature, bytes)
+            {
+                return Err(refused());
+            }
+            let notice = bytes.is_none().then(|| {
+                xlarge_platform::i18n::say_from(
+                    crate::dictionary,
+                    ctx.language(),
+                    "esign.page.one",
+                    &[],
+                )
+            });
+            (key, None, notice)
+        }
+        "two" => {
+            let key = keys::one(ctx.handle(), &row.key)
+                .await?
+                .ok_or_else(refused)?;
+            let text = statement(&row)?;
+            if key.algorithm != row.algorithm
+                || keys::id_of(&key.public_key) != row.key
+                || !keys::generated_here(ctx.handle(), &row.key).await?
+                || !halves::hold(
+                    &row.algorithm,
+                    &key.public_key,
+                    &row.signature,
+                    text.as_bytes(),
+                )
+            {
+                return Err(refused());
+            }
+            (key, Some(text), None)
+        }
+        _ => return Err(refused()),
     };
     Ok(Checked {
         found: true,
+        notice,
         id: row.id,
         document_kind: row.document_kind,
         document_id: row.document_id,

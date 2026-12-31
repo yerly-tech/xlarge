@@ -21,7 +21,12 @@ use crate::halves;
 use crate::model::Published;
 
 /// The key every workspace had before a signature named its own.
-const FROM_BEFORE: &str = "the";
+pub(crate) const FROM_BEFORE: &str = "the";
+pub(crate) const GENERATED: &str = "SELECT VALUE subject_id FROM audit WITH INDEX audit_subject
+         WHERE subject_kind = 'signing_key' AND subject_id = $id
+           AND action = 'esign.generate_key' AND after.id = $id
+           AND after.algorithm = $algorithm LIMIT 1";
+
 const FIELDS: &str = "record::id(id) AS id, public_key, private_sealed, key_id, algorithm";
 
 #[derive(serde::Deserialize, SurrealValue)]
@@ -140,37 +145,7 @@ pub(crate) async fn for_signing(ctx: &Ctx) -> Result<Key> {
     if one(handle, FROM_BEFORE).await?.is_none() {
         return Err(AppError::new("esign.no_key"));
     }
-    let record = |after, subject| Record {
-        tenant: ctx.tenant().as_str(),
-        action: "esign.generate_key",
-        principal: ctx.principal(),
-        input: None,
-        before: None,
-        after,
-        subject,
-    };
-    // Said before the key is made, as the door says a write (ADR 0011): when
-    // the server stops before the entry, the chain still hears of the key.
-    let opened = audit::open(handle, record(None, None)).await?;
-    let made = create(handle, None).await;
-    let noted = match &made {
-        Ok(made) => {
-            let after = serde_json::json!({
-                "id": made.id, "algorithm": made.algorithm, "insteadOf": FROM_BEFORE,
-            });
-            let subject = Subject {
-                kind: "signing_key".into(),
-                id: made.id.clone(),
-            };
-            audit::write_opened(&opened, record(Some(after), Some(subject)))
-                .await
-                .map(|_| ())
-        }
-        Err(_) => Ok(()),
-    };
-    opened.ended().await;
-    noted?;
-    match made {
+    match create(ctx, None).await {
         // Somebody signing at the same moment made it.
         Err(err) if err.code != "esign.key_exists" => return Err(err),
         _ => {}
@@ -183,20 +158,48 @@ pub(crate) async fn for_signing(ctx: &Ctx) -> Result<Key> {
 /// Make the workspace's key. Refused while the one in use works here. One this
 /// server cannot open, as after a restore without the old server's key or when
 /// its seal is damaged, is replaced, and its signatures are still checked with it.
-pub(crate) async fn generate(handle: &Handle) -> Result<Published> {
-    let now = in_use(handle).await?;
+pub(crate) async fn generate(ctx: &Ctx) -> Result<Published> {
+    let now = in_use(ctx.handle()).await?;
     if now.as_ref().is_some_and(|key| opened(key).is_some()) {
         return Err(AppError::conflict("esign.key_exists"));
     }
-    create(handle, now.as_ref().map(|key| key.id.as_str())).await
+    create(ctx, now.as_ref().map(|key| key.id.as_str())).await
 }
 
 /// Write a fresh key and put it in use instead of `was`. When another took
 /// that place meanwhile, neither row is written.
-async fn create(handle: &Handle, was: Option<&str>) -> Result<Published> {
+async fn create(ctx: &Ctx, was: Option<&str>) -> Result<Published> {
+    let handle = ctx.handle();
     let sealing = sealing_key()?;
     let made = halves::make()?;
     let id = id_of(&made.public);
+    let sealed = sealing.seal(made.private.as_bytes())?;
+    let instead_of = match was {
+        None if one(handle, FROM_BEFORE).await?.is_some() => Some(FROM_BEFORE),
+        _ => was,
+    };
+    // Record generation before installation, for automatic and manual keys
+    // alike. Even a lost commit reply leaves every installed key in the chain.
+    // A competing writer can win installation. The unused key was generated
+    // here too, but its private half is discarded.
+    audit::write(
+        handle,
+        Record {
+            tenant: ctx.tenant().as_str(),
+            action: "esign.generate_key",
+            principal: ctx.principal(),
+            input: None,
+            before: None,
+            after: Some(serde_json::json!({
+                "id": id, "algorithm": halves::TWO_WAYS, "insteadOf": instead_of,
+            })),
+            subject: Some(Subject {
+                kind: "signing_key".into(),
+                id: id.clone(),
+            }),
+        },
+    )
+    .await?;
     handle
         .guarded(
             "LET $now = (SELECT VALUE record::id(key)
@@ -211,7 +214,7 @@ async fn create(handle: &Handle, was: Option<&str>) -> Result<Published> {
         .bind("was", was.unwrap_or_default())
         .bind("id", &id)
         .bind("public_key", &made.public)
-        .bind("private_sealed", sealing.seal(made.private.as_bytes())?)
+        .bind("private_sealed", sealed)
         .bind("key_id", sealing.id())
         .bind("algorithm", halves::TWO_WAYS)
         .run()
@@ -221,6 +224,20 @@ async fn create(handle: &Handle, was: Option<&str>) -> Result<Published> {
         algorithm: halves::TWO_WAYS.into(),
         public_key: made.public,
     })
+}
+
+/// The workspace is the database containing the chain. Its current name
+/// and its current sealing key may both have changed since a takeout.
+pub(crate) async fn generated_here(handle: &Handle, id: &str) -> Result<bool> {
+    let mut found = handle
+        .conn()
+        .query(GENERATED)
+        .bind(("id", id.to_owned()))
+        .bind(("algorithm", halves::TWO_WAYS))
+        .await
+        .map_err(AppError::from)?;
+    let entry: Option<String> = found.take(0).map_err(AppError::from)?;
+    Ok(entry.is_some())
 }
 
 async fn every(handle: &Handle) -> Result<Vec<Key>> {
@@ -263,10 +280,10 @@ pub async fn seal_again(handle: &Handle, from: &ServerKey, to: &ServerKey) -> Re
         let Ok(private) = under_new.or_else(|_| from.open(&key.private_sealed)) else {
             continue;
         };
-        handle
+        let mut committed = handle
             .guarded(
                 "UPDATE type::record('signing_key', $id) SET
-                     private_sealed = $sealed, key_id = $to WHERE private_sealed = $was;",
+                     private_sealed = $sealed, key_id = $to WHERE private_sealed = $was RETURN VALUE record::id(id);",
             )
             .bind("id", &key.id)
             .bind("sealed", to.seal(&private)?)
@@ -274,7 +291,8 @@ pub async fn seal_again(handle: &Handle, from: &ServerKey, to: &ServerKey) -> Re
             .bind("to", to.id())
             .run()
             .await?;
-        moved += 1;
+        let changed: Vec<String> = committed.answer()?;
+        moved += changed.len();
     }
     // Read again, as the count is of what is there. A server that was not
     // stopped may have made another key meanwhile.

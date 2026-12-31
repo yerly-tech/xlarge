@@ -21,7 +21,7 @@
 "esign.page.missing" = "Dieser Eintrag wurde nicht gefunden."
 "esign.page.found" = "Dieser Eintrag wurde gefunden."
 "esign.page.two" = "Dieses Dokument ist auf zwei Wegen signiert. Die Signatur gilt nur, wenn beide stimmen."
-"esign.page.one" = "Dieses Dokument ist auf einem Weg signiert, wie es damals üblich war."
+"esign.page.one" = "Dieses Dokument wurde nach dem früheren Verfahren signiert. Die Signatur lässt sich nur zusammen mit dem Originaldokument prüfen."
 "esign.page.companyName" = "Unternehmen"
 "esign.page.yes" = "Ja"
 "esign.page.no" = "Nein"
@@ -70,7 +70,8 @@
 "esign.field.ways" = "So ist es signiert"
 "esign.field.algorithm" = "Algorithmus"
 "esign.ways.two" = "Auf zwei Wegen"
-"esign.ways.one" = "Auf einem Weg"
+"esign.ways.one" = "Früheres Verfahren. Prüfung nur mit dem Originaldokument möglich."
+"esign.ways.invalid" = "Ungültiger Eintrag"
 # The names of the algorithms are the same in every language.
 "esign.algorithm.ecdsa-p384-sha384+ml-dsa-65" = "ECDSA P-384 (SHA-384) + ML-DSA-65"
 "esign.algorithm.ed25519" = "Ed25519"

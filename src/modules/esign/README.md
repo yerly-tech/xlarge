@@ -22,33 +22,63 @@ accredited provider's qualified signature, if one is contracted, is not here
 
 ## Two ways, and which key
 
-A new signature is made with ECDSA P-384 (SHA-384) and with ML-DSA-65, and
-holds only when both do. It names its key, its algorithms and its digest
-(SHA-256 of the document). What both halves sign is one line of JSON, the
-`statement` that `esign.verify` answers: those names, the digest, and the kind,
-document, issuer, signer, meaning and time. So nothing in a signature can be
-renamed, and a check without the server needs the public key, the statement and
-the document. A key and a signature are one line of text, one part an algorithm
-(`src/halves.rs`): a third algorithm is a new name and needs no new table.
+Both ECDSA P-384 (SHA-384) and ML-DSA-65 sign the exact UTF-8 bytes of
+the one-line JSON `statement` returned by `esign.verify`. The public page
+and API check both signatures, the SHA-256 of the complete public key line
+against the key id, and the workspace's indexed `esign.generate_key` audit
+entry for that id. Both signatures must hold under the same key.
 
-A workspace has several keys over time and signs with one
-(`signing_key_in_use`). A key's id is the SHA-256 of its public half. The public
-half is never changed or deleted. Both private halves are sealed together with
-the server's sealing key, and `xlarge-server admin tenant reseal-signing-keys`
-seals them again under a new one. It counts what the new one opens, and is an
-error when the key that signs is not among them.
+The statement binds the format, signature id and kind, key id, algorithms,
+document digest, document kind and id, printed issuer (when present),
+signer's name, meaning and UTC time to the nanosecond.
+`signerAccountIdSha256` and `companyIdSha256` each hold the lowercase hex
+SHA-256 of the signature id, one LF byte and the respective private id,
+all in UTF-8. The ids themselves stay off the public page. Someone who
+knows a candidate id can still test it. The link to the signing audit
+entry is assigned after signing and is outside the statement.
 
-A signature from before names none of this. It is Ed25519 over the document's
-own bytes, made with the key `the`, and is read and checked as it was. The
-upgrade changes neither. The first signature after it makes the workspace's new
-key, written in the chain as `esign.generate_key`, and nobody is asked
-anything. From then on the database refuses a signature made the old way.
-Whether a key works here is asked by opening it. A workspace restored where its
-key cannot be opened, or with a damaged seal, says so (`esign.key_elsewhere`),
-and "Generate the key" makes a new one.
+A successful lookup shows that the workspace key signed that statement.
+It cannot tell whether the document in a reader's hands matches the digest.
+`signing::check` (also `published::check`) compares the SHA-256 of the supplied
+bytes with the signed digest. For an offline check, use a trusted copy of the
+workspace public key, verify both signature parts over the exact statement
+and compare the document digest. The key and signature encodings are in
+`src/halves.rs`.
 
-`signing::check` (`published::check` for another module) also takes the
-document's bytes and refuses when the signature is not theirs.
+The workspace signs on behalf of an account. This check cannot establish
+who was at the keyboard or independently establish a person's identity.
+It trusts the workspace audit records and checks membership by subject
+without revalidating the entire chain or an external audit head. Someone
+who can rewrite the audit history can falsify key provenance. Someone who
+can write past database rules and holds the server's sealing key can also
+use the workspace's private signing key. Both are outside this check.
+
+### Earlier signatures
+
+Earlier rows have no algorithm, digest algorithm or key reference. They
+use this workspace's original Ed25519 key at `signing_key:the`. A signing
+entry naming a newer key rules out that classification. The public lookup
+checks the record and encoding only. It returns a `notice` explaining that
+the original document is required. With that document, the check compares
+the digest and verifies Ed25519 over the bytes alone. The adjacent signer,
+time, meaning and other metadata were never signed. This format relies on
+the original stored public key and has no signed key id.
+
+### Key changes
+
+The first signature after an upgrade generates a new key automatically.
+Manual and automatic generation record the key id before installation.
+A lost reply cannot leave an installed key without its entry. A competing
+writer can leave an entry for a generated key that never came into use.
+Only one key signs at a time (`signing_key_in_use`). The chain and historical
+public keys travel with a takeout, so verification survives a rename or
+a move to another server.
+
+Both private halves are sealed together. The operator command
+`xlarge-server admin tenant reseal-signing-keys` changes the seal, counts
+each key it moves and checks that the new server key opens the active key.
+If the seal is damaged or unavailable after a restore, signing reports
+`esign.key_elsewhere`. “Generate the key” installs a replacement.
 
 ## Where the signed bytes come from
 

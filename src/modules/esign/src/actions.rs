@@ -147,7 +147,7 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: false,
-            summary: "What a signature signed and by whom, with its public key. One made two ways is checked; one from before needs its document",
+            summary: "Check both signatures over the statement. An earlier signature returns a notice that verification requires the original document",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {

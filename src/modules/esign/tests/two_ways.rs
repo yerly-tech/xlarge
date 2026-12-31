@@ -221,6 +221,38 @@ async fn a_signature_cannot_be_moved_between_old_and_new() -> Result<()> {
     Ok(())
 }
 
+/// Only the original Ed25519 key and the original storage format identify
+/// an earlier signature. The two views must agree with the public lookup.
+#[tokio::test]
+async fn the_list_and_detail_recognize_only_the_original_old_key() -> Result<()> {
+    let (_db, handle, who) = from_before().await?;
+    xlarge_module_esign::migrate(&handle).await?;
+    let bytes = signing::document(&handle, "report", REPORT).await?;
+    for (change, expected) in [
+        ("RETURN []", "one"),
+        ("CREATE signing_key:copy CONTENT object::remove((SELECT * FROM ONLY signing_key:the), 'id');
+          UPDATE signature SET signing_key = signing_key:copy", "invalid"),
+        ("UPDATE signature SET signing_key = NONE, algorithm = 'ed25519'", "invalid"),
+        ("UPDATE signature SET algorithm = NONE;
+          UPDATE signing_key:the SET algorithm = 'ml-dsa-65'", "invalid"),
+        ("UPDATE signing_key:the SET algorithm = 'ed25519', public_key = 'bad'", "invalid"),
+        ("DELETE signing_key:the", "invalid"),
+    ] {
+        past_the_rules(&handle, change).await?;
+        let filter = serde_json::from_value(json!({})).expect("an empty filter");
+        assert_eq!(signing::list(&who, filter).await?.rows[0].ways, expected, "{change}");
+        assert_eq!(signing::get(&who, OLD).await?.ways, expected, "{change}");
+        for answer in [signing::verify(&who, OLD).await, signing::check(&who, OLD, &bytes).await] {
+            if expected == "one" {
+                assert_eq!(answer?.ways, expected);
+            } else {
+                assert_eq!(answer.expect_err(change).code, "esign.does_not_hold");
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The upgrade changes no byte of an old signature or its key, twice too. It is
 /// read as Ed25519 and checks as it did. The next signature gives the workspace
 /// its new key, and the old one signs nothing more.
@@ -257,6 +289,15 @@ async fn a_signature_from_before_stays_and_the_next_one_is_made_two_ways() -> Re
         ("the", "sha256")
     );
     assert!(old.statement.is_none());
+    assert!(old.notice.is_none());
+    let lookup = signing::verify(&who, OLD).await?;
+    assert!(
+        lookup
+            .notice
+            .as_deref()
+            .expect("an earlier signature")
+            .contains("checked only with the original document")
+    );
     let changed = signing::check(&who, OLD, b"another report").await;
     assert_eq!(changed.expect_err("changed").code, "esign.does_not_hold");
     assert_eq!(signing::public_key(&who).await?.id, "the");
@@ -427,8 +468,20 @@ async fn sealing_again_counts_what_the_new_server_key_opens() -> Result<()> {
     Ok(())
 }
 
-/// The key the first signature makes is in the chain even when its own entry
-/// could not be written: the chain says that it began.
+#[tokio::test]
+async fn concurrent_reseals_count_each_key_once() -> Result<()> {
+    let (_db, handle, _who) = ready().await?;
+    let (a, b) = tokio::join!(
+        signing::seal_again(&handle, server_key(), totp_key()),
+        signing::seal_again(&handle, server_key(), totp_key())
+    );
+    let (a, b) = (a?, b?);
+    assert_eq!((a.under_new, b.under_new), (1, 1));
+    assert_eq!(a.moved + b.moved, 1);
+    Ok(())
+}
+
+/// A failed append prevents installation. Retrying makes a recorded key.
 #[tokio::test]
 async fn a_key_whose_entry_failed_is_still_in_the_chain() -> Result<()> {
     let (_db, handle, who) = from_before().await?;
@@ -444,6 +497,7 @@ async fn a_key_whose_entry_failed_is_still_in_the_chain() -> Result<()> {
     let _ = sign(&who, b"one")
         .await
         .expect_err("no entry, no signature");
+    assert_eq!(signing::public_key(&who).await?.id, "the");
     rows(
         &handle,
         "REMOVE EVENT a_full_disk ON TABLE audit;
@@ -451,7 +505,8 @@ async fn a_key_whose_entry_failed_is_still_in_the_chain() -> Result<()> {
          RETURN []",
     )
     .await?;
-    sign(&who, b"one").await?;
+    let signed = sign(&who, b"one").await?;
+    signing::check(&who, &signed.id, b"one").await?;
     let written = rows(
         &handle,
         "SELECT VALUE action FROM audit WHERE action IN ['esign.generate_key', 'esign.sign']

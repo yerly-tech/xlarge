@@ -12,6 +12,8 @@ pub struct Signature {
     pub id: String,
     pub document_kind: String,
     pub document_id: String,
+    #[serde(skip_serializing)]
+    pub(crate) company: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub company_name: Option<String>,
     pub digest: String,
@@ -27,16 +29,18 @@ pub struct Signature {
     pub key: String,
     pub algorithm: String,
     pub digest_algorithm: String,
-    /// `two` or `one`: how many ways it is signed.
+    /// `two` or `one`: how many ways it is signed. Inconsistent records say `invalid`.
     pub ways: String,
 }
 
-/// What a stranger is told. The signer's name, as the workspace shows it,
-/// and nothing else about the person.
+/// What a stranger is told. The account and company ids stay private.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Checked {
     pub found: bool,
+    /// Why a legacy record cannot be verified without its document.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
     pub id: String,
     pub document_kind: String,
     pub document_id: String,
