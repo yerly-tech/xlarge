@@ -43,9 +43,10 @@ one place to change that.
 
 **Suite:** run once, in two parts, because `just test-fast` stops at the first
 failing crate. Three tests fail, all in code this change does not touch, and all
-on 2026 dates written into them, after midnight on 1 January 2027:
+on fixed 2026 dates that passed at midnight on 1 January 2027:
 `rules::a_year_s_quotes_in_figures` and
 `rules::a_years_won_value_takes_off_the_loyalty_discount` (sales), and
-`every_field_of_every_form…` (server), which stops at `accounting.periods`, so
-the forms after it were not checked. They will fail on every branch until their
+`every_field_of_every_form…` (server), which types the form's own example day
+(`accounting.example.until`) and stops there, so the forms after it were not
+checked. They will fail on every branch until their
 dates are moved. Clippy ran on the platform and server crates only.
