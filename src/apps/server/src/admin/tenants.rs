@@ -90,6 +90,18 @@ pub(crate) enum TenantCommand {
         #[arg(long)]
         tenant: String,
     },
+    /// Seal a tenant's signing keys again under a new server key. Run it before
+    /// the server starts with the new one; what is signed does not change.
+    ResealSigningKeys {
+        #[arg(long)]
+        tenant: String,
+        /// The file of the key they are sealed with now
+        #[arg(long)]
+        from: PathBuf,
+        /// The file of the key to seal them with
+        #[arg(long)]
+        to: PathBuf,
+    },
     /// Remove a tenant's database. Its data does not come back.
     Delete {
         #[arg(long)]
@@ -394,6 +406,21 @@ pub(crate) async fn tenant_command(db: &Db, store: &Store, command: TenantComman
             )
             .await?;
             println!("everybody is signed out of {}", record.key);
+            Ok(())
+        }
+        TenantCommand::ResealSigningKeys { tenant, from, to } => {
+            use xlarge_platform::second_step::Key;
+            let handle = tenant_handle(db, &tenant).await?;
+            let (from, to) = (Key::from_file(&from)?, Key::from_file(&to)?);
+            let keys = xlarge_module_esign::signing::seal_again(&handle, &from, &to).await?;
+            note_in_the_chain(
+                &handle,
+                &tenant,
+                "esign.seal_again",
+                serde_json::json!({ "keys": keys, "from": from.id(), "to": to.id() }),
+            )
+            .await?;
+            println!("{keys} signing keys of {tenant} are sealed with the new server key");
             Ok(())
         }
         TenantCommand::Delete { tenant, yes } => {

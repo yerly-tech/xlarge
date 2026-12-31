@@ -305,6 +305,22 @@ Compare customers, invoice lines and totals, and
 download and compare a file byte for byte. Check erasures and legal holds
 before reopening. A workspace export alone cannot recover platform state.
 
+### A new sealing key
+
+A workspace's signing keys are sealed with the server's sealing key
+(`XLARGE_SEALING_KEY_FILE`). Before you give the server another one, stop it and
+seal them again, once for each workspace, with both files where the command can
+read them:
+
+```sh
+xlarge-server admin tenant reseal-signing-keys --tenant acme --from /run/secrets/old_key --to /run/secrets/new_key
+```
+
+It changes no signature. It covers signing keys only: passwords of mail servers
+and people's authenticator apps are sealed with the same key and are set up
+again. When the old key is lost, "Generate the key" on the Signatures screen
+makes a new signing key, and earlier signatures are still checked with theirs.
+
 ### Comparing a saved audit head
 
 If someone disables the append-only protection and cuts entries off the end,
