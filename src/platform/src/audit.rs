@@ -917,14 +917,12 @@ pub async fn read_back(
         |row: &Read| Cursor::at(row.seq.to_string(), row.id.clone()),
     )
     .await?;
-    let named = who_acted(
-        handle,
-        read.rows.iter().flat_map(|row| {
-            let asked = row.asked_by.iter().flatten().map(String::as_str);
-            std::iter::once(row.actor.as_str()).chain(asked)
-        }),
-    )
-    .await?;
+    let mut people: Vec<&str> = Vec::new();
+    for row in &read.rows {
+        people.push(&row.actor);
+        people.extend(row.asked_by.iter().flatten().map(String::as_str));
+    }
+    let named = who_acted(handle, people.into_iter()).await?;
     Ok(crate::page::Listing {
         rows: read
             .rows
