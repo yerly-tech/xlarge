@@ -58,7 +58,8 @@ pub const PER_DAY: &str = "XLARGE_MAIL_PER_DAY";
 pub const SIGNED_AS: &str = "XLARGE_MAIL_SIGNED_AS";
 
 const FIELDS: &str = "record::id(id) AS id, kind, about, address, subject, body, files, state, \
-                      attempts, next_at, last_error, sent_at, created_at, created_by, version";
+                      attempts, next_at, last_error, sent_at, created_at, created_by, version, \
+                      record::id(company ?? type::record('company', 'the')) AS company";
 
 /// One mail, as the outbox keeps it.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -82,6 +83,9 @@ pub struct Mail {
     pub created_at: DateTime<Utc>,
     pub created_by: Option<String>,
     pub version: i64,
+    /// Whose mail it is: that company's owner is told when it is given up.
+    #[serde(skip)]
+    pub(crate) company: String,
 }
 
 /// A mail to queue.

@@ -2,7 +2,8 @@
 //!
 //! An approved or paid claim writes one record, once. Each expense becomes a
 //! line on the customer's open sales order: confirmed, and not yet invoiced.
-//! Several open orders need a choice. None means a draft invoice. The line's
+//! Several open orders need a choice. None means a draft invoice. The order
+//! and the draft are of the claim's own company. The line's
 //! amount is the expense without VAT. Its VAT is the re-invoice product's
 //! default sales VAT, and that VAT can still be changed on the sales line.
 //! A category with no re-invoice product is refused, and the message names
@@ -94,8 +95,10 @@ async fn customer(
     }
 }
 
-/// Confirmed orders of this customer that do not have an invoice yet.
-async fn open_orders(handle: &Handle, partner: &str) -> Result<Vec<CustomerOrder>> {
+/// Confirmed orders of this customer in the claim's company that do not have
+/// an invoice yet.
+async fn open_orders(handle: &Handle, partner: &str, company: &str) -> Result<Vec<CustomerOrder>> {
+    let handle = &handle.only_in(company)?;
     let confirmed = xlarge_module_sales::published::confirmed_for_partner(handle, partner).await?;
     let invoiced = xlarge_module_invoice::published::invoiced_orders(handle).await?;
     Ok(confirmed
@@ -195,6 +198,7 @@ async fn draft_invoice(
     partner: &str,
     project: Option<String>,
     lines: &[SaleLine],
+    company: &str,
 ) -> Result<String> {
     let mut drafted = Vec::with_capacity(lines.len());
     for line in lines {
@@ -211,13 +215,14 @@ async fn draft_invoice(
             vat_code: sales_vat(line)?,
         });
     }
-    xlarge_module_invoice::published::draft(
+    xlarge_module_invoice::published::draft_in_company(
         ctx,
         xlarge_module_invoice::published::DraftInvoice {
             partner: partner.to_string(),
             note: project,
             lines: drafted,
         },
+        company,
     )
     .await
 }
@@ -245,7 +250,7 @@ pub async fn reinvoice(ctx: &Ctx, input: ReInvoicing) -> Result<Claim> {
     let project = tidy(input.project);
     let lines = claims::lines_of(handle, &was.id).await?;
     let (sales, amount) = sale_lines(handle, &lines).await?;
-    let open = open_orders(handle, &partner.id).await?;
+    let open = open_orders(handle, &partner.id, &was.company).await?;
     let picked = chosen(&open, tidy(input.order).as_deref())?;
     let (write, order, invoice, state) = if let Some(open) = picked {
         let lines = sales
@@ -263,7 +268,8 @@ pub async fn reinvoice(ctx: &Ctx, input: ReInvoicing) -> Result<Claim> {
             xlarge_module_sales::published::priced_lines(ctx, lines, "confirmed").await?;
         (write, Some(open.id.clone()), None, "ordered")
     } else {
-        let invoice = draft_invoice(ctx, &partner.id, project.clone(), &sales).await?;
+        let invoice =
+            draft_invoice(ctx, &partner.id, project.clone(), &sales, &was.company).await?;
         (handle.guarded(""), None, Some(invoice), "invoiced")
     };
     let id = ids::new_id();

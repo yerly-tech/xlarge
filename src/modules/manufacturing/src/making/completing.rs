@@ -97,7 +97,9 @@ pub(super) async fn completable(handle: &Handle, order: &OrderRow) -> Result<()>
 pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
     let handle = ctx.handle();
     let order = order_row(handle, &input.id).await?;
-    company::write_company(handle, Some(&order.company))?;
+    // The goods move in the order's company, whichever one the person has open.
+    let company = company::write_company(handle, Some(&order.company))?;
+    let handle = &handle.working_in(&company)?;
     if order.version != input.version {
         return Err(stale(&input.id));
     }
@@ -318,6 +320,7 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         .bind("books_day", &day)
         .bind("books_reference", &order.code)
         .bind("books_partner", Option::<String>::None)
+        .bind("books_company", &order.company)
         .bind("books_amount", conversion.to_string())
         .run()
         .await?;

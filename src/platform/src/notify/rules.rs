@@ -158,6 +158,18 @@ pub async fn replace_shipped_rule(
     Ok(())
 }
 
+/// A module's rule whose rows name the company their record belongs to:
+/// `named` is that part of its query. A workspace that has the declaration
+/// from before the part was in it is given the new one; a person's own changes
+/// stay.
+pub async fn ensure_company_rule(handle: &Handle, input: NewRule, named: &str) -> Result<()> {
+    if !ensure_rule(handle, input.clone()).await? {
+        let before = input.query.replace(named, "");
+        replace_shipped_rule(handle, &input.name, &before, &input).await?;
+    }
+    Ok(())
+}
+
 /// A page of the rules, by key.
 pub async fn rules_page(
     handle: &Handle,
@@ -396,6 +408,13 @@ pub(super) async fn run_rules(ctx: &Ctx, scan: bool) -> Result<Raised> {
                 .and_then(|value| value.as_str())
                 .filter(|person| !person.is_empty())
                 .map_or_else(|| to.clone(), |person| To::Person(person.to_string()));
+            // A row may name the company its record belongs to, by id in
+            // `company_id`: the rule's role is then told in that company.
+            let company = row
+                .get("company_id")
+                .and_then(|value| value.as_str())
+                .filter(|company| !company.is_empty())
+                .map(str::to_string);
             let message = Message {
                 to,
                 code: &rule.code,
@@ -405,6 +424,7 @@ pub(super) async fn run_rules(ctx: &Ctx, scan: bool) -> Result<Raised> {
                 rule: Some(rule.key.clone()),
                 about: Some(about),
                 sender: None,
+                company,
             };
             match raise(ctx.handle(), message).await? {
                 Some(_) => found.raised += 1,

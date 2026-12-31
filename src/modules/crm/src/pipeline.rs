@@ -167,6 +167,23 @@ pub(crate) async fn person(handle: &Handle, email: &str, field: &str) -> Result<
         })
 }
 
+/// Somebody who may be given work of this company: a lead, a deal, a to-do.
+pub(crate) async fn a_worker(
+    handle: &Handle,
+    named: &str,
+    field: &str,
+    company: &str,
+) -> Result<String> {
+    xlarge_platform::identity::person_for_work(handle, named, company)
+        .await
+        .map(|user| user.id)
+        .map_err(|_| {
+            AppError::not_found("crm.no_such_person")
+                .with("email", named)
+                .on_field(field)
+        })
+}
+
 pub(crate) async fn email_of(handle: &Handle, id: &str) -> Result<String> {
     Ok(xlarge_platform::identity::get_by_id(handle, id)
         .await?

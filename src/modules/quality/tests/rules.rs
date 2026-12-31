@@ -1072,6 +1072,81 @@ async fn an_open_escalation_keeps_the_incidents_company() -> Result<()> {
     Ok(())
 }
 
+/// A result names the company of what was measured, and its nonconformity is
+/// opened there; it is owned by somebody of that company.
+#[tokio::test]
+async fn a_result_s_nonconformity_belongs_to_the_company_measured() -> Result<()> {
+    let world = ready().await?;
+    let grant =
+        identity::sign_in(&world.handle, "owner@example.com", "a long enough password").await?;
+    let session = Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token)
+        .await?
+        .principal()
+        .session
+        .clone()
+        .expect("a session");
+    identity::add_company(
+        &world.handle,
+        Some(&session),
+        world.owner.actor(),
+        &["the".to_string()],
+        Some("the"),
+        "south",
+        "South",
+    )
+    .await?;
+    identity::add_company_member(&world.handle, "the", world.operator.actor()).await?;
+    identity::set_current_company(&world.handle, &session, world.owner.actor(), "the").await?;
+    let both = Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token).await?;
+    let server = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    for (test, company) in [("01JSOUTH", Some("south")), ("01JNONE", None)] {
+        issues::from_result(
+            &server,
+            &json!({ "sampleTest": test, "parameter": "Lead", "company": company }),
+        )
+        .await?;
+    }
+    let mut found = world
+        .handle
+        .conn()
+        .query("SELECT VALUE [from_result, record::id(company)] FROM nonconformity")
+        .await
+        .map_err(AppError::from)?;
+    let mut opened: Vec<Vec<String>> = found.take(0).map_err(AppError::from)?;
+    opened.sort();
+    assert_eq!(opened, [["01JNONE", "the"], ["01JSOUTH", "south"]]);
+
+    let listed = issues::nonconformities(both.handle(), Default::default(), Default::default())
+        .await?
+        .rows;
+    let south = listed
+        .iter()
+        .find(|row| row.from_result.as_deref() == Some("01JSOUTH"))
+        .expect("south's");
+    let owning = |email: &str| {
+        serde_json::from_value(json!({
+            "id": south.id, "version": south.version, "owner": email,
+        }))
+        .expect("a change")
+    };
+    let refused = issues::update_nonconformity(&both, owning("operator@example.com"))
+        .await
+        .expect_err("somebody of the first company alone");
+    assert_eq!(refused.field.as_deref(), Some("owner"));
+    issues::update_nonconformity(&both, owning("owner@example.com")).await?;
+    let offered = issues::people(
+        both.handle(),
+        &Default::default(),
+        identity::WorkOf {
+            id: Some(south.id.clone()),
+        },
+    )
+    .await?;
+    let offered: Vec<String> = offered.rows.into_iter().map(|row| row.email).collect();
+    assert_eq!(offered, ["owner@example.com"]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn late_documents_date_complaints_when_received() -> Result<()> {
     let world = ready().await?;

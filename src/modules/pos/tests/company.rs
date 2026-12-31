@@ -32,6 +32,14 @@ async fn open_as(db: &xlarge_platform::db::Db, token: &str) -> Result<Ctx> {
     Ctx::open(db, &Store::in_memory(), "acme", token).await
 }
 
+/// South's own warehouse, and the shelf its tills sell from.
+async fn south_depot(south: &Ctx) -> Result<String> {
+    let depot = json!({ "code": "SOUTH", "name": "South depot" });
+    let depot = serde_json::from_value(depot).expect("a warehouse");
+    xlarge_module_stock::warehouses::add_warehouse(south.handle(), depot).await?;
+    Ok("SOUTH-STOCK".into())
+}
+
 #[tokio::test]
 async fn a_till_and_its_sales_stay_behind_their_company() -> Result<()> {
     let world = ready().await?;
@@ -58,7 +66,7 @@ async fn a_till_and_its_sales_stay_behind_their_company() -> Result<()> {
         south.handle(),
         NewTill {
             name: "South counter".into(),
-            shelf: "STOCK".into(),
+            shelf: south_depot(&south).await?,
             discount_limit: None,
             discount_percent: None,
             discount_product: None,
@@ -398,11 +406,31 @@ async fn a_sale_tells_the_books_its_own_company_not_the_one_working_now() -> Res
     identity::set_current_company(&world.handle, &signed, &user, "south").await?;
     let south = open_as(&world.db, &grant.token).await?;
 
+    let shelf = south_depot(&south).await?;
+    xlarge_module_stock::published::receive(
+        south.handle(),
+        &user,
+        xlarge_module_stock::published::Receiving {
+            sku: "PAPER".into(),
+            lot: None,
+            produced_on: None,
+            expires_on: None,
+            to: shelf.clone(),
+            qty: rules::d("1"),
+            unit: None,
+            value: rules::d("50"),
+            reference: "S-1".into(),
+            rate: None,
+            variant: None,
+        },
+        "2026-10-01",
+    )
+    .await?;
     let till = counter::add_till(
         south.handle(),
         NewTill {
             name: "South counter".into(),
-            shelf: "STOCK".into(),
+            shelf,
             discount_limit: None,
             discount_percent: None,
             discount_product: None,
@@ -419,11 +447,14 @@ async fn a_sale_tells_the_books_its_own_company_not_the_one_working_now() -> Res
         },
     )
     .await?;
+    let customer =
+        xlarge_module_partners::published::new_customer(&world.handle, "Deniz Su", None, None)
+            .await?;
     let draft = counter::open(
         &south,
         NewSale {
             till: till.id,
-            partner: None,
+            partner: Some(customer),
         },
     )
     .await?;
@@ -460,6 +491,21 @@ async fn a_sale_tells_the_books_its_own_company_not_the_one_working_now() -> Res
         told.iter().all(|(_, company)| company == "south"),
         "{told:?}"
     );
+
+    // Its invoice is south's as well.
+    xlarge_platform::entitlement::grant(&world.db, "acme", "invoice", None, None).await?;
+    let home = open_as(&world.db, &grant.token).await?;
+    let made = counter::invoice(&home, &sold.row.id).await?;
+    let mut found = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(company) FROM type::record('invoice', $id)")
+        .bind(("id", made.invoice.clone()))
+        .await
+        .map_err(AppError::from)?;
+    let company: Option<String> = found.take(0).map_err(AppError::from)?;
+    assert_eq!(company.as_deref(), Some("south"));
+    xlarge_module_invoice::published::drop_draft(&home, &made.invoice).await?;
 
     counter::reverse(
         &home,
@@ -522,7 +568,7 @@ async fn another_companys_kitchen_tables_and_quick_keys_stay_behind_its_till() -
         south.handle(),
         NewTill {
             name: "South counter".into(),
-            shelf: "STOCK".into(),
+            shelf: south_depot(&south).await?,
             discount_limit: None,
             discount_percent: None,
             discount_product: None,
@@ -1102,6 +1148,50 @@ async fn a_till_and_what_hangs_from_it_are_not_there_for_the_other_company() -> 
         registry
             .call(both, "pos.remove_quick_key", json!({ "id": own.key }))
             .await?;
+    }
+    Ok(())
+}
+
+/// A till sells from a shelf of the company it is opened in, and from no other
+/// its maker is in.
+#[tokio::test]
+async fn a_till_takes_a_shelf_of_its_own_company() -> Result<()> {
+    let world = ready().await?;
+    let grant =
+        identity::sign_in(&world.handle, "owner@example.com", "a long enough password").await?;
+    let home = open_as(&world.db, &grant.token).await?;
+    let user = home.principal().user.clone();
+    let session = home.principal().session.clone().expect("a session");
+    let mine = ["the".to_string()];
+    let (handle, named) = (&world.handle, Some("the"));
+    identity::add_company(
+        handle,
+        Some(&session),
+        &user,
+        &mine,
+        named,
+        "south",
+        "South",
+    )
+    .await?;
+    identity::set_current_company(handle, &session, &user, "south").await?;
+    let south = open_as(&world.db, &grant.token).await?;
+    south_depot(&south).await?;
+    identity::set_current_company(handle, &session, &user, "the").await?;
+    let home = open_as(&world.db, &grant.token).await?;
+    let till = |name: &str, shelf: &str| -> NewTill {
+        serde_json::from_value(json!({ "name": name, "shelf": shelf })).expect("a till")
+    };
+    for (who, theirs, own) in [
+        (&home, "SOUTH-STOCK", "STOCK"),
+        (&south, "STOCK", "SOUTH-STOCK"),
+    ] {
+        let refused = counter::add_till(who.handle(), till("Back counter", theirs)).await;
+        let refused = refused.expect_err("another company's shelf");
+        assert_eq!(refused.code, "pos.no_such_shelf");
+        assert_eq!(refused.field.as_deref(), Some("shelf"));
+        let made = counter::add_till(who.handle(), till(&format!("Till at {own}"), own)).await?;
+        assert_eq!(made.shelf, own);
     }
     Ok(())
 }

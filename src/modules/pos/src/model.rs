@@ -159,6 +159,9 @@ pub struct SaleRow {
     pub reversal_finished_at: Option<chrono::DateTime<chrono::Utc>>,
     pub goods_already_back: Option<bool>,
     pub version: i64,
+    /// The company the sale was made in: its invoice is that company's.
+    #[serde(skip)]
+    pub(crate) company: String,
 }
 
 /// One line as a screen shows it, with what it comes to.

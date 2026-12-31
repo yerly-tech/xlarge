@@ -14,8 +14,8 @@ use xlarge_platform::context::Ctx;
 use xlarge_platform::error::Result;
 
 /// The one answer the host wires. Purchase raises a material request by SKU.
-/// Manufacturing opens an order only when exactly one active bill makes the
-/// product.
+/// Manufacturing opens an order only when exactly one active bill of the
+/// selling company makes the product.
 pub struct Host;
 
 /// One process-wide answer. `wire` passes a reference to stock.
@@ -66,6 +66,17 @@ async fn answer(
     }
 }
 
+/// The company that sold the goods, which is the one that asks for them,
+/// whichever one the person has open. Somebody of one company alone reads no
+/// other's order, so nothing is asked of the database for them.
+async fn seller(ctx: &Ctx, origin: &str) -> Result<Option<String>> {
+    if let [only] = ctx.companies().as_slice() {
+        return Ok(Some(only.clone()));
+    }
+    let of = xlarge_platform::company::reads_record(ctx.handle(), "sales_order", origin).await?;
+    Ok(of.flatten())
+}
+
 async fn purchase(ctx: &Ctx, product: &str, qty: Decimal, origin: &str) -> Result<Option<String>> {
     let Some(found) = xlarge_module_products::published::by_id(ctx.handle(), product).await? else {
         return Ok(None);
@@ -73,10 +84,7 @@ async fn purchase(ctx: &Ctx, product: &str, qty: Decimal, origin: &str) -> Resul
     if found.sku.trim().is_empty() {
         return Ok(None);
     }
-    // The goods are asked for by the company that sold them.
-    let company = xlarge_platform::company::reads_record(ctx.handle(), "sales_order", origin)
-        .await?
-        .flatten();
+    let company = seller(ctx, origin).await?;
     let code = xlarge_module_purchase::published::raise_request(
         ctx,
         &found.sku,
@@ -95,7 +103,9 @@ async fn dropship(ctx: &Ctx, product: &str, qty: Decimal, origin: &str) -> Resul
     if found.sku.trim().is_empty() {
         return Ok(None);
     }
-    xlarge_module_purchase::published::raise_dropship(ctx, &found.sku, qty, origin).await
+    let company = seller(ctx, origin).await?;
+    let company = company.as_deref();
+    xlarge_module_purchase::published::raise_dropship(ctx, &found.sku, qty, origin, company).await
 }
 
 async fn manufacture(
@@ -107,7 +117,13 @@ async fn manufacture(
     let Some(found) = xlarge_module_products::published::by_id(ctx.handle(), product).await? else {
         return Ok(None);
     };
-    let bills = xlarge_module_manufacturing::published::active_bills(ctx.handle()).await?;
+    // The seller's own bills: another company's of the same product is no
+    // second one to guess between, and does not make the goods for it.
+    let reading = match seller(ctx, origin).await? {
+        Some(company) => ctx.handle().only_in(&company)?,
+        None => ctx.handle().clone(),
+    };
+    let bills = xlarge_module_manufacturing::published::active_bills(&reading).await?;
     let picks: Vec<Bill> = bills
         .iter()
         .map(|bill| Bill {
@@ -239,6 +255,111 @@ mod tests {
             .expect("the request");
         let company: Vec<Value> = found.take(0).expect("its company");
         assert_eq!(company, ["south"]);
+    }
+
+    /// What a sale of south's asks for is made, bought or shipped by south,
+    /// confirmed by somebody with the first company open: by south's own bill,
+    /// where the first company has one of the same product too.
+    #[tokio::test]
+    async fn a_sale_is_fulfilled_by_the_company_that_sold_it() {
+        use crate::multi_company_walks::{approval_pair, call};
+        use serde_json::json;
+        let (server, seller, _) = approval_pair(true).await;
+        let opens = async |company: &str| {
+            let company = json!({ "company": company });
+            call(&server, &seller, "shell.set_company", company).await;
+        };
+        let handle = server.db.tenant(&server.tenant).await.expect("a workspace");
+        let texts = async |sql: &str| -> Vec<String> {
+            let mut found = handle.conn().query(sql).await.expect("a read");
+            found.take(0).expect("rows")
+        };
+        let product = json!({ "sku": "SOLD-1", "name": "A thing sold", "unit": "PCS" });
+        let product = call(&server, &seller, "products.create", product).await;
+        let product = product["id"].as_str().expect("a product").to_string();
+        let maker = json!({ "name": "A maker", "kind": "supplier" });
+        let maker = call(&server, &seller, "partners.create", maker).await;
+        let price = json!({ "product": "SOLD-1", "partner": maker["id"], "minQty": "1",
+                            "unitPrice": "5" });
+        call(&server, &seller, "purchase.set_supplier_price", price).await;
+        opens("south").await;
+        let customer = json!({ "name": "A buyer", "kind": "customer" });
+        let customer = call(&server, &seller, "partners.create", customer).await;
+        let order = json!({ "partner": customer["id"] });
+        let order = call(&server, &seller, "sales.create_order", order).await;
+        let order = order["id"].as_str().expect("an order").to_string();
+        let depot = json!({ "code": "SOUTH", "name": "South depot" });
+        call(&server, &seller, "stock.add_warehouse", depot).await;
+
+        // Only the first company makes it: south waits.
+        opens("the").await;
+        let open = async || {
+            xlarge_platform::context::Ctx::open(&server.db, &server.files, "acme", &seller)
+                .await
+                .expect("a session")
+        };
+        let bill = json!({ "product": "SOLD-1", "name": "By the first" });
+        call(&server, &seller, "manufacturing.add_bill", bill).await;
+        let made = super::answer(&open().await, "manufacture", &product, 2.into(), &order).await;
+        assert_eq!(made.expect("an answer"), None);
+
+        opens("south").await;
+        let bill = json!({ "product": "SOLD-1", "name": "By south" });
+        call(&server, &seller, "manufacturing.add_bill", bill).await;
+        opens("the").await;
+        for kind in ["manufacture", "dropship"] {
+            let done = super::answer(&open().await, kind, &product, 2.into(), &order).await;
+            assert!(done.expect("an answer").is_some(), "{kind}");
+        }
+        for table in ["mfg_order", "purchase_order"] {
+            let company = format!("SELECT VALUE record::id(company) FROM {table}");
+            assert_eq!(texts(&company).await, ["south"], "{table}");
+        }
+    }
+
+    /// A company with no warehouse of its own has nowhere to ask for goods
+    /// from: whoever confirmed the order reads so, once, on the order.
+    #[tokio::test]
+    async fn an_order_with_no_warehouse_to_ask_from_tells_whoever_confirmed_it() {
+        use crate::multi_company_walks::{approval_pair, call};
+        use serde_json::json;
+        let (server, seller, _) = approval_pair(true).await;
+        let south = json!({ "company": "south" });
+        call(&server, &seller, "shell.set_company", south).await;
+        let product = json!({ "sku": "SOLD-1", "name": "A thing sold", "unit": "PCS" });
+        call(&server, &seller, "products.create", product).await;
+        let supply = json!({ "sku": "SOLD-1", "supply": "purchase" });
+        call(&server, &seller, "stock.set_supply", supply).await;
+        let customer = json!({ "name": "A buyer", "kind": "customer" });
+        let customer = call(&server, &seller, "partners.create", customer).await;
+        let mut told = Vec::new();
+        for depot in [false, true] {
+            if depot {
+                let depot = json!({ "code": "SOUTH", "name": "South depot" });
+                call(&server, &seller, "stock.add_warehouse", depot).await;
+            }
+            let order = json!({ "partner": customer["id"] });
+            let order = call(&server, &seller, "sales.create_order", order).await;
+            let line = json!({ "id": order["id"], "product": "SOLD-1", "qty": "2",
+                               "unitPrice": "10", "vatCode": "KDV20" });
+            call(&server, &seller, "sales.add_order_line", line).await;
+            let id = json!({ "id": order["id"] });
+            let read = call(&server, &seller, "sales.order", id).await;
+            let at = json!({ "id": order["id"], "version": read["version"] });
+            call(&server, &seller, "sales.confirm_order", at).await;
+            let handle = server.db.tenant(&server.tenant).await.expect("a workspace");
+            let mut found = handle
+                .conn()
+                .query(
+                    "SELECT VALUE about FROM notification WHERE code = 'stock.told.no_warehouse'",
+                )
+                .await
+                .expect("the notices");
+            let about: Vec<String> = found.take(0).expect("rows");
+            told.push((about, order["id"].as_str().expect("an order").to_string()));
+        }
+        assert_eq!(told[0].0, [told[0].1.clone()]);
+        assert_eq!(told[1].0, told[0].0, "south has a warehouse by then");
     }
 
     #[test]

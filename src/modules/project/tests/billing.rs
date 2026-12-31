@@ -540,3 +540,63 @@ async fn currency_places_invoiced_hours() -> Result<()> {
     }
     Ok(())
 }
+
+/// Both roads: hours at the project's rate make an order, hours on a line's
+/// project an invoice, each in the project's company while the person works in
+/// another.
+#[tokio::test]
+async fn a_project_s_hours_are_billed_in_its_own_company() -> Result<()> {
+    let world = ready().await?;
+    let rate = rate_hours(&world).await?;
+    let (service, task) = service_task(&world).await?;
+    work::log(
+        &world.ctx,
+        serde_json::from_value(serde_json::json!({ "task": task, "hours": "2" })).expect("hours"),
+    )
+    .await?;
+    let grant =
+        identity::sign_in(&world.handle, "owner@example.com", "a long enough password").await?;
+    let db = world.ctx.db();
+    let home = Ctx::open(db, &Store::in_memory(), "acme", &grant.token).await?;
+    let user = home.principal().user.clone();
+    let session = home.principal().session.clone().expect("a session");
+    identity::add_company(
+        &world.handle,
+        Some(&session),
+        &user,
+        &["the".to_string()],
+        Some("the"),
+        "south",
+        "South",
+    )
+    .await?;
+    identity::set_current_company(&world.handle, &session, &user, "south").await?;
+    let south = Ctx::open(db, &Store::in_memory(), "acme", &grant.token).await?;
+    assert_eq!(south.current_company().as_deref(), Some("south"));
+    let ordered = work::bill(&south, rate).await?;
+    let version = work::project(&south, &service).await?.row.version;
+    let invoiced = work::bill(
+        &south,
+        Billing {
+            id: service,
+            version,
+            until: None,
+        },
+    )
+    .await?;
+    for (table, id) in [
+        ("sales_order", ordered.order),
+        ("invoice", invoiced.invoice),
+    ] {
+        let company = ids(
+            &world,
+            "SELECT VALUE record::id(company ?? type::record('company', 'the')) FROM sales_order, invoice
+                 WHERE record::id(id) = $id",
+            "id",
+            &id.unwrap_or_else(|| panic!("no {table}")),
+        )
+        .await?;
+        assert_eq!(company, ["the"], "{table}");
+    }
+    Ok(())
+}

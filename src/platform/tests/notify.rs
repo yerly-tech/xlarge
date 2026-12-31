@@ -1501,3 +1501,169 @@ async fn a_deleted_account_leaves_what_it_sent_said_by_nobody() -> Result<()> {
     );
     Ok(())
 }
+
+/// A notice to a role about a company's record is for those of that role in
+/// that company; one that names no company is for everybody of the role. A
+/// shipped rule names the company in its rows' `company_id`.
+#[tokio::test]
+async fn a_notice_to_a_role_is_for_that_role_in_its_company() -> Result<()> {
+    let (db, ctx) = ready().await?;
+    let handle = ctx.handle();
+    handle
+        .conn()
+        .query("CREATE company:south SET name = 'South'")
+        .await?
+        .check()?;
+    let mut people = Vec::new();
+    for company in ["the", "south"] {
+        let email = format!("{company}@example.com");
+        let person = identity::create_user(
+            handle,
+            NewUser {
+                email: email.clone(),
+                name: company.into(),
+                role: Role::Manager,
+                password: Some("a long enough password".into()),
+            },
+        )
+        .await?;
+        identity::add_company_member(handle, company, &person.id).await?;
+        let grant = identity::sign_in(handle, &email, "a long enough password").await?;
+        people.push(Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?);
+    }
+    let [north, south] = &people[..] else {
+        panic!("two people");
+    };
+
+    let to = || To::Role(Role::Manager);
+    notify::raise(handle, Message::to(to(), "of.everybody")).await?;
+    let ours = notify::raise(handle, Message::to(to(), "of.south").in_company("south"))
+        .await?
+        .expect("raised");
+    let mut rule = overdue_rule();
+    rule.query =
+        "SELECT record::id(id) AS id, 'the' AS company_id FROM sample WHERE code = 'S-1'".into();
+    notify::put_rule(handle, rule).await?;
+    assert_eq!(notify::evaluate(&ctx).await?.raised, 1);
+
+    let codes = |rows: Vec<notify::Notification>| {
+        let mut codes: Vec<String> = rows.into_iter().map(|row| row.code).collect();
+        codes.sort();
+        codes
+    };
+    for (person, expected) in [
+        (north, ["of.everybody", "samples.overdue"]),
+        (south, ["of.everybody", "of.south"]),
+    ] {
+        assert_eq!(
+            codes(notify::unread(person.handle(), person.actor(), Role::Manager).await?),
+            expected
+        );
+        assert_eq!(
+            codes(everything(person, person.actor(), Role::Manager).await?),
+            expected
+        );
+    }
+    assert!(
+        notify::open(north.handle(), &ours.id, north.actor(), Role::Manager)
+            .await
+            .is_err(),
+        "another company's notice is not there"
+    );
+    notify::mark_all_read(north.handle(), north.actor(), Role::Manager).await?;
+    assert_eq!(
+        codes(notify::unread(south.handle(), south.actor(), Role::Manager).await?),
+        ["of.south"],
+        "somebody of the first company reads their own away"
+    );
+    Ok(())
+}
+
+/// A company may have nobody of the role a notice is for, nor above it, or
+/// nobody who can sign in any more. The owner is told then, in whichever
+/// company they are, and the managers of another company are not.
+#[tokio::test]
+async fn a_notice_nobody_of_its_company_reads_is_the_owner_s() -> Result<()> {
+    let (db, ctx) = ready().await?;
+    let handle = ctx.handle();
+    let one = |said: Option<notify::Notification>| {
+        let said = said.expect("raised");
+        (said.role.unwrap_or_default(), said.code)
+    };
+    // With one company nobody is asked about: it is the role's.
+    let alone = Message::to(To::Role(Role::Manager), "of.one").in_company("the");
+    assert_eq!(
+        one(notify::raise(handle, alone).await?),
+        ("manager".to_string(), "of.one".to_string())
+    );
+    handle
+        .conn()
+        .query("CREATE company:south SET name = 'South'")
+        .await?
+        .check()?;
+    let mut people = Vec::new();
+    for (email, role, company) in [
+        ("north@example.com", Role::Manager, "the"),
+        ("staff@example.com", Role::Staff, "south"),
+        ("manager@example.com", Role::Manager, "south"),
+    ] {
+        let person = identity::create_user(
+            handle,
+            NewUser {
+                email: email.into(),
+                name: "Somebody".into(),
+                role,
+                password: Some("a long enough password".into()),
+            },
+        )
+        .await?;
+        identity::add_company_member(handle, company, &person.id).await?;
+        people.push(person.id);
+    }
+    let owner = identity::get_user(handle, "owner@example.com").await?.id;
+    identity::add_company_member(handle, "the", &owner).await?;
+
+    let south = |code: &'static str| {
+        Message::to(To::Role(Role::Manager), code)
+            .in_company("south")
+            .once_about("south", code)
+    };
+    assert_eq!(
+        one(notify::raise(handle, south("of.managed")).await?).0,
+        "manager"
+    );
+    handle
+        .conn()
+        .query("UPDATE type::record('app_user', $id) SET state = 'disabled'")
+        .bind(("id", people[2].clone()))
+        .await?
+        .check()?;
+    assert_eq!(
+        one(notify::raise(handle, south("of.nobody")).await?).0,
+        "owner"
+    );
+    assert!(
+        notify::raise(handle, south("of.nobody")).await?.is_none(),
+        "still said once"
+    );
+
+    for (email, role, expected) in [
+        (
+            "owner@example.com",
+            Role::Owner,
+            vec!["of.nobody", "of.one"],
+        ),
+        ("north@example.com", Role::Manager, vec!["of.one"]),
+    ] {
+        let grant = identity::sign_in(handle, email, "a long enough password").await?;
+        let person = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
+        let mut codes: Vec<String> = notify::unread(person.handle(), person.actor(), role)
+            .await?
+            .into_iter()
+            .map(|row| row.code)
+            .collect();
+        codes.sort();
+        assert_eq!(codes, expected, "{email}");
+    }
+    Ok(())
+}

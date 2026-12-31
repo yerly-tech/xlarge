@@ -450,3 +450,34 @@ async fn old_helpdesk_rows_migrate_to_the_first_company() -> Result<()> {
     assert!(desk::settings(world.a.handle()).await?.portal_articles);
     Ok(())
 }
+
+/// A ticket is given to somebody of its own company, and the picker offers
+/// nobody else.
+#[tokio::test]
+async fn a_ticket_is_given_to_the_people_of_its_own_company() -> Result<()> {
+    let world = ready().await?;
+    let ticket = fill(&world.b, &world.partner, "B ticket", 30).await?.ticket;
+    let version = desk::row(world.b.handle(), &ticket).await?.version;
+    let assigning = |person: &Ctx| Assigning {
+        id: ticket.clone(),
+        version,
+        assignee: Some(person.actor().to_string()),
+    };
+    let refused = desk::assign(&world.multi, assigning(&world.a))
+        .await
+        .expect_err("somebody of the first company alone");
+    assert_eq!(refused.code, "helpdesk.no_such_person");
+    desk::assign(&world.multi, assigning(&world.b)).await?;
+    let offered = desk::people(
+        world.multi.handle(),
+        &Page::default(),
+        identity::WorkOf {
+            id: Some(ticket.clone()),
+        },
+    )
+    .await?;
+    let mut offered: Vec<String> = offered.rows.into_iter().map(|row| row.email).collect();
+    offered.sort();
+    assert_eq!(offered, ["b@example.com", "owner@example.com"]);
+    Ok(())
+}

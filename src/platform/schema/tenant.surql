@@ -682,6 +682,9 @@ DEFINE FIELD OVERWRITE about ON notification TYPE option<string>;
 -- Who did what it says, by account, when a person's act raised it rather than
 -- a rule: the bell shows it, and so do the Messages of the person it is for.
 DEFINE FIELD OVERWRITE sender ON notification TYPE option<string>;
+-- The company it is about, by id: a notice to a role is read by those of the
+-- role who are in it. With none it is read by everybody holding the role.
+DEFINE FIELD OVERWRITE company ON notification TYPE option<string>;
 DEFINE FIELD OVERWRITE created_at ON notification TYPE datetime
     DEFAULT time::now()
     READONLY;

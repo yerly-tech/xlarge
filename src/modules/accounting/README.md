@@ -92,7 +92,8 @@ the ledger's card on the management overview.
   profiles, assign the same withholding account as on the sale. The line
   ships with no account. A document that withholds nothing skips the empty
   line. A withheld amount with no account is refused, and the ledger check
-  names that line. This build names no account for it (spec 163). The night's
+  names that line. The owner and the accountant of a company are told how many
+  errors the check found in its books. This build names no account for it (spec 163). The night's
   run (`accounting.post`) posts every issued invoice, payment and return from
   invoice, and every entry the books are owed for goods (below), once each.
   A payment in another currency clears the receivable at the invoice's rate.

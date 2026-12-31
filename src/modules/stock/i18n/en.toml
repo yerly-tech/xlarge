@@ -315,6 +315,8 @@
 "stock.company_has_no_warehouse" = "This company has no warehouse yet. Open a warehouse for it first, then add the place."
 "stock.landed_other_company" = "Those receipts belong to two companies. Spread the cost over one company's receipts."
 "stock.batch_other_company" = "Those transfers belong to two companies. Pick one company's transfers together."
+"stock.shelf_of_another_company" = "This place belongs to another company. Choose a place of the document's own company."
+"stock.told.no_warehouse" = "Order {code} asks for goods to be bought or made, but its company has no warehouse, so nothing was asked for. Open a warehouse for that company, then ask for the goods by hand."
 "stock.transfer_cannot" = "This transfer cannot do that now: a draft is sent or cancelled, and a sent one is received."
 "stock.transfer_not_a_draft" = "Only a draft's lines change: what was sent is what arrives."
 "stock.transit_moves_only_by_a_transfer" = "Stock reaches or leaves in transit only on a transfer. Make a transfer instead."

@@ -445,7 +445,7 @@ async fn plan_row(handle: &Handle, id: &str) -> Result<PlanRow> {
     row.ok_or_else(|| AppError::not_found("crm.no_activity_plan"))
 }
 
-async fn activity_plan_company(handle: &Handle, id: &str) -> Result<String> {
+pub(crate) async fn activity_plan_company(handle: &Handle, id: &str) -> Result<String> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .company_read()
@@ -549,7 +549,7 @@ pub async fn add_step(handle: &Handle, input: NewStep) -> Result<StepRow> {
         return Err(AppError::new("crm.bad_assignee").on_field("assignee"));
     }
     let person = match (assignee.as_str(), tidy(input.person)) {
-        ("person", Some(email)) => pipeline::person(handle, &email, "person").await?,
+        ("person", Some(email)) => pipeline::a_worker(handle, &email, "person", &company).await?,
         ("person", None) => return Err(AppError::new("crm.plan_person").on_field("person")),
         _ => String::new(),
     };

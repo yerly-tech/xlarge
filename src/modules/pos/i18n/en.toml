@@ -59,7 +59,7 @@
 "pos.example.card" = "160"
 "pos.stale" = "Someone else changed this sale first. Open it again."
 "pos.no_such_till" = "There is no such till."
-"pos.no_such_shelf" = "There is no shelf with that code."
+"pos.no_such_shelf" = "This company has no shelf with that code."
 "pos.till_taken" = "A till already has that name."
 "pos.till_closed" = "That till is closed."
 "pos.no_such_partner" = "There is no such customer."

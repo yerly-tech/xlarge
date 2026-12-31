@@ -99,6 +99,10 @@ pub struct Message<'a> {
     /// Who did what it says, by account: a person's act, listed in their
     /// Messages as well as on the bell (spec 075).
     pub sender: Option<String>,
+    /// The company it is about, by id. One to a role is then read by those of
+    /// that role who are in the company, or by the owner where it has none of
+    /// them; with no company named, by everybody in the role.
+    pub company: Option<String>,
 }
 
 impl<'a> Message<'a> {
@@ -112,7 +116,14 @@ impl<'a> Message<'a> {
             rule: None,
             about: None,
             sender: None,
+            company: None,
         }
+    }
+
+    /// What it says is one company's: that of the record it is about.
+    pub fn in_company(mut self, company: impl Into<String>) -> Self {
+        self.company = Some(company.into());
+        self
     }
 
     pub fn at(mut self, level: Level) -> Self {
@@ -144,6 +155,47 @@ impl<'a> Message<'a> {
     }
 }
 
+/// True for a notice to a role in a company where nobody holds the role, or one
+/// above it: it is the owner's then, wherever they are, so that somebody hears.
+/// A workspace with one company keeps no membership and asks nothing.
+const NOBODY_READS: &str = "$role != NONE AND $company != NONE \
+     AND array::len(SELECT VALUE id FROM company LIMIT 2) > 1 \
+     AND array::len(SELECT VALUE id FROM company_member \
+         WHERE company = type::record('company', $company) \
+         AND user.role IN $readers AND user.state = 'active' LIMIT 1) = 0";
+
+/// The roles to raise one thing for, of those it is told to: each that somebody
+/// of the company reads, and of the rest the first alone. What nobody of the
+/// company reads is the owner's (`raise`), who hears of it once, not once a
+/// role. A workspace with one company keeps no membership: every role is told.
+pub async fn roles_to_tell(handle: &Handle, company: &str, roles: &[Role]) -> Result<Vec<Role>> {
+    let mut response = handle
+        .conn()
+        .query(
+            "RETURN IF array::len(SELECT VALUE id FROM company LIMIT 2) < 2 THEN NONE ELSE
+                 array::distinct(SELECT VALUE user.role FROM company_member
+                     WHERE company = type::record('company', $company)
+                       AND user.state = 'active') END",
+        )
+        .bind(("company", company.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let held: Option<Vec<String>> = response.take(0).map_err(AppError::from)?;
+    let Some(held) = held else {
+        return Ok(roles.to_vec());
+    };
+    let held: Vec<Role> = held.iter().filter_map(|role| role.parse().ok()).collect();
+    let mut to_the_owner = false;
+    Ok(roles
+        .iter()
+        .copied()
+        .filter(|role| {
+            held.iter().any(|reader| reader.stands_for(*role))
+                || !std::mem::replace(&mut to_the_owner, true)
+        })
+        .collect())
+}
+
 /// Raise one notification. Returns nothing when the same rule has already said
 /// the same thing about the same record, which is what keeps a bell useful.
 pub async fn raise(handle: &Handle, message: Message<'_>) -> Result<Option<Notification>> {
@@ -151,14 +203,24 @@ pub async fn raise(handle: &Handle, message: Message<'_>) -> Result<Option<Notif
         To::Person(id) => (Some(id.clone()), None),
         To::Role(role) => (None, Some(role.as_str().to_string())),
     };
+    let readers: Vec<&str> = match &message.to {
+        To::Person(_) => Vec::new(),
+        To::Role(role) => Role::ALL
+            .into_iter()
+            .filter(|reader| reader.stands_for(*role))
+            .map(Role::as_str)
+            .collect(),
+    };
 
     let response = handle
         .conn()
         .query(format!(
-            "CREATE type::record('notification', $id) SET
-                 user = $user, role = $role, code = $code, params = $params,
+            "LET $unread = {NOBODY_READS};
+             CREATE type::record('notification', $id) SET
+                 user = $user, role = IF $unread THEN 'owner' ELSE $role END,
+                 code = $code, params = $params,
                  level = $level, link = $link, rule = $rule, about = $about,
-                 sender = $sender
+                 sender = $sender, company = IF $unread THEN NONE ELSE $company END
              RETURN {FIELDS}"
         ))
         .bind(("id", crate::ids::new_id()))
@@ -171,13 +233,15 @@ pub async fn raise(handle: &Handle, message: Message<'_>) -> Result<Option<Notif
         .bind(("rule", message.rule))
         .bind(("about", message.about))
         .bind(("sender", message.sender))
+        .bind(("company", message.company))
+        .bind(("readers", readers))
         .await;
 
     // A unique index refuses at execution, not at read time, so the refusal
     // can arrive at either edge: when the statement is sent, or when its result
     // is taken. Both are the same fact, and both mean the same thing here.
     let taken: Result<Option<Notification>> = match response {
-        Ok(mut response) => response.take(0).map_err(AppError::from),
+        Ok(mut response) => response.take(1).map_err(AppError::from),
         Err(err) => Err(AppError::from(err)),
     };
     match taken {
@@ -201,6 +265,16 @@ pub async fn raise(handle: &Handle, message: Message<'_>) -> Result<Option<Notif
     }
 }
 
+/// The notices this person reads: their own, and their role's where the notice
+/// is about no company or about one of this request's. Bind `company::bound`
+/// beside `$user` and `$roles`.
+const THEIRS: &str = "(user = $user OR (role IN $roles \
+     AND (company = NONE OR $xl_open = true OR company IN $xl_companies)))";
+
+/// [`THEIRS`] of those not read yet.
+const THEIRS_UNREAD: &str = "read_at IS NONE AND (user = $user OR (role IN $roles \
+     AND (company = NONE OR $xl_open = true OR company IN $xl_companies)))";
+
 /// What one person has not read yet: theirs, and their role's.
 /// A page of what this person has not read yet, newest first.
 pub async fn unread_page(
@@ -209,12 +283,12 @@ pub async fn unread_page(
     role: Role,
     page: &crate::page::Page,
 ) -> Result<crate::page::Listing<Notification>> {
-    let roles: Vec<serde_json::Value> = role
-        .covers()
-        .into_iter()
-        .map(|role| serde_json::Value::String(role.to_string()))
-        .collect();
-    crate::page::read(
+    let mut binds = vec![
+        ("user", serde_json::Value::String(user_id.to_string())),
+        ("roles", roles_of(role)),
+    ];
+    crate::company::extend_binds(handle, &mut binds);
+    crate::page::read_editor(
         handle,
         crate::page::Source {
             table: "notification",
@@ -222,13 +296,10 @@ pub async fn unread_page(
             order_by: "id",
             sort_key: crate::page::SortKey::Id,
             newest_first: true,
-            filter: &["read_at IS NONE AND (user = $user OR role IN $roles)"],
+            filter: &[THEIRS_UNREAD],
         },
         page,
-        vec![
-            ("user", serde_json::Value::String(user_id.to_string())),
-            ("roles", serde_json::Value::Array(roles)),
-        ],
+        binds,
         |notice: &Notification| crate::page::Cursor::by_id(notice.id.clone()),
     )
     .await
@@ -242,7 +313,12 @@ pub async fn all_page(
     role: Role,
     page: &crate::page::Page,
 ) -> Result<crate::page::Listing<Notification>> {
-    crate::page::read(
+    let mut binds = vec![
+        ("user", serde_json::Value::String(user_id.to_string())),
+        ("roles", roles_of(role)),
+    ];
+    crate::company::extend_binds(handle, &mut binds);
+    crate::page::read_editor(
         handle,
         crate::page::Source {
             table: "notification",
@@ -250,13 +326,10 @@ pub async fn all_page(
             order_by: "id",
             sort_key: crate::page::SortKey::Id,
             newest_first: true,
-            filter: &["user = $user OR role IN $roles"],
+            filter: &[THEIRS],
         },
         page,
-        vec![
-            ("user", serde_json::Value::String(user_id.to_string())),
-            ("roles", roles_of(role)),
-        ],
+        binds,
         |notice: &Notification| crate::page::Cursor::by_id(notice.id.clone()),
     )
     .await
@@ -325,12 +398,15 @@ pub async fn messages_page(
 /// crowd`: eight of the staff at once, refused on every run before). So do
 /// `open` and `mark_read`.
 pub async fn mark_all_read(handle: &Handle, user_id: &str, role: Role) -> Result<usize> {
+    let (open, companies) = crate::company::bound(handle);
     let mut response = handle
-        .guarded(
+        .guarded(format!(
             "UPDATE notification SET read_at = time::now()
-             WHERE read_at IS NONE AND (user = $user OR role IN $roles)
-             RETURN VALUE record::id(id)",
-        )
+             WHERE {THEIRS_UNREAD}
+             RETURN VALUE record::id(id)"
+        ))
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
         .bind("user", user_id)
         .bind("roles", roles_of(role))
         .run()
@@ -343,12 +419,15 @@ pub async fn mark_all_read(handle: &Handle, user_id: &str, role: Role) -> Result
 /// opened it can be taken where it points. Another person's is not found,
 /// exactly as `mark_read` answers.
 pub async fn open(handle: &Handle, id: &str, user_id: &str, role: Role) -> Result<Notification> {
+    let (open, companies) = crate::company::bound(handle);
     let mut response = handle
         .guarded(format!(
             "UPDATE type::record('notification', $id) SET read_at = read_at ?? time::now()
-             WHERE user = $user OR role IN $roles
+             WHERE {THEIRS}
              RETURN {FIELDS}"
         ))
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
         .bind("id", id)
         .bind("user", user_id)
         .bind("roles", roles_of(role))
@@ -373,13 +452,16 @@ fn roles_of(role: Role) -> serde_json::Value {
 }
 
 pub async fn unread(handle: &Handle, user_id: &str, role: Role) -> Result<Vec<Notification>> {
+    let (open, companies) = crate::company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
             "SELECT {FIELDS} FROM notification
-             WHERE read_at IS NONE AND (user = $user OR role IN $roles)
+             WHERE {THEIRS_UNREAD}
              ORDER BY created_at DESC LIMIT 100"
         ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("user", user_id.to_string()))
         // Not an exact match: an owner is told what a manager is told, because
         // an owner can act on it. A staff member is told only what is theirs.
@@ -401,12 +483,15 @@ pub async fn unread(handle: &Handle, user_id: &str, role: Role) -> Result<Vec<No
 /// for, is left alone and the answer is the same as for one that does not
 /// exist: nobody learns what somebody else was told by trying ids.
 pub async fn mark_read(handle: &Handle, id: &str, user_id: &str, role: Role) -> Result<()> {
+    let (open, companies) = crate::company::bound(handle);
     let mut response = handle
-        .guarded(
+        .guarded(format!(
             "UPDATE type::record('notification', $id) SET read_at = time::now()
-             WHERE user = $user OR role IN $roles
-             RETURN record::id(id) AS id",
-        )
+             WHERE {THEIRS}
+             RETURN record::id(id) AS id"
+        ))
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
         .bind("id", id)
         .bind("user", user_id)
         .bind("roles", roles_of(role))
@@ -477,6 +562,7 @@ pub async fn watch(
 ) -> Result<impl futures::Stream<Item = serde_json::Value> + Send + use<>> {
     use futures::StreamExt;
 
+    let (open, companies) = crate::company::bound(&handle);
     let key = handle.connection_id();
     let heard = match listening_to(key) {
         Some(heard) => heard,
@@ -507,7 +593,11 @@ pub async fn watch(
         let ours = value
             .get("role")
             .and_then(|v| v.as_str())
-            .is_some_and(|role| roles.iter().any(|mine| mine == role));
+            .is_some_and(|role| roles.iter().any(|mine| mine == role))
+            && value
+                .get("company")
+                .and_then(|v| v.as_str())
+                .is_none_or(|about| open || companies.iter().any(|mine| mine == about));
         std::future::ready(mine || ours)
     }))
 }

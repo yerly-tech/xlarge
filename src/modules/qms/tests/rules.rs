@@ -851,3 +851,66 @@ async fn an_overdue_action_rings_its_person_once_and_then_the_manager() -> Resul
     assert_eq!(bells(&world.handle, "qms.overdue").await?.len(), 3);
     Ok(())
 }
+
+/// A CAPA is every company's, so its action is given to anybody the person
+/// opening it shares a company with, whichever one they are working in. The
+/// picker asks as the screen asks it.
+#[tokio::test]
+async fn a_capa_offers_the_people_of_every_company_of_whoever_opens_it() -> Result<()> {
+    let world = ready().await?;
+    let session = world.owner.principal().session.clone().expect("a session");
+    identity::add_company(
+        &world.handle,
+        Some(&session),
+        world.owner.actor(),
+        &["the".to_string()],
+        Some("the"),
+        "south",
+        "South",
+    )
+    .await?;
+    let operator = identity::get_user(&world.handle, "operator@example.com").await?;
+    identity::add_company_member(&world.handle, "the", &operator.id).await?;
+    identity::set_current_company(&world.handle, &session, world.owner.actor(), "south").await?;
+    let grant =
+        identity::sign_in(&world.handle, "owner@example.com", "a long enough password").await?;
+    let session = Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token)
+        .await?
+        .principal()
+        .session
+        .clone()
+        .expect("a session");
+    identity::set_current_company(&world.handle, &session, world.owner.actor(), "south").await?;
+    let south = Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token).await?;
+    assert_eq!(south.current_company().as_deref(), Some("south"));
+
+    let (_, screen) = xlarge_module_qms::SURFACES
+        .iter()
+        .find(|(name, _)| *name == "qms.capa")
+        .expect("the screen");
+    let screen = xlarge_catalog::surface::SurfaceDef::parse(screen).expect("it parses");
+    let mut asked = json!({ "limit": 200 });
+    for (name, value) in screen
+        .reads
+        .iter()
+        .filter(|read| read.key() == "quality.people")
+        .flat_map(|read| read.with.iter().flatten())
+    {
+        asked[name] = serde_json::to_value(value).expect("a constant");
+        asked["id"] = json!("the CAPA it is about");
+    }
+    let people = xlarge_module_quality::actions::definitions()
+        .into_iter()
+        .find(|action| action.name == "quality.people")
+        .expect("the picker");
+    let offered = (people.handler)(south, asked).await?;
+    let mut offered: Vec<&str> = offered["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter_map(|row| row["email"].as_str())
+        .collect();
+    offered.sort_unstable();
+    assert_eq!(offered, ["operator@example.com", "owner@example.com"]);
+    Ok(())
+}

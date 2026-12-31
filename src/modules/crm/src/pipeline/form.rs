@@ -1,5 +1,6 @@
 // ──────────────────────────── the form ───────────────────────────────
 
+use serde::Deserialize;
 use xlarge_platform::company::{self, READ_IN_REF};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -121,7 +122,7 @@ pub async fn inquiry(ctx: &Ctx, sent: Inquiry) -> Result<Option<String>> {
                  stage = type::record('crm_stage', $stage),
                  created_at = <datetime>$now, updated_at = <datetime>$now;",
         )
-        .bind("company_ref", company_ref)
+        .bind("company_ref", &company_ref)
         .bind("id", &id)
         .bind("today", today(ctx))
         .bind("title", title.chars().take(200).collect::<String>())
@@ -140,10 +141,12 @@ pub async fn inquiry(ctx: &Ctx, sent: Inquiry) -> Result<Option<String>> {
     if !marked.is_empty() {
         xlarge_platform::utm::remember(handle, "lead", &id, marked).await?;
     }
-    // The managers, and the owner, who reads what the managers are told.
+    // The company's managers, and the owner, who reads what the managers are
+    // told.
     let mut told = Message::to(To::Role(Role::Manager), "crm.told.inquiry")
         .with(serde_json::json!({ "title": title }))
-        .pointing_at("screen:crm.lead");
+        .pointing_at("screen:crm.lead")
+        .in_company(company_ref);
     told.rule = Some("crm.inquiry".into());
     told.about = Some(id.clone());
     // The lead and the day's count are already stored. A notice that fails
@@ -154,9 +157,26 @@ pub async fn inquiry(ctx: &Ctx, sent: Inquiry) -> Result<Option<String>> {
     Ok(Some(id))
 }
 
-/// Everybody who may sign in, for a picker.
-pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<Person>> {
-    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
+/// Whose work the picker is for: a lead's, or an activity plan's.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WorkOf {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub plan: Option<String>,
+}
+
+/// Who may own a lead or an activity, for a picker: the people of its company,
+/// or with none named, of the one being worked in.
+pub async fn people(handle: &Handle, page: &Page, work: WorkOf) -> Result<Listing<Person>> {
+    let company = match (work.plan, work.id) {
+        _ if !company::several(handle) => None,
+        (Some(plan), _) => Some(crate::plans::activity_plan_company(handle, &plan).await?),
+        (None, Some(id)) => Some(super::lead_company(handle, &id).await?),
+        (None, None) => None,
+    };
+    let listing =
+        xlarge_platform::identity::people_for_work_in(handle, page, company.as_deref()).await?;
     Ok(Listing {
         rows: listing
             .rows

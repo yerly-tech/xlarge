@@ -3,16 +3,17 @@
 //! not posted yet, posted at another amount, undone and not yet reversed, or
 //! waiting on a closed month, is a finding — worked out when it is asked,
 //! never stored, errors first. A job runs it twice a day and tells the owner
-//! and the accountant when there is an error.
+//! and the accountant of each company with an error of its own.
 
 use rust_decimal::Decimal;
 use serde::Serialize;
+use xlarge_platform::company;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::Result;
 use xlarge_platform::identity::Role;
 use xlarge_platform::notify;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::{ledger, posting};
 
@@ -31,6 +32,9 @@ pub struct Finding {
     /// What the document comes to, and what stands in the journal for it.
     pub amount: Decimal,
     pub posted: Option<Decimal>,
+    /// Whose books the document belongs in; none is the first company's.
+    #[serde(skip)]
+    pub(crate) company: Option<String>,
 }
 
 /// Every finding, errors first, then by day.
@@ -98,6 +102,7 @@ pub async fn findings(ctx: &Ctx) -> Result<Vec<Finding>> {
             kind: kind.into(),
             amount: document.gross,
             posted: standing.map(|posted| posted.gross),
+            company: document.company,
         });
     }
     // A payment the closed month refused is not among the documents: posting
@@ -118,6 +123,7 @@ pub async fn findings(ctx: &Ctx) -> Result<Vec<Finding>> {
             kind: "closed_month".into(),
             amount: crate::intake::rounded(row.amount, places),
             posted: None,
+            company: row.company.filter(|company| !company.is_empty()),
         });
     }
     out.sort_by(|a, b| {
@@ -138,27 +144,38 @@ pub struct Checked {
     pub notes: usize,
 }
 
-/// The check run by the job: the owner and the accountant are told of errors,
-/// once a day.
+/// The check run by the job: the owner and the accountant of a company are told
+/// how many errors are in its books, once a day.
 pub async fn check(ctx: &Ctx) -> Result<Checked> {
     let found = findings(ctx).await?;
-    let errors = found.iter().filter(|f| f.severity == "error").count();
+    let mut wrong: BTreeMap<&str, usize> = BTreeMap::new();
+    for finding in found.iter().filter(|f| f.severity == "error") {
+        *wrong
+            .entry(finding.company.as_deref().unwrap_or("the"))
+            .or_default() += 1;
+    }
+    let errors: usize = wrong.values().sum();
     let checked = Checked {
         errors,
         notes: found.len() - errors,
     };
-    if errors > 0 {
-        let today = ctx.today().to_string();
-        for role in [Role::Owner, Role::Accountant] {
+    let today = ctx.today().to_string();
+    for (company, count) in wrong {
+        let told = [Role::Owner, Role::Accountant];
+        for role in notify::roles_to_tell(ctx.handle(), company, &told).await? {
             let mut message =
                 notify::Message::to(notify::To::Role(role), "accounting.alert.findings")
                     .at(notify::Level::Danger)
-                    .with(serde_json::json!({ "count": errors }))
-                    .pointing_at("screen:accounting.findings");
+                    .with(serde_json::json!({ "count": count }))
+                    .pointing_at("screen:accounting.findings")
+                    .in_company(company);
             message.rule = Some("accounting.findings".into());
             // Once a day for each of them: a notice is told once per rule and
             // what it is about.
-            message.about = Some(format!("{today}:{}", role.as_str()));
+            message.about = Some(company::series_key(
+                &format!("{today}:{}", role.as_str()),
+                company,
+            ));
             notify::raise(ctx.handle(), message).await?;
         }
     }

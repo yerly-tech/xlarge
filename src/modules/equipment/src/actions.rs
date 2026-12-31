@@ -12,6 +12,7 @@ mod plans;
 mod register;
 mod stages;
 
+pub(crate) use doors::COMPANY;
 pub use doors::{SUBJECTS, definitions, seed_plan_due_soon};
 pub use maintenance::{create_request, move_request, request, requests, update_request};
 pub use plans::{

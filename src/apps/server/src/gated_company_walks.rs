@@ -420,7 +420,9 @@ async fn gated_calibration_is_asked_of_the_instruments_company() {
 async fn gated_quick_keys_are_asked_of_the_tills_company() {
     let two = TwoCompanies::with(&["pos"]).await;
     two.works_in("south").await;
-    let till = json!({ "name": "South counter", "shelf": "STOCK" });
+    let depot = json!({ "code": "SOUTH", "name": "South depot" });
+    two.asks("stock.add_warehouse", depot).await;
+    let till = json!({ "name": "South counter", "shelf": "SOUTH-STOCK" });
     let till = two.asks("pos.add_till", till).await;
     let paper = json!({ "sku": "PAPER", "name": "Filter paper", "unit": "PCS" });
     let paper = two.asks("products.create", paper).await;
@@ -858,7 +860,9 @@ async fn gated_writes_of_six_modules_are_seen_and_decided_by_the_owner() {
     let balance = two.asks("equipment.create", balance).await;
     let programme = json!({ "equipment": "CAP-1", "intervalDays": 365 });
     two.asks("calibration.enrol", programme).await;
-    let till = json!({ "name": "South counter", "shelf": "STOCK" });
+    let depot = json!({ "code": "SOUTH", "name": "South depot" });
+    two.asks("stock.add_warehouse", depot).await;
+    let till = json!({ "name": "South counter", "shelf": "SOUTH-STOCK" });
     let till = two.asks("pos.add_till", till).await;
     let paper = json!({ "sku": "PAPER", "name": "Filter paper", "unit": "PCS" });
     let paper = two.asks("products.create", paper).await;

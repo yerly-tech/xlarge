@@ -146,7 +146,15 @@ pub(crate) async fn accepting(ctx: &Ctx, at: At, who: &str, by: &str) -> Result<
     let moved = if let Some(percent) = before.prepayment_percent {
         let sold_by = quote_author(handle, &before.id).await?;
         commit_prepaid(
-            ctx, &at, &before, who, &sold_by, percent, &lines, payload, company,
+            ctx,
+            &at,
+            &before,
+            who,
+            &sold_by,
+            percent,
+            &lines,
+            payload,
+            company.clone(),
         )
         .await?
     } else {
@@ -175,10 +183,16 @@ pub(crate) async fn accepting(ctx: &Ctx, at: At, who: &str, by: &str) -> Result<
     if moved.is_empty() {
         return Err(AppError::conflict("sales.stale").on_field("version"));
     }
-    for role in [Role::Owner, Role::Manager] {
+    let told = [Role::Owner, Role::Manager];
+    // The quote is accepted by now, so a failed read tells both.
+    let told = notify::roles_to_tell(handle, &company, &told)
+        .await
+        .unwrap_or(told.to_vec());
+    for role in told {
         let mut message = notify::Message::to(notify::To::Role(role), "sales.told.quote_accepted")
             .with(serde_json::json!({ "quote": quote_label, "partner": before.partner_name }))
-            .pointing_at("sales.quote");
+            .pointing_at("sales.quote")
+            .in_company(company.clone());
         message.about = Some(before.id.clone());
         let told = notify::raise(handle, message).await;
         if let Err(err) = told {

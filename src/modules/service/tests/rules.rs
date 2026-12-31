@@ -1237,6 +1237,88 @@ async fn a_job_stays_behind_its_company() -> Result<()> {
     Ok(())
 }
 
+/// The invoice of a job is its own company's, whichever company whoever makes
+/// it is working in, and the job is given to that company's people alone.
+#[tokio::test]
+async fn a_job_s_invoice_and_people_are_its_own_company_s() -> Result<()> {
+    let world = ready().await?;
+    let job = started(&world).await?;
+    let with = jobs::add_part(&world.tech, part(&job, job.version, "FILTER", "1", true)).await?;
+    let done = jobs::complete(
+        &world.tech,
+        Completing {
+            id: job.id.clone(),
+            version: with.row.version,
+            note: "Done".into(),
+        },
+    )
+    .await?;
+    let planned = jobs::plan(&world.owner, a_job(&world, None)).await?;
+
+    let grant =
+        identity::sign_in(&world.handle, "owner@example.com", "a long enough password").await?;
+    let home = Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token).await?;
+    let user = home.principal().user.clone();
+    let session = home.principal().session.clone().expect("a session");
+    identity::add_company(
+        &world.handle,
+        Some(&session),
+        &user,
+        &["the".to_string()],
+        Some("the"),
+        "south",
+        "South",
+    )
+    .await?;
+    identity::add_company_member(&world.handle, "the", world.tech.actor()).await?;
+    identity::add_company_member(&world.handle, "south", world.other.actor()).await?;
+    identity::set_current_company(&world.handle, &session, &user, "south").await?;
+    let south = Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token).await?;
+    assert_eq!(south.current_company().as_deref(), Some("south"));
+
+    let invoiced = jobs::invoice(
+        &south,
+        At {
+            id: job.id,
+            version: done.row.version,
+        },
+    )
+    .await?;
+    let mut found = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(company) FROM type::record('invoice', $id)")
+        .bind(("id", invoiced.invoice))
+        .await
+        .map_err(AppError::from)?;
+    let company: Option<String> = found.take(0).map_err(AppError::from)?;
+    assert_eq!(company.as_deref(), Some("the"));
+
+    let moving = |technician: &str| {
+        serde_json::from_value(json!({
+            "id": planned.id, "version": planned.version, "technician": technician,
+        }))
+        .expect("a change")
+    };
+    let refused = jobs::reschedule(&south, moving("other@example.com"))
+        .await
+        .expect_err("somebody of south alone");
+    assert_eq!(code(&refused), "service.no_such_person");
+    let offered = jobs::people(
+        south.handle(),
+        &Page::default(),
+        identity::WorkOf {
+            id: Some(planned.id.clone()),
+        },
+    )
+    .await?;
+    let mut offered: Vec<String> = offered.rows.into_iter().map(|row| row.email).collect();
+    offered.sort();
+    assert_eq!(offered, ["owner@example.com", "tech@example.com"]);
+    jobs::reschedule(&south, moving("tech@example.com")).await?;
+    Ok(())
+}
+
 /// A stop after a successful put-back but before its count moved does not put
 /// the same part back again on the next call.
 #[tokio::test]
@@ -1294,6 +1376,103 @@ async fn a_completion_that_stopped_after_the_put_back_does_not_return_twice() ->
     let open = jobs::job_row(&world.handle, &job.id).await?;
     assert_eq!(open.state, "in_progress");
     assert_eq!(on_the_shelf(&world.handle, "FILTER").await?, d("2"));
+    Ok(())
+}
+
+/// A job takes its parts from a shelf of its own company: when it is planned,
+/// and when its card is changed by somebody with another company open.
+#[tokio::test]
+async fn a_job_takes_a_shelf_of_its_own_company() -> Result<()> {
+    let world = ready().await?;
+    let grant =
+        identity::sign_in(&world.handle, "owner@example.com", "a long enough password").await?;
+    let open = async || Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token).await;
+    let home = open().await?;
+    let user = home.principal().user.clone();
+    let session = home.principal().session.clone().expect("a session");
+    let mine = ["the".to_string()];
+    let (handle, named) = (&world.handle, Some("the"));
+    identity::add_company(
+        handle,
+        Some(&session),
+        &user,
+        &mine,
+        named,
+        "south",
+        "South",
+    )
+    .await?;
+    identity::set_current_company(handle, &session, &user, "south").await?;
+    let south = open().await?;
+    let depot = json!({ "code": "SOUTH", "name": "South depot" });
+    let depot = serde_json::from_value(depot).expect("a warehouse");
+    xlarge_module_stock::warehouses::add_warehouse(south.handle(), depot).await?;
+    identity::set_current_company(handle, &session, &user, "the").await?;
+    let home = open().await?;
+
+    let from = |shelf: &str| {
+        let mut job = a_job(&world, None);
+        job.shelf = Some(shelf.into());
+        job
+    };
+    for (who, theirs, own) in [
+        (&home, "SOUTH-STOCK", "STOCK"),
+        (&south, "STOCK", "SOUTH-STOCK"),
+    ] {
+        let refused = jobs::plan(who, from(theirs)).await.expect_err(theirs);
+        assert_eq!(code(&refused), "service.no_such_shelf");
+        assert_eq!(refused.field.as_deref(), Some("shelf"));
+        assert_eq!(jobs::plan(who, from(own)).await?.shelf, own);
+    }
+    // South's job, its card changed with the first company open.
+    let job = jobs::plan(&south, from("SOUTH-STOCK")).await?;
+    let change = |shelf: &str| {
+        let change = json!({ "id": job.id, "version": job.version, "shelf": shelf });
+        serde_json::from_value(change).expect("a change")
+    };
+    let refused = jobs::update(&home, change("STOCK"))
+        .await
+        .expect_err("STOCK");
+    assert_eq!(code(&refused), "service.no_such_shelf");
+    let changed = jobs::update(&home, change("south-stock")).await?;
+    assert_eq!(changed.shelf, "SOUTH-STOCK");
+
+    // And ended with the first company open: the part leaves south's shelf.
+    xlarge_module_stock::published::receive(
+        south.handle(),
+        &user,
+        xlarge_module_stock::published::Receiving {
+            sku: "FILTER".into(),
+            lot: None,
+            produced_on: None,
+            expires_on: None,
+            to: "SOUTH-STOCK".into(),
+            qty: d("1"),
+            unit: None,
+            value: d("20"),
+            reference: "S-1".into(),
+            rate: None,
+            variant: None,
+        },
+        "2026-10-13",
+    )
+    .await?;
+    let at = At {
+        id: changed.id.clone(),
+        version: changed.version,
+    };
+    let job = jobs::start(&south, at).await?;
+    let with = jobs::add_part(&south, part(&job, job.version, "FILTER", "1", true)).await?;
+    let before = on_the_shelf(handle, "FILTER").await?;
+    let done = Completing {
+        id: job.id.clone(),
+        version: with.row.version,
+        note: "Boiler serviced".into(),
+    };
+    assert_eq!(jobs::complete(&home, done).await?.row.state, "done");
+    let left = xlarge_module_stock::published::qty_of(handle, "FILTER", "SOUTH-STOCK", None);
+    assert_eq!(left.await?, d("0"));
+    assert_eq!(on_the_shelf(handle, "FILTER").await?, before);
     Ok(())
 }
 

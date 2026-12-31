@@ -373,3 +373,38 @@ async fn a_company_session_reads_and_writes_a_task_that_waits_on_another() -> Re
     assert_eq!(waiting, [both], "the server reads every company's");
     Ok(())
 }
+
+/// A project's manager and its tasks' people are of the project's company,
+/// whichever company the person giving the work is in.
+#[tokio::test]
+async fn a_project_s_work_is_given_to_the_people_of_its_own_company() -> Result<()> {
+    let world = ready().await?;
+    let south = fill(&world.b, "South").await?;
+    let task = |assignee: &str| -> NewTask {
+        serde_json::from_value(serde_json::json!({
+            "id": south.project, "name": "Another", "assignee": assignee,
+        }))
+        .expect("a task")
+    };
+    let refused = work::add_task(&world.multi, task("a@example.com"))
+        .await
+        .expect_err("somebody of the first company alone");
+    assert_eq!(refused.code, "project.no_such_person");
+    work::add_task(&world.multi, task("b@example.com")).await?;
+
+    for about in [
+        serde_json::json!({ "id": south.project }),
+        serde_json::json!({ "task": south.task }),
+    ] {
+        let offered = work::people(
+            world.multi.handle(),
+            &Page::default(),
+            serde_json::from_value(about).expect("whose work"),
+        )
+        .await?;
+        let mut offered: Vec<String> = offered.rows.into_iter().map(|row| row.email).collect();
+        offered.sort();
+        assert_eq!(offered, ["b@example.com", "owner@example.com"]);
+    }
+    Ok(())
+}

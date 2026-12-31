@@ -12,8 +12,8 @@ use crate::model::{Activity, At, Lead, LeadChange, LeadFilter, LeadRow, Losing, 
 
 use super::{
     ACTIVITY_FIELDS, LEAD_FIELDS, a_day, a_likelihood, a_partner, a_priority, a_referred, a_source,
-    a_worth, activity_people, first_stage, lead_people, mirror_lead, person, reasons, say_activity,
-    stage, stage_company, today,
+    a_worker, a_worth, activity_people, first_stage, lead_people, mirror_lead, reasons,
+    say_activity, stage, stage_company, today,
 };
 
 pub async fn lead_row(handle: &Handle, id: &str) -> Result<LeadRow> {
@@ -258,7 +258,7 @@ pub async fn create_under(ctx: &Ctx, id: &str, input: NewLead) -> Result<LeadRow
         a_partner(handle, partner).await?;
     }
     let salesperson = match tidy(input.salesperson) {
-        Some(email) => person(handle, &email, "salesperson").await?,
+        Some(email) => a_worker(handle, &email, "salesperson", &company).await?,
         None => ctx.principal().user.clone(),
     };
     handle
@@ -314,7 +314,9 @@ pub async fn update(ctx: &Ctx, change: LeadChange) -> Result<LeadRow> {
         a_partner(handle, partner).await?;
     }
     let salesperson = match change.salesperson.map(tidy) {
-        Some(Some(email)) => Some(Some(person(handle, &email, "salesperson").await?)),
+        Some(Some(email)) => Some(Some(
+            a_worker(handle, &email, "salesperson", &company).await?,
+        )),
         Some(None) => Some(None),
         None => None,
     };

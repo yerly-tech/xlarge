@@ -1,7 +1,7 @@
 //! Work orders stay inside their company, including a raw record session (spec 199).
 
 use xlarge_module_work_orders::jobs;
-use xlarge_module_work_orders::model::{At, JobChange, JobFilter, NewJob};
+use xlarge_module_work_orders::model::{At, Giving, JobChange, JobFilter, NewJob};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle, TenantId};
 use xlarge_platform::error::{AppError, Result};
@@ -11,7 +11,7 @@ use xlarge_platform::page::Page;
 use xlarge_platform::tenant;
 
 struct World {
-    _db: Db,
+    db: Db,
     handle: Handle,
     a: Ctx,
     b: Ctx,
@@ -75,7 +75,7 @@ async fn ready() -> Result<World> {
     let a = open_again(&db, &handle, "a@example.com").await?;
     let b = open_again(&db, &handle, "b@example.com").await?;
     Ok(World {
-        _db: db,
+        db,
         handle,
         a,
         b,
@@ -219,11 +219,142 @@ async fn old_jobs_migrate_to_the_first_company() -> Result<()> {
             .is_err()
     );
     assert_eq!(
-        jobs::people(world.a.handle(), &Page::default())
+        jobs::people(world.a.handle(), &Page::default(), Default::default())
             .await?
             .rows
             .len(),
         2
     );
+    Ok(())
+}
+
+/// Somebody of both companies, working in the first, gives south's job to
+/// south's people alone, and the picker offers nobody else.
+#[tokio::test]
+async fn a_job_is_given_to_the_people_of_its_own_company() -> Result<()> {
+    let world = ready().await?;
+    let job = jobs::create(&world.b, new_job("South job", None)).await?;
+    let giving = |person: &str, version: i64| -> Giving {
+        serde_json::from_value(serde_json::json!({
+            "id": job.listed.row.id, "version": version, "person": person,
+        }))
+        .expect("a giving")
+    };
+    let refused = jobs::give(
+        &world.multi,
+        giving("a@example.com", job.listed.row.version),
+    )
+    .await
+    .expect_err("somebody of the first company alone");
+    assert_eq!(refused.code, "work_orders.no_such_person");
+    let given = jobs::give(
+        &world.multi,
+        giving("b@example.com", job.listed.row.version),
+    )
+    .await?;
+    assert_eq!(given.listed.row.people.len(), 1);
+
+    let offered = jobs::people(
+        world.multi.handle(),
+        &Page::default(),
+        identity::WorkOf {
+            id: Some(job.listed.row.id.clone()),
+        },
+    )
+    .await?;
+    let mut offered: Vec<String> = offered.rows.into_iter().map(|row| row.email).collect();
+    offered.sort();
+    assert_eq!(offered, ["b@example.com", "owner@example.com"]);
+    Ok(())
+}
+
+/// A job names an instrument of its own company: another's is not there, when
+/// the job is made, when it is changed and when its approval asks whose it is.
+#[tokio::test]
+async fn a_job_names_an_instrument_of_its_own_company() -> Result<()> {
+    let world = ready().await?;
+    xlarge_module_equipment::migrate(&world.handle).await?;
+    xlarge_platform::entitlement::grant(&world.db, "acme", "equipment", None, None).await?;
+    let grant =
+        identity::sign_in(&world.handle, "owner@example.com", "a long enough password").await?;
+    let multi = Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token).await?;
+    let session = multi.principal().session.clone().expect("a session");
+    identity::set_current_company(&world.handle, &session, multi.actor(), "the").await?;
+    let multi = Ctx::open(&world.db, &Store::in_memory(), "acme", &grant.token).await?;
+    let a = open_again(&world.db, &world.handle, "a@example.com").await?;
+    let b = open_again(&world.db, &world.handle, "b@example.com").await?;
+    for (ctx, code) in [(&a, "FIRST-1"), (&b, "SOUTH-1")] {
+        xlarge_module_equipment::actions::create(
+            ctx.handle(),
+            serde_json::from_value(serde_json::json!({ "code": code, "name": code }))
+                .expect("an instrument"),
+        )
+        .await?;
+    }
+    let on = |code: &str| NewJob {
+        instrument: Some(code.into()),
+        ..new_job("On an instrument", None)
+    };
+    let refused = jobs::create(&multi, on("SOUTH-1"))
+        .await
+        .expect_err("another company's instrument");
+    assert_eq!(refused.code, "work_orders.no_such_instrument");
+    let made = jobs::create(&multi, on("FIRST-1")).await?;
+    assert_eq!(made.instrument_code.as_deref(), Some("FIRST-1"));
+    let change = |code: &str| -> JobChange {
+        serde_json::from_value(serde_json::json!({
+            "id": made.listed.row.id, "version": made.listed.row.version, "instrument": code,
+        }))
+        .expect("a change")
+    };
+    let refused = jobs::update(&multi, change("SOUTH-1"))
+        .await
+        .expect_err("another company's instrument");
+    assert_eq!(refused.code, "work_orders.no_such_instrument");
+
+    let asked = xlarge_module_work_orders::actions::COMPANIES
+        .lookups
+        .iter()
+        .find(|lookup| lookup.action == "work_orders.create")
+        .expect("whose managers are asked");
+    let whose = (asked.resolve)(&multi, serde_json::json!({ "instrument": "FIRST-1" })).await?;
+    assert_eq!(whose.as_deref(), Some("the"));
+    Ok(())
+}
+
+/// A quality record is named on a job of its own company, and on no other's.
+#[tokio::test]
+async fn a_job_is_linked_to_a_record_of_its_own_company() -> Result<()> {
+    let world = ready().await?;
+    xlarge_module_partners::migrate(&world.handle).await?;
+    xlarge_module_quality::migrate(&world.handle).await?;
+    xlarge_platform::entitlement::grant(&world.db, "acme", "quality", None, None).await?;
+    let multi = open_again(&world.db, &world.handle, "owner@example.com").await?;
+    let b = open_again(&world.db, &world.handle, "b@example.com").await?;
+    let job = jobs::create(&b, new_job("South job", None)).await?;
+    let mut found = Vec::new();
+    for (ctx, title) in [(&world.a, "First's"), (&b, "South's")] {
+        found.push(
+            xlarge_module_quality::issues::open_nonconformity(
+                ctx,
+                serde_json::from_value(serde_json::json!({ "title": title }))
+                    .expect("a nonconformity"),
+            )
+            .await?
+            .row
+            .id,
+        );
+    }
+    let linking = |record: &str| {
+        serde_json::from_value(serde_json::json!({
+            "id": job.listed.row.id, "nonconformity": record,
+        }))
+        .expect("a link")
+    };
+    let refused = jobs::link(&multi, linking(&found[0]))
+        .await
+        .expect_err("another company's record");
+    assert_eq!(refused.code, "work_orders.no_such_record");
+    assert_eq!(jobs::link(&multi, linking(&found[1])).await?.named.len(), 1);
     Ok(())
 }

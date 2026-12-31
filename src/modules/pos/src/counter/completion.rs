@@ -240,6 +240,9 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
         })
         .collect();
     let by = ctx.principal().user.clone();
+    // The goods leave in the sale's company, whichever one the person has open.
+    let company = document_company(handle, "pos_sale", id, "pos.no_such_sale").await?;
+    let handle = &handle.working_in(&company)?;
     let goods = xlarge_module_stock::published::sale_moves(handle, &by, selling, &today).await?;
 
     // The books are told the cash, card and transfer halves, each with its
@@ -258,7 +261,6 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
         at_places(now.vat * transfer / now.due, places)
     };
     let cash_vat = now.vat - card_vat - transfer_vat;
-    let company = document_company(handle, "pos_sale", id, "pos.no_such_sale").await?;
     let (cash_books, card_books, transfer_books) = (
         the_books("$cash_"),
         the_books("$card_"),
@@ -497,6 +499,9 @@ pub(crate) async fn reverse_with_stock_choice(
     let today = ctx.today().date.format("%Y-%m-%d").to_string();
     let code = now.row.code.clone().unwrap_or_default();
     let by = ctx.principal().user.clone();
+    // The goods come back in the sale's company, as they left.
+    let company = document_company(handle, "pos_sale", &reversing.id, "pos.no_such_sale").await?;
+    let handle = &handle.working_in(&company)?;
     let goods = if goods_already_back || owed.goods.is_empty() {
         None
     } else {
@@ -515,7 +520,6 @@ pub(crate) async fn reverse_with_stock_choice(
     } else {
         at_places(now.vat * transfer / now.due, places)
     };
-    let company = document_company(handle, "pos_sale", &reversing.id, "pos.no_such_sale").await?;
     let (cash_books, card_books, transfer_books) = (
         the_books("$cash_"),
         the_books("$card_"),

@@ -1,5 +1,6 @@
 // ─────────────────────────────── hours ───────────────────────────────
 
+use serde::Deserialize;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -336,9 +337,26 @@ pub async fn timesheet(ctx: &Ctx, week: Week) -> Result<Timesheet> {
     })
 }
 
-/// Everybody who may sign in, for a picker.
-pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<Person>> {
-    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
+/// Whose work the picker is for: a project's, or a task's.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WorkOf {
+    #[serde(default)]
+    pub id: Option<String>,
+    #[serde(default)]
+    pub task: Option<String>,
+}
+
+/// Who may manage a project or be given a task, for a picker: the people of
+/// its company, or of the one being worked in while a project is written.
+pub async fn people(handle: &Handle, page: &Page, work: WorkOf) -> Result<Listing<Person>> {
+    let company = match (work.task, work.id) {
+        _ if !company::several(handle) => None,
+        (Some(task), _) => Some(task_row(handle, &task).await?.company),
+        (None, Some(id)) => Some(project_row(handle, &id).await?.company),
+        (None, None) => None,
+    };
+    let listing =
+        xlarge_platform::identity::people_for_work_in(handle, page, company.as_deref()).await?;
     Ok(Listing {
         rows: listing
             .rows

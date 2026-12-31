@@ -40,7 +40,8 @@ pub const SERIES: &str = "service.job";
 /// are changed and the full list remains available page by page.
 const MOST_SCHEDULED: usize = 2000;
 
-const JOB_FIELDS: &str = "record::id(id) AS id, code, record::id(partner) AS partner, \
+const JOB_FIELDS: &str = "record::id(id) AS id, \
+     record::id(company ?? type::record('company', 'the')) AS company, code, record::id(partner) AS partner, \
      partner.name AS partner_name, site, \
      IF technician = NONE THEN NONE ELSE technician.email END AS technician, \
      IF technician = NONE THEN NONE ELSE record::id(technician) END AS technician_id, \
@@ -86,6 +87,18 @@ async fn person(handle: &Handle, email: &str) -> Result<String> {
         .map_err(|_| {
             AppError::not_found("service.no_such_person")
                 .with("email", email)
+                .on_field("technician")
+        })
+}
+
+/// Somebody who may be given a job of this company.
+async fn a_technician(handle: &Handle, named: &str, company: &str) -> Result<String> {
+    xlarge_platform::identity::person_for_work(handle, named, company)
+        .await
+        .map(|user| user.id)
+        .map_err(|_| {
+            AppError::not_found("service.no_such_person")
+                .with("email", named)
                 .on_field("technician")
         })
 }
@@ -251,6 +264,13 @@ async fn tell(handle: &Handle, job: &JobRow, person: &str, given: bool) {
     }
 }
 
+/// A shelf of the job's own company.
+async fn shelf_named(handle: &Handle, code: &str, company: &str) -> Result<String> {
+    xlarge_module_stock::published::shelf_in_company(handle, code, company)
+        .await?
+        .ok_or_else(|| AppError::not_found("service.no_such_shelf").on_field("shelf"))
+}
+
 /// A job planned for a customer, numbered, at its site, from its shelf.
 pub async fn plan(ctx: &Ctx, input: NewJob) -> Result<JobRow> {
     let handle = ctx.handle();
@@ -268,19 +288,18 @@ pub async fn plan(ctx: &Ctx, input: NewJob) -> Result<JobRow> {
         (!parts.is_empty()).then(|| parts.join(", "))
     });
     let (at, day) = when(ctx, &input.planned_at, "plannedAt")?;
+    let company = company::write_company(handle, None)?;
     let technician = match tidy(input.technician) {
-        Some(email) => Some(person(handle, &email).await?),
+        Some(email) => Some(a_technician(handle, &email, &company).await?),
         None => None,
     };
+    let company = company::write_company(handle, None)?;
     let shelf = match tidy(input.shelf) {
-        Some(code) => xlarge_module_stock::published::shelf(handle, &code)
-            .await?
-            .ok_or_else(|| AppError::not_found("service.no_such_shelf").on_field("shelf"))?,
-        None => xlarge_module_stock::published::first_shelf(handle)
+        Some(code) => shelf_named(handle, &code, &company).await?,
+        None => xlarge_module_stock::published::first_shelf_in_company(handle, &company)
             .await?
             .ok_or_else(|| AppError::new("service.no_shelf").on_field("shelf"))?,
     };
-    let company = company::write_company(handle, None)?;
     let series_key = company::series_key(SERIES, &company);
     the_series(handle, &series_key).await?;
     let period = day[..4].to_owned();
@@ -334,13 +353,10 @@ pub async fn plan(ctx: &Ctx, input: NewJob) -> Result<JobRow> {
 /// What a job's card says, while it is open.
 pub async fn update(ctx: &Ctx, change: JobChange) -> Result<JobRow> {
     let handle = ctx.handle();
-    still_open(&job_row(handle, &change.id).await?)?;
+    let job = job_row(handle, &change.id).await?;
+    still_open(&job)?;
     let shelf = match tidy(change.shelf) {
-        Some(code) => Some(
-            xlarge_module_stock::published::shelf(handle, &code)
-                .await?
-                .ok_or_else(|| AppError::not_found("service.no_such_shelf").on_field("shelf"))?,
-        ),
+        Some(code) => Some(shelf_named(handle, &code, &job.company).await?),
         None => None,
     };
     handle
@@ -387,7 +403,7 @@ pub async fn reschedule(ctx: &Ctx, input: Rescheduling) -> Result<JobRow> {
         None => None,
     };
     let technician = match input.technician.map(tidy) {
-        Some(Some(email)) => Some(Some(person(handle, &email).await?)),
+        Some(Some(email)) => Some(Some(a_technician(handle, &email, &before.company).await?)),
         Some(None) => Some(None),
         None => None,
     };
@@ -494,7 +510,8 @@ pub async fn cancel(ctx: &Ctx, input: Cancelling) -> Result<JobRow> {
     job_row(handle, &input.id).await
 }
 
-/// A done job's chargeable lines as an invoice draft for its customer, once.
+/// A done job's chargeable lines as an invoice draft of the job's own company
+/// for its customer, once.
 pub async fn invoice(ctx: &Ctx, at: At) -> Result<Invoiced> {
     let handle = ctx.handle();
     if !has_invoice(ctx) {
@@ -538,13 +555,14 @@ pub async fn invoice(ctx: &Ctx, at: At) -> Result<Invoiced> {
     let (drafted, mark_version) = if let Some(spare) = spare_draft {
         (spare, at.version)
     } else {
-        let drafted = xlarge_module_invoice::published::draft(
+        let drafted = xlarge_module_invoice::published::draft_in_company(
             ctx,
             xlarge_module_invoice::published::DraftInvoice {
                 partner: job.partner.clone(),
                 note: Some(format!("{}: {}", job.code, job.description)),
                 lines,
             },
+            &job.company,
         )
         .await?;
         let held = handle
@@ -666,9 +684,19 @@ pub async fn today_s(ctx: &Ctx) -> Result<Vec<JobRow>> {
     response.take(0).map_err(AppError::from)
 }
 
-/// Everybody who may sign in, for a picker.
-pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<Person>> {
-    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
+/// Who may be given a job, for a picker: the people of the job's company, or
+/// of the one being worked in while a job is planned.
+pub async fn people(
+    handle: &Handle,
+    page: &Page,
+    work: xlarge_platform::identity::WorkOf,
+) -> Result<Listing<Person>> {
+    let company = match work.id {
+        Some(id) if company::several(handle) => Some(job_row(handle, &id).await?.company),
+        _ => None,
+    };
+    let listing =
+        xlarge_platform::identity::people_for_work_in(handle, page, company.as_deref()).await?;
     Ok(Listing {
         rows: listing
             .rows

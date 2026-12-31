@@ -1025,6 +1025,31 @@ async fn what_waits_for_the_books_is_its_own_company_s_to_see_and_post() -> Resu
         );
     }
 
+    // The night run tells each company's people how many are in its own books.
+    let server = Ctx::system(&db, &files, "acme").await?;
+    let checked = registry
+        .call(&server, "accounting.check", json!({}))
+        .await?;
+    assert_eq!(checked["errors"], json!(2));
+    let mut found = handle
+        .conn()
+        .query(
+            "SELECT company, role, params.count AS errors FROM notification
+                 WHERE code = 'accounting.alert.findings' ORDER BY company, role",
+        )
+        .await?;
+    let told: Vec<serde_json::Value> = found.take(0)?;
+    let one = |company: &str, role: &str| json!({ "company": company, "role": role, "errors": 1 });
+    assert_eq!(
+        told,
+        [
+            one("south", "accountant"),
+            one("south", "owner"),
+            one("the", "accountant"),
+            one("the", "owner"),
+        ]
+    );
+
     // South's person posts south's entry and says nothing of the rest.
     let ran = registry.call(south, "accounting.post", json!({})).await?;
     assert_eq!(

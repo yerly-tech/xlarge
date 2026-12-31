@@ -24,7 +24,9 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   cashier discount limit is nought to one hundred per cent.
 - A till belongs to one company (spec 189). Its sessions and its sales follow
   that till. A row written before the field reads as the first company. A
-  person who belongs only to one company does not see another's till.
+  person who belongs only to one company does not see another's till. The till
+  sells from a shelf of its own company; another's is refused
+  (`pos.no_such_shelf`).
 - One open session per till. A session opened with cash closes with counted
   cash; a closed session and its Z report are never changed; a sale belongs to
   the session it was rung up in and never moves.
@@ -115,7 +117,7 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   order waits for staff the way a QR-menu order does. The screen returns to
   idle after 90 seconds, and the page is rate-limited like the menu.
 - Where invoicing is on, a completed sale that names a customer can write one
-  e-Archive draft (`pos.invoice`). Its lines carry the sale line, receipt and
+  e-Archive draft of the sale's company (`pos.invoice`). Its lines carry the sale line, receipt and
   loyalty discounts, so the draft comes to what the customer paid. The sale is
   recorded on the invoice (`pos_sale`), the draft is treated as paid by that
   sale, and the posting run posts nothing more for it. A customer abroad or an

@@ -164,8 +164,8 @@ lead or a deal.
   the people of the workspace (`sales.salespeople`). Once the order leaves
   draft, the name stays. A target is a person's
   amount and commission rate for a month in one company (`sales_target`, one
-  per person, month and company), and is weighed against that company's orders
-  only (spec 189). A sales team named on a record is read in the record's
+  per person, month and company), is set for somebody of that company, and is
+  weighed against that company's orders only (spec 189). A sales team named on a record is read in the record's
   company. A salesperson's month (`sales.performance`) is the orders confirmed
   in it under their name, net and in the workspace's currency at the rate of
   the day each was confirmed, against the target, with the share reached and

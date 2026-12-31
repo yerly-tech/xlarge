@@ -24,6 +24,7 @@
 //! ```
 
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::notify::{self, Level, Message, To};
 use xlarge_platform::registry::{HookDef, When};
 
 pub fn definitions() -> Vec<HookDef> {
@@ -42,7 +43,7 @@ pub fn definitions() -> Vec<HookDef> {
                     // could fail afterwards: a make-to-order sale's request is
                     // the point, and a reservation that refuses must not take
                     // it with it.
-                    crate::routes::after_confirm(ctx.handle(), &id).await?;
+                    let asked = crate::routes::after_confirm(ctx.handle(), &id).await?;
                     let today = ctx.today().to_string();
                     crate::delivery::reserve_order(ctx.handle(), &id, &today).await?;
                     // One step, from stock, adds nothing: the delivery note is
@@ -55,7 +56,14 @@ pub fn definitions() -> Vec<HookDef> {
                     // The request stays in stock. Purchase or manufacturing
                     // takes it only through the port the host wired (spec 178,
                     // ADR 0050). Unwired, or not taken, it stays open.
-                    crate::fulfil::open(&ctx, &id).await
+                    crate::fulfil::open(&ctx, &id).await?;
+                    // Last, so a notice that cannot be written holds back
+                    // nothing of the above.
+                    if asked {
+                        Ok(())
+                    } else {
+                        tell_no_warehouse(&ctx, &id).await
+                    }
                 })
             },
         },
@@ -132,6 +140,22 @@ pub fn definitions() -> Vec<HookDef> {
             },
         },
     ]
+}
+
+/// Whoever confirmed an order reads that its company has no warehouse to ask
+/// for the goods from. The order is confirmed all the same.
+async fn tell_no_warehouse(ctx: &xlarge_platform::context::Ctx, order: &str) -> Result<()> {
+    let handle = ctx.handle();
+    let Some(order) = xlarge_module_sales::published::order_to_deliver(handle, order).await? else {
+        return Ok(());
+    };
+    let person = To::Person(ctx.principal().user.clone());
+    let message = Message::to(person, "stock.told.no_warehouse")
+        .at(Level::Warning)
+        .with(serde_json::json!({ "code": order.code }))
+        .pointing_at("screen:sales.order")
+        .once_about("stock.no_warehouse", order.id);
+    notify::raise(handle, message).await.map(|_| ())
 }
 
 /// A service never touches a shelf (spec 015), so a product with a move behind

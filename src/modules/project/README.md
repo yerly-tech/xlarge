@@ -62,11 +62,13 @@ billed made a draft sales order at the project's hourly rate.
   the line names who wrote it. A line is corrected by its writer on the day
   they wrote it, and by a manager or the owner after.
 - A line removed a second time answers that nothing was removed (1077).
+- A project's manager and the people of its tasks are of the project's company.
 - The person a task is given to is told on their bell, once for each task.
 - Billing (`project.bill`) needs a customer, an hourly rate, a service product
   and a workspace with sales. The unbilled hours up to a day are claimed with
   a pending draft id, then become one resumable draft sales order, a line per
-  task at the rate, through sales' `draft_order_with_id`. Confirming the claim
+  task at the rate, in the project's company, through sales'
+  `draft_order_with_id`. Confirming the claim
   marks the hours with that order's id and refuses if any was billed meanwhile.
   A retry resumes a pending claim, so a crash cannot draft the hours twice.
   Cancelling the order (`sales.cancel_order`) unbills its hours through this
@@ -77,7 +79,7 @@ billed made a draft sales order at the project's hourly rate.
   was not marked, and a line that is not a service, opens nothing. Marking the
   same line again changes nothing. Billing the project's hours is separate.
   Hours on a project a service line opened become one draft invoice line
-  each, at that sales line's price, and only once. The project shows what
+  each, at that sales line's price, in the project's company, and only once. The project shows what
   those hours cost (the hand-entered hourly cost) against what was invoiced.
 
 ## Screens

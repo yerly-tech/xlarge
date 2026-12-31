@@ -10,7 +10,7 @@ Servis işinde müşteri ziyareti, teknisyen, kullanılan parçalar ve çalışm
 
 ## İş planlamak
 1. Sahip ya da yönetici **Ticari** altında **Servis işleri** ekranını açıp **İş planla**'ya tıklar.
-2. **Müşteri**, **Planlanan zaman** ve **Yapılacak iş** alanlarını doldurun. **Teknisyen** seçimini şimdi yapabilirsiniz. Kaydettikten sonra işte **Adres** ve **Parçaların yeri** alanlarını kontrol edin. Başlangıçta müşterinin adresi ve ilk stok rafı kullanılır.
+2. **Müşteri**, **Planlanan zaman** ve **Yapılacak iş** alanlarını doldurun. **Teknisyen** seçimini şimdi yapabilirsiniz. Kaydettikten sonra işte **Adres** ve **Parçaların yeri** alanlarını kontrol edin. Başlangıçta müşterinin adresi ve işin şirketinin ilk stok rafı kullanılır.
 3. Atanan teknisyene haber gider. İş açıkken teknisyen **Yeniden planla** ile aynı gün için **Saat** alanına örneğin 16:30 yazabilir. Günü veya teknisyeni sahip ya da yönetici değiştirebilir. Teknisyen değişirse hem önceki hem de yeni teknisyene haber verilir. Değişikliği yapan kişiye bildirim gitmez.
 
 ## İşi yapmak

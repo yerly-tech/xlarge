@@ -205,7 +205,9 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 117 keeps the same from the moment a leave is asked for
 /// (`delegation_asked`). A leave that was waiting has no such row, and its
 /// approval lends nothing.
-pub const SCHEMA_VERSION: u32 = 117;
+/// 118 keeps on a notice the company it is about. It is optional: one from
+/// before has none and is read by everybody in its role, as it was.
+pub const SCHEMA_VERSION: u32 = 118;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

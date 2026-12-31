@@ -11,6 +11,13 @@ about = "id"
 action = "crm.lead"
 key = "lead"
 
+# The people who may own the lead: those of its company.
+[[reads]]
+action = "crm.people"
+key = "crm.people"
+about = "id"
+page_size = 200
+
 [[components]]
 id = "root"
 type = "Card"

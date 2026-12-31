@@ -11,6 +11,13 @@ profile = "full"
 action = "sales.performance"
 key = "performance"
 
+# The people a target may be set for: those of the company it is set in.
+[[reads]]
+action = "sales.salespeople"
+key = "sales.salespeople"
+with = { target = true }
+page_size = 200
+
 [[components]]
 id = "root"
 type = "Card"

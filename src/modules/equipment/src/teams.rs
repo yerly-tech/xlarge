@@ -219,6 +219,7 @@ pub async fn use_part(
         return Err(AppError::new("equipment.no_stock"));
     }
     let company_id = company::write_company(handle, Some(&now.company))?;
+    let handle = &handle.working_in(&company_id)?;
     let found = products::by_sku_or_barcode(handle, &input.product).await?;
     let product = match found.as_slice() {
         [one] => one.clone(),

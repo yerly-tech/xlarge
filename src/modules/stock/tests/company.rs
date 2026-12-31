@@ -958,6 +958,12 @@ async fn a_transfer_stays_with_its_shelves_company() -> Result<()> {
         .await?;
     assert_eq!(place_qty(&handle, "SOUTH-STOCK", &product).await?, d("2"));
     assert_eq!(place_qty(&handle, "TRANSIT", &product).await?, d("3"));
+    // The place is everybody's, what is on its way is the sender's.
+    for (who, way) in [(&south, "3"), (&only_the, "0")] {
+        let seen = levels::levels(who.handle(), Some(&product)).await?;
+        let seen: Decimal = seen.iter().map(|level| level.in_transit).sum();
+        assert_eq!(seen, d(way));
+    }
     let received = registry
         .call(&south, "stock.receive_transfer", json!({ "id": id }))
         .await?;
@@ -1634,6 +1640,18 @@ async fn place_qty(handle: &Handle, place: &str, product: &str) -> Result<Decima
     Ok(rows.into_iter().sum())
 }
 
+/// What an order needs, beside the stock's own tables.
+async fn can_sell(handle: &Handle) -> Result<()> {
+    xlarge_module_partners::migrate(handle).await?;
+    xlarge_module_tax::migrate(handle).await?;
+    xlarge_module_tax::actions::seed(handle).await?;
+    xlarge_module_currency::migrate(handle).await?;
+    xlarge_module_currency::actions::seed(handle).await?;
+    xlarge_module_sales::migrate(handle).await?;
+    xlarge_module_sales::extend(handle).await?;
+    Ok(())
+}
+
 async fn order_for(
     ctx: &Ctx,
     partner: &str,
@@ -1684,13 +1702,7 @@ async fn order_for(
 async fn a_person_in_one_company_does_not_count_or_ship_the_other() -> Result<()> {
     let (db, handle, _owner) = workspace().await?;
     xlarge_platform::entitlement::grant(&db, "acme", "sales", None, None).await?;
-    xlarge_module_partners::migrate(&handle).await?;
-    xlarge_module_tax::migrate(&handle).await?;
-    xlarge_module_tax::actions::seed(&handle).await?;
-    xlarge_module_currency::migrate(&handle).await?;
-    xlarge_module_currency::actions::seed(&handle).await?;
-    xlarge_module_sales::migrate(&handle).await?;
-    xlarge_module_sales::extend(&handle).await?;
+    can_sell(&handle).await?;
     xlarge_module_products::actions::create(
         &handle,
         xlarge_module_products::model::NewRecord {
@@ -1908,6 +1920,8 @@ async fn a_person_in_one_company_does_not_count_or_ship_the_other() -> Result<()
     .id;
     let south_order = order_for(&south, &buyer, "WALL", "1").await?;
     let note = delivery::ship_order(&south, &south_order.row.id).await?;
+    let told = told_of(&handle, &format!("delivery:{}", note.id)).await?;
+    assert_eq!(told, ["south"], "the cost of what south shipped");
     let list = delivery::deliveries(only_the.handle(), page()).await?;
     assert!(
         list.rows.iter().all(|row| row.code != note.code),
@@ -3825,9 +3839,16 @@ async fn a_place_is_asked_for_in_its_warehouse_s_company() -> Result<()> {
         assert_eq!(actions::location(who.handle(), id).await.is_ok(), there);
     }
     // It is the first by code, and not where the first company's goods come from.
-    for (who, own) in [(&first, "STOCK"), (&south, "SOUTH-STOCK")] {
+    // Somebody of both names no place either, and the goods of each company
+    // come from where every company's do.
+    for (who, own, of) in [
+        (&first, "STOCK", "the"),
+        (&south, "SOUTH-STOCK", "south"),
+        (&both, "STOCK", "the"),
+        (&both, "SOUTH-STOCK", "south"),
+    ] {
         published::receive(
-            who.handle(),
+            &who.handle().working_in(of)?,
             who.actor(),
             xlarge_module_stock::published::Receiving {
                 sku: "ACID-1".into(),
@@ -3846,6 +3867,22 @@ async fn a_place_is_asked_for_in_its_warehouse_s_company() -> Result<()> {
         )
         .await?;
     }
+
+    let product = levels::levels(&handle, None).await?.remove(0).id;
+    assert_eq!(place_qty(&handle, "AAA", &product).await?, d("-1"));
+    // Naming it by hand does not put the first company's goods in it.
+    let from_it = async |of: &str, to: &str| {
+        let goods = json!({ "sku": "ACID-1", "from": "AAA", "to": to, "qty": "1" });
+        let goods = serde_json::from_value(goods).expect("a move");
+        let working = both.handle().working_in(of)?;
+        actions::move_stock(&working, both.actor(), "receipt", goods, "2026-12-01").await
+    };
+    let refused = from_it("the", "STOCK").await;
+    let refused = refused.expect_err("another company's own place");
+    assert_eq!(refused.code, "stock.shelf_of_another_company");
+    assert_eq!(refused.field.as_deref(), Some("from"));
+    from_it("south", "SOUTH-STOCK").await?;
+    assert_eq!(place_qty(&handle, "AAA", &product).await?, d("-2"));
 
     // Somebody of both and the server have every place, route and kind of work.
     for who in [both.handle(), &handle] {
@@ -3895,6 +3932,12 @@ async fn a_place_is_asked_for_in_its_warehouse_s_company() -> Result<()> {
 /// Two companies with their own shelves of one product: five on the first's,
 /// twenty on south's. Somebody of the first, of south, and of both.
 async fn two_with_shelves() -> Result<(Handle, Ctx, Ctx, Ctx)> {
+    let (_db, handle, first, south, both) = two_with_shelves_in().await?;
+    Ok((handle, first, south, both))
+}
+
+/// The same, with the database a further person signs in to.
+async fn two_with_shelves_in() -> Result<(Db, Handle, Ctx, Ctx, Ctx)> {
     let (db, handle, _owner) = workspace().await?;
     handle
         .conn()
@@ -3919,7 +3962,7 @@ async fn two_with_shelves() -> Result<(Handle, Ctx, Ctx, Ctx)> {
         )
         .await?;
     }
-    Ok((handle, first, south, both))
+    Ok((db, handle, first, south, both))
 }
 
 /// What is asked for of the product: how many, or nothing.
@@ -3929,6 +3972,61 @@ async fn asked_for(who: &Ctx) -> Result<Vec<Decimal>> {
         .iter()
         .map(|row| row.suggested)
         .collect())
+}
+
+/// A later company has a customers' and a production place of its own, first by
+/// code. Somebody of both companies still ships and uses up the first company's
+/// goods, whichever place is found when nobody names one.
+#[tokio::test]
+async fn a_later_company_s_own_places_do_not_stop_the_first_one_s_work() -> Result<()> {
+    let (db, handle, first, south, _both) = two_with_shelves_in().await?;
+    // They have the first company open.
+    let grant = identity::sign_in(&handle, "the-south@acme.test", "a long enough password").await?;
+    let both = open_as(&db, &grant.token).await?;
+    let session = both.principal().session.clone().expect("a session");
+    identity::set_current_company(&handle, &session, &both.principal().user, "the").await?;
+    let both = open_as(&db, &grant.token).await?;
+    assert_eq!(both.current_company().as_deref(), Some("the"));
+    can_sell(&handle).await?;
+    let mut registry = Registry::new();
+    registry.add(actions::definitions())?;
+    for kind in ["customer", "production"] {
+        let made = registry
+            .call(
+                &south,
+                "stock.add_location",
+                json!({ "code": format!("AAA-{kind}"), "name": "Ours", "kind": kind }),
+            )
+            .await?;
+        assert_eq!(made["warehouse"], json!("SOUTH"), "{made}");
+    }
+    let product = levels::levels(&handle, None).await?.remove(0).id;
+    let buyer = xlarge_module_partners::actions::create(
+        first.handle(),
+        serde_json::from_value(json!({ "name": "A buyer", "kind": "customer" }))
+            .expect("a partner"),
+    )
+    .await?
+    .id;
+    let order = order_for(&first, &buyer, "ACID-1", "2").await?;
+    delivery::ship_order(&both, &order.row.id).await?;
+    assert_eq!(place_qty(&handle, "STOCK", &product).await?, d("3"));
+    assert_eq!(place_qty(&handle, "CUSTOMER", &product).await?, d("2"));
+
+    let using = || xlarge_module_stock::model::Selling {
+        sku: "ACID-1".into(),
+        lot: None,
+        shelf: "STOCK".into(),
+        qty: d("1"),
+        reference: "R-1".into(),
+    };
+    let cost = published::consume(both.handle(), both.actor(), using(), "2026-12-02").await?;
+    assert_eq!(place_qty(&handle, "PRODUCTION", &product).await?, d("1"));
+    published::put_back_from_production(both.handle(), both.actor(), using(), cost, "2026-12-02")
+        .await?;
+    assert_eq!(place_qty(&handle, "PRODUCTION", &product).await?, d("0"));
+    assert_eq!(place_qty(&handle, "STOCK", &product).await?, d("3"));
+    Ok(())
 }
 
 /// A minimum is the company's that set it, against its own shelves: another
@@ -4058,6 +4156,320 @@ async fn a_minimum_survives_an_upgrade_that_was_stopped() -> Result<()> {
     for _ in 0..2 {
         xlarge_module_stock::migrate(&handle).await?;
         assert_eq!(kept().await?, ["the 25 30", "south 25 30"]);
+    }
+    Ok(())
+}
+
+/// The company the books were told for one document.
+async fn told_of(handle: &Handle, document: &str) -> Result<Vec<String>> {
+    handle
+        .conn()
+        .query(
+            "SELECT VALUE payload.company ?? 'nobody' FROM _outbox
+             WHERE name = 'books.entry_due' AND payload.document = $document",
+        )
+        .bind(("document", document.to_string()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)
+}
+
+/// Goods sold by hand, brought back, thrown away and counted tell the books the
+/// company of the shelf, whoever says yes to the count.
+#[tokio::test]
+async fn the_books_are_told_the_company_of_the_shelf() -> Result<()> {
+    let (handle, first, south, both) = two_with_shelves().await?;
+    let goods = |from: &str, to: &str| -> Moving {
+        let goods = json!({ "sku": "ACID-1", "from": from, "to": to, "qty": "1" });
+        serde_json::from_value(goods).expect("a move")
+    };
+    for (who, at) in [(&first, "STOCK"), (&south, "SOUTH-STOCK")] {
+        shelf(who, at, "10", "100", &format!("PAID-{at}")).await?;
+        for (reason, from, to) in [
+            ("issue", at, "CUSTOMER"),
+            ("return", "CUSTOMER", at),
+            ("scrap", at, "SCRAP"),
+        ] {
+            let (hand, by) = (who.handle(), who.actor());
+            actions::move_stock(hand, by, reason, goods(from, to), "2026-12-02").await?;
+        }
+        for (from, to) in [("COUNT", at), (at, "COUNT")] {
+            let request = actions::ask_to_adjust(who, goods(from, to)).await?;
+            let mut steps = handle
+                .conn()
+                .query(
+                    "SELECT VALUE record::id(id) FROM approval_step
+                     WHERE request = type::record('approval_request', $request)",
+                )
+                .bind(("request", request))
+                .await
+                .map_err(AppError::from)?;
+            let steps: Vec<String> = steps.take(0).map_err(AppError::from)?;
+            let effects = xlarge_module_stock::approvals::definitions();
+            xlarge_platform::approval::decide(&both, &effects, &steps[0], "approved").await?;
+        }
+    }
+    let mut told = handle
+        .conn()
+        .query(
+            "SELECT VALUE string::concat(payload.company ?? 'nobody', ' ', payload.kind)
+             FROM _outbox WHERE name = 'books.entry_due'",
+        )
+        .await
+        .map_err(AppError::from)?;
+    let mut told: Vec<String> = told.take(0).map_err(AppError::from)?;
+    told.sort();
+    let mut due = Vec::new();
+    for company in ["south", "the"] {
+        for kind in [
+            "delivery.cost",
+            "return.cost",
+            "stock.scrap",
+            "stocktake.shortage",
+            "stocktake.surplus",
+        ] {
+            due.push(format!("{company} {kind}"));
+        }
+    }
+    assert_eq!(told, due);
+    Ok(())
+}
+
+/// A second company, South, with a depot of its own.
+async fn south_depot(db: &Db, handle: &Handle, owner: &str) -> Result<()> {
+    let grant = identity::sign_in(handle, "owner@acme.test", "a long enough password").await?;
+    let home = open_as(db, &grant.token).await?;
+    let session = home.principal().session.clone().expect("a session");
+    identity::add_company(
+        handle,
+        Some(&session),
+        owner,
+        &["the".to_string()],
+        Some("the"),
+        "south",
+        "South",
+    )
+    .await?;
+    identity::set_current_company(handle, &session, owner, "south").await?;
+    let south = open_as(db, &grant.token).await?;
+    warehouses::add_warehouse(
+        south.handle(),
+        serde_json::from_value(json!({ "code": "SOUTH", "name": "South depot" }))
+            .expect("a warehouse"),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Bought onto a shelf, or sold off it when `qty` is below nought.
+async fn traded(handle: &Handle, owner: &str, shelf: &str, qty: &str) -> Result<()> {
+    let (reason, from, to) = match qty.strip_prefix('-') {
+        None => ("receipt", "SUPPLIER", shelf),
+        Some(_) => ("issue", shelf, "CUSTOMER"),
+    };
+    actions::move_stock(
+        handle,
+        owner,
+        reason,
+        serde_json::from_value(json!({
+            "sku": "ACID-1", "from": from, "to": to, "qty": qty.trim_start_matches('-'),
+            "value": (reason == "receipt").then_some("10"),
+        }))
+        .expect("a move"),
+        "2026-11-17",
+    )
+    .await?;
+    Ok(())
+}
+
+/// Who was told of low stock and how much they had, a company and a figure.
+async fn told_low(handle: &Handle) -> Result<Vec<Vec<String>>> {
+    let mut found = handle
+        .conn()
+        .query(
+            "SELECT VALUE [company ?? 'everybody', params.have] FROM notification
+             WHERE code = 'stock.alert.below_reorder_point'",
+        )
+        .await?;
+    let mut told: Vec<Vec<String>> = found.take(0)?;
+    told.sort();
+    Ok(told)
+}
+
+async fn reorder_at(handle: &Handle, point: &str) -> Result<()> {
+    let product = &levels::levels(handle, None).await?[0].id;
+    levels::set_item(
+        handle,
+        serde_json::from_value(json!({ "id": product, "reorderPoint": point })).expect("a setting"),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Each company's shelves are counted for themselves against the reorder
+/// point, and the managers of the one that is short are told what it has.
+#[tokio::test]
+async fn a_company_short_of_a_product_is_told_whatever_another_company_has() -> Result<()> {
+    let (db, handle, owner) = workspace().await?;
+    south_depot(&db, &handle, &owner).await?;
+    traded(&handle, &owner, "STOCK", "50").await?;
+    traded(&handle, &owner, "SOUTH-STOCK", "2").await?;
+    reorder_at(&handle, "5").await?;
+    // Twice, as the job does: once a fall.
+    assert_eq!(levels::tell_low(&handle, "2026-11-17").await?, 1);
+    assert_eq!(levels::tell_low(&handle, "2026-11-18").await?, 1);
+    assert_eq!(told_low(&handle).await?, [["south", "2"]]);
+
+    // Both short: each hears of its own shelves.
+    reorder_at(&handle, "60").await?;
+    levels::tell_low(&handle, "2026-11-19").await?;
+    assert_eq!(told_low(&handle).await?, [["south", "2"], ["the", "50"]]);
+    Ok(())
+}
+
+/// The day a product fell low is each company's own: one that is filled again
+/// and falls again is told again, while another stays short all along.
+#[tokio::test]
+async fn a_company_filled_and_short_again_is_told_again() -> Result<()> {
+    let (db, handle, owner) = workspace().await?;
+    south_depot(&db, &handle, &owner).await?;
+    traded(&handle, &owner, "STOCK", "10").await?;
+    traded(&handle, &owner, "STOCK", "-10").await?;
+    traded(&handle, &owner, "SOUTH-STOCK", "100").await?;
+    reorder_at(&handle, "5").await?;
+    levels::tell_low(&handle, "2026-11-17").await?;
+    assert_eq!(told_low(&handle).await?, [["the", "0"]]);
+
+    traded(&handle, &owner, "SOUTH-STOCK", "-97").await?;
+    levels::tell_low(&handle, "2026-11-18").await?;
+    assert_eq!(told_low(&handle).await?, [["south", "3"], ["the", "0"]]);
+    traded(&handle, &owner, "SOUTH-STOCK", "97").await?;
+    levels::tell_low(&handle, "2026-11-19").await?;
+    traded(&handle, &owner, "SOUTH-STOCK", "-96").await?;
+    for day in ["2026-11-20", "2026-11-21"] {
+        levels::tell_low(&handle, day).await?;
+        assert_eq!(
+            told_low(&handle).await?,
+            [["south", "3"], ["south", "4"], ["the", "0"]]
+        );
+    }
+
+    // Somebody of the first company alone asks: South's day stays kept.
+    let first = person_of(&db, &handle, &["the"]).await?;
+    levels::tell_low(first.handle(), "2026-11-22").await?;
+    levels::tell_low(&handle, "2026-11-23").await?;
+    assert_eq!(told_low(&handle).await?.len(), 3);
+    Ok(())
+}
+
+/// A shelf row that says none is not a shortage by itself: a company that
+/// never bought or sold the product does not wait for it.
+#[tokio::test]
+async fn an_old_empty_shelf_is_not_a_shortage() -> Result<()> {
+    let (db, handle, owner) = workspace().await?;
+    south_depot(&db, &handle, &owner).await?;
+    handle
+        .conn()
+        .query(
+            "LET $product = (SELECT VALUE id FROM product WHERE sku = 'ACID-1')[0];
+             LET $shelf = (SELECT VALUE id FROM stock_location WHERE code = 'SOUTH-STOCK')[0];
+             CREATE type::record('stock_on_hand', [$product, NONE, NONE, $shelf]) SET
+                 product = $product, location = $shelf, qty = 0dec;",
+        )
+        .await?
+        .check()?;
+    traded(&handle, &owner, "STOCK", "50").await?;
+    reorder_at(&handle, "5").await?;
+    assert_eq!(levels::tell_low(&handle, "2026-11-17").await?, 0);
+    assert!(told_low(&handle).await?.is_empty());
+
+    // Bought and sold out, it is short of it.
+    traded(&handle, &owner, "SOUTH-STOCK", "8").await?;
+    traded(&handle, &owner, "SOUTH-STOCK", "-8").await?;
+    assert_eq!(levels::tell_low(&handle, "2026-11-18").await?, 1);
+    assert_eq!(told_low(&handle).await?, [["south", "0"]]);
+    Ok(())
+}
+
+/// A workspace of schema version 56 kept one day a product: it is read as the
+/// first company's, which is not told of that fall again.
+#[tokio::test]
+async fn the_day_kept_before_the_upgrade_is_the_first_company_s() -> Result<()> {
+    let (db, handle, owner) = workspace().await?;
+    south_depot(&db, &handle, &owner).await?;
+    traded(&handle, &owner, "STOCK", "3").await?;
+    traded(&handle, &owner, "SOUTH-STOCK", "2").await?;
+    reorder_at(&handle, "5").await?;
+    handle
+        .conn()
+        .query(
+            "REMOVE FIELD IF EXISTS low_since_in ON stock_item;
+             UPDATE stock_item SET low_since = '2026-11-10';
+             LET $product = (SELECT VALUE record::id(id) FROM product WHERE sku = 'ACID-1')[0];
+             CREATE notification SET code = 'stock.alert.below_reorder_point', role = 'manager',
+                 params = { have: '5' }, rule = 'stock.low@2026-11-10', about = $product;
+             UPDATE _schema_version:stock SET version = 56, fingerprint = NONE;",
+        )
+        .await?
+        .check()?;
+    xlarge_module_stock::migrate(&handle).await?;
+    levels::tell_low(&handle, "2026-11-17").await?;
+    assert_eq!(
+        told_low(&handle).await?,
+        [["everybody", "5"], ["south", "2"]]
+    );
+    Ok(())
+}
+
+/// A batch past its day, or near it, is told to the company whose shelf it is
+/// on; one on the shelves of two companies to each of them, once.
+#[tokio::test]
+async fn a_batch_s_expiry_is_told_to_the_company_whose_shelf_it_is_on() -> Result<()> {
+    let (db, handle, owner) = workspace().await?;
+    south_depot(&db, &handle, &owner).await?;
+    actions::declare_rules(&handle).await?;
+    let server = Ctx::system(&db, &Store::in_memory(), "acme").await?;
+    let near = server.today().date + chrono::Days::new(3);
+    let past = server.today().date - chrono::Days::new(3);
+    for (code, day, shelves) in [
+        ("NEAR", near, &["SOUTH-STOCK"][..]),
+        ("PAST", past, &["STOCK", "SOUTH-STOCK"][..]),
+    ] {
+        actions::find_or_create_lot(
+            &handle,
+            serde_json::from_value(json!({
+                "sku": "ACID-1", "code": code, "expiresOn": day.to_string(),
+            }))
+            .expect("a batch"),
+        )
+        .await?;
+        for shelf in shelves {
+            actions::move_stock(
+                &handle,
+                &owner,
+                "receipt",
+                serde_json::from_value(json!({
+                    "sku": "ACID-1", "lot": code, "from": "SUPPLIER", "to": shelf, "qty": "1",
+                }))
+                .expect("a move"),
+                &past.to_string(),
+            )
+            .await?;
+        }
+    }
+    for _ in 0..2 {
+        assert_eq!(xlarge_platform::notify::evaluate(&server).await?.broken, 0);
+        let mut found = handle
+            .conn()
+            .query("SELECT VALUE [params.code, company ?? 'everybody'] FROM notification")
+            .await?;
+        let mut told: Vec<Vec<String>> = found.take(0)?;
+        told.sort();
+        assert_eq!(
+            told,
+            [["NEAR", "south"], ["PAST", "south"], ["PAST", "the"]]
+        );
     }
     Ok(())
 }

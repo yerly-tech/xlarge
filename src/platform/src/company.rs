@@ -381,9 +381,22 @@ pub(crate) fn wall_at(table: &str, link: &str) -> Option<String> {
     } else {
         "company"
     };
-    Some(format!(
+    let own = format!(
         "($xl_open = true OR record::id({link}{path} ?? type::record('company', 'the')) IN $xl_companies)"
-    ))
+    );
+    // The places outside the stock (suppliers, goods on their way) that stand on
+    // the first company's warehouse have been used by every company, so what is
+    // in them is added up over all: it is shown to somebody of every company.
+    // Those of another company are its own alone.
+    Some(if table == "stock_on_hand" {
+        format!(
+            "{own} AND ($xl_open = true OR {link}location.kind = 'internal' \
+             OR ({link}location.warehouse.company ?? type::record('company', 'the')) != type::record('company', 'the') \
+             OR array::len((SELECT VALUE id FROM company WHERE record::id(id) NOT IN $xl_companies)) = 0)"
+        )
+    } else {
+        own
+    })
 }
 
 /// The connection [`wall`] is read on. A tagged table is read on the person's
@@ -409,6 +422,14 @@ pub fn bound(handle: &Handle) -> (bool, Vec<String>) {
     } else {
         (true, Vec::new())
     }
+}
+
+/// Whether this request may see records of more than one company, so that
+/// which one a record belongs to is worth asking. Somebody of one company has
+/// that one open.
+pub fn several(handle: &Handle) -> bool {
+    let scope = handle.company_scope();
+    !scope.restricted || scope.companies.len() > 1
 }
 
 /// Append `$xl_open` and `$xl_companies` to the binds a paged read takes.

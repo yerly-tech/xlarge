@@ -307,6 +307,8 @@
 "stock.company_has_no_warehouse" = "Bu şirketin henüz deposu yok. Önce ona bir depo açın, sonra yeri ekleyin."
 "stock.landed_other_company" = "Bu girişler iki şirkete ait. Maliyeti bir şirketin girişlerine yayın."
 "stock.batch_other_company" = "Bu transferler iki şirkete ait. Bir şirketin transferlerini birlikte toplayın."
+"stock.shelf_of_another_company" = "Bu yer başka bir şirkete ait. Belgenin kendi şirketinden bir yer seçin."
+"stock.told.no_warehouse" = "{code} numaralı sipariş için mal alınacak ya da üretilecek, ama siparişin şirketinin deposu yok; bu yüzden talep açılmadı. O şirkete bir depo açın, sonra malı elle isteyin."
 "stock.transfer_cannot" = "Bu transfer şu an bunu yapamaz: taslak gönderilir ya da iptal edilir, gönderilen teslim alınır."
 "stock.transfer_not_a_draft" = "Yalnız taslağın satırları değişir: gönderilen neyse varan odur."
 "stock.transit_moves_only_by_a_transfer" = "Stok yolda yerine yalnız transferle girer ve çıkar. Bunun yerine transfer yapın."

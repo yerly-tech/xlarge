@@ -59,7 +59,7 @@
 "pos.example.card" = "160"
 "pos.stale" = "Jemand anderes hat diesen Verkauf zuerst geändert. Öffnen Sie ihn erneut."
 "pos.no_such_till" = "Diese Kasse gibt es nicht."
-"pos.no_such_shelf" = "Mit diesem Code gibt es kein Regal."
+"pos.no_such_shelf" = "In diesem Unternehmen gibt es kein Regal mit diesem Code."
 "pos.till_taken" = "Eine Kasse hat diesen Namen schon."
 "pos.till_closed" = "Diese Kasse ist geschlossen."
 "pos.no_such_partner" = "Diesen Kunden gibt es nicht."

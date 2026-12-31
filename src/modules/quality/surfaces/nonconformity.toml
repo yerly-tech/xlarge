@@ -11,6 +11,13 @@ about = "id"
 action = "quality.nonconformity"
 key = "nonconformity"
 
+# The people who may own it: those of its company.
+[[reads]]
+action = "quality.people"
+key = "quality.people"
+about = "id"
+page_size = 200
+
 # Its conversation (spec 077): whoever may read this nonconformity's history talks
 # on it here, and the people they name are told.
 [[reads]]

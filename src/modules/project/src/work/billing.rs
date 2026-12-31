@@ -185,6 +185,7 @@ async fn bill_at_rate(ctx: &Ctx, billing: &Billing, project: ProjectRow) -> Resu
                 )
                 .collect(),
         },
+        &project.company,
     )
     .await?;
     handle
@@ -311,6 +312,7 @@ async fn bill_service(ctx: &Ctx, billing: &Billing, project: ProjectRow) -> Resu
                 })
                 .collect(),
         },
+        &project.company,
     )
     .await?;
     handle

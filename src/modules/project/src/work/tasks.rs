@@ -12,7 +12,7 @@ use xlarge_platform::wire::tidy;
 use crate::model::{HoursRow, NewTask, TaskChange, TaskRow};
 
 use super::projects::{a_task, costs_of, hours_of, project_row};
-use super::{STATES, TASK_FIELDS, a_day, person, today, visible_hours};
+use super::{STATES, TASK_FIELDS, a_day, a_worker, today, visible_hours};
 
 pub async fn task_row(handle: &Handle, id: &str) -> Result<TaskRow> {
     let (open, companies) = company::bound(handle);
@@ -91,7 +91,7 @@ pub async fn add_task(ctx: &Ctx, input: NewTask) -> Result<TaskRow> {
         return Err(AppError::new("project.closed").on_field("state"));
     }
     let assignee = match tidy(input.assignee) {
-        Some(email) => Some(person(handle, &email, "assignee").await?),
+        Some(email) => Some(a_worker(handle, &email, "assignee", &project.company).await?),
         None => None,
     };
     let parent = match tidy(input.parent) {
@@ -162,7 +162,9 @@ pub async fn update_task(ctx: &Ctx, change: TaskChange) -> Result<TaskRow> {
         return Err(AppError::new("project.bad_state").on_field("state"));
     }
     let assignee = match change.assignee.map(tidy) {
-        Some(Some(email)) => Some(Some(person(handle, &email, "assignee").await?)),
+        Some(Some(email)) => Some(Some(
+            a_worker(handle, &email, "assignee", &before.company).await?,
+        )),
         Some(None) => Some(None),
         None => None,
     };

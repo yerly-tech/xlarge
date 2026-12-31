@@ -270,7 +270,7 @@ async fn a_quote_s_team_goes_on_in_its_company() -> Result<()> {
 async fn a_target_is_the_company_s_it_was_set_in() -> Result<()> {
     let two = two().await?;
     let target = |amount: &str, rate: &str| {
-        json!({ "person": "south@acme.test", "month": "2026-09", "amount": amount,
+        json!({ "person": "the-south@acme.test", "month": "2026-09", "amount": amount,
                 "commissionRate": rate })
     };
     two.asks(&two.first, "sales.set_target", target("1000", "10"))
@@ -287,6 +287,9 @@ async fn a_target_is_the_company_s_it_was_set_in() -> Result<()> {
     let read = two
         .asks(&two.south, "sales.order", json!({ "id": order }))
         .await?;
+    let sold = json!({ "id": order, "version": read["version"],
+                       "salesperson": "the-south@acme.test" });
+    let read = two.asks(&two.south, "sales.update_order", sold).await?;
     let at = json!({ "id": order, "version": read["version"] });
     two.asks(&two.south, "sales.confirm_order", at).await?;
     let mut wrong = Vec::new();
@@ -305,6 +308,34 @@ async fn a_target_is_the_company_s_it_was_set_in() -> Result<()> {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// A target is set for somebody of its own company, and its picker offers
+/// nobody else, whichever others whoever sets it is in.
+#[tokio::test]
+async fn a_target_is_set_for_the_people_of_its_own_company() -> Result<()> {
+    let two = two().await?;
+    let target = |person: &str| json!({ "person": person, "month": "2026-09", "amount": "10" });
+    let refused = two
+        .asks(&two.both, "sales.set_target", target("south@acme.test"))
+        .await
+        .expect_err("somebody of south alone");
+    assert_eq!(refused.code, "sales.no_such_person");
+    assert_eq!(refused.field.as_deref(), Some("person"));
+    two.asks(&two.both, "sales.set_target", target("the@acme.test"))
+        .await?;
+    let offered = two
+        .asks(&two.both, "sales.salespeople", json!({ "target": true }))
+        .await?;
+    let mut offered: Vec<&str> = offered["rows"]
+        .as_array()
+        .expect("rows")
+        .iter()
+        .filter_map(|row| row["email"].as_str())
+        .collect();
+    offered.sort_unstable();
+    assert_eq!(offered, ["the-south@acme.test", "the@acme.test"]);
     Ok(())
 }
 

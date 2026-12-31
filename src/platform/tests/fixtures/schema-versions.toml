@@ -169,8 +169,8 @@ extends_sha256 = "f5aa88f5bdfe6abe11fa6451fd5ed42cf836e09334d6d9ff955eb017933dab
 
 [[module]]
 key = "identity"
-schema_version = 117
-schema_sha256 = "96c0bb21e034af259e90974284e70101725c67f3c14895d24584dcca23aaee3f"
+schema_version = 118
+schema_sha256 = "7c7437194108c6ebb1b9d828ccba8e2225fb68a84cb727c55735ac5d88ff8c1e"
 
 [[module]]
 key = "inspection"
@@ -341,8 +341,8 @@ extends_sha256 = "ab853a71be9e56053ac1631ff6772bdeec05f960c0417fee2d68787a09babb
 
 [[module]]
 key = "stock"
-schema_version = 56
-schema_sha256 = "29f1ed88cad20f40ee309d9000998ba27385c0a216d590630979c447acdc0725"
+schema_version = 57
+schema_sha256 = "64177102a18b1085a31a5167351a27370a59c77b744f3407f4177d27e5770f59"
 extends_sha256 = "3b793f05b2cd1996ffcbfccc057918de6ab1c489d76283e48e6e7d18e169fd5d"
 
 [[module]]

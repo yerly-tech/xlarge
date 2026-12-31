@@ -601,6 +601,156 @@ async fn a_claim_of_company_b_posts_into_bs_books_while_working_in_a() -> Result
     Ok(())
 }
 
+/// A claim waits for the managers of its own company, whichever others whoever
+/// wrote it is in; a company with none of its own leaves it to the owner.
+#[tokio::test]
+async fn a_claim_is_told_to_the_managers_of_its_own_company() -> Result<()> {
+    let ready = ready().await?;
+    let grant =
+        identity::sign_in(&ready.handle, "ada@example.com", "a long enough password").await?;
+    let home = Ctx::open(&ready.db, &Store::in_memory(), "acme", &grant.token).await?;
+    let user = home.principal().user.clone();
+    let session = home.principal().session.clone().expect("a session");
+    identity::add_company(
+        &ready.handle,
+        Some(&session),
+        &user,
+        &["the".to_string()],
+        Some("the"),
+        "south",
+        "South",
+    )
+    .await?;
+    for manager in [&ready.manager, &ready.other_manager] {
+        identity::add_company_member(&ready.handle, "the", manager.actor()).await?;
+    }
+    identity::set_current_company(&ready.handle, &session, &user, "south").await?;
+    let south = Ctx::open(&ready.db, &Store::in_memory(), "acme", &grant.token).await?;
+    let sent = async |title: &str| -> Result<Vec<serde_json::Value>> {
+        let claim = a_claim(&south, title).await?;
+        let line = a_line(&claim, "2026-10-02", "travel", "1200", Some("KDV20A"));
+        let claim = claims::add_line(&south, line).await?;
+        claims::submit(&south, at(&claim)).await?;
+        let mut found = ready
+            .handle
+            .conn()
+            .query(
+                "SELECT VALUE user ?? role FROM notification
+                 WHERE code = 'expense.alert.submitted' AND params.title = $title",
+            )
+            .bind(("title", title.to_string()))
+            .await?;
+        Ok(found.take(0)?)
+    };
+    assert_eq!(sent("Nobody there").await?, ["owner"]);
+
+    let lee = identity::create_user(
+        &ready.handle,
+        NewUser {
+            email: "lee@south.example".into(),
+            name: "Lee".into(),
+            role: Role::Manager,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    identity::add_company_member(&ready.handle, "south", &lee.id).await?;
+    assert_eq!(sent("Lee is").await?, [lee.id.as_str()]);
+    Ok(())
+}
+
+/// Nobody approves their own claim, so whoever wrote it is left out before
+/// anybody is counted: where nobody else of its company may approve it, the
+/// owner hears of it, and an owner's own goes to another owner.
+#[tokio::test]
+async fn a_manager_s_own_claim_reaches_somebody_who_may_approve_it() -> Result<()> {
+    let ready = ready().await?;
+    let owner = signed_in(
+        &ready.db,
+        &ready.handle,
+        "acme",
+        "olive@example.com",
+        Role::Owner,
+    )
+    .await?;
+    let grant =
+        identity::sign_in(&ready.handle, "mia@example.com", "a long enough password").await?;
+    let mia = ready.manager.actor();
+    let home = Ctx::open(&ready.db, &Store::in_memory(), "acme", &grant.token).await?;
+    let session = home.principal().session.clone().expect("a session");
+    identity::add_company(
+        &ready.handle,
+        Some(&session),
+        mia,
+        &["the".to_string()],
+        Some("the"),
+        "south",
+        "South",
+    )
+    .await?;
+    identity::add_company_member(&ready.handle, "the", owner.actor()).await?;
+    identity::set_current_company(&ready.handle, &session, mia, "south").await?;
+    let south = Ctx::open(&ready.db, &Store::in_memory(), "acme", &grant.token).await?;
+    let sent = async |person: &Ctx, title: &str| -> Result<Vec<String>> {
+        let claim = a_claim(person, title).await?;
+        assert_eq!(claim.listed.row.company, "south");
+        let line = a_line(&claim, "2026-10-02", "travel", "1200", Some("KDV20A"));
+        let claim = claims::add_line(person, line).await?;
+        claims::submit(person, at(&claim)).await?;
+        let mut found = ready
+            .handle
+            .conn()
+            .query(
+                "SELECT VALUE user ?? role FROM notification
+                 WHERE code = 'expense.alert.submitted' AND params.title = $title",
+            )
+            .bind(("title", title.to_string()))
+            .await?;
+        Ok(found.take(0)?)
+    };
+    let olive = async || {
+        let grant =
+            identity::sign_in(&ready.handle, "olive@example.com", "a long enough password").await?;
+        Ctx::open(&ready.db, &Store::in_memory(), "acme", &grant.token).await
+    };
+    assert_eq!(sent(&south, "Mia alone").await?, ["owner"]);
+    let reads = olive().await?;
+    let bell = xlarge_platform::notify::unread(reads.handle(), reads.actor(), Role::Owner).await?;
+    assert_eq!(bell.len(), 1, "she is not in South, and hears: {bell:?}");
+
+    // An owner of South is somebody left to tell; their own claim is not
+    // theirs to approve, and goes to the other owner.
+    identity::add_company_member(&ready.handle, "south", owner.actor()).await?;
+    assert_eq!(sent(&south, "Olive too").await?, [owner.actor()]);
+    let other = signed_in(
+        &ready.db,
+        &ready.handle,
+        "acme",
+        "oscar@example.com",
+        Role::Owner,
+    )
+    .await?;
+    identity::add_company_member(&ready.handle, "the", other.actor()).await?;
+    ready
+        .handle
+        .conn()
+        .query("DELETE company_member WHERE company = company:south AND user.email = 'mia@example.com'")
+        .await?
+        .check()?;
+    let grant =
+        identity::sign_in(&ready.handle, "olive@example.com", "a long enough password").await?;
+    let session = Ctx::open(&ready.db, &Store::in_memory(), "acme", &grant.token)
+        .await?
+        .principal()
+        .session
+        .clone()
+        .expect("a session");
+    identity::set_current_company(&ready.handle, &session, owner.actor(), "south").await?;
+    let olive = Ctx::open(&ready.db, &Store::in_memory(), "acme", &grant.token).await?;
+    assert_eq!(sent(&olive, "Olive's own").await?, [other.actor()]);
+    Ok(())
+}
+
 /// Each company numbers its own claims (spec 189). The first company keeps
 /// the series already printed. Another company starts at one, so both may
 /// carry MSR-…-0001. The same code twice in one company is refused.

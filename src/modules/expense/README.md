@@ -37,6 +37,9 @@ person to check.
   (`just rehearse expenses`).
 - The submit keeps what was asked for, the lines' gross; the approval posts
   from the lines and refuses where they say otherwise.
+- A submitted claim is told to the managers of its company, or to the owner
+  where it has none. An advance is given to somebody of the company it is
+  written in.
 - A move is made at the version read; a claim is its person's, or anybody's
   to whoever holds `expense.admin`; sending back needs a reason.
 - Approved, one entry per category is due to the books (`expense.claim`, the
@@ -46,7 +49,8 @@ person to check.
   link to that order are written together.
 - Re-invoicing an approved or paid claim (spec 178, A40) writes each expense
   as a line on the customer's open sales order: confirmed, and not yet
-  invoiced. Several open orders need a choice. None writes a draft invoice.
+  invoiced, of the claim's own company. Several open orders need a choice. None
+  writes a draft invoice of that company.
   The line's unit price is the expense without VAT. Its VAT is the category's
   re-invoice product's default sales VAT, and that VAT can still be changed
   on the sales line. A category with no re-invoice product is refused, and the

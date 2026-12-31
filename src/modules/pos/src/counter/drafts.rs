@@ -194,7 +194,9 @@ pub async fn invoice(ctx: &Ctx, id: &str) -> Result<Invoiced> {
             vat_code: view.line.vat.clone(),
         })
         .collect();
-    let drafted = xlarge_module_invoice::published::counter_draft(ctx, &partner, lines).await?;
+    let drafted =
+        xlarge_module_invoice::published::counter_draft(ctx, &partner, lines, &sale.row.company)
+            .await?;
     let linked = ctx
         .handle()
         .guarded("UPDATE type::record('invoice', $id) SET pos_sale = $sale, version = version + 1")

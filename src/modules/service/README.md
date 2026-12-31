@@ -23,7 +23,9 @@ their chargeable lines invoiced once.
   a note, never an empty one (1122); done or cancelled, nothing changes but
   the invoice it is given once (1072); a job is never deleted.
 - Every write names the version it read. A company-narrowed session can read
-  or change only its own company's jobs (spec 189).
+  or change only its own company's jobs (spec 189). Its parts come from a shelf
+  of that company; another's is refused (`service.no_such_shelf`), and the shelf
+  a new job starts with is the company's first.
 
 ## The rules in Rust
 
@@ -40,8 +42,9 @@ their chargeable lines invoiced once.
   every update checks the version read. A short part puts the parts already
   issued back one at a time, and a failed put-back can be retried before the
   job returns to in progress.
-- The invoice: a done job's charged lines become a draft through invoice's
-  `draft`. The job names that draft before it is marked as the invoice, so an
+- A job is given to somebody of its company.
+- The invoice: a done job's charged lines become a draft of the job's company
+  through invoice's `draft_in_company`. The job names that draft before it is marked as the invoice, so an
   interrupted mark is resumed with the same draft rather than making another.
 - Another module may ask whether an account is the technician on a job
   that is not cancelled for an item (`published::named_on_item`). The item

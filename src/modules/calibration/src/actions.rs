@@ -87,7 +87,7 @@ pub use gate::{lock_status, status_word, usable};
 pub use overview::{DUE_SOON_DAYS, figures, overview};
 pub use programmes::{due, enrol, get, list, retire, update};
 pub use readings::{reading, readings, record, reissue};
-pub use seed::{seed, seed_due_soon};
+pub use seed::{seed, seed_due_soon, upgrade_overdue};
 
 use xlarge_platform::registry::WriteCompany;
 

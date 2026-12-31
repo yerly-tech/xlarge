@@ -552,18 +552,30 @@ pub async fn seed(handle: &Handle) -> Result<usize> {
     Ok(places + 2)
 }
 
+/// The batches on shelves whose day is as `when` says, a row for each company
+/// that has one on a shelf, which that company's managers are told by. The
+/// first company's row is the batch's own id and another's adds its company
+/// (`company::series_key`), so each is told once.
 // Drive both alerts from distinct lots on shelves. In an IN subquery
 // 4.1.5 reads every shelf again for each lot past its date.
+fn shelved_batches(day: &str, when: &str) -> String {
+    format!(
+        "SELECT IF company = 'the' THEN record::id(lot) \
+                ELSE string::concat(record::id(lot), '.', company) END AS id, \
+                company AS company_id, lot.code AS code, lot.expires_on AS {day} \
+                FROM array::distinct((SELECT lot, record::id(location.warehouse.company \
+                        ?? type::record('company', 'the')) AS company FROM stock_on_hand \
+                    WHERE lot != NONE AND qty > 0dec AND location.kind = 'internal')) \
+                WHERE lot.expires_on != NONE AND {when}"
+    )
+}
+
 fn expired_rule() -> xlarge_platform::notify::NewRule {
     use xlarge_platform::notify;
     notify::NewRule {
         key: "stock.lot_expired".into(),
         name: "Expired batch still on a shelf".into(),
-        query: "SELECT record::id(id) AS id, code, expires_on AS expiredOn \
-                FROM array::distinct((SELECT VALUE lot FROM stock_on_hand \
-                    WHERE lot != NONE AND qty > 0dec AND location.kind = 'internal')) \
-                WHERE expires_on != NONE AND expires_on < $today"
-            .into(),
+        query: shelved_batches("expiredOn", "lot.expires_on < $today"),
         code: "stock.alert.lot_expired".into(),
         level: Some(notify::Level::Warning),
         role: Some(xlarge_platform::identity::Role::Manager),
@@ -594,18 +606,30 @@ pub async fn declare_rules(handle: &Handle) -> Result<()> {
                     duration::from_days(type::record('stock_item', record::id(product)).alert_days ?? 30), '%Y-%m-%d') \
                 AND id IN (SELECT VALUE lot FROM stock_on_hand \
                            WHERE qty > 0dec AND location.kind = 'internal')";
-    let expired = expired_rule();
-    notify::replace_shipped_rule(handle, &expired.name, EXPIRED, &expired).await?;
-    let rule = notify::NewRule {
-        key: "stock.lot_expiring".into(),
-        name: "A batch on a shelf expires within the product's alert window".into(),
-        query: "SELECT record::id(id) AS id, code, expires_on AS expiresOn \
+    // Before a row named its company.
+    const EXPIRED_ANYWHERE: &str = "SELECT record::id(id) AS id, code, expires_on AS expiredOn \
+                FROM array::distinct((SELECT VALUE lot FROM stock_on_hand \
+                    WHERE lot != NONE AND qty > 0dec AND location.kind = 'internal')) \
+                WHERE expires_on != NONE AND expires_on < $today";
+    const EXPIRING_ANYWHERE: &str = "SELECT record::id(id) AS id, code, expires_on AS expiresOn \
                 FROM array::distinct((SELECT VALUE lot FROM stock_on_hand \
                     WHERE lot != NONE AND qty > 0dec AND location.kind = 'internal')) \
                 WHERE expires_on != NONE AND expires_on >= $today \
                 AND expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + \
-                    duration::from_days(type::record('stock_item', record::id(product)).alert_days ?? 30), '%Y-%m-%d')"
-            .into(),
+                    duration::from_days(type::record('stock_item', record::id(product)).alert_days ?? 30), '%Y-%m-%d')";
+    let expired = expired_rule();
+    for old in [EXPIRED, EXPIRED_ANYWHERE] {
+        notify::replace_shipped_rule(handle, &expired.name, old, &expired).await?;
+    }
+    let rule = notify::NewRule {
+        key: "stock.lot_expiring".into(),
+        name: "A batch on a shelf expires within the product's alert window".into(),
+        query: shelved_batches(
+            "expiresOn",
+            "lot.expires_on >= $today \
+                AND lot.expires_on <= time::format(<datetime> ($today + 'T00:00:00Z') + \
+                    duration::from_days(type::record('stock_item', record::id(lot.product)).alert_days ?? 30), '%Y-%m-%d')",
+        ),
         code: "stock.alert.lot_expiring".into(),
         level: Some(notify::Level::Warning),
         role: Some(xlarge_platform::identity::Role::Manager),
@@ -613,7 +637,9 @@ pub async fn declare_rules(handle: &Handle) -> Result<()> {
     };
     if !notify::ensure_rule(handle, rule.clone()).await? {
         notify::replace_shipped_rule(handle, OLD_NAME, OLD_QUERY, &rule).await?;
-        notify::replace_shipped_rule(handle, &rule.name, EXPIRING, &rule).await?;
+        for old in [EXPIRING, EXPIRING_ANYWHERE] {
+            notify::replace_shipped_rule(handle, &rule.name, old, &rule).await?;
+        }
     }
     Ok(())
 }
@@ -769,21 +795,26 @@ pub(crate) async fn own_by_code(
 }
 
 /// The first place of a kind outside the stock, by code, that this request
-/// sees: where goods come from or go to when nobody names it.
+/// sees: where goods come from or go to when nobody names it. A request of
+/// several companies takes one every company uses before one of a company's
+/// own, which another company's goods do not enter.
 pub(crate) async fn first_outside(handle: &Handle, kind: &str) -> Result<Option<String>> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT VALUE code FROM stock_location
-             WHERE kind = $kind AND archived = false{PLACE_AND} ORDER BY code LIMIT 1"
+            "SELECT code, $several AND (warehouse.company ?? type::record('company', 'the'))
+                     != type::record('company', 'the') AS own
+             FROM stock_location
+             WHERE kind = $kind AND archived = false{PLACE_AND} ORDER BY own, code LIMIT 1"
         ))
+        .bind(("several", open || companies.len() != 1))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .bind(("kind", kind.to_string()))
         .await
         .map_err(AppError::from)?;
-    let found: Vec<String> = response.take(0).map_err(AppError::from)?;
+    let found: Vec<String> = response.take((0, "code")).map_err(AppError::from)?;
     Ok(found.into_iter().next())
 }
 

@@ -140,28 +140,37 @@ pub async fn company_of_shelf(handle: &Handle, code: &str) -> Result<Option<Stri
 }
 
 /// The first production place, which components are used up into and
-/// finished goods come out of (spec 092).
+/// finished goods come out of (spec 092). A company's own comes first; the one
+/// a workspace is sown with is every company's (see [`crate::PLACE_AND`]).
+/// With no company named it is the one [`first_outside`](crate::actions::first_outside)
+/// takes.
 async fn production_place(handle: &Handle, company: Option<&str>) -> Result<String> {
+    let none = || AppError::new("stock.no_production_place");
+    let Some(company) = company else {
+        let place = crate::actions::first_outside(handle, "production").await?;
+        return place.ok_or_else(none);
+    };
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT VALUE code FROM stock_location
+            "SELECT code,
+                 record::id(warehouse.company ?? type::record('company', 'the')) != $company
+                     AS lent
+             FROM stock_location
              WHERE kind = 'production' AND archived = false
-               AND ($company = NONE OR record::id(warehouse.company ?? type::record('company', 'the')) = $company)
+               AND (code = 'PRODUCTION'
+                    OR record::id(warehouse.company ?? type::record('company', 'the')) = $company)
                {PLACE_AND}
-             ORDER BY code LIMIT 1"
+             ORDER BY lent, code LIMIT 1"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
-        .bind(("company", company.map(str::to_string)))
+        .bind(("company", company.to_string()))
         .await
         .map_err(AppError::from)?;
-    let found: Vec<String> = response.take(0).map_err(AppError::from)?;
-    found
-        .into_iter()
-        .next()
-        .ok_or_else(|| AppError::new("stock.no_production_place"))
+    let found: Vec<String> = response.take((0, "code")).map_err(AppError::from)?;
+    found.into_iter().next().ok_or_else(none)
 }
 
 /// What the shelf line of a move just made cost, at the moving average of
@@ -486,14 +495,43 @@ pub async fn held_in_production(handle: &Handle, sku: &str, lot: Option<&str>) -
     qty_of(handle, sku, &place, lot).await
 }
 
+/// The same, of what one company put there: the shared place holds every
+/// company's, so its moves are counted and not the place's balance.
 pub async fn held_in_production_in_company(
     handle: &Handle,
     sku: &str,
     lot: Option<&str>,
-    company: &str,
+    of: &str,
 ) -> Result<Decimal> {
-    let place = production_place(handle, Some(company)).await?;
-    qty_of(handle, sku, &place, lot).await
+    let place = production_place(handle, Some(of)).await?;
+    let product = crate::actions::product_named(handle, sku).await?;
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "RETURN <decimal>((
+                SELECT math::sum(qty) AS q FROM stock_move
+                WHERE product = type::record('product', $product) AND location.code = $place AND owner = NONE
+                    AND record::id(company ?? type::record('company', 'the')) = $company
+                    AND (
+                        (($lot ?? NONE) = NONE AND lot = NONE)
+                        OR (($lot ?? NONE) != NONE AND lot.code = $lot)
+                    )
+                    {READ_AND}
+                GROUP ALL
+            )[0].q ?? 0dec);"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .bind(("product", product.id))
+        .bind(("place", place))
+        .bind(("company", of.to_string()))
+        .bind(("lot", lot.map(str::to_string)))
+        .await
+        .map_err(AppError::from)?;
+    let qty: Option<Decimal> = response.take(0).map_err(AppError::from)?;
+    Ok(qty.unwrap_or_default())
 }
 
 /// A quantity between a shelf and production, carrying no value of its own.

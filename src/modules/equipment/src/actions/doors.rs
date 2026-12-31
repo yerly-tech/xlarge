@@ -15,17 +15,22 @@ use crate::model::{
     RequestChange,
 };
 
+/// Whose instrument it is: that company's managers are told.
+pub(crate) const COMPANY: &str =
+    "record::id(equipment.company ?? type::record('company', 'the')) AS company_id, ";
+
 /// The warning a week before a maintenance plan falls due, so the work is
 /// planned rather than found in the morning's requests — once per plan and
 /// due day, for the managers.
 pub async fn seed_plan_due_soon(handle: &Handle) -> Result<usize> {
-    xlarge_platform::notify::ensure_rule(
+    xlarge_platform::notify::ensure_company_rule(
         handle,
         xlarge_platform::notify::NewRule {
             key: "equipment.plan_due_soon".into(),
             name: "Maintenance plan due within a week".into(),
-            query: "SELECT string::concat(record::id(id), '@', next_due_on) AS id, title, \
-                    equipment.code AS equipment, next_due_on AS dueOn FROM maintenance_plan \
+            query: "SELECT string::concat(record::id(id), '@', next_due_on) AS id, \
+                    record::id(equipment.company ?? type::record('company', 'the')) AS company_id, \
+                    title, equipment.code AS equipment, next_due_on AS dueOn FROM maintenance_plan \
                     WHERE archived = false AND next_due_on != NONE AND next_due_on >= $today \
                     AND next_due_on <= time::format(<datetime> ($today + 'T00:00:00Z') + 7d, '%Y-%m-%d')"
                 .into(),
@@ -34,6 +39,7 @@ pub async fn seed_plan_due_soon(handle: &Handle) -> Result<usize> {
             role: Some(xlarge_platform::identity::Role::Manager),
             link: Some("screen:equipment.plans".into()),
         },
+        COMPANY,
     )
     .await?;
     Ok(1)

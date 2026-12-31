@@ -10,7 +10,7 @@ A service job records a visit to a customer, the technician, parts used and hour
 
 ## Planning a job
 1. The owner or a manager opens **Service jobs** under **Commercial** and clicks **Plan a job**.
-2. Fill in **Customer**, **Planned for** and **What is to be done**. You can choose a **Technician** now. After saving, check **Site** and **Parts from** on the job. They start with the customer's address and the first stock shelf.
+2. Fill in **Customer**, **Planned for** and **What is to be done**. You can choose a **Technician** now. After saving, check **Site** and **Parts from** on the job. They start with the customer's address and the first stock shelf of the job's company.
 3. The assigned technician gets a notification. While the job is open, the technician can use **Reschedule** to enter a new **Time** on the same day, such as 16:30. A change of day or technician needs the owner or a manager. If the technician changes, both the previous and the new technician are notified. XL skips the person making the change.
 
 ## Doing the job

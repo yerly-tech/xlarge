@@ -16,15 +16,17 @@ pub(crate) async fn counter_draft(
     ctx: &Ctx,
     partner: &str,
     lines: Vec<crate::published::DraftLine>,
+    company: &str,
 ) -> Result<String> {
     counter_customer(ctx, partner).await?;
-    let id = crate::published::draft(
+    let id = crate::published::draft_in_company(
         ctx,
         crate::published::DraftInvoice {
             partner: partner.to_string(),
             note: None,
             lines,
         },
+        company,
     )
     .await?;
     let (open, companies) = company::bound(ctx.handle());
@@ -90,7 +92,9 @@ pub(crate) enum Drafted<'a> {
     ByHand(String, Option<&'a str>),
     /// The order, its salesperson, and the company stored on the order.
     FromOrder(&'a str, &'a str, &'a str),
-    Return(&'a str, &'a str),
+    /// The supplier's invoice number and day, and the company of the order the
+    /// goods were bought on.
+    Return(&'a str, &'a str, Option<&'a str>),
     /// A down-payment invoice: the order, its salesperson, and the order's
     /// company. Linked to the order, and not `invoice_of_order`.
     DownPayment(&'a str, &'a str, &'a str),
@@ -269,7 +273,9 @@ pub(super) async fn draft_values(
             "sale",
             true,
         ),
-        Drafted::Return(number, day) => (None, None, Some((number, day)), "return", false),
+        Drafted::Return(number, day, company) => {
+            (None, company, Some((number, day)), "return", false)
+        }
         Drafted::DownPayment(order, salesperson, company) => (
             Some((order, salesperson)),
             Some(company),

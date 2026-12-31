@@ -113,6 +113,7 @@ async fn write_new_lead(
             Message::to(To::Role(Role::Manager), "crm.told.whatsapp")
                 .with(serde_json::json!({ "title": title }))
                 .pointing_at("screen:crm.lead")
+                .in_company(company)
                 .once_about("crm.whatsapp", lead.clone()),
         )
         .await?;

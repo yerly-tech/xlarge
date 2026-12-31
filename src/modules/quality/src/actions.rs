@@ -374,12 +374,16 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: true,
-            summary: "Everybody who may sign in, to own a nonconformity",
+            summary: "The people who may own a nonconformity: those of its company",
             personal: &["email", "name"],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let page: Page = read(input)?;
-                    out(&issues::people(ctx.handle(), &page).await?)
+                    let page: Page = read(input.clone())?;
+                    // Asked by the screen of a record every company shares.
+                    if input["shared"] == true {
+                        return out(&issues::people_of_every_company(ctx.handle(), &page).await?);
+                    }
+                    out(&issues::people(ctx.handle(), &page, read(input)?).await?)
                 })
             },
         },

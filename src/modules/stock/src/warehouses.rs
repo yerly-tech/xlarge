@@ -297,6 +297,28 @@ pub(crate) async fn by_code(handle: &Handle, code: &str) -> Result<Option<Wareho
     response.take(0).map_err(AppError::from)
 }
 
+/// The warehouse one company's demand hangs from: Ana depo where that is its
+/// own, otherwise its first by code. None where it has no warehouse.
+pub(crate) async fn of_company(handle: &Handle, company: &str) -> Result<Option<Warehouse>> {
+    let (open, companies) = company::bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT {WAREHOUSE_FIELDS} FROM stock_warehouse
+             WHERE record::id(company ?? type::record('company', 'the')) = $company{READ_AND}
+             ORDER BY code"
+        ))
+        .bind(("company", company.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?;
+    let mut rows: Vec<Warehouse> = response.take(0).map_err(AppError::from)?;
+    let usual = rows.iter().position(|row| row.code == "ANA").unwrap_or(0);
+    Ok((!rows.is_empty()).then(|| rows.swap_remove(usual)))
+}
+
 /// The warehouse whose routes are shown when nobody names one, by code: Ana
 /// depo, or this request's first where Ana depo is another company's.
 pub(crate) async fn usual(handle: &Handle) -> Result<String> {

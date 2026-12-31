@@ -3573,7 +3573,7 @@
     {
       "name": "crm.people",
       "module": "crm",
-      "summary": "Everybody who may sign in, to own a lead or an activity",
+      "summary": "The people who may own a lead or an activity: those of its company",
       "permission": "crm.write",
       "kind": "read",
       "confirm": false
@@ -6469,7 +6469,7 @@
     {
       "name": "helpdesk.people",
       "module": "helpdesk",
-      "summary": "Everybody who may sign in, to give a ticket to",
+      "summary": "The people a ticket may be given to: those of its company",
       "permission": "helpdesk.read",
       "kind": "read",
       "confirm": false
@@ -11181,7 +11181,7 @@
     {
       "name": "project.people",
       "module": "project",
-      "summary": "Everybody who may sign in, to manage a project or be given a task",
+      "summary": "The people who may manage a project or be given a task: those of its company",
       "permission": "project.write",
       "kind": "read",
       "confirm": false
@@ -12445,7 +12445,7 @@
     {
       "name": "quality.people",
       "module": "quality",
-      "summary": "Everybody who may sign in, to own a nonconformity",
+      "summary": "The people who may own a nonconformity: those of its company",
       "permission": "quality.write",
       "kind": "read",
       "confirm": false
@@ -14005,7 +14005,7 @@
     {
       "name": "service.people",
       "module": "service",
-      "summary": "Everybody who may sign in, to be given a job",
+      "summary": "The people a job may be given to: those of its company",
       "permission": "service.write",
       "kind": "read",
       "confirm": false
@@ -16797,7 +16797,7 @@
     {
       "name": "work_orders.people",
       "module": "work_orders",
-      "summary": "Everybody who may sign in, to give a job to",
+      "summary": "The people a job may be given to: those of its company",
       "permission": "work_orders.read",
       "kind": "read",
       "confirm": false

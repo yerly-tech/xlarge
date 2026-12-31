@@ -20,8 +20,9 @@ complained of, and the checklists people run.
   → being investigated → closed with what was done, or is cancelled with why
   by a manager; an incident is closed, or escalated once to a nonconformity
   that carries its words and severity. Each step is taken from the state on
-  the screen. A laboratory result out of specification opens a major
-  nonconformity through `lab_results.out_of_spec`, once per test — the
+  the screen. A nonconformity is owned by somebody of its company. A laboratory result out of specification opens a major
+  nonconformity through `lab_results.out_of_spec`, once per test, in the
+  company the event names in `company`, or the first when it names none — the
   laboratory's modules know nothing of this one, and this one only uses
   theirs where the workspace has them (spec 081): a workshop keeps its
   checks, complaints and checklists without a laboratory.

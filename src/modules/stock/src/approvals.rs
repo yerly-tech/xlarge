@@ -107,6 +107,7 @@ pub fn definitions() -> Vec<EffectDef> {
             LET $books_day = $today;
             LET $books_reference = $input.reference ?? $input.sku ?? '';
             LET $books_partner = NONE;
+            LET $books_company = record::id($move_company);
             LET $books_amount = math::abs(
                 (SELECT VALUE value FROM stock_move_cost WHERE move = $line)[0] ?? 0dec);
             LET $books_lines = SELECT record::id(product) AS product,

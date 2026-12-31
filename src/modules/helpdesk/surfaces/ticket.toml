@@ -10,6 +10,13 @@ about = "id"
 action = "helpdesk.ticket"
 key = "ticket"
 
+# The people the ticket may be given to: those of its company.
+[[reads]]
+action = "helpdesk.people"
+key = "helpdesk.people"
+about = "id"
+page_size = 200
+
 [[components]]
 id = "root"
 type = "Card"

@@ -43,6 +43,10 @@ pub struct JobRow {
     pub started_at: Option<chrono::DateTime<chrono::Utc>>,
     pub done_at: Option<chrono::DateTime<chrono::Utc>>,
     pub invoice: Option<String>,
+    /// Whose job it is: its people, its invoice, its shelf. Not said to a
+    /// caller, who reads only the jobs of their own companies.
+    #[serde(skip_serializing, default)]
+    pub company: String,
     pub version: i64,
 }
 

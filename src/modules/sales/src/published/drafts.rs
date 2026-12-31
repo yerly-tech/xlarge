@@ -109,17 +109,19 @@ pub struct DraftOrder {
 /// screens, and answer its id. A line refused leaves the draft cancelled, so
 /// nothing half-written is left on the list.
 pub async fn draft_order(ctx: &xlarge_platform::context::Ctx, draft: DraftOrder) -> Result<String> {
-    write_draft_order(ctx, xlarge_platform::ids::new_id(), draft, false).await
+    write_draft_order(ctx, xlarge_platform::ids::new_id(), draft, false, None).await
 }
 
-/// Resume a draft with a caller-chosen id. Existing lines are kept and only
-/// lines not yet written are added, so a caller can recover after a crash.
+/// Resume a draft with a caller-chosen id, of the company of the record it is
+/// written from. Existing lines are kept and only lines not yet written are
+/// added, so a caller can recover after a crash.
 pub async fn draft_order_with_id(
     ctx: &xlarge_platform::context::Ctx,
     id: &str,
     draft: DraftOrder,
+    company: &str,
 ) -> Result<String> {
-    write_draft_order(ctx, id.to_string(), draft, true).await
+    write_draft_order(ctx, id.to_string(), draft, true, Some(company)).await
 }
 
 async fn write_draft_order(
@@ -127,6 +129,7 @@ async fn write_draft_order(
     id: String,
     draft: DraftOrder,
     resumable: bool,
+    company: Option<&str>,
 ) -> Result<String> {
     let expected = draft.lines.len();
     let order = match crate::orders::get(ctx, &id).await {
@@ -139,6 +142,7 @@ async fn write_draft_order(
                 note: draft.note,
             },
             id.clone(),
+            company,
         )
         .await
         {

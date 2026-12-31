@@ -9,7 +9,7 @@ asks = ["sell at the till", "take cash and card", "a sale was wrong, undo it", "
 A counter sale is sold in one step: you add what the customer buys, take the payment, and the goods leave the till's shelf while the books are told the revenue, the VAT, the cash and the card.
 
 ## How to do it
-1. Once, a manager adds a till under **Commercial**, **Tills**: its name and the shelf it sells from.
+1. Once, a manager adds a till under **Commercial**, **Tills**: its name and the shelf it sells from, one of the company you are working in.
 2. In **Counter sales**, click **Open the session** if the till is closed. Choose an active till without an open session and enter **Opening cash**.
 3. Click **Start a sale** and choose an active till with an open session. The customer is optional. You can choose any listed partner, including a supplier.
 4. Type or scan each product's code, its quantity, and click **Add**. The price is the product's list price.

@@ -126,7 +126,6 @@ struct Candidate {
     id: String,
     region: Option<String>,
     team: String,
-    company: String,
     open: bool,
 }
 
@@ -231,7 +230,6 @@ struct RuleRow {
     sequence: i64,
     region: Option<String>,
     team: String,
-    company_ref: String,
     team_archived: bool,
 }
 
@@ -242,8 +240,7 @@ async fn live_rules(handle: &Handle) -> Result<Vec<Candidate>> {
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, sequence, region,
-             record::id(team) AS team, team.archived AS team_archived,
-             record::id(company_ref ?? type::record('company', 'the')) AS company_ref
+             record::id(team) AS team, team.archived AS team_archived
              FROM crm_assign_rule WHERE archived = false AND {READ_IN_REF}"
         ))
         .bind(("xl_open", open))
@@ -258,7 +255,6 @@ async fn live_rules(handle: &Handle) -> Result<Vec<Candidate>> {
             id: row.id,
             region: row.region,
             team: row.team,
-            company: row.company_ref,
             open: !row.team_archived,
         })
         .collect())
@@ -301,7 +297,7 @@ pub async fn save_team(handle: &Handle, input: NewTeam) -> Result<Team> {
     let mut seen = Vec::new();
     let mut members = Vec::new();
     for (sequence, email) in input.members.iter().enumerate() {
-        let user = pipeline::person(handle, email, "members").await?;
+        let user = pipeline::a_worker(handle, email, "members", &company).await?;
         if seen.contains(&user) {
             return Err(AppError::new("crm.team_member").on_field("members"));
         }
@@ -469,12 +465,12 @@ pub async fn assign_lead(ctx: &Ctx, input: Assign) -> Result<Lead> {
     if lead.row.version != input.version {
         return Err(AppError::new("crm.stale").on_field("version"));
     }
-    let Some(rule) = chosen(live_rules(ctx.handle()).await?, region.as_deref()) else {
+    // Chosen among the rules of its own company: another's, higher in the
+    // list, is not this one's to follow.
+    let rules = live_rules(&ctx.handle().only_in(&company)?).await?;
+    let Some(rule) = chosen(rules, region.as_deref()) else {
         return Err(AppError::new("crm.no_assign_rule").on_field("region"));
     };
-    if rule.company != company {
-        return Err(AppError::new("crm.no_assign_rule").on_field("region"));
-    }
     ctx.handle()
         .guarded(
             "LET $members = (SELECT VALUE record::id(user) FROM crm_team_member \
@@ -514,12 +510,12 @@ pub async fn assign_deal(ctx: &Ctx, input: Assign) -> Result<Deal> {
     if deal.row.version != input.version {
         return Err(AppError::new("crm.stale").on_field("version"));
     }
-    let Some(rule) = chosen(live_rules(ctx.handle()).await?, region.as_deref()) else {
+    // Chosen among the rules of its own company: another's, higher in the
+    // list, is not this one's to follow.
+    let rules = live_rules(&ctx.handle().only_in(&company)?).await?;
+    let Some(rule) = chosen(rules, region.as_deref()) else {
         return Err(AppError::new("crm.no_assign_rule").on_field("region"));
     };
-    if rule.company != company {
-        return Err(AppError::new("crm.no_assign_rule").on_field("region"));
-    }
     ctx.handle()
         .guarded(
             "LET $members = (SELECT VALUE record::id(user) FROM crm_team_member \
@@ -871,7 +867,6 @@ mod tests {
             id: id.into(),
             region: region.map(str::to_string),
             team: team.into(),
-            company: "the".into(),
             open: true,
         }
     }

@@ -90,9 +90,10 @@ pub(crate) async fn tills_for(
     .await
 }
 
-/// A till over a shelf: an internal place stock keeps.
+/// A till over a shelf: an internal place stock keeps for the till's company.
 pub async fn add_till(handle: &Handle, input: NewTill) -> Result<Till> {
-    let shelf = xlarge_module_stock::published::shelf(handle, &input.shelf)
+    let company = company::write_company(handle, None)?;
+    let shelf = xlarge_module_stock::published::shelf_in_company(handle, &input.shelf, &company)
         .await?
         .ok_or_else(|| AppError::not_found("pos.no_such_shelf").on_field("shelf"))?;
     let limit = input.discount_limit.unwrap_or(Decimal::ZERO);
@@ -106,7 +107,6 @@ pub async fn add_till(handle: &Handle, input: NewTill) -> Result<Till> {
     let product = discount_product_of(handle, input.discount_product.as_deref()).await?;
     let template = sms_template_of(input.sms_template.as_deref())?;
     let id = ids::new_id();
-    let company = company::write_company(handle, None)?;
     handle
         .guarded(
             "IF array::len(SELECT VALUE id FROM pos_till WHERE name_key = fn::fold_key($name)) > 0 {

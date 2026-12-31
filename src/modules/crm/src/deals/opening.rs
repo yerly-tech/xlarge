@@ -151,7 +151,10 @@ pub async fn open_deal(ctx: &Ctx, input: NewDeal) -> Result<DealRow> {
         None => sales_id(handle).await?,
     };
     let salesperson = match tidy(input.salesperson) {
-        Some(email) => Some(pipeline::person(handle, &email, "salesperson").await?),
+        Some(email) => {
+            let company = company::write_company(handle, None)?;
+            Some(pipeline::a_worker(handle, &email, "salesperson", &company).await?)
+        }
         None => Some(ctx.principal().user.clone()),
     };
     let id = insert_deal(

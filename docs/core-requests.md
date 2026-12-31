@@ -48,6 +48,10 @@ verification screens could be walked over it; that rewrite is not done here.
 the way, and the laboratory keeps its behaviour only if `lims_bridge` takes
 each up in `xlarge-lims`:
 
+- **A result says whose it is.** Quality opens the nonconformity in the
+  company the event names: the payload of `lab_results.out_of_spec` carries
+  `company`, the id of the sample's company. With none it is the workspace's
+  first company's.
 - **A result out of specification opens one CAPA.** The tier's `qms`
   subscribed to `lab_results.out_of_spec`; the core names no vertical's
   event. Quality still opens the nonconformity from that event.

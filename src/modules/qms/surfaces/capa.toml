@@ -10,6 +10,14 @@ about = "id"
 action = "qms.capa"
 key = "capa"
 
+# Who may do an action of it: a CAPA is every company's, so they are not those
+# of one.
+[[reads]]
+action = "quality.people"
+key = "quality.people"
+with = { shared = true }
+page_size = 200
+
 [[components]]
 id = "root"
 type = "Card"

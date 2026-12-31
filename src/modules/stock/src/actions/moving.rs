@@ -341,7 +341,16 @@ fn move_body(books: &str) -> String {
                      $to_company ?? type::record('company', 'the')
                  ELSE IF $from_is_a_shelf = true THEN
                      $from_company ?? type::record('company', 'the')
-                 ELSE type::record('company', 'the') END;
+                 -- Between two places outside no shelf says whose it is: what
+                 -- the supplier ships to the customer is the sale's company's,
+                 -- and that is the one worked in.
+                 ELSE type::record('company', $writer) END;
+             -- A caller whose document has a company of its own names it: its
+             -- goods do not reach another company's shelf.
+             IF ($only_company ?? NONE) != NONE
+                AND record::id($move_company) != $only_company {{
+                 THROW '{{\"code\":\"stock.shelf_of_another_company\",\"field\":\"to\"}}'
+             }};
              IF $restricted = true AND record::id($move_company) != $writer {{
                  THROW '{{\"code\":\"identity.not_in_company\",\"field\":\"company\"}}'
              }};
@@ -399,6 +408,8 @@ fn move_body(books: &str) -> String {
              IF $books_kind != NONE {{
                  LET $books_line = IF $from_is_a_shelf THEN $out_id ELSE $in_id END;
                  LET $books_document = 'stock_move:' + $books_line;
+                 -- The books of the company whose shelf it is.
+                 LET $books_company = record::id($move_company);
                  LET $books_lines = SELECT record::id(product) AS product,
                          product.sku AS sku, product.name AS name,
                          <string> math::abs(qty) AS qty, <string> math::abs(value) AS cost

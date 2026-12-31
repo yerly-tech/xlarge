@@ -11,6 +11,13 @@ about = "id"
 action = "project.project"
 key = "project"
 
+# The people who may manage the project: those of its company.
+[[reads]]
+action = "project.people"
+key = "project.people"
+about = "id"
+page_size = 200
+
 # Purchase orders, transfers, manufacturing orders and expenses this project
 # names. The id is stored as given; those modules are not read.
 [[reads]]

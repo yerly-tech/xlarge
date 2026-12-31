@@ -517,3 +517,184 @@ async fn a_suggestion_is_made_by_the_bill_of_the_company_open() -> Result<()> {
     );
     Ok(())
 }
+
+/// What the operations cost, and the same put back when the goods are taken
+/// apart, are told to the books of the order's company.
+#[tokio::test]
+async fn the_books_are_told_the_order_s_company() -> Result<()> {
+    let (world, first, south) = two_that_plan().await?;
+    // Each order is ended by somebody who has the other company open.
+    for (maker, ending, company) in [(&first, &south, "the"), (&south, &first, "south")] {
+        let hand = maker.handle();
+        making::add_centre(
+            hand,
+            serde_json::from_value(json!({ "code": "FILL", "name": "Filling", "rate": "60" }))
+                .expect("a centre"),
+        )
+        .await?;
+        let bill = making::add_bill(
+            hand,
+            serde_json::from_value(json!({ "product": "WIDGET", "name": "By hand" }))
+                .expect("a bill"),
+        )
+        .await?;
+        let part = json!({ "id": bill.id, "version": bill.version, "product": "GLOVE",
+                           "qty": "1" });
+        let bill = making::add_part(hand, serde_json::from_value(part).expect("a part")).await?;
+        let step = json!({ "id": bill.row.id, "version": bill.row.version, "name": "Fill",
+                           "centre": "FILL", "minutes": "30" });
+        let bill = making::add_step(hand, serde_json::from_value(step).expect("a step")).await?;
+        let order = json!({ "bill": bill.row.id, "qty": "1" });
+        let order = making::make(maker, serde_json::from_value(order).expect("an order")).await?;
+        let at = |version: i64| At {
+            id: order.id.clone(),
+            version,
+        };
+        let order = making::confirm(maker, at(order.version)).await?;
+        let order = making::step(maker, at(order.version), &["confirmed"], "in_progress").await?;
+        let done = json!({ "id": order.id, "version": order.version });
+        let done =
+            making::complete(ending, serde_json::from_value(done).expect("a completion")).await?;
+        let apart = making::unbuild(ending, at(done.row.version)).await?;
+        let mut told = world
+            .handle
+            .conn()
+            .query(
+                "SELECT VALUE string::concat(payload.company ?? 'nobody', ' ', payload.kind)
+                 FROM _outbox WHERE name = 'books.entry_due'
+                     AND payload.document IN $documents",
+            )
+            .bind((
+                "documents",
+                [
+                    format!("mfg_order:{}", order.id),
+                    format!("mfg_unbuild:{}", apart.id),
+                ],
+            ))
+            .await
+            .map_err(AppError::from)?;
+        let mut told: Vec<String> = told.take(0).map_err(AppError::from)?;
+        told.sort();
+        assert_eq!(
+            told,
+            [
+                format!("{company} production.conversion"),
+                format!("{company} production.conversion_back"),
+            ]
+        );
+    }
+    Ok(())
+}
+
+/// The production place is one for both companies and their orders carry the
+/// same number: each takes its own apart, with its own batch, and goods the
+/// other has there do not stand in for its own.
+#[tokio::test]
+async fn an_order_comes_apart_into_what_its_own_company_used() -> Result<()> {
+    let (world, first, south) = two_that_plan().await?;
+    xlarge_module_products::actions::create(
+        &world.handle,
+        serde_json::from_value(json!({ "sku": "DYE", "name": "Dye", "unit": "PCS" }))
+            .expect("a product"),
+    )
+    .await?;
+    let mut made = Vec::new();
+    for (maker, shelf, lot) in [(&first, "STOCK", "L-1"), (&south, "SOUTH-STOCK", "L-2")] {
+        let hand = maker.handle();
+        let by = maker.actor();
+        xlarge_module_stock::published::receive(
+            hand,
+            by,
+            xlarge_module_stock::published::Receiving {
+                sku: "DYE".into(),
+                lot: Some(lot.into()),
+                produced_on: None,
+                expires_on: None,
+                to: shelf.into(),
+                qty: Decimal::ONE,
+                unit: None,
+                value: Decimal::ONE,
+                reference: format!("R-{lot}"),
+                rate: None,
+                variant: None,
+            },
+            "2026-12-01",
+        )
+        .await?;
+        let bill = json!({ "product": "WIDGET", "name": "By hand" });
+        let bill = making::add_bill(hand, serde_json::from_value(bill).expect("a bill")).await?;
+        let mut version = bill.version;
+        for sku in ["GLOVE", "DYE"] {
+            let part = json!({ "id": bill.id, "version": version, "product": sku, "qty": "1" });
+            version = making::add_part(hand, serde_json::from_value(part).expect("a part"))
+                .await?
+                .row
+                .version;
+        }
+        let order = json!({ "bill": bill.id, "qty": "1" });
+        let order = making::make(maker, serde_json::from_value(order).expect("an order")).await?;
+        let at = |version: i64| At {
+            id: order.id.clone(),
+            version,
+        };
+        let order = making::confirm(maker, at(order.version)).await?;
+        let order = making::step(maker, at(order.version), &["confirmed"], "in_progress").await?;
+        let done = json!({ "id": order.id, "version": order.version,
+                           "picks": format!("DYE={lot}") });
+        let done = serde_json::from_value(done).expect("a completion");
+        made.push(making::complete(maker, done).await?.row);
+    }
+    assert_eq!(made[0].code, made[1].code, "each company numbers from one");
+
+    // The first took its glove back by hand. South's is still there.
+    xlarge_module_stock::actions::move_stock(
+        first.handle(),
+        first.actor(),
+        "transfer",
+        xlarge_module_stock::model::Moving {
+            sku: "GLOVE".into(),
+            lot: None,
+            from: "PRODUCTION".into(),
+            to: "STOCK".into(),
+            qty: Decimal::ONE,
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-12-02",
+    )
+    .await?;
+    let apart = |order: &xlarge_module_manufacturing::model::OrderRow| At {
+        id: order.id.clone(),
+        version: order.version,
+    };
+    let refused = making::unbuild(&first, apart(&made[0]))
+        .await
+        .expect_err("its glove is not in production");
+    assert_eq!(refused.code, "manufacturing.unbuild_lots");
+    let south_s = making::unbuild(&south, apart(&made[1])).await?;
+    let lots: Vec<_> = south_s
+        .returned
+        .iter()
+        .map(|line| (line.sku.as_str(), line.lot.as_deref()))
+        .collect();
+    assert_eq!(lots, [("GLOVE", None), ("DYE", Some("L-2"))]);
+    let there =
+        xlarge_module_stock::published::qty_of(&world.handle, "DYE", "SOUTH-STOCK", Some("L-2"));
+    assert_eq!(there.await?, Decimal::ONE);
+
+    // Somebody of the first company alone reads no quantity of south's on
+    // the batch's card; the owner of both does.
+    let mut lot = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM stock_lot WHERE code = 'L-2'")
+        .await?;
+    let lot: Vec<String> = lot.take(0)?;
+    let card = async |who: &Ctx| {
+        xlarge_module_stock::batches::batch(who.handle(), &lot[0], "2026-12-02").await
+    };
+    assert_eq!(card(&world.a).await?.on_hand, Decimal::ZERO);
+    assert_eq!(card(&first).await?.on_hand, Decimal::ONE);
+    Ok(())
+}

@@ -325,7 +325,7 @@ pub async fn send_back(ctx: &Ctx, input: NewReturn) -> Result<PurchaseReturn> {
         asked.as_ref(),
         places_of(handle, &found.currency).await?,
     );
-    let (invoice, draft) = xlarge_module_invoice::published::return_to_supplier(
+    let (invoice, draft) = xlarge_module_invoice::published::return_to_supplier_in_company(
         ctx,
         xlarge_module_invoice::published::ReturnToSupplier {
             partner: found.partner.clone(),
@@ -343,6 +343,7 @@ pub async fn send_back(ctx: &Ctx, input: NewReturn) -> Result<PurchaseReturn> {
                 vat_rate,
             }],
         },
+        &found.company,
     )
     .await?;
     // The number, stock's move, the invoice and the return in one

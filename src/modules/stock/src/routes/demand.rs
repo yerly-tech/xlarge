@@ -38,17 +38,21 @@ pub async fn set_supply(handle: &Handle, sku: &str, supply: &str) -> Result<()> 
 /// delivery note is that step. Two or three steps open the chain. A
 /// make-to-order line stores a request and no picking. Missing stock does
 /// not refuse the sale.
-pub async fn after_confirm(handle: &Handle, order_id: &str) -> Result<()> {
+///
+/// All of it hangs from a warehouse of the order's own company, whichever one
+/// the person has open. False where the order asks for goods to be bought,
+/// made or shipped by the supplier and that company has no warehouse: nothing
+/// was asked for, and the caller says so.
+pub async fn after_confirm(handle: &Handle, order_id: &str) -> Result<bool> {
     if order_id.is_empty() {
-        return Ok(());
+        return Ok(true);
     }
     let Some(order) = xlarge_module_sales::published::order_to_deliver(handle, order_id).await?
     else {
-        return Ok(());
+        return Ok(true);
     };
-    let Some(warehouse) = warehouses::by_code(handle, "ANA").await? else {
-        return Ok(());
-    };
+    let handle = &handle.working_in(&order.company)?;
+    let warehouse = warehouses::of_company(handle, &order.company).await?;
     let mut stocked: Vec<(String, Decimal)> = Vec::new();
     let mut requests: Vec<(String, Decimal, Supply)> = Vec::new();
     let mut dropships: Vec<(String, Decimal)> = Vec::new();
@@ -75,6 +79,9 @@ pub async fn after_confirm(handle: &Handle, order_id: &str) -> Result<()> {
             other => requests.push((product.to_string(), line.qty, other)),
         }
     }
+    let Some(warehouse) = warehouse else {
+        return Ok(requests.is_empty() && dropships.is_empty());
+    };
     if warehouse.delivery_steps > 1
         && !stocked.is_empty()
         && count_pickings(handle, order_id).await? == 0
@@ -89,15 +96,14 @@ pub async fn after_confirm(handle: &Handle, order_id: &str) -> Result<()> {
                 supply: Supply::Stock,
             },
         );
-        write_chain(
-            handle,
-            &warehouse.id,
-            &order.id,
-            &order.code,
-            &shape,
-            &stocked,
-        )
-        .await?;
+        // Every company counts its orders from one, and a transfer's code is
+        // the workspace's: another company's names its warehouse too.
+        let code = if order.company == xlarge_platform::identity::DEFAULT_COMPANY {
+            order.code.clone()
+        } else {
+            format!("{}/{}", warehouse.code, order.code)
+        };
+        write_chain(handle, &warehouse.id, &order.id, &code, &shape, &stocked).await?;
     }
     // One guard for both, so a second confirm does not write the other kind
     // after the first kind is already stored.
@@ -111,7 +117,7 @@ pub async fn after_confirm(handle: &Handle, order_id: &str) -> Result<()> {
             write_dropship_requests(handle, &warehouse.id, order_id, &dropships).await?;
         }
     }
-    Ok(())
+    Ok(true)
 }
 
 /// The supplier-to-customer trace of a confirmed dropship (spec 178, C18).
@@ -127,7 +133,10 @@ pub async fn trace_dropship(handle: &Handle, on_day: &str, order_id: &str) -> Re
     else {
         return Ok(());
     };
-    if dropship_traced(handle, &order.code).await? {
+    // The order's company, whichever one the person has open.
+    let handle = &handle.working_in(&order.company)?;
+    // Another company's order may have the same number.
+    if dropship_traced(&handle.only_in(&order.company)?, &order.code).await? {
         return Ok(());
     }
     let mut from = None;

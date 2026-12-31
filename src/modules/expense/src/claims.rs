@@ -22,6 +22,7 @@ use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::identity::{self, Role, User};
 use xlarge_platform::ids;
 use xlarge_platform::notify::{Message, To};
 use xlarge_platform::page::{Cursor, Listing, Page};
@@ -918,16 +919,24 @@ async fn tell_person(ctx: &Ctx, claim: &ClaimRow, what: &str) -> Result<()> {
     raise(ctx, claim, To::Person(claim.person.clone()), what).await
 }
 
-/// The managers told a claim waits for them; the claim's own person never.
+/// The managers of the claim's company told it waits for them. Nobody approves
+/// their own, so its person is left out before anybody is counted. A company
+/// with nobody else who signs in and may approve it leaves it to the owner; an
+/// owner's own claim is then another owner's.
 async fn tell_managers(ctx: &Ctx, claim: &ClaimRow) -> Result<()> {
-    let managers = xlarge_platform::identity::list_users(ctx.handle()).await?;
-    for manager in managers {
-        if manager.id == claim.person
-            || manager.state == "deleted"
-            || !matches!(manager.role.as_str(), "manager" | "owner")
-        {
-            continue;
+    let others = |user: &User| user.id != claim.person && user.state != "deleted";
+    let own = ctx.handle().only_in(&claim.company)?;
+    let mut managers = identity::list_users(&own).await?;
+    managers.retain(|user| others(user) && matches!(user.role.as_str(), "manager" | "owner"));
+    if managers.iter().all(|manager| manager.state == "disabled") {
+        let person = identity::get_by_id(ctx.handle(), &claim.person).await?;
+        if person.role != Role::Owner.as_str() {
+            return raise(ctx, claim, To::Role(Role::Owner), "submitted").await;
         }
+        managers = identity::list_users(ctx.handle()).await?;
+        managers.retain(|user| others(user) && user.role == Role::Owner.as_str());
+    }
+    for manager in managers {
         raise(ctx, claim, To::Person(manager.id.clone()), "submitted").await?;
     }
     Ok(())
@@ -949,6 +958,7 @@ async fn raise(ctx: &Ctx, claim: &ClaimRow, to: To, what: &str) -> Result<()> {
                 "reason": claim.reason.clone().unwrap_or_default(),
             }))
             .pointing_at("screen:expense.claim")
+            .in_company(claim.company.clone())
             .once_about(rule, claim.id.clone())
             .sent_by(ctx.actor().to_string()),
     )

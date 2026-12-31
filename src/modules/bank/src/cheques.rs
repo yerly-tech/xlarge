@@ -722,7 +722,7 @@ pub async fn totals(handle: &Handle) -> Result<Vec<ChequeTotal>> {
 }
 
 /// Cheques due in the coming week and not yet settled, told to the owner and
-/// the accountant once each.
+/// the accountant of the cheque's company once each.
 pub async fn due_notice(ctx: &Ctx) -> Result<usize> {
     let handle = ctx.handle();
     let today = ctx.today();
@@ -745,14 +745,16 @@ pub async fn due_notice(ctx: &Ctx) -> Result<usize> {
     let due: Vec<Cheque> = response.take(0).map_err(AppError::from)?;
     for cheque in &due {
         let company = xlarge_platform::identity::company_of(handle, &cheque.company).await?;
-        for role in [Role::Owner, Role::Accountant] {
+        let told = [Role::Owner, Role::Accountant];
+        for role in notify::roles_to_tell(handle, &cheque.company, &told).await? {
             let mut message = notify::Message::to(notify::To::Role(role), "bank.alert.cheque_due")
                 .with(serde_json::json!({
                     "number": cheque.number, "dueOn": cheque.due_on,
                     "amount": cheque.amount.to_string(), "currency": cheque.currency,
                     "company": company.name,
                 }))
-                .pointing_at("screen:bank.cheques");
+                .pointing_at("screen:bank.cheques")
+                .in_company(cheque.company.clone());
             message.rule = Some("bank.cheque_due".into());
             message.about = Some(format!("{}:{}", cheque.id, role.as_str()));
             notify::raise(handle, message).await?;

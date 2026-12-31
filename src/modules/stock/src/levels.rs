@@ -8,9 +8,10 @@ use std::collections::BTreeMap;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
-use xlarge_platform::company;
+use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::identity::{self, DEFAULT_COMPANY};
 use xlarge_platform::registry::{ActionDef, ActionKind};
 
 use crate::{ORDER_AND, SHELF_AND};
@@ -51,6 +52,22 @@ pub struct Level {
     pub alert_days: Option<i64>,
     /// How much one unit weighs, in kilograms (gap list C, task 15).
     pub weight_kg: Option<Decimal>,
+    /// What each company's own shelves hold of `on_hand`, for those that have
+    /// had it on one.
+    #[serde(skip)]
+    pub(crate) by_company: BTreeMap<String, Decimal>,
+    /// The day it fell to its reorder point, for each company it is short in.
+    #[serde(skip)]
+    low_since: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, Deserialize, SurrealValue)]
+struct Shelved {
+    product: String,
+    sku: String,
+    name: String,
+    company: String,
+    qty: Decimal,
 }
 
 #[derive(Debug, Clone, Deserialize, SurrealValue)]
@@ -76,6 +93,37 @@ struct Kept {
     removal_days: Option<i64>,
     alert_days: Option<i64>,
     weight_kg: Option<Decimal>,
+    low_since: Option<String>,
+    low_since_in: Option<BTreeMap<String, String>>,
+}
+
+/// What is on its way of these products. The place between two depots is every
+/// company's, so its moves are counted, each being of the company that sent
+/// the goods, and not the place's balance.
+async fn on_their_way(handle: &Handle, products: Vec<String>) -> Result<Vec<Summed>> {
+    if products.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (open, companies) = company::bound(handle);
+    let timeout = xlarge_platform::db::read_timeout_clause();
+    let mut found = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "LET $these = $products.map(|$id| type::record('product', $id));
+             SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
+                    math::sum(qty) AS qty
+                 FROM stock_move
+                 WHERE product IN $these
+                   AND location.kind = 'transit' {READ_AND}
+                 GROUP BY product, sku, name {timeout}"
+        ))
+        .bind(("products", products))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await
+        .map_err(AppError::from)?;
+    found.take(1).map_err(AppError::from)
 }
 
 /// Every product with something on a shelf, held, or a reorder point, by SKU;
@@ -88,11 +136,13 @@ pub async fn levels(handle: &Handle, product: Option<&str>) -> Result<Vec<Level>
         .query(format!(
             "LET $one = IF $product = NONE THEN NONE ELSE type::record('product', $product) END;
              SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
+                    record::id(location.warehouse.company ?? type::record('company', 'the'))
+                        AS company,
                     math::sum(qty) AS qty
                  FROM stock_on_hand
                  WHERE location.kind = 'internal' AND owner = NONE
                    AND ($one = NONE OR product = $one){SHELF_AND}
-                 GROUP BY product, sku, name {timeout};
+                 GROUP BY product, sku, name, company {timeout};
              SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
                     math::sum(qty) AS qty
                  FROM stock_reservation
@@ -100,24 +150,23 @@ pub async fn levels(handle: &Handle, product: Option<&str>) -> Result<Vec<Level>
                  GROUP BY product, sku, name {timeout};
              SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
                     reorder_point, version, cas, hazards, storage, shelf_life_days,
-                    use_days, removal_days, alert_days, weight_kg
+                    use_days, removal_days, alert_days, weight_kg, low_since, low_since_in
                  FROM stock_item
                  WHERE $one = NONE OR product = $one {timeout};
-             SELECT record::id(product) AS product, product.sku AS sku, product.name AS name,
-                    math::sum(qty) AS qty
-                 FROM stock_on_hand
-                 WHERE location.kind = 'transit' AND ($one = NONE OR product = $one){SHELF_AND}
-                 GROUP BY product, sku, name {timeout};",
+             RETURN array::distinct((SELECT VALUE record::id(product) FROM stock_on_hand
+                 WHERE location.kind = 'transit' AND qty != 0dec
+                   AND ($one = NONE OR product = $one) {timeout}));",
         ))
         .bind(("product", product.map(str::to_string)))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let there: Vec<Summed> = response.take(1).map_err(AppError::from)?;
+    let there: Vec<Shelved> = response.take(1).map_err(AppError::from)?;
     let held: Vec<Summed> = response.take(2).map_err(AppError::from)?;
     let kept: Vec<Kept> = response.take(3).map_err(AppError::from)?;
-    let travelling: Vec<Summed> = response.take(4).map_err(AppError::from)?;
+    let travelling: Vec<String> = response.take(4).map_err(AppError::from)?;
+    let travelling = on_their_way(handle, travelling).await?;
     let mut levels: BTreeMap<String, Level> = BTreeMap::new();
     let mut entry = |product: &str, sku: &str, name: &str| -> String {
         levels.entry(product.to_string()).or_insert_with(|| Level {
@@ -141,14 +190,19 @@ pub async fn levels(handle: &Handle, product: Option<&str>) -> Result<Vec<Level>
             removal_days: None,
             alert_days: None,
             weight_kg: None,
+            by_company: BTreeMap::new(),
+            low_since: BTreeMap::new(),
         });
         product.to_string()
     };
-    let mut on_hand = BTreeMap::new();
+    let mut on_hand: BTreeMap<String, BTreeMap<String, Decimal>> = BTreeMap::new();
     let mut holds = BTreeMap::new();
     let mut points = BTreeMap::new();
     for row in there {
-        on_hand.insert(entry(&row.product, &row.sku, &row.name), row.qty);
+        on_hand
+            .entry(entry(&row.product, &row.sku, &row.name))
+            .or_default()
+            .insert(row.company, row.qty);
     }
     for row in held {
         holds.insert(entry(&row.product, &row.sku, &row.name), row.qty);
@@ -164,7 +218,8 @@ pub async fn levels(handle: &Handle, product: Option<&str>) -> Result<Vec<Level>
     let mut rows: Vec<Level> = levels
         .into_values()
         .map(|mut level| {
-            level.on_hand = on_hand.get(&level.id).copied().unwrap_or_default();
+            level.by_company = on_hand.remove(&level.id).unwrap_or_default();
+            level.on_hand = level.by_company.values().sum();
             level.held = holds.get(&level.id).copied().unwrap_or_default();
             level.free = level.on_hand - level.held;
             level.in_transit = on_the_way.get(&level.id).copied().unwrap_or_default();
@@ -180,6 +235,10 @@ pub async fn levels(handle: &Handle, product: Option<&str>) -> Result<Vec<Level>
                 level.removal_days = kept.removal_days;
                 level.alert_days = kept.alert_days;
                 level.weight_kg = kept.weight_kg;
+                level.low_since = kept.low_since_in.clone().unwrap_or_default();
+                if let Some(day) = &kept.low_since {
+                    level.low_since.insert(DEFAULT_COMPANY.into(), day.clone());
+                }
             }
             level.low = level
                 .reorder_point
@@ -233,6 +292,8 @@ pub async fn of_product(handle: &Handle, product: &str) -> Result<Level> {
         removal_days: None,
         alert_days: None,
         weight_kg: None,
+        by_company: BTreeMap::new(),
+        low_since: BTreeMap::new(),
     })
 }
 
@@ -421,54 +482,151 @@ pub async fn set_item(handle: &Handle, input: SettingItem) -> Result<Level> {
 }
 
 /// Tell the managers of every product at or below its reorder point: what the
-/// daily job runs (spec 016). Once a fall (spec 117): the day it fell is kept
-/// on its item while it stays low, and the bell is about that day, so it rings
-/// once; risen above, the day is cleared, and falling again rings again.
-/// Answers how many are low.
+/// daily job runs (spec 016). Each company that has the product, or buys, sells
+/// or works with it, is counted for itself, and its own managers are told; a
+/// product no company has is told to every manager. Once a fall (spec 117): the
+/// day it fell is kept on its item for each company while it stays low there,
+/// and the bell is about that day, so it rings once; risen above, that
+/// company's day is cleared, and falling again rings again. Answers how many
+/// are low.
 pub async fn tell_low(handle: &Handle, today: &str) -> Result<usize> {
-    let levels = levels(handle, None).await?;
+    let all = identity::companies(handle).await?;
+    let (open, companies) = company::bound(handle);
+    let sees = |company: &String| open || companies.contains(company);
+    let seen = Seen {
+        several: all.len() > 1,
+        whole: all.iter().all(sees),
+    };
     let mut low = 0;
-    for level in &levels {
-        if !level.low {
-            if level.reorder_point.is_some() {
-                handle
-                    .guarded(
-                        "UPDATE type::record('stock_item', $product) SET low_since = NONE
-                             WHERE low_since != NONE;",
-                    )
-                    .bind("product", &level.id)
-                    .run()
-                    .await?;
-            }
+    for level in levels(handle, None).await? {
+        let Some(point) = level.reorder_point else {
+            continue;
+        };
+        let short = short_in(handle, &level, point, seen).await?;
+        // What this request does not see stays as it was kept.
+        let mut since = level.low_since.clone();
+        since.retain(|company, _| {
+            !sees(company) || short.iter().any(|(named, _)| kept_as(*named) == company)
+        });
+        for (company, _) in &short {
+            since
+                .entry(kept_as(*company).to_string())
+                .or_insert_with(|| today.to_string());
+        }
+        if since != level.low_since {
+            keep_days(handle, &level.id, since.clone()).await?;
+        }
+        if short.is_empty() {
             continue;
         }
         low += 1;
-        let mut found = handle
-            .conn()
-            .query(
-                "UPDATE type::record('stock_item', $product) SET low_since = low_since ?? $today
-                     RETURN VALUE low_since",
+        for (company, have) in short {
+            let day = &since[kept_as(company)];
+            let mut message = xlarge_platform::notify::Message::to(
+                xlarge_platform::notify::To::Role(xlarge_platform::identity::Role::Manager),
+                "stock.alert.below_reorder_point",
             )
-            .bind(("product", level.id.clone()))
-            .bind(("today", today.to_string()))
-            .await
-            .map_err(AppError::from)?;
-        let since: Option<String> = found.take(0).map_err(AppError::from)?;
-        let since = since.unwrap_or_else(|| today.to_string());
-        let message = xlarge_platform::notify::Message::to(
-            xlarge_platform::notify::To::Role(xlarge_platform::identity::Role::Manager),
-            "stock.alert.below_reorder_point",
-        )
-        .with(serde_json::json!({
-            "sku": level.sku,
-            "have": level.on_hand.to_string(),
-            "point": level.reorder_point.map(|point| point.to_string()),
-        }))
-        .pointing_at("stock.on_hand")
-        .once_about(format!("stock.low@{since}"), level.id.clone());
-        xlarge_platform::notify::raise(handle, message).await?;
+            .with(serde_json::json!({
+                "sku": level.sku,
+                "have": have.to_string(),
+                "point": point.to_string(),
+            }))
+            .pointing_at("stock.on_hand")
+            .once_about(
+                format!("stock.low@{day}"),
+                company::series_key(&level.id, kept_as(company)),
+            );
+            message.company = company.map(str::to_string);
+            xlarge_platform::notify::raise(handle, message).await?;
+        }
     }
     Ok(low)
+}
+
+/// Whether the workspace has several companies, and whether the request sees
+/// the whole of it.
+#[derive(Clone, Copy)]
+struct Seen {
+    several: bool,
+    whole: bool,
+}
+
+/// Whose day a shortage is kept as: one no company has yet is the first's.
+fn kept_as(company: Option<&str>) -> &str {
+    company.unwrap_or(DEFAULT_COMPANY)
+}
+
+/// The companies short of a product, with what each has; none by name for one
+/// no company has. Of several companies, one with nothing on its shelves that
+/// never bought, sold or worked with the product is not short of it: its shelf
+/// row is an old one.
+async fn short_in<'a>(
+    handle: &Handle,
+    level: &'a Level,
+    point: Decimal,
+    seen: Seen,
+) -> Result<Vec<(Option<&'a str>, Decimal)>> {
+    let mut short = Vec::new();
+    let mut nobody_s = true;
+    for (company, have) in &level.by_company {
+        if seen.several && have.is_zero() && !deals_in(handle, &level.id, company).await? {
+            continue;
+        }
+        nobody_s = false;
+        if *have <= point {
+            short.push((Some(company.as_str()), *have));
+        }
+    }
+    if nobody_s && seen.whole && level.on_hand <= point {
+        short.push((None, level.on_hand));
+    }
+    Ok(short)
+}
+
+/// Whether goods of this product ever came to a company from outside or left
+/// it: from a supplier, to a customer, into work or out of it.
+async fn deals_in(handle: &Handle, product: &str, of: &str) -> Result<bool> {
+    let (open, companies) = company::bound(handle);
+    let mut found = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "RETURN array::len(SELECT VALUE id FROM stock_move
+                 WHERE product = type::record('product', $product)
+                   AND (company ?? type::record('company', 'the'))
+                       = type::record('company', $company)
+                   AND location.kind IN ['supplier', 'customer', 'production']
+                   AND owner = NONE {READ_AND} LIMIT 1) > 0"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .bind(("product", product.to_string()))
+        .bind(("company", of.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let found: Option<bool> = found.take(0).map_err(AppError::from)?;
+    Ok(found.unwrap_or_default())
+}
+
+/// The days a product fell low, one for each company short of it: the first
+/// company's in `low_since`, where a workspace's one day was kept before.
+async fn keep_days(
+    handle: &Handle,
+    product: &str,
+    mut since: BTreeMap<String, String>,
+) -> Result<()> {
+    let first = since.remove(DEFAULT_COMPANY);
+    handle
+        .guarded(
+            "UPDATE type::record('stock_item', $product) SET low_since = $first ?? NONE,
+                 low_since_in = $others ?? NONE;",
+        )
+        .bind("product", product)
+        .bind("first", first)
+        .bind("others", (!since.is_empty()).then_some(since))
+        .run()
+        .await?;
+    Ok(())
 }
 
 #[derive(Debug, Clone, Deserialize)]

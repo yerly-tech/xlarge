@@ -90,11 +90,28 @@ pub struct Salesperson {
     pub name: String,
 }
 
+/// What the salesperson is chosen for.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Choosing {
+    #[serde(default)]
+    pub target: bool,
+}
+
 /// The people an order or a target may name, found by address or name: the
 /// workspace's own people, read through the platform, so a salesperson picker
 /// needs no right to manage people.
-pub async fn salespeople(handle: &Handle, page: Page) -> Result<Listing<Salesperson>> {
-    let listing = xlarge_platform::identity::people_for_work(handle, &page).await?;
+///
+/// A target is of the company being worked in, and offers its people alone.
+pub async fn salespeople(
+    handle: &Handle,
+    page: Page,
+    choosing: Choosing,
+) -> Result<Listing<Salesperson>> {
+    let listing = if choosing.target {
+        xlarge_platform::identity::people_for_work_in(handle, &page, None).await?
+    } else {
+        xlarge_platform::identity::people_for_work(handle, &page).await?
+    };
     Ok(Listing {
         rows: listing
             .rows
@@ -146,14 +163,15 @@ pub async fn set_target(ctx: &Ctx, input: NewTarget) -> Result<Target> {
     {
         return Err(AppError::new("sales.commission_out_of_range").on_field("commissionRate"));
     }
-    let person = xlarge_platform::identity::get_user(handle, input.person.trim())
+    // Somebody of the target's own company: another's would not see it.
+    let company = company::write_company(handle, None)?;
+    let person = xlarge_platform::identity::person_for_work(handle, &input.person, &company)
         .await
         .map_err(|_| {
             AppError::not_found("sales.no_such_person")
                 .with("email", input.person.trim())
                 .on_field("person")
         })?;
-    let company = company::write_company(handle, None)?;
     handle
         .guarded(
             "LET $kept = (SELECT VALUE record::id(id) FROM sales_target
@@ -478,8 +496,9 @@ pub fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let page: Page = xlarge_platform::wire::read(input)?;
-                    out(&salespeople(ctx.handle(), page).await?)
+                    let page: Page = xlarge_platform::wire::read(input.clone())?;
+                    let choosing = xlarge_platform::wire::read(input)?;
+                    out(&salespeople(ctx.handle(), page, choosing).await?)
                 })
             },
         },

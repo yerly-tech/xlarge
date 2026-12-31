@@ -10,7 +10,7 @@ Ein Serviceeinsatz erfasst den Kundenbesuch, den Techniker, die verwendeten Teil
 
 ## Einen Einsatz planen
 1. Der Inhaber oder ein Manager öffnet unter **Kaufmännisch** die **Serviceeinsätze** und klickt auf **Einsatz planen**.
-2. Füllen Sie **Kunde**, **Geplant für** und **Was zu tun ist** aus. Sie können jetzt einen **Techniker** wählen. Prüfen Sie nach dem Speichern **Einsatzort** und **Teile aus**. Voreingestellt sind Kundenadresse und erster Lagerplatz.
+2. Füllen Sie **Kunde**, **Geplant für** und **Was zu tun ist** aus. Sie können jetzt einen **Techniker** wählen. Prüfen Sie nach dem Speichern **Einsatzort** und **Teile aus**. Voreingestellt sind Kundenadresse und der erste Lagerplatz des Unternehmens, dem der Einsatz gehört.
 3. Der eingeteilte Techniker wird benachrichtigt. Solange der Auftrag offen ist, kann er mit **Umplanen** für denselben Tag eine neue **Uhrzeit** eingeben, etwa 16:30. Den Tag oder den Techniker ändern Inhaber oder Manager. Bei einem Wechsel werden der bisherige und der neue Techniker benachrichtigt. Wer die Änderung vornimmt, erhält keine Nachricht.
 
 ## Den Einsatz erledigen

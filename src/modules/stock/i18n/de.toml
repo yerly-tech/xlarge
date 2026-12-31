@@ -315,6 +315,8 @@
 "stock.company_has_no_warehouse" = "Dieses Unternehmen hat noch kein Lager. Eröffnen Sie zuerst ein Lager dafür und fügen Sie dann den Ort hinzu."
 "stock.landed_other_company" = "Diese Zugänge gehören zwei Unternehmen. Verteilen Sie die Kosten auf die Zugänge eines Unternehmens."
 "stock.batch_other_company" = "Diese Umlagerungen gehören zwei Unternehmen. Kommissionieren Sie die Umlagerungen eines Unternehmens zusammen."
+"stock.shelf_of_another_company" = "Dieser Ort gehört einem anderen Unternehmen. Wählen Sie einen Ort des Unternehmens, dem der Beleg gehört."
+"stock.told.no_warehouse" = "Für den Auftrag {code} soll Ware gekauft oder hergestellt werden, aber sein Unternehmen hat kein Lager. Deshalb wurde nichts angefordert. Eröffnen Sie ein Lager für dieses Unternehmen und fordern Sie die Ware dann von Hand an."
 "stock.transfer_cannot" = "Diese Umlagerung kann das jetzt nicht: ein Entwurf wird versendet oder abgebrochen, eine versendete empfangen."
 "stock.transfer_not_a_draft" = "Nur die Zeilen eines Entwurfs ändern sich: was versendet wurde, kommt an."
 "stock.transit_moves_only_by_a_transfer" = "Bestand kommt nur mit einer Umlagerung nach Unterwegs und wieder heraus. Legen Sie eine Umlagerung an."

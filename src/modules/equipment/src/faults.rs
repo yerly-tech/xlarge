@@ -422,12 +422,14 @@ pub async fn list(
 /// once per fault: a declared rule, so a workspace that turned it off keeps
 /// it off.
 pub async fn seed_fault_stops_use(handle: &Handle) -> Result<usize> {
-    notify::ensure_rule(
+    notify::ensure_company_rule(
         handle,
         notify::NewRule {
             key: "equipment.fault_stops_use".into(),
             name: "A fault says an instrument cannot be used".into(),
-            query: "SELECT record::id(id) AS id, title, equipment.code AS equipment \
+            query: "SELECT record::id(id) AS id, \
+                    record::id(equipment.company ?? type::record('company', 'the')) AS company_id, \
+                    title, equipment.code AS equipment \
                     FROM equipment_fault \
                     WHERE stops_use = true AND state != 'resolved' AND equipment != NONE"
                 .into(),
@@ -436,6 +438,7 @@ pub async fn seed_fault_stops_use(handle: &Handle) -> Result<usize> {
             role: Some(xlarge_platform::identity::Role::Manager),
             link: Some("screen:equipment.faults".into()),
         },
+        crate::actions::COMPANY,
     )
     .await?;
     Ok(1)

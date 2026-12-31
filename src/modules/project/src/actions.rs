@@ -531,12 +531,12 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: true,
-            summary: "Everybody who may sign in, to manage a project or be given a task",
+            summary: "The people who may manage a project or be given a task: those of its company",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let page: Page = read(input)?;
-                    out(&work::people(ctx.handle(), &page).await?)
+                    let page: Page = read(input.clone())?;
+                    out(&work::people(ctx.handle(), &page, read(input)?).await?)
                 })
             },
         },

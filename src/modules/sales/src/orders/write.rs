@@ -41,15 +41,22 @@ pub(crate) async fn the_series(handle: &Handle, company: &str) -> Result<String>
 /// A new draft order for a customer, numbered in the transaction that writes
 /// it, so a refused one takes its number back.
 pub async fn create(ctx: &Ctx, input: NewOrder) -> Result<Order> {
-    create_with_id(ctx, input, ids::new_id()).await
+    create_with_id(ctx, input, ids::new_id(), None).await
 }
 
-pub(crate) async fn create_with_id(ctx: &Ctx, input: NewOrder, id: String) -> Result<Order> {
+/// A new draft under this id, of the company named: that of the record it is
+/// written from. With none it is the company the person works in.
+pub(crate) async fn create_with_id(
+    ctx: &Ctx,
+    input: NewOrder,
+    id: String,
+    company: Option<&str>,
+) -> Result<Order> {
     let handle = ctx.handle();
     let partner = customer_named(handle, &input.partner).await?;
     let base = base_of(ctx).await?;
     let currency = currency_named(handle, input.currency.as_deref(), &base).await?;
-    let company = company::write_company(handle, None)?;
+    let company = company::write_company(handle, company)?;
     let key = the_series(handle, &company).await?;
     let period = series::period_now(handle, &key, ctx.timezone()).await?;
     let take = series::taking(&key, &period, "code")?;

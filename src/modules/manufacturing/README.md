@@ -15,7 +15,7 @@ what they cost, and the books told what the operations added.
 
 - Every centre, bill, order, run, state, plan, batch and unbuild belongs to one
   company. An order uses a shelf, bill and centre of that company, and its stock
-  and books stay there (spec 199).
+  and books stay there (spec 199), whichever company the person is working in.
 - A work centre's code is one per company, folded; its cost an hour is not
   below nought; it has no daily limit until one is set (docs/invariants.md 313).
 - A bill makes one product, not of itself; its components and work centres

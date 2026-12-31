@@ -127,6 +127,8 @@ pub struct NewCheck {
 #[serde(rename_all = "camelCase")]
 pub struct NonconformityRow {
     pub id: String,
+    /// The company it is of, whose people may own it.
+    pub company: String,
     /// `UYG-2026-0001`.
     pub number: String,
     pub title: String,

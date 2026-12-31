@@ -11,7 +11,7 @@ use xlarge_platform::wire::tidy;
 use crate::model::{Activity, At, NewActivity};
 
 use super::{
-    ACTIVITY_FIELDS, KINDS, a_day, activity_people, lead_company, lead_row, person, today,
+    ACTIVITY_FIELDS, KINDS, a_day, a_worker, activity_people, lead_company, lead_row, person, today,
 };
 
 /// Copy one saved activity onto the platform activity, keeping this row.
@@ -173,7 +173,7 @@ pub async fn add_activity(ctx: &Ctx, input: NewActivity) -> Result<Activity> {
         return Err(AppError::new("crm.bad_kind").on_field("kind"));
     }
     let person = match tidy(input.person) {
-        Some(email) => Some(person(handle, &email, "person").await?),
+        Some(email) => Some(a_worker(handle, &email, "person", &company).await?),
         None => match lead.salesperson {
             Some(email) => Some(person(handle, &email, "person").await?),
             None => None,

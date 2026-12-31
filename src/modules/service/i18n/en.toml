@@ -65,7 +65,7 @@
 "service.no_such_job" = "This job does not exist."
 "service.no_such_customer" = "There is no such customer."
 "service.no_such_person" = "Nobody signs in as {email}."
-"service.no_such_shelf" = "There is no such place in stock."
+"service.no_such_shelf" = "This company has no such place in stock."
 "service.no_shelf" = "Stock has no place of its own yet for the parts to come from."
 "service.no_such_product" = "No product has that code."
 "service.no_such_vat" = "There is no VAT rate {vat}."

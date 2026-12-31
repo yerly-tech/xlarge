@@ -186,6 +186,12 @@ async fn one_row_in_each_company(
         let define = schema.tables[table].replace("SCHEMAFULL", "SCHEMALESS");
         let shown = display.get(table).map_or("name", String::as_str);
         let mut sql = format!("REMOVE TABLE {table}; {define};");
+        // What stands outside the stock is every company's, a shelf is not.
+        let kind = if table == "stock_location" {
+            ", kind = 'internal'"
+        } else {
+            ""
+        };
         for (id, company, words) in [
             ("first_the", "the", "first"),
             ("second_the", "the", "second"),
@@ -194,7 +200,7 @@ async fn one_row_in_each_company(
             let owner = if to == "company" { company } else { id };
             sql.push_str(&format!(
                 "CREATE {table}:{id} SET {field} = {to}:{owner}, name = '{table} {id}',
-                     {shown} = '{table} {id} {words}';"
+                     {shown} = '{table} {id} {words}'{kind};"
             ));
         }
         server

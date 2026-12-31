@@ -624,6 +624,69 @@ async fn a_report_of_invoices_keeps_to_the_companies_the_person_is_in() -> Resul
     Ok(())
 }
 
+/// The places outside the stock (suppliers, goods on their way) are every
+/// company's and stand on the first one's warehouse. What is in them is added
+/// up over all companies, so a stock report shows it to somebody of all.
+#[tokio::test]
+async fn a_report_of_stock_keeps_what_every_company_put_in_one_place() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let named = NewTenant {
+        key: "acme".into(),
+        name: "Northwind Lab".into(),
+        timezone: None,
+        base_currency: None,
+        state: None,
+    };
+    tenant::create(&db, named).await?;
+    let handle = db.tenant(&TenantId::parse("acme")?).await?;
+    identity::migrate(&handle).await?;
+    handle
+        .conn()
+        .query(
+            "DEFINE TABLE stock_warehouse SCHEMALESS PERMISSIONS FULL;
+             DEFINE TABLE stock_location SCHEMALESS PERMISSIONS FULL;
+             DEFINE TABLE stock_on_hand SCHEMALESS PERMISSIONS FULL;
+             CREATE stock_warehouse:main SET company = company:the;
+             CREATE stock_warehouse:side SET company = company:subsidiary;
+             CREATE stock_location:a SET warehouse = stock_warehouse:main, kind = 'internal', code = 'STOCK';
+             CREATE stock_location:b SET warehouse = stock_warehouse:side, kind = 'internal', code = 'SIDE';
+             CREATE stock_location:c SET warehouse = stock_warehouse:main, kind = 'transit', code = 'TRANSIT';
+             CREATE stock_location:d SET kind = 'supplier', code = 'SUPPLIER';
+             CREATE stock_location:e SET warehouse = stock_warehouse:side, kind = 'production', code = 'BENCH';
+             CREATE stock_location:f SET warehouse = stock_warehouse:main, kind = 'customer', code = 'FAIR';
+             FOR $place IN ['a', 'b', 'c', 'd', 'e', 'f'] {
+                 CREATE stock_on_hand SET number = $place, product = product:acid,
+                     location = type::record('stock_location', $place);
+             };",
+        )
+        .await?
+        .check()?;
+    let files = Store::in_memory();
+    let mut plan = invoice_report();
+    plan.source.name = "stock".into();
+    plan.source.module = "stock".into();
+    plan.source.table = "stock_on_hand".into();
+    let seen = async |email: &str, companies: &[&str]| -> Result<String> {
+        let who = identity::create_user(&handle, person(email)).await?;
+        for company in companies {
+            identity::add_company_member(&handle, company, &who.id).await?;
+        }
+        let grant = identity::sign_in(&handle, email, "a long enough password").await?;
+        let ctx = Ctx::open(&db, &files, "acme", &grant.token).await?;
+        Ok(numbers_of(&plan.run(&ctx).await?).concat())
+    };
+    // One company: all of it is its own.
+    assert_eq!(seen("alone@example.com", &["the"]).await?, "acdf");
+    add_company(&handle, "subsidiary", "Subsidiary").await?;
+    assert_eq!(seen("first@example.com", &["the"]).await?, "a");
+    assert_eq!(seen("side@example.com", &["subsidiary"]).await?, "be");
+    let both = seen("both@example.com", &["the", "subsidiary"]).await?;
+    assert_eq!(both, "abcdef");
+    let machine = Ctx::system(&db, &files, "acme").await?;
+    assert_eq!(numbers_of(&plan.run(&machine).await?).concat(), "abcdef");
+    Ok(())
+}
+
 /// Accounts stay workspace identities, while both people lists share only an
 /// allowed company and react to membership on the next request (spec 199).
 #[tokio::test]

@@ -66,13 +66,13 @@ pub async fn hold(ctx: &Ctx, input: NewSupplierInvoice) -> Result<HeldBill> {
         return Err(AppError::new("purchase.hold_is_for_a_future_day").on_field("day"));
     }
     let day = day.to_string();
-    let partner = partner_of(handle, &input.id).await?;
+    let Ordered { partner, company } = ordered(handle, &input.id).await?;
     if !xlarge_module_partners::published::auto_post(handle, &partner).await? {
         return Err(AppError::new("purchase.partner_does_not_autopost").on_field("id"));
     }
-    // The number is unique per company, as the invoice's is (spec 189).
-    // Another company may hold the same supplier number.
-    let company = company::write_company(handle, None)?;
+    // The bill is the order's company's, as the invoice it becomes is, and its
+    // number is unique there (spec 189): another company may hold the same one.
+    let company = company::write_company(handle, Some(&company))?;
     if already(handle, &partner, &number, &company).await? {
         return Err(AppError::new("purchase.bill_already_held").on_field("number"));
     }
@@ -178,13 +178,21 @@ pub async fn post_due(ctx: &Ctx) -> Result<u32> {
     first.map_or(Ok(posted), Err)
 }
 
-async fn partner_of(handle: &Handle, order: &str) -> Result<String> {
+/// Whom an order is placed with, and the company that placed it.
+#[derive(Debug, Deserialize, SurrealValue)]
+struct Ordered {
+    partner: String,
+    company: String,
+}
+
+async fn ordered(handle: &Handle, order: &str) -> Result<Ordered> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
         .company_read()
         .conn()
         .query(format!(
-            "SELECT VALUE record::id(partner)
+            "SELECT record::id(partner) AS partner,
+                    record::id(company ?? type::record('company', 'the')) AS company
              FROM type::record('purchase_order', $id) WHERE {READ_IN}"
         ))
         .bind(("id", order.trim().to_string()))
@@ -192,8 +200,8 @@ async fn partner_of(handle: &Handle, order: &str) -> Result<String> {
         .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
-    let partner: Option<String> = response.take(0).map_err(AppError::from)?;
-    partner.ok_or_else(|| AppError::not_found("purchase.no_such_order").on_field("id"))
+    let found: Option<Ordered> = response.take(0).map_err(AppError::from)?;
+    found.ok_or_else(|| AppError::not_found("purchase.no_such_order").on_field("id"))
 }
 
 async fn already(handle: &Handle, partner: &str, number: &str, company: &str) -> Result<bool> {

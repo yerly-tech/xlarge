@@ -78,6 +78,16 @@ pub async fn receive(ctx: &Ctx, input: Receiving) -> Result<crate::model::Receiv
     };
     let lot = tidy(input.lot);
     let expires_on = tidy(input.expires_on);
+    // The goods arrive in the company that ordered them, onto its shelf and
+    // into its books, whichever company the person has open. A later posting
+    // run then journals the receipt there too (spec 189).
+    let books_company = crate::wall::company_of(
+        handle,
+        "purchase_order",
+        &found.order,
+        "purchase.no_such_order",
+    )
+    .await?;
     let goods = xlarge_module_stock::published::receipt_move(
         handle,
         &ctx.principal().user,
@@ -95,19 +105,11 @@ pub async fn receive(ctx: &Ctx, input: Receiving) -> Result<crate::model::Receiv
             variant: found.line.variant.clone(),
         },
         &today,
+        &books_company,
     )
     .await?;
     // What arrived enters the books with the receipt (spec 079): its value
     // without VAT, owed to the supplier until their invoice says the rest.
-    // The company is the order's, so a later posting run does not journal it
-    // in whatever company that run is working in (spec 189).
-    let books_company = crate::wall::company_of(
-        handle,
-        "purchase_order",
-        &found.order,
-        "purchase.no_such_order",
-    )
-    .await?;
     let receipt = ids::new_id();
     let books = books::statement();
     let (open, companies) = company::bound(handle);
@@ -188,6 +190,10 @@ pub async fn receive(ctx: &Ctx, input: Receiving) -> Result<crate::model::Receiv
                 .with("ordered", now.line.qty.to_string())
                 .with("received", now.line.received.to_string())
                 .on_field("qty"));
+        }
+        // Stock names its own field, and the form's is the shelf.
+        if error.code == "stock.shelf_of_another_company" {
+            return Err(error.on_field("place"));
         }
         return Err(error);
     }

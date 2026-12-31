@@ -65,7 +65,7 @@
 "service.no_such_job" = "Böyle bir iş yok."
 "service.no_such_customer" = "Böyle bir müşteri yok."
 "service.no_such_person" = "{email} ile giriş yapan kimse yok."
-"service.no_such_shelf" = "Stokta böyle bir yer yok."
+"service.no_such_shelf" = "Bu şirketin stoğunda böyle bir yer yok."
 "service.no_shelf" = "Stokta parçaların alınacağı bir yer henüz yok."
 "service.no_such_product" = "Bu kodda ürün yok."
 "service.no_such_vat" = "{vat} adında KDV oranı yok."

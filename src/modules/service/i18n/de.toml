@@ -65,7 +65,7 @@
 "service.no_such_job" = "Diesen Einsatz gibt es nicht."
 "service.no_such_customer" = "Diesen Kunden gibt es nicht."
 "service.no_such_person" = "Niemand meldet sich als {email} an."
-"service.no_such_shelf" = "Diesen Lagerort gibt es nicht."
+"service.no_such_shelf" = "Diesen Lagerort hat dieses Unternehmen nicht."
 "service.no_shelf" = "Im Lager gibt es noch keinen Ort, aus dem die Teile kommen."
 "service.no_such_product" = "Kein Produkt hat diesen Code."
 "service.no_such_vat" = "Es gibt keinen MwSt.-Satz {vat}."

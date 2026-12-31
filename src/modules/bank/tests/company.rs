@@ -687,6 +687,97 @@ async fn prenumbered_leaf_numbers_are_separate_in_each_company() -> Result<()> {
     Ok(())
 }
 
+/// Two companies with an owner each, and a cheque of each due in two days.
+async fn a_cheque_each(db: &Db, handle: &Handle) -> Result<Vec<(Ctx, &'static str)>> {
+    let north = person(db, handle, "owner@north.example", Role::Owner).await?;
+    handle
+        .conn()
+        .query("CREATE type::record('company', 'south') SET name = 'South'")
+        .await?
+        .check()?;
+    let south = person(db, handle, "owner@south.example", Role::Owner).await?;
+    identity::add_company_member(handle, "the", north.actor()).await?;
+    identity::add_company_member(handle, "south", south.actor()).await?;
+    let mut people = Vec::new();
+    for (email, number) in [
+        ("owner@north.example", "N-1"),
+        ("owner@south.example", "S-1"),
+    ] {
+        let grant = identity::sign_in(handle, email, "a long enough password").await?;
+        let ctx = Ctx::open(db, &Store::in_memory(), "acme", &grant.token).await?;
+        let soon = ctx.today().date + chrono::Days::new(2);
+        cheques::add(
+            &ctx,
+            NewCheque {
+                kind: "received".into(),
+                partner: None,
+                bank: "Ziraat".into(),
+                account: None,
+                number: number.into(),
+                amount: d("10"),
+                currency: None,
+                due_on: soon.format("%Y-%m-%d").to_string(),
+                note: None,
+            },
+        )
+        .await?;
+        people.push((ctx, number));
+    }
+    Ok(people)
+}
+
+/// A cheque falling due is told to the owner and the accountant of its own
+/// company: another's do not read its number or its amount.
+#[tokio::test]
+async fn a_cheque_due_is_told_to_its_own_company() -> Result<()> {
+    let (db, handle) = books().await?;
+    let people = a_cheque_each(&db, &handle).await?;
+    let server = Ctx::system(&db, &Store::in_memory(), "acme").await?;
+    assert_eq!(cheques::due_notice(&server).await?, 2);
+    for (ctx, own) in people {
+        let told = xlarge_platform::notify::unread(ctx.handle(), ctx.actor(), Role::Owner).await?;
+        let numbers: Vec<_> = told
+            .iter()
+            .filter_map(|notice| notice.params.as_ref()?["number"].as_str())
+            .collect();
+        // As the owner, and as whoever keeps the books.
+        assert_eq!(numbers, [own, own]);
+    }
+    Ok(())
+}
+
+/// A company with no owner, no accountant and nobody above one leaves its
+/// cheques to the workspace's owner, who is told of each once, on whichever
+/// day the notice is run again.
+#[tokio::test]
+async fn a_cheque_nobody_of_its_company_hears_of_is_told_to_the_owner_once() -> Result<()> {
+    let (db, handle) = books().await?;
+    let people = a_cheque_each(&db, &handle).await?;
+    handle
+        .conn()
+        .query("UPDATE app_user SET state = 'disabled' WHERE email = 'owner@south.example'")
+        .await?
+        .check()?;
+    let server = Ctx::system(&db, &Store::in_memory(), "acme").await?;
+    let (north, _) = &people[0];
+    for _ in 0..2 {
+        cheques::due_notice(&server).await?;
+        let told =
+            xlarge_platform::notify::unread(north.handle(), north.actor(), Role::Owner).await?;
+        let of_south = told
+            .iter()
+            .filter(|notice| {
+                notice
+                    .params
+                    .as_ref()
+                    .is_some_and(|said| said["number"] == "S-1")
+            })
+            .count();
+        assert_eq!(of_south, 1, "{told:?}");
+    }
+    Ok(())
+}
+
 /// The account an invoice is issued with is its own company's.
 /// A person in both companies issues for the second, which has
 /// no lira account: the first company's account is not named. Once the second

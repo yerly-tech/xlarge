@@ -136,7 +136,17 @@ pub struct ReturnLine {
 /// return's number, before the statement, which opens the note with it, and
 /// binds `xl_open` and `xl_companies`.
 pub async fn return_to_supplier(ctx: &Ctx, input: ReturnToSupplier) -> Result<(String, Written)> {
-    crate::invoices::return_write(ctx, input).await
+    crate::invoices::return_write(ctx, input, None).await
+}
+
+/// [`return_to_supplier`] of one company: that of the order the goods were
+/// bought on, whichever company the person works in.
+pub async fn return_to_supplier_in_company(
+    ctx: &Ctx,
+    input: ReturnToSupplier,
+    company: &str,
+) -> Result<(String, Written)> {
+    crate::invoices::return_write(ctx, input, Some(company)).await
 }
 
 /// An invoice's number, once issued.
@@ -344,10 +354,15 @@ pub async fn can_invoice_sale(ctx: &Ctx, sale: &str, partner: &str) -> Result<bo
 }
 
 /// An e-Archive draft for a counter sale (spec 088). A customer abroad or an
-/// e-invoice user is refused. The sale itself is linked by pos, which owns
-/// that field.
-pub async fn counter_draft(ctx: &Ctx, partner: &str, lines: Vec<DraftLine>) -> Result<String> {
-    crate::invoices::counter_draft(ctx, partner, lines).await
+/// e-invoice user is refused. It is of the sale's company, whichever the
+/// person works in. The sale itself is linked by pos, which owns that field.
+pub async fn counter_draft(
+    ctx: &Ctx,
+    partner: &str,
+    lines: Vec<DraftLine>,
+    company: &str,
+) -> Result<String> {
+    crate::invoices::counter_draft(ctx, partner, lines, company).await
 }
 
 /// Write a draft and its lines, as a person would by hand, and answer its id.
@@ -363,10 +378,16 @@ pub async fn draft_in_company(ctx: &Ctx, draft: DraftInvoice, company: &str) -> 
     write_draft(ctx, id, draft, false, Some(company)).await
 }
 
-/// Resume a draft with a caller-chosen id. Existing lines are kept and only
-/// lines not yet written are added, so a caller can recover after a crash.
-pub async fn draft_with_id(ctx: &Ctx, id: &str, draft: DraftInvoice) -> Result<String> {
-    write_draft(ctx, id.to_string(), draft, true, None).await
+/// Resume a draft with a caller-chosen id, of the company of the record it is
+/// written from. Existing lines are kept and only lines not yet written are
+/// added, so a caller can recover after a crash.
+pub async fn draft_with_id(
+    ctx: &Ctx,
+    id: &str,
+    draft: DraftInvoice,
+    company: &str,
+) -> Result<String> {
+    write_draft(ctx, id.to_string(), draft, true, Some(company)).await
 }
 
 async fn write_draft(

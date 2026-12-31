@@ -12,6 +12,13 @@ about = "id"
 action = "crm.activity_plan"
 key = "plan"
 
+# The people a step may be given to: those of the plan's company.
+[[reads]]
+action = "crm.people"
+key = "crm.people"
+about = "plan"
+page_size = 200
+
 [[components]]
 id = "root"
 type = "Card"

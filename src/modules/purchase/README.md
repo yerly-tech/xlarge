@@ -33,7 +33,8 @@ What the laboratory buys, and what people ask for (spec 019).
   A dropship order (spec 178, C18) is raised for one sales order when exactly
   one supplier prices the product in the workspace currency. It is not
   received onto a shelf. The supplier's invoice is the cost, posted straight
-  to 621, and the supplier's despatch number is stored on the order.
+  to 621, and the supplier's despatch number is stored on the order. It belongs
+  to the company that sold.
   A subcontracting service (spec 178, C27) is one service line at the fee
   given. It is not received onto a shelf. The supplier's invoice must carry
   the VAT; the line's rate is a placeholder of nought and is not used. The
@@ -83,7 +84,10 @@ What the laboratory buys, and what people ask for (spec 019).
   partly received, then received. Each receipt tells the books, in the same
   transaction, what arrived and who is owed for it (spec 079): the platform's
   `books.entry_due` (`receipt.stock`, document `receipt:<id>`, the supplier,
-  the value without VAT).
+  the value without VAT). The goods arrive on a shelf of the order's company;
+  another company's is refused (`stock.shelf_of_another_company`). What goes
+  back is invoiced by the order's company, and a bill held for its order waits
+  in that company too, whichever one the person is working in.
 - **Supplier's invoices** (`purchase_invoice`, `purchase_invoice_receipt`,
   spec 079): entered on an order, they bill every receipt of it not billed
   before — the supplier's number and day, and what the paper says the goods

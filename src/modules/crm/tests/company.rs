@@ -2,6 +2,7 @@
 
 use rust_decimal::Decimal;
 use serde_json::json;
+use xlarge_module_crm::depth::{self, Assign, NewRule, NewTeam};
 use xlarge_module_crm::model::{DealFilter, LeadFilter, LeadRow, NewActivity, NewDeal, NewLead};
 use xlarge_module_crm::{deals, forecast, pipeline, thread};
 use xlarge_platform::clock::Clock;
@@ -402,5 +403,68 @@ async fn an_old_lead_keeps_its_employer_and_reads_as_the_first_company() -> Resu
     assert!(pipeline::lead_row(world.b.handle(), "old").await.is_err());
     assert_eq!(old.id, "old");
     let _ = &world.user;
+    Ok(())
+}
+
+/// A lead follows the rules of its own company, whatever another company's
+/// rules say, and is owned by its own company's people.
+#[tokio::test]
+async fn a_lead_is_given_by_its_own_company_s_rules_to_its_own_people() -> Result<()> {
+    let wall = make_wall().await?;
+    let world = &wall.world;
+    // The first company's rule comes first in the list.
+    for (ctx, email, sequence) in [
+        (&world.a, "a@example.com", 1),
+        (&world.b, "b@example.com", 5),
+    ] {
+        let team = depth::save_team(
+            ctx.handle(),
+            NewTeam {
+                name: "Sellers".into(),
+                members: vec![email.into()],
+            },
+        )
+        .await?;
+        depth::save_rule(
+            ctx.handle(),
+            NewRule {
+                sequence,
+                region: None,
+                team: team.id,
+            },
+        )
+        .await?;
+    }
+    let given = depth::assign_lead(
+        &world.multi,
+        Assign {
+            id: wall.b_lead.id.clone(),
+            version: wall.b_lead.version,
+            region: None,
+        },
+    )
+    .await?;
+    assert_eq!(given.row.salesperson.as_deref(), Some("b@example.com"));
+
+    let owned = |email: &str| {
+        serde_json::from_value(json!({
+            "id": given.row.id, "version": given.row.version, "salesperson": email,
+        }))
+        .expect("a change")
+    };
+    let refused = pipeline::update(&world.multi, owned("a@example.com"))
+        .await
+        .expect_err("somebody of the first company alone");
+    assert_eq!(refused.code, "crm.no_such_person");
+    pipeline::update(&world.multi, owned("owner@example.com")).await?;
+    let offered = pipeline::people(
+        world.multi.handle(),
+        &page(),
+        serde_json::from_value(json!({ "id": given.row.id })).expect("whose work"),
+    )
+    .await?;
+    let mut offered: Vec<String> = offered.rows.into_iter().map(|row| row.email).collect();
+    offered.sort();
+    assert_eq!(offered, ["b@example.com", "owner@example.com"]);
     Ok(())
 }

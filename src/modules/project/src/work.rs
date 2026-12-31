@@ -99,8 +99,22 @@ fn quarters(hours: Decimal) -> Result<Decimal> {
     Ok(hours)
 }
 
-pub(crate) async fn person_id(handle: &Handle, email: &str, field: &str) -> Result<String> {
-    person(handle, email, field).await
+/// Somebody who may be given work of this company: a project to manage or a
+/// task to do.
+pub(crate) async fn a_worker(
+    handle: &Handle,
+    named: &str,
+    field: &str,
+    company: &str,
+) -> Result<String> {
+    xlarge_platform::identity::person_for_work(handle, named, company)
+        .await
+        .map(|user| user.id)
+        .map_err(|_| {
+            AppError::not_found("project.no_such_person")
+                .with("email", named)
+                .on_field(field)
+        })
 }
 
 async fn person(handle: &Handle, email: &str, field: &str) -> Result<String> {

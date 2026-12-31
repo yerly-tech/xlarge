@@ -10,6 +10,13 @@ about = "id"
 action = "project.task"
 key = "task"
 
+# The people the task may be given to: those of its project's company.
+[[reads]]
+action = "project.people"
+key = "project.people"
+about = "task"
+page_size = 200
+
 [[components]]
 id = "root"
 type = "Card"

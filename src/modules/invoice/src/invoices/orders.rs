@@ -216,6 +216,7 @@ fn return_written() -> &'static str {
 pub(crate) async fn return_write(
     ctx: &Ctx,
     input: crate::published::ReturnToSupplier,
+    company: Option<&str>,
 ) -> Result<(String, crate::published::Written)> {
     let handle = ctx.handle();
     let supplier = supplier_named(handle, &input.partner).await?;
@@ -266,7 +267,7 @@ pub(crate) async fn return_write(
         &base,
         0,
         tidy(input.note),
-        Drafted::Return(&number, &day),
+        Drafted::Return(&number, &day, company),
     )
     .await?;
     values["lines"] = lines.into();

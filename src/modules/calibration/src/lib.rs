@@ -82,6 +82,7 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
     // Declared, not sown: a workspace made before the warning existed is given
     // it, and one that turned it off keeps it off (`notify::ensure_rule`).
     actions::seed_due_soon(handle).await?;
+    actions::upgrade_overdue(handle).await?;
     xlarge_platform::seed::once(handle, "calibration", || actions::seed(handle)).await
 }
 

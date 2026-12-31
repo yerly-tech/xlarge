@@ -255,12 +255,12 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: true,
-            summary: "Everybody who may sign in, to give a job to",
+            summary: "The people a job may be given to: those of its company",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let page: xlarge_platform::page::Page = read(input)?;
-                    out(&jobs::people(ctx.handle(), &page).await?)
+                    let page: xlarge_platform::page::Page = read(input.clone())?;
+                    out(&jobs::people(ctx.handle(), &page, read(input)?).await?)
                 })
             },
         },
@@ -299,7 +299,8 @@ const WRITE_COMPANIES: &[xlarge_platform::registry::WriteCompany] =
         resolve: |ctx, input| {
             Box::pin(async move {
                 let named = xlarge_platform::wire::read(input["instrument"].clone())?;
-                match crate::jobs::an_instrument(ctx, named).await? {
+                let company = xlarge_platform::company::write_company(ctx.handle(), None)?;
+                match crate::jobs::an_instrument(ctx, named, &company).await? {
                     Some(id) => {
                         let handle = ctx.handle();
                         xlarge_platform::registry::record_company(

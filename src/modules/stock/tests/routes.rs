@@ -125,8 +125,12 @@ async fn world() -> Result<World> {
 /// A confirmed order. A service line is included so a route that picked it
 /// would show up as a second line.
 async fn sell(world: &World, lines: &[(&str, &str)]) -> Result<String> {
+    sold_by(world, &world.ctx, lines).await
+}
+
+async fn sold_by(world: &World, seller: &Ctx, lines: &[(&str, &str)]) -> Result<String> {
     let order = orders::create(
-        &world.ctx,
+        seller,
         NewOrder {
             partner: world.customer.clone(),
             currency: None,
@@ -136,7 +140,7 @@ async fn sell(world: &World, lines: &[(&str, &str)]) -> Result<String> {
     .await?;
     for (sku, qty) in lines {
         orders::add_line(
-            &world.ctx,
+            seller,
             NewLine {
                 id: order.row.id.clone(),
                 version: None,
@@ -153,9 +157,9 @@ async fn sell(world: &World, lines: &[(&str, &str)]) -> Result<String> {
         )
         .await?;
     }
-    let order = orders::get(&world.ctx, &order.row.id).await?;
+    let order = orders::get(seller, &order.row.id).await?;
     let confirmed = orders::confirm(
-        &world.ctx,
+        seller,
         At {
             id: order.row.id.clone(),
             version: order.row.version,
@@ -887,5 +891,148 @@ async fn a_dropship_line_moves_from_the_supplier_to_the_customer() -> Result<()>
     assert_eq!(count_of(&held), 0);
     let kinds: Vec<serde_json::Value> = response.take(2).map_err(AppError::from)?;
     assert_eq!(count_of(&kinds), 0, "a dropship move posts nothing");
+    Ok(())
+}
+
+/// Somebody who sells for these companies, working in the first of them.
+async fn seller_of(world: &World, companies: &[&str]) -> Result<Ctx> {
+    let email = format!("{}@example.com", companies.join("-"));
+    let person = identity::create_user(
+        &world.handle,
+        NewUser {
+            email: email.clone(),
+            name: "Somebody".into(),
+            role: Role::Manager,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    for company in companies {
+        identity::add_company_member(&world.handle, company, &person.id).await?;
+    }
+    let grant = identity::sign_in(&world.handle, &email, "a long enough password").await?;
+    let open = async || Ctx::open(&world._db, &Store::in_memory(), "acme", &grant.token).await;
+    let session = open()
+        .await?
+        .principal()
+        .session
+        .clone()
+        .expect("a session");
+    identity::set_current_company(&world.handle, &session, &person.id, companies[0]).await?;
+    open().await
+}
+
+async fn texts(world: &World, sql: &str) -> Result<Vec<String>> {
+    let mut found = world.handle.conn().query(sql).await?;
+    Ok(found.take(0)?)
+}
+
+/// What an order asks for hangs from a warehouse of its own company, and its
+/// transfers follow that warehouse's steps: for a seller of south alone, and
+/// for one of both who has the first company open.
+#[tokio::test]
+async fn an_order_s_demand_hangs_from_its_own_company_s_warehouse() -> Result<()> {
+    let world = world().await?;
+    world
+        .handle
+        .conn()
+        .query("CREATE type::record('company', 'south') SET name = 'South'")
+        .await?
+        .check()?;
+    let south = seller_of(&world, &["south"]).await?;
+    let both = seller_of(&world, &["the", "south"]).await?;
+    routes::set_supply(&world.handle, "BASE", "purchase").await?;
+
+    let hung = "SELECT VALUE warehouse.code FROM stock_procurement";
+    let depot = serde_json::json!({ "code": "SOUTH", "name": "South depot" });
+    xlarge_module_stock::warehouses::add_warehouse(
+        south.handle(),
+        serde_json::from_value(depot).expect("a warehouse"),
+    )
+    .await?;
+    // Ana depo ships in three steps, south in two.
+    routes::set_flow(&world.handle, "ANA", 1, 3, false).await?;
+    routes::set_flow(south.handle(), "SOUTH", 1, 2, false).await?;
+    for (confirming, name) in [(&south, "south"), (&both, "both")] {
+        let id = sold_by(&world, &south, &[("ACID", "3"), ("BASE", "2")]).await?;
+        assert!(routes::after_confirm(confirming.handle(), &id).await?);
+        let asked = routes::procurements_of(south.handle(), &id).await?;
+        assert_eq!(asked.len(), 1, "{name}");
+        let opened = routes::pickings_of(south.handle(), &id).await?;
+        assert_eq!(opened.len(), 2, "{name}: {opened:?}");
+    }
+    assert_eq!(texts(&world, hung).await?, ["SOUTH", "SOUTH"]);
+    // The first company's own order is as it was.
+    let id = sold_by(&world, &both, &[("ACID", "1"), ("BASE", "1")]).await?;
+    assert!(routes::after_confirm(both.handle(), &id).await?);
+    assert_eq!(routes::pickings_of(both.handle(), &id).await?.len(), 3);
+    let own = format!("{hung} WHERE origin = '{id}'");
+    assert_eq!(texts(&world, &own).await?, ["ANA"]);
+    // Both companies' first orders have one number, and their transfers do not.
+    let codes = "SELECT VALUE code FROM stock_picking ORDER BY code";
+    let codes = texts(&world, codes).await?;
+    assert_eq!(
+        codes
+            .iter()
+            .filter(|code| code.starts_with("SOUTH/"))
+            .count(),
+        4
+    );
+    assert_eq!(codes.len(), 7, "{codes:?}");
+    Ok(())
+}
+
+/// A company with no warehouse has nowhere to hang a demand from, whoever
+/// confirms: it is said, and nothing hangs from the first company's.
+#[tokio::test]
+async fn an_order_of_a_company_with_no_warehouse_says_so() -> Result<()> {
+    let world = world().await?;
+    world
+        .handle
+        .conn()
+        .query("CREATE type::record('company', 'south') SET name = 'South'")
+        .await?
+        .check()?;
+    let south = seller_of(&world, &["south"]).await?;
+    let both = seller_of(&world, &["the", "south"]).await?;
+    routes::set_supply(&world.handle, "BASE", "purchase").await?;
+    for confirming in [&both, &south] {
+        let id = sold_by(&world, &south, &[("BASE", "2")]).await?;
+        assert!(!routes::after_confirm(confirming.handle(), &id).await?);
+        let hung = "SELECT VALUE warehouse.code FROM stock_procurement";
+        assert!(texts(&world, hung).await?.is_empty());
+        // What asks for nothing has nothing to say.
+        let id = sold_by(&world, &south, &[("ACID", "2")]).await?;
+        assert!(routes::after_confirm(confirming.handle(), &id).await?);
+    }
+    Ok(())
+}
+
+/// What the supplier ships for south's order is traced as south's.
+#[tokio::test]
+async fn a_dropship_is_traced_in_its_order_s_company() -> Result<()> {
+    let world = world().await?;
+    world
+        .handle
+        .conn()
+        .query("CREATE type::record('company', 'south') SET name = 'South'")
+        .await?
+        .check()?;
+    let south = seller_of(&world, &["south"]).await?;
+    let both = seller_of(&world, &["the", "south"]).await?;
+    for confirming in [&south, &both] {
+        // The supplier ships every line of a draft from here on.
+        world
+            .handle
+            .conn()
+            .query("DEFINE FIELD OVERWRITE dropship ON sales_order_line TYPE bool VALUE true")
+            .await?
+            .check()?;
+        let id = sold_by(&world, &south, &[("ACID", "3")]).await?;
+        routes::trace_dropship(confirming.handle(), "2026-10-02", &id).await?;
+        routes::trace_dropship(confirming.handle(), "2026-10-02", &id).await?;
+    }
+    let traced = "SELECT VALUE record::id(company) FROM stock_move WHERE reason = 'dropship'";
+    assert_eq!(texts(&world, traced).await?, ["south"; 4]);
     Ok(())
 }

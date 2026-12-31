@@ -45,12 +45,12 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: true,
-            summary: "Everybody who may sign in, to own a lead or an activity",
+            summary: "The people who may own a lead or an activity: those of its company",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let page: Page = read(input)?;
-                    out(&pipeline::people(ctx.handle(), &page).await?)
+                    let page: Page = read(input.clone())?;
+                    out(&pipeline::people(ctx.handle(), &page, read(input)?).await?)
                 })
             },
         },

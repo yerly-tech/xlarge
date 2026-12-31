@@ -16,8 +16,8 @@ use crate::model::{
 };
 
 use super::{
-    HOURS_FIELDS, PROJECT_FIELDS, TASK_FIELDS, UPDATE_STATES, a_customer, a_day, a_service, person,
-    stale, today, visible_hours,
+    HOURS_FIELDS, PROJECT_FIELDS, TASK_FIELDS, UPDATE_STATES, a_customer, a_day, a_service,
+    a_worker, stale, today, visible_hours,
 };
 
 pub async fn project_row(handle: &Handle, id: &str) -> Result<ProjectRow> {
@@ -465,14 +465,14 @@ pub async fn create(ctx: &Ctx, input: NewProject) -> Result<ProjectRow> {
     if let Some(service) = &service {
         a_service(handle, service).await?;
     }
+    let company_id = company::write_company(handle, None)?;
     let manager = match tidy(input.manager) {
-        Some(email) => person(handle, &email, "manager").await?,
+        Some(email) => a_worker(handle, &email, "manager", &company_id).await?,
         None => ctx.principal().user.clone(),
     };
     if input.rate.is_some_and(|rate| rate < Decimal::ZERO) {
         return Err(AppError::new("project.bad_rate").on_field("rate"));
     }
-    let company_id = company::write_company(handle, None)?;
     let id = ids::new_id();
     handle
         .guarded(
@@ -516,7 +516,9 @@ pub async fn update(ctx: &Ctx, change: ProjectChange) -> Result<ProjectRow> {
         a_service(handle, service).await?;
     }
     let manager = match change.manager.map(tidy) {
-        Some(Some(email)) => Some(Some(person(handle, &email, "manager").await?)),
+        Some(Some(email)) => Some(Some(
+            a_worker(handle, &email, "manager", &found.company).await?,
+        )),
         Some(None) => Some(None),
         None => None,
     };

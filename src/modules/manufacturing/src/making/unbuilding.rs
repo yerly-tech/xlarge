@@ -20,7 +20,10 @@ const UNBUILD_FIELDS: &str = "record::id(id) AS id, code, record::id(order) AS o
 /// component, or the same component twice, are refused: there is nothing
 /// to guess with.
 async fn components_back(handle: &Handle, order: &OrderRow) -> Result<Vec<Returned>> {
-    let used = xlarge_module_stock::published::used_under(handle, &order.code).await?;
+    // Another company's order may have the same number: its batches are not
+    // this one's.
+    let own = handle.only_in(&order.company)?;
+    let used = xlarge_module_stock::published::used_under(&own, &order.code).await?;
     let mut lots_of: HashMap<String, Vec<String>> = HashMap::new();
     for lot in used {
         lots_of
@@ -110,7 +113,9 @@ pub(super) async fn unbuildable(handle: &Handle, order: &OrderRow) -> Result<Dec
 pub async fn unbuild(ctx: &Ctx, at: At) -> Result<Unbuild> {
     let handle = ctx.handle();
     let order = order_row(handle, &at.id).await?;
-    company::write_company(handle, Some(&order.company))?;
+    // The goods move in the order's company, whichever one the person has open.
+    let company = company::write_company(handle, Some(&order.company))?;
+    let handle = &handle.working_in(&company)?;
     if order.version != at.version {
         return Err(stale(&at.id));
     }
@@ -255,6 +260,7 @@ pub async fn unbuild(ctx: &Ctx, at: At) -> Result<Unbuild> {
         .bind("books_day", &day)
         .bind("books_reference", &code)
         .bind("books_partner", Option::<String>::None)
+        .bind("books_company", &order.company)
         .bind("books_amount", conversion.to_string())
         .run()
         .await

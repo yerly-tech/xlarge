@@ -3237,7 +3237,7 @@ async fn a_dropship_is_bought_once_and_billed_to_the_cost_of_goods() -> Result<(
     let today = world.buyer.today().to_string();
     let before = order_count(&world.handle).await?;
     assert!(
-        published::raise_dropship(&world.buyer, "ACID", d("2"), "sale-1")
+        published::raise_dropship(&world.buyer, "ACID", d("2"), "sale-1", None)
             .await?
             .is_none()
     );
@@ -3257,7 +3257,7 @@ async fn a_dropship_is_bought_once_and_billed_to_the_cost_of_goods() -> Result<(
         },
     )
     .await?;
-    let code = published::raise_dropship(&world.buyer, "ACID", d("2"), "sale-1")
+    let code = published::raise_dropship(&world.buyer, "ACID", d("2"), "sale-1", None)
         .await?
         .expect("one supplier");
     let mut response = world
@@ -3302,7 +3302,7 @@ async fn a_dropship_is_bought_once_and_billed_to_the_cost_of_goods() -> Result<(
     .await?;
     let held = order_count(&world.handle).await?;
     assert!(
-        published::raise_dropship(&world.buyer, "ACID", d("2"), "sale-2")
+        published::raise_dropship(&world.buyer, "ACID", d("2"), "sale-2", None)
             .await?
             .is_none()
     );
@@ -4145,7 +4145,7 @@ async fn priced_by_one_supplier(world: &World) -> Result<()> {
 /// A dropship of two kilograms for one sale: its order's id.
 async fn a_dropship(world: &World, sale: &str) -> Result<String> {
     let code =
-        xlarge_module_purchase::published::raise_dropship(&world.buyer, "ACID", d("2"), sale)
+        xlarge_module_purchase::published::raise_dropship(&world.buyer, "ACID", d("2"), sale, None)
             .await?
             .expect("one supplier");
     let mut response = world

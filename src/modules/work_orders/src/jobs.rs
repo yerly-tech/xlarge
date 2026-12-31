@@ -187,35 +187,18 @@ pub async fn list(ctx: &Ctx, filter: JobFilter) -> Result<Listing<Listed>> {
     })
 }
 
-/// A person, by the address they sign in with or by their account's id, in
-/// this workspace and able to sign in (768).
-async fn person(handle: &Handle, named: &str) -> Result<String> {
-    let named = named.trim().trim_start_matches("app_user:");
-    let found = if named.contains('@') {
-        xlarge_platform::identity::get_user(handle, named).await
-    } else {
-        xlarge_platform::identity::get_by_id(handle, named).await
-    };
-    match found {
-        Ok(user) if user.state != "deleted" => {
-            let scope = handle.company_scope();
-            if scope.restricted {
-                let companies = xlarge_platform::identity::companies_of(handle, &user.id).await?;
-                if !companies
-                    .iter()
-                    .any(|company| scope.companies.contains(company))
-                {
-                    return Err(AppError::not_found("work_orders.no_such_person")
-                        .with("person", named)
-                        .on_field("person"));
-                }
-            }
-            Ok(user.id)
-        }
-        _ => Err(AppError::not_found("work_orders.no_such_person")
-            .with("person", named)
-            .on_field("person")),
-    }
+/// A person who may be given a job of this company, by the address they sign
+/// in with or by their account's id, in this workspace and able to sign in
+/// (768).
+async fn person(handle: &Handle, named: &str, company: &str) -> Result<String> {
+    xlarge_platform::identity::person_for_work(handle, named, company)
+        .await
+        .map(|user| user.id)
+        .map_err(|_| {
+            AppError::not_found("work_orders.no_such_person")
+                .with("person", named.trim())
+                .on_field("person")
+        })
 }
 
 fn one_of(value: &str, allowed: &[&str], code: &str, field: &str) -> Result<()> {
@@ -250,16 +233,20 @@ async fn the_series(handle: &Handle, key: &str) -> Result<()> {
     .map(|_| ())
 }
 
-/// The instrument a job names, by its code or its id, where the workspace has
-/// equipment.
-pub(crate) async fn an_instrument(ctx: &Ctx, named: Option<String>) -> Result<Option<String>> {
+/// The instrument a job names, by its code or its id, in the job's own company,
+/// where the workspace has equipment.
+pub(crate) async fn an_instrument(
+    ctx: &Ctx,
+    named: Option<String>,
+    company: &str,
+) -> Result<Option<String>> {
     let Some(named) = tidy(named) else {
         return Ok(None);
     };
     if !ctx.workspace_has("equipment") {
         return Err(AppError::new("work_orders.no_instruments").on_field("instrument"));
     }
-    let handle = ctx.handle();
+    let handle = &ctx.handle().only_in(company)?;
     let found = match xlarge_module_equipment::published::by_code(handle, &named).await? {
         Some(found) => Some(found),
         None => xlarge_module_equipment::published::by_id(handle, &named).await?,
@@ -290,12 +277,13 @@ where
         "priority",
     )?;
     let due_on = a_day(input.due_on)?;
+    let company_id = company::write_company(handle, None)?;
     let mut people = Vec::new();
     for named in input.person.into_iter().chain(input.people) {
         if named.trim().is_empty() {
             continue;
         }
-        let id = person(handle, &named).await?;
+        let id = person(handle, &named, &company_id).await?;
         if !people.contains(&id) {
             people.push(id);
         }
@@ -303,8 +291,7 @@ where
     if people.len() > 20 {
         return Err(AppError::new("work_orders.too_many_people").on_field("people"));
     }
-    let company_id = company::write_company(handle, None)?;
-    let instrument = an_instrument(ctx, input.instrument).await?;
+    let instrument = an_instrument(ctx, input.instrument, &company_id).await?;
     let series_key = company::series_key(SERIES, &company_id);
     the_series(handle, &series_key).await?;
     let period = series::period_now(handle, &series_key, ctx.timezone()).await?;
@@ -364,7 +351,7 @@ pub async fn update(ctx: &Ctx, change: JobChange) -> Result<Job> {
         None => None,
     };
     let instrument = match change.instrument.clone() {
-        Some(named) => Some(an_instrument(ctx, named).await?),
+        Some(named) => Some(an_instrument(ctx, named, &was.company).await?),
         None => None,
     };
     handle
@@ -421,7 +408,7 @@ pub async fn give(ctx: &Ctx, input: Giving) -> Result<Job> {
         return Err(AppError::forbidden("work_orders.not_yours"));
     }
     final_or_now(&was)?;
-    let to = person(handle, &input.person).await?;
+    let to = person(handle, &input.person, &was.company).await?;
     if was.people.iter().any(|person| person.id == to) {
         return Err(AppError::new("work_orders.already_given").on_field("person"));
     }
@@ -451,10 +438,15 @@ pub async fn take_off(ctx: &Ctx, input: Giving) -> Result<Job> {
         return Err(AppError::forbidden("work_orders.not_yours"));
     }
     final_or_now(&was)?;
-    let off = person(handle, &input.person).await?;
-    if !was.people.iter().any(|person| person.id == off) {
-        return Err(AppError::new("work_orders.not_given").on_field("person"));
-    }
+    // Found among those who have it: one who has left the company still comes
+    // off its job.
+    let named = input.person.trim().trim_start_matches("app_user:");
+    let off = was
+        .people
+        .iter()
+        .find(|person| person.id == named || person.email.eq_ignore_ascii_case(named))
+        .map(|person| person.id.clone())
+        .ok_or_else(|| AppError::new("work_orders.not_given").on_field("person"))?;
     people_at(
         ctx,
         &input.id,
@@ -733,9 +725,19 @@ pub async fn figures(ctx: &Ctx) -> Result<Figures> {
     })
 }
 
-/// Everybody who may sign in, for a job's picker of people.
-pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<crate::model::Pickable>> {
-    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
+/// Who may be given a job, for a picker: the people of the job's company, or
+/// of the one being worked in while a job is written.
+pub async fn people(
+    handle: &Handle,
+    page: &Page,
+    work: xlarge_platform::identity::WorkOf,
+) -> Result<Listing<crate::model::Pickable>> {
+    let company = match work.id {
+        Some(id) if company::several(handle) => Some(row(handle, &id).await?.company),
+        _ => None,
+    };
+    let listing =
+        xlarge_platform::identity::people_for_work_in(handle, page, company.as_deref()).await?;
     Ok(Listing {
         rows: listing
             .rows
@@ -751,7 +753,7 @@ pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<crate::model
 
 /// A nonconformity, an incident or a complaint named as answered by this job,
 /// chosen on the job's screen and written by quality on its own record
-/// (spec 110), where the workspace has quality.
+/// (spec 110), where the workspace has quality: one of the job's own company.
 pub async fn link(ctx: &Ctx, linking: crate::model::Linking) -> Result<Job> {
     let job_row = row(ctx.handle(), &linking.id).await?;
     final_or_now(&job_row)?;
@@ -767,7 +769,9 @@ pub async fn link(ctx: &Ctx, linking: crate::model::Linking) -> Result<Job> {
     let [record] = named.as_slice() else {
         return Err(AppError::new("work_orders.name_one_record"));
     };
-    xlarge_module_quality::published::name_work_order(ctx.handle(), record, Some(&job_row.id))
+    // A record of the job's own company: another's is as not there.
+    let handle = ctx.handle().only_in(&job_row.company)?;
+    xlarge_module_quality::published::name_work_order(&handle, record, Some(&job_row.id))
         .await?
         .ok_or_else(|| AppError::not_found("work_orders.no_such_record"))?;
     job(ctx, &linking.id).await

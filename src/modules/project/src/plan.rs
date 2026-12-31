@@ -447,7 +447,7 @@ pub async fn set_assignees(
     }
     let mut people = Vec::new();
     for email in input.assignees {
-        let id = work::person_id(handle, &email, "assignees").await?;
+        let id = work::a_worker(handle, &email, "assignees", &task.company).await?;
         if !people.contains(&id) {
             people.push(id);
         }

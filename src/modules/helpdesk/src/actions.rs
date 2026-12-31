@@ -197,12 +197,12 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: true,
-            summary: "Everybody who may sign in, to give a ticket to",
+            summary: "The people a ticket may be given to: those of its company",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let page: Page = read(input)?;
-                    out(&desk::people(ctx.handle(), &page).await?)
+                    let page: Page = read(input.clone())?;
+                    out(&desk::people(ctx.handle(), &page, read(input)?).await?)
                 })
             },
         },

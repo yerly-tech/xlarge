@@ -92,6 +92,7 @@ async fn every_list_action_hands_out_a_page_and_a_way_to_the_next() {
                 rule: None,
                 about: None,
                 sender: None,
+                company: None,
             },
         )
         .await

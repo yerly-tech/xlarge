@@ -355,7 +355,7 @@ async fn wait(handle: &Handle, mail: &Mail, until: DateTime<Utc>) -> Result<()> 
     .await
 }
 
-/// The owner, told once about a mail given up.
+/// The owner in the mail's company, told once about a mail given up.
 async fn tell_the_owner(handle: &Handle, mail: &Mail) -> Result<()> {
     crate::notify::raise(
         handle,
@@ -366,6 +366,7 @@ async fn tell_the_owner(handle: &Handle, mail: &Mail) -> Result<()> {
         .at(crate::notify::Level::Warning)
         .with(serde_json::json!({ "subject": mail.subject }))
         .pointing_at("screen:mail.list")
+        .in_company(mail.company.clone())
         .once_about("mail.given_up", mail.id.clone()),
     )
     .await?;

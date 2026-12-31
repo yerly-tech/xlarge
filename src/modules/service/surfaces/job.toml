@@ -11,6 +11,13 @@ about = "id"
 action = "service.job"
 key = "job"
 
+# The people the job may be given to: those of its company.
+[[reads]]
+action = "service.people"
+key = "service.people"
+about = "id"
+page_size = 200
+
 [[components]]
 id = "root"
 type = "Card"

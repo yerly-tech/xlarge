@@ -29,6 +29,7 @@ knowledge base, drafted and published with every published text kept.
   that company. Articles, revisions, settings and due hours are per company.
   Existing rows migrate to `company:the`. A person sees and changes only the
   companies their session allows; a ticket and article must share a company.
+  A ticket is given to somebody of its company.
 - A ticket's due day is today plus the whole days of the company's hours
   for its priority; solving and closing stamp the day, which a reopening
   counts from (14 days unless the owner says otherwise). A customer's message
@@ -38,8 +39,8 @@ knowledge base, drafted and published with every published text kept.
   customer's tickets alone, in the company carried by the portal link;
   another customer's or company's ticket is as not there. They never show an
   internal note, who wrote a message or whom a ticket is given to. A
-  customer's message and reopening tell the person it is given to, or the
-  managers while it is nobody's. The client sends spec 032's
+  customer's message and reopening tell the person it is given to, or its
+  company's managers while it is nobody's. The client sends spec 032's
   `Idempotency-Key` on the open, so one repeated submit does not mint a
   second `DST-` number.
 - An article's draft is edited without touching what was published;

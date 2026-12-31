@@ -12,6 +12,13 @@ about = "id"
 action = "work_orders.get"
 key = "job"
 
+# The people the job may be given to: those of its company.
+[[reads]]
+action = "work_orders.people"
+key = "work_orders.people"
+about = "id"
+page_size = 200
+
 [[components]]
 id = "root"
 type = "Card"

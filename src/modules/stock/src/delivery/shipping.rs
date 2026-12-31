@@ -1,7 +1,6 @@
 //! Writing a delivery note, reading it back, and the actions that reach them.
 
 use super::*;
-use crate::PLACE_AND;
 
 /// The series, made the first time a note is written.
 async fn the_series(handle: &Handle) -> Result<()> {
@@ -142,14 +141,15 @@ async fn ship(
     // sales publishes, not a caller's text.
     #[allow(non_snake_case)]
     let ORDER_CONFIRMED = xlarge_module_sales::published::order_confirmed_statement();
+    let to = crate::actions::first_outside(handle, "customer")
+        .await?
+        .ok_or_else(|| AppError::new("stock.no_customer_place"))?;
     let (open, companies) = company::bound(handle);
     let writer = company::write_company(handle, None)?;
     let restricted = handle.company_scope().restricted;
     handle
         .guarded(format!(
-            "LET $to = (SELECT VALUE id FROM stock_location
-                        WHERE kind = 'customer' AND archived = false{PLACE_AND}
-                        ORDER BY code LIMIT 1)[0];
+            "LET $to = (SELECT VALUE id FROM stock_location WHERE code = $to_code LIMIT 1)[0];
              IF $to = NONE {{ THROW '{{\"code\":\"stock.no_customer_place\"}}' }};
              -- Cancelled since it was read: no note, and no number.
              {ORDER_CONFIRMED}
@@ -232,9 +232,11 @@ async fn ship(
              {books};"
         ))
         .bind("id", id.clone())
+        .bind("to_code", to)
         .bind("books_kind", books::kind::DELIVERY_COST)
         .bind("books_day", ctx.today().to_string())
         .bind("books_partner", Some(order.partner.clone()))
+        .bind("books_company", order.company.clone())
         .bind("order", order.id.clone())
         .bind("xl_open", open)
         .bind("xl_companies", companies)

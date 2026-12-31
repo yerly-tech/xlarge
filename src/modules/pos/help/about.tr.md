@@ -9,7 +9,7 @@ asks = ["kasada satış yapmak", "nakit ve kart almak", "satış yanlış oldu, 
 Tezgâh satışı tek adımda yapılır: müşterinin aldıklarını eklersiniz, ödemeyi alırsınız; mal kasanın rafından çıkar, defterlere gelir, KDV, nakit ve kart yazılır.
 
 ## Nasıl yapılır
-1. Bir kez, yönetici **Ticari** altında **Kasalar**'dan bir kasa ekler: adı ve sattığı raf.
+1. Bir kez, yönetici **Ticari** altında **Kasalar**'dan bir kasa ekler: adı ve sattığı raf; raf, çalıştığınız şirketin olmalıdır.
 2. **Tezgâh satışları**'nda kasanın oturumu kapalıysa **Oturumu aç**'a tıklayın. Açık oturumu olmayan etkin bir kasa seçip **Açılış nakdi**'ni girin.
 3. **Satış başlat**'a tıklayıp açık oturumu olan etkin bir kasa seçin. Müşteri seçmek isteğe bağlıdır. Yalnızca tedarikçi olanlar dahil listedeki her cari seçilebilir.
 4. Her ürünün kodunu yazın ya da okutun, miktarını girin ve **Ekle**'ye tıklayın. Fiyat ürünün liste fiyatıdır.

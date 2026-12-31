@@ -59,7 +59,7 @@
 "pos.example.card" = "160"
 "pos.stale" = "Bu satışı önce başka biri değiştirdi. Yeniden açın."
 "pos.no_such_till" = "Böyle bir kasa yok."
-"pos.no_such_shelf" = "Bu kodla bir raf yok."
+"pos.no_such_shelf" = "Bu şirkette bu kodla bir raf yok."
 "pos.till_taken" = "Bu adla bir kasa zaten var."
 "pos.till_closed" = "Bu kasa kapalı."
 "pos.no_such_partner" = "Böyle bir müşteri yok."

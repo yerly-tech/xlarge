@@ -18,7 +18,8 @@ one listed on it.
 
 - A job belongs to its creator's company and uses that company's number series.
   Lists, calendars, figures, published reads and linked people or instruments
-  stay inside that boundary (spec 199).
+  stay inside that boundary (spec 199). The people given a job, the instrument
+  it names and the quality record it is linked to are of the job's company.
 - A job moves open → in progress → waiting → closed, waiting back to in
   progress, or to cancelled from any state but closed; any other move is
   refused (`work_orders.not_now`).

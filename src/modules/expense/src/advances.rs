@@ -174,25 +174,16 @@ pub async fn grant(ctx: &Ctx, input: NewAdvance) -> Result<Advance> {
     if input.amount <= Decimal::ZERO {
         return Err(AppError::new("expense.amount_positive").on_field("amount"));
     }
-    let person = if input.person.contains('@') {
-        xlarge_platform::identity::get_user(handle, input.person.trim())
-            .await
-            .map(|user| user.id)
-            .map_err(|_| {
-                AppError::not_found("expense.no_such_person")
-                    .with("person", &input.person)
-                    .on_field("person")
-            })?
-    } else {
-        xlarge_platform::identity::get_by_id(handle, input.person.trim())
-            .await
-            .map(|user| user.id)
-            .map_err(|_| {
-                AppError::not_found("expense.no_such_person")
-                    .with("person", &input.person)
-                    .on_field("person")
-            })?
-    };
+    // Somebody of the advance's own company: another's would not see it.
+    let company = company::write_company(handle, None)?;
+    let person = xlarge_platform::identity::person_for_work(handle, &input.person, &company)
+        .await
+        .map(|user| user.id)
+        .map_err(|_| {
+            AppError::not_found("expense.no_such_person")
+                .with("person", &input.person)
+                .on_field("person")
+        })?;
     let day = match tidy(input.day) {
         Some(day) => chrono::NaiveDate::parse_from_str(day.trim(), "%Y-%m-%d")
             .map(|_| day.trim().to_string())
@@ -208,7 +199,6 @@ pub async fn grant(ctx: &Ctx, input: NewAdvance) -> Result<Advance> {
         .base_currency;
     let id = ids::new_id();
     let code = format!("ADV-{}-{}", &day[..4], id[..8].to_ascii_uppercase());
-    let company = company::write_company(handle, None)?;
     handle
         .guarded(
             "CREATE type::record('expense_advance', $id) SET code = $code,

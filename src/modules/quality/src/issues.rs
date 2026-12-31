@@ -36,7 +36,8 @@ const CHECK_FIELDS: &str = "record::id(id) AS id, record::id(point) AS point, \
      { LET $check = $this.id; \
          (SELECT VALUE number FROM nonconformity WHERE from_check = $check)[0] } AS nonconformity";
 
-const NONCONFORMITY_FIELDS: &str = "record::id(id) AS id, number, title, description, source, \
+const NONCONFORMITY_FIELDS: &str = "record::id(id) AS id, \
+     record::id(company ?? type::record('company', 'the')) AS company, number, title, description, source, \
      severity, state, IF owner = NONE THEN NONE ELSE owner.email END AS owner, \
      IF from_check = NONE THEN NONE ELSE record::id(from_check) END AS from_check, \
      from_result, \
@@ -445,7 +446,7 @@ pub async fn update_nonconformity(ctx: &Ctx, change: NonconformityChange) -> Res
     };
     let owner = match change.owner.clone().map(tidy) {
         Some(Some(email)) => Some(Some(
-            xlarge_platform::identity::get_user(handle, &email)
+            xlarge_platform::identity::person_for_work(handle, &email, &found.row.company)
                 .await
                 .map_err(|_| {
                     AppError::not_found("quality.no_such_person")
@@ -572,10 +573,35 @@ pub async fn close_nonconformity(ctx: &Ctx, input: Closing) -> Result<Nonconform
     .await
 }
 
-/// Everybody who may sign in, for a picker.
-pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<crate::model::Person>> {
-    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
-    Ok(Listing {
+/// Who may own a nonconformity, for a picker: the people of its company, or
+/// with none named, of the one being worked in.
+pub async fn people(
+    handle: &Handle,
+    page: &Page,
+    work: xlarge_platform::identity::WorkOf,
+) -> Result<Listing<crate::model::Person>> {
+    let company = match work.id {
+        Some(id) if company::several(handle) => Some(nonconformity(handle, &id).await?.row.company),
+        _ => None,
+    };
+    let listing =
+        xlarge_platform::identity::people_for_work_in(handle, page, company.as_deref()).await?;
+    Ok(offered(listing))
+}
+
+/// Who may be given work on a record every company shares, for a picker:
+/// everybody the person asking shares a company with.
+pub async fn people_of_every_company(
+    handle: &Handle,
+    page: &Page,
+) -> Result<Listing<crate::model::Person>> {
+    Ok(offered(
+        xlarge_platform::identity::people_for_work(handle, page).await?,
+    ))
+}
+
+fn offered(listing: Listing<xlarge_platform::identity::User>) -> Listing<crate::model::Person> {
+    Listing {
         rows: listing
             .rows
             .into_iter()
@@ -585,11 +611,13 @@ pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<crate::model
             })
             .collect(),
         next_cursor: listing.next_cursor,
-    })
+    }
 }
 
 /// A laboratory result out of specification, from the laboratory's event:
-/// a major nonconformity, once per sample test.
+/// a major nonconformity, once per sample test, in the company of what was
+/// measured. The event names that company in `company`; one that names none
+/// is the workspace's first company's.
 pub async fn from_result(ctx: &Ctx, payload: &serde_json::Value) -> Result<()> {
     let handle = ctx.handle();
     let text = |field: &str| {
@@ -626,7 +654,7 @@ pub async fn from_result(ctx: &Ctx, payload: &serde_json::Value) -> Result<()> {
         .flatten()
         .collect::<Vec<_>>()
         .join(" · ");
-    let company = company::write_company(handle, None)?;
+    let company = company::write_company(handle, text("company").as_deref())?;
     let _one_at_a_time = series::hold(handle).await;
     let take = numbered(
         handle,

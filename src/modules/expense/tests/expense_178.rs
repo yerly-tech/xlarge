@@ -645,6 +645,23 @@ async fn a_person_in_one_company_does_not_touch_anothers_advance() -> Result<()>
     let grant = identity::sign_in(&handle, "lee@south.example", "a long enough password").await?;
     let south = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
 
+    // Nor is money of the first company given to somebody of south alone.
+    let refused = advances::grant(
+        &manager,
+        NewAdvance {
+            person: "lee@south.example".into(),
+            amount: d("10"),
+            day: None,
+            account: None,
+            note: None,
+        },
+    )
+    .await;
+    assert_eq!(
+        refused.expect_err("somebody of another company").code,
+        "expense.no_such_person"
+    );
+
     let hidden = advances::row(south.handle(), &advance.id).await;
     assert_eq!(
         hidden.expect_err("south does not open the advance").code,
@@ -836,5 +853,58 @@ async fn expense_lines_wait_for_the_claim_link() -> Result<()> {
     );
     let after = xlarge_module_sales::orders::get(&manager, &open.row.id).await?;
     assert_eq!(after.lines.len(), open.lines.len() + 1);
+    Ok(())
+}
+
+/// An approved claim goes onto an open order of its own company, and where
+/// that company has none, onto an invoice draft of it: another company's open
+/// order to the same customer is not a target.
+#[tokio::test]
+async fn a_claim_is_re_invoiced_in_its_own_company() -> Result<()> {
+    let db = Db::in_memory().await?;
+    let handle = selling(&db, "acme").await?;
+    let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
+    let ada = signed_in(&db, &handle, "acme", "ada@example.com", Role::Operator).await?;
+    let partner = customer(&handle, "Ankara Ltd").await?;
+    reinvoice_product(&manager, "REINV").await?;
+    let first = approved(&ada, &manager, "1200").await?;
+    assert_eq!(first.listed.row.company, "the");
+
+    let session = manager.principal().session.clone().expect("a session");
+    identity::add_company(
+        &handle,
+        Some(&session),
+        manager.actor(),
+        &["the".to_string()],
+        Some("the"),
+        "south",
+        "South",
+    )
+    .await?;
+    let grant = identity::sign_in(&handle, "mia@example.com", "a long enough password").await?;
+    let home = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
+    let session = home.principal().session.clone().expect("a session");
+    identity::set_current_company(&handle, &session, manager.actor(), "south").await?;
+    let south = Ctx::open(&db, &Store::in_memory(), "acme", &grant.token).await?;
+    assert_eq!(south.current_company().as_deref(), Some("south"));
+    let open = confirmed_order(&south, &partner).await?;
+
+    let claim =
+        xlarge_module_expense::reinvoice::reinvoice(&south, asking(&first, &partner, None)).await?;
+    let advice = xlarge_module_expense::reinvoice::row(
+        &handle,
+        claim.listed.row.reinvoice.as_deref().expect("a re-invoice"),
+    )
+    .await?;
+    assert_eq!(advice.sales_order, None, "south's order took the line");
+    let mut found = handle
+        .conn()
+        .query("SELECT VALUE record::id(company) FROM type::record('invoice', $id)")
+        .bind(("id", advice.invoice.expect("a draft invoice")))
+        .await?;
+    let company: Option<String> = found.take(0)?;
+    assert_eq!(company.as_deref(), Some("the"));
+    let still = xlarge_module_sales::orders::get(&south, &open.row.id).await?;
+    assert_eq!(still.lines.len(), open.lines.len());
     Ok(())
 }

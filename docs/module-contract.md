@@ -175,6 +175,16 @@ private table is `PERMISSIONS NONE`. A company-tagged table carries
 actions may write it, as a payroll run. The schema test names a table with
 none of these, and a secret-shaped field whose table is missing from that set.
 
+A notice to a role about a company's record says which company
+(`Message::in_company`), and those of the role in that company read it, or the
+owner where the company has nobody who can; with none, everybody of the role
+does. One told to several roles is raised for `notify::roles_to_tell`, so the
+owner hears of it once where the company has none of them. A shipped alert rule says it by answering
+`company_id` in each row (`notify::ensure_company_rule`). Work on a record is
+given to people of the record's company: `identity::person_for_work` refuses
+anybody else, and a picker is filled by `identity::people_for_work_in`, asked
+by a `[[reads]]` about the screen's record whose `key` is the picker's `from`.
+
 ## The ten extension points
 
 A module may add to another module without editing it. These are the only ways,

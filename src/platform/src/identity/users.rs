@@ -508,6 +508,69 @@ pub async fn people_for_work(handle: &Handle, page: &Page) -> Result<Listing<Use
     people_page(handle, page, true, None).await
 }
 
+/// Whose work a picker of people is for: the record its screen is about, or
+/// none where a new record is being written.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct WorkOf {
+    #[serde(default)]
+    pub id: Option<String>,
+}
+
+/// [`people_for_work`] of one company: the record's, or with none the one
+/// being worked in, where a new record goes. A workspace with one company
+/// answers everybody, as `people_for_work` does.
+pub async fn people_for_work_in(
+    handle: &Handle,
+    page: &Page,
+    company: Option<&str>,
+) -> Result<Listing<User>> {
+    let company = company
+        .map(str::to_string)
+        .or_else(|| handle.company_scope().current);
+    match company {
+        Some(company) => people_for_work(&handle.only_in(&company)?, page).await,
+        None => people_for_work(handle, page).await,
+    }
+}
+
+/// True for a member of `$work_company`, and for anybody in a workspace with
+/// one company, which keeps no membership (`companies_of`).
+const OF_THE_WORK: &str = "(array::len(SELECT VALUE id FROM company LIMIT 2) < 2 \
+     OR id IN (SELECT VALUE user FROM company_member \
+         WHERE company = type::record('company', $work_company)))";
+
+/// A person named by address or by id who may be given work of `company`: the
+/// read of `get_user` and `get_by_id`, which answers a member of that company
+/// alone. Somebody of another company is not found, as one who is not there.
+pub async fn person_for_work(handle: &Handle, named: &str, company: &str) -> Result<User> {
+    let named = named.trim();
+    let mut response = if named.contains('@') {
+        handle
+            .conn()
+            .query(format!(
+                "SELECT {USER_FIELDS} FROM app_user
+                 WHERE email = $email AND state != 'deleted' AND {OF_THE_WORK}"
+            ))
+            .bind(("email", normalise_email(named)))
+    } else {
+        handle
+            .conn()
+            .query(format!(
+                "SELECT {USER_FIELDS} FROM type::record('app_user', $id)
+                 WHERE state != 'deleted' AND {OF_THE_WORK}"
+            ))
+            .bind(("id", named.trim_start_matches("app_user:").to_string()))
+    }
+    .bind(("work_company", company.to_string()))
+    .await
+    .map_err(AppError::from)?;
+    let found: Vec<User> = response.take(0).map_err(AppError::from)?;
+    found
+        .into_iter()
+        .next()
+        .ok_or_else(|| AppError::not_found("identity.user_not_found"))
+}
+
 pub(crate) async fn people_page(
     handle: &Handle,
     page: &Page,

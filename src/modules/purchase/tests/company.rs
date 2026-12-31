@@ -645,12 +645,13 @@ async fn the_books_name_the_orders_company() -> Result<()> {
     let order = orders::get(south.handle(), &order.row.id).await?;
     orders::submit(&south, at_of(&order)).await?;
     approve(&world, &manager, &order.row.id).await?;
+    south_depot(&south).await?;
     orders::receive(
         &poster,
         Receiving {
             id: order.lines[0].id.clone(),
             qty: d("1"),
-            place: "STOCK".into(),
+            place: "SOUTH-STOCK".into(),
             lot: None,
             produced_on: None,
             expires_on: None,
@@ -704,7 +705,7 @@ async fn the_books_name_the_orders_company() -> Result<()> {
         },
     )
     .await?;
-    let drop_code = published::raise_dropship(&south, "ACID", d("1"), "sale-south")
+    let drop_code = published::raise_dropship(&south, "ACID", d("1"), "sale-south", None)
         .await?
         .expect("one supplier price");
     let drop_id = order_id(&world.handle, &drop_code).await?;
@@ -1704,5 +1705,156 @@ async fn a_material_request_from_before_is_given_its_company_once() -> Result<()
     run("UPDATE _schema_version:purchase SET fingerprint = NONE").await?;
     xlarge_module_purchase::migrate(&world.handle).await?;
     assert_eq!(kept().await?, given, "a second start gave them again");
+    Ok(())
+}
+
+/// South's own warehouse: its shelf is SOUTH-STOCK.
+async fn south_depot(south: &Ctx) -> Result<()> {
+    let depot = json!({ "code": "SOUTH", "name": "South depot" });
+    let depot = serde_json::from_value(depot).expect("a warehouse");
+    xlarge_module_stock::warehouses::add_warehouse(south.handle(), depot)
+        .await
+        .map(|_| ())
+}
+
+async fn texts(handle: &Handle, sql: &str) -> Result<Vec<String>> {
+    let mut found = handle.conn().query(sql).await?;
+    Ok(found.take(0)?)
+}
+
+/// South's approved order for two kilograms of acid.
+async fn south_order(
+    world: &crate::rules::World,
+    south: &Ctx,
+    manager: &Ctx,
+) -> Result<xlarge_module_purchase::model::Order> {
+    let order = json!({ "partner": world.supplier });
+    let order: NewOrder = serde_json::from_value(order).expect("an order");
+    let order = orders::create(south, order).await?;
+    let line = json!({ "id": order.row.id, "product": "ACID", "qty": "2", "unit": "KG",
+                       "unitPrice": "10", "vatCode": "KDV20A" });
+    orders::add_line(south, serde_json::from_value(line).expect("a line")).await?;
+    let order = orders::get(south.handle(), &order.row.id).await?;
+    orders::submit(south, at_of(&order)).await?;
+    approve(world, manager, &order.row.id).await?;
+    orders::get(south.handle(), &order.row.id).await
+}
+
+/// Goods arrive onto a shelf of their order's company and onto no other's,
+/// whoever receives them: somebody of both companies, or the server.
+#[tokio::test]
+async fn goods_arrive_onto_a_shelf_of_their_order_s_company() -> Result<()> {
+    let world = ready().await?;
+    let south = south_of(&world).await?;
+    south_depot(&south).await?;
+    let poster = in_company(&world, "buyer@example.com", "the").await?;
+    let manager = in_company(&world, "manager@example.com", "the").await?;
+    let server = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    let order = south_order(&world, &south, &manager).await?;
+    let onto = |place: &str| -> Receiving {
+        let goods = json!({ "id": order.lines[0].id, "qty": "1", "place": place });
+        serde_json::from_value(goods).expect("goods")
+    };
+    for who in [&poster, &server] {
+        let refused = orders::receive(who, onto("STOCK"))
+            .await
+            .expect_err("the first company's shelf");
+        assert_eq!(refused.code, "stock.shelf_of_another_company");
+        assert_eq!(refused.field.as_deref(), Some("place"));
+    }
+    let moved = "SELECT VALUE record::id(id) FROM stock_move";
+    assert!(texts(&world.handle, moved).await?.is_empty());
+    orders::receive(&poster, onto("SOUTH-STOCK")).await?;
+    orders::receive(&server, onto("SOUTH-STOCK")).await?;
+    let order = orders::get(south.handle(), &order.row.id).await?;
+    assert_eq!(order.row.state, "received");
+    // They go back from it the same way, with the first company open.
+    let receipt = texts(
+        &world.handle,
+        "SELECT VALUE record::id(id) FROM purchase_receipt",
+    )
+    .await?;
+    let back = json!({ "receipt": receipt[0], "qty": "1", "reason": "Broken seal",
+                       "supplierInvoiceNumber": "SUP-1", "supplierInvoiceDate": "2026-10-01" });
+    returns::send_back(&poster, serde_json::from_value(back).expect("a return")).await?;
+    for table in ["stock_move", "invoice"] {
+        let company = format!("SELECT VALUE record::id(company) FROM {table}");
+        let company = texts(&world.handle, &company).await?;
+        assert!(
+            company.iter().all(|one| one == "south"),
+            "{table}: {company:?}"
+        );
+    }
+    Ok(())
+}
+
+/// The invoice of goods sent back is the order's company's, whichever one the
+/// person has open: here for a receipt that lies on the first company's shelf.
+#[tokio::test]
+async fn a_return_s_invoice_is_the_order_s_company_s() -> Result<()> {
+    let world = ready().await?;
+    let south = south_of(&world).await?;
+    let poster = in_company(&world, "buyer@example.com", "the").await?;
+    let manager = in_company(&world, "manager@example.com", "the").await?;
+    let order = south_order(&world, &south, &manager).await?;
+    let goods = json!({ "sku": "ACID", "from": "SUPPLIER", "to": "STOCK", "qty": "2",
+                        "value": "20" });
+    xlarge_module_stock::actions::move_stock(
+        poster.handle(),
+        poster.actor(),
+        "receipt",
+        serde_json::from_value(goods).expect("a move"),
+        "2026-10-01",
+    )
+    .await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE purchase_receipt:lies_there SET qty = 2dec, value = 20dec, place = 'STOCK',
+                 order_line = type::record('purchase_order_line', $line),
+                 received_on = '2026-10-01', by = type::record('app_user', $by);",
+        )
+        .bind(("line", order.lines[0].id.clone()))
+        .bind(("by", poster.principal().user.clone()))
+        .await?
+        .check()?;
+    let back = json!({ "receipt": "lies_there", "qty": "1", "reason": "Broken seal",
+                       "supplierInvoiceNumber": "SUP-1", "supplierInvoiceDate": "2026-10-01" });
+    returns::send_back(&poster, serde_json::from_value(back).expect("a return")).await?;
+    let invoices = "SELECT VALUE record::id(company) FROM invoice";
+    assert_eq!(texts(&world.handle, invoices).await?, ["south"]);
+    Ok(())
+}
+
+/// A supplier's bill waits in its order's company, whoever holds it, so its
+/// number is held there once.
+#[tokio::test]
+async fn a_held_bill_waits_in_its_order_s_company() -> Result<()> {
+    use xlarge_module_purchase::bill_hold;
+    let world = ready().await?;
+    world
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2026-11-01T09:00:00Z").expect("a day"));
+    let supplier = xlarge_module_partners::actions::get(&world.handle, &world.supplier).await?;
+    let (id, version) = (&supplier.id, supplier.version);
+    xlarge_module_partners::actions::set_auto_post(&world.handle, id, version, true).await?;
+    let south = south_of(&world).await?;
+    let poster = in_company(&world, "buyer@example.com", "the").await?;
+    let order = json!({ "partner": world.supplier });
+    let order: NewOrder = serde_json::from_value(order).expect("an order");
+    let order = orders::create(&south, order).await?;
+    let bill = || -> NewSupplierInvoice {
+        let bill = json!({ "id": order.row.id, "number": "F-1", "day": "2026-12-01",
+                           "net": "100", "vat": "20" });
+        serde_json::from_value(bill).expect("a bill")
+    };
+    bill_hold::hold(&poster, bill()).await?;
+    let held = "SELECT VALUE record::id(company) FROM supplier_bill_draft";
+    assert_eq!(texts(&world.handle, held).await?, ["south"]);
+    for who in [&south, &poster] {
+        let again = bill_hold::hold(who, bill()).await.expect_err("held once");
+        assert_eq!(again.code, "purchase.bill_already_held");
+    }
     Ok(())
 }

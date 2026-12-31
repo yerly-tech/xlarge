@@ -527,7 +527,7 @@ pub async fn assign(ctx: &Ctx, input: Assigning) -> Result<Ticket> {
     company::write_company(handle, Some(&found.company))?;
     let assignee = match tidy(input.assignee) {
         Some(person) => Some(
-            xlarge_platform::identity::get_by_id(handle, &person)
+            xlarge_platform::identity::person_for_work(handle, &person, &found.company)
                 .await
                 .map_err(|_| AppError::not_found("helpdesk.no_such_person").on_field("assignee"))?
                 .id,
@@ -620,9 +620,19 @@ pub async fn link_article(ctx: &Ctx, input: Linking) -> Result<Ticket> {
     ticket(ctx, &found.id).await
 }
 
-/// Who may be given a ticket: everybody who may sign in.
-pub async fn people(handle: &Handle, page: &Page) -> Result<Listing<crate::model::Pickable>> {
-    let listing = xlarge_platform::identity::people_for_work(handle, page).await?;
+/// Who may be given a ticket: the people of its company, or with none named,
+/// of the one being worked in.
+pub async fn people(
+    handle: &Handle,
+    page: &Page,
+    work: xlarge_platform::identity::WorkOf,
+) -> Result<Listing<crate::model::Pickable>> {
+    let company = match work.id {
+        Some(id) if company::several(handle) => Some(row(handle, &id).await?.company),
+        _ => None,
+    };
+    let listing =
+        xlarge_platform::identity::people_for_work_in(handle, page, company.as_deref()).await?;
     Ok(Listing {
         rows: listing
             .rows
@@ -675,7 +685,7 @@ async fn told(handle: &Handle, message: xlarge_platform::notify::Message<'_>) {
 }
 
 /// Whom a customer's message tells: the person the ticket is given to, or
-/// the managers while it is nobody's.
+/// the managers of its company while it is nobody's.
 async fn tell_staff(handle: &Handle, row: &TicketRow, code: &'static str) {
     let to = match &row.assignee {
         Some(person) => xlarge_platform::notify::To::Person(person.clone()),
@@ -683,7 +693,8 @@ async fn tell_staff(handle: &Handle, row: &TicketRow, code: &'static str) {
     };
     let message = xlarge_platform::notify::Message::to(to, code)
         .with(serde_json::json!({ "code": row.code, "subject": row.title }))
-        .pointing_at("screen:helpdesk.tickets");
+        .pointing_at("screen:helpdesk.tickets")
+        .in_company(row.company.clone());
     told(handle, message).await;
 }
 

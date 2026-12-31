@@ -9,7 +9,7 @@ asks = ["an der Kasse verkaufen", "bar und mit Karte kassieren", "ein Verkauf wa
 Ein Tresenverkauf geschieht in einem Schritt: Sie fügen hinzu, was der Kunde kauft, nehmen die Zahlung an, und die Ware verlässt das Regal der Kasse, während die Bücher den Erlös, die Umsatzsteuer, das Bargeld und die Karte erfahren.
 
 ## So geht es
-1. Einmal fügt ein Manager unter **Kaufmännisch**, **Kassen** eine Kasse hinzu: ihren Namen und das Regal, aus dem sie verkauft.
+1. Einmal fügt ein Manager unter **Kaufmännisch**, **Kassen** eine Kasse hinzu: ihren Namen und das Regal, aus dem sie verkauft; es gehört dem Unternehmen, in dem Sie arbeiten.
 2. Ist die Kassensitzung geschlossen, klicken Sie unter **Tresenverkäufe** auf **Sitzung öffnen**. Wählen Sie eine aktive Kasse ohne offene Sitzung und geben Sie die **Anfangskasse** ein.
 3. Klicken Sie auf **Verkauf beginnen** und wählen Sie eine aktive Kasse mit offener Sitzung. Ein Kunde ist optional. Sie können jeden aufgeführten Partner wählen, auch reine Lieferanten.
 4. Tippen oder scannen Sie den Code jedes Produkts, seine Menge, und klicken Sie auf **Hinzufügen**. Der Preis ist der Listenpreis des Produkts.

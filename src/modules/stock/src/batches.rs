@@ -75,6 +75,7 @@ const PATH: &str = "array::join(array::filter([location.parent.parent.parent.cod
 
 pub async fn batch(handle: &Handle, id: &str, today: &str) -> Result<Batch> {
     let (open, companies) = company::bound(handle);
+    let bound_companies = companies.clone();
     let mut response = handle
         .company_read()
         .conn()
@@ -83,9 +84,6 @@ pub async fn batch(handle: &Handle, id: &str, today: &str) -> Result<Batch> {
              SELECT record::id(id) AS id, code, product.sku AS sku,
                     product.name AS product_name, produced_on, expires_on
                  FROM $lot;
-             SELECT {PATH} AS place, qty FROM stock_on_hand
-                 WHERE lot = $lot AND location.kind = 'internal' AND qty != 0dec
-                 ORDER BY place;
              SELECT <string> at AS at, what, note, fn::named(by) AS by FROM stock_lot_event
                  WHERE lot = $lot ORDER BY at;
              SELECT <string> at AS at, {PATH} AS place, qty, reason, reference
@@ -98,9 +96,24 @@ pub async fn batch(handle: &Handle, id: &str, today: &str) -> Result<Batch> {
         .map_err(AppError::from)?;
     let head: Option<Head> = response.take(1).map_err(AppError::from)?;
     let head = head.ok_or_else(|| AppError::not_found("stock.no_such_lot").on_field("id"))?;
-    let places: Vec<Lying> = response.take(2).map_err(AppError::from)?;
-    let events: Vec<Happened> = response.take(3).map_err(AppError::from)?;
-    let moves: Vec<Moved> = response.take(4).map_err(AppError::from)?;
+    let events: Vec<Happened> = response.take(2).map_err(AppError::from)?;
+    let moves: Vec<Moved> = response.take(3).map_err(AppError::from)?;
+    // A shelf is its warehouse's company, which only the editor can read
+    // (`SHELF_PAGE` says why).
+    let mut response = handle
+        .conn()
+        .query(format!(
+            "SELECT {PATH} AS place, qty FROM stock_on_hand
+             WHERE lot = type::record('stock_lot', $id) AND location.kind = 'internal'
+               AND qty != 0dec{SHELF_AND}
+             ORDER BY place"
+        ))
+        .bind(("id", id.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", bound_companies))
+        .await
+        .map_err(AppError::from)?;
+    let places: Vec<Lying> = response.take(0).map_err(AppError::from)?;
     let expired = head.expires_on.as_deref().is_some_and(|on| on < today);
     Ok(Batch {
         on_hand: places.iter().map(|lying| lying.qty).sum(),

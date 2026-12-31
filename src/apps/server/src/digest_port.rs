@@ -42,7 +42,10 @@ const COLLECTIONS: &str = "SELECT count() AS n FROM invoice_payment \
      AND ($xl_open = true OR record::id(invoice.company ?? type::record('company', 'the')) IN $xl_companies)";
 const OPEN_INVOICES: &str =
     "SELECT count() AS n FROM invoice WHERE state = 'issued' AND kind != 'return' AND owed > 0dec";
-const STOCK_ALERTS: &str = "SELECT count() AS n FROM notification WHERE string::starts_with(code, 'stock.alert') GROUP ALL";
+/// Those of the reader's companies, and those about no company.
+const STOCK_ALERTS: &str = "SELECT count() AS n FROM notification \
+     WHERE string::starts_with(code, 'stock.alert') \
+     AND (company = NONE OR $xl_open = true OR company IN $xl_companies) GROUP ALL";
 
 async fn count(ctx: &Ctx, since: &str, asked: Asked) -> Result<Figures> {
     let mut figures = Figures::default();
@@ -60,7 +63,7 @@ async fn count(ctx: &Ctx, since: &str, asked: Asked) -> Result<Figures> {
         let sql = format!("{OPEN_INVOICES}{READ_AND} GROUP ALL");
         // The invoice count is a company read. Stock alerts name a table
         // this session may not select (`PERMISSIONS NONE`), and stay on the
-        // editor connection. A notification has no company column.
+        // editor connection.
         figures.open_invoices = Some(counted_on(&ctx.handle().company_read(), &sql, None).await?);
     }
     if asked.stock_alerts {
@@ -343,7 +346,13 @@ mod tests {
                  UPDATE invoice:theirs SET state = 'issued', version += 1;
                  CREATE invoice_payment:theirs SET invoice = invoice:theirs,
                      paid_on = '2026-10-12', amount = 100.00dec, method = 'transfer',
-                     created_by = $ada;",
+                     created_by = $ada;
+                 CREATE notification SET role = 'manager', level = 'info',
+                     code = 'stock.alert.low', company = 'the';
+                 CREATE notification SET role = 'manager', level = 'info',
+                     code = 'stock.alert.low', company = 'subsidiary';
+                 CREATE notification SET role = 'manager', level = 'info',
+                     code = 'stock.alert.low';",
             )
             .bind(("ada", ada.id.clone()))
             .await?
@@ -357,13 +366,14 @@ mod tests {
                     sales: true,
                     collections: true,
                     open_invoices: true,
-                    stock_alerts: false,
+                    stock_alerts: true,
                 },
             )
             .await?;
         assert_eq!(theirs.sales, Some(2), "the machine sees both companies");
         assert_eq!(theirs.collections, Some(2));
         assert_eq!(theirs.open_invoices, Some(2));
+        assert_eq!(theirs.stock_alerts, Some(3));
         let as_ada = machine.as_scheduled_by(&ada.id).await?;
         assert!(
             !as_ada.sees_every_company(),
@@ -377,7 +387,7 @@ mod tests {
                     sales: true,
                     collections: true,
                     open_invoices: true,
-                    stock_alerts: false,
+                    stock_alerts: true,
                 },
             )
             .await?;
@@ -387,6 +397,11 @@ mod tests {
             figures.open_invoices,
             Some(1),
             "the other company's invoice"
+        );
+        assert_eq!(
+            figures.stock_alerts,
+            Some(2),
+            "their own and the one about no company"
         );
         Ok(())
     }
