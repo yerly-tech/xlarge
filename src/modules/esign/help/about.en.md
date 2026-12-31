@@ -14,6 +14,7 @@ A **signature** records what was signed, who signed it, and why. It is kept as i
 3. On **Signatures**, name the document, the meaning, and your password again. Three wrong passwords lock signing for fifteen minutes.
 
 ## Good to know
+- A document is signed two ways, and the signature is good only when both are. A workspace from before gets its new key by itself the next time somebody signs; older signatures stay as they are.
 - Signatures cannot be changed or deleted. There is no button to revoke signing rights yet.
 - Anyone can open the verification page for a signature, with no account. It shows the signer's name and nothing else about the person. The public key is on that page, so the signature can be checked offline.
 - This is an ordinary electronic signature. A qualified one is not made here.

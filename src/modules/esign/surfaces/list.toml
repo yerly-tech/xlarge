@@ -121,3 +121,13 @@ enum_prefix = "esign.meaning."
 field = "at"
 label = "esign.field.at"
 format = "datetime"
+
+[[components.columns]]
+field = "ways"
+label = "esign.field.ways"
+enum_prefix = "esign.ways."
+
+[[components.columns]]
+field = "algorithm"
+label = "esign.field.algorithm"
+enum_prefix = "esign.algorithm."

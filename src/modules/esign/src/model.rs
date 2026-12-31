@@ -4,8 +4,8 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
-/// One signature. `sig` is the Ed25519 signature, base64. The private key
-/// is not here.
+/// One signature. `signature` is one part an algorithm (`halves`), or the
+/// base64 of an Ed25519 signature from before. The private key is not here.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct Signature {
@@ -22,6 +22,13 @@ pub struct Signature {
     pub at: DateTime<Utc>,
     pub chain: String,
     pub kind: String,
+    /// The id of the key that made it: the SHA-256 of its public half, or
+    /// `the` for one from before.
+    pub key: String,
+    pub algorithm: String,
+    pub digest_algorithm: String,
+    /// `two` or `one`: how many ways it is signed.
+    pub ways: String,
 }
 
 /// What a stranger is told. The signer's name, as the workspace shows it,
@@ -40,15 +47,23 @@ pub struct Checked {
     pub meaning: String,
     pub at: DateTime<Utc>,
     pub kind: String,
+    pub ways: String,
     pub algorithm: String,
+    pub digest_algorithm: String,
+    pub key: String,
+    /// The text that was signed, for a check with no server. None for a
+    /// signature from before, which is over the document's own bytes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub statement: Option<String>,
     pub public_key: String,
     pub signature: String,
 }
 
-/// The published half of the workspace's key.
+/// The published half of a key of the workspace.
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct Published {
+    pub id: String,
     pub algorithm: String,
     pub public_key: String,
 }

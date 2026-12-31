@@ -14,6 +14,7 @@ asks = ["imza anahtarını üret", "bir raporu kim imzalayabilir", "bir imzayı 
 3. **İmzalar**'da belgeyi, anlamı ve parolanızı yeniden yazın. Üç yanlış parola imzalamayı on beş dakika kilitler.
 
 ## Bilmekte yarar var
+- Belge iki ayrı yöntemle imzalanır; imza ancak ikisi de doğru çıkarsa geçerlidir. Eskiden beri imza atılan çalışma alanında yeni anahtar, ilk imzada kendiliğinden üretilir. Eski imzalar olduğu gibi kalır.
 - İmzalar değiştirilemez veya silinemez. Ekranda henüz imza hakkını geri alma düğmesi yok.
 - İmzanın doğrulama sayfasını hesabı olmayan biri de açabilir. İmzalayanın adını gösterir, kişi hakkında başka bir şey göstermez. Açık anahtar o sayfadadır; imza çevrimdışı denetlenebilir.
 - Bu sıradan bir elektronik imzadır. Nitelikli bir imza burada atılmaz.

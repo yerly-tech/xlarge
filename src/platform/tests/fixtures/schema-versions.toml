@@ -139,8 +139,8 @@ extends_sha256 = "8bdbabf9e1c66e4863dae5686f8d5782be4f2eb164396d3e8b6233abecfddd
 
 [[module]]
 key = "esign"
-schema_version = 5
-schema_sha256 = "22c3d65040e1141df79c8e0b5dff1ee24befb4a596c713e2abe4da365c23f0a0"
+schema_version = 6
+schema_sha256 = "1f82aad55a464179d0bfdec2645526a75d70cd5e07ea019f6fe200a29988661f"
 extends_sha256 = "8cfb310a2ae9622c49c14aacc0219d0e79cf457377336e741f959e719afabaff"
 
 [[module]]

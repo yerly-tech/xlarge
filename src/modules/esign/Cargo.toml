@@ -15,8 +15,8 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 surrealdb = { workspace = true }
 chrono = { workspace = true }
-# Ed25519, so a signature can be checked offline with the published public
-# key (spec 098). The copy the platform already builds.
+# ECDSA P-384 and ML-DSA-65, so a signature can be checked offline with the
+# published public key (spec 098), and Ed25519 for the ones from before. The copy the platform already builds.
 aws-lc-rs = { workspace = true }
 # The digest a signature records, of the bytes that were signed.
 sha2 = { workspace = true }
