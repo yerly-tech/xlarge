@@ -216,7 +216,11 @@ pub async fn update_line(ctx: &Ctx, change: LineChange) -> Result<LineView> {
         .ok_or_else(|| AppError::not_found("purchase.no_such_product").on_field("product"))?;
     // A line that drew a blanket keeps that price. The quantity it holds moves
     // with the line, in the same write.
-    let unit_price = if blankets::drawn(handle, &before.line.id).await? {
+    // An award snapshots the price, including a list fallback. Subsequent
+    // edits keep that snapshot or the buyer's correction.
+    let unit_price = if before.line.list_price_used.is_some() {
+        typed
+    } else if blankets::drawn(handle, &before.line.id).await? {
         before.line.unit_price
     } else {
         crate::prices::for_line(
@@ -236,6 +240,7 @@ pub async fn update_line(ctx: &Ctx, change: LineChange) -> Result<LineView> {
              LET $changed = (UPDATE type::record('purchase_order_line', $id) SET
                  qty = IF ($qty ?? NONE) = NONE THEN qty ELSE type::decimal($qty) END,
                  unit_price = type::decimal($unit_price),
+                 list_price_used = IF list_price_used = true AND $corrected THEN false ELSE list_price_used END,
                  discount = IF ($discount ?? NONE) = NONE THEN discount
                             ELSE type::decimal($discount) END,
                  expected_on = IF ($expected_on ?? NONE) = NONE THEN expected_on
@@ -245,6 +250,7 @@ pub async fn update_line(ctx: &Ctx, change: LineChange) -> Result<LineView> {
              IF array::len($changed) = 0 {{ THROW '{{\"code\":\"purchase.stale\",\"field\":\"version\"}}' }};
              {ADJUST_AFTER}"
         ))
+        .bind("corrected", unit_price != before.line.unit_price)
         .bind("fresh", ids::new_id())
         .bind("id", before.line.id.clone())
         .bind("version", change.version)

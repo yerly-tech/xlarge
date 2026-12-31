@@ -3626,6 +3626,10 @@ async fn walk_every_field_of_every_form() {
             )
             .await;
             assert_eq!(status, 200, "{surface}: {saved}");
+            if submit == "purchase.add_quote" {
+                // The order form follows the offer and needs a winner.
+                call("purchase.award", serde_json::json!({"id":saved["id"]})).await;
+            }
             // The chosen activity returns its real id and the new version.
             // Removals return the remaining week or an acknowledgement.
             match submit {
@@ -3695,6 +3699,11 @@ async fn walk_every_field_of_every_form() {
                 forms += 1;
                 continue;
             }
+            let saved = if submit == "purchase.order_from_rfq" {
+                &saved["lines"][0]
+            } else {
+                &saved
+            };
             for (name, value) in fields {
                 // A number box sends the text typed and the record answers a
                 // number: the same value, compared as the text a person sees.
