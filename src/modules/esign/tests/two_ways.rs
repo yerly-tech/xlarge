@@ -357,3 +357,37 @@ async fn a_key_is_sealed_again_and_one_that_cannot_be_opened_is_replaced() -> Re
     assert_eq!(rows(&handle, public).await?.len(), 2);
     Ok(())
 }
+
+/// Damage the seal of every key there is, and leave the id beside it.
+async fn damage_the_seals(handle: &Handle) -> Result<()> {
+    rows(
+        handle,
+        "UPDATE signing_key SET private_sealed = string::reverse(private_sealed)",
+    )
+    .await
+    .map(|_| ())
+}
+
+/// A seal that names this server's key and does not open is no working key:
+/// signing says so before the password, and a new key can be made. What was
+/// signed before is still checked.
+#[tokio::test]
+async fn a_key_with_a_damaged_seal_is_replaced() -> Result<()> {
+    let (_db, handle, who) = ready().await?;
+    let first = sign(&who, b"one").await?;
+    damage_the_seals(&handle).await?;
+    let named = rows(&handle, "SELECT VALUE key_id FROM signing_key").await?;
+    assert_eq!(named, [json!(server_key().id())]);
+
+    let wrong = as_reviewed("a-page", Some("not the password"), None);
+    let refused = signing::sign_bytes(&who, wrong, b"two").await;
+    assert_eq!(refused.expect_err("damaged").code, "esign.key_elsewhere");
+    let made = signing::generate(&who).await?;
+    assert_ne!(made.id, first.key);
+    assert_eq!(sign(&who, b"two").await?.key, made.id);
+    signing::check(&who, &first.id, b"one").await?;
+    // The one that works now is not replaced.
+    let again = signing::generate(&who).await;
+    assert_eq!(again.expect_err("it works").code, "esign.key_exists");
+    Ok(())
+}

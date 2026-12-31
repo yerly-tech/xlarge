@@ -45,9 +45,7 @@ impl Key {
     /// Sign with this key. What it made is checked with the published half
     /// before anybody is handed it.
     pub(crate) fn sign(&self, message: &[u8]) -> Result<String> {
-        let private = opens(self)
-            .ok_or_else(elsewhere)?
-            .open(&self.private_sealed)?;
+        let private = opened(self).ok_or_else(elsewhere)?;
         let signature = halves::sign(&private, message)?;
         if halves::hold(&self.algorithm, &self.public_key, &signature, message) {
             Ok(signature)
@@ -84,8 +82,10 @@ fn sealing_key() -> Result<&'static ServerKey> {
         .ok_or_else(|| AppError::new("esign.no_sealing_key"))
 }
 
-fn opens(key: &Key) -> Option<&'static ServerKey> {
-    servers_keys().find(|server| server.id() == key.key_id)
+/// The private half, when one of this server's keys opens it. Asked by opening
+/// it: the id beside a damaged seal still names a key this server has.
+fn opened(key: &Key) -> Option<Vec<u8>> {
+    servers_keys().find_map(|server| server.open(&key.private_sealed).ok())
 }
 
 pub(crate) async fn one(handle: &Handle, id: &str) -> Result<Option<Key>> {
@@ -126,7 +126,7 @@ pub(crate) async fn ready(handle: &Handle) -> Result<()> {
     match newest(handle).await? {
         None => Err(AppError::new("esign.no_key")),
         Some(key) if key.algorithm == halves::BEFORE => sealing_key().map(|_| ()),
-        Some(key) => opens(&key).map(|_| ()).ok_or_else(elsewhere),
+        Some(key) => opened(&key).map(|_| ()).ok_or_else(elsewhere),
     }
 }
 
@@ -171,11 +171,11 @@ pub(crate) async fn for_signing(ctx: &Ctx) -> Result<Key> {
 }
 
 /// Make the workspace's key. Refused while the one in use works here. One this
-/// server cannot open, as after a restore without the old server's key, is
-/// replaced, and its signatures are still checked with it.
+/// server cannot open, as after a restore without the old server's key or when
+/// its seal is damaged, is replaced, and its signatures are still checked with it.
 pub(crate) async fn generate(handle: &Handle) -> Result<Published> {
     let now = in_use(handle).await?;
-    if now.as_ref().is_some_and(|key| opens(key).is_some()) {
+    if now.as_ref().is_some_and(|key| opened(key).is_some()) {
         return Err(AppError::conflict("esign.key_exists"));
     }
     create(handle, now.as_ref().map(|key| key.id.as_str())).await
