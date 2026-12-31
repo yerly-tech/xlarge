@@ -17,13 +17,13 @@ use xlarge_platform::{agents, audit, schema};
 use crate::rules::{REPORT, as_reviewed, empty, grant_role, person, totp_key};
 
 const PASSWORD: &str = "a long enough password";
-const TWO_WAYS: &str = "ecdsa-p384-sha384+ml-dsa-65";
+pub(crate) const TWO_WAYS: &str = "ecdsa-p384-sha384+ml-dsa-65";
 /// The tables as the version before this one had them.
 const BEFORE: &str = include_str!("fixtures/schema-v5.surql");
-const OLD_SEED: [u8; 32] = [7; 32];
-const OLD: &str = "01OLDSIGNATURE";
+pub(crate) const OLD_SEED: [u8; 32] = [7; 32];
+pub(crate) const OLD: &str = "01OLDSIGNATURE";
 
-async fn rows(handle: &Handle, sql: &str) -> Result<Vec<Value>> {
+pub(crate) async fn rows(handle: &Handle, sql: &str) -> Result<Vec<Value>> {
     let mut response = handle
         .conn()
         .query(sql)
@@ -37,22 +37,22 @@ async fn rows(handle: &Handle, sql: &str) -> Result<Vec<Value>> {
 
 /// A write past every rule of the table, as somebody with the database's own
 /// password makes it: an import runs no event.
-async fn past_the_rules(handle: &Handle, sql: &str) -> Result<()> {
+pub(crate) async fn past_the_rules(handle: &Handle, sql: &str) -> Result<()> {
     rows(handle, &format!("OPTION IMPORT; {sql}"))
         .await
         .map(|_| ())
 }
 
-fn server_key() -> &'static Key {
+pub(crate) fn server_key() -> &'static Key {
     agents::settings().sealing.as_deref().expect("a server key")
 }
 
-async fn sign(who: &Ctx, bytes: &[u8]) -> Result<Signature> {
+pub(crate) async fn sign(who: &Ctx, bytes: &[u8]) -> Result<Signature> {
     signing::sign_bytes(who, as_reviewed("a-page", Some(PASSWORD), None), bytes).await
 }
 
 /// A workspace with a manager who may sign, and its own key.
-async fn ready() -> Result<(Db, Handle, Ctx)> {
+pub(crate) async fn ready() -> Result<(Db, Handle, Ctx)> {
     let (db, handle) = empty().await?;
     xlarge_module_esign::migrate(&handle).await?;
     let who = person(&db, &handle, "analyst@example.com").await?;
@@ -63,7 +63,7 @@ async fn ready() -> Result<(Db, Handle, Ctx)> {
 
 /// A workspace of the version before, with its one Ed25519 key and a report
 /// signed with it, as that version wrote them.
-async fn from_before() -> Result<(Db, Handle, Ctx)> {
+pub(crate) async fn from_before() -> Result<(Db, Handle, Ctx)> {
     let (db, handle) = empty().await?;
     schema::apply(&handle, "esign", 5, BEFORE).await?;
     let who = person(&db, &handle, "analyst@example.com").await?;
@@ -362,7 +362,7 @@ async fn a_key_is_sealed_again_and_one_that_cannot_be_opened_is_replaced() -> Re
 }
 
 /// Damage the seal of every key there is, and leave the id beside it.
-async fn damage_the_seals(handle: &Handle) -> Result<()> {
+pub(crate) async fn damage_the_seals(handle: &Handle) -> Result<()> {
     rows(
         handle,
         "UPDATE signing_key SET private_sealed = string::reverse(private_sealed)",
