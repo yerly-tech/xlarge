@@ -500,20 +500,38 @@ mod tests {
     /// in small print.
     #[test]
     fn the_page_says_how_many_ways_a_document_is_signed() {
-        for language in ["tr", "en", "de"] {
+        // turkish-on-purpose: the sentences the public page shows, written out
+        // here so that a dictionary that says something else is noticed.
+        for (language, two, one) in [
+            (
+                "tr",
+                "Bu belge iki ayrı yöntemle imzalandı. İmza ancak ikisi de doğru çıkarsa geçerlidir.",
+                "Bu belge tek yöntemle imzalandı. O tarihte imzalar böyle atılıyordu.",
+            ),
+            (
+                "en",
+                "This document is signed two ways. The signature is good only when both are.",
+                "This document is signed one way, as signatures were made at the time.",
+            ),
+            (
+                "de",
+                "Dieses Dokument ist auf zwei Wegen signiert. Die Signatur gilt nur, wenn beide stimmen.",
+                "Dieses Dokument ist auf einem Weg signiert, wie es damals üblich war.",
+            ),
+        ] {
             let dict = crate::modules::dictionary(language).unwrap();
-            for (ways, algorithm, names) in [
+            for (ways, sentence, algorithm, names) in [
                 (
                     "two",
+                    two,
                     "ecdsa-p384-sha384+ml-dsa-65",
                     "ECDSA P-384 (SHA-384) + ML-DSA-65",
                 ),
-                ("one", "ed25519", "Ed25519"),
+                ("one", one, "ed25519", "Ed25519"),
             ] {
                 let value = serde_json::json!({
                     "ways": ways, "algorithm": algorithm, "digestAlgorithm": "sha256",
                 });
-                let sentence = dict[format!("esign.page.{ways}")].as_str().unwrap();
                 assert!(said(&dict, &value).ends_with(sentence), "{language} {ways}");
                 let rows = localized_rows(&dict, language, value);
                 assert!(

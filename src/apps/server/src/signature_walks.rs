@@ -142,6 +142,18 @@ async fn the_page_and_the_file_say_how_a_document_is_signed() {
         .bytes("/api/v1/export/esign.list?shape=pdf&language=tr", &token)
         .await;
     assert!(pdf.starts_with(b"%PDF"));
+    // The letters and digits alone: a narrow column breaks its words anywhere.
+    let plain = |text: &str| {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .collect::<String>()
+    };
+    let words = xlarge_platform::extract::words("list.pdf", "application/pdf", &pdf);
+    let words = plain(&words.expect("the words of the page"));
+    // turkish-on-purpose: the cells of the two columns, as the page prints them.
+    for said in ["İki yöntemle", "Tek yöntemle", NAMES, "Ed25519"] {
+        assert!(words.contains(&plain(said)), "{said}: {words}");
+    }
 
     past_the_rules(
         who.handle(),
