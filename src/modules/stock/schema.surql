@@ -1,3 +1,4 @@
+-- stock, schema version 60: changing the shelf rule also claims the shelf.
 -- stock, schema version 59: restricted shelves have a separate guard.
 -- stock, schema version 58: arrivals on a restricted shelf share its version.
 -- stock, schema version 57 (spec 189): the day a product fell low is kept for
@@ -98,7 +99,7 @@ DEFINE FIELD OVERWRITE created_at ON stock_location TYPE datetime
     DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON stock_location TYPE int DEFAULT 1;
 
--- One key per restricted shelf. Dispatch and arrival contend here without
+-- One key per shelf. Dispatch and arrival contend here without
 -- changing the version of the shelf a person is editing.
 DEFINE TABLE OVERWRITE stock_shelf_guard SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE at ON stock_shelf_guard TYPE datetime;
@@ -468,8 +469,8 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
         -- Two products have separate balances. Write the shelf guard so a
         -- concurrent arrival retries its shelf check against the new stock.
         -- Even goods already on their way must take part in this write.
-        IF $after.qty > 0dec AND $after.location.kind = 'internal'
-           AND $after.location.storage_category.allow_new IN ['empty', 'same'] {
+        -- A mixed shelf can become restricted during this write.
+        IF $after.qty > 0dec AND $after.location.kind = 'internal' {
             UPSERT type::record('stock_shelf_guard', record::id($after.location)) SET at = time::now();
         };
 
@@ -889,7 +890,6 @@ DEFINE FIELD OVERWRITE received_on ON stock_transfer TYPE option<string>
 DEFINE INDEX OVERWRITE stock_transfer_incoming ON stock_transfer FIELDS to_location, state;
 DEFINE EVENT OVERWRITE stock_transfer_claims_shelf ON TABLE stock_transfer
     WHEN $after.state = 'sent' AND $before.state != 'sent'
-         AND $after.to_location.storage_category.allow_new IN ['empty', 'same']
     THEN {
         UPSERT type::record('stock_shelf_guard', record::id($after.to_location)) SET at = time::now();
     };
@@ -1673,6 +1673,22 @@ DEFINE INDEX OVERWRITE stock_carrier_band_place ON stock_carrier_band FIELDS car
 DEFINE FIELD OVERWRITE parent_package ON stock_package TYPE option<record<stock_package>>;
 DEFINE FIELD OVERWRITE allow_new ON stock_storage_category TYPE string DEFAULT 'mixed'
     ASSERT $value IN ['empty', 'same', 'mixed'];
+
+-- A category is shared. Its rule changes for all its shelves together.
+-- Only their private guard keys move, never stock or shelf edit versions.
+DEFINE INDEX OVERWRITE stock_location_storage ON stock_location FIELDS storage_category;
+DEFINE EVENT OVERWRITE stock_rule_claims_shelves ON TABLE stock_storage_category
+    WHEN $event = "UPDATE" AND $before.allow_new != $after.allow_new
+    THEN {
+        FOR $shelf IN (SELECT VALUE id FROM stock_location WHERE storage_category = $after.id) {
+            UPSERT type::record('stock_shelf_guard', record::id($shelf)) SET at = time::now();
+        };
+    };
+DEFINE EVENT OVERWRITE stock_shelf_changes_category ON TABLE stock_location
+    WHEN $event = "UPDATE" AND $before.storage_category != $after.storage_category
+    THEN {
+        UPSERT type::record('stock_shelf_guard', record::id($after.id)) SET at = time::now();
+    };
 
 -- recompute
 --

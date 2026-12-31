@@ -1711,13 +1711,21 @@ async fn sent_goods_count_before_the_next_departure() -> Result<()> {
     let third = to_lab(&keeper, "ACID").await?;
     putaway::set_allow_new(&h, &cat.id, "empty").await?;
     transfers::send(&keeper, &first).await?;
-    for (rule, code) in [
-        ("empty", "stock.shelf_not_empty"),
-        ("same", "stock.shelf_same_product"),
-    ] {
+    let code = "stock.shelf_in_transit";
+    for rule in ["empty", "same"] {
         putaway::set_allow_new(&h, &cat.id, rule).await?;
         let error = transfers::send(&keeper, &second).await.unwrap_err();
         assert_eq!(error.code, code);
+        assert_eq!(error.field.as_deref(), Some("to"));
+        assert_eq!(
+            xlarge_platform::i18n::say_from(
+                xlarge_module_stock::dictionary,
+                "en",
+                &error.code,
+                &[]
+            ),
+            "A transfer is on its way to this shelf. Receive it first or choose another shelf."
+        );
         assert!(error.params.is_empty());
         assert!(transfers::transfer(&h, &second).await?.draft);
         assert_eq!(
@@ -1792,6 +1800,122 @@ async fn two_dispatches_compete_for_one_empty_shelf() -> Result<()> {
         transfers::send(&keeper, &base)
     );
     assert_ne!(a.is_ok(), b.is_ok(), "{a:?} {b:?}");
-    assert_eq!(a.err().or(b.err()).unwrap().code, "stock.shelf_not_empty");
+    assert_eq!(a.err().or(b.err()).unwrap().code, "stock.shelf_in_transit");
+    Ok(())
+}
+
+#[tokio::test]
+async fn rule_changes_share_the_departure_guard() -> Result<()> {
+    use xlarge_module_stock::putaway::{self, NewStorageCategory};
+    let (db, h, keeper, _) = ready().await?;
+    let cat = putaway::add_storage_category(
+        &h,
+        NewStorageCategory {
+            name: "One kind".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    putaway::set_storage(&h, "LAB", &cat.id).await?;
+    let first = to_lab(&keeper, "ACID").await?;
+    let second = to_lab(&keeper, "BASE").await?;
+    let third = to_lab(&keeper, "ACID").await?;
+    let guard = "SELECT VALUE at FROM stock_shelf_guard
+        WHERE id = type::record('stock_shelf_guard',
+            record::id((SELECT VALUE id FROM stock_location WHERE code='LAB')[0]))";
+    let marked = || async {
+        let times: Vec<chrono::DateTime<chrono::Utc>> = h.conn().query(guard).await?.take(0)?;
+        Ok::<_, AppError>(times.into_iter().next())
+    };
+    let assigned = marked().await?;
+    assert!(assigned.is_some());
+    transfers::send(&keeper, &first).await?;
+    let sent = marked().await?;
+    assert_ne!(assigned, sent, "even a mixed shelf can become restricted");
+    let retry = xlarge_platform::clock::Clock::fixed("2026-12-31T09:00:00Z").expect("retry time");
+    xlarge_platform::db::conflict_once(
+        &db,
+        "SET allow_new",
+        retry.clone(),
+        putaway::set_allow_new(&h, &cat.id, "same"),
+    )
+    .await?;
+    assert_eq!(h.now(), retry.now());
+    assert_ne!(
+        sent,
+        marked().await?,
+        "the rule and departure touch the same guard"
+    );
+    let fourth = to_lab(&keeper, "ACID").await?;
+    let (wrong, right, also_right) = tokio::join!(
+        transfers::send(&keeper, &second),
+        transfers::send(&keeper, &third),
+        transfers::send(&keeper, &fourth)
+    );
+    assert_eq!(wrong.unwrap_err().code, "stock.shelf_in_transit");
+    assert!(right?.sent);
+    assert!(also_right?.sent);
+    assert_eq!(on_hand(&h, "ACID", "TRANSIT").await?, d("3"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn putaway_skips_occupied_and_awaited_shelves() -> Result<()> {
+    use xlarge_module_stock::{
+        putaway::{self, NewPutaway, NewStorageCategory},
+        routes,
+    };
+    let (_db, h, keeper, _) = ready().await?;
+    let cat = putaway::add_storage_category(
+        &h,
+        NewStorageCategory {
+            name: "One kind".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    h.guarded(
+        "UPDATE stock_location SET
+             parent=(SELECT VALUE id FROM stock_location WHERE code='STOCK')[0],
+             version+=1 WHERE code='LAB'",
+    )
+    .run()
+    .await?;
+    actions::add_location(
+        &h,
+        NewLocation {
+            code: "FREE".into(),
+            name: "Free".into(),
+            kind: "internal".into(),
+            issues_to_work: false,
+            parent: Some("STOCK".into()),
+        },
+    )
+    .await?;
+    for (sequence, location) in [(1, "LAB"), (2, "STOCK-A"), (3, "FREE")] {
+        putaway::set_storage(&h, location, &cat.id).await?;
+        putaway::add_putaway_rule(
+            &h,
+            NewPutaway {
+                product: Some("BASE".into()),
+                category: None,
+                location: location.into(),
+                sequence: Some(sequence),
+            },
+        )
+        .await?;
+    }
+    let sent = to_lab(&keeper, "ACID").await?;
+    transfers::send(&keeper, &sent).await?;
+    let by = &keeper.principal().user;
+    putaway::set_allow_new(&h, &cat.id, "same").await?;
+    let picking =
+        routes::open_picking(&h, "IN", "receive", "SUPPLIER", "STOCK", "BASE", d("2")).await?;
+    routes::validate(&h, by, "2026-10-02", &picking.id, d("2"), None).await?;
+    assert_eq!(on_hand(&h, "BASE", "FREE").await?, d("2"));
+    putaway::set_allow_new(&h, &cat.id, "empty").await?;
+    routes::receive_in(&h, by, "BASE", d("1"), "2026-10-02").await?;
+    assert_eq!(on_hand(&h, "BASE", "STOCK").await?, d("11"));
+    assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ZERO);
     Ok(())
 }

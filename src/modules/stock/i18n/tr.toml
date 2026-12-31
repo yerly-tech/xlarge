@@ -113,6 +113,7 @@
 "audit.action.stock.pack" = "Paket oluşturuldu"
 "audit.action.stock.move_package" = "Paket taşındı"
 "stock.package_cycle" = "Bir paket kendi içine konamaz."
+"stock.shelf_in_transit" = "Bu rafa gönderilen bir transfer yolda. Önce transferi teslim alın ya da başka bir raf seçin."
 "stock.shelf_not_empty" = "Bu raf yalnızca boşken bir ürün alır."
 "stock.shelf_same_product" = "Bu rafta başka bir ürün duruyor."
 "stock.bad_allow" = "Bir raf yeni ürünü boşken, aynı ürünü tutarken ya da karışmaya izin verirken alır."

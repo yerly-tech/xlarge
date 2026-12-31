@@ -9,19 +9,19 @@
 //! Which shelf is a pure function. Storage writes the rule and reads what the
 //! shelves already hold.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
-use xlarge_platform::company;
+use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::ids;
 use xlarge_platform::registry::{ActionDef, ActionKind};
 use xlarge_platform::wire::{read, tidy};
 
-use crate::WAREHOUSE_AND;
+use crate::{SHELF_AND, WAREHOUSE_AND};
 
 /// One shelf a rule offers, already known to sit somewhere.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,26 +52,33 @@ pub fn choose(
     into: &str,
     shelves: &[Shelf],
 ) -> String {
-    let mut ranked: Vec<&Shelf> = shelves
+    choose_from(product, category, qty, into, shelves, |shelf| {
+        Some(shelf.occupied)
+    })
+    .unwrap_or(into)
+    .to_string()
+}
+
+fn choose_from<'a>(
+    product: &str,
+    category: Option<&str>,
+    qty: Decimal,
+    into: &str,
+    shelves: &'a [Shelf],
+    occupied: impl Fn(&Shelf) -> Option<Decimal>,
+) -> Option<&'a str> {
+    shelves
         .iter()
         .filter(|shelf| shelf.ancestors.iter().any(|code| code == into))
         .filter(|shelf| match &shelf.product {
             Some(named) => named == product,
             None => category.is_some() && shelf.category.as_deref() == category,
         })
-        .filter(|shelf| match shelf.capacity {
-            Some(max) => shelf.occupied + qty <= max,
-            None => true,
+        .filter(|shelf| {
+            occupied(shelf).is_some_and(|used| shelf.capacity.is_none_or(|max| used + qty <= max))
         })
-        .collect();
-    ranked.sort_by_key(|shelf| {
-        let kind = if shelf.product.is_some() { 0 } else { 1 };
-        (kind, shelf.sequence, shelf.location.clone())
-    });
-    ranked
-        .first()
-        .map(|shelf| shelf.location.clone())
-        .unwrap_or_else(|| into.to_string())
+        .min_by_key(|shelf| (shelf.product.is_none(), shelf.sequence, &shelf.location))
+        .map(|shelf| shelf.location.as_str())
 }
 
 /// A storage category: a name and, where it has one, how much a shelf of it holds.
@@ -185,14 +192,17 @@ pub async fn set_storage(handle: &Handle, place: &str, category: &str) -> Result
     if !category_exists(handle, category.trim()).await? {
         return Err(AppError::not_found("stock.no_such_storage_category").on_field("category"));
     }
+    let (open, companies) = company::bound(handle);
     handle
-        .guarded(
+        .guarded(format!(
             "LET $moved = (UPDATE stock_location SET
                  storage_category = type::record('stock_storage_category', $category),
                  version = version + 1
-             WHERE code = $code RETURN VALUE id);
-             IF array::len($moved) = 0 { THROW '{\"code\":\"stock.no_such_location\",\"field\":\"location\"}' };",
-        )
+             WHERE code = $code {WAREHOUSE_AND} RETURN VALUE id);
+             IF array::len($moved) = 0 {{ THROW '{{\"code\":\"stock.no_such_location\",\"field\":\"location\"}}' }};",
+        ))
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
         .bind("category", category.trim().to_string())
         .bind("code", place.to_string())
         .run()
@@ -244,7 +254,10 @@ pub async fn add_putaway_rule(handle: &Handle, input: NewPutaway) -> Result<Puta
         .bind(("id", id))
         .bind(("product", product_id))
         .bind(("category", category))
-        .bind(("location", location_id(handle, location).await?))
+        .bind((
+            "location",
+            crate::actions::location_by_code(handle, location, "location").await?,
+        ))
         .bind(("sequence", sequence))
         .await
         .map_err(AppError::from)?;
@@ -256,29 +269,11 @@ pub async fn add_putaway_rule(handle: &Handle, input: NewPutaway) -> Result<Puta
 /// rule says so. `product` is the product's id.
 pub async fn land(handle: &Handle, product: &str, into: &str, qty: Decimal) -> Result<String> {
     let category = xlarge_module_products::published::category_of(handle, product).await?;
-    let rules = load_rules(handle).await?;
-    let mut occupied: BTreeMap<String, Decimal> = BTreeMap::new();
-    let mut shelves = Vec::with_capacity(rules.len());
-    for rule in rules {
-        let there = match occupied.get(&rule.location) {
-            Some(found) => *found,
-            None => {
-                let found = occupied_at(handle, &rule.location).await?;
-                occupied.insert(rule.location.clone(), found);
-                found
-            }
-        };
-        shelves.push(Shelf {
-            occupied: there,
-            location: rule.location,
-            ancestors: rule.ancestors,
-            product: rule.product,
-            category: rule.category,
-            sequence: rule.sequence,
-            capacity: rule.capacity,
-        });
-    }
-    Ok(choose(product, category.as_deref(), qty, into, &shelves))
+    let mut plan = Plan::load(handle, into).await?;
+    Ok(plan
+        .place(product, category.as_deref(), qty)
+        .map_or(into, |(code, _)| code)
+        .to_string())
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
@@ -286,48 +281,134 @@ struct Loaded {
     product: Option<String>,
     category: Option<String>,
     location: String,
+    location_id: String,
     sequence: i64,
     capacity: Option<Decimal>,
+    rule: String,
     ancestors: Vec<String>,
 }
 
-async fn load_rules(handle: &Handle) -> Result<Vec<Loaded>> {
-    let mut response = handle
-        .conn()
-        .query(
-            "SELECT
-                 IF product = NONE THEN NONE ELSE record::id(product) END AS product,
-                 IF category = NONE THEN NONE ELSE record::id(category) END AS category,
-                 location.code AS location, sequence,
-                 IF location.storage_category = NONE THEN NONE
-                    ELSE location.storage_category.max_qty END AS capacity,
-                 array::filter([
-                     IF location.parent = NONE THEN NONE ELSE location.parent.code END,
-                     IF location.parent.parent = NONE THEN NONE ELSE location.parent.parent.code END,
-                     IF location.parent.parent.parent = NONE THEN NONE
-                        ELSE location.parent.parent.parent.code END
-                 ], |$code| $code != NONE) AS ancestors
-             FROM stock_putaway_rule",
-        )
-        .await
-        .map_err(AppError::from)?;
-    response.take(0).map_err(AppError::from)
+#[derive(Deserialize, SurrealValue)]
+struct Load {
+    location: String,
+    product: String,
+    qty: Decimal,
 }
 
-async fn occupied_at(handle: &Handle, code: &str) -> Result<Decimal> {
-    let mut response = handle
-        .conn()
-        .query(
-            // The sum of nothing is the integer 0, which will not decode as a
-            // decimal, so the cast is the whole of the answer.
-            "RETURN <decimal> math::sum(SELECT VALUE qty FROM stock_on_hand
-                     WHERE location.code = $code)",
-        )
-        .bind(("code", code.to_string()))
-        .await
-        .map_err(AppError::from)?;
-    let found: Option<Decimal> = response.take(0).map_err(AppError::from)?;
-    Ok(found.unwrap_or_default())
+#[derive(Default)]
+struct Contents {
+    id: String,
+    rule: String,
+    occupied: Decimal,
+    products: BTreeSet<String>,
+}
+
+/// A picking shares one view of what is there and what is coming. Lines
+/// assigned here consume space and determine the product, but together form
+/// one arrival for a shelf that must start empty.
+pub(crate) struct Plan {
+    into: String,
+    shelves: Vec<Shelf>,
+    contents: BTreeMap<String, Contents>,
+}
+
+impl Plan {
+    pub(crate) async fn load(handle: &Handle, into: &str) -> Result<Self> {
+        let (open, companies) = company::bound(handle);
+        #[derive(Deserialize, SurrealValue)]
+        struct Snapshot {
+            rules: Vec<Loaded>,
+            loads: Vec<Load>,
+        }
+        // A warehouse hidden by the company session also has no readable
+        // company. Only a shelf with no warehouse link belongs to the first
+        // company by default.
+        let mut response = handle
+            .company_read()
+            .conn()
+            .query(format!(
+                "RETURN {{
+                 LET $visible = SELECT VALUE id FROM stock_warehouse WHERE {READ_IN};
+                 LET $rules = (SELECT
+                     IF product = NONE THEN NONE ELSE record::id(product) END AS product,
+                     IF category = NONE THEN NONE ELSE record::id(category) END AS category,
+                     location.code AS location, record::id(location) AS location_id, sequence,
+                     location.storage_category.allow_new ?? 'mixed' AS rule,
+                     location.storage_category.max_qty AS capacity,
+                     array::filter([location.parent.code, location.parent.parent.code,
+                                    location.parent.parent.parent.code], |$code| $code != NONE) AS ancestors
+                 FROM stock_putaway_rule
+                 WHERE location.warehouse IN $visible
+                    OR (location.warehouse = NONE AND ($xl_open OR 'the' IN $xl_companies)))
+                    .filter(|$r| $into IN $r.ancestors);
+                 IF array::len($rules) = 0 {{ RETURN {{rules: [], loads: []}} }};
+                 LET $places = array::distinct($rules.map(|$r| type::record('stock_location', $r.location_id)));
+                 LET $sent = SELECT VALUE id FROM stock_transfer WHERE state = 'sent'
+                        AND to_location IN $places {READ_AND};
+                 LET $held = SELECT location.code AS location, record::id(product) AS product, qty
+                     FROM stock_on_hand WHERE location IN $places AND qty > 0dec {SHELF_AND};
+                 LET $coming = IF array::len($sent) = 0 {{ [] }} ELSE {{
+                     (SELECT transfer.to_location.code AS location, record::id(product) AS product, qty
+                      FROM stock_transfer_line WHERE transfer IN $sent)
+                 }};
+                 RETURN {{rules: $rules, loads: array::concat($held, $coming)}};
+                 }}"
+            ))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies))
+            .bind(("into", into.to_string()))
+            .await?
+            .check()?;
+        let Snapshot { rules, loads } = response
+            .take::<Option<Snapshot>>(0)?
+            .ok_or_else(|| AppError::internal("db.unexpected"))?;
+        let mut contents = BTreeMap::<String, Contents>::new();
+        for load in loads {
+            let stock = contents.entry(load.location).or_default();
+            stock.occupied += load.qty;
+            stock.products.insert(load.product);
+        }
+        let mut shelves = Vec::new();
+        for row in rules {
+            let stock = contents.entry(row.location.clone()).or_default();
+            stock.id = row.location_id;
+            stock.rule = row.rule;
+            if stock.rule == "empty" && !stock.products.is_empty() {
+                continue;
+            }
+            shelves.push(Shelf {
+                location: row.location,
+                ancestors: row.ancestors,
+                product: row.product,
+                category: row.category,
+                sequence: row.sequence,
+                capacity: row.capacity,
+                occupied: stock.occupied,
+            });
+        }
+        Ok(Self {
+            into: into.to_string(),
+            shelves,
+            contents,
+        })
+    }
+
+    pub(crate) fn place(
+        &mut self,
+        product: &str,
+        category: Option<&str>,
+        qty: Decimal,
+    ) -> Option<(&str, &str)> {
+        let location = choose_from(product, category, qty, &self.into, &self.shelves, |shelf| {
+            let stock = self.contents.get(&shelf.location)?;
+            (stock.rule != "same" || stock.products.iter().all(|p| p == product))
+                .then_some(stock.occupied)
+        })?;
+        let stock = self.contents.get_mut(location)?;
+        stock.products.insert(product.to_string());
+        stock.occupied += qty;
+        Some((location, &stock.id))
+    }
 }
 
 /// The kind of a place of a company this request sees (spec 189). None is a
@@ -348,19 +429,6 @@ async fn place_kind(handle: &Handle, code: &str) -> Result<Option<String>> {
     Ok(rows.into_iter().next())
 }
 
-async fn location_id(handle: &Handle, code: &str) -> Result<String> {
-    let mut response = handle
-        .conn()
-        .query("SELECT VALUE record::id(id) FROM stock_location WHERE code = $code LIMIT 1")
-        .bind(("code", code.to_string()))
-        .await
-        .map_err(AppError::from)?;
-    let rows: Vec<String> = response.take(0).map_err(AppError::from)?;
-    rows.into_iter()
-        .next()
-        .ok_or_else(|| AppError::not_found("stock.no_such_location").on_field("location"))
-}
-
 /// Say whether shelves of this category take a new product when empty, when
 /// they already hold that product, or when they hold a mix.
 pub async fn set_allow_new(
@@ -375,17 +443,16 @@ pub async fn set_allow_new(
     if !category_exists(handle, category.trim()).await? {
         return Err(AppError::not_found("stock.no_such_storage_category").on_field("category"));
     }
-    let mut response = handle
-        .conn()
-        .query(format!(
+    let row: Option<StorageCategory> = handle
+        .guarded(format!(
             "UPDATE type::record('stock_storage_category', $id) SET allow_new = $allow
              RETURN {CATEGORY_FIELDS}"
         ))
-        .bind(("id", category.trim().to_string()))
-        .bind(("allow", allow.to_string()))
-        .await
-        .map_err(AppError::from)?;
-    let row: Option<StorageCategory> = response.take(0).map_err(AppError::from)?;
+        .bind("id", category.trim())
+        .bind("allow", allow)
+        .run()
+        .await?
+        .answer()?;
     row.ok_or_else(|| AppError::not_found("stock.no_such_storage_category").on_field("category"))
 }
 

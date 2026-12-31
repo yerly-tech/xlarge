@@ -449,3 +449,40 @@ async fn a_pallet_moves_as_one_or_stays_put() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn putaway_counts_earlier_lines_in_the_picking() -> Result<()> {
+    let world = world().await?;
+    let h = &world.handle;
+    shelf(&world, "BIN").await?;
+    let cat = category_of(&world, "One kind", "3").await?;
+    putaway::set_storage(h, "BIN", &cat).await?;
+    putaway::set_allow_new(h, &cat, "same").await?;
+    for sku in ["ACID", "BASE"] {
+        putaway::add_putaway_rule(
+            h,
+            NewPutaway {
+                product: Some(sku.into()),
+                category: None,
+                location: "BIN".into(),
+                sequence: None,
+            },
+        )
+        .await?;
+    }
+    let picking =
+        routes::open_picking(h, "IN", "receive", "SUPPLIER", "STOCK", "BASE", d("2")).await?;
+    h.guarded("FOR $p IN (SELECT VALUE id FROM product) {
+        CREATE stock_picking_line SET picking=type::record('stock_picking',$id), product=$p, qty=2dec;
+    }").bind("id",&picking.id).run().await?;
+    routes::validate(h, &world.keeper, "2026-10-02", &picking.id, d("6"), None).await?;
+    assert_eq!(
+        on_hand(&world, "BASE", "BIN").await? + on_hand(&world, "ACID", "BIN").await?,
+        d("2")
+    );
+    assert_eq!(
+        on_hand(&world, "BASE", "STOCK").await? + on_hand(&world, "ACID", "STOCK").await?,
+        d("4")
+    );
+    Ok(())
+}
