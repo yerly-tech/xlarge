@@ -96,14 +96,16 @@ struct Try {
     returned: bool,
 }
 
-// A checkout token is private. Identify those payments by our own id.
+/// What a payment is listed by: PayTR's order number. An iyzico payment goes by
+/// our own id, which iyzico was given with it; the token of its page is not
+/// shown.
 const REVIEW_ID: &str =
     "IF provider = 'iyzico' THEN record::id(id) ELSE (provider_ref ?? record::id(id)) END";
-const REVIEWABLE: &str = "(provider = 'paytr' OR (document_kind = 'quote' AND state = 'done')
+const REVIEWABLE: &str =
+    "(provider IN ['paytr', 'iyzico'] OR (document_kind = 'quote' AND state = 'done')
     OR (provider = 'transfer' AND document_kind = 'invoice' AND state = 'done')
     OR unrecorded IN ['payment.order_cancelled','payment.ticket_unconfirmed',
-                       'payment.booth_unconfirmed','payment.transfer_retired']
-    OR (provider = 'iyzico' AND unrecorded = 'payment.iyzico_late'))";
+                       'payment.booth_unconfirmed','payment.transfer_retired'])";
 
 const TRY_FIELDS: &str = "record::id(id) AS order, record::id(payment) AS payment, state, \
      test, page, created_at, closes_at, asks, returned_at != NONE AS returned";
@@ -1329,7 +1331,7 @@ impl LookRow {
                 | "payment.quote_revised"
                 | "payment.quote_refused"
                 | "payment.quote_review" => code.as_str(),
-                "payment.iyzico_late" => "payment.iyzico_late",
+                code if code.starts_with("payment.iyzico_") => code,
                 GIVEN_BACK => GIVEN_BACK,
                 NOT_YET => NOT_YET,
                 CREDITS_NOT_GIVEN => CREDITS_NOT_GIVEN,
@@ -1417,7 +1419,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
              SELECT ({REVIEW_ID}) AS order, amount_kurus, currency,
                     test ?? false AS test, $not_given AS unrecorded, false AS over, created_at
              FROM payment_transaction
-             WHERE provider = 'paytr' AND state = 'done' AND document_kind = 'credit'{READ_AND}
+             WHERE provider IN ['paytr', 'iyzico'] AND state = 'done' AND document_kind = 'credit'{READ_AND}
                    AND string::contains(string::uppercase({REVIEW_ID}), $typed)
                    AND !$closable
                    AND document_id IN $credits

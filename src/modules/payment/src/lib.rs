@@ -123,22 +123,24 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
     // Outside a once, so a workspace made before it has one.
     xlarge_platform::approval::ensure_default_policy(handle, settings::IBAN_CHANGE, &["manager"])
         .await?;
-    // PayTR is asked about the payments whose notice has not come. A
-    // workspace with none asks nobody.
-    xlarge_platform::jobs::ensure(
-        handle,
-        xlarge_platform::jobs::NewJob {
-            key: "payment.ask_paytr".into(),
-            action: "payment.ask_paytr".into(),
-            input: None,
-            schedule: xlarge_platform::jobs::Schedule::Every,
-            every_seconds: Some(300),
-            at_hour: None,
-            at_minute: None,
-        },
-        "UTC",
-    )
-    .await?;
+    // PayTR and iyzico are asked about the payments whose notice has not come,
+    // each by a job of its own. A workspace with none asks nobody.
+    for ask in ["payment.ask_paytr", "payment.ask_iyzico"] {
+        xlarge_platform::jobs::ensure(
+            handle,
+            xlarge_platform::jobs::NewJob {
+                key: ask.into(),
+                action: ask.into(),
+                input: None,
+                schedule: xlarge_platform::jobs::Schedule::Every,
+                every_seconds: Some(300),
+                at_hour: None,
+                at_minute: None,
+            },
+            "UTC",
+        )
+        .await?;
+    }
     Ok(None)
 }
 

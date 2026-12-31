@@ -284,7 +284,15 @@ pub async fn confirm_paid(handle: &Handle, id: &str) -> Result<BoothBooking> {
         }
         None => write,
     };
-    write.run().await?;
+    if let Err(err) = write.run().await {
+        // The same payment can be told twice at once: the other one booked it.
+        let now = booking(handle, id).await?;
+        return if now.state == "booked" {
+            Ok(now)
+        } else {
+            Err(err)
+        };
+    }
     booking(handle, booking_id).await
 }
 

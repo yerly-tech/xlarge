@@ -243,9 +243,10 @@ pub async fn apply_retrieve(
 /// Retrieve from iyzico by token, then apply. The callback's token is not
 /// enough on its own: the retrieve has to name our order and our amount.
 ///
-/// A started row whose token was never stored is still that order. Retrieve
-/// names the conversation, the token is written onto the row, and the month
-/// is applied. A later webhook can then find the token.
+/// A started row whose token was never stored is still that order. iyzico says
+/// back whatever conversation the question carries, so the order is read from
+/// the basket the page was opened for; the token is written onto its row, and
+/// the month is applied. A later webhook can then find the token.
 pub async fn apply_token(platform: &Handle, token: &str, today: &str) -> Result<Applied> {
     let token = token.trim();
     if token.is_empty() {
@@ -254,7 +255,10 @@ pub async fn apply_token(platform: &Handle, token: &str, today: &str) -> Result<
     let (keys, live, egress) = client()?;
     let known = conversation_for_token(platform, token).await?;
     let hint = known.clone().unwrap_or_default();
-    let retrieved = iyzico::retrieve(&egress, &keys, live, token, &hint).await?;
+    let mut retrieved = iyzico::retrieve(&egress, &keys, live, token, &hint).await?;
+    if known.is_none() {
+        retrieved.conversation_id = retrieved.basket_id.clone().unwrap_or_default();
+    }
     if retrieved.conversation_id.is_empty() {
         return Err(AppError::new("pay.no_such"));
     }

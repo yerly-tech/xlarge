@@ -1,7 +1,7 @@
 //! Spec 177. Every workspace table is `PERMISSIONS FOR select FULL` or
 //! `PERMISSIONS NONE`. A table with no clause fails by its name. A
 //! secret-shaped field whose table is not in [`xlarge_platform::surql::PRIVATE`]
-//! fails by the field's name.
+//! fails by the field's name, unless the field itself is `PERMISSIONS NONE`.
 //!
 //! Secret-shaped is a field name that contains `password`, `passhash`,
 //! `secret` or `apikey`, or contains `token` and is not `tokens_in`,
@@ -47,9 +47,10 @@ fn every_workspace_table_is_select_full_or_none_and_a_secret_field_is_named() {
         if let Some((field, table)) = field_on(&code)
             && secret_shaped(&field)
             && !PRIVATE.contains(&table.as_str())
+            && clause(&code) != "PERMISSIONS NONE"
         {
             failures.push(format!(
-                "{}:{}: {table}.{field} is secret-shaped and {table} is not in the private set",
+                "{}:{}: {table}.{field} is secret-shaped, readable, and {table} is not in the private set",
                 path.display(),
                 line_no
             ));

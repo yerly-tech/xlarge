@@ -213,13 +213,9 @@ async fn learn_at(
             let ask = xlarge_module_trainings::outside::PayAsk {
                 provider,
                 payer: iyzico_payer(&fields),
-                callback: Some(format!(
-                    "https://{}/learn/{}",
-                    headers
-                        .get(axum::http::header::HOST)
-                        .and_then(|value| value.to_str().ok())
-                        .unwrap_or("localhost"),
-                    course.code
+                callback: Some(crate::iyzico_door::back_to(
+                    &headers,
+                    &format!("/learn/{}", course.code),
                 )),
             };
             match xlarge_module_trainings::outside::pay(ctx, learner_id, &course.id, ask).await {

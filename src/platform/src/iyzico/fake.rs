@@ -22,6 +22,10 @@ struct Held {
     amount_kurus: i64,
     status: String,
     opened: u64,
+    /// What was paid, when it is not what was asked.
+    paid_kurus: Option<i64>,
+    fraud_status: Option<i64>,
+    asked: usize,
 }
 
 struct Inner {
@@ -79,6 +83,34 @@ impl Fake {
             .status = status.into();
     }
 
+    /// Set iyzico's `fraudStatus` for one page: 1 unless set, 0 while it is
+    /// looked at, then 2 or -1. None leaves the field out.
+    pub fn set_fraud(&self, token: &str, fraud_status: Option<i64>) {
+        self.change(token, |page| page.fraud_status = fraud_status);
+    }
+
+    /// Another amount was paid on this page than was asked for.
+    pub fn set_paid(&self, token: &str, kurus: i64) {
+        self.change(token, |page| page.paid_kurus = Some(kurus));
+    }
+
+    fn change(&self, token: &str, with: impl FnOnce(&mut Held)) {
+        let mut inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        with(inner.by_token.get_mut(token).expect("initialized page"));
+    }
+
+    /// iyzico's own number for the payment on this page.
+    pub fn payment_id(&self, token: &str) -> String {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        number_of(inner.by_token.get(token).expect("initialized page")).to_string()
+    }
+
+    /// How often this page was asked about.
+    pub fn asked(&self, token: &str) -> usize {
+        let inner = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        inner.by_token.get(token).map_or(0, |page| page.asked)
+    }
+
     /// The token of the last page opened for this conversation, as its notice
     /// carries it. None opened: empty.
     pub fn token_for(&self, conversation: &str) -> String {
@@ -134,6 +166,10 @@ impl Fake {
     pub fn egress(&self) -> Egress {
         Egress::stand_in(resolve(), send(self.inner.clone()))
     }
+}
+
+fn number_of(page: &Held) -> u64 {
+    24_478_000 + page.opened
 }
 
 fn resolve() -> Resolve {
@@ -220,6 +256,9 @@ fn initialize(inner: &Arc<Mutex<Inner>>, body: &[u8]) -> Result<Answer> {
             amount_kurus,
             status: "SUCCESS".into(),
             opened: n,
+            paid_kurus: None,
+            fraud_status: Some(1),
+            asked: 0,
         },
     );
     Ok(json_answer(
@@ -239,12 +278,17 @@ fn retrieve(inner: &Arc<Mutex<Inner>>, body: &[u8]) -> Result<Answer> {
         .get("token")
         .and_then(Value::as_str)
         .ok_or_else(|| AppError::new("iyzico.refused"))?;
-    let held = inner
+    let mut held = inner
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(row) = held.by_token.get(token) else {
-        return Ok(json_answer(200, json!({ "status": "failure" })));
+    // As iyzico words it for a token it never gave.
+    let Some(row) = held.by_token.get_mut(token) else {
+        return Ok(json_answer(
+            200,
+            json!({ "status": "failure", "errorCode": "5124" }),
+        ));
     };
+    row.asked += 1;
     if row.status == "OFFLINE" {
         return Err(AppError::new("egress.name_not_found"));
     }
@@ -273,18 +317,26 @@ fn retrieve(inner: &Arc<Mutex<Inner>>, body: &[u8]) -> Result<Answer> {
         ));
     }
     // A number, as iyzico writes it.
-    let paid: Value = serde_json::from_str(&amount_string(row.amount_kurus)?)
-        .map_err(|_| AppError::new("iyzico.refused"))?;
-    Ok(json_answer(
-        200,
-        json!({
-            "status": "success",
-            "paymentStatus": row.status,
-            "conversationId": row.conversation_id,
-            "paidPrice": paid,
-            "token": token,
-        }),
-    ))
+    let paid: Value =
+        serde_json::from_str(&amount_string(row.paid_kurus.unwrap_or(row.amount_kurus))?)
+            .map_err(|_| AppError::new("iyzico.refused"))?;
+    // The conversation is the question's own, said back; the basket is the
+    // page's.
+    let conversation = asked.get("conversationId").cloned().unwrap_or_default();
+    let mut said = json!({
+        "status": "success",
+        "paymentStatus": row.status,
+        "conversationId": conversation,
+        "basketId": row.conversation_id,
+        "paymentId": number_of(row).to_string(),
+        "currency": "TRY",
+        "paidPrice": paid,
+        "token": token,
+    });
+    if let Some(fraud_status) = row.fraud_status {
+        said["fraudStatus"] = fraud_status.into();
+    }
+    Ok(json_answer(200, said))
 }
 
 fn json_answer(status: u16, body: Value) -> Answer {

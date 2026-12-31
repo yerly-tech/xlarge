@@ -214,6 +214,30 @@ input = "text"
 default = "/shown/providers/2/feeProfile"
 
 [[components]]
+id = "iyzico_steps"
+type = "Text"
+parent = "root"
+code = "payment.text.iyzico_notice"
+when = "/shown/iyzicoNoticeAddress"
+
+[[components]]
+id = "iyzico_address"
+type = "Detail"
+parent = "root"
+record = "/shown"
+when = "/shown/iyzicoNoticeAddress"
+rows = [
+  { field = "iyzicoNoticeAddress", label = "payment.field.iyzico_notice_address" },
+]
+
+[[components]]
+id = "iyzico_no_address"
+type = "Text"
+parent = "root"
+code = "payment.text.iyzico_no_address"
+unless = "/shown/iyzicoNoticeAddress"
+
+[[components]]
 id = "paytr_no_store_number"
 type = "Text"
 parent = "root"
@@ -332,6 +356,15 @@ type = "Button"
 parent = "look_at"
 label = "payment.action.ask_paytr"
 action = "payment.ask_paytr"
+after = "screen:payment.settings"
+icon = "search"
+
+[[components]]
+id = "ask_iyzico"
+type = "Button"
+parent = "look_at"
+label = "payment.action.ask_iyzico"
+action = "payment.ask_iyzico"
 after = "screen:payment.settings"
 icon = "search"
 

@@ -248,6 +248,8 @@ pub(crate) fn limited(api: Api, per_minute: u32) -> Router {
     let pay = crate::pay::router(api.clone());
     // PayTR's notice and a workspace's pay page (spec 185).
     let paytr = crate::paytr_door::router(api.clone());
+    // iyzico's notice, and where its page sends the payer back.
+    let iyzico = crate::iyzico_door::router(api.clone());
     xlarge_door::http::router(api.door())
         .merge(demo)
         .merge(connector)
@@ -261,6 +263,7 @@ pub(crate) fn limited(api: Api, per_minute: u32) -> Router {
         .merge(instruments)
         .merge(pay)
         .merge(paytr)
+        .merge(iyzico)
         // Every caller counted, before a workspace is opened for them.
         .layer(axum::middleware::from_fn_with_state(
             rate,

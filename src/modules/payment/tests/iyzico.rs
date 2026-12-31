@@ -228,8 +228,9 @@ async fn a_signed_notice_finishes_one_payment_and_another_workspace_cannot_use_t
     assert_eq!(still.state, "pending");
     assert_eq!(still.version, pending.version);
 
-    // A signed notice that is not a full match must not freeze the attempt.
-    // `failed` cannot move, so a later matching notice would never finish it.
+    // The card was turned down, and iyzico says so when it is asked. The
+    // payment waits: the payer may take another card on the same page.
+    fake.set_status(&fake.token_for(&opened.id), "FAILURE");
     let mismatch = fake.webhook_header("CHECKOUT_FORM_AUTH", "pay-1", &opened.id, "FAILURE");
     let unsettled = engine::webhook(
         &a,
@@ -243,12 +244,13 @@ async fn a_signed_notice_finishes_one_payment_and_another_workspace_cannot_use_t
         },
     )
     .await
-    .expect_err("a notice that is not a full match writes nothing");
+    .expect_err("a card turned down writes nothing");
     assert_eq!(unsettled.code, "payment.not_settled");
     let open = seen(&a_handle, &opened.id).await?;
     assert_eq!(open.state, "pending");
     assert_eq!(open.version, pending.version);
 
+    fake.set_status(&fake.token_for(&opened.id), "SUCCESS");
     let header = fake.webhook_header("CHECKOUT_FORM_AUTH", "pay-1", &opened.id, "SUCCESS");
     let answered = registry
         .call(
@@ -269,7 +271,9 @@ async fn a_signed_notice_finishes_one_payment_and_another_workspace_cannot_use_t
     let done = seen(&a_handle, &opened.id).await?;
     assert_eq!(done.state, "done");
     assert_eq!(done.fee_kurus, 0);
-    assert_eq!(done.provider_payment_id.as_deref(), Some("pay-1"));
+    // iyzico's own number, from its answer and not from the notice.
+    let number = fake.payment_id(&fake.token_for(&opened.id));
+    assert_eq!(done.provider_payment_id, Some(number));
 
     let again = engine::webhook(
         &a,
@@ -333,7 +337,7 @@ async fn a_signed_notice_finishes_one_payment_and_another_workspace_cannot_use_t
     };
     assert!(
         xlarge_platform::db::stopped_after(
-            |s| s.contains("provider_payment_id = $payment"),
+            |s| s.contains("provider_payment_id = $number"),
             engine::webhook(&a, late)
         )
         .await

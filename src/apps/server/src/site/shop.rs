@@ -272,13 +272,7 @@ async fn shop_cart_at(
                     preliminary: fields.contains_key("preliminary"),
                     terms: fields.get("terms").is_some_and(|value| value == "yes"),
                     payer,
-                    callback: Some(format!(
-                        "https://{}/shop/cart",
-                        headers
-                            .get(axum::http::header::HOST)
-                            .and_then(|value| value.to_str().ok())
-                            .unwrap_or("localhost")
-                    )),
+                    callback: Some(crate::iyzico_door::back_to(&headers, "/shop/cart")),
                 };
                 match xlarge_module_website::cart::pay(&ctx, &cart_id, ask).await {
                     Ok(paid) => page_url = paid.page,

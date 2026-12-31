@@ -3,7 +3,7 @@
 //! Demo answers whatever the test scripted, or a payment with no fee when the
 //! script is empty. It opens no socket. A transfer stays pending until a
 //! person confirms it, and shows an IBAN from `bank`. iyzico stays pending
-//! until a signed notice is retrieved. The HTTP call lives in [`crate::port`],
+//! until iyzico itself, asked about the page, says it was paid. The HTTP call lives in [`crate::port`],
 //! which the host wires. The fee is stored beside the amount, never subtracted
 //! from it.
 
@@ -12,12 +12,13 @@ mod links;
 mod money;
 mod notice;
 mod orders;
+mod pages;
 mod paytr;
 mod provider;
 mod rows;
 mod script;
 
-pub use checkout::{Page, Payer, checkout, payer_complete, resume_cart, webhook};
+pub use checkout::{Page, Payer, checkout, payer_complete, resume_cart};
 pub(crate) use links::kind_on_screen;
 pub use links::{LinkView, Offers, for_document, offers, open_link, open_paytr_link};
 pub use money::{decimal_of, minor_of};
@@ -26,6 +27,9 @@ pub(crate) use orders::carry_quote;
 pub use orders::{
     Opened, opened, order_instructions, paid_of, refresh_order, release_failed, take_order,
     take_order_keyed, till_page,
+};
+pub use pages::{
+    Did, Heard, IyzicoAsked, iyzico_ask, iyzico_back, iyzico_noted, iyzico_told, webhook,
 };
 pub use paytr::{
     AskedAbout, Buyer, Dealt, LookAt, PayPage, Said, Standing, Told, dealt, dealt_with, look_at,
@@ -54,7 +58,8 @@ use script::{overlap, stopped};
 /// One rule for selecting work and for the transaction that delivers it.
 /// The transaction marker also covers notices without a separate PayTR try.
 const CAN_FINISH: &str = "state = 'done' AND refunded_kurus = 0 AND dealt_at = NONE
-    AND (unrecorded ?? '') NOTINSIDE ['payment.paytr_given_back', 'payment.iyzico_late']
+    AND (unrecorded ?? '') NOTINSIDE ['payment.paytr_given_back', 'payment.iyzico_late',
+        'payment.iyzico_twice', 'payment.iyzico_amount', 'payment.iyzico_no_place']
     AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)";
 
 /// Append the payment check to the document's own transaction. Shops and

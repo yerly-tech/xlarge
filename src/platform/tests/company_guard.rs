@@ -22,6 +22,21 @@ struct Exception {
 /// Reviewed, and left as they are.
 const EXCEPTIONS: &[Exception] = &[
     Exception {
+        file: "payment/src/engine/pages.rs",
+        item: "kept",
+        reason: "the token of an iyzico page is kept from every session, so the server reads the row itself, within the companies the caller may read",
+    },
+    Exception {
+        file: "payment/src/engine/pages.rs",
+        item: "payment_of",
+        reason: "the token of an iyzico page is kept from every session, so the server reads the row itself, within the companies the caller may read",
+    },
+    Exception {
+        file: "payment/src/engine/pages.rs",
+        item: "due",
+        reason: "the token of an iyzico page is kept from every session, so the server reads the row itself, within the companies the caller may read",
+    },
+    Exception {
         file: "payment/src/engine/orders.rs",
         item: "opened",
         reason: "a shop cart, a course, an event and a till ask by the id their own record keeps, and that record was read where it belongs; the pass that frees unpaid booths and seats has to find a paid one whatever its company",

@@ -989,6 +989,7 @@ async fn a_quote_link_gives_way_to_the_advance_on_acceptance() {
 
 mod interruptions;
 mod recovery;
+pub(crate) use recovery::tickets_on;
 
 #[tokio::test]
 async fn till_skips_providers_without_a_payer_page() {

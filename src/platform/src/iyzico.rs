@@ -257,7 +257,9 @@ pub fn authorization_ok(keys: &Keys, header: &str, path: &str, body: &[u8]) -> b
 
 /// Webhook V3 as iyzico signs a checkout form's notice: HMAC-SHA256 (hex) of
 /// `secret + iyziEventType + iyziPaymentId + token + paymentConversationId +
-/// status`.
+/// status`, keyed with the secret (the "HPP" format of
+/// https://docs.iyzico.com/en/advanced/webhook, read 2026-12-30). iyzico sends
+/// the header only to a merchant who asked for it to be turned on.
 pub fn webhook_signature(
     secret: &[u8],
     event_type: &str,
@@ -344,13 +346,62 @@ pub struct Started {
     pub page_seconds: i64,
 }
 
-/// What retrieve said. Only `payment_status == "SUCCESS"` is a payment.
+/// What retrieve said. Only `payment_status == "SUCCESS"` is a payment, and
+/// [`Retrieved::standing`] says whether it may be delivered on.
+///
+/// The fields are those of "Retrieve Checkout Form"
+/// (https://docs.iyzico.com/en/payment-methods/checkoutform/cf-implementation/cf-retrieve,
+/// read 2026-12-30).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Retrieved {
+    /// The id the question carried. iyzico sends it back unchanged, so it
+    /// says nothing of whose page this is.
     pub conversation_id: String,
     pub payment_status: String,
     pub paid_kurus: i64,
     pub token: String,
+    /// What the page was opened for: the payment's id, as [`initialize`] sent
+    /// it. None on a page nobody has paid on.
+    pub basket_id: Option<String>,
+    /// iyzico's own number for the payment, which its panel finds it by.
+    pub payment_id: Option<String>,
+    pub currency: Option<String>,
+    pub fraud_status: Option<i64>,
+}
+
+/// Where a page stands, for whoever has to decide on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Standing {
+    /// The card was charged and iyzico lets the goods go.
+    Paid,
+    /// The card was charged and iyzico is still looking at it. Neither paid
+    /// nor failed.
+    Review,
+    /// Nobody has paid on it, or iyzico turned the payment down and gave the
+    /// money back.
+    Unpaid,
+    /// Something slower than a card, such as a bank transfer, was begun.
+    Underway,
+}
+
+impl Retrieved {
+    /// "The merchant should ship only when the value is 1; for 0, wait for
+    /// notification" (the page above). After a review the value is 2 when it is
+    /// approved, and -1 when it is rejected, whose money iyzico gives back
+    /// (https://docs.iyzico.com/en/advanced/fraud-notifications, read
+    /// 2026-12-30). A payment that carries no such value waits like one under
+    /// review.
+    pub fn standing(&self) -> Standing {
+        match (self.payment_status.as_str(), self.fraud_status) {
+            ("SUCCESS", Some(1 | 2)) => Standing::Paid,
+            ("SUCCESS", Some(-1)) => Standing::Unpaid,
+            ("SUCCESS", _) => Standing::Review,
+            ("FAILURE" | "EXPIRED" | "PENDING" | "INIT_THREEDS" | "CALLBACK_THREEDS", _) => {
+                Standing::Unpaid
+            }
+            _ => Standing::Underway,
+        }
+    }
 }
 
 fn random_key() -> String {
@@ -523,6 +574,10 @@ pub async fn retrieve(
             payment_status: payment_status.to_string(),
             paid_kurus: 0,
             token: token.to_string(),
+            basket_id: None,
+            payment_id: None,
+            currency: None,
+            fraud_status: None,
         });
     }
     let body = accepted(body)?;
@@ -552,11 +607,24 @@ pub async fn retrieve(
         .and_then(Value::as_str)
         .unwrap_or(conversation_id)
         .to_string();
+    let text = |name: &str| {
+        body.get(name)
+            .and_then(|value| match value {
+                Value::String(text) => Some(text.trim().to_string()),
+                Value::Number(number) => Some(number.to_string()),
+                _ => None,
+            })
+            .filter(|text| !text.is_empty())
+    };
     tracing::info!("iyzico checkout retrieved");
     Ok(Retrieved {
         conversation_id: conversation,
         payment_status,
         paid_kurus,
         token: token.to_string(),
+        basket_id: text("basketId"),
+        payment_id: text("paymentId"),
+        currency: text("currency"),
+        fraud_status: text("fraudStatus").and_then(|value| value.parse().ok()),
     })
 }

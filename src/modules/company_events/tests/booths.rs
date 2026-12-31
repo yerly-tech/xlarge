@@ -586,6 +586,61 @@ async fn a_cancelled_event_refuses_its_booth_transfer() -> Result<()> {
     Ok(())
 }
 
+/// iyzico's notice, the buyer coming back and the pass can bring the same
+/// payment at once: each of them hears that the booth is booked.
+#[tokio::test]
+async fn a_payment_told_by_several_at_once_books_its_booth_for_all_of_them() -> Result<()> {
+    let db = fresh().await?;
+    let handle = workspace(&db, "acme").await?;
+    let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
+    let event = agenda::create(&manager, meeting("Open day")).await?.row.id;
+    let kind = exhibit::add_booth(
+        &manager,
+        NewBooth {
+            id: event.clone(),
+            name: "Hall".into(),
+            price_kurus: 1500,
+            count: 5,
+        },
+    )
+    .await?;
+    for name in ["a", "b", "c", "d", "e"] {
+        let spot = booths::add_spot(
+            &manager,
+            NewBoothSpot {
+                id: event.clone(),
+                booth_type: kind.id.clone(),
+                name: name.into(),
+            },
+        )
+        .await?;
+        let held = booths::claim(&handle, &spot.id, name, "one@example.com")
+            .await?
+            .id;
+        handle
+            .guarded(
+                "CREATE type::record('payment_transaction', $name) SET document_kind = 'event_booth',
+                     document_id = $booking, provider = 'iyzico', amount_kurus = 1500,
+                     currency = 'TRY', link = $name, state = 'done';
+                 UPDATE type::record('event_booth_booking', $booking) SET payment = $name;",
+            )
+            .bind("name", name)
+            .bind("booking", held.clone())
+            .run()
+            .await?;
+        let told = tokio::join!(
+            booths::confirm_paid(&handle, &held),
+            booths::confirm_paid(&handle, &held),
+            booths::confirm_paid(&handle, &held),
+            booths::confirm_paid(&handle, &held),
+        );
+        for one in [told.0, told.1, told.2, told.3] {
+            assert_eq!(one?.state, "booked", "{name}");
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn old_booth_transfers_book_only_a_free_spot_after_fifteen_minutes() -> Result<()> {
     let db = fresh().await?;

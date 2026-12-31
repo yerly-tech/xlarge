@@ -2899,7 +2899,12 @@ const OPENS_WITH_NOTHING_CLOSED: [(&str, &str); 18] = [
 ];
 
 /// The doors that write in a module although it is read-only, each with why.
-const HEARD_WHILE_READ_ONLY: [(&str, &str, &str); 5] = [
+const HEARD_WHILE_READ_ONLY: [(&str, &str, &str); 6] = [
+    (
+        "server/src/iyzico_door.rs",
+        "still_writing_in(\"payment\")",
+        "the customer has paid, whether iyzico's server or their browser says so",
+    ),
     (
         "server/src/paytr_door.rs",
         "still_writing_in(\"payment\")",

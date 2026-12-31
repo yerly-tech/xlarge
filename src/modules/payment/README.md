@@ -8,7 +8,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 | Group | commercial |
 | Depends on | bank, invoice, sales, partners |
 | Uses | accounting |
-| Schema version | 17 |
+| Schema version | 18 |
 
 ## The rules the database keeps
 
@@ -41,6 +41,7 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - The receipt and its `invoice_payment` link commit together. A refund first tries to record any receipt still due. If that fails, only a full refund can proceed. A linked refund and the transaction update commit together.
 - Invoice and down-payment fees post once in workspace currency at the posting day's rate. If posting a down payment's fee fails, the job retries it for 45 days, also after the receipt is linked. An older fee, and an invoice's fee, are left alone: a person may have booked them. A down payment given back in full before its order was confirmed makes no invoice, and the order stays a draft.
 - A shop cart starts its payment and saves its quote together. One cart payment keeps the iyzico token and page address together. Pay reuses the page while it can take a card: until iyzico says it failed, expired or is unknown, or until the time iyzico gave it has passed without a payment. When iyzico does not answer the request for a page, nobody has its address, and the next press asks again. The end of a page releases the cart and keeps the earlier conversation for late notices. A matching signed late payment appears for review and can be marked as dealt with. Only the current attempt can fulfil the order.
+- Every page iyzico opened for a payment has a line of its own on it (`payment_transaction.pages`): its token, until when it takes a card, when iyzico is asked about it next, how often it was, and what came of it. A second page is added beside the first and overwrites nothing, because either may be paid. A payment from before schema version 18 has its one page read from `provider_ref`.
 - Before opening a PayTR cart page, check the shop again and check loyalty if the order spends a code. A till link needs the till and stock.
 - A transaction keeps the day it went done (`done_on`), and the invoice payment it records is paid on that day, at that day's rate, even when a later delivery records it. A transaction from before schema version 12 has no such day and is recorded on the day it is delivered.
 - The version moves by one on every update.
@@ -63,6 +64,13 @@ A workspace takes a payment on a quote, an invoice, a shop cart, a public course
 - PayTR sends the payer back to the workspace's address as the server was told it (`XLARGE_PUBLIC_URL`, or the workspace's own under `XLARGE_DOMAIN`). The host a request names is believed only when it is this machine's, because everybody with the link could name one for the next payer. With no address PayTR's page is not opened, the payer is told to ask the seller, and the settings screen says what to set.
 - PayTR's page is a visit, not a frame. PayTR's page describes a frame and does not say that its page may not be visited; a frame would need our page's content policy opened to PayTR and to whatever bank its card check leads to, and a visit opens nothing.
 - An order whose notice does not come is asked about on PayTR's status page (`payment.ask_paytr`): by a job, first five minutes after it was opened and then less and less often for about three days, and by a person at any time. An answer for the payment's own amount and currency, with the order's own test mark, is taken as a notice is. Error 004, no successful payment by that number, closes the order only once PayTR's page has been closed for five minutes. Any other answer leaves it open and shown to a person.
+- iyzico posts its notice to `/pay/iyzico/notice` on the workspace's own address. The host names the workspace, and the notice's signature is checked with that workspace's own secret before anything it names is looked up. A notice with another signature, or none, is answered 400 with no reason, as is every notice to a workspace that has not set iyzico up. It is held to 8 KiB and to the call limit of the other public doors. The answer is 200 once what iyzico says is stored, or when the notice is signed and names no payment here; anything else and iyzico sends it again.
+- An iyzico notice decides nothing. It makes us ask iyzico for that page, and so do the visitor who comes back (`/pay/iyzico/back/…`, which then sends the browser on to its own page) and the job. The answer is settled in one place whichever way it came (`engine/pages.rs`): the row is read, weighed and written at the version it was read at, so a page is settled once. A page whose token was lost when the server stopped is known by the notice's signature, or by the basket iyzico names, which is the payment's own id.
+- What an iyzico payment was for is given by the module that owns it, after the money is written: the booth, the ticket, the course, the shop's order. The page stays due until that is done, so a stop in between is taken up by the next notice or the job. A refusal by that module leaves the payment done and the reason in `unrecorded`.
+- Money iyzico took that the payment cannot take (another amount or currency, a second page of the same payment, a payment that was closed) is a done payment of its own with the reason in `unrecorded`. The payment it came for is left as it was. All of these are in the list of payments to review.
+- iyzico's `fraudStatus` is read with `paymentStatus`. Only 1 and 2 are paid. 0, or none, is under review: neither paid nor failed. -1 is not paid.
+- An iyzico page nobody came back from is asked about by a job (`payment.ask_iyzico`): first five minutes after it was opened, then less and less often, eleven times in about three days, twenty pages in one pass. A page nobody paid on ends ten minutes after its time. A payment still under review, or one iyzico does not answer for, is listed when its turns are used up. When they are asked next is kept on the row, so a restart loses nothing, and a page that cannot be asked about stops no other.
+- A page iyzico never answered for is listed in a line of its own beside the payment: a failed payment that carries only the reason. Each page has its own, so a person closes one without closing another. It leaves the list when iyzico says nobody paid there, and when iyzico lets it through the money is recorded in its place; money for a line a person has closed is theirs to look at. Asking by hand uses none of a page's turns.
 - A payment of a store in test mode is told apart from real money on the payer's page, on the document's pay link, in the list to look at, and on the invoice, where its reference begins with `TEST`.
 - The payer's name, address, telephone, e-mail and network address are sent to PayTR and written nowhere. The address of PayTR's page is sealed while it is open and dropped after.
 - A currency the provider's document does not name is refused as `payment.provider_currency`, and an amount finer than the provider counts as `payment.provider_amount`, both before anything is sent. No factor is assumed.
@@ -78,3 +86,13 @@ Every field and rule of PayTR in this module is from these, read on 2026-12-25:
 | [iFrame API, step 2](https://dev.paytr.com/en/iframe-api/iframe-api-2-adim) | The notice: its fields, the signature, the plain `OK`, the repeats, and that no session may guard its address. |
 | [Status inquiry](https://dev.paytr.com/en/durum-sorgu) | The question, its signature, the decimal amounts and error 004. The page names no answer for a payment still under way. |
 | [Refund](https://dev.paytr.com/en/iade-api) | The refund's signature and its answers. |
+
+## iyzico's own pages
+
+The notice, the review and what a page's answer means are from these, read on 2026-12-30:
+
+| Page | What is from it |
+|---|---|
+| [Webhook](https://docs.iyzico.com/en/advanced/webhook) | The notice: its fields, `X-IYZ-SIGNATURE-V3` and what it is signed over, the first notice ten to fifteen seconds after the payment, the three repeats fifteen minutes apart until a 2xx, where the address is entered, and that the signature has to be asked for. |
+| [Checkout form, retrieve](https://docs.iyzico.com/en/payment-methods/checkoutform/cf-implementation/cf-retrieve) | The answer about a page: `paymentStatus`, `fraudStatus`, `basketId`, `paymentId`, `paidPrice` and `currency`. |
+| [Fraud notifications](https://docs.iyzico.com/en/advanced/fraud-notifications) | `fraudStatus` 2 and -1 after a review, that no time is given for it, and that the merchant asks. Its own push carries no signature, so it is not taken; the job learns the result. |

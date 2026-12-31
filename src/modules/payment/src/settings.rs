@@ -26,6 +26,9 @@ const PROVIDER_FIELDS: &str = "kind, enabled, live, fee_profile, store_number, v
 /// answers there, and the owner copies it into PayTR's panel.
 pub const PAYTR_NOTICE_PATH: &str = "/pay/paytr/notice";
 
+/// Where iyzico posts its notice, the same way.
+pub const IYZICO_NOTICE_PATH: &str = "/pay/iyzico/notice";
+
 /// What a change of a transfer IBAN already named is approved under: a
 /// changed IBAN sends the money elsewhere. A workspace that has not said otherwise asks a manager.
 /// The request and the effect write it out, as the boundary check asks.
@@ -127,6 +130,7 @@ pub async fn shown(ctx: &Ctx) -> Result<Shown> {
         any_to_look_at: !look_at.is_empty(),
         look_at,
         paytr_notice_address: address_at(ctx, PAYTR_NOTICE_PATH),
+        iyzico_notice_address: address_at(ctx, IYZICO_NOTICE_PATH),
         providers,
         ibans,
         waiting: None,

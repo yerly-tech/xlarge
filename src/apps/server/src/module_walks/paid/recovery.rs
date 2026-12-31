@@ -514,7 +514,7 @@ async fn a_resolved_return_is_skipped_by_the_cart_pass() {
     assert_eq!(counted(&s, "SELECT id FROM shop_order").await, 0);
 }
 
-async fn tickets_on(s: &Fixture, o: &str) -> (String, String, String) {
+pub(crate) async fn tickets_on(s: &Fixture, o: &str) -> (String, String, String) {
     use xlarge_module_company_events::{agenda, booths, exhibit, model::*, tickets};
     entitlement::grant(&s.db, "acme", "company_events", None, None)
         .await

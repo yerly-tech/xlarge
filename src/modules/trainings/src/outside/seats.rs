@@ -298,7 +298,15 @@ pub async fn settle(ctx: &Ctx, learner: &str, course: &str) -> Result<Seat> {
 /// payment the learner already made.
 pub async fn noted(ctx: &Ctx, notice: NoticeIn) -> Result<Option<String>> {
     let attempt = pay::webhook(ctx, notice).await?;
-    let opened = pay::opened(ctx, &attempt.id).await?;
+    admit_paid(ctx, &attempt.id).await
+}
+
+/// Give the seat a done payment paid for, once: the course, or none when the
+/// payment is of something else, cannot be used, or has no seat to give.
+///
+/// This stays open while payment is read-only, as [`noted`] does.
+pub async fn admit_paid(ctx: &Ctx, payment: &str) -> Result<Option<String>> {
+    let opened = pay::opened(ctx, payment).await?;
     if opened.document_kind != "course" || !opened.can_finish {
         return Ok(None);
     }

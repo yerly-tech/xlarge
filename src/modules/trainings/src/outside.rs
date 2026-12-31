@@ -27,7 +27,7 @@ pub use learners::{
 pub use page::{by_code, page};
 pub use quiz::{certificate_by_code, certificate_for, certificate_pdf, quiz_of, rename, take_quiz};
 pub use render::{html, verify_html};
-pub use seats::{join, mark, noted, pay, settle};
+pub use seats::{admit_paid, join, mark, noted, pay, settle};
 
 /// What an administrator sends to open a published course on the site.
 /// An omitted price is free. A price is whole minor units of the workspace's

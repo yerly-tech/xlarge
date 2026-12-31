@@ -2317,7 +2317,9 @@ async fn the_retry_key_s_record_holds_no_request_and_lasts_a_day() {
     without_the_clock.remove("at");
     without_the_clock.remove("at_ns");
     let text = serde_json::to_string(&without_the_clock).expect("text");
-    for what_was_sent in ["Ayse", "0532", "phone-key", "guest:"] {
+    // The number is asked for with its space: the record's own id is hex, and
+    // its digits can hold 0532 by chance.
+    for what_was_sent in ["Ayse", "0532 000", "phone-key", "guest:"] {
         assert!(!text.contains(what_was_sent), "{what_was_sent} in {text}");
     }
     let mut fields: Vec<&String> = rows[0].as_object().expect("a row").keys().collect();

@@ -9683,6 +9683,14 @@
       "confirm": false
     },
     {
+      "name": "payment.ask_iyzico",
+      "module": "payment",
+      "summary": "Ask iyzico about the payment pages it has not told us the end of",
+      "permission": "payment.write",
+      "kind": "write",
+      "confirm": false
+    },
+    {
       "name": "payment.ask_paytr",
       "module": "payment",
       "summary": "Ask PayTR about the payments it has not told us the end of",
@@ -9733,7 +9741,7 @@
     {
       "name": "payment.dealt_with",
       "module": "payment",
-      "summary": "Mark a PayTR payment that is on no invoice as dealt with",
+      "summary": "Mark a PayTR or iyzico payment that could not be placed as dealt with",
       "permission": "payment.write",
       "kind": "write",
       "confirm": false
@@ -9845,7 +9853,7 @@
     {
       "name": "payment.to_deal_with",
       "module": "payment",
-      "summary": "The PayTR payments a person may mark as dealt with",
+      "summary": "The PayTR and iyzico payments a person may mark as dealt with",
       "permission": "payment.read",
       "kind": "read",
       "confirm": false

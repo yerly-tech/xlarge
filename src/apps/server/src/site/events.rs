@@ -159,16 +159,15 @@ async fn booths_at(
                 payer.id = "booth".into();
             }
         }
-        let host = headers
-            .get(axum::http::header::HOST)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or("localhost");
         let ask = xlarge_module_company_events::published::BookAsk {
             name: text_field(&fields, "name").unwrap_or_default(),
             email: text_field(&fields, "email").unwrap_or_default(),
             provider: text_field(&fields, "provider").unwrap_or_default(),
             payer,
-            callback: Some(format!("https://{host}/events/{id}/booths")),
+            callback: Some(crate::iyzico_door::back_to(
+                &headers,
+                &format!("/events/{id}/booths"),
+            )),
         };
         let booth = text_field(&fields, "booth").unwrap_or_default();
         match Ctx::system(&api.db, &api.files, visitor.tenant().as_str()).await {
@@ -285,12 +284,9 @@ async fn event_at(
                 let ask = xlarge_module_website::tickets::PayAsk {
                     provider: text_field(&fields, "provider").unwrap_or_default(),
                     payer: iyzico_payer(&fields),
-                    callback: Some(format!(
-                        "https://{}/events/{id}",
-                        headers
-                            .get(axum::http::header::HOST)
-                            .and_then(|value| value.to_str().ok())
-                            .unwrap_or("localhost")
+                    callback: Some(crate::iyzico_door::back_to(
+                        &headers,
+                        &format!("/events/{id}"),
                     )),
                 };
                 match xlarge_module_website::tickets::submit(&ctx, &id, sign_up, ask).await {
