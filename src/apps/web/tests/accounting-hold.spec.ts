@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { labels, openEntry, signIn, unique } from "./session";
+import { daysAfter, labels, openEntry, signIn, unique, workspaceToday } from "./session";
 
 // A journal entry held for a future day (spec 196). It is numbered only when
 // the daily job posts it.
@@ -17,7 +17,7 @@ test("a future journal entry is held from the journal screen", async ({ page }) 
   ).toBeVisible();
   await screen.getByRole("button", { name: text("accounting.action.hold_entry"), exact: true }).click();
   const dialog = page.getByRole("dialog", { name: text("accounting.action.hold_entry"), exact: true });
-  await dialog.getByLabel(text("accounting.field.day"), { exact: true }).fill("2027-01-15");
+  await dialog.getByLabel(text("accounting.field.day"), { exact: true }).fill(daysAfter(await workspaceToday(page, token), 30));
   await dialog.getByLabel(text("accounting.field.description"), { exact: true }).fill(description);
   await dialog
     .getByRole("combobox", { name: text("accounting.field.debit_account"), exact: true })

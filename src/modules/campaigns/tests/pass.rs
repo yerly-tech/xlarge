@@ -131,7 +131,7 @@ async fn an_open_past_the_listed_recipients_is_still_counted() -> Result<()> {
             body: "Dear customer, our new prices.".into(),
             cost: None,
             purpose: "Customer campaign".into(),
-            retention_until: "2027-01-01T00:00".into(),
+            retention_until: crate::a_day_to_come(),
         },
     )
     .await?;

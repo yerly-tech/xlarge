@@ -5,10 +5,11 @@ import { must, openWalk } from "./web-walk";
 // The event page. A free ticket is confirmed on the page, and its code opens
 // a ticket with a QR. Desktop and phone are the two widths the walks use.
 //
-// A paid ticket uses transfer, the same way the shop checkout does. Plans
-// stay off on this server, so demo is refused (`payment.demo_live`) and is
-// not used. The seat stays pending and the QR stays hidden until the
-// transfer is done, which is a person's later step. No legal text is drawn.
+// A paid ticket is not sold on this server. The form offers only a payment it
+// can finish: a trial's demo, refused here because plans are off
+// (`payment.demo_live`). A transfer is not offered, because the seat is held
+// for minutes and no screen finishes one that waits. The page says so, and
+// whom to ask. No legal text is drawn.
 
 // turkish-on-purpose: the legal text this walk proves absent, in the words a Turkish buyer reads.
 const LEGAL = /cayma|withdrawal|widerruf|mesafeli|preliminary|ön bilgilendirme|on bilgilendirme/i;
@@ -31,7 +32,7 @@ test("a visitor registers for a free ticket and opens its QR", async ({ page }) 
     }),
     "company_events.create_ticket",
   );
-  await must(
+  const paid = await must(
     await call("company_events.create_ticket", {
       event: made.id,
       name: paidName,
@@ -46,13 +47,15 @@ test("a visitor registers for a free ticket and opens its QR", async ({ page }) 
     await page.goto(`${origin}/events/${made.id}`);
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
     await expect(page.locator(`select[name="ticket"] option[value="${free.id}"]`)).toHaveCount(1);
-    await expect(page.locator("select[name='provider']")).toBeVisible();
+    // The paid one is listed with its price, cannot be chosen, and says why.
+    await expect(page.locator(`select[name="ticket"] option[value="${paid.id}"]`)).toHaveAttribute("disabled", "");
+    await expect(page.getByText(text("website.event.no_payment"), { exact: true })).toBeVisible();
+    await expect(page.locator('[name="provider"]')).toHaveCount(0);
     await expect(page.locator("body")).not.toContainText(LEGAL);
 
     await page.locator('input[name="name"]').fill(`Ada ${width}`);
     await page.locator('input[name="email"]').fill(`ada-${width}-${stamp}@example.com`);
     await page.locator('select[name="ticket"]').selectOption(free.id);
-    await page.locator('select[name="provider"]').selectOption("demo");
     await page.getByRole("button", { name: text("website.event.register") }).click();
 
     await expect(page.getByText(text("website.event.confirmed"))).toBeVisible();
@@ -64,7 +67,7 @@ test("a visitor registers for a free ticket and opens its QR", async ({ page }) 
   }
 });
 
-test("a paid ticket stays pending on transfer and shows no QR", async ({ page }) => {
+test("a page of only paid tickets takes no registration and says whom to ask", async ({ page }) => {
   const { text, stamp, origin, call } = await openWalk(page);
   test.setTimeout(120_000);
   const banked = await call("bank.add_account", {
@@ -93,7 +96,7 @@ test("a paid ticket stays pending on transfer and shows no QR", async ({ page })
     await call("company_events.create", { title, startsAt: "2026-12-01T09:30" }),
     "company_events.create",
   );
-  const paid = await must(
+  await must(
     await call("company_events.create_ticket", {
       event: made.id,
       name: `Walk seat ${stamp}`,
@@ -107,13 +110,9 @@ test("a paid ticket stays pending on transfer and shows no QR", async ({ page })
     await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
     await page.goto(`${origin}/events/${made.id}`);
     await expect(page.getByRole("heading", { name: title })).toBeVisible();
-    await page.locator('input[name="name"]').fill(`Ada ${width}`);
-    await page.locator('input[name="email"]').fill(`pay-${width}-${stamp}@example.com`);
-    await page.locator('select[name="ticket"]').selectOption(paid.id);
-    await page.locator('select[name="provider"]').selectOption("transfer");
-    await page.getByRole("button", { name: text("website.event.register") }).click();
-
-    await expect(page.getByText(text("website.event.pending"))).toBeVisible();
+    await expect(page.getByText(text("website.event.no_payment"), { exact: true })).toBeVisible();
+    await expect(page.locator('select[name="ticket"]')).toHaveCount(0);
+    await expect(page.getByRole("button", { name: text("website.event.register") })).toHaveCount(0);
     await expect(page.getByRole("link", { name: text("website.event.see") })).toHaveCount(0);
     await expect(page.locator("svg")).toHaveCount(0);
     await expect(page.locator("body")).not.toContainText(LEGAL);

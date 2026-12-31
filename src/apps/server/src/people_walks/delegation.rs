@@ -6,6 +6,13 @@ use crate::walk_helpers::*;
 /// A delegation and an added permission, on the person's screen (spec 149).
 const ZONE: &str = "Europe/Istanbul";
 
+/// Half past three in the afternoon, thirty days from today. A day written
+/// down here would be past one morning, and its delegation refused.
+fn an_afternoon_to_come() -> String {
+    let today = xlarge_platform::clock::Clock::System.today(ZONE).date;
+    format!("{}T15:30", today + chrono::Days::new(30))
+}
+
 fn piece(screen: &serde_json::Value, id: &str) -> serde_json::Value {
     screen
         .get(1)
@@ -125,8 +132,8 @@ async fn an_owner_gives_a_delegation_until_a_date_a_time_or_with_no_end() {
     let screen = person(&server, &owner, &id).await;
     assert_eq!(shown(&screen)["person"]["delegationDate"], date);
 
-    let typed = "2027-03-15T15:30";
-    let moment = xlarge_platform::clock::instant(typed, ZONE).expect("a moment");
+    let typed = an_afternoon_to_come();
+    let moment = xlarge_platform::clock::instant(&typed, ZONE).expect("a moment");
     let given = call(
         &server,
         &owner,
@@ -221,8 +228,8 @@ async fn the_persons_screen_shows_a_delegation_and_until_when() {
     assert!(one.get("delegationWhen").is_none());
     assert!(one.get("delegationOpen").is_none());
 
-    let typed = "2027-03-15T15:30";
-    let moment = xlarge_platform::clock::instant(typed, ZONE).expect("a moment");
+    let typed = an_afternoon_to_come();
+    let moment = xlarge_platform::clock::instant(&typed, ZONE).expect("a moment");
     call(
         &server,
         &owner,
@@ -315,8 +322,8 @@ async fn the_people_list_shows_a_delegation_and_until_when() {
     );
     assert_eq!(manager["delegationParams"]["date"], today.to_string());
 
-    let typed = "2027-03-15T15:30";
-    let moment = xlarge_platform::clock::instant(typed, ZONE).expect("a moment");
+    let typed = an_afternoon_to_come();
+    let moment = xlarge_platform::clock::instant(&typed, ZONE).expect("a moment");
     call(
         &server,
         &owner,

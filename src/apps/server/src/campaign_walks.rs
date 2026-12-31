@@ -64,6 +64,13 @@ async fn withdrawn(fixture: &Fixture, owner: &str) -> usize {
         .count()
 }
 
+/// Thirty days from today, as a person types a moment. A campaign kept until
+/// a day written down here is refused once that day is past.
+fn a_day_to_come() -> String {
+    let day = chrono::Utc::now().date_naive() + chrono::Days::new(30);
+    format!("{day}T00:00")
+}
+
 #[tokio::test]
 async fn a_campaign_s_link_withdraws_consent_only_when_pressed() {
     let server = ready().await;
@@ -87,7 +94,7 @@ async fn a_campaign_s_link_withdraws_consent_only_when_pressed() {
         &server,
         &owner,
         "campaigns.create",
-        json!({ "title": "Spring", "subject": "Our new prices", "body": "Our new prices are out.", "cost": "100", "purpose": "Product news", "retentionUntil": "2027-01-01T00:00" }),
+        json!({ "title": "Spring", "subject": "Our new prices", "body": "Our new prices are out.", "cost": "100", "purpose": "Product news", "retentionUntil": a_day_to_come() }),
     )
     .await;
     let id = made["id"].as_str().expect("an id").to_string();
@@ -178,7 +185,7 @@ async fn a_campaign_s_return_is_what_it_brought_against_what_it_cost() {
         &server,
         &owner,
         "campaigns.create",
-        json!({ "title": "Autumn", "subject": "Visit us", "body": "Come and see.", "cost": "100", "purpose": "Product news", "retentionUntil": "2027-01-01T00:00" }),
+        json!({ "title": "Autumn", "subject": "Visit us", "body": "Come and see.", "cost": "100", "purpose": "Product news", "retentionUntil": a_day_to_come() }),
     )
     .await;
     let id = made["id"].as_str().expect("an id").to_string();
@@ -224,7 +231,7 @@ async fn a_campaign_s_return_is_what_it_brought_against_what_it_cost() {
         &server,
         &owner,
         "campaigns.create",
-        json!({ "title": "Winter", "subject": "Again", "body": "Again.", "purpose": "Product news", "retentionUntil": "2027-01-01T00:00" }),
+        json!({ "title": "Winter", "subject": "Again", "body": "Again.", "purpose": "Product news", "retentionUntil": a_day_to_come() }),
     )
     .await;
     let (status, answer) = server

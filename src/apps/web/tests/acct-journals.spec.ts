@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { namesTheSeller, saysWhyThereIsNoVat, taxNumber } from "./filing";
-import { labels, openEntry, signIn, unique } from "./session";
+import { labels, openEntry, signIn, unique, workspaceToday } from "./session";
 
 // Journals (spec 178). A sale, a purchase and a bank payment are posted, and
 // each entry shows its own series and its journal on the list.
@@ -39,10 +39,12 @@ test("a sale, a purchase and a bank payment each post in their own journal", asy
   });
   const invoice = await call("invoice.invoice", { id: draft.id });
   const issued = await call("invoice.issue", { id: draft.id, version: invoice.version });
+  // A number belongs to the year of its document, so all three are of today.
+  const today = await workspaceToday(page, token);
   const paid = `BNK${tag}`.slice(0, 20);
   await call("invoice.record_payment", {
     id: draft.id,
-    paidOn: "2026-11-14",
+    paidOn: today,
     amount: "100",
     method: "transfer",
     reference: paid,
@@ -88,7 +90,8 @@ test("a sale, a purchase and a bank payment each post in their own journal", asy
     await expect(row).toContainText(series);
     await expect(row).toContainText(text(journal));
   };
-  await expectJournal(issued.number, "SAT-2026-", "accounting.journal.sales");
-  await expectJournal(order.code, "ALS-2026-", "accounting.journal.purchase");
-  await expectJournal(paid, "BNK-2026-", "accounting.journal.bank");
+  const year = today.slice(0, 4);
+  await expectJournal(issued.number, `SAT-${year}-`, "accounting.journal.sales");
+  await expectJournal(order.code, `ALS-${year}-`, "accounting.journal.purchase");
+  await expectJournal(paid, `BNK-${year}-`, "accounting.journal.bank");
 });

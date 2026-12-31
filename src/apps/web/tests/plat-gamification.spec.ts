@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { DEVELOPER_EMAIL, labels, signIn, unique } from "./session";
+import { DEVELOPER_EMAIL, daysAfter, labels, signIn, unique, workspaceToday } from "./session";
 
 // Points and a badge (spec 178). A challenge counts this person's to-dos
 // while today sits inside its period. Nothing measured is zero. One to-do
@@ -37,6 +37,9 @@ test("a challenge scores a point and gives a badge", async ({ page }) => {
   expect(typeof me?.id).toBe("string");
   const person = String(me?.id);
 
+  // A challenge that is over is not counted again, so this one is under way
+  // whichever day the walk runs.
+  const today = await workspaceToday(page, token);
   const saved = await call(page, token, "gamification.put", {
     goal: {
       name: `Closed ${stamp}`,
@@ -50,9 +53,9 @@ test("a challenge scores a point and gives a badge", async ({ page }) => {
       target: 1,
     },
     challenge: {
-      name: `November ${stamp}`,
-      starts: "2026-01-01",
-      ends: "2026-12-31",
+      name: `Under way ${stamp}`,
+      starts: daysAfter(today, -30),
+      ends: daysAfter(today, 30),
       members: [person],
       badge,
     },
@@ -69,7 +72,7 @@ test("a challenge scores a point and gives a badge", async ({ page }) => {
   await call(page, token, "activities.schedule", {
     type: "todo",
     summary: stamp,
-    dueOn: "2026-11-14",
+    dueOn: today,
     assignee: person,
   });
   await call(page, token, "gamification.compute", {});

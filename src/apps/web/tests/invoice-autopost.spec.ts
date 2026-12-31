@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { namesTheSeller, taxNumber } from "./filing";
-import { labels, openEntry, signIn, unique } from "./session";
+import { daysAfter, labels, openEntry, signIn, unique, workspaceToday } from "./session";
 
 // A draft invoice opts in to posting on a chosen day (spec 196).
 
@@ -50,7 +50,7 @@ test("a draft invoice is set to post on a chosen day", async ({ page }) => {
   await form
     .getByRole("combobox", { name: text("invoice.field.auto_post"), exact: true })
     .selectOption({ label: text("invoice.autopost.at_date") });
-  await form.getByLabel(text("invoice.field.post_on"), { exact: true }).fill("2027-02-01");
+  await form.getByLabel(text("invoice.field.post_on"), { exact: true }).fill(daysAfter(await workspaceToday(page, token), 30));
   await form.getByRole("button", { name: text("invoice.action.set_autopost"), exact: true }).click();
   await expect(
     form.getByRole("combobox", { name: text("invoice.field.auto_post"), exact: true }),

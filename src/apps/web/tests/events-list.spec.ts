@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { daysAfter, workspaceToday } from "./session";
 import { must, openWalk } from "./web-walk";
 
 // The public list (spec 190). Announced events that have not ended show the
@@ -6,14 +7,18 @@ import { must, openWalk } from "./web-walk";
 // is still only booked stays off the list.
 
 test("the public list links an announced event and hides one that is not", async ({ page }) => {
-  const { text, stamp, origin, call } = await openWalk(page);
+  const { token, text, stamp, origin, call } = await openWalk(page);
+  // Days still to come, counted from today: an event that ended is not listed.
+  const today = await workspaceToday(page, token);
+  const day = daysAfter(today, 60);
+  const later = daysAfter(today, 90);
   const title = `List day ${stamp}`;
   const place = `Hall ${stamp}`;
   const made = await must(
     await call("company_events.create", {
       title,
-      startsAt: "2027-06-01T09:30",
-      endsAt: "2027-06-01T17:00",
+      startsAt: `${day}T09:30`,
+      endsAt: `${day}T17:00`,
       place,
     }),
     "company_events.create",
@@ -39,8 +44,8 @@ test("the public list links an announced event and hides one that is not", async
   const booked = await must(
     await call("company_events.create", {
       title: hidden,
-      startsAt: "2027-07-01T09:30",
-      endsAt: "2027-07-01T11:00",
+      startsAt: `${later}T09:30`,
+      endsAt: `${later}T11:00`,
       place: "Back room",
     }),
     "company_events.create",
@@ -59,7 +64,7 @@ test("the public list links an announced event and hides one that is not", async
   await expect(row).toBeVisible();
   await expect(row.getByRole("link", { name: title })).toHaveAttribute("href", `/events/${made.id}`);
   await expect(row).toContainText(text("company_events.public.date"));
-  await expect(row).toContainText("2027-06-01");
+  await expect(row).toContainText(day);
   await expect(row).toContainText(text("company_events.public.place"));
   await expect(row).toContainText(place);
   await expect(row).toContainText(text("company_events.public.seats"));

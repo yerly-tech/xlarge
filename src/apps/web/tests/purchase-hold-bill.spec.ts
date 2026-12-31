@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, openEntry, signIn, unique } from "./session";
+import { daysAfter, labels, openEntry, signIn, unique, workspaceToday } from "./session";
 
 // A supplier invoice dated ahead is held on the order (spec 196).
 
@@ -61,7 +61,7 @@ test("a future supplier invoice is held on the order", async ({ page }) => {
   await screen.getByRole("button", { name: text("purchase.action.hold_bill"), exact: true }).click();
   const dialog = page.getByRole("dialog", { name: text("purchase.action.hold_bill"), exact: true });
   await dialog.getByLabel(text("purchase.field.invoice_number"), { exact: true }).fill(number);
-  await dialog.getByLabel(text("purchase.field.invoice_day"), { exact: true }).fill("2027-03-01");
+  await dialog.getByLabel(text("purchase.field.invoice_day"), { exact: true }).fill(daysAfter(await workspaceToday(page, token), 30));
   await dialog.getByLabel(text("purchase.field.invoice_net"), { exact: true }).fill("25");
   await dialog.getByLabel(text("purchase.field.invoice_vat"), { exact: true }).fill("5");
   const saved = page.waitForResponse(

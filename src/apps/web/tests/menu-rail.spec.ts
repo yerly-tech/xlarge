@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, signIn } from "./session";
+import { DEVELOPER_EMAIL, DEVELOPER_PASSWORD, labels, signIn } from "./session";
 
 // The menu's rail and its panel (spec 213, phase 1 lane B): the eight groups
 // as places on a navy rail and the open one's screens beside it at a desk, the
@@ -67,6 +67,46 @@ test("a late landing screen leaves the chosen group and keyboard focus in place"
   await page.getByRole("searchbox", { name: text("shell.menu_search") }).fill(text(home.label));
   await menu.getByRole("button", { name: text(home.label), exact: true }).click();
   await expect(landing).toHaveAttribute("aria-pressed", "true");
+});
+
+test("signing in opens the menu on the first screen's group, and it stays there when that screen lands", async ({ page }) => {
+  const token = await signIn(page);
+  const text = await labels(page);
+  const { rail, menu } = parts(page, text);
+  const nav = (await shell(page, token)).nav;
+  const home = nav[0]!;
+  const group = rail.getByRole("button", { name: text(`shell.group.${home.group}`), exact: true });
+
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  let ready!: () => void;
+  const answered = new Promise<void>((resolve) => { ready = resolve; });
+  await page.evaluate(() => window.sessionStorage.removeItem("xlarge.session"));
+  await page.goto("/");
+  await page.getByLabel(text("auth.field.email")).fill(DEVELOPER_EMAIL);
+  await page.getByLabel(text("auth.field.password")).fill(DEVELOPER_PASSWORD);
+  // Held from here: a stranger's page asks for a first screen too, and is
+  // answered with the door.
+  await page.route("**/api/v1/action", async (route) => {
+    if (route.request().postDataJSON().action?.name !== home.screen) return route.continue();
+    const response = await route.fetch();
+    ready();
+    await held;
+    await route.fulfill({ response });
+  });
+  await page.getByRole("button", { name: text("auth.action.sign_in"), exact: true }).click();
+  await answered;
+
+  // Between the door and the first screen no entry is the one on display. The
+  // door's own screen was read as My account's, whose group stood open until
+  // the first screen landed and then went from under the person's hand.
+  await expect(group).toHaveAttribute("aria-pressed", "true");
+  await expect(menu.locator('[aria-current="page"]')).toHaveCount(0);
+  const entry = menu.locator("button[data-menu-entry]").last();
+  await entry.focus();
+  release();
+  await expect(group).toHaveAttribute("aria-current", "true");
+  await expect(entry).toBeFocused();
 });
 
 test("at 1280 px the rail and its panel, at 1100 the rail alone, at 390 the drawer", async ({ page }) => {
