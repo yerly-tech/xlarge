@@ -1,0 +1,1 @@
+- A pick list with two products without batches on one shelf takes both. What an earlier line took from the shelf was counted against the next product too, so a delivery note could leave goods out, and a kit could be shipped without one of its components.

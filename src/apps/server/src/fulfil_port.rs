@@ -123,7 +123,7 @@ async fn manufacture(
         Some(company) => ctx.handle().only_in(&company)?,
         None => ctx.handle().clone(),
     };
-    let bills = xlarge_module_manufacturing::published::active_bills(&reading).await?;
+    let bills = xlarge_module_manufacturing::published::active_bills_of(&reading, product).await?;
     let picks: Vec<Bill> = bills
         .iter()
         .map(|bill| Bill {
@@ -203,6 +203,65 @@ mod tests {
         assert_eq!(only_bill(&one, "  "), None);
         let two = vec![bill("b1", "BASE", true), bill("b3", "BASE", true)];
         assert_eq!(only_bill(&two, "BASE"), None);
+    }
+
+    async fn fulfil_among_many_bills(two_matches: bool) -> super::Result<(String, Vec<String>)> {
+        use serde_json::json;
+        use xlarge_module_stock::{fulfil, routes};
+
+        let server = crate::walk_helpers::ready().await;
+        let owner = server.owner().await;
+        let ctx = super::Ctx::open(&server.db, &server.files, "acme", &owner).await?;
+        let handle = ctx.handle();
+        for sku in ["TARGET", "OTHER"] {
+            xlarge_module_products::actions::create(
+                handle,
+                serde_json::from_value(json!({ "sku": sku, "name": sku, "unit": "PCS" }))
+                    .expect("a product"),
+            )
+            .await?;
+        }
+        handle
+            .conn()
+            .query(
+                "LET $target = (SELECT VALUE id FROM product WHERE sku = 'TARGET')[0];
+                 LET $other = (SELECT VALUE id FROM product WHERE sku = 'OTHER')[0];
+                 INSERT INTO mfg_bill (<array>0..500).map(|$n| {
+                     product: $other, name: 'Middle ' + <string>$n
+                 }) RETURN NONE;
+                 IF $two { CREATE mfg_bill SET product = $target, name = 'First' };
+                 CREATE mfg_bill SET product = $target, name = 'Zinc';
+                 CREATE stock_procurement SET product = $target, qty = 2dec,
+                     kind = 'manufacture', origin = 'sale';",
+            )
+            .bind(("two", two_matches))
+            .await?
+            .check()?;
+
+        fulfil::open_with(&ctx, "sale", &super::HOST).await?;
+        let mut requests = routes::procurements_of(handle, "sale").await?;
+        assert_eq!(requests.len(), 1);
+        let mut orders = handle
+            .conn()
+            .query("SELECT VALUE bill.name FROM mfg_order WHERE note = 'sale'")
+            .await?;
+        Ok((requests.remove(0).state, orders.take(0)?))
+    }
+
+    #[tokio::test]
+    async fn matching_bills_first_and_last_leave_the_request_open() -> super::Result<()> {
+        let (state, orders) = fulfil_among_many_bills(true).await?;
+        assert!(orders.is_empty());
+        assert_eq!(state, "open");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_only_matching_bill_in_position_501_makes_an_order() -> super::Result<()> {
+        let (state, orders) = fulfil_among_many_bills(false).await?;
+        assert_eq!(orders, ["Zinc"]);
+        assert_eq!(state, "done");
+        Ok(())
     }
 
     /// A sale's goods are asked for by the company that sold them, whichever one

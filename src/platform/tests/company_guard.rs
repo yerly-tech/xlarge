@@ -288,11 +288,6 @@ const EXCEPTIONS: &[Exception] = &[
     },
     Exception {
         file: "manufacturing/src/published.rs",
-        item: "active_bills",
-        reason: "the response joins the product's display fields; READ_AND and its binds keep the wall on the editor connection",
-    },
-    Exception {
-        file: "manufacturing/src/published.rs",
         item: "active_bills_of",
         reason: "the response joins the product's display fields; READ_AND and its binds keep the wall on the editor connection",
     },

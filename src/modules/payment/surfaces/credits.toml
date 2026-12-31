@@ -61,7 +61,7 @@ format = "number"
 [[components.columns]]
 field = "amount_kurus"
 label = "payment.field.price"
-format = "money"
+format = "kurus"
 grow = true
 
 [[components]]
@@ -138,7 +138,7 @@ format = "number"
 [[components.columns]]
 field = "amountKurus"
 label = "payment.field.price"
-format = "money"
+format = "kurus"
 
 [[components.columns]]
 field = "state"

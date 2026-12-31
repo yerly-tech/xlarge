@@ -300,7 +300,7 @@ xlarge-server admin tenant state --tenant acme_restored --to exported
 xlarge-server admin tenant delete --tenant acme_restored --yes
 ```
 
-`cargo test -p xlarge-platform --test backup` does the same thing against an
+`cargo test -p xlarge-platform --test it backup::` does the same thing against an
 in-memory database on every commit, so the path stays working between
 rehearsals.
 
@@ -310,7 +310,7 @@ Stop the server, replace the binary, start it. Schemas are applied by the server
 at boot and are written so that applying them again changes nothing; there are
 no migration files to run in order and nothing to undo by hand.
 
-Take a copy first anyway. `cargo test -p xlarge-platform --test upgrade` proves
+Take a copy first anyway. `cargo test -p xlarge-platform --test it upgrade::` proves
 a database with data in it survives the next schema, which is the same promise,
 but it proves it about this repository rather than about your machine.
 

@@ -325,8 +325,9 @@ async fn story(ctx: &Ctx, lot: &str, lot_code: &str) -> Result<Vec<String>> {
     // Every line of the lot's ledger, with its document and, where the
     // document is a delivery note, the order it shipped (stock's trace,
     // spec 178). A move is two lines: the place it left and the place it
-    // entered.
-    let trail = xlarge_module_stock::published::trace(handle, lot_code).await?;
+    // entered. A code can name lots of several products; the pack is for one.
+    let mut trail = xlarge_module_stock::published::trace(handle, lot_code).await?;
+    trail.retain(|line| line.sku == named.sku && line.code == named.code);
     // What was made here: a receipt out of a production place, by the
     // order's number.
     let produced: BTreeSet<String> = trail

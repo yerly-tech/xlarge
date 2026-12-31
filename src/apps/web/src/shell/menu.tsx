@@ -228,7 +228,9 @@ export function Sidebar(props: {
     if (keys.includes(SUGGESTED)) return SUGGESTED;
     const group = currentGroup();
     if (group && keys.includes(group)) return group;
-    return keys[0] ?? null;
+    // Before the first screen lands: the group it is in, the menu's first,
+    // so nothing moves from under a hand when it does.
+    return menu()[0]?.group ?? keys[0] ?? null;
   });
   const shownPlace = () => places().find((place) => place.key === shown()) ?? null;
 

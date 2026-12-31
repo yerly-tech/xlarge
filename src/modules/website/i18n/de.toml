@@ -344,7 +344,7 @@
 "website.event.bad_email" = "Geben Sie eine E-Mail-Adresse an, an die das Ticket geht."
 "website.event.pay" = "Weiter zur Zahlung"
 "website.event.pending" = "Die Zahlung ist nicht abgeschlossen. Der Platz bleibt so lange gehalten."
-"website.event.no_payment" = "Dieser Arbeitsbereich nimmt keine Zahlung an."
+"website.event.no_payment" = "Dieser Arbeitsbereich nimmt keine Zahlung an. Fragen Sie den Veranstalter, wie Sie ein kostenpflichtiges Ticket bekommen."
 "website.event.not_ready" = "Dieses Ticket ist noch nicht bereit."
 "website.event.ticket_cancelled" = "Dieses Ticket wurde storniert."
 "website.event.agenda" = "Programm"

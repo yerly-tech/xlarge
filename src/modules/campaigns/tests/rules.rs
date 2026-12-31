@@ -127,7 +127,7 @@ async fn a_campaign(owner: &Ctx, addresses: &str, send_at: &str) -> Result<Strin
             body: "Dear customer, our new prices.".into(),
             cost: Some("100".parse().expect("a decimal")),
             purpose: "Product news for consenting customers".into(),
-            retention_until: "2027-01-01T00:00".into(),
+            retention_until: crate::a_day_to_come(),
         },
     )
     .await?;
@@ -642,7 +642,7 @@ async fn an_sms_campaign_sends_only_consented_numbers_and_honours_opt_out() -> R
             title: "Autumn".into(),
             body: "Our new prices are here.".into(),
             purpose: "Product news for consenting customers".into(),
-            retention_until: "2027-01-01T00:00".into(),
+            retention_until: crate::a_day_to_come(),
         },
     )
     .await?;
@@ -731,7 +731,7 @@ async fn send_one_number(lose_charge: bool) -> Result<()> {
             title: "Autumn".into(),
             body: "Our new prices are here.".into(),
             purpose: "Product news for consenting customers".into(),
-            retention_until: "2027-01-01T00:00".into(),
+            retention_until: crate::a_day_to_come(),
         },
     )
     .await?;
@@ -791,7 +791,7 @@ async fn send_one_number(lose_charge: bool) -> Result<()> {
             title: "Winter".into(),
             body: "Our new prices are here.".into(),
             purpose: "Product news for consenting customers".into(),
-            retention_until: "2027-01-01T00:00".into(),
+            retention_until: crate::a_day_to_come(),
         },
     )
     .await?;
@@ -840,7 +840,7 @@ async fn send_one_number(lose_charge: bool) -> Result<()> {
             title: "Spring".into(),
             body: "Our new prices are here.".into(),
             purpose: "Product news for consenting customers".into(),
-            retention_until: "2027-01-01T00:00".into(),
+            retention_until: crate::a_day_to_come(),
         },
     )
     .await?;
@@ -916,7 +916,7 @@ async fn an_sms_without_a_registry_or_evidence_never_reaches_the_provider() -> R
             title: "No proof".into(),
             body: "This must not go.".into(),
             purpose: "Product news for consenting customers".into(),
-            retention_until: "2027-01-01T00:00".into(),
+            retention_until: crate::a_day_to_come(),
         },
     )
     .await?;
@@ -1000,7 +1000,7 @@ async fn campaign_erasure_leaves_aggregates_and_only_digest_consent_evidence() -
             body: "Private".into(),
             cost: None,
             purpose: "Customer news".into(),
-            retention_until: "2027-01-01T00:00".into(),
+            retention_until: crate::a_day_to_come(),
         },
     )
     .await?;
@@ -1049,7 +1049,7 @@ async fn campaign_erasure_leaves_aggregates_and_only_digest_consent_evidence() -
             title: "Private".into(),
             body: "Private".into(),
             purpose: "Customer news".into(),
-            retention_until: "2027-01-01T00:00".into(),
+            retention_until: crate::a_day_to_come(),
         },
     )
     .await?;
@@ -1072,7 +1072,7 @@ async fn campaign_erasure_leaves_aggregates_and_only_digest_consent_evidence() -
             registry_ref: "IYS-PRIVATE-1".into(),
             status: "approved".into(),
             checked_at: "2026-11-20T08:00".into(),
-            valid_until: Some("2027-01-01T00:00".into()),
+            valid_until: Some(crate::a_day_to_come()),
         },
         &registry,
     )

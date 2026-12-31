@@ -52,6 +52,9 @@ for (const [width, height, name, month] of [
     await accepting.getByLabel(text("payroll.field.until"), { exact: true }).fill("2026-12-31");
     await accepting.getByRole("button", { name: text("payroll.action.accept"), exact: true }).click();
     await yes(page);
+    // The list opens on the year it is today; the file's rates are 2026's.
+    await page.getByLabel(text("payroll.field.year"), { exact: true }).fill(month.slice(0, 4));
+    await press(page.getByRole("button", { name: text("payroll.action.show"), exact: true }));
     await expect(page.getByRole("cell", { name: text("payroll.key.min_wage_monthly") })).toBeVisible();
     await fits();
     await page.screenshot({ path: test.info().outputPath(`rates-${name}.png`), fullPage: true });

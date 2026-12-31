@@ -1,0 +1,1 @@
+- When two products share a batch code, each recall pack lists only its own lot’s purchases, production references and deliveries.

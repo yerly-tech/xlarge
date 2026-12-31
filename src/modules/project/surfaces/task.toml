@@ -42,7 +42,7 @@ rows = [
   { field = "logged_hours", label = "project.field.logged_hours", format = "decimal" },
   { field = "remaining_hours", label = "project.field.remaining_hours", format = "decimal" },
   { field = "over_hours", label = "project.field.over_hours", format = "decimal" },
-  { field = "cost_kurus", label = "project.field.cost", format = "money" },
+  { field = "cost_kurus", label = "project.field.cost", format = "kurus" },
   { field = "deadline", label = "project.field.deadline", format = "date", edit = { input = "date" } },
   { field = "note", label = "project.field.note", edit = { input = "note" } },
 ]

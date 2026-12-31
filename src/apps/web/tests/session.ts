@@ -14,6 +14,13 @@ export async function workspaceToday(page: Page, token: string): Promise<string>
   return period.from;
 }
 
+/** The day so many days after another one, both `YYYY-MM-DD`. A walk about a
+ *  day still to come counts it from today: a day written down is past one
+ *  morning, and the walk is red with nothing wrong in the product. */
+export function daysAfter(day: string, days: number): string {
+  return new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
 // Signing in, the way a person does it.
 //
 // Every test starts here because the product starts here: there is no screen in

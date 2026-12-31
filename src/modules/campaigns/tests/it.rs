@@ -8,3 +8,10 @@ mod mailing;
 mod pass;
 mod rules;
 mod trial;
+
+/// Thirty days from today, as a person types a moment. What is kept until a
+/// day written down here is refused once that day is past.
+fn a_day_to_come() -> String {
+    let day = chrono::Utc::now().date_naive() + chrono::Days::new(30);
+    format!("{day}T00:00")
+}

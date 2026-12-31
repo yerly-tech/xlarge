@@ -182,7 +182,8 @@ test("an e-despatch UBL downloads from the delivery", async ({ page }) => {
   await page.getByLabel(text("edocument.field.driver_family_name")).fill("Demir");
   await page.getByLabel(text("edocument.field.driver_number")).fill("10000000146");
   await page.getByRole("button", { name: text("edocument.action.write_despatch"), exact: true }).click();
-  await expect(page.getByRole("heading", { name: /EIR2026/ })).toBeVisible();
+  // The despatch note's number has its delivery's year in it.
+  await expect(page.getByRole("heading", { name: new RegExp(`EIR${code.slice(4, 8)}`) })).toBeVisible();
 
   const answered = page.waitForResponse((response) =>
     response.url().includes("/api/v1/export/edocument.despatch_file"),

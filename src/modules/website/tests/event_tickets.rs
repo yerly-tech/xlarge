@@ -164,6 +164,11 @@ async fn a_visitor_sees_the_tickets_on_sale_and_a_free_one_is_confirmed() -> Res
     assert!(!html.contains("Late"), "{html}");
     assert!(!html.contains("name=\"provider\""), "{html}");
     assert!(html.contains("This workspace is not taking payment."));
+    // The visitor is told what to do about the ticket that cannot be bought.
+    assert!(
+        html.contains("Ask the organiser how to get a paid ticket."),
+        "{html}"
+    );
     no_legal_text(&html);
     assert!(page::html("default", "tr", &shown, "TRY", None, None).contains("Kaydol"));
     assert!(page::html("default", "de", &shown, "TRY", None, None).contains("Anmelden"));

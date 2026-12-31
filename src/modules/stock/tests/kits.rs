@@ -382,3 +382,20 @@ async fn delivery_during_reservation(ordered: &str, partial: bool, expected: &st
     assert_eq!(view.lines[1].reserved, d(expected));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_kit_ships_every_component_when_the_shelf_holds_fewer_of_one() -> Result<()> {
+    let world = ready().await?;
+    onto_shelf(&world, "BOLT", "10").await?;
+    onto_shelf(&world, "NUT", "3").await?;
+    let order = sell(&world, "3").await?;
+    delivery::reserve_order(&world.handle, &order.row.id, &world.ctx.today().to_string()).await?;
+    let note = delivery::ship_order(&world.ctx, &order.row.id).await?;
+    let shipped: Vec<_> = note
+        .lines
+        .iter()
+        .map(|line| (line.sku.as_str(), line.qty))
+        .collect();
+    assert_eq!(shipped, [("BOLT", d("6")), ("NUT", d("3"))]);
+    Ok(())
+}

@@ -123,6 +123,45 @@ fn money_boxes_on_every_surface_ask_about_thousands() {
     assert!(wrong.is_empty(), "use input = \"money\" for {wrong:#?}");
 }
 
+/// `money` draws a value as it stands and `kurus` divides whole minor units
+/// first, so an amount named for its minor unit is never drawn with `money`.
+#[test]
+fn whole_minor_units_are_never_drawn_as_major_ones() {
+    fn inspect(value: &toml::Value, surface: &str, wrong: &mut Vec<String>) {
+        match value {
+            toml::Value::Array(parts) => {
+                for part in parts {
+                    inspect(part, surface, wrong);
+                }
+            }
+            toml::Value::Table(table) => {
+                let text = |key: &str| table.get(key).and_then(toml::Value::as_str);
+                let name = text("field").or(text("value")).unwrap_or_default();
+                let small = name.to_ascii_lowercase();
+                if text("format") == Some("money")
+                    && (small.ends_with("kurus") || small.ends_with("minor"))
+                {
+                    wrong.push(format!("{surface}: {name}"));
+                }
+                for part in table.values() {
+                    inspect(part, surface, wrong);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut wrong = Vec::new();
+    for path in product_files(".toml") {
+        if path.parent().is_some_and(|dir| dir.ends_with("surfaces")) {
+            let text = std::fs::read_to_string(&path).expect("a surface");
+            let doc: toml::Value = toml::from_str(&text).expect("surface TOML");
+            inspect(&doc, &path.display().to_string(), &mut wrong);
+        }
+    }
+    assert!(wrong.is_empty(), "use format = \"kurus\" for {wrong:#?}");
+}
+
 /// The text from `start` to the `;` that ends the Rust statement, stepping over
 /// string literals, which may hold a `;` of their own.
 fn statement_from(text: &str, start: usize) -> &str {

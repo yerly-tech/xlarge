@@ -173,24 +173,11 @@ pub async fn subcontractors(handle: &Handle, page: Page) -> Result<Listing<Subco
     }))
 }
 
-/// The active bills a picker offers. Manufacturing publishes the whole list,
-/// so the page is cut here, after the search, and the cursor is where it stopped.
 pub async fn bills(
     handle: &Handle,
     page: Page,
 ) -> Result<Listing<xlarge_module_manufacturing::published::BillRef>> {
-    let typed = page.searched().map(xlarge_platform::import::fold);
-    let rows = xlarge_module_manufacturing::published::active_bills(handle)
-        .await?
-        .into_iter()
-        .filter(|bill| {
-            typed.as_ref().is_none_or(|typed| {
-                xlarge_platform::import::fold(&bill.name).contains(typed)
-                    || xlarge_platform::import::fold(&bill.sku).contains(typed)
-            })
-        })
-        .collect();
-    Ok(Listing::of_all(rows, &page))
+    xlarge_module_manufacturing::published::active_bills_page(handle, page).await
 }
 
 pub async fn subcontractor(handle: &Handle, id: &str) -> Result<Subcontractor> {

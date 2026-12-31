@@ -1,0 +1,1 @@
+- As you sign in, the menu opens on your first screen's group and stays there. It used to open on My account and move when the screen arrived, so an entry could go as you pressed it.

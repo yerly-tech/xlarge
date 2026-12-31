@@ -25,6 +25,7 @@ type = "Metric"
 parent = "root"
 label = "lunch.field.balance"
 value = "/day/balance"
+format = "kurus"
 
 [[components]]
 id = "closed"
@@ -46,7 +47,7 @@ label = "lunch.field.item"
 [[components.columns]]
 field = "price"
 label = "lunch.field.price"
-format = "money"
+format = "kurus"
 
 [[components.columns]]
 field = "vegetarian"

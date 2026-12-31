@@ -216,7 +216,7 @@
 "audit.action.project.share" = "Project shared with its customer"
 "audit.action.project.unshare" = "Project no longer shared"
 "audit.kind.project_share" = "Project shared with a customer"
-"project.field.cost" = "Cost (kuruş)"
+"project.field.cost" = "Cost"
 "project.metric.cost" = "Cost of the hours"
 "project.metric.invoiced" = "Invoiced"
 "project.metric.profit" = "Profit"

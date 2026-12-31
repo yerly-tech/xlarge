@@ -1,0 +1,1 @@
+- A project's cost, invoiced and profit figures, a task's cost, the prices of assistant credits and the lunch prices are shown as the amounts they are, no longer a hundred times too large. The lunch balance is shown the same way as the prices beside it.

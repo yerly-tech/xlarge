@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import { Errored, For, Show, render, type JSX } from "@solidjs/web";
-import { SIGN_IN_FLOW, createSurface, type Told } from "./surface";
+import { DOOR_SCREENS, SIGN_IN_FLOW, createSurface, type Told } from "./surface";
 import { FrontPage, type Door } from "./frontpage";
 import { rememberLegal } from "./notice";
 import { SandboxBar, type Clock } from "./sandbox";
@@ -157,6 +157,9 @@ function App() {
     const id = surface.surfaceId();
     const here = workspace();
     if (!id || !here) return null;
+    // Signed in, with the first screen still on its way: what is drawn is the
+    // door, whose name begins like My account's. It belongs to no entry.
+    if (DOOR_SCREENS.has(`screen:${id}`)) return null;
     const exact = here.nav.find((entry) => entry.screen === `screen:${id}`);
     if (exact) return (last = exact);
     const module = `screen:${id.split(".")[0]}.`;

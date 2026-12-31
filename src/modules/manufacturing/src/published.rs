@@ -10,6 +10,7 @@ use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
+use xlarge_platform::page::{self, Cursor, Listing, Page, SortKey, Source};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SurrealValue)]
 pub struct PartRef {
@@ -47,21 +48,37 @@ pub async fn bill(handle: &Handle, id: &str) -> Result<Option<BillRef>> {
     Ok(found)
 }
 
-/// The active bills, for a picker: their ids, what they make and their names.
-pub async fn active_bills(handle: &Handle) -> Result<Vec<BillRef>> {
-    let (open, companies) = company::bound(handle);
-    let mut response = handle
-        .conn()
-        .query(format!(
-            "SELECT record::id(id) AS id, product.sku AS sku, name, yields, active,
-                    parts.map(|$p| {{ sku: $p.sku, qty: $p.qty }}) AS parts
-                 FROM mfg_bill WHERE active = true {READ_AND} ORDER BY name LIMIT 500"
-        ))
-        .bind(("xl_open", open))
-        .bind(("xl_companies", companies))
-        .await
-        .map_err(AppError::from)?;
-    response.take(0).map_err(AppError::from)
+const BILL_FIELDS: &str = "record::id(id) AS id, product.sku AS sku, name, yields, active,
+    parts.map(|$p| { sku: $p.sku, qty: $p.qty }) AS parts";
+
+/// Search all active bills before cutting the requested page.
+pub async fn active_bills_page(handle: &Handle, page: Page) -> Result<Listing<BillRef>> {
+    let mut filter = vec![READ_IN, "active = true"];
+    if page.searched().is_some() {
+        filter.push("(fn::fold_key(name) CONTAINS fn::fold_key($query) OR fn::fold_key(product.sku) CONTAINS fn::fold_key($query))");
+    }
+    let mut binds = page.query_binds();
+    company::extend_binds(handle, &mut binds);
+    // Even a one-row picker needs a cursor. The palette shortcut drops it
+    // for small searches, so keep the search in the filter and binds alone.
+    page::read_editor(
+        handle,
+        Source {
+            table: "mfg_bill",
+            fields: BILL_FIELDS,
+            order_by: "name",
+            sort_key: SortKey::Text,
+            newest_first: false,
+            filter: &filter,
+        },
+        &Page {
+            query: None,
+            ..page
+        },
+        binds,
+        |bill: &BillRef| Cursor::at(bill.name.clone(), bill.id.clone()),
+    )
+    .await
 }
 
 /// The active bills that make one product, by the product's id, however
@@ -71,8 +88,7 @@ pub async fn active_bills_of(handle: &Handle, product: &str) -> Result<Vec<BillR
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, product.sku AS sku, name, yields, active,
-                    parts.map(|$p| {{ sku: $p.sku, qty: $p.qty }}) AS parts
+            "SELECT {BILL_FIELDS}
                  FROM mfg_bill
                  WHERE product = type::record('product', $product) AND active = true {READ_AND}
                  ORDER BY name, id"

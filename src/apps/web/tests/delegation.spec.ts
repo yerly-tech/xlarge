@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { labels, openEntry, signIn, unique } from "./session";
+import { daysAfter, labels, openEntry, signIn, unique, workspaceToday } from "./session";
 
 // A delegation and one added permission, on the person's screen (spec 149).
 // What they do is proved by the server's walks (`people_walks.rs`). This
@@ -27,6 +27,10 @@ for (const [width, height, name] of [
     const text = await labels(page);
     const fits = async () =>
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    // Days still to come, counted from today.
+    const today = await workspaceToday(page, owner);
+    const lastDay = daysAfter(today, 30);
+    const lastAfternoon = daysAfter(today, 45);
     const email = `manager-${unique()}@example.com`;
     const password = "a long enough password for anyone";
     const personName = `Manager ${unique()}`;
@@ -56,10 +60,10 @@ for (const [width, height, name] of [
 
     await page.getByRole("button", { name: text("identity.choice.until_date"), exact: true }).click();
     const dated = page.getByRole("dialog");
-    await dated.getByLabel(text("identity.choice.until_date")).fill("2027-06-01");
+    await dated.getByLabel(text("identity.choice.until_date")).fill(lastDay);
     await dated.getByRole("button", { name: text("identity.action.delegate"), exact: true }).click();
     await yes(page);
-    const untilDate = text("identity.text.delegation_until_date").replace("{date}", "2027-06-01");
+    const untilDate = text("identity.text.delegation_until_date").replace("{date}", lastDay);
     await expect(page.getByText(untilDate)).toBeVisible();
     await expect(page.getByRole("button", { name: text("identity.action.recall"), exact: true })).toBeVisible();
     await fits();
@@ -86,10 +90,10 @@ for (const [width, height, name] of [
 
     await page.getByRole("button", { name: text("identity.choice.until_time"), exact: true }).click();
     const timed = page.getByRole("dialog");
-    await timed.getByLabel(text("identity.choice.until_time")).fill("2027-06-15T15:30");
+    await timed.getByLabel(text("identity.choice.until_time")).fill(`${lastAfternoon}T15:30`);
     await timed.getByRole("button", { name: text("identity.action.delegate"), exact: true }).click();
     await yes(page);
-    await expect(page.getByText("2027-06-15 15:30", { exact: false })).toBeVisible();
+    await expect(page.getByText(`${lastAfternoon} 15:30`, { exact: false })).toBeVisible();
     await fits();
 
     await page.getByRole("button", { name: text("identity.action.add"), exact: true }).click();
@@ -126,7 +130,7 @@ for (const [width, height, name] of [
     await expect(page.getByRole("button", { name: text("identity.choice.no_end"), exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: text("identity.action.add"), exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: text("identity.action.recall"), exact: true })).toHaveCount(0);
-    await expect(page.getByText("2027-06-15 15:30", { exact: false })).toBeVisible();
+    await expect(page.getByText(`${lastAfternoon} 15:30`, { exact: false })).toBeVisible();
     await fits();
   });
 }

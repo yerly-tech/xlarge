@@ -1,0 +1,1 @@
+- An event page that cannot take a payment tells the visitor to ask the organiser about a paid ticket.

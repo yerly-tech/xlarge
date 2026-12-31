@@ -89,7 +89,7 @@ const SIGN_IN = "screen:auth.sign-in";
 
 /** The door's own screens: signing in, with a password or a code, and the
  *  second step. A person never goes back to one of them. */
-const DOOR_SCREENS = new Set([
+export const DOOR_SCREENS = new Set([
   SIGN_IN,
   "screen:auth.sign-in-with-code",
   "screen:auth.second-step",

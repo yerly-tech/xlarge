@@ -1,0 +1,1 @@
+- With more than 500 active bills of materials, a request now opens a manufacturing order only when exactly one bill makes the product. A subcontract order can find and choose any active bill.

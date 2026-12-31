@@ -20,14 +20,14 @@ use world::{World, call, signed_in, world};
 
 /// Ten in on a purchase receipt, four into a manufacturing order, three out
 /// on a sales order.
-async fn moved(world: &World) -> Result<()> {
+async fn moved(world: &World, sku: &str, [purchase, making, delivery]: [&str; 3]) -> Result<()> {
     let day = "2026-10-22";
     let actor = world.manager.principal().user.clone();
     xlarge_module_stock::published::receive(
         &world.handle,
         &actor,
         Receiving {
-            sku: "PAINT-1".into(),
+            sku: sku.into(),
             lot: Some(world.lot_code.clone()),
             produced_on: None,
             expires_on: None,
@@ -35,7 +35,7 @@ async fn moved(world: &World) -> Result<()> {
             qty: Decimal::from(10),
             unit: None,
             value: Decimal::from(100),
-            reference: "PO-22".into(),
+            reference: purchase.into(),
             rate: None,
             variant: None,
         },
@@ -46,11 +46,11 @@ async fn moved(world: &World) -> Result<()> {
         &world.handle,
         &actor,
         Selling {
-            sku: "PAINT-1".into(),
+            sku: sku.into(),
             lot: Some(world.lot_code.clone()),
             shelf: "STOCK".into(),
             qty: Decimal::from(4),
-            reference: "MO-1".into(),
+            reference: making.into(),
         },
         day,
     )
@@ -59,11 +59,11 @@ async fn moved(world: &World) -> Result<()> {
         &world.handle,
         &actor,
         Selling {
-            sku: "PAINT-1".into(),
+            sku: sku.into(),
             lot: Some(world.lot_code.clone()),
             shelf: "STOCK".into(),
             qty: Decimal::from(3),
-            reference: "SO-5".into(),
+            reference: delivery.into(),
         },
         day,
     )
@@ -90,6 +90,39 @@ fn story_of(bytes: &[u8]) -> String {
 }
 
 #[tokio::test]
+async fn packs_keep_products_with_the_same_batch_code_apart() -> Result<()> {
+    let world = world().await?;
+    let paint = ["PO-22", "MO-1", "SO-5"];
+    let standard = ["PO-33", "MO-2", "SO-6"];
+    moved(&world, "PAINT-1", paint).await?;
+    moved(&world, "STD-1", standard).await?;
+    let other = xlarge_module_stock::actions::find_or_create_lot(
+        &world.handle,
+        serde_json::from_value(json!({ "sku": "STD-1", "code": world.lot_code })).expect("a batch"),
+    )
+    .await?;
+
+    for (lot, own, foreign) in [(&world.lot, paint, standard), (&other.id, standard, paint)] {
+        let asked = call(&world.manager, "recall.ask_pack", json!({ "lot": lot })).await?;
+        call(&world.manager, "recall.make_packs", json!({})).await?;
+        let pack = call(&world.manager, "recall.pack", json!({ "id": asked["id"] })).await?;
+        let archive = pack["archive"].as_str().expect("the zip");
+        let (_, zip) = files::read(world.manager.handle(), world.manager.files(), archive).await?;
+        let story = story_of(&zip);
+        for reference in own {
+            assert!(story.contains(reference), "missing {reference} in {story}");
+        }
+        for reference in foreign {
+            assert!(
+                !story.contains(reference),
+                "unexpected {reference} in {story}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn with_no_evidence_a_lots_pack_holds_its_purchase_its_making_and_its_deliveries()
 -> Result<()> {
     assert!(
@@ -97,7 +130,7 @@ async fn with_no_evidence_a_lots_pack_holds_its_purchase_its_making_and_its_deli
         "this process wires no evidence"
     );
     let world = world().await?;
-    moved(&world).await?;
+    moved(&world, "PAINT-1", ["PO-22", "MO-1", "SO-5"]).await?;
     let make_job = jobs::get(&world.handle, "recall.make")
         .await?
         .expect("the make job");
@@ -267,7 +300,7 @@ async fn with_no_evidence_a_recall_opens_and_freezes_no_result_and_no_certificat
 #[tokio::test]
 async fn a_lots_pack_names_its_products_bill_however_many_bills_there_are() -> Result<()> {
     let world = world().await?;
-    moved(&world).await?;
+    moved(&world, "PAINT-1", ["PO-22", "MO-1", "SO-5"]).await?;
     xlarge_module_products::actions::create(
         &world.handle,
         serde_json::from_value(json!({ "sku": "BASE-1", "name": "BASE-1", "unit": "KG" }))

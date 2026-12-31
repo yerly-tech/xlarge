@@ -344,7 +344,7 @@
 "website.event.bad_email" = "Biletin gönderileceği bir e-posta adresi yazın."
 "website.event.pay" = "Ödemeye geç"
 "website.event.pending" = "Ödeme bitmedi. Yer, bitene kadar tutulur."
-"website.event.no_payment" = "Bu çalışma alanı ödeme almıyor."
+"website.event.no_payment" = "Bu çalışma alanı ödeme almıyor. Ücretli bilet için etkinliği düzenleyene sorun."
 "website.event.not_ready" = "Bu bilet henüz hazır değil."
 "website.event.ticket_cancelled" = "Bu bilet iptal edildi."
 "website.event.agenda" = "Program"

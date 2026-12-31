@@ -129,6 +129,19 @@ pub(super) async fn on_shelves(
         .collect())
 }
 
+/// One product's goods on one shelf: its size, its batch and the place. Goods
+/// without a batch share `None`, so the product has to be part of it.
+type Shelf = (String, Option<String>, Option<String>, String);
+
+fn shelf(pick: &Pick) -> Shelf {
+    (
+        pick.product.clone(),
+        pick.variant.clone(),
+        pick.lot_id.clone(),
+        pick.location.clone(),
+    )
+}
+
 /// What to take off the shelves for every line still to ship, today.
 pub(super) async fn pick_list(
     handle: &Handle,
@@ -138,8 +151,8 @@ pub(super) async fn pick_list(
     withheld: &mut Option<AppError>,
 ) -> Result<Vec<Pick>> {
     let mut picks = Vec::new();
-    // What earlier lines of the same product already took from a batch.
-    let mut taken: BTreeMap<(Option<String>, String), Decimal> = BTreeMap::new();
+    // What earlier lines of the same product and size already took from a batch.
+    let mut taken: BTreeMap<Shelf, Decimal> = BTreeMap::new();
     for state in states.iter().filter(|state| state.to_ship > Decimal::ZERO) {
         let Some(line) = order.lines.iter().find(|line| line.id == state.line) else {
             continue;
@@ -162,7 +175,7 @@ pub(super) async fn pick_list(
                 )
                 .await?
                 {
-                    let key = (found.lot_id.clone(), found.location.clone());
+                    let key = shelf(&found);
                     let left = found.qty - taken.get(&key).copied().unwrap_or_default();
                     if left > Decimal::ZERO {
                         free += left;
@@ -189,7 +202,7 @@ pub(super) async fn pick_list(
                     if need <= Decimal::ZERO {
                         break;
                     }
-                    let key = (found.lot_id.clone(), found.location.clone());
+                    let key = shelf(&found);
                     let left = found.qty - taken.get(&key).copied().unwrap_or_default();
                     if left <= Decimal::ZERO {
                         continue;
@@ -227,7 +240,7 @@ pub(super) async fn pick_list(
             if needs <= Decimal::ZERO {
                 break;
             }
-            let key = (found.lot_id.clone(), found.location.clone());
+            let key = shelf(&found);
             let left = found.qty - taken.get(&key).copied().unwrap_or_default();
             if left <= Decimal::ZERO {
                 continue;

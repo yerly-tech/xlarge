@@ -1489,7 +1489,12 @@ async function openSession(page: Page) {
   const { id } = await a.call("pos.add_till", { name: sku, shelf: "STOCK" });
   await a.call("pos.open_session", { till: id, openingCash: "0" });
   await a.box("till").fill(id);
-  const booked = async () => (await a.call("pos.sales", { till: id })).rows.length;
+  // A stored sale is a draft for a moment, and another till that sends it too
+  // puts that draft away and writes it anew: only a completed one is booked.
+  const booked = async () => {
+    const { rows } = await a.call("pos.sales", { till: id });
+    return (rows as { state: string }[]).filter((row) => row.state === "completed").length;
+  };
   return { ...a, id, sku, booked };
 }
 

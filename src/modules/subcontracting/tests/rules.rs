@@ -207,6 +207,38 @@ async fn books_due(handle: &Handle) -> Result<Vec<Due>> {
 }
 
 #[tokio::test]
+async fn the_bill_picker_pages_through_search_matches_past_500() -> Result<()> {
+    let shop = shop().await?;
+    // The shop's Painted kit sorts last, with just one earlier search match.
+    shop.handle
+        .conn()
+        .query(
+            "LET $part = (SELECT VALUE id FROM product WHERE sku = 'A')[0];
+             INSERT INTO mfg_bill (<array>0..499).map(|$n| {
+                 product: $part, name: 'Base ' + <string>$n
+             }) RETURN NONE;
+             CREATE mfg_bill SET product = $part, name = 'A painted part';",
+        )
+        .await?
+        .check()?;
+
+    let mut page = Page {
+        query: Some("painted".into()),
+        limit: Some(1),
+        cursor: None,
+    };
+    let first = orders::bills(&shop.handle, page.clone()).await?;
+    assert_eq!(first.rows.len(), 1);
+    assert_eq!(first.rows[0].name, "A painted part");
+    page.cursor = Some(first.next_cursor.expect("another painted bill"));
+    let last = orders::bills(&shop.handle, page).await?;
+    assert_eq!(last.rows.len(), 1);
+    assert_eq!(last.rows[0].id, shop.bill);
+    assert!(last.next_cursor.is_none());
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_supplier_is_registered_once_with_a_place_it_holds() -> Result<()> {
     let shop = shop().await?;
     let painter = orders::register(
