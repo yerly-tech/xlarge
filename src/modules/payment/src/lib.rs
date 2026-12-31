@@ -38,7 +38,12 @@ pub const EXTENDS: &str = include_str!("../extends.surql");
 pub const SCHEMA: &str = include_str!("../schema.surql");
 
 /// The screens this module ships, as data.
-pub const SURFACES: [(&str, &str); 5] = [
+pub const SURFACES: [(&str, &str); 7] = [
+    ("payment.refunds", include_str!("../surfaces/refunds.toml")),
+    (
+        "payment.return_payment",
+        include_str!("../surfaces/return_payment.toml"),
+    ),
     (
         "payment.settings",
         include_str!("../surfaces/settings.toml"),

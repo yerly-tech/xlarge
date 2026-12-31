@@ -95,12 +95,16 @@ async fn course_page(
     learner: Option<&str>,
     currency: &str,
 ) -> Result<CourseShown> {
-    let admitted = match learner {
-        Some(learner) => seat_row(handle, learner, &row.id)
-            .await?
-            .is_some_and(|seat| seat.admitted),
-        None => false,
+    let seat = match learner {
+        Some(learner) => seat_row(handle, learner, &row.id).await?,
+        None => None,
     };
+    let admitted = seat.as_ref().is_some_and(|seat| seat.admitted);
+    let refund = xlarge_module_payment::published::returned(
+        handle,
+        seat.as_ref().and_then(|s| s.payment.as_deref()),
+    )
+    .await?;
     let done = match learner {
         Some(learner) if admitted => done_lessons(handle, learner, &row.id).await?,
         _ => Vec::new(),
@@ -114,6 +118,7 @@ async fn course_page(
         _ => None,
     };
     Ok(CourseShown {
+        refund,
         id: row.id,
         code: row.code,
         title: row.title,

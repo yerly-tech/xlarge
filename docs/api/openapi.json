@@ -9803,6 +9803,14 @@
       "confirm": true
     },
     {
+      "name": "payment.refundable",
+      "module": "payment",
+      "summary": "Review a payment and any use of the purchase before refunding it",
+      "permission": "payment.write",
+      "kind": "read",
+      "confirm": false
+    },
+    {
       "name": "payment.save",
       "module": "payment",
       "summary": "Turn one payment provider on or off, and seal an iyzico key",

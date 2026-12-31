@@ -55,6 +55,15 @@ fn course_html(language: &str, course: &CourseShown) -> String {
         escape(&course.title),
         escape(&course.summary)
     );
+    if let Some(refund) = course.refund {
+        let code = match (refund.partial, refund.taken) {
+            (true, true) => "trainings.outside.part_returned",
+            (true, false) => "trainings.outside.part_kept",
+            (false, true) => "trainings.outside.refunded",
+            (false, false) => "trainings.outside.kept",
+        };
+        body.push_str(&format!("<p>{}</p>", escape(&word(language, code))));
+    }
     if !course.admitted {
         if course.signed_in && course.price_kurus.is_none() {
             let join = escape(&word(language, "trainings.outside.join"));

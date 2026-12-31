@@ -1,3 +1,4 @@
+-- partners, schema version 16: withdraw unused credits on refund.
 -- partners, schema version 15: look up a tax number by its indexed key.
 --
 -- partners, schema version 14.
@@ -303,7 +304,7 @@ DEFINE FIELD OVERWRITE credits ON credit_purchase TYPE int ASSERT $value > 0;
 DEFINE FIELD OVERWRITE amount_kurus ON credit_purchase TYPE int ASSERT $value > 0;
 DEFINE FIELD OVERWRITE currency ON credit_purchase TYPE string ASSERT string::len($value) = 3;
 DEFINE FIELD OVERWRITE state ON credit_purchase TYPE string DEFAULT 'pending'
-    ASSERT $value IN ['pending', 'paid', 'cancelled'];
+    ASSERT $value IN ['pending', 'paid', 'cancelled', 'refunded'];
 DEFINE FIELD OVERWRITE transaction ON credit_purchase TYPE option<string>
     ASSERT $value = NONE OR string::len($value) <= 120;
 DEFINE FIELD OVERWRITE created_at ON credit_purchase TYPE datetime DEFAULT time::now() READONLY;
@@ -314,6 +315,26 @@ DEFINE EVENT OVERWRITE credit_purchase_version_moves ON TABLE credit_purchase
 DEFINE EVENT OVERWRITE credit_purchase_moves ON TABLE credit_purchase
     WHEN $event = "UPDATE" AND $before.state != $after.state
          AND [$before.state, $after.state] NOTINSIDE [
-             ['pending', 'paid'], ['pending', 'cancelled']]
+             ['pending', 'paid'], ['pending', 'cancelled'], ['paid', 'refunded']]
     THEN { THROW '{"code":"partners.credits_cannot_move","field":"state"}' };
 
+
+-- Later top-ups cannot replace a package already spent. The lowest credit count
+-- since this package arrived bounds what can be taken from it.
+DEFINE FIELD OVERWRITE unused ON credit_purchase COMPUTED {
+    LET $ref = 'purchase:' + record::id($this.id);
+    LET $at = (SELECT VALUE at FROM credit_entry WHERE reference = $ref AND kind = 'purchase' LIMIT 1)[0];
+    IF $at = NONE { 0 } ELSE {
+        math::min(array::append((SELECT VALUE left_after FROM credit_entry WHERE at >= $at), $this.credits))
+    }
+};
+DEFINE EVENT OVERWRITE credit_purchase_return ON TABLE credit_purchase
+    WHEN $event = 'UPDATE' AND $before.state = 'paid' AND $after.state = 'refunded'
+    THEN {
+        LET $unused = $after.id.unused;
+        IF $unused > 0 {
+            LET $remaining = (UPDATE credit_wallet:the SET left -= $unused, version += 1 RETURN VALUE left);
+            CREATE credit_entry SET kind = 'refund', credits = -$unused, left_after = $remaining[0],
+                reference = 'purchase:' + record::id($after.id);
+        };
+    };

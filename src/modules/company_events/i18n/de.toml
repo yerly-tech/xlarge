@@ -355,3 +355,6 @@
 "erasure.from.counted_at" = "Tag der Zählung"
 "erasure.from.registered_at" = "Tag der Anmeldung"
 "company_events.booths.cancelled" = "Die Veranstaltung wurde abgesagt. Erstatten Sie eingegangene Überweisungen."
+
+"company_events.registration.refunded" = "Erstattet"
+"company_events.ticket_refunded" = "Dieses Ticket wurde erstattet und ist nicht mehr gültig."

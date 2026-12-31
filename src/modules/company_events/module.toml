@@ -2,7 +2,7 @@ key = "company_events"
 name = "Company events"
 group = "organisation"
 edition = "community"
-schema_version = 20
+schema_version = 21
 depends_on = []
 # Where the workspace has them (spec 081): an event for a team, or for a
 # department, whose people are found through their staff cards. A paid booth
@@ -10,7 +10,7 @@ depends_on = []
 uses = ["teams", "departments", "employees", "payment"]
 
 [extends]
-schema = []
+schema = ["payment_transaction"]
 actions = ["company_events.list", "company_events.get", "company_events.create", "company_events.update", "company_events.answer", "company_events.cancel", "company_events.calendar", "company_events.create_ticket", "company_events.list_tickets", "company_events.list_registrations", "company_events.cancel_registration", "company_events.check_in", "company_events.add_session", "company_events.add_booth", "company_events.add_booth_spot", "company_events.add_sponsor", "company_events.set_exhibitor", "company_events.create_type", "company_events.list_types", "company_events.add_question", "company_events.add_mail", "company_events.send_due", "company_events.release_booths", "company_events.badges", "company_events.badge", "company_events.set_company"]
 hooks = ["company_events.payment_confirms", "company_events.transfer_confirms"]
 events = []

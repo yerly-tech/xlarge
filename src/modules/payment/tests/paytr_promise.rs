@@ -1273,3 +1273,124 @@ async fn a_provider_order_keeps_its_net_amount_and_closers_name() -> Result<()> 
     assert_eq!(history[0].dealt_by.as_deref(), Some("Seller"));
     Ok(())
 }
+
+#[tokio::test]
+async fn confirmed_returns_count_the_total_once() -> Result<()> {
+    let road = Road::open(false).await?;
+    let order = road.start().await?;
+    assert_eq!(road.told(&fake::paid(&order, AMOUNT)).await?, Said::Paid);
+    let mut next_check = Utc::now();
+    for (returns, expected) in [
+        (r#"{"return_amount":"?"}"#, 0),
+        (r#"{"return_amount":"1200","status":"failed"}"#, 0),
+        (r#"{"return_amount":"1200","status":"pending"}"#, 0),
+        (r#"{"return_amount":"400"}"#, 40000),
+        (r#"{"return_amount":"400"}"#, 40000),
+        (r#"{"return_amount":"400"},{"return_amount":"800"}"#, 120000),
+    ] {
+        next_check += Duration::hours(1);
+        road.at(next_check);
+        let answer = format!(
+            r#"{{"status":"success","payment_amount":"1200","payment_total":"1200","currency":"TL","test_mode":"1","returns":[{returns}]}}"#
+        );
+        road.paytr.knows(&order, &answer);
+        road.ask().await?;
+        assert_eq!(
+            road.rows("SELECT refunded_kurus FROM payment_transaction")
+                .await?[0]["refunded_kurus"],
+            expected
+        );
+    }
+    assert_eq!(road.rows("SELECT * FROM invoice_refund").await?.len(), 2);
+    let page = engine::pay_page(road.ctx(), &road.link).await?;
+    assert_eq!(
+        page.refund.expect("refunded invoice").message(),
+        "payment.refund.money"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn panel_refunds_wait_for_one_decision_without_moving_money_again() -> Result<()> {
+    let road = Road::open(false).await?;
+    road.ready.handle.conn().query("DEFINE FIELD OVERWRITE trainings_refund_mail ON payment_transaction COMPUTED 'holder@example.com';
+       CREATE credit_purchase:pack SET credits=100,amount_kurus=120000,currency='TRY',state='paid',transaction='panel';
+       CREATE payment_transaction:panel SET document_kind='credit',document_id='pack',link='panel',provider='paytr',provider_ref='PANEL',amount_kurus=120000,currency='TRY',state='done';
+       CREATE payment_try:PANEL SET payment=payment_transaction:panel,state='paid',test=true").await?.check()?;
+    let start = Utc::now();
+    for (step, amount, choice) in [(1, 400, "keep"), (2, 1200, "take")] {
+        road.at(start + Duration::hours(step));
+        road.paytr.knows("PANEL",&format!(r#"{{"status":"success","payment_amount":"1200","payment_total":"1200","currency":"TL","test_mode":"1","returns":[{{"return_amount":"{amount}"}}]}}"#));
+        road.ask().await?;
+        let shown = road
+            .ready
+            .call("payment.refundable", json!({"id":"panel"}))
+            .await?;
+        assert_eq!(shown["outcome"], "pending");
+        let mails = road
+            .rows("SELECT body FROM mail WHERE address='holder@example.com'")
+            .await?;
+        assert_eq!(mails.len(), if step == 1 { 1 } else { 3 });
+        assert!(mails.iter().any(|row| row["body"]
+            == if step == 1 {
+                "Part of your payment was refunded."
+            } else {
+                "Your payment was refunded."
+            }));
+        let answer = json!({"id":"panel","choice":choice,"decisionOnly":true,"seenUsage":shown["usage"],"version":shown["version"]});
+        let paid = road.ready.call("payment.refund", answer.clone()).await?;
+        assert_eq!(paid["takenBack"], choice == "take");
+        let mails = road
+            .rows("SELECT body FROM mail WHERE address='holder@example.com'")
+            .await?;
+        assert_eq!(mails.len(), if step == 1 { 2 } else { 4 });
+        assert!(mails.iter().any(|row| row["body"]
+            == if step == 1 {
+                "Part of your payment was refunded and you can keep your purchase."
+            } else {
+                "You received a refund and your purchase was withdrawn."
+            }));
+        assert_eq!(paid["refundedKurus"], amount * 100);
+        let shown = road
+            .ready
+            .call("payment.refundable", json!({"id":"panel"}))
+            .await?;
+        assert_eq!(
+            shown["outcome"],
+            if choice == "take" {
+                "taken"
+            } else {
+                "kept_status"
+            }
+        );
+        assert!(road.ready.call("payment.refund", answer).await.is_err());
+        assert_eq!(
+            engine::opened(road.ctx(), "panel").await?.refunded_kurus,
+            amount * 100
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_old_provider_return_needs_review_even_if_unused() -> Result<()> {
+    let road = Road::open(false).await?;
+    road.ready.handle.conn().query("CREATE credit_purchase:old SET credits=100, amount_kurus=120000,currency='TRY',state='paid',transaction='older';
+        CREATE credit_entry SET kind='purchase',credits=100,left_after=100,reference='purchase:old';
+        UPSERT credit_wallet:the SET left=100,version=(version ?? 0)+1;
+        CREATE payment_transaction:older SET document_kind='credit',document_id='old',link='older',provider='paytr',provider_ref='OLDER',amount_kurus=120000,currency='TRY',state='done';
+        CREATE payment_try:OLDER SET payment=payment_transaction:older,state='paid',test=true").await?.check()?;
+    road.paytr.knows("OLDER",r#"{"status":"success","payment_amount":"1200","payment_total":"1200","currency":"TL","test_mode":"1","returns":[{"return_amount":"1200"}]}"#);
+    road.ask().await?;
+    let shown = road
+        .ready
+        .call("payment.refundable", json!({"id":"older"}))
+        .await?;
+    assert_eq!(shown["usage"], "unused");
+    assert_eq!(shown["outcome"], "pending");
+    assert_eq!(
+        road.rows("SELECT left FROM credit_wallet").await?[0]["left"],
+        100
+    );
+    Ok(())
+}

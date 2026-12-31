@@ -4,18 +4,18 @@ name = "Payment"
 # names every community module (spec 081).
 group = "commercial"
 edition = "community"
-schema_version = 20
+schema_version = 22
 depends_on = ["bank", "invoice", "sales", "partners"]
 # The fee is posted only where the workspace has the ledger (spec 081, spec 185).
 uses = ["accounting"]
 
 [extends]
 schema = []
-actions = ["payment.settings", "payment.save", "payment.iyzico_webhook", "payment.ask_paytr", "payment.ask_iyzico", "payment.to_deal_with", "payment.dealt_with", "payment.for_document", "payment.offers", "payment.open_link", "payment.open_paytr_link", "payment.confirm", "payment.refund", "payment.cards", "payment.store_card", "payment.charge_card", "payment.delete_card", "payment.terminal_start", "payment.terminal_read", "payment.terminal_reverse", "payment.credits", "payment.buy_credits"]
+actions = ["payment.settings", "payment.save", "payment.iyzico_webhook", "payment.ask_paytr", "payment.ask_iyzico", "payment.to_deal_with", "payment.dealt_with", "payment.for_document", "payment.offers", "payment.open_link", "payment.open_paytr_link", "payment.confirm", "payment.refund", "payment.refundable", "payment.cards", "payment.store_card", "payment.charge_card", "payment.delete_card", "payment.terminal_start", "payment.terminal_read", "payment.terminal_reverse", "payment.credits", "payment.buy_credits"]
 hooks = ["payment.quote_advance"]
 events = []
 approvals = ["payment.save"]  # a change of a transfer IBAN already named waits for a yes
-surfaces = ["payment.settings", "payment.quote_link", "payment.invoice_link", "payment.cards", "payment.credits"]
+surfaces = ["payment.settings", "payment.quote_link", "payment.invoice_link", "payment.cards", "payment.credits", "payment.refunds", "payment.return_payment"]
 slots = ["payment.quote_link", "payment.invoice_link"]
 seeds = []
 i18n = ["en", "tr", "de"]
@@ -42,8 +42,15 @@ group = "commercial"
 icon = "key"
 order = 67
 
+[[extends.nav]]
+surface = "payment.refunds"
+label = "payment.refund.title"
+group = "commercial"
+icon = "link"
+order = 68
+
 [publishes]
-fields = []
+fields = ["payment_transaction.document_kind", "payment_transaction.document_id", "payment_transaction.taken_back"]
 
 [invariants]
 legacy_tables = []
