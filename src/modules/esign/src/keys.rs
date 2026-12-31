@@ -213,31 +213,73 @@ async fn create(handle: &Handle, was: Option<&str>) -> Result<Published> {
     })
 }
 
-/// Seal every private half this server key sealed again under a new one, the
-/// one from before included. Answers how many. Run twice, or again after it
-/// stopped half way, it does what is left.
-pub async fn seal_again(handle: &Handle, from: &ServerKey, to: &ServerKey) -> Result<usize> {
+async fn every(handle: &Handle) -> Result<Vec<Key>> {
     let mut found = handle
         .conn()
-        .query(format!(
-            "SELECT {FIELDS} FROM signing_key WHERE key_id = $from"
-        ))
-        .bind(("from", from.id().to_string()))
+        .query(format!("SELECT {FIELDS} FROM signing_key"))
         .await
         .map_err(AppError::from)?;
-    let keys: Vec<Key> = found.take(0).map_err(AppError::from)?;
-    for key in &keys {
+    found.take(0).map_err(AppError::from)
+}
+
+/// What [`seal_again`] found when it was done, counted by opening the keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SealedAgain {
+    /// Keys the new server key opens, sealed by this run or an earlier one.
+    pub under_new: usize,
+    /// Those this run sealed. None when all of it was done before.
+    pub moved: usize,
+    /// Keys neither server key opens. None of them signs, and what they
+    /// signed is still checked with their public half.
+    pub left: usize,
+}
+
+/// Seal every private half the old server key opens again under the new one,
+/// the key from before included. Run twice, or again after it stopped half way,
+/// it does what is left. It answers only when the new server key opens the key
+/// that signs; an old key that does not open it changes nothing.
+pub async fn seal_again(handle: &Handle, from: &ServerKey, to: &ServerKey) -> Result<SealedAgain> {
+    let no_key = || AppError::not_found("esign.no_key");
+    let signs = newest(handle).await?.ok_or_else(no_key)?;
+    if to.open(&signs.private_sealed).is_err() && from.open(&signs.private_sealed).is_err() {
+        return Err(AppError::conflict("esign.seal_wrong_key"));
+    }
+    let mut moved = 0;
+    for key in every(handle).await? {
+        let under_new = to.open(&key.private_sealed);
+        if under_new.is_ok() && key.key_id == to.id() {
+            continue;
+        }
+        let Ok(private) = under_new.or_else(|_| from.open(&key.private_sealed)) else {
+            continue;
+        };
         handle
             .guarded(
                 "UPDATE type::record('signing_key', $id) SET
-                     private_sealed = $sealed, key_id = $to WHERE key_id = $from;",
+                     private_sealed = $sealed, key_id = $to WHERE private_sealed = $was;",
             )
             .bind("id", &key.id)
-            .bind("sealed", to.seal(&from.open(&key.private_sealed)?)?)
-            .bind("from", from.id())
+            .bind("sealed", to.seal(&private)?)
+            .bind("was", &key.private_sealed)
             .bind("to", to.id())
             .run()
             .await?;
+        moved += 1;
     }
-    Ok(keys.len())
+    // Read again, as the count is of what is there. A server that was not
+    // stopped may have made another key meanwhile.
+    let signs = newest(handle).await?.ok_or_else(no_key)?;
+    if to.open(&signs.private_sealed).is_err() {
+        return Err(AppError::conflict("esign.seal_unfinished"));
+    }
+    let keys = every(handle).await?;
+    let under_new = keys
+        .iter()
+        .filter(|key| to.open(&key.private_sealed).is_ok())
+        .count();
+    Ok(SealedAgain {
+        under_new,
+        moved,
+        left: keys.len() - under_new,
+    })
 }

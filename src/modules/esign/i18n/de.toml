@@ -14,6 +14,8 @@
 "esign.key_exists" = "Dieser Arbeitsbereich hat bereits einen Signaturschlüssel."
 "esign.key_elsewhere" = "Dieser Server kann den Signaturschlüssel des Arbeitsbereichs nicht öffnen. Eine Führungskraft kann mit „Schlüssel erzeugen“ einen neuen anlegen. Vorhandene Signaturen bleiben, wie sie sind."
 "esign.key_changed" = "Der Signaturschlüssel hat sich gerade geändert. Es wurde nichts signiert. Signieren Sie erneut."
+"esign.seal_wrong_key" = "Der angegebene alte Schlüssel öffnet den Signaturschlüssel dieses Arbeitsbereichs nicht. Kein Signaturschlüssel wurde geändert. Geben Sie den Schlüssel an, den der Server bisher verwendet hat."
+"esign.seal_unfinished" = "Der Schlüssel, mit dem signiert wird, ist noch nicht mit dem neuen Serverschlüssel versiegelt. Halten Sie den Server an und führen Sie den Befehl erneut aus."
 "esign.does_not_hold" = "Diese Signatur ließ sich nicht bestätigen. Verlassen Sie sich nicht darauf."
 "esign.page.title" = "Prüfung"
 "esign.page.missing" = "Dieser Eintrag wurde nicht gefunden."

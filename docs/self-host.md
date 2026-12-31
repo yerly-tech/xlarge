@@ -318,8 +318,27 @@ xlarge-server admin tenant reseal-signing-keys --tenant acme --from /run/secrets
 
 It changes no signature. It covers signing keys only: passwords of mail servers
 and people's authenticator apps are sealed with the same key and are set up
-again. When the old key is lost, "Generate the key" on the Signatures screen
-makes a new signing key, and earlier signatures are still checked with theirs.
+again.
+
+It may be the first command after an upgrade. It brings the workspace up to the
+new build before anything else, so take the backup first, as for any upgrade.
+Run it for suspended and exported workspaces too: they stay closed. One left
+out cannot sign when it is opened again. A deleted workspace is refused.
+
+It succeeds only when the new key opens the key that signs. It then says how
+many keys are under the new one and whether they already were, and the audit
+trail has an entry with the same count. Otherwise it ends with an error and
+leaves no entry:
+
+- `esign.seal_wrong_key`: the file after `--from` is not the key the server used
+  until now. No signing key was changed.
+- `esign.seal_unfinished`: a running server made another key meanwhile. Stop it
+  and run the command again.
+- `esign.no_key`: this workspace has no signing key, so there is nothing to seal.
+
+If it stops half way, run it again: it does what is left. When the old key is
+lost, "Generate the key" on the Signatures screen makes a new signing key, and
+earlier signatures are still checked with theirs.
 
 ### Comparing a saved audit head
 

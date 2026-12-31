@@ -6,6 +6,7 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde_json::{Value, json};
 use xlarge_module_esign::model::Signature;
+use xlarge_module_esign::signing::SealedAgain;
 use xlarge_module_esign::{matrix, signing};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::{Db, Handle};
@@ -331,14 +332,16 @@ async fn a_key_is_sealed_again_and_one_that_cannot_be_opened_is_replaced() -> Re
     let public = "SELECT id, public_key, algorithm, created_at FROM signing_key ORDER BY id";
     let was = rows(&handle, public).await?;
     // The second step's key is this server's as well, so it still signs.
-    assert_eq!(
-        signing::seal_again(&handle, server_key(), totp_key()).await?,
-        1
-    );
-    assert_eq!(
-        signing::seal_again(&handle, server_key(), totp_key()).await?,
-        0
-    );
+    for moved in [1, 0] {
+        assert_eq!(
+            signing::seal_again(&handle, server_key(), totp_key()).await?,
+            SealedAgain {
+                under_new: 1,
+                moved,
+                left: 0
+            }
+        );
+    }
     assert_eq!(sign(&who, b"two").await?.key, first.key);
     assert_eq!(rows(&handle, public).await?, was);
     let sealed = rows(&handle, "SELECT VALUE private_sealed FROM signing_key").await?;
@@ -389,5 +392,37 @@ async fn a_key_with_a_damaged_seal_is_replaced() -> Result<()> {
     // The one that works now is not replaced.
     let again = signing::generate(&who).await;
     assert_eq!(again.expect_err("it works").code, "esign.key_exists");
+    Ok(())
+}
+
+/// An old server key that does not open the key that signs changes nothing and
+/// is no success, and neither is a workspace with no key. A key nobody opens
+/// any more is left out of the count, and does not stand in the way.
+#[tokio::test]
+async fn sealing_again_counts_what_the_new_server_key_opens() -> Result<()> {
+    let (_db, empty_handle) = empty().await?;
+    xlarge_module_esign::migrate(&empty_handle).await?;
+    let none = signing::seal_again(&empty_handle, server_key(), totp_key()).await;
+    assert_eq!(none.expect_err("no key").code, "esign.no_key");
+
+    let (_db, handle, who) = ready().await?;
+    let all = "SELECT * FROM signing_key ORDER BY id";
+    let was = rows(&handle, all).await?;
+    let wrong = signing::seal_again(&handle, &Key::generate(), totp_key()).await;
+    assert_eq!(wrong.expect_err("unrelated").code, "esign.seal_wrong_key");
+    assert_eq!(rows(&handle, all).await?, was);
+
+    damage_the_seals(&handle).await?;
+    signing::generate(&who).await?;
+    for moved in [1, 0] {
+        assert_eq!(
+            signing::seal_again(&handle, server_key(), totp_key()).await?,
+            SealedAgain {
+                under_new: 1,
+                moved,
+                left: 1
+            }
+        );
+    }
     Ok(())
 }

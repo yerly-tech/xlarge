@@ -14,6 +14,8 @@
 "esign.key_exists" = "This workspace already has a signing key."
 "esign.key_elsewhere" = "This server cannot open the workspace's signing key. A manager can press \"Generate the key\" to make a new one. Signatures already made stay as they are."
 "esign.key_changed" = "The signing key has just changed. Nothing was signed. Sign again."
+"esign.seal_wrong_key" = "The old key given does not open this workspace's signing key. No signing key was changed. Give the key the server used until now."
+"esign.seal_unfinished" = "The key that signs is not sealed with the new server key yet. Stop the server and run the command again."
 "esign.does_not_hold" = "This signature could not be confirmed. Do not rely on it."
 "esign.page.title" = "Verification"
 "esign.page.missing" = "This record was not found."

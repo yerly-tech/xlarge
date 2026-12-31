@@ -35,15 +35,17 @@ A workspace has several keys over time and signs with one
 (`signing_key_in_use`). A key's id is the SHA-256 of its public half. The public
 half is never changed or deleted. Both private halves are sealed together with
 the server's sealing key, and `xlarge-server admin tenant reseal-signing-keys`
-seals them again under a new one.
+seals them again under a new one. It counts what the new one opens, and is an
+error when the key that signs is not among them.
 
 A signature from before names none of this. It is Ed25519 over the document's
 own bytes, made with the key `the`, and is read and checked as it was. The
 upgrade changes neither. The first signature after it makes the workspace's new
 key, written in the chain as `esign.generate_key`, and nobody is asked
 anything. From then on the database refuses a signature made the old way.
-A workspace restored where its key cannot be opened says so
-(`esign.key_elsewhere`), and "Generate the key" makes a new one.
+Whether a key works here is asked by opening it. A workspace restored where its
+key cannot be opened, or with a damaged seal, says so (`esign.key_elsewhere`),
+and "Generate the key" makes a new one.
 
 `signing::check` (`published::check` for another module) also takes the
 document's bytes and refuses when the signature is not theirs.
@@ -87,7 +89,7 @@ account's own lock.
 ## Tested
 
 `tests/two_ways.rs`: each half forged alone, a downgrade, an old signature after
-the upgrade, two keys made at once, and a key sealed again. `src/halves.rs`
+the upgrade, two keys made at once, a key sealed again, and a damaged seal. `src/halves.rs`
 measures what one signature costs. `tests/rules.rs`, against a fake report source: the private half is sealed,
 a report signed as reviewed keeps the source's bytes and a digest that
 changes when a byte does, the chain is whole, a report the source does not

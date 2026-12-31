@@ -19,8 +19,8 @@ use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::page::{Cursor, Listing, Page};
 
 use crate::halves;
-pub use crate::keys::seal_again;
 use crate::keys::{self, Key};
+pub use crate::keys::{SealedAgain, seal_again};
 use crate::model::{Checked, Filter, Published, Sign, Signature};
 
 /// The digest a signature records. One from before does not name it.

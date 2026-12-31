@@ -14,6 +14,8 @@
 "esign.key_exists" = "Bu çalışma alanının zaten bir imza anahtarı var."
 "esign.key_elsewhere" = "Bu sunucu, çalışma alanının imza anahtarını açamıyor. Bir yönetici \"Anahtarı üret\" düğmesine basıp yenisini üretebilir. Atılmış imzalar olduğu gibi kalır."
 "esign.key_changed" = "İmza anahtarı az önce değişti. Hiçbir şey imzalanmadı. Yeniden imzalayın."
+"esign.seal_wrong_key" = "Verdiğiniz eski anahtar, bu çalışma alanının imza anahtarını açmıyor. Hiçbir imza anahtarı değişmedi. Sunucunun şimdiye kadar kullandığı anahtarı verin."
+"esign.seal_unfinished" = "İmza atan anahtar henüz yeni sunucu anahtarıyla mühürlenmedi. Sunucuyu durdurup komutu yeniden çalıştırın."
 "esign.does_not_hold" = "Bu imza doğrulanamadı. Bu imzaya güvenmeyin."
 "esign.page.title" = "Doğrulama"
 "esign.page.missing" = "Bu kayıt bulunamadı."

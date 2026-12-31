@@ -1,17 +1,22 @@
 //! A signature as whoever checks it meets it: the public page, the list taken
 //! away as a file, the owner's takeout put back somewhere else, and the
-//! operator's new server key. The document is a page of this test's own, signed
-//! through what `esign` publishes, as a core build wires no report source.
+//! operator's new server key, right after an upgrade and in a closed workspace
+//! too. The document is a page of this test's own, signed through what `esign`
+//! publishes, as a core build wires no report source.
 #![cfg(test)]
+
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use xlarge_module_esign::model::{Grant, Signature};
 use xlarge_module_esign::{matrix, published, signing};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
+use xlarge_platform::error::Result;
 use xlarge_platform::second_step::Key;
+use xlarge_platform::tenant::{self, State};
 
-use crate::admin::{TenantCommand, restore, tenant_command};
+use crate::admin::{TenantCommand, restore, tenant_command, tenant_handle};
 use crate::walk_helpers::{Fixture, ready};
 
 const NAMES: &str = "ECDSA P-384 (SHA-384) + ML-DSA-65";
@@ -253,5 +258,168 @@ async fn the_operator_seals_the_signing_keys_again() {
         .expect("the chain")
         .expect("an entry");
     assert_eq!(head.action, "esign.seal_again");
+    let _ = std::fs::remove_dir_all(&folder);
+}
+
+/// The esign tables as the version before this one had them.
+const BEFORE: &str = include_str!("../../../modules/esign/tests/fixtures/schema-v5.surql");
+
+/// The old server key and the new one, as the files an operator has. The
+/// workspace's keys are sealed with the old one.
+async fn key_files(who: &Ctx, test: &str) -> (PathBuf, PathBuf) {
+    let folder = std::env::temp_dir().join(format!("xlarge-{test}-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let (from, to) = (folder.join("old"), folder.join("new"));
+    std::fs::write(&from, "a1".repeat(32)).expect("written");
+    std::fs::write(&to, "b2".repeat(32)).expect("written");
+    signing::seal_again(who.handle(), sealing(), &key(&from))
+        .await
+        .expect("under a key that has a file");
+    (from, to)
+}
+
+fn key(file: &Path) -> Key {
+    Key::from_file(file).expect("a key")
+}
+
+async fn reseal(fixture: &Fixture, from: &Path, to: &Path) -> Result<()> {
+    let command = TenantCommand::ResealSigningKeys {
+        tenant: "acme".into(),
+        from: from.into(),
+        to: to.into(),
+    };
+    tenant_command(&fixture.db, &fixture.files, command).await
+}
+
+/// How many of the workspace's keys this one opens.
+async fn opened_by(handle: &Handle, key: &Key) -> usize {
+    let keys = sealed(handle).await;
+    keys.iter()
+        .filter(|sealed| key.open(sealed.as_str().expect("sealed")).is_ok())
+        .count()
+}
+
+/// The newest entry's number, what it says was done, and its counts.
+async fn last_entry(handle: &Handle) -> (i64, String, [Value; 3]) {
+    let entry = xlarge_platform::audit::head(handle)
+        .await
+        .expect("the chain")
+        .expect("an entry");
+    let input = entry.input.unwrap_or_default();
+    let counts = ["keys", "moved", "left"].map(|name| input[name].clone());
+    (entry.seq, entry.action, counts)
+}
+
+/// Stopped on the version before, upgraded, and the command run before the new
+/// server has started once: the workspace is brought up to this build first.
+#[tokio::test]
+async fn the_signing_keys_are_sealed_again_right_after_an_upgrade() {
+    let fixture = ready().await;
+    let who = owner(&fixture).await;
+    with_an_old_signature(&who).await;
+    let (from, to) = key_files(&who, "reseal-upgrade").await;
+    let server = fixture
+        .db
+        .tenant_as_server(&fixture.tenant)
+        .await
+        .expect("a handle");
+    server
+        .conn()
+        .query("REMOVE TABLE signing_key_in_use; DELETE _schema_version WHERE module = 'esign';")
+        .await
+        .expect("a query")
+        .check()
+        .expect("removed");
+    xlarge_platform::schema::apply(&server, "esign", 5, BEFORE)
+        .await
+        .expect("the schema before");
+
+    reseal(&fixture, &from, &to).await.expect("sealed again");
+    assert_eq!(opened_by(who.handle(), &key(&to)).await, 1);
+    published::check(&who, OLD, PAGE).await.expect("it holds");
+    // The next signature is made the new way, so the schema is this build's.
+    let new = sign(&who, PAGE).await;
+    published::check(&who, &new.id, PAGE)
+        .await
+        .expect("it holds");
+    let _ = std::fs::remove_dir_all(from.parent().expect("a folder"));
+}
+
+/// A workspace that is kept and not served has its keys sealed again, and
+/// stays closed. A deleted one is refused, and its database is not made again.
+#[tokio::test]
+async fn a_closed_workspace_is_sealed_again_and_stays_closed() {
+    let fixture = ready().await;
+    let who = owner(&fixture).await;
+    with_an_old_signature(&who).await;
+    sign(&who, PAGE).await;
+    let (from, to) = key_files(&who, "reseal-closed").await;
+    for (state, from, to) in [
+        (State::Suspended, &from, &to),
+        (State::Exported, &to, &from),
+    ] {
+        tenant::set_state(&fixture.db, "acme", state)
+            .await
+            .expect("closed");
+        reseal(&fixture, from, to).await.expect("sealed again");
+        assert_eq!(opened_by(who.handle(), &key(to)).await, 2);
+        let record = tenant::get(&fixture.db, "acme").await.expect("a record");
+        assert_eq!(record.state().expect("a state"), state);
+        let shut = tenant_handle(&fixture.db, "acme").await.map(|_| ());
+        assert_eq!(shut.expect_err("closed").code, "tenant.not_served");
+    }
+
+    tenant::delete(&fixture.db, &fixture.files, "acme")
+        .await
+        .expect("deleted");
+    let gone = reseal(&fixture, &from, &to).await.expect_err("gone");
+    assert_eq!(gone.code, "tenant.deleted");
+    assert_eq!(crate::main_walks::tables_in(&fixture.db, "acme").await, 0);
+    let _ = std::fs::remove_dir_all(from.parent().expect("a folder"));
+}
+
+/// No key and a wrong old key end in an error with words, and leave no entry.
+/// A run that stopped half way is finished by the next, whose entry counts
+/// every key; one more run says that it was done already.
+#[tokio::test]
+async fn sealing_again_says_done_only_when_it_is() {
+    let fixture = ready().await;
+    let who = owner(&fixture).await;
+    let folder = std::env::temp_dir().join(format!("xlarge-reseal-none-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).expect("a folder");
+    let unrelated = folder.join("unrelated");
+    std::fs::write(&unrelated, "c3".repeat(32)).expect("written");
+    let nothing = reseal(&fixture, &unrelated, &unrelated).await;
+    assert_eq!(nothing.expect_err("no key").code, "esign.no_key");
+
+    with_an_old_signature(&who).await;
+    sign(&who, PAGE).await;
+    let (from, to) = key_files(&who, "reseal-twice").await;
+    let (keys, before) = (sealed(who.handle()).await, last_entry(who.handle()).await);
+    let wrong = reseal(&fixture, &unrelated, &to).await.expect_err("wrong");
+    assert_eq!(wrong.code, "esign.seal_wrong_key");
+    let said = crate::boot::hint(&wrong).expect("words");
+    assert!(said.contains("does not open"), "{said}");
+    assert_eq!(sealed(who.handle()).await, keys);
+    assert_eq!(last_entry(who.handle()).await, before);
+
+    // Stopped after the first of the two.
+    past_the_rules(
+        who.handle(),
+        &format!(
+            "UPDATE signing_key:the SET private_sealed = '{}', key_id = '{}'",
+            key(&to).seal(&[7; 32]).expect("sealed"),
+            key(&to).id()
+        ),
+    )
+    .await;
+    for moved in [1, 0] {
+        reseal(&fixture, &from, &to).await.expect("sealed again");
+        assert_eq!(opened_by(who.handle(), &key(&to)).await, 2);
+        let (_, action, counts) = last_entry(who.handle()).await;
+        assert_eq!(action, "esign.seal_again");
+        assert_eq!(counts, [json!(2), json!(moved), json!(0)]);
+    }
+    let _ = std::fs::remove_dir_all(from.parent().expect("a folder"));
     let _ = std::fs::remove_dir_all(&folder);
 }
