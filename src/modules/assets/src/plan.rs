@@ -250,9 +250,7 @@ struct DueCompany {
     company: String,
 }
 
-/// One month's depreciation of every asset whose plan has it, told to the
-/// books once per asset and month: the month just ended unless one is named.
-/// Run nightly; the first night of a month posts it, the others find it done.
+/// Post the requested month, or catch up every ended month on the nightly run.
 pub async fn depreciate(ctx: &Ctx, asked: Depreciating) -> Result<Depreciated> {
     let handle = ctx.handle();
     let month = match asked
@@ -270,7 +268,8 @@ pub async fn depreciate(ctx: &Ctx, asked: Depreciating) -> Result<Depreciated> {
     if month.as_str() >= &register::today(ctx)[..7] {
         return Err(AppError::new("assets.month_not_ended").on_field("month"));
     }
-    let day = last_day(&month)?;
+    let catch_up = asked.month.as_deref().is_none_or(|m| m.trim().is_empty());
+    let check = books::CHECK_MONTH;
     let (open, companies) = company::bound(handle);
     let mut found = handle
         .company_read()
@@ -287,6 +286,7 @@ pub async fn depreciate(ctx: &Ctx, asked: Depreciating) -> Result<Depreciated> {
         .map_err(AppError::from)?;
     let rows: Vec<DueCompany> = found.take(0).map_err(AppError::from)?;
     let mut done = Depreciated {
+        waiting: Vec::new(),
         month: month.clone(),
         posted: 0,
         already: 0,
@@ -297,58 +297,70 @@ pub async fn depreciate(ctx: &Ctx, asked: Depreciating) -> Result<Depreciated> {
     for item in rows {
         let row = register::row(handle, &item.id).await?;
         let posted = posted_months(handle, &row.id).await?;
-        let Some(this) = plan(&row, &posted, places)
+        for this in plan(&row, &posted, places)
             .into_iter()
-            .find(|one| one.month == month)
-        else {
-            continue;
-        };
-        if this.posted {
-            done.already += 1;
-            continue;
-        }
-        if this.amount <= Decimal::ZERO {
-            continue;
-        }
-        let written = handle
-            .guarded(format!(
-                "LET $key = string::concat($asset, '_', $month);
+            .filter(|one| one.month == month || (catch_up && one.month < month))
+        {
+            let month = this.month;
+            if this.posted {
+                done.already += 1;
+                continue;
+            }
+            if this.amount <= Decimal::ZERO {
+                continue;
+            }
+            let day = last_day(&month)?;
+            let written = handle
+                .guarded(format!(
+                    "LET $key = string::concat($asset, '_', $month);
                  IF record::exists(type::record('asset_depreciation', $key)) {{
                      THROW '{{\"code\":\"assets.posted_already\",\"field\":\"month\"}}'
                  }};
+                 {check}
+                 IF $month_closed {{ THROW '{{\"code\":\"assets.month_closed\"}}' }};
                  CREATE type::record('asset_depreciation', $key) SET
                      asset = type::record('fixed_asset', $asset), month = $month,
                      amount = <decimal> $books_amount;
                  {entry};"
-            ))
-            .bind("asset", &row.id)
-            .bind("month", &month)
-            .bind("books_document", format!("fixed_asset:{}:{month}", row.id))
-            .bind("books_kind", books::kind::ASSET_DEPRECIATION)
-            .bind("books_day", &day)
-            .bind("books_reference", &row.code)
-            .bind("books_partner", None::<String>)
-            .bind("books_amount", this.amount.to_string())
-            .bind("books_account", &row.expense_account)
-            .bind("books_contra", &row.depreciation_account)
-            .bind("books_company", &item.company)
-            .run()
-            .await;
-        match written {
-            Ok(_) => {
-                done.posted += 1;
-                done.amount += this.amount;
+                ))
+                .bind("asset", &row.id)
+                .bind("month", &month)
+                .bind("books_document", format!("fixed_asset:{}:{month}", row.id))
+                .bind("books_kind", books::kind::ASSET_DEPRECIATION)
+                .bind("books_day", &day)
+                .bind("books_reference", &row.code)
+                .bind("books_partner", None::<String>)
+                .bind("books_amount", this.amount.to_string())
+                .bind("books_account", &row.expense_account)
+                .bind("books_contra", &row.depreciation_account)
+                .bind("books_company", &item.company)
+                .run()
+                .await;
+            match written {
+                Ok(_) => {
+                    done.posted += 1;
+                    done.amount += this.amount;
+                }
+                // Another run wrote it first.
+                Err(err) if err.code == "assets.posted_already" => done.already += 1,
+                Err(err) if err.code == "assets.month_closed" => {
+                    tracing::warn!(asset = %row.code, month, "depreciation waits for a closed month");
+                    done.waiting.push(crate::model::Waiting {
+                        id: row.id.clone(),
+                        code: row.code.clone(),
+                        month,
+                        reason: err.code,
+                    });
+                }
+                Err(err) => return Err(err),
             }
-            // Another run wrote it first.
-            Err(err) if err.code == "assets.posted_already" => done.already += 1,
-            Err(err) => return Err(err),
         }
     }
     tracing::info!(
         month,
         posted = done.posted,
         already = done.already,
-        "a month's depreciation was told to the books"
+        "depreciation was told to the books"
     );
     Ok(done)
 }

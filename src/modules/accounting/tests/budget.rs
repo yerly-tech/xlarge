@@ -106,6 +106,7 @@ async fn spend(world: &World, on: &str, amount: &str) -> Result<String> {
     Ok(ledger::add_simple_entry(
         &world.ctx,
         SimpleEntry {
+            year_end: None,
             day: Some("2026-09-15".into()),
             description: "Against the budget".into(),
             debit_account: on.into(),
@@ -237,6 +238,7 @@ async fn an_income_budget_reads_what_came_in_over_what_went_back() -> Result<()>
     ledger::add_simple_entry(
         &world.ctx,
         SimpleEntry {
+            year_end: None,
             day: Some("2026-09-15".into()),
             description: "Revenue inside the budget".into(),
             debit_account: "100".into(),
@@ -249,6 +251,7 @@ async fn an_income_budget_reads_what_came_in_over_what_went_back() -> Result<()>
     let err = ledger::add_simple_entry(
         &world.ctx,
         SimpleEntry {
+            year_end: None,
             day: Some("2026-09-16".into()),
             description: "Revenue past the budget".into(),
             debit_account: "100".into(),

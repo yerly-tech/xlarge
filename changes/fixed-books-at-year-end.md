@@ -1,0 +1,3 @@
+- Opening and closing entries stay in the journal and trial balance without cancelling income or doubling assets. The balance sheet separates this year's result from prior years.
+- Expenses and VAT use the claim month's last day while it is open. The claim shows the posting date.
+- Nightly depreciation catches up missing months and lists closed months. A blocked deferral identifies the schedule and reason while other schedules continue.

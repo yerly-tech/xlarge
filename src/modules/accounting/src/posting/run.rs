@@ -203,6 +203,7 @@ pub async fn run(ctx: &Ctx) -> Result<Ran> {
         )
         .await?;
         let draft = Draft {
+            year_end: None,
             day,
             // The document's own reference. The profile id (`sale.home`) is
             // a code the profile screen names; writing the code here put

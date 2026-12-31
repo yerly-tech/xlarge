@@ -16,6 +16,6 @@ Eine Anlage ist etwas, das dem Unternehmen gehört und jahrelang genutzt wird: e
 
 ## Gut zu wissen
 - Die Abschreibung beginnt im Monat nach der Anschaffung. Der Plan verteilt die Kosten abzüglich Restwert auf die Nutzungsdauer. Der letzte noch nicht gebuchte Monat erhält den Restbetrag, damit die Summe trotz Rundung stimmt.
-- XL meldet die Abschreibung des Vormonats im Nachtlauf einmal je Anlage. Die Konten hängen von der Anlageart ab (Vorgabe 770 und 257). Für einen abgelaufenen Monat können Inhaber und Manager unter **Anlagearten** auf **Abschreibung eines Monats buchen** klicken.
+- Jede Nacht bucht XL die fehlende Abschreibung für alle abgelaufenen Monate jeweils einmal zum Monatsende. Geschlossene Monate werden mit Anlagencode aufgeführt und nach der Öffnung erneut berücksichtigt. Die Konten hängen von der Anlageart ab (Vorgabe 770 und 257). Für einen abgelaufenen Monat können Inhaber und Manager unter **Anlagearten** auf **Abschreibung eines Monats buchen** klicken.
 - Die Abschreibung endet mit Beginn des Monats der Ausmusterung. Nach der ersten Buchung können Sie nur noch Name und Notiz ändern. Ausgemusterte Anlagen öffnen sich schreibgeschützt.
 - Innerhalb eines Unternehmens spielt die Großschreibung beim Code keine Rolle. DB-001 und db-001 sind dieselbe Anlage.

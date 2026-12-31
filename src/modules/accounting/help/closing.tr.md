@@ -3,7 +3,7 @@ id = "accounting.closing"
 module = "accounting"
 lang = "tr"
 title = "Belgeleri deftere kaydetmek ve ayı kapatmak"
-screens = ["accounting.periods", "accounting.findings", "accounting.profiles"]
+screens = ["accounting.periods", "accounting.findings", "accounting.profiles", "accounting.deferrals"]
 asks = ["dönem kapanışı nasıl yapılır", "kesilen fatura muhasebeye neden düşmedi", "kapattığım ayı tekrar açmak"]
 +++
 Kesilen faturalar, tahsilatlar ve iadeler her gece deftere kaydedilir. Sahip, defteri denetledikten sonra ayı kapatabilir.
@@ -26,3 +26,4 @@ Kesilen faturalar, tahsilatlar ve iadeler her gece deftere kaydedilir. Sahip, de
 - Hiç kaydedilmemiş ve günü kapalı bir aya düşen belge kaydedilmez; denetimde bulgu olarak bekler. Ayı yeniden açın ya da mali müşavire sorun.
 - Profilleri sahip ya da yönetici değiştirir. Yazılmış fişler değişmez.
 - Defter günde iki kez denetlenir; hata bulunursa sahibe ve muhasebe rolündekilere haber verilir.
+- **Ertelenenler** ekranında bir kayıt yapılamazsa açıklamasını, hangi ayda beklediğini ve nedenini görürsünüz. Diğer planlar devam eder. Sorunu giderince **Gelen ayları kaydet** düğmesine tekrar basın.

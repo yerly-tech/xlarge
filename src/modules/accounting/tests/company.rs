@@ -64,6 +64,7 @@ async fn ready() -> Result<World> {
 
 fn hand(description: &str) -> NewEntry {
     NewEntry {
+        year_end: None,
         day: Some("2026-09-30".into()),
         description: description.into(),
         lines: vec![
@@ -591,6 +592,7 @@ async fn a_reversal_stays_in_the_entry_s_company() -> Result<()> {
 
 fn sized(description: &str, amount: i64) -> NewEntry {
     NewEntry {
+        year_end: None,
         day: Some("2026-09-30".into()),
         description: description.into(),
         lines: vec![

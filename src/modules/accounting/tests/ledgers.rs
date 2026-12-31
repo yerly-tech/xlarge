@@ -358,6 +358,7 @@ async fn migration_backfills_repeats_and_repairs_without_changing_vuk() -> Resul
 
 fn hand(description: &str) -> NewEntry {
     NewEntry {
+        year_end: None,
         day: Some("2026-09-30".into()),
         description: description.into(),
         lines: vec![

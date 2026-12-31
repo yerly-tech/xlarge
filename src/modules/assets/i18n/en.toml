@@ -99,3 +99,5 @@
 # The audit log names each record this module wrote.
 "audit.kind.asset_category" = "Asset category"
 "audit.kind.fixed_asset" = "Fixed asset"
+"assets.month_closed" = "This month is closed."
+"assets.closed_months" = "Depreciation pending for closed months: {items}"

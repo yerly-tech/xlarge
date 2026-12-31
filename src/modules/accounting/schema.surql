@@ -1,3 +1,5 @@
+-- accounting, schema version 44: optional closing and opening marks.
+--
 -- accounting, schema version 42 (spec 189): an analytic distribution belongs to
 -- the company of the document it splits. One from before is given it.
 --
@@ -66,6 +68,8 @@ DEFINE FIELD OVERWRITE day ON journal_entry TYPE string READONLY
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE period ON journal_entry TYPE string READONLY
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}$');
+DEFINE FIELD OVERWRITE year_end ON journal_entry TYPE option<string> READONLY
+    ASSERT $value = NONE OR $value IN ['closing', 'opening'];
 DEFINE FIELD OVERWRITE description ON journal_entry TYPE string READONLY
     ASSERT string::len(string::trim($value)) > 0;
 -- Written by hand, posted from a document, adjusted in one ledger, or reversed.
@@ -779,6 +783,8 @@ DEFINE EVENT OVERWRITE budget_key_stays ON TABLE budget_key
 DEFINE TABLE OVERWRITE journal_draft SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
 DEFINE FIELD OVERWRITE day ON journal_draft TYPE string
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+DEFINE FIELD OVERWRITE year_end ON journal_draft TYPE option<string> READONLY
+    ASSERT $value = NONE OR $value IN ['closing', 'opening'];
 DEFINE FIELD OVERWRITE description ON journal_draft TYPE string
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE FIELD OVERWRITE journal ON journal_draft TYPE string DEFAULT 'general'

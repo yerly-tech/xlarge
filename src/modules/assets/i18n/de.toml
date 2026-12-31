@@ -99,3 +99,5 @@
 # The audit log names each record this module wrote.
 "audit.kind.asset_category" = "Anlageart"
 "audit.kind.fixed_asset" = "Anlage"
+"assets.month_closed" = "Dieser Monat ist geschlossen."
+"assets.closed_months" = "Ausstehende Abschreibungen für geschlossene Monate: {items}"

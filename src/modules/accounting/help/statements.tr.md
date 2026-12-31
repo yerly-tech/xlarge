@@ -19,3 +19,4 @@ Mizan, bilanço, gelir tablosu ve cari ekstre her açıldıklarında yevmiyeden 
 - Açılış bakiyesi, seçilen ilk günden önceki hareketlerden hesaplanır.
 - Kapanış bakiyesi seçtiğiniz defterdeki son günün bakiyesidir. Carinin kendi ekranında bugünkü VUK bakiyesi görünür.
 - Raporlar yalnızca deftere kaydedilmiş belgeleri içerir. Yeni kesilen bir fatura gece kaydedilene kadar burada görünmez; beklemek istemezseniz **Defter denetimi** ekranında **Şimdi kaydet**'e tıklayın.
+- Yevmiye kaydı girerken yalnızca kapanış ve açılış kayıtları için **Yıl sonu** alanından seçim yapın. Bu kayıtlar defterde ve mizanda görünür, bilançoya ve gelir tablosuna girmez. Bilançoda bu yılın sonucu ile geçmiş yılların sonucu ayrı gösterilir.

@@ -225,6 +225,7 @@ rows = [
   { field = "submitted_at", label = "expense.field.submitted_at", format = "datetime" },
   { field = "approved_by", label = "expense.field.approved_by" },
   { field = "approved_on", label = "expense.field.approved_on", format = "date" },
+  { field = "posted_on", label = "expense.field.posted_on", format = "date" },
   { field = "paid_on", label = "expense.field.paid_on", format = "date" },
   { field = "paid_from", label = "expense.field.paid_from" },
   { field = "card", label = "expense.field.card" },

@@ -19,3 +19,4 @@ Summen- und Saldenliste, Bilanz, Gewinn- und Verlustrechnung und der Kontoauszug
 - Der Anfangssaldo ergibt sich aus den Bewegungen vor dem ersten gewählten Tag.
 - Der Endsaldo gilt für den letzten gewählten Tag im gewählten Ledger. Auf der Seite des Geschäftspartners steht der heutige VUK-Saldo.
 - Die Berichte enthalten nur gebuchte Belege. Eine neue Rechnung erscheint hier, sobald sie nachts gebucht ist; früher geht es mit **Jetzt buchen** auf der Seite **Buchungsprüfung**.
+- Wählen Sie im Buchungsformular unter **Jahreswechsel** nur für Abschluss- und Eröffnungsbuchungen die passende Art. Beide bleiben im Hauptbuch und in der Summen- und Saldenliste sichtbar. Bilanz und Gewinn- und Verlustrechnung lassen sie aus. Die Bilanz zeigt das Ergebnis des laufenden Kalenderjahres getrennt von den Vorjahren.

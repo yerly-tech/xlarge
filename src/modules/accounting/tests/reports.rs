@@ -124,6 +124,7 @@ async fn every_report_reads_and_labels_one_ledger() -> Result<()> {
     let base = ledger::add_entry(
         &world.ctx,
         NewEntry {
+            year_end: None,
             day: Some("2026-09-10".into()),
             description: "Invoice base".into(),
             lines: vec![
@@ -469,6 +470,7 @@ async fn printed_totals_match_both_sides_of_the_journal_in_the_books_currency() 
         ledger::add_entry(
             &world.ctx,
             NewEntry {
+                year_end: None,
                 day: Some("2026-09-10".into()),
                 description: "Cash sale".into(),
                 lines: vec![
@@ -484,6 +486,57 @@ async fn printed_totals_match_both_sides_of_the_journal_in_the_books_currency() 
         assert_eq!(report.credit, report.debit);
         assert_eq!(report.printed["closing"][0]["value"], total);
         assert_eq!(report.printed["closing"][1]["value"], total);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_keeps_the_sale_and_carries_its_result_once() -> Result<()> {
+    let world = ready().await?;
+    for (day, debit, credit, mark) in [
+        ("2026-09-01", "100", "600", None),
+        ("2026-12-31", "600", "500", Some("closing")),
+        ("2026-12-31", "500", "100", Some("closing")),
+        ("2027-01-01", "100", "500", Some("opening")),
+    ] {
+        let input = serde_json::from_value(serde_json::json!({
+            "day":day,"description":"Year turn","yearEnd":mark,
+            "debitAccount":debit,"creditAccount":credit,"amount":"10"
+        }))
+        .expect("test input");
+        ledger::add_simple_entry(&world.ctx, input).await?;
+    }
+    for ledger in [LedgerKind::VUK, LedgerKind::TfrsIfrs] {
+        let range = Range {
+            from: Some("2026-01-01".into()),
+            to: Some("2026-12-31".into()),
+            ledger,
+        };
+        assert_eq!(
+            statements::trial_balance(&world.ctx, range.clone())
+                .await?
+                .debit,
+            d("30")
+        );
+        assert_eq!(
+            statements::income_statement(&world.ctx, range).await?.net,
+            d("10")
+        );
+        for (day, current, prior) in [("2026-12-31", "10", "0"), ("2027-01-01", "0", "10")] {
+            let sheet = statements::balance_sheet(
+                &world.ctx,
+                At {
+                    at: Some(day.into()),
+                    ledger,
+                },
+            )
+            .await?;
+            assert_eq!(
+                (sheet.assets, sheet.sources, sheet.result),
+                (d("10"), d("10"), d(current))
+            );
+            assert_eq!(sheet.prior_result, d(prior));
+        }
     }
     Ok(())
 }

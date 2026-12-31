@@ -100,6 +100,7 @@ impl SurrealValue for LedgerKind {
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct Entry {
+    pub year_end: Option<String>,
     pub id: String,
     /// `YEV-2026-000001`.
     pub number: String,
@@ -175,6 +176,7 @@ pub struct NewAdjustment {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewEntry {
+    pub year_end: Option<String>,
     #[serde(default)]
     pub day: Option<String>,
     pub description: String,
@@ -272,6 +274,7 @@ pub struct SealReport {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SimpleEntry {
+    pub year_end: Option<String>,
     #[serde(default)]
     pub day: Option<String>,
     pub description: String,

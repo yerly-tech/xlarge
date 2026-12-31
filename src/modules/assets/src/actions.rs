@@ -216,11 +216,22 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Write,
             confirm: false,
             script_safe: false,
-            summary: "Tell the books one month's depreciation of every asset, once per asset and month: the month just ended unless one is named",
+            summary: "Post depreciation for the named month or all missing ended months",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    out(&plan::depreciate(&ctx, read::<Depreciating>(input)?).await?)
+                    let run = plan::depreciate(&ctx, read::<Depreciating>(input)?).await?;
+                    let mut answer = out(&run)?;
+                    if !run.waiting.is_empty() {
+                        let items = run
+                            .waiting
+                            .iter()
+                            .map(|w| format!("{} ({})", w.code, w.month))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        answer["said"] = serde_json::json!({"code":"assets.closed_months","waits":true,"params":{"items":items}});
+                    }
+                    Ok(answer)
                 })
             },
         },

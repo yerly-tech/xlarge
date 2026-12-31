@@ -448,9 +448,11 @@ pub struct BalanceSheet {
     pub assets: Decimal,
     pub liabilities: Decimal,
     pub equity: Decimal,
-    /// Income less expenses to the day, not yet closed into equity.
+    /// Income less expenses before this calendar year.
+    pub prior_result: Decimal,
+    /// Income less expenses since January 1.
     pub result: Decimal,
-    /// Liabilities, equity and the result: equal to the assets.
+    /// Liabilities, equity and both results: equal to the assets.
     pub sources: Decimal,
     pub printed: serde_json::Value,
 }
@@ -464,9 +466,21 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
         Some(day) => a_day(&day, "at")?,
         None => ctx.today().to_string(),
     };
-    let entries = ledger::entries_in_ledger(handle, None, &day, ledger).await?;
+    let mut entries = ledger::entries_in_ledger(handle, None, &day, ledger).await?;
+    entries.retain(|entry| entry.year_end.is_none());
     let names = chart(handle).await?;
     let mut rows = Vec::new();
+    // Entries are ordered by day. Earlier income stays on the sources side once.
+    let first = entries.partition_point(|entry| entry.day[..4] < day[..4]);
+    let prior_result: Decimal = sums(&entries[..first])
+        .into_iter()
+        .filter(|(code, _)| {
+            names
+                .get(code)
+                .is_some_and(|a| matches!(a.kind.as_str(), "income" | "expense"))
+        })
+        .map(|(_, (debit, credit))| credit - debit)
+        .sum();
     let (mut assets, mut liabilities, mut equity, mut result) =
         (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO, Decimal::ZERO);
     for (code, (debit, credit)) in sums(&entries) {
@@ -497,13 +511,20 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
             amount,
         });
     }
+    result -= prior_result;
+    rows.push(SheetRow {
+        section: "prior_result".into(),
+        code: String::new(),
+        name: String::new(),
+        amount: prior_result,
+    });
     rows.push(SheetRow {
         section: "result".into(),
         code: String::new(),
         name: String::new(),
         amount: result,
     });
-    let sources = liabilities + equity + result;
+    let sources = liabilities + equity + prior_result + result;
     for (section, amount) in [("assets_total", assets), ("sources_total", sources)] {
         rows.push(SheetRow {
             section: section.into(),
@@ -530,6 +551,7 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
         assets,
         liabilities,
         equity,
+        prior_result,
         result,
         sources,
     })
@@ -565,7 +587,8 @@ pub async fn income_statement(ctx: &Ctx, range: Range) -> Result<IncomeStatement
     let handle = ctx.handle();
     let ledger = range.ledger;
     let (from, to) = range_of(ctx, range)?;
-    let entries = ledger::entries_in_ledger(handle, Some(&from), &to, ledger).await?;
+    let mut entries = ledger::entries_in_ledger(handle, Some(&from), &to, ledger).await?;
+    entries.retain(|entry| entry.year_end.is_none());
     let names = chart(handle).await?;
     let mut rows = Vec::new();
     let (mut income, mut expense) = (Decimal::ZERO, Decimal::ZERO);

@@ -36,6 +36,17 @@ input = "date"
 example = "accounting.example.day"
 
 [[components]]
+id = "year_end"
+type = "Field"
+parent = "add"
+field = "yearEnd"
+label = "accounting.field.year_end"
+input = "choice"
+options = ["ordinary", "closing", "opening"]
+default = "ordinary"
+option_prefix = "accounting.year_end."
+
+[[components]]
 id = "description"
 type = "Field"
 parent = "add"
@@ -101,6 +112,17 @@ label = "accounting.field.day"
 input = "date"
 example = "accounting.example.day"
 checks = ["required"]
+
+[[components]]
+id = "hold_year_end"
+type = "Field"
+parent = "hold"
+field = "yearEnd"
+label = "accounting.field.year_end"
+input = "choice"
+options = ["ordinary", "closing", "opening"]
+default = "ordinary"
+option_prefix = "accounting.year_end."
 
 [[components]]
 id = "hold_description"

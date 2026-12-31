@@ -66,7 +66,7 @@ const KINDS: [&str; 5] = ["asset", "liability", "equity", "income", "expense"];
 
 const ACCOUNT_FIELDS: &str = "record::id(id) AS id, code, name, kind, archived, version";
 
-const ENTRY_FIELDS: &str = "record::id(id) AS id, number, day, period, description, source, \
+const ENTRY_FIELDS: &str = "record::id(id) AS id, number, day, period, year_end, description, source, \
              journal ?? 'general' AS journal, ledger ?? 'VUK' AS ledger, \
              IF base = NONE THEN NONE ELSE record::id(base) END AS base, \
              IF adjusts = NONE THEN NONE ELSE record::id(adjusts) END AS adjusts, posting, \
@@ -85,7 +85,7 @@ const ENTRY_FIELDS: &str = "record::id(id) AS id, number, day, period, descripti
 fn statement_fields() -> &'static str {
     static FIELDS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     FIELDS.get_or_init(|| {
-        "record::id(id) AS id, number, day, period, description, source, \
+        "record::id(id) AS id, number, day, period, year_end, description, source, \
          journal ?? \"general\" AS journal, ledger ?? \"VUK\" AS ledger, \
          IF base = NONE THEN NONE ELSE record::id(base) END AS base, \
          IF adjusts = NONE THEN NONE ELSE record::id(adjusts) END AS adjusts, posting, \
@@ -126,6 +126,7 @@ struct EntryRow {
     number: String,
     day: String,
     period: String,
+    year_end: Option<String>,
     description: String,
     source: String,
     journal: String,
@@ -167,6 +168,7 @@ impl From<EntryRow> for Entry {
             number: row.number,
             day: row.day,
             period: row.period,
+            year_end: row.year_end,
             description: row.description,
             source: row.source,
             journal: row.journal,
@@ -186,6 +188,11 @@ impl From<EntryRow> for Entry {
 pub(crate) fn tidy(text: Option<String>) -> Option<String> {
     text.map(|text| text.trim().to_string())
         .filter(|text| !text.is_empty())
+}
+
+/// The form offers an explicit way to clear the mark. Ordinary entries keep no mark.
+pub(crate) fn year_end(mark: Option<String>) -> Option<String> {
+    tidy(mark).filter(|value| value != "ordinary")
 }
 
 pub(crate) fn a_day(text: &str, field: &str) -> Result<String> {
@@ -313,6 +320,7 @@ pub(crate) async fn backfill_ledgers(handle: &Handle) -> Result<()> {
                          CREATE journal_entry SET
                              ledger = 'TFRS_IFRS', base = $source.id,
                              number = $number, day = $source.day, period = $source.period,
+                             year_end = $source.year_end,
                              description = $source.description, source = $source.source,
                              journal = $source.journal ?? 'general',
                              company = $source.company ?? type::record('company', 'the'),

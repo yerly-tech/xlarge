@@ -19,3 +19,4 @@ The trial balance, balance sheet, income statement and partner statement are wor
 - The opening balance is worked out from the movements before the first day chosen.
 - The closing balance is for the last day chosen in the selected ledger. The partner's own screen shows today's VUK balance.
 - The statements hold only documents already posted. A newly issued invoice shows here once it is posted at night; to post it sooner, click **Post now** on the **Ledger check** screen.
+- On the journal entry form, mark only closing and opening entries under **Year end**. Both remain in the ledger and trial balance. The balance sheet and income statement leave them out. The balance sheet shows the current calendar year’s result separately from earlier years.

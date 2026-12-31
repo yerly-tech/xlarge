@@ -187,3 +187,4 @@
 "audit.kind.expense_claim" = "Expense claim"
 "audit.kind.expense_line" = "Expense"
 "erasure.kind.expense_line" = "Expense item"
+"expense.field.posted_on" = "Posting date"

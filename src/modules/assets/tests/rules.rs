@@ -707,3 +707,66 @@ async fn a_month_already_in_the_books_keeps_its_amount_and_the_plan_adds_up() ->
     assert_eq!((again.posted, again.already), (0, 1));
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_night_catches_up_and_names_the_closed_month() -> Result<()> {
+    let ready = ready().await?;
+    ready
+        .db
+        .set_clock(Clock::fixed("2027-01-05T09:00:00Z").expect("test input"));
+    register::create(
+        &ready.manager,
+        NewAsset {
+            code: "LATE".into(),
+            name: "Laptop".into(),
+            category: "computers".into(),
+            acquired_on: "2026-09-20".into(),
+            cost: d("100"),
+            salvage: None,
+            life_months: 3,
+            note: None,
+        },
+    )
+    .await?;
+    ready
+        .handle
+        .conn()
+        .query("CREATE type::record('fiscal_period','2026-10') SET state='closed'")
+        .await?
+        .check()?;
+    let run = plan::depreciate(&ready.manager, Depreciating::default()).await?;
+    assert_eq!(run.posted, 2);
+    let waiting = &serde_json::to_value(run).expect("test input")["waiting"][0];
+    assert_eq!(waiting["code"], "LATE");
+    assert_eq!(waiting["month"], "2026-10");
+    assert_eq!(
+        plan::depreciate(&ready.manager, Depreciating::default())
+            .await?
+            .posted,
+        0
+    );
+    let mut days: Vec<_> = books_due(&ready.handle)
+        .await?
+        .into_iter()
+        .map(|one| one.day)
+        .collect();
+    days.sort();
+    assert_eq!(days, ["2026-11-30", "2026-12-31"]);
+    ready
+        .handle
+        .conn()
+        .query("UPDATE type::record('fiscal_period','2026-10') SET state='open'")
+        .await?
+        .check()?;
+    assert_eq!(
+        plan::depreciate(&ready.manager, Depreciating::default())
+            .await?
+            .posted,
+        1
+    );
+    let due = books_due(&ready.handle).await?;
+    assert_eq!(due.len(), 3);
+    assert!(due.iter().any(|one| one.day == "2026-10-31"));
+    assert_eq!(due.iter().map(|one| one.amount).sum::<Decimal>(), d("100"));
+    Ok(())
+}

@@ -99,3 +99,5 @@
 # The audit log names each record this module wrote.
 "audit.kind.asset_category" = "Demirbaş türü"
 "audit.kind.fixed_asset" = "Demirbaş"
+"assets.month_closed" = "Bu ay kapalı."
+"assets.closed_months" = "Ay kapalı olduğu için amortismanı kaydedilemeyen demirbaşlar: {items}"

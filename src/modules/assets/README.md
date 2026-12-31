@@ -41,7 +41,7 @@ the books once per asset and month.
   16s. There is none from the month it was retired in. A month in
   the books keeps the amount it was told with; the months still to come share
   what is left, so the plan's sum is the cost less the salvage value.
-- The nightly run tells the books the month just ended, once per asset and
-  month (`asset.depreciation`: the category's expense account against its
+- The nightly run catches up every ended month, once per asset and
+  month. Closed months wait for reopening (`asset.depreciation`: the category's expense account against its
   accumulated depreciation), the month's row and the entry due in one
   transaction.

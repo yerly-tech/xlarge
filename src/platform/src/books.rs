@@ -17,6 +17,15 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, Result};
 
+/// Coordinate the date of an outbox entry with a concurrent fiscal close.
+/// Periods are workspace-wide. An absent period (also without books) is open.
+/// Bind the requested month as $month and use $month_closed in this transaction.
+pub const CHECK_MONTH: &str = "
+    LET $month_closed = IF schema::table::exists('fiscal_period') {
+        UPSERT type::record('fiscal_period_key', $month) SET at = time::now();
+        (SELECT VALUE state FROM type::record('fiscal_period', $month))[0] = 'closed'
+    } ELSE { false };";
+
 /// The event: an entry is due in the books.
 pub const DUE: &str = "books.entry_due";
 

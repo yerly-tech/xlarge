@@ -1,3 +1,5 @@
+-- expense, schema version 9: approval and posting dates can differ.
+--
 -- expense, schema version 8: a line keeps the account it was posted to.
 -- Renaming the category afterwards does not change the claim. Versions 1 to
 -- 7 stay.
@@ -139,7 +141,8 @@ DEFINE FIELD OVERWRITE refused_by ON expense_claim TYPE option<record<app_user>>
 DEFINE FIELD OVERWRITE refused_at ON expense_claim TYPE option<datetime>;
 DEFINE FIELD OVERWRITE approved_by ON expense_claim TYPE option<record<app_user>>;
 DEFINE FIELD OVERWRITE approved_at ON expense_claim TYPE option<datetime>;
--- The workspace's day it was approved on, which its entries are dated.
+-- Before version 9 the posting date was always the approval date.
+DEFINE FIELD OVERWRITE posted_on ON expense_claim TYPE option<string>;
 DEFINE FIELD OVERWRITE approved_on ON expense_claim TYPE option<string>;
 DEFINE FIELD OVERWRITE paid_by ON expense_claim TYPE option<record<app_user>>;
 DEFINE FIELD OVERWRITE paid_at ON expense_claim TYPE option<datetime>;

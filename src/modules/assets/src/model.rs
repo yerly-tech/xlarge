@@ -226,10 +226,20 @@ pub struct Depreciating {
     pub month: Option<String>,
 }
 
-/// What a run of depreciation did for one month.
+/// A month left for a later run.
+#[derive(Debug, Clone, Serialize)]
+pub struct Waiting {
+    pub id: String,
+    pub code: String,
+    pub month: String,
+    pub reason: String,
+}
+
+/// What a run of depreciation did through the requested month.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Depreciated {
+    pub waiting: Vec<Waiting>,
     pub month: String,
     pub posted: usize,
     pub already: usize,

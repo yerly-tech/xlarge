@@ -186,3 +186,4 @@
 "audit.kind.expense_claim" = "Masraf beyanı"
 "audit.kind.expense_line" = "Masraf"
 "erasure.kind.expense_line" = "Masraf kalemi"
+"expense.field.posted_on" = "Muhasebe kayıt tarihi"

@@ -3,7 +3,7 @@ id = "accounting.closing"
 module = "accounting"
 lang = "en"
 title = "Posting documents and closing a month"
-screens = ["accounting.periods", "accounting.findings", "accounting.profiles"]
+screens = ["accounting.periods", "accounting.findings", "accounting.profiles", "accounting.deferrals"]
 asks = ["how to do month end close", "invoice not showing in the books yet", "reopen a closed period"]
 +++
 Issued invoices, payments and returns are posted every night. After checking the ledger, the owner can close the month.
@@ -26,3 +26,4 @@ Issued invoices, payments and returns are posted every night. After checking the
 - A document never posted whose day falls in a closed month is not posted; it waits as a finding on the check. Reopen the month, or ask the accountant.
 - Only the owner or a manager changes profiles. Existing entries stay as they are.
 - The ledger is checked twice a day; when errors are found, the owner and the accountant are told.
+- If a deferral cannot be posted, the run lists its description, month and reason and continues with other schedules. Run it again after resolving the issue.

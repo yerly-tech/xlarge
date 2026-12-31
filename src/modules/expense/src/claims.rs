@@ -53,7 +53,7 @@ const FIELDS: &str = "record::id(id) AS id, code, \
      submitted_at, reason, \
      IF refused_by = NONE THEN NONE ELSE record::id(refused_by) END AS refused_by, refused_at, \
      IF approved_by = NONE THEN NONE ELSE record::id(approved_by) END AS approved_by, approved_at, \
-     approved_on, \
+     approved_on, posted_on ?? approved_on AS posted_on, \
      IF paid_by = NONE THEN NONE ELSE record::id(paid_by) END AS paid_by, paid_at, paid_on, \
      paid_from, \
      IF card = NONE THEN NONE ELSE record::id(card) END AS card, \
@@ -771,13 +771,21 @@ pub async fn approve(ctx: &Ctx, at: At) -> Result<Claim> {
         return Err(AppError::new("expense.not_now").on_field("state"));
     }
     let entry = books::statement();
+    let check = books::CHECK_MONTH;
+    let month_end = chrono::NaiveDate::parse_from_str(&format!("{}-01", was.period), "%Y-%m-%d")
+        .ok()
+        .and_then(|day| day.checked_add_months(chrono::Months::new(1)))
+        .and_then(|day| day.pred_opt())
+        .ok_or_else(|| AppError::new("expense.bad_period").on_field("period"))?;
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
-            "LET $claim = type::record('expense_claim', $id);
+            "{check}
+             LET $books_day = IF $month_closed THEN $approved_on ELSE $month_end END;
+             LET $claim = type::record('expense_claim', $id);
              LET $moved = (UPDATE $claim SET state = 'approved',
                  approved_by = type::record('app_user', $me), approved_at = time::now(),
-                 approved_on = $books_day, version = version + 1
+                 approved_on = $approved_on, posted_on = $books_day, version = version + 1
                  WHERE version = $version AND state = 'submitted' AND {READ_IN} RETURN VALUE asked);
              IF array::len($moved) = 0 {{ THROW '{STALE}' }};
              LET $lines = (SELECT id, category, gross, vat, category.account AS posted
@@ -805,7 +813,9 @@ pub async fn approve(ctx: &Ctx, at: At) -> Result<Claim> {
         .bind("me", ctx.actor())
         .bind("books_company", &was.company)
         .bind("books_kind", books::kind::EXPENSE_CLAIM)
-        .bind("books_day", today(ctx))
+        .bind("approved_on", today(ctx))
+        .bind("month", &was.period)
+        .bind("month_end", month_end.to_string())
         .bind("books_reference", &was.code)
         .bind("books_partner", None::<String>)
         .run()
