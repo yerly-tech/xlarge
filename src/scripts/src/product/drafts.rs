@@ -209,15 +209,19 @@ pub(super) async fn edit(ctx: &Ctx, change: Edit) -> Result<serde_json::Value> {
     if text.is_empty() {
         return Err(AppError::new("scripts.text_required").on_field("text"));
     }
+    let base = match latest_draft(ctx.handle(), &script.id).await? {
+        Some(draft) => draft,
+        None => approved(ctx.handle(), &script.id).await?,
+    };
     let grants = match change.grants {
         Some(raw) => grants_of(&registry()?, &raw)?,
-        None => latest_draft(ctx.handle(), &script.id)
-            .await?
-            .or(approved(ctx.handle(), &script.id).await.ok())
-            .map(|v| v.grants)
-            .unwrap_or_default(),
+        None => base.grants,
     };
-    if let Some(draft) = latest_draft(ctx.handle(), &script.id).await? {
+    // Older drafts only recorded the creator. An approved base already
+    // includes its approver, even when recovered from the legacy fields.
+    let earlier = base.authors.unwrap_or_else(|| vec![script.created_by]);
+    let authors = Ctx::asking_accounts(earlier.into_iter().chain(ctx.set_going_by()));
+    if base.status == "draft" {
         ctx.handle()
             .guarded(
                 "UPDATE type::record('script_version', $id) SET
@@ -227,13 +231,13 @@ pub(super) async fn edit(ctx: &Ctx, change: Edit) -> Result<serde_json::Value> {
                      WHERE version = $version RETURN VALUE id);
                  IF array::len($x) = 0 { THROW '{\"code\":\"scripts.stale\",\"field\":\"version\"}' };",
             )
-            .bind("id", &draft.id)
+            .bind("id", &base.id)
             .bind("script", &script.id)
             .bind("version", version)
             .bind("text", text)
             .bind("digest", version_digest(text, &grants))
             .bind("grants", &grants)
-            .bind("authors", ctx.set_going_by())
+            .bind("authors", authors)
             .run()
             .await?;
     } else {
@@ -255,7 +259,7 @@ pub(super) async fn edit(ctx: &Ctx, change: Edit) -> Result<serde_json::Value> {
             .bind("text", text)
             .bind("digest", version_digest(text, &grants))
             .bind("grants", &grants)
-            .bind("authors", ctx.set_going_by())
+            .bind("authors", authors)
             .run()
             .await?;
     }

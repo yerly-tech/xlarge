@@ -1151,6 +1151,24 @@ async fn bulk_effect_keeps_the_proposer() -> Result<()> {
 }
 
 #[tokio::test]
+async fn an_import_does_not_reopen_ancestry_recovery() -> Result<()> {
+    let world = gated(&["things.create"]).await?;
+    let job = started(&world, "manager", &["one"], None).await?;
+    world.commit(&world.as_("second").await?, &job).await?;
+    // Make a read of the waiting row by the legacy decoder observable.
+    // The live approval already carries its askers and needs no row link.
+    query(
+        &world,
+        "DEFINE FIELD OVERWRITE field ON import_row COMPUTED { THROW 'unexpected ancestry scan' };",
+    )
+    .await?;
+    identity::migrate(&world.handle).await?;
+    yes(&world, "third").await?;
+    assert_eq!(made(&world, "one").await?, ["third", "manager", "second"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn interrupted_upgrade_recovers_request_and_job_parents() -> Result<()> {
     let world = gated(&["things.passes_on", "things.create", "imports.start"]).await?;
     let job = started(&world, "manager", &["row"], Some("second")).await?;

@@ -588,11 +588,11 @@ impl Ctx {
         }
     }
 
-    /// The same context for work these people asked for, before whoever had a
-    /// hand in it already.
-    pub(crate) fn also_asked_by(&self, first: impl IntoIterator<Item = String>) -> Self {
+    /// Keep accounts in order of first appearance when combining stored
+    /// origins with the accounts behind a later write.
+    pub fn asking_accounts(people: impl IntoIterator<Item = String>) -> Vec<String> {
         let mut askers: Vec<String> = Vec::new();
-        for asker in first.into_iter().chain(self.askers.iter().cloned()) {
+        for asker in people {
             // Legacy requested_by is a record link even for a synthetic
             // principal. Accounts have bare ids, including after deletion.
             if !asker.contains(':')
@@ -602,6 +602,13 @@ impl Ctx {
                 askers.push(asker);
             }
         }
+        askers
+    }
+
+    /// The same context for work these people asked for, before whoever had a
+    /// hand in it already.
+    pub(crate) fn also_asked_by(&self, first: impl IntoIterator<Item = String>) -> Self {
+        let askers = Self::asking_accounts(first.into_iter().chain(self.askers.iter().cloned()));
         let mut ctx = Self {
             askers: Arc::new(askers),
             ..self.clone()

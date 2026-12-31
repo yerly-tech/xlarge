@@ -1081,7 +1081,7 @@ after the decision has its own call and entry. Nested writes inherit the
 accounts, including those behind proposals, import starts and loads.
 
 A rule runs as its author and carries the accounts behind its setup and
-the triggering write. A workspace script carries its version's writer,
+the triggering write. A workspace script carries its version's writers,
 approval and subscription accounts plus the trigger. An event stores the
 raising write's accounts, including its human actor, outside the payload.
 A subscriber sees this origin even if one of those people drains the queue.
@@ -1094,6 +1094,7 @@ supply these lists. The workspace-wide audit reader has the same access
 as before. Deleted accounts retain their ids and display as deleted.
 
 At upgrade, waiting requests and imports keep their direct asker and recover earlier accounts only from surviving links within the company. Old events have no origin.
+Rules and script subscriptions created before the upgrade have no record of who requested them.
 
 Use `approval::outcomes(ctx.handle(), &ids)` to read the requests your
 module raised. One query follows further approvals, with a budget of 200
