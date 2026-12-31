@@ -3367,3 +3367,98 @@ async fn late_documents_date_manufacturing_orders() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_refused_output_leaves_every_part_for_retry() -> Result<()> {
+    let world = ready().await?;
+    let h = &world.handle;
+    let order = started(&world, "20").await?;
+    // A busy shelf refuses both the finished goods and any attempted returns.
+    h.conn()
+        .query(
+            r#"DEFINE EVENT OVERWRITE refuse_arrival ON TABLE stock_move
+        WHEN $event = 'CREATE' AND $after.location.kind = 'internal' AND $after.qty > 0dec
+        THEN { THROW '{"code":"db.busy"}' }"#,
+        )
+        .await?
+        .check()?;
+    let finish = || making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0"));
+    assert_eq!(finish().await.unwrap_err().code, "db.busy");
+    assert_eq!(making::order_row(h, &order.id).await?.state, "in_progress");
+    assert_eq!(on_the_shelf(h, "A").await?, d("20"));
+    assert_eq!(on_the_shelf(h, "B").await?, d("5"));
+    assert_eq!(on_the_shelf(h, "KIT").await?, Decimal::ZERO);
+    h.conn()
+        .query("REMOVE EVENT refuse_arrival ON TABLE stock_move")
+        .await?
+        .check()?;
+    assert_eq!(finish().await?.row.state, "done");
+    assert_eq!(finish().await.unwrap_err().code, "manufacturing.stale");
+    assert_eq!(on_the_shelf(h, "A").await?, d("16"));
+    assert_eq!(on_the_shelf(h, "B").await?, d("3"));
+    assert_eq!(on_the_shelf(h, "KIT").await?, d("20"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_unbuild_keeps_the_finished_goods() -> Result<()> {
+    let world = ready().await?;
+    let h = &world.handle;
+    let order = started(&world, "10").await?;
+    let done = making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0")).await?;
+    h.conn()
+        .query(
+            r#"DEFINE EVENT OVERWRITE refuse_arrival ON TABLE stock_move
+        WHEN $event = 'CREATE' AND $after.location.kind = 'internal' AND $after.qty > 0dec
+        THEN { THROW '{"code":"db.busy"}' }"#,
+        )
+        .await?
+        .check()?;
+    let unbuild = || making::unbuild(&world.owner, at(&done.row));
+    assert_eq!(unbuild().await.unwrap_err().code, "db.busy");
+    assert_eq!(on_the_shelf(h, "KIT").await?, d("10"));
+    h.conn()
+        .query("REMOVE EVENT refuse_arrival ON TABLE stock_move")
+        .await?
+        .check()?;
+    unbuild().await?;
+    assert_eq!(on_the_shelf(h, "KIT").await?, Decimal::ZERO);
+    assert_eq!(on_the_shelf(h, "A").await?, d("20"));
+    assert_eq!(on_the_shelf(h, "B").await?, d("5"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn refusing_done_discards_the_batch_costs_and_moves() -> Result<()> {
+    let world = ready().await?;
+    let h = &world.handle;
+    let order = started(&world, "10").await?;
+    let finish = || making::complete(&world.owner, completing(&order, Some("A=B-LATE"), "0"));
+    h.conn()
+        .query(
+            r#"DEFINE EVENT OVERWRITE refuse_done ON TABLE mfg_order
+        WHEN $after.state = 'done' THEN { THROW '{"code":"db.busy"}' }"#,
+        )
+        .await?
+        .check()?;
+    assert_eq!(finish().await.unwrap_err().code, "db.busy");
+    let batches: Vec<String> = h
+        .conn()
+        .query("SELECT VALUE code FROM stock_lot WHERE code=$code")
+        .bind(("code", order.code.clone()))
+        .await?
+        .take(0)?;
+    assert!(batches.is_empty());
+    assert_eq!(on_the_shelf(h, "A").await?, d("20"));
+    assert_eq!(on_the_shelf(h, "B").await?, d("5"));
+    assert_eq!(on_the_shelf(h, "KIT").await?, Decimal::ZERO);
+    let document = format!("mfg_order:{}", order.id);
+    assert!(due_for(h, &document).await?.is_empty());
+    h.conn()
+        .query("REMOVE EVENT refuse_done ON TABLE mfg_order")
+        .await?
+        .check()?;
+    assert_eq!(finish().await?.row.state, "done");
+    assert_eq!(due_for(h, &document).await?.len(), 1);
+    Ok(())
+}

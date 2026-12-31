@@ -530,6 +530,54 @@ pub(crate) fn prepared_named(
     })
 }
 
+/// Prepare the output without creating its batch until the order commits.
+/// Returned components already name their original batches in the move.
+pub(crate) async fn production_output(
+    handle: &Handle,
+    reason: &str,
+    moving: Moving,
+    batch: Option<(String, Option<String>)>,
+    day: &str,
+) -> Result<serde_json::Value> {
+    let mut row = prepared(handle, reason, moving).await?;
+    if let Some((code, expires)) = batch {
+        let product = row["product_id"]
+            .as_str()
+            .ok_or_else(|| AppError::internal("stock.no_such_product"))?;
+        if let Some(found) = lot_by_code(handle, product, &code).await? {
+            row["lot_id"] = found.id.into();
+        } else {
+            let expiry = super::lots::expiry_on(handle, product, expires, Some(day)).await?;
+            row["lot_id"] = ids::new_id().into();
+            row["new_batch"] = code.into();
+            row["expires_on"] = expiry.into();
+        }
+    }
+    Ok(row)
+}
+
+pub(crate) fn production_outputs_statement() -> String {
+    // Each output sees the shelf after the preceding one, as if received
+    // separately. A refusal rolls back all the earlier lines too.
+    format!(
+        "FOR $row IN $outputs {{
+            IF $row.new_batch != NONE {{
+                CREATE type::record('stock_lot', $row.lot_id) SET
+                    product = type::record('product', $row.product_id),
+                    code = $row.new_batch, produced_on = $on_day,
+                    expires_on = $row.expires_on ?? NONE;
+            }};
+            LET $moves = [$row];
+            {moves}
+            IF $row.reason = 'receipt' AND ($row.lot_id ?? NONE) != NONE {{
+                CREATE stock_lot_event SET lot = type::record('stock_lot', $row.lot_id),
+                    what = 'produced', note = $row.reference, by = type::record('app_user', $by);
+            }};
+        }};",
+        moves = moves_statement()
+    )
+}
+
 /// Every row of `$moves` written as `move_stock` writes one, for a caller's
 /// own transaction. The caller binds `$moves` and what `move_binds` gives.
 pub(crate) fn moves_statement() -> String {

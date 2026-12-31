@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use rust_decimal::Decimal;
+use xlarge_module_stock::published::{self as stock, Production, Selling};
 use xlarge_platform::books;
 use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::context::Ctx;
@@ -10,7 +11,7 @@ use xlarge_platform::wire::tidy;
 
 use crate::model::{At, Completing, Order, OrderRow};
 
-use super::{a_day, cost_shares, not_now, operations_cost, order, order_row, stale, today};
+use super::{a_day, not_now, operations_cost, order, order_row, stale, today};
 
 /// One step of an order from the state it is in, refused out of turn.
 pub async fn step(ctx: &Ctx, at: At, from: &[&str], to: &str) -> Result<OrderRow> {
@@ -121,10 +122,10 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
     // with none picked is refused by stock (`stock.lot_required`), and that
     // is said as a batch to pick (1128).
     let picks = picked(input.picks);
-    let using: Vec<xlarge_module_stock::published::Selling> = order
+    let using: Vec<Selling> = order
         .copied_parts
         .iter()
-        .map(|part| xlarge_module_stock::published::Selling {
+        .map(|part| Selling {
             sku: part.sku.clone(),
             lot: picks.get(&part.sku.to_uppercase()).cloned(),
             shelf: order.shelf.clone(),
@@ -137,172 +138,87 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
     let day = today(ctx);
     for part in &using {
         if let Some(lot) = &part.lot {
-            xlarge_module_stock::published::check_batch_removal(handle, &part.sku, lot, &day)
-                .await?;
-        } else if !xlarge_module_stock::published::batches_on(handle, &part.sku, &order.shelf, &day)
-            .await?
-            .is_empty()
+            stock::check_batch_removal(handle, &part.sku, lot, &day).await?;
+        } else if stock::needs_batch(handle, &part.sku).await?
+            || !stock::batches_on(handle, &part.sku, &order.shelf, &day)
+                .await?
+                .is_empty()
         {
             return Err(AppError::new("manufacturing.pick_a_batch")
                 .with("sku", &part.sku)
                 .on_field("picks"));
         }
     }
-    let lot_asked = tidy(input.lot.clone());
+    let lot_asked = tidy(input.lot);
     let expires_on = a_day(input.expires_on, "expiresOn")?;
-    let places =
-        xlarge_platform::money::base_places(ctx, xlarge_module_stock::published::places_of).await?;
+    let places = xlarge_platform::money::base_places(ctx, stock::places_of).await?;
     let conversion = operations_cost(&order.copied_steps, places);
     let produced = order.qty - scrap;
     ctx.refuse_read_only("stock", "manufacturing.complete")?;
 
-    // Out of progress at the version read: one of two completions goes on.
-    handle
-        .guarded(
-            "LET $moved = (UPDATE type::record('mfg_order', $id) SET state = 'completing',
-                 version = version + 1 WHERE version = $version AND state = 'in_progress' RETURN VALUE id);
-             IF array::len($moved) = 0 { THROW '{\"code\":\"manufacturing.stale\",\"field\":\"version\"}' };",
-        )
-        .bind("id", &input.id)
-        .bind("version", input.version)
-        .run()
-        .await?;
+    let mut outputs = vec![Selling {
+        sku: order.sku.clone(),
+        lot: lot_asked,
+        shelf: order.shelf.clone(),
+        qty: produced,
+        reference: order.code.clone(),
+    }];
+    outputs.extend(order.copied_byproducts.iter().map(|line| Selling {
+        sku: line.sku.clone(),
+        lot: None,
+        shelf: order.shelf.clone(),
+        qty: line.qty,
+        reference: order.code.clone(),
+    }));
+    let moves = stock::production_moves(
+        handle,
+        &ctx.principal().user,
+        &day,
+        &order.company,
+        using,
+        outputs,
+        Production::Build { expires_on },
+    )
+    .await?;
 
-    // The components, one by one, and the goods; a step refused puts back
-    // what was taken.
-    let by = ctx.principal().user.clone();
-    let mut taken: Vec<(xlarge_module_stock::published::Selling, Decimal)> = Vec::new();
-    let mut refused = None;
-    for part in &using {
-        match xlarge_module_stock::published::consume_in_company(
-            handle,
-            &by,
-            part.clone(),
-            &day,
-            &order.company,
+    // The claim stays inside the transaction. Even a refusal on the last
+    // output or the books leaves the original version ready for retry.
+    let claim = handle.guarded(
+        "LET $moved = (UPDATE type::record('mfg_order', $id) SET state = 'completing',
+             version = version + 1 WHERE version = $version AND state = 'in_progress'
+             AND (company ?? company:the) = type::record('company', $only_company) RETURN VALUE id);
+         IF array::len($moved) = 0 { THROW '{\"code\":\"manufacturing.stale\",\"field\":\"version\"}' };",
+    )
+    .bind("version", input.version);
+    // cost_shares at the actual issue cost, including on a conflict retry.
+    let valued = moves
+        .take
+        .append_to(claim)
+        .and(
+            "LET $total = $materials + <decimal>$conversion;
+             LET $unit = <decimal>$factor;
+             LET $sides = $shares.map(|$pct|
+                 <decimal>math::floor(($total * <decimal>$pct / 100dec) * $unit) / $unit);
+             LET $output_values = array::concat([$total - math::sum($sides)], $sides);",
         )
-        .await
-        {
-            Ok(cost) => taken.push((part.clone(), cost)),
-            Err(err) => {
-                refused = Some(if err.code == "stock.lot_required" {
-                    AppError::new("manufacturing.pick_a_batch")
-                        .with("sku", &part.sku)
-                        .on_field("picks")
-                } else {
-                    err
-                });
-                break;
-            }
-        }
-    }
-    let materials: Decimal = taken.iter().map(|(_, cost)| *cost).sum();
-    // By-products take their share of the cost, rounded down. The
-    // finished goods keep the rest, and both go onto the shelf.
-    let (by_values, goods_value) =
-        cost_shares(materials + conversion, &order.copied_byproducts, places);
-    // The goods, in the batch asked for; a product kept by batch with none
-    // asked is refused by stock, and is made in a batch named by the order.
-    let mut lot = lot_asked.clone();
-    let mut laid: Vec<xlarge_module_stock::published::Producing> = Vec::new();
-    if refused.is_none() {
-        let mut outputs = vec![(
-            order.sku.clone(),
-            produced,
-            goods_value,
-            lot_asked.clone(),
-            true,
-        )];
-        for (line, value) in order.copied_byproducts.iter().zip(by_values) {
-            outputs.push((line.sku.clone(), line.qty, value, None, false));
-        }
-        for (sku, qty, value, asked, finished) in outputs {
-            let lay = |batch: Option<String>| xlarge_module_stock::published::Producing {
-                sku: sku.clone(),
-                lot: batch,
-                produced_on: Some(day.clone()),
-                expires_on: if finished { expires_on.clone() } else { None },
-                shelf: order.shelf.clone(),
-                qty,
-                value,
-                reference: order.code.clone(),
-            };
-            let mut batch = asked;
-            let mut made = xlarge_module_stock::published::produce_in_company(
-                handle,
-                &by,
-                lay(batch.clone()),
-                &day,
-                &order.company,
-            )
-            .await;
-            if batch.is_none()
-                && made
-                    .as_ref()
-                    .is_err_and(|err| err.code == "stock.lot_required")
-            {
-                batch = Some(order.code.clone());
-                made = xlarge_module_stock::published::produce_in_company(
-                    handle,
-                    &by,
-                    lay(batch.clone()),
-                    &day,
-                    &order.company,
-                )
-                .await;
-            }
-            if let Err(err) = made {
-                refused = Some(err);
-                break;
-            }
-            if finished {
-                lot = batch.clone();
-            }
-            laid.push(lay(batch));
-        }
-    }
-    if let Some(err) = refused {
-        for goods in laid.iter().rev() {
-            xlarge_module_stock::published::put_back_what_was_made_in_company(
-                handle,
-                &by,
-                goods.clone(),
-                &day,
-                &order.company,
-            )
-            .await?;
-        }
-        for (part, cost) in &taken {
-            xlarge_module_stock::published::put_back_from_production_in_company(
-                handle,
-                &by,
-                part.clone(),
-                *cost,
-                &day,
-                &order.company,
-            )
-            .await?;
-        }
-        handle
-            .guarded(
-                "UPDATE type::record('mfg_order', $id) SET state = 'in_progress', version = version + 1;",
-            )
-            .bind("id", &input.id)
-            .run()
-            .await?;
-        return Err(err);
-    }
-
-    // Done, and the books told what the operations added.
+        .bind(
+            "shares",
+            order
+                .copied_byproducts
+                .iter()
+                .map(|line| line.share.to_string())
+                .collect::<Vec<_>>(),
+        )
+        .bind("factor", 10_i64.pow(places));
     let books = books::statement();
-    handle
-        .guarded(format!(
+    moves.lay.append_to(valued)
+        .and(format!(
             "UPDATE type::record('mfg_order', $id) SET state = 'done',
                  scrap = <decimal>$scrap, produced = <decimal>$produced,
                  operator = type::record('app_user', $operator), team = $team ?? NONE,
                  lot = $lot ?? NONE, materials = <decimal>$materials,
                  conversion = <decimal>$conversion, places = $places, done_at = time::now(), done_on = $day,
-                 version = version + 1;
+                 version = version + 1 WHERE (company ?? company:the) = type::record('company', $only_company);
              IF <decimal>$conversion > 0dec {{ {books}; }};"
         ))
         .bind("id", &input.id)
@@ -310,8 +226,7 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         .bind("produced", produced.to_string())
         .bind("operator", operator)
         .bind("team", tidy(input.team))
-        .bind("lot", lot)
-        .bind("materials", materials.to_string())
+        .bind("lot", moves.lot)
         .bind("conversion", conversion.to_string())
         .bind("places", i64::from(places))
         .bind("day", &day)

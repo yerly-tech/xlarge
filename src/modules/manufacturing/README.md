@@ -57,27 +57,26 @@ what they cost, and the books told what the operations added.
   missing decimal places without rounding finer values. Orders completed
   before schema 12 use two places for padding.
 - Completing (305, 318) asks for a batch where the shelf holds the component
-  in batches, before anything moves (1128); then three whole writes: the
-  order out of progress at the version read (eight at once leave one); each
-  component off the order's place into production through stock's
-  `consume`, which refuses a shelf going below nought and answers the cost
-  at the moving average of its moment, and the goods made onto the place
-  through stock's `produce`, in a batch of their own where the product is
-  kept by batch (the order's number unless another is given), carrying the
-  components' cost plus Σ minutes × rate ÷ 60 (282, 283); and the order done,
-  the scrap counted with no cost of its own (280, 291), the books told the
+  in batches before anything moves (1128). One transaction claims the order
+  at the version read (eight at once leave one), takes the components at
+  their moving average and puts the goods on the shelf. A tracked output
+  takes the order number as its batch unless another is given. The goods
+  carry the components' cost plus minutes times rate divided by 60 (282,
+  283). The same transaction finishes the order, counts scrap at no extra
+  cost (280, 291) and tells the books the
   operations' part as `production.conversion`, 153 against 373 (415). A
   person's hand-entered hourly cost is read on its own
   (`published::person_hour_cost`) and is not added to that conversion,
   which stays the work centre's rate. The
   components' cost leaves 153 and comes back on the goods, so stock's worth
-  and the books' 153 move by the same amount (277). A step refused puts back
-  what was taken and the order in progress.
+  and the books' 153 move by the same amount (277). A refusal leaves the
+  parts on the shelf and the order in progress at the same version.
 - A finished order can be taken apart (spec 178). The goods it made leave
   its shelf and each component comes back in the batch the order used. The
   moves carry no value. The operations' books entry is reversed once, for
   the same amount, as `production.conversion_back` (373 against 153). The
-  order stays done. By-products stay on the shelf. A second unbuild, an
+  order stays done. The reversal and the stock moves commit together.
+  By-products stay on the shelf. A second unbuild, an
   order that is not done, and goods no longer all on the shelf are refused.
 - A draft can be split into two drafts of the same bill whose quantities
   add up, or two drafts of the same bill on the same shelf can be merged
