@@ -441,7 +441,7 @@ async fn a_key_whose_entry_failed_is_still_in_the_chain() -> Result<()> {
          RETURN []",
     )
     .await?;
-    sign(&who, b"one")
+    let _ = sign(&who, b"one")
         .await
         .expect_err("no entry, no signature");
     rows(
