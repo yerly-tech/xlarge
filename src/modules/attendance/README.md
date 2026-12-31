@@ -10,6 +10,9 @@ people who sign in.
 | Depends on | nothing |
 | Schema version | 9 |
 
+Annual leave spanning New Year counts against each year's balance for
+the working days in that year. The two shares add up to the approved days.
+
 ## The rules the database keeps
 
 - A leave request is asked, then approved, refused or withdrawn once; it ends

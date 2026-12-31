@@ -685,25 +685,58 @@ pub async fn requests(
     found.take(0).map_err(AppError::from)
 }
 
-/// A person's annual balance for a year.
+#[derive(SurrealValue)]
+struct AnnualLeave {
+    from_day: String,
+    to_day: String,
+    half_first: bool,
+    days: Decimal,
+}
+
+/// Keep the approved total, including hourly leave. Only a request that
+/// crosses New Year needs its working days divided between years.
 pub async fn balance(handle: &Handle, person: &str, year: i32) -> Result<Balance> {
+    let first =
+        NaiveDate::from_ymd_opt(year, 1, 1).ok_or_else(|| AppError::new("attendance.bad_year"))?;
+    let last = NaiveDate::from_ymd_opt(year, 12, 31)
+        .ok_or_else(|| AppError::new("attendance.bad_year"))?;
     let mut found = handle
         .conn()
         .query(
             "SELECT VALUE days FROM ONLY type::record('leave_balance', [$person, $year]);
-             RETURN <decimal> math::sum(SELECT VALUE days FROM leave_request
+             SELECT from_day, to_day, half_first, days FROM leave_request
                  WHERE person = type::record('app_user', $person) AND kind = 'annual'
-                   AND state = 'approved' AND string::starts_with(from_day, $prefix));",
+                   AND state = 'approved' AND from_day <= $last AND to_day >= $first;",
         )
         .bind(("person", person.to_string()))
         .bind(("year", i64::from(year)))
-        .bind(("prefix", format!("{year}-")))
+        .bind(("first", first.to_string()))
+        .bind(("last", last.to_string()))
         .await
         .map_err(AppError::from)?;
     let granted: Option<Decimal> = found.take(0).map_err(AppError::from)?;
-    let taken: Option<Decimal> = found.take(1).map_err(AppError::from)?;
+    let leaves: Vec<AnnualLeave> = found.take(1).map_err(AppError::from)?;
     let granted = granted.unwrap_or_default();
-    let taken = taken.unwrap_or_default();
+    let mut taken = Decimal::ZERO;
+    for leave in leaves {
+        let from = a_day(&leave.from_day, "from")?;
+        let to = a_day(&leave.to_day, "to")?;
+        if from >= first && to <= last {
+            taken += leave.days;
+            continue;
+        }
+        // The calendar can have changed since approval. Cap the first
+        // year's share and carry exactly the remainder into January.
+        let december = NaiveDate::from_ymd_opt(from.year(), 12, 31).expect("December");
+        let before = counted(handle, person, from, december, leave.half_first, false)
+            .await?
+            .min(leave.days);
+        taken += if from >= first {
+            before
+        } else {
+            leave.days - before
+        };
+    }
     Ok(Balance {
         year,
         granted,

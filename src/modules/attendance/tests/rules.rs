@@ -2171,3 +2171,37 @@ async fn what_a_leave_lends_ends_with_a_password_somebody_else_gave() -> Result<
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_split_annual_leave_at_midnight() -> Result<()> {
+    let db = Db::in_memory().await?.with_clock(
+        xlarge_platform::clock::Clock::fixed("2026-12-31T21:15:00Z").expect("midnight"),
+    );
+    let handle = workspace(&db, "acme").await?;
+    let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
+    let ada = signed_in(&db, &handle, "acme", "ada@example.com", Role::Operator).await?;
+    leave::set_settings(
+        &handle,
+        SettingsChange {
+            working_days: None,
+            holidays: Some("2027-01-01".into()),
+        },
+    )
+    .await?;
+    let asked = leave::ask(
+        &ada,
+        Asking {
+            half_first: Some(true),
+            ..asking("annual", "2026-12-31", "2027-01-04")
+        },
+    )
+    .await?;
+    leave::approve(&manager, at_leave(&asked)).await?;
+    assert_eq!(asked.row.days, decimal("1.5"));
+    assert_eq!(
+        leave::balance(&handle, ada.actor(), 2026).await?.taken,
+        decimal("0.5")
+    );
+    assert_eq!(leave::mine(&ada).await?.balance.taken, decimal("1"));
+    Ok(())
+}

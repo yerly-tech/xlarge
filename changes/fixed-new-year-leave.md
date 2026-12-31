@@ -1,0 +1,1 @@
+- Annual leave across New Year counts against each year’s balance for the working days taken in that year.
