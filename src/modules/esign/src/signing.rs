@@ -414,9 +414,11 @@ async fn write_signature(
     get(ctx, &row.id).await
 }
 
-/// The single view and list use the same rules as the public lookup. Even
-/// with all three fields stripped, a new signature has a signing entry
-/// naming its key. Older signing entries did not name a key.
+/// Whether a row that names no key is one from before. The single view, the
+/// list and the public lookup ask it alike. Even with all three fields
+/// stripped, a new signature has a signing entry naming its key; older
+/// entries named none. Only the lookup and the check with the document say
+/// whether a signature made two ways holds: a list does not check each row.
 async fn classify_old(handle: &Handle, rows: &mut [Signature]) -> Result<Option<Key>> {
     let ids: Vec<_> = rows
         .iter()
