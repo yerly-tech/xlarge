@@ -204,8 +204,8 @@ extends_sha256 = "667c2d1583a3e544c3631703179078c656cba17114d0b5b910aae362214317
 
 [[module]]
 key = "manufacturing"
-schema_version = 12
-schema_sha256 = "c4c1d17ed77f1d16d833ebc56fc88cdf7ea87c6ed6f04f664513d435557edf3e"
+schema_version = 13
+schema_sha256 = "3d8979c73633c259f88820b28e2d1228eea1ddcd32097f04154c81e55d84fc92"
 extends_sha256 = "0a9fb403381bca11216f5c91dae24fc44ee074e141511fda620b721f629e13f9"
 
 [[module]]
@@ -341,8 +341,8 @@ extends_sha256 = "ab853a71be9e56053ac1631ff6772bdeec05f960c0417fee2d68787a09babb
 
 [[module]]
 key = "stock"
-schema_version = 61
-schema_sha256 = "f5262c62f6ed1595a099885ebd0c28c54c4964d8fd904ad7f1a0f1a666baaa4c"
+schema_version = 62
+schema_sha256 = "036973742b6f21ce338f3e582871a65e78ff6322808f4af6fa6055a47ca50c9d"
 extends_sha256 = "3b793f05b2cd1996ffcbfccc057918de6ab1c489d76283e48e6e7d18e169fd5d"
 
 [[module]]

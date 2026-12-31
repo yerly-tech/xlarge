@@ -2,7 +2,7 @@ key = "stock"
 name = "Stock"
 group = "master_data"
 edition = "community"
-schema_version = 61
+schema_version = 62
 # uom as well as products: a move counted in another unit carries the unit it
 # was counted in, and its write compares that unit with the product's.
 depends_on = ["products", "uom", "sales", "partners"]
@@ -184,7 +184,7 @@ held = [
   193, 194, 198, 211, 214, 216, 218, 219, 222, 229,
   232, 233, 234, 235, 238, 239, 243, 244, 249, 251,
   255, 256, 260, 264, 265, 266, 267, 268, 269, 271,
-  273, 274, 1125, 1126, 1127, 1128,
+  273, 274, 279, 1125, 1126, 1127, 1128,
   # Stocktakes and transfers (spec 017).
   212, 213, 224, 246, 252, 254, 257, 258,
   # A receipt's value is its cost, net of VAT: nothing is added to it here
@@ -203,6 +203,8 @@ quantities = [
   "stock_location.version",
   "stock_lot.version",
   "stock_count.version",
+  # A statement input cleared before storage. All arrivals in a write share it.
+  "stock_move.guard_slot",
   # How much moved, signed. The ledger itself: every other figure in this module
   # is counted from these, which is why they are the only ones that could not be
   # derived from something else.
@@ -313,7 +315,6 @@ quantities = [
 276 = "P5"   # completing an order appends a 'produced' lifecycle event.
 277 = "P5"   # completing an order conserves total valuation.
 278 = "P5"   # a consumed lot-tracked component is charged to the named lot.
-279 = "P5"   # both sides of a completion post in one atomic action.
 282 = "P5"   # conversion cost from work-centre rates.
 283 = "P5"   # the finished product's unit cost from the components consumed.
 291 = "P5"   # scrap on a completion is informational and creates no move.

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use rust_decimal::Decimal;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::db::Handle;
@@ -331,6 +333,9 @@ pub(crate) const SHELF_RULE: &str = r#"LET $sent = $loads.filter(|$load| $load.t
          LET $held = $stocked.filter(|$row| $row.location = $to).map(|$row| $row.product);
          IF $to IN $strict.filter(|$s| $s.rule = 'empty').map(|$s| $s.id) {
              IF array::len($sent) > 0 {
+                 IF $order_shelf = true {
+                     THROW '{"code":"stock.incoming_needs_empty","field":"to"}'
+                 };
                  THROW '{"code":"stock.shelf_in_transit","field":"to"}'
              };
              IF array::len($held) > 0 {
@@ -340,6 +345,9 @@ pub(crate) const SHELF_RULE: &str = r#"LET $sent = $loads.filter(|$load| $load.t
          IF $to IN $strict.filter(|$s| $s.rule = 'same').map(|$s| $s.id) {
              LET $expected = $awaited.filter(|$row| $row.transfer IN $sent).map(|$row| $row.product);
              IF array::len($expected) > 0 AND array::len(array::distinct(array::concat($expected, $incoming))) > 1 {
+                 IF $order_shelf = true {
+                     THROW '{"code":"stock.incoming_needs_same","field":"to"}'
+                 };
                  THROW '{"code":"stock.shelf_in_transit","field":"to"}'
              };
              IF array::len(array::distinct(array::concat($held, $incoming))) > 1 {
@@ -421,7 +429,7 @@ fn move_body(books: &str) -> String {
              -- costed, so for any other move the order changes nothing.
              CREATE type::record('stock_move', $in_id) SET
                  product = $product, variant = $variant, lot = $lot,
-                 location = $to, company = $move_company,
+                 location = $to, company = $move_company, guard_slot = $stock_slot,
                  qty = type::decimal($qty), reason = $reason,
                  value = IF $to_is_a_shelf THEN $paid ELSE NONE END,
                  reference = $reference ?? NONE,
@@ -538,20 +546,33 @@ pub(crate) async fn production_output(
     moving: Moving,
     batch: Option<(String, Option<String>)>,
     day: &str,
+    batches: &mut HashMap<(String, String), String>,
 ) -> Result<serde_json::Value> {
     let mut row = prepared(handle, reason, moving).await?;
     if let Some((code, expires)) = batch {
         let product = row["product_id"]
             .as_str()
             .ok_or_else(|| AppError::internal("stock.no_such_product"))?;
-        if let Some(found) = lot_by_code(handle, product, &code).await? {
-            row["lot_id"] = found.id.into();
+        // Match stock_lot_code. Only the first occurrence can create the
+        // batch, but each output keeps its own quantity and cost share.
+        let key = (
+            product.to_owned(),
+            xlarge_platform::i18n::fold_key(code.trim()),
+        );
+        if let Some(id) = batches.get(&key) {
+            row["lot_id"] = id.clone().into();
+            return Ok(row);
+        }
+        let id = if let Some(found) = lot_by_code(handle, product, &code).await? {
+            found.id
         } else {
             let expiry = super::lots::expiry_on(handle, product, expires, Some(day)).await?;
-            row["lot_id"] = ids::new_id().into();
             row["new_batch"] = code.into();
             row["expires_on"] = expiry.into();
-        }
+            ids::new_id()
+        };
+        batches.insert(key, id.clone());
+        row["lot_id"] = id.into();
     }
     Ok(row)
 }
@@ -560,7 +581,8 @@ pub(crate) fn production_outputs_statement() -> String {
     // Each output sees the shelf after the preceding one, as if received
     // separately. A refusal rolls back all the earlier lines too.
     format!(
-        "FOR $row IN $outputs {{
+        "LET $order_shelf = true;
+         FOR $row IN $outputs {{
             IF $row.new_batch != NONE {{
                 CREATE type::record('stock_lot', $row.lot_id) SET
                     product = type::record('product', $row.product_id),
@@ -593,8 +615,11 @@ pub(crate) fn return_moves_statement() -> String {
 
 fn each_move(reference: &'static str, books_reference: &'static str) -> String {
     let loads = shelf_loads();
+    // Production takes its components first, then runs this same block
+    // per output. Reuse the slot picked before the outer loop.
     format!(
-        "LET $going = $moves.map(|$m| type::record('stock_location', $m.to_id));
+        "LET $stock_slot = $stock_slot ?? rand::int(0, 127);
+         LET $going = $moves.map(|$m| type::record('stock_location', $m.to_id));
          {loads}
          FOR $shelf IN $strict {{
              LET $to = $shelf.id;

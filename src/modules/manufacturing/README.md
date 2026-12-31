@@ -9,7 +9,7 @@ what they cost, and the books told what the operations added.
 | Edition | community |
 | Group | daily work |
 | Depends on | products, stock; uses equipment, purchase, employees, attendance |
-| Schema version | 12 |
+| Schema version | 13 |
 
 ## The rules the database keeps
 
@@ -57,10 +57,12 @@ what they cost, and the books told what the operations added.
   missing decimal places without rounding finer values. Orders completed
   before schema 12 use two places for padding.
 - Completing (305, 318) asks for a batch where the shelf holds the component
-  in batches before anything moves (1128). One transaction claims the order
+  in batches before anything moves (1128). One transaction (279) claims the order
   at the version read (eight at once leave one), takes the components at
   their moving average and puts the goods on the shelf. A tracked output
-  takes the order number as its batch unless another is given. The goods
+  takes the order number as its batch unless another is given. Lines for
+  the same product and batch share one batch record. Each line keeps its
+  own quantity and share of the cost. The goods
   carry the components' cost plus minutes times rate divided by 60 (282,
   283). The same transaction finishes the order, counts scrap at no extra
   cost (280, 291) and tells the books the

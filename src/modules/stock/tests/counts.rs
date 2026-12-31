@@ -1412,6 +1412,7 @@ async fn a_count_of_a_size_adjusts_that_size() -> Result<()> {
     let (_db, handle, keeper, manager) = ready().await?;
     let medium = a_shirt_with_a_size(&handle).await?;
     receive_shirt(&keeper, "3", Some(&medium)).await?;
+    shelf_rule(&handle, "STOCK", "empty").await?;
 
     let count = counts::open_count(
         &keeper,
@@ -1951,7 +1952,7 @@ async fn putaway_skips_occupied_and_awaited_shelves() -> Result<()> {
 }
 
 #[tokio::test]
-async fn a_pending_count_must_still_fit_at_approval() -> Result<()> {
+async fn a_pending_move_must_still_fit_at_approval() -> Result<()> {
     use xlarge_module_stock::putaway::{self, NewStorageCategory};
     let (_db, h, keeper, manager) = ready().await?;
     let cat = putaway::add_storage_category(
@@ -1962,20 +1963,7 @@ async fn a_pending_count_must_still_fit_at_approval() -> Result<()> {
         },
     )
     .await?;
-    actions::ask_to_adjust(
-        &keeper,
-        Moving {
-            sku: "BASE".into(),
-            lot: None,
-            from: "COUNT".into(),
-            to: "LAB".into(),
-            qty: Decimal::ONE,
-            unit: None,
-            value: None,
-            reference: None,
-        },
-    )
-    .await?;
+    actions::ask_to_adjust(&keeper, arrival("BASE", "STOCK")).await?;
     putaway::set_storage(&h, "LAB", &cat.id).await?;
     moving(&keeper, "receipt", "ACID", "SUPPLIER", "LAB", "1").await?;
     for (rule, code) in [
@@ -1991,6 +1979,264 @@ async fn a_pending_count_must_still_fit_at_approval() -> Result<()> {
     }
     putaway::set_allow_new(&h, &cat.id, "mixed").await?;
     assert_eq!(approve_everything(&h, &manager).await?, 1);
+    assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ONE);
+    Ok(())
+}
+
+async fn shelf_rule(h: &Handle, place: &str, rule: &str) -> Result<String> {
+    use xlarge_module_stock::putaway::{self, NewStorageCategory};
+    let cat = putaway::add_storage_category(
+        h,
+        NewStorageCategory {
+            name: place.into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    putaway::set_storage(h, place, &cat.id).await?;
+    putaway::set_allow_new(h, &cat.id, rule).await?;
+    Ok(cat.id)
+}
+
+fn arrival(sku: &str, from: &str) -> Moving {
+    Moving {
+        sku: sku.into(),
+        from: from.into(),
+        to: "LAB".into(),
+        lot: None,
+        qty: Decimal::ONE,
+        unit: None,
+        value: None,
+        reference: None,
+    }
+}
+
+#[tokio::test]
+async fn a_pending_count_records_what_is_there_even_after_a_rule_change() -> Result<()> {
+    let (_db, h, keeper, manager) = ready().await?;
+    actions::ask_to_adjust(&keeper, arrival("BASE", "COUNT")).await?;
+    moving(&keeper, "receipt", "ACID", "SUPPLIER", "LAB", "1").await?;
+    let category = shelf_rule(&h, "LAB", "same").await?;
+    // Only the count can have written these two keys.
+    h.conn().query("DELETE stock_shelf_guard").await?.check()?;
+    assert_eq!(approve_everything(&h, &manager).await?, 1);
+    assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ONE);
+    let mut keys: Vec<String> = h
+        .conn()
+        .query(
+            "LET $lab = (SELECT VALUE id FROM stock_location
+                WHERE code = 'LAB' AND (warehouse.company ?? company:the) = company:the)[0];
+             SELECT VALUE IF record::id(id) = record::id($lab) THEN 'shelf'
+                ELSE IF record::id(id)[0] = type::record('stock_storage_category', $category)
+                THEN 'category' ELSE 'other' END FROM stock_shelf_guard",
+        )
+        .bind(("category", category))
+        .await?
+        .take(1)?;
+    keys.sort();
+    assert_eq!(keys, ["category", "shelf"]);
+    // Without the counted BASE, another ACID would fit.
+    assert_eq!(
+        moving(&keeper, "receipt", "ACID", "SUPPLIER", "LAB", "1")
+            .await
+            .unwrap_err()
+            .code,
+        "stock.shelf_same_product"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_surplus_on_an_empty_only_shelf_and_on_a_previously_mixed_shelf() -> Result<()> {
+    let (_db, h, keeper, manager) = ready().await?;
+    moving(&keeper, "receipt", "ACID", "SUPPLIER", "LAB", "10").await?;
+    for (place, rule) in [("LAB", "empty"), ("STOCK", "same")] {
+        shelf_rule(&h, place, rule).await?;
+        let count = counts::open_count(
+            &keeper,
+            counts::Opening {
+                place: place.into(),
+            },
+        )
+        .await?;
+        counts::count_line(&keeper, counting(&count.id, "ACID", place, "12")).await?;
+        counts::close_count(&keeper, &count.id).await?;
+        assert_eq!(approve_everything(&h, &manager).await?, 1);
+        assert_eq!(on_hand(&h, "ACID", place).await?, d("12"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_batch_found_on_an_empty_only_shelf_is_counted() -> Result<()> {
+    use xlarge_module_stock::model::{KeepingInBatches, NewLot};
+    let (_db, h, keeper, manager) = ready().await?;
+    new_product(&h, "SALT").await?;
+    actions::keep_in_batches(
+        &h,
+        KeepingInBatches {
+            sku: "SALT".into(),
+            batches: true,
+        },
+    )
+    .await?;
+    shelf_rule(&h, "LAB", "empty").await?;
+    for code in ["ONE", "TWO"] {
+        actions::find_or_create_lot(
+            &h,
+            NewLot {
+                sku: "SALT".into(),
+                code: code.into(),
+                produced_on: None,
+                expires_on: None,
+            },
+        )
+        .await?;
+        let mut found = arrival("SALT", "COUNT");
+        found.lot = Some(code.into());
+        actions::ask_to_adjust(&keeper, found).await?;
+        assert_eq!(approve_everything(&h, &manager).await?, 1);
+    }
+    assert_eq!(on_hand(&h, "SALT", "LAB").await?, d("2"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_supplier_adjustment_cannot_use_the_count_exception() -> Result<()> {
+    let (_db, h, keeper, manager) = ready().await?;
+    actions::ask_to_adjust(&keeper, arrival("BASE", "SUPPLIER")).await?;
+    moving(&keeper, "receipt", "ACID", "SUPPLIER", "LAB", "1").await?;
+    shelf_rule(&h, "LAB", "same").await?;
+    assert_eq!(
+        approve_everything(&h, &manager).await.unwrap_err().code,
+        "stock.shelf_same_product"
+    );
+    assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ZERO);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_supplier_issue_must_fit_even_after_a_count() -> Result<()> {
+    let (_db, h, keeper, manager) = ready().await?;
+    h.conn()
+        .query("CREATE approval_policy SET subject='stock.issuing', steps=['manager']")
+        .await?
+        .check()?;
+    shelf_rule(&h, "LAB", "same").await?;
+    actions::ask_to_adjust(&keeper, arrival("ACID", "COUNT")).await?;
+    assert_eq!(approve_everything(&h, &manager).await?, 1);
+    actions::issue(&keeper, arrival("BASE", "SUPPLIER")).await?;
+    assert_eq!(
+        approve_everything(&h, &manager).await.unwrap_err().code,
+        "stock.shelf_same_product"
+    );
+    assert_eq!(on_hand(&h, "ACID", "LAB").await?, Decimal::ONE);
+    assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ZERO);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_issue_approval_explains_the_fixed_shelf_rule() -> Result<()> {
+    let (_db, h, keeper, manager) = ready().await?;
+    h.conn()
+        .query("CREATE approval_policy SET subject='stock.issuing', steps=['manager']")
+        .await?
+        .check()?;
+    actions::issue(&keeper, arrival("BASE", "STOCK")).await?;
+    let transfer = to_lab(&keeper, "ACID").await?;
+    transfers::send(&keeper, &transfer).await?;
+    let cat = shelf_rule(&h, "LAB", "empty").await?;
+    // turkish-on-purpose: Check the advice for someone who cannot choose a different shelf.
+    for (rule, messages) in [
+        (
+            "empty",
+            [
+                "A transfer is on its way to this shelf. The shelf must be empty to accept goods.",
+                "Bu rafa ürün geliyor. Yeni ürün koymak için rafın boş olması gerekiyor.",
+                "Eine Umlagerung zu diesem Regal ist unterwegs. Das Regal muss vor der Einlagerung leer sein.",
+            ],
+        ),
+        (
+            "same",
+            [
+                "A different product is on its way to this shelf. The shelf can hold only one product.",
+                "Bu rafa başka bir ürün geliyor. Bu rafta tek çeşit ürün tutulabilir.",
+                "Ein anderes Produkt ist unterwegs zu diesem Regal. Hier darf nur eine Produktart lagern.",
+            ],
+        ),
+    ] {
+        xlarge_module_stock::putaway::set_allow_new(&h, &cat, rule).await?;
+        let error = approve_everything(&h, &manager).await.unwrap_err();
+        for (language, expected) in ["en", "tr", "de"].into_iter().zip(messages) {
+            assert_eq!(
+                xlarge_platform::i18n::say_from(
+                    xlarge_module_stock::dictionary,
+                    language,
+                    &error.code,
+                    &[]
+                ),
+                expected
+            );
+        }
+        assert_eq!(on_hand(&h, "BASE", "STOCK").await?, d("10"));
+        assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ZERO);
+    }
+    xlarge_module_stock::putaway::set_allow_new(&h, &cat, "mixed").await?;
+    assert_eq!(approve_everything(&h, &manager).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn receiving_a_transfer_uses_one_slot_for_all_lines() -> Result<()> {
+    let (_db, h, keeper, _) = ready().await?;
+    shelf_rule(&h, "LAB", "mixed").await?;
+    let transfer = to_lab(&keeper, "ACID").await?;
+    for _ in 0..5 {
+        transfers::add_line(&keeper, line(&transfer, "BASE", "1")).await?;
+    }
+    transfers::send(&keeper, &transfer).await?;
+    h.conn().query("DELETE stock_shelf_guard").await?.check()?;
+    transfers::receive(&keeper, &transfer).await?;
+    let slots: Vec<i64> = h
+        .conn()
+        .query("SELECT VALUE record::id(id)[1] FROM stock_shelf_guard")
+        .await?
+        .take(0)?;
+    assert_eq!(slots.len(), 2, "one shelf and its category: {slots:?}");
+    assert_eq!(slots[0], slots[1]);
+    assert_eq!(on_hand(&h, "BASE", "LAB").await?, d("5"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn upgrading_with_a_pending_count_keeps_the_guard_keys() -> Result<()> {
+    let (_db, h, keeper, manager) = ready().await?;
+    let transfer = to_lab(&keeper, "ACID").await?;
+    transfers::send(&keeper, &transfer).await?;
+    shelf_rule(&h, "LAB", "empty").await?;
+    actions::ask_to_adjust(&keeper, arrival("BASE", "COUNT")).await?;
+    let marks = || async {
+        let times: Vec<chrono::DateTime<chrono::Utc>> = h
+            .conn()
+            .query("SELECT VALUE at FROM stock_shelf_guard ORDER BY id")
+            .await?
+            .take(0)?;
+        Ok::<_, AppError>(times)
+    };
+    let before = marks().await?;
+    h.conn()
+        .query(
+            "REMOVE FIELD IF EXISTS guard_slot ON stock_move;
+             UPDATE _schema_version:stock SET version=61, fingerprint=NONE",
+        )
+        .await?
+        .check()?;
+    assert!(xlarge_module_stock::migrate(&h).await?);
+    assert!(!xlarge_module_stock::migrate(&h).await?);
+    assert_eq!(marks().await?, before);
+    assert_eq!(approve_everything(&h, &manager).await?, 1);
+    transfers::receive(&keeper, &transfer).await?;
+    assert_eq!(on_hand(&h, "ACID", "LAB").await?, Decimal::ONE);
     assert_eq!(on_hand(&h, "BASE", "LAB").await?, Decimal::ONE);
     Ok(())
 }

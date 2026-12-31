@@ -242,6 +242,10 @@ DEFINE FIELD OVERWRITE reason ON stock_move TYPE string
                       'transit', 'dropship'];
 DEFINE FIELD OVERWRITE reference ON stock_move TYPE option<string>;
 
+-- An event sees the statement's input, not the caller's LET bindings.
+-- Pass the write's slot through $input without storing it on the ledger.
+DEFINE FIELD OVERWRITE guard_slot ON stock_move TYPE option<int> VALUE NONE;
+
 DEFINE FIELD OVERWRITE at ON stock_move TYPE datetime DEFAULT time::now() READONLY;
 -- The workspace's day the move was made on, written by whoever writes the move
 -- from `ctx.today()` (an approval effect from `$today`). The expiry rule below
@@ -475,35 +479,51 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
         IF $after.qty > 0dec AND $after.location.kind = 'internal' {
             LET $shelf = $after.location;
             LET $category = $shelf.storage_category;
-            LET $slot = rand::int(0, 127);
+            -- Single moves and older writers may omit the slot. Only use
+            -- keys that a rule change or reassignment will overwrite.
+            LET $slot = IF type::is_int($input.guard_slot)
+                           AND $input.guard_slot >= 0 AND $input.guard_slot < 128
+                        THEN $input.guard_slot ELSE rand::int(0, 127) END;
             IF $category != NONE {
                 UPSERT type::record('stock_shelf_guard', [$category, $slot]) SET at = time::now();
             };
             LET $rule = $category.allow_new;
-            -- Approval writes a single line directly, sometimes days after
-            -- the request. Check it here, against this company's shelf and
-            -- transfers. Grouped moves check the whole delivery together.
+            -- An approved adjustment can also move goods from a shelf
+            -- or supplier. Only a count records goods already here. Its
+            -- other line left the counting place in this same decision.
             IF $rule IN ['empty', 'same'] AND $after.reason IN ['adjustment', 'issue'] {
                 IF $place_company != $after.company {
                     THROW '{"code":"stock.other_company","field":"to"}'
                 };
-                LET $sent = SELECT VALUE id FROM stock_transfer
-                    WHERE to_location = $shelf AND state = 'sent'
-                      AND (company ?? company:the) = $place_company;
-                IF array::len($sent) > 0 AND ($rule = 'empty' OR array::len(
-                    SELECT VALUE id FROM stock_transfer_line
-                    WHERE transfer IN $sent AND product != $after.product LIMIT 1
-                ) > 0) {
-                    THROW '{"code":"stock.shelf_in_transit","field":"to"}'
-                };
-                IF array::len(SELECT VALUE id FROM stock_on_hand
-                    WHERE location = $shelf AND qty > 0dec
-                      AND (location.warehouse.company ?? company:the) = $place_company
-                      AND ($rule = 'empty' OR product != $after.product) LIMIT 1) > 0 {
-                    IF $rule = 'empty' {
-                        THROW '{"code":"stock.shelf_not_empty","field":"to"}'
+                LET $counted = $after.reason = 'adjustment' AND array::len(
+                    SELECT VALUE id FROM stock_move
+                    WHERE product = $product AND company = $place_company
+                      AND reference = $reference AND reason = 'adjustment'
+                      AND variant = $after.variant AND lot = $after.lot
+                      AND qty = -$after.qty AND location.kind = 'inventory' LIMIT 1
+                ) > 0;
+                IF !$counted {
+                    LET $sent = SELECT VALUE id FROM stock_transfer
+                        WHERE to_location = $shelf AND state = 'sent'
+                          AND (company ?? company:the) = $place_company;
+                    IF array::len($sent) > 0 AND ($rule = 'empty' OR array::len(
+                        SELECT VALUE id FROM stock_transfer_line
+                        WHERE transfer IN $sent AND product != $after.product LIMIT 1
+                    ) > 0) {
+                        IF $rule = 'empty' {
+                            THROW '{"code":"stock.incoming_needs_empty","field":"to"}'
+                        };
+                        THROW '{"code":"stock.incoming_needs_same","field":"to"}'
                     };
-                    THROW '{"code":"stock.shelf_same_product","field":"to"}'
+                    IF array::len(SELECT VALUE id FROM stock_on_hand
+                        WHERE location = $shelf AND qty > 0dec
+                          AND (location.warehouse.company ?? company:the) = $place_company
+                          AND ($rule = 'empty' OR product != $after.product) LIMIT 1) > 0 {
+                        IF $rule = 'empty' {
+                            THROW '{"code":"stock.shelf_not_empty","field":"to"}'
+                        };
+                        THROW '{"code":"stock.shelf_same_product","field":"to"}'
+                    };
                 };
             };
             LET $key = IF $rule IN ['empty', 'same']

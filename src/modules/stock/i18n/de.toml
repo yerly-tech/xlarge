@@ -122,6 +122,8 @@
 "audit.action.stock.move_package" = "Paket bewegt"
 "stock.package_cycle" = "Ein Paket kann nicht in sich selbst liegen."
 "stock.shelf_in_transit" = "Eine Umlagerung zu diesem Regal ist unterwegs. Wählen Sie ein anderes Regal."
+"stock.incoming_needs_empty" = "Eine Umlagerung zu diesem Regal ist unterwegs. Das Regal muss vor der Einlagerung leer sein."
+"stock.incoming_needs_same" = "Ein anderes Produkt ist unterwegs zu diesem Regal. Hier darf nur eine Produktart lagern."
 "stock.shelf_not_empty" = "Dieses Regal nimmt ein Produkt nur, solange es leer ist."
 "stock.shelf_same_product" = "Dieses Regal hält schon ein anderes Produkt."
 "stock.bad_allow" = "Ein Regal nimmt ein neues Produkt, wenn es leer ist, dasselbe Produkt hält oder eine Mischung erlaubt."

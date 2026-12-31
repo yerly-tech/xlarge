@@ -431,6 +431,7 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
                  THROW '{{\"code\":\"stock.transfer_cannot\",\"field\":\"state\",\"params\":{{\"from\":\"'
                      + ((SELECT VALUE state FROM $transfer)[0] ?? '') + '\"}}}}'
              }};
+             LET $stock_slot = rand::int(0, 127);
              FOR $line IN $lines {{
                  LET $product = type::record('product', $line.product);
                  LET $lot = IF ($line.lot ?? NONE) = NONE THEN NONE
@@ -460,7 +461,7 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
                      by = type::record('app_user', $by), moved_on = $today,
                      unit = type::record('uom', $line.unit);
                  CREATE stock_move SET product = $product, lot = $lot, location = $in,
-                     company = $move_company,
+                     company = $move_company, guard_slot = $stock_slot,
                      qty = $qty, reason = 'transit', reference = $code,
                      value = $carried,
                      by = type::record('app_user', $by), moved_on = $today,

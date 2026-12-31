@@ -668,3 +668,135 @@ async fn old_shelf_guards_upgrade_once_and_cover_a_new_restriction() -> Result<(
     assert_eq!(on_hand(&world, "ACID", "STOCK").await?, d("3"));
     Ok(())
 }
+
+#[tokio::test]
+async fn one_delivery_uses_one_slot_across_shelves_and_lines() -> Result<()> {
+    use xlarge_module_stock::published::{Selling, unsell_moves};
+    let world = world().await?;
+    let h = &world.handle;
+    let cat = category_of(&world, "Mixed", "100").await?;
+    h.guarded(
+        "FOR $bin IN ['EAST','WEST'] {
+        CREATE stock_location SET kind='internal', code=$bin,
+            name=$bin, storage_category=type::record('stock_storage_category',$cat);
+    }",
+    )
+    .bind("cat", &cat)
+    .run()
+    .await?;
+    let lines = (0..20)
+        .map(|i| Selling {
+            sku: "ACID".into(),
+            lot: None,
+            shelf: if i % 2 == 0 { "EAST" } else { "WEST" }.into(),
+            qty: Decimal::ONE,
+            reference: "RETURN-1".into(),
+        })
+        .collect();
+    let moves = unsell_moves(h, &world.keeper, lines, "2026-10-02").await?;
+    moves.append_to(h.guarded("")).run().await?;
+    for bin in ["EAST", "WEST"] {
+        assert_eq!(on_hand(&world, "ACID", bin).await?, d("10"));
+    }
+    let slots: Vec<i64> = h
+        .conn()
+        .query("SELECT VALUE record::id(id)[1] FROM stock_shelf_guard")
+        .await?
+        .take(0)?;
+    let stored: Vec<String> = h
+        .conn()
+        .query(
+            "SELECT VALUE reference FROM stock_move
+                WHERE guard_slot != NONE AND company = company:the",
+        )
+        .await?
+        .take(0)?;
+    assert!(
+        stored.is_empty(),
+        "a guard slot should never enter the ledger"
+    );
+    assert_eq!(slots.len(), 3, "two shelves and their category: {slots:?}");
+    assert!(
+        slots
+            .iter()
+            .all(|slot| *slot == slots[0] && (0..128).contains(slot))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_outputs_can_name_the_finished_batch() -> Result<()> {
+    use xlarge_module_stock::published::{Production, Selling, production_moves};
+    let world = world().await?;
+    let h = &world.handle;
+    routes::receive_in(h, &world.keeper, "ACID", Decimal::ONE, "2026-10-02").await?;
+    h.conn().query("DELETE stock_shelf_guard").await?.check()?;
+    let line = |sku: &str, lot: Option<&str>, qty: &str| Selling {
+        sku: sku.into(),
+        lot: lot.map(str::to_string),
+        shelf: "STOCK".into(),
+        qty: d(qty),
+        reference: "ORDER-1".into(),
+    };
+    let build = || {
+        production_moves(
+            h,
+            &world.keeper,
+            "2026-10-02",
+            "the",
+            vec![line("ACID", None, "1")],
+            vec![
+                line("BASE", Some("BATCH"), "2"),
+                line("BASE", Some(" batch "), "3"),
+            ],
+            Production::Build {
+                expires_on: Some("2027-01-31".into()),
+            },
+        )
+    };
+    // invariant 279
+    // Even a refusal after both outputs must leave the component in place.
+    let write = || h.guarded("LET $output_values = ['4','6']");
+    let moves = build().await?;
+    let result = moves
+        .lay
+        .append_to(moves.take.append_to(write()))
+        .and(r#"THROW '{"code":"stock.stale"}'"#)
+        .run()
+        .await;
+    assert_eq!(result.err().expect("refusal").code, "stock.stale");
+    assert_eq!(on_hand(&world, "ACID", "STOCK").await?, Decimal::ONE);
+    assert_eq!(on_hand(&world, "BASE", "STOCK").await?, Decimal::ZERO);
+    let moves = build().await?;
+    moves
+        .lay
+        .append_to(moves.take.append_to(write()))
+        .run()
+        .await?;
+    assert_eq!(on_hand(&world, "ACID", "STOCK").await?, Decimal::ZERO);
+    let slots: Vec<i64> = h
+        .conn()
+        .query("SELECT VALUE count() FROM stock_shelf_guard GROUP ALL")
+        .await?
+        .take(0)?;
+    assert_eq!(slots, [1], "one slot across the output loop");
+    let batches =
+        xlarge_module_stock::published::batches_on(h, "BASE", "STOCK", "2026-10-02").await?;
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].code, "BATCH");
+    assert_eq!(batches[0].expires_on.as_deref(), Some("2027-01-31"));
+    assert_eq!(batches[0].qty, d("5"));
+    assert_eq!(
+        xlarge_module_stock::actions::cost(h, "BASE")
+            .await?
+            .on_hand_value,
+        d("10")
+    );
+    assert!(
+        xlarge_module_stock::manifest()?
+            .invariants
+            .held
+            .contains(&279)
+    );
+    Ok(())
+}

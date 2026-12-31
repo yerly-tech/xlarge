@@ -122,6 +122,8 @@
 "audit.action.stock.move_package" = "Package moved"
 "stock.package_cycle" = "A package cannot sit inside itself."
 "stock.shelf_in_transit" = "A transfer is on its way to this shelf. Choose another shelf."
+"stock.incoming_needs_empty" = "A transfer is on its way to this shelf. The shelf must be empty to accept goods."
+"stock.incoming_needs_same" = "A different product is on its way to this shelf. The shelf can hold only one product."
 "stock.shelf_not_empty" = "This shelf takes a product only while it is empty."
 "stock.shelf_same_product" = "This shelf already holds a different product."
 "stock.bad_allow" = "A shelf allows a new product when it is empty, holds the same product, or allows a mix."

@@ -1,0 +1,1 @@
+- Repeated lines for the same by-product can share a new batch. Each line keeps its quantity and cost share.
