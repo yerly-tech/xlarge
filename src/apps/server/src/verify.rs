@@ -75,12 +75,26 @@ const SHOWN: &[&str] = &[
     "day",
     "replaced",
     "at",
-    "digest",
-    "algorithm",
     "kind",
+    "equipment",
+    "algorithm",
+    "digestAlgorithm",
+    "digest",
+    "key",
+    "statement",
     "publicKey",
     "signature",
-    "equipment",
+];
+
+/// What only a checking program reads: shown last and in small print.
+const FINE: &[&str] = &[
+    "algorithm",
+    "digestAlgorithm",
+    "digest",
+    "key",
+    "statement",
+    "publicKey",
+    "signature",
 ];
 
 fn shown_value(dict: &serde_json::Value, key: &str, value: &serde_json::Value) -> Option<String> {
@@ -94,6 +108,7 @@ fn shown_value(dict: &serde_json::Value, key: &str, value: &serde_json::Value) -
         "meaning" => "esign.meaning",
         "documentKind" => "esign.kind",
         "kind" => "esign.signature_kind",
+        "algorithm" | "digestAlgorithm" => "esign.algorithm",
         _ => return Some(text.clone()),
     };
     // A value this build has no word for is shown as it came.
@@ -145,6 +160,7 @@ fn page_of(dict: &serde_json::Value, lang: &str, heading: &str, said: &str, rows
          main{{max-width:40rem}}\
          dt{{margin-top:12px;font-weight:600}}\
          dd{{margin:0;overflow-wrap:anywhere}}\
+         .fine{{font-size:.75rem}}\
          </style></head><body><main>\
          <h1>{heading}</h1><p role=\"status\">{said}</p>{rows}</main></body></html>",
         lang = escaped(lang),
@@ -163,14 +179,31 @@ fn rows_of(dict: &serde_json::Value, value: &serde_json::Value) -> String {
             continue;
         };
         let label = word(dict, &format!("esign.page.{key}"));
-        rows.push_str("<dt>");
+        let class = if FINE.contains(&key) {
+            " class=\"fine\""
+        } else {
+            ""
+        };
+        rows.push_str(&format!("<dt{class}>"));
         rows.push_str(&escaped(label));
-        rows.push_str("</dt><dd>");
+        rows.push_str(&format!("</dt><dd{class}>"));
         rows.push_str(&escaped(&text));
         rows.push_str("</dd>");
     }
     rows.push_str("</dl>");
     rows
+}
+
+/// What the page says above the rows: the record is here, and how many ways a
+/// signature is made. One from before is not called broken.
+fn said(dict: &serde_json::Value, value: &serde_json::Value) -> String {
+    let found = word(dict, "esign.page.found");
+    let how = match value["ways"].as_str() {
+        Some("two") => word(dict, "esign.page.two"),
+        Some("one") => word(dict, "esign.page.one"),
+        _ => return found.to_owned(),
+    };
+    format!("{found} {how}")
 }
 
 fn html(status: StatusCode, body: String) -> Response {
@@ -262,19 +295,41 @@ async fn page(
                 )
                     .into_response();
             }
-            let said = word(&dict, "esign.page.found");
+            let said = said(&dict, &value);
             html(
                 StatusCode::OK,
                 page_of(
                     &dict,
                     &lang,
                     word(&dict, "esign.page.title"),
-                    said,
+                    &said,
                     &localized_rows(&dict, &lang, value),
                 ),
             )
         }
         Err(err) if err.status == 404 || err.code == "action.unknown" => missing(&headers, &dict),
+        // The record is here and what it says of itself is not what was signed.
+        Err(err) if err.code == "esign.does_not_hold" => {
+            tracing::warn!("a signature that does not hold was looked up");
+            if wants_json(&headers) {
+                return (
+                    StatusCode::CONFLICT,
+                    [(header::CACHE_CONTROL, "no-store")],
+                    axum::Json(serde_json::json!({ "found": true, "holds": false })),
+                )
+                    .into_response();
+            }
+            html(
+                StatusCode::CONFLICT,
+                page_of(
+                    &dict,
+                    &lang,
+                    word(&dict, "esign.page.title"),
+                    word(&dict, "esign.does_not_hold"),
+                    "",
+                ),
+            )
+        }
         Err(err) => {
             tracing::warn!(code = %err.code, "a verification was not answered");
             StatusCode::SERVICE_UNAVAILABLE.into_response()
@@ -440,8 +495,40 @@ mod tests {
         }
     }
 
-    /// The page looks the record up and does not check its signature, so it
-    /// says the record is here and nothing about it being genuine.
+    /// A signature made two ways says so in plain words, and one from before
+    /// says how it was made and is not called broken. The algorithms are named
+    /// in small print.
+    #[test]
+    fn the_page_says_how_many_ways_a_document_is_signed() {
+        for language in ["tr", "en", "de"] {
+            let dict = crate::modules::dictionary(language).unwrap();
+            for (ways, algorithm, names) in [
+                (
+                    "two",
+                    "ecdsa-p384-sha384+ml-dsa-65",
+                    "ECDSA P-384 (SHA-384) + ML-DSA-65",
+                ),
+                ("one", "ed25519", "Ed25519"),
+            ] {
+                let value = serde_json::json!({
+                    "ways": ways, "algorithm": algorithm, "digestAlgorithm": "sha256",
+                });
+                let sentence = dict[format!("esign.page.{ways}")].as_str().unwrap();
+                assert!(said(&dict, &value).ends_with(sentence), "{language} {ways}");
+                let rows = localized_rows(&dict, language, value);
+                assert!(
+                    rows.contains(&format!("<dd class=\"fine\">{names}</dd>")),
+                    "{rows}"
+                );
+                assert!(rows.contains("<dd class=\"fine\">SHA-256</dd>"), "{rows}");
+            }
+            let certificate = serde_json::json!({ "number": "COA-000001" });
+            assert_eq!(said(&dict, &certificate), word(&dict, "esign.page.found"));
+        }
+    }
+
+    /// The page does not have the document in front of its reader, so it says
+    /// the record is here and nothing about the paper being genuine.
     #[test]
     fn the_page_claims_no_more_than_that_the_record_is_here() {
         // turkish-on-purpose: the sentence the public page shows in Turkish.
