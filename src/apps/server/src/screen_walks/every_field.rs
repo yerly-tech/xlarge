@@ -840,7 +840,7 @@ async fn walk_every_field_of_every_form() {
         call(
             "purchase.receive",
             serde_json::json!({ "id": received_line["id"], "qty": "10", "place": "STOCK",
-                                "lot": "WORLD-1", "expiresOn": "2027-12-31" }),
+                                "lot": "WORLD-1", "expiresOn": "2099-12-31" }),
         )
         .await;
         let request = call(
