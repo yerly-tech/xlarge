@@ -4627,6 +4627,14 @@
       "confirm": true
     },
     {
+      "name": "documents.renew_due",
+      "module": "documents",
+      "summary": "Renew due active contracts with an explicit term in months",
+      "permission": "documents.admin",
+      "kind": "write",
+      "confirm": false
+    },
+    {
       "name": "documents.request_signature",
       "module": "documents",
       "summary": "A request for somebody to sign a document",

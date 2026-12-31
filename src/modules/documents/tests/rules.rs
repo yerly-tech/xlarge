@@ -688,6 +688,7 @@ fn a_contract(world: &World, ends: Option<&str>) -> NewContract {
         value: Some(rust_decimal::Decimal::from(120_000)),
         currency: Some("try".into()),
         renewal: Some("notice".into()),
+        renewal_months: None,
         document: None,
         note: None,
     }
@@ -748,6 +749,7 @@ async fn a_contract_moves_along_its_steps_and_keeps_its_amendments() -> Result<(
             value: None,
             currency: None,
             renewal: None,
+            renewal_months: None,
             document: None,
             note: None,
         },
@@ -812,6 +814,7 @@ async fn a_contract_moves_along_its_steps_and_keeps_its_amendments() -> Result<(
             value: Some(Some(rust_decimal::Decimal::from(150_000))),
             currency: None,
             renewal: None,
+            renewal_months: None,
             document: None,
             note: None,
         },
@@ -856,6 +859,7 @@ async fn a_contract_moves_along_its_steps_and_keeps_its_amendments() -> Result<(
             value: None,
             currency: None,
             renewal: None,
+            renewal_months: None,
             document: None,
             note: None,
         },
@@ -1022,6 +1026,336 @@ async fn late_documents_date_contracts() -> Result<()> {
     assert_eq!(
         contracts::create(&world.owner, input).await?.row.number,
         "SZL-2025-0001"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_end_automatic_renewal_runs_once_and_leaves_overdue_terms_for_review() -> Result<()> {
+    let w = ready().await?;
+    let mut registry = xlarge_platform::registry::Registry::new();
+    registry.add(xlarge_module_documents::actions::definitions())?;
+    xlarge_module_documents::seed(&w.handle).await?;
+    let job = xlarge_platform::jobs::get(&w.handle, "documents.renew_due")
+        .await?
+        .expect("renewal job");
+    assert_eq!(job.schedule, "daily");
+    let system = Ctx::system(&w.db, &w.store, "acme").await?;
+    for state in ["expired", "terminated"] {
+        let mut input = a_contract(&w, Some("2026-09-30"));
+        input.renewal = Some("automatic".into());
+        input.renewal_months = Some(1);
+        let draft = contracts::create(&w.owner, input).await?.row;
+        let active = contracts::step(
+            &w.owner,
+            At {
+                id: draft.id,
+                version: draft.version,
+            },
+            &["draft"],
+            "active",
+        )
+        .await?
+        .row;
+        let ended = contracts::step(
+            &w.owner,
+            At {
+                id: active.id,
+                version: active.version,
+            },
+            &["active"],
+            state,
+        )
+        .await?;
+        registry.call(&system, &job.action, json!({})).await?;
+        let kept = contracts::get(&w.owner, &ended.row.id).await?;
+        assert_eq!(kept.row.ends_on, ended.row.ends_on);
+        assert!(kept.amendments.is_empty());
+    }
+    for (day, expected, count) in [
+        ("2026-09-30", "2026-10-31", 1),
+        ("2026-09-29", "2026-09-29", 0),
+    ] {
+        let mut input = a_contract(&w, Some(day));
+        input.starts_on = "2026-09-01".into();
+        input.renewal = Some("automatic".into());
+        input.renewal_months = (count > 0).then_some(1);
+        let draft = contracts::create(&w.owner, input).await?;
+        let at = At {
+            id: draft.row.id,
+            version: draft.row.version,
+        };
+        let active = contracts::step(&w.owner, at, &["draft"], "active").await?;
+        for _ in 0..2 {
+            registry.call(&system, &job.action, json!({})).await?;
+        }
+        let now = contracts::get(&w.owner, &active.row.id).await?;
+        assert_eq!(now.row.ends_on.as_deref(), Some(expected));
+        assert_eq!(now.amendments.len(), count);
+        if count == 0 {
+            assert!(now.expiring);
+        } else {
+            let then =
+                w.db.clone()
+                    .with_clock(Clock::fixed("2026-10-31T09:00:00Z").unwrap());
+            let owner = acting(&then, &w.store, &w.handle, "owner@example.com").await?;
+            registry
+                .call(&owner, "documents.renew_due", json!({}))
+                .await?;
+            let next = contracts::get(&owner, &active.row.id).await?;
+            assert_eq!(next.row.ends_on.as_deref(), Some("2026-11-30"));
+            assert_eq!(next.row.starts_on, "2026-09-01");
+            assert_eq!(next.amendments.len(), 2);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_end_draft_contract_takes_a_fresh_number() -> Result<()> {
+    let w = ready().await?;
+    let draft = contracts::create(&w.owner, a_contract(&w, None)).await?;
+    use xlarge_platform::series;
+    let version = series::shown_one(&w.handle, "documents.contract", "UTC")
+        .await?
+        .unwrap()
+        .version;
+    series::change(
+        &w.handle,
+        "UTC",
+        series::Changing {
+            id: "documents.contract".into(),
+            prefix: Some("AGR-".into()),
+            padding: None,
+            next_count: None,
+            version,
+        },
+    )
+    .await?;
+    let change = serde_json::from_value(
+        json!({"id":draft.row.id,"version":draft.row.version,"startsOn":"2027-01-01"}),
+    )
+    .unwrap();
+    let moved = contracts::update(&w.owner, change).await?;
+    assert_eq!(moved.row.number, "AGR-2027-0001");
+    assert_eq!(
+        contracts::create(&w.owner, a_contract(&w, None))
+            .await?
+            .row
+            .number,
+        "AGR-2026-0002"
+    );
+    Ok(())
+}
+
+async fn automatic(w: &World, start: &str, end: &str, months: i64) -> Result<String> {
+    let mut input = a_contract(w, Some(end));
+    input.starts_on = start.into();
+    input.renewal_months = Some(months);
+    input.renewal = Some("automatic".into());
+    let draft = contracts::create(&w.owner, input).await?.row;
+    Ok(contracts::step(
+        &w.owner,
+        At {
+            id: draft.id,
+            version: draft.version,
+        },
+        &["draft"],
+        "active",
+    )
+    .await?
+    .row
+    .id)
+}
+async fn run_on(w: &World, on: &str) -> Result<()> {
+    let db =
+        w.db.clone()
+            .with_clock(Clock::fixed(&format!("{on}T09:00:00Z")).expect("fixed renewal day"));
+    let system = Ctx::system(&db, &w.store, "acme").await?;
+    contracts::renew_due(&system).await?;
+    Ok(())
+}
+#[tokio::test]
+async fn year_end_month_and_leap_year_renewals() -> Result<()> {
+    let w = ready().await?;
+    let month = automatic(&w, "2027-01-01", "2027-01-31", 1).await?;
+    let year = automatic(&w, "2027-01-01", "2027-12-31", 12).await?;
+    run_on(&w, "2027-01-31").await?;
+    assert_eq!(
+        contracts::get(&w.owner, &month)
+            .await?
+            .row
+            .ends_on
+            .as_deref(),
+        Some("2027-02-28")
+    );
+    run_on(&w, "2027-12-31").await?;
+    assert_eq!(
+        contracts::get(&w.owner, &year)
+            .await?
+            .row
+            .ends_on
+            .as_deref(),
+        Some("2028-12-31")
+    );
+    Ok(())
+}
+#[tokio::test]
+async fn year_end_missed_terms_and_one_bad_contract() -> Result<()> {
+    let w = ready().await?;
+    run_on(&w, "2026-09-30").await?;
+    let bad = automatic(&w, "2026-09-01", "2026-09-30", 1).await?;
+    direct(
+        &w.handle,
+        "UPDATE type::record('contract',$id) SET ends_on='2026-09-31',version+=1",
+        &bad,
+    )
+    .await?;
+    let id = automatic(&w, "2026-09-01", "2026-09-30", 1).await?;
+    let later =
+        w.db.clone()
+            .with_clock(Clock::fixed("2026-12-05T09:00:00Z").unwrap());
+    let handle = later.tenant(&TenantId::parse("acme")?).await?;
+    for _ in 0..2 {
+        xlarge_module_documents::migrate(&handle).await?;
+        run_on(&w, "2026-12-05").await?;
+    }
+    let now = contracts::get(&w.owner, &id).await?;
+    assert_eq!(now.row.ends_on.as_deref(), Some("2026-12-31"));
+    assert_eq!(now.amendments.len(), 3);
+    Ok(())
+}
+#[tokio::test]
+async fn year_end_amended_end_does_not_multiply_the_original_term() -> Result<()> {
+    let w = ready().await?;
+    let id = automatic(&w, "2024-01-01", "2024-12-31", 12).await?;
+    let change =
+        serde_json::from_value(json!({"id":id,"version":2,"endsOn":"2026-12-31"})).unwrap();
+    contracts::update(&w.owner, change).await?;
+    run_on(&w, "2026-12-31").await?;
+    assert_eq!(
+        contracts::get(&w.owner, &id).await?.row.ends_on.as_deref(),
+        Some("2027-12-31")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_term_missing_needs_a_person() -> Result<()> {
+    let w = ready().await?;
+    let mut input = a_contract(&w, Some("2027-01-31"));
+    input.renewal = Some("automatic".into());
+    let draft = contracts::create(&w.owner, input).await?.row;
+    let active = contracts::step(
+        &w.owner,
+        At {
+            id: draft.id,
+            version: draft.version,
+        },
+        &["draft"],
+        "active",
+    )
+    .await?;
+    run_on(&w, "2027-01-31").await?;
+    let now = contracts::get(&w.owner, &active.row.id).await?;
+    assert_eq!(now.row.ends_on, active.row.ends_on);
+    assert!(now.expiring);
+    assert_eq!(json!(now)["missingTerm"], true);
+    assert_eq!(json!(now)["suggestedMonths"], 13);
+    let listed = contracts::list(
+        &w.owner,
+        Page::default(),
+        ContractFilter {
+            expiring: Some("yes".into()),
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert!(listed.rows.iter().any(|r| r.id == now.row.id));
+    Ok(())
+}
+#[tokio::test]
+async fn explicit_term_keeps_the_day_even_after_edits() -> Result<()> {
+    let w = ready().await?;
+    let id = automatic(&w, "2026-01-01", "2036-12-31", 12).await?;
+    let change = serde_json::from_value(
+        json!({"id":id,"version":2,"endsOn":"2027-03-15","renewalMonths":12}),
+    )
+    .unwrap();
+    contracts::update(&w.owner, change).await?;
+    run_on(&w, "2027-03-15").await?;
+    assert_eq!(
+        contracts::get(&w.owner, &id).await?.row.ends_on.as_deref(),
+        Some("2028-03-15")
+    );
+    let id = automatic(&w, "2026-12-31", "2027-01-30", 1).await?;
+    run_on(&w, "2027-02-28").await?;
+    assert_eq!(
+        contracts::get(&w.owner, &id).await?.row.ends_on.as_deref(),
+        Some("2027-03-30")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_term_new_contract_accepts_typed_months() -> Result<()> {
+    let w = ready().await?;
+    let mut registry = xlarge_platform::registry::Registry::new();
+    registry.add(xlarge_module_documents::actions::definitions())?;
+    let made = registry
+        .call(
+            &w.owner,
+            "documents.new_contract",
+            json!({
+                "title":"Annual agreement","partner":w.partner,"startsOn":"2027-01-01",
+                "endsOn":"2027-12-31","renewal":"automatic","renewalMonths":"12"
+            }),
+        )
+        .await?;
+    assert_eq!(made["renewalMonths"], 12);
+    let mut other = a_contract(&w, Some("2027-01-01"));
+    other.renewal_months = Some(12);
+    refused_with(
+        contracts::create(&w.owner, other).await.map(|_| ()),
+        "documents.term_requires_automatic",
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_term_update_accepts_typed_months() -> Result<()> {
+    let w = ready().await?;
+    let mut registry = xlarge_platform::registry::Registry::new();
+    registry.add(xlarge_module_documents::actions::definitions())?;
+    let id = automatic(&w, "2027-01-01", "2027-12-31", 12).await?;
+    let changed = registry
+        .call(
+            &w.owner,
+            "documents.update_contract",
+            json!({
+                "id":id,"version":2,"renewalMonths":"24"
+            }),
+        )
+        .await?;
+    assert_eq!(changed["renewalMonths"], 24);
+    assert_eq!(changed["amendments"][0]["renewalMonths"], 12);
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_term_note_keeps_the_first_end_day() -> Result<()> {
+    let w = ready().await?;
+    let id = automatic(&w, "2026-12-29", "2027-01-28", 1).await?;
+    run_on(&w, "2027-01-28").await?;
+    contracts::update(
+        &w.owner,
+        serde_json::from_value(json!({"id":id,"version":3,"note":"Updated note"})).unwrap(),
+    )
+    .await?;
+    run_on(&w, "2027-02-28").await?;
+    assert_eq!(
+        contracts::get(&w.owner, &id).await?.row.ends_on.as_deref(),
+        Some("2027-03-28")
     );
     Ok(())
 }

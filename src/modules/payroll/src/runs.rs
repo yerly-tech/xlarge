@@ -29,10 +29,14 @@ use crate::working::{self, Pay};
 
 const RUN_FIELDS: &str = "record::id(id) AS id, \
      record::id(company ?? type::record('company', 'the')) AS company, \
-     month, state, worked_at, closed_on, version";
+     month, state, worked_at, closed_on, version, \
+     IF left_before_month != NONE THEN array::join(array::sort(left_before_month.map(|$e| $e.name ?? record::id($e))), ', ') END AS left_before_month, \
+     IF unavailable != NONE THEN array::join(array::sort(unavailable.map(|$e| $e.name ?? record::id($e))), ', ') END AS unavailable, \
+     IF no_pay_card != NONE THEN array::join(array::sort(no_pay_card.map(|$e| $e.name ?? record::id($e))), ', ') END AS no_pay_card, \
+     missing_holiday_year";
 
 const LINE_FIELDS: &str = "record::id(id) AS id, record::id(run) AS run, run.month AS month, \
-     run.state AS run_state, (run.state = 'draft') AS may_change, record::id(employee) AS employee, employee_name, paid_on, days, meal_days, \
+     run.state AS run_state, (run.state = 'draft') AS may_change, record::id(employee) AS employee, employee_name, paid_on, days, meal_days, automatic_days, (meal_days > (covered_days ?? 31)) AS check_meal_days, \
      extra, overtime_hours, overtime_pay, overtime_week, \
      ((overtime_week.paid_minutes ?? 0) + (overtime_week.carried_minutes ?? 0) > 0) AS has_split_week, gross, meal_cash, travel_cash, total_pay, sgk_base, employee_sgk, employee_unemployment, \
      employer_sgk, employer_unemployment, treasury_discount, tax_exempt_allowances, \
@@ -307,6 +311,9 @@ struct Written {
     employee_name: String,
     days: i64,
     meal_days: i64,
+    automatic_days: bool,
+    covered_days: i64,
+    through: String,
     extra: String,
     overtime_hours: String,
     overtime_pay: String,
@@ -346,62 +353,79 @@ struct Span {
     gross: Decimal,
 }
 
-/// A person's month cut at each card begun inside it.
-///
-/// `cards` are the card in force on the month's first day, if any, and those
-/// begun inside the month, the earliest first; `newest` is the one in force
-/// on its last day. A person paid on the first day has the whole month's
-/// thirty days; one begun inside it, their own days, never more than thirty.
-/// A later card pays its own days, counted on the calendar; the earliest
-/// card in the month pays the rest of the month's days.
-fn month_spans(
-    cards: &[crate::model::CardRow],
-    newest: &crate::model::CardRow,
+/// Clip employment to the requested dates. Count a same-day return once.
+fn service(
+    person: &xlarge_module_employees::published::PayrollEmployee,
     first: NaiveDate,
     last: NaiveDate,
-) -> Result<Vec<Span>> {
-    let mut starts = Vec::with_capacity(cards.len().max(1));
-    for card in cards {
-        starts.push((
-            rates::a_day(&card.from_on, "fromOn")?.max(first),
-            card.gross,
-        ));
-    }
-    if starts.is_empty() {
-        starts.push((
-            rates::a_day(&newest.from_on, "fromOn")?.max(first),
-            newest.gross,
-        ));
-    }
-    starts.sort_by_key(|(from, _)| *from);
-    starts.dedup_by_key(|(from, _)| *from);
-    let start = starts[0].0;
-    // A whole month is thirty days; one begun inside it, its own.
-    let mut left = if start == first {
-        30
-    } else {
-        ((last - start).num_days() + 1).min(30)
-    };
-    let mut spans = Vec::with_capacity(starts.len());
-    for (n, (from, gross)) in starts.iter().enumerate().rev() {
-        let until = match starts.get(n + 1) {
-            Some((next, _)) => *next - chrono::Duration::days(1),
-            None => last,
-        };
-        let days = if n == 0 {
-            left
+) -> Result<Vec<(NaiveDate, NaiveDate)>> {
+    let mut ranges: Vec<(NaiveDate, NaiveDate)> = Vec::new();
+    let prior = person
+        .previous_service
+        .iter()
+        .flatten()
+        .map(|s| (s.hired_at.as_deref(), Some(s.left_at.as_str())));
+    for (hire, leave) in prior.chain([(person.hired_at.as_deref(), person.left_at.as_deref())]) {
+        let start = hire
+            .map(|d| rates::a_day(d, "hiredAt"))
+            .transpose()?
+            .unwrap_or(first)
+            .max(first);
+        let end = leave
+            .map(|d| rates::a_day(d, "leftAt"))
+            .transpose()?
+            .unwrap_or(last)
+            .min(last);
+        if start > end {
+            continue;
+        }
+        if let Some((_, previous)) = ranges.last_mut()
+            && start <= *previous + Duration::days(1)
+        {
+            *previous = (*previous).max(end);
         } else {
-            ((until - *from).num_days() + 1).min(left)
-        };
-        left -= days;
-        spans.push(Span {
-            from: *from,
-            until,
-            days,
-            gross: *gross,
-        });
+            ranges.push((start, end));
+        }
     }
-    spans.reverse();
+    Ok(ranges)
+}
+
+/// Split at each change of card or break in employment. Only full months
+/// count as thirty regardless of calendar length. Later cards get their
+/// calendar days first, as before.
+fn month_spans(
+    cards: &[crate::model::CardRow],
+    first: NaiveDate,
+    last: NaiveDate,
+    service: &[(NaiveDate, NaiveDate)],
+) -> Result<Vec<Span>> {
+    let mut spans = Vec::new();
+    for &(start, end) in service {
+        let mut until = end;
+        for card in cards.iter().rev() {
+            let from = rates::a_day(&card.from_on, "fromOn")?.max(start);
+            if from > until {
+                continue;
+            }
+            spans.push(Span {
+                from,
+                until,
+                days: (until - from).num_days() + 1,
+                gross: card.gross,
+            });
+            if from == start {
+                break;
+            }
+            until = from - Duration::days(1);
+        }
+    }
+    spans.sort_by_key(|span| span.from);
+    let total: i64 = spans.iter().map(|s| s.days).sum();
+    if total == (last - first).num_days() + 1
+        && let Some(earliest) = spans.first_mut()
+    {
+        earliest.days += 30 - total;
+    }
     Ok(spans)
 }
 
@@ -523,12 +547,8 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
                 .push(card);
         }
     }
-    let refs = if ctx.workspace_has("employees") && !found.is_empty() {
-        let ids = found
-            .iter()
-            .map(|card| card.employee.clone())
-            .collect::<Vec<_>>();
-        xlarge_module_employees::published::cards(handle, &ids)
+    let mut staff = if ctx.workspace_has("employees") {
+        xlarge_module_employees::published::payroll_staff(handle)
             .await?
             .into_iter()
             .map(|person| (person.id.clone(), person))
@@ -537,42 +557,109 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
         HashMap::new()
     };
     let mut live = Vec::new();
+    let mut left_before_month = Vec::new();
+    let mut unavailable = Vec::new();
+    let last_day = day_text(last);
+    let previous_month = day_text(
+        (first - Duration::days(1))
+            .with_day(1)
+            .expect("month begins"),
+    );
+    let mut final_week = std::collections::HashSet::new();
+    let monday = attendance::week_ends_on(last) - Duration::days(6);
+    let mut hired = HashMap::new();
+    let mut employment = HashMap::new();
+    let mut through = HashMap::new();
+    let mut no_pay_card = Vec::new();
     for card in found {
-        let Some(person) = refs.get(&card.employee).filter(|person| !person.archived) else {
+        let Some(person) = staff.remove(&card.employee) else {
+            unavailable.push(card.employee);
             continue;
         };
-        live.push((card, person.clone()));
+        if person.archived && person.left_at.is_none() {
+            unavailable.push(person.id);
+            continue;
+        }
+        let periods = service(&person, first, last)?;
+        let Some(&(_, end)) = periods.last() else {
+            let left = person
+                .left_at
+                .iter()
+                .chain(person.previous_service.iter().flatten().map(|s| &s.left_at))
+                .filter(|day| *day < &day_text(first))
+                .max();
+            if let Some(day) = left {
+                if day >= &previous_month {
+                    left_before_month.push(person.id);
+                }
+            } else {
+                unavailable.push(person.id);
+            }
+            continue;
+        };
+        if end >= monday && (end < last || person.left_at.as_ref() == Some(&last_day)) {
+            final_week.insert(card.employee.clone());
+        }
+        let mut cards = month_cards
+            .remove(&card.employee)
+            .unwrap_or_else(|| vec![card]);
+        cards.sort_by(|a, b| a.from_on.cmp(&b.from_on));
+        let spans = month_spans(&cards, first, last, &periods)?;
+        let Some(last_span) = spans.last() else {
+            no_pay_card.push(person.id);
+            continue;
+        };
+        let until = day_text(last_span.until);
+        let card = cards
+            .into_iter()
+            .rev()
+            .find(|c| c.from_on <= until)
+            .expect("span has a card");
+        // A contract may end before the employee leaves. A divided week
+        // still includes later work through Sunday, less any employment gap.
+        employment.insert(
+            person.id.clone(),
+            service(&person, first, attendance::week_ends_on(last))?,
+        );
+        if let Some(day) = person.hired_at {
+            hired.insert(person.id.clone(), day);
+        }
+        through.insert(person.id, until);
+        live.push((card, person.name, spans));
     }
-    let needs_days = live.iter().any(|(card, _)| {
-        typed.iter().all(|line| line.employee != card.employee)
-            && (card.meal_daily > Decimal::ZERO || card.travel_daily > Decimal::ZERO)
-    });
+    for person in staff.into_values() {
+        if !service(&person, first, last)?.is_empty() {
+            no_pay_card.push(person.id);
+        }
+    }
+    let needs_days = live
+        .iter()
+        .any(|(card, _, _)| card.meal_daily > Decimal::ZERO || card.travel_daily > Decimal::ZERO);
     let (week, holidays) = if needs_days {
         calendar(ctx).await?
     } else {
         (Vec::new(), Vec::new())
     };
-    let last_day = day_text(last);
-    let contracts = if ctx.workspace_has("employees") && !live.is_empty() {
-        let ids: Vec<String> = live.iter().map(|(card, _)| card.employee.clone()).collect();
+    let missing_holiday_year = (needs_days
+        && !holidays.iter().any(|day| day.starts_with(&was.month[..4])))
+    .then(|| was.month[..4].to_owned());
+    // One read each of the accounts, their rates and their overtime for the
+    // whole run (spec 178, C41): a month's queries do not grow with the
+    // roster.
+    let ids: Vec<String> = live
+        .iter()
+        .map(|(card, _, _)| card.employee.clone())
+        .collect();
+    let contracts = if ctx.workspace_has("employees") && !ids.is_empty() {
         xlarge_module_employees::published::contracts_of(handle, &ids).await?
     } else {
         Vec::new()
     };
-    // One read each of the accounts, their rates and their overtime for the
-    // whole run (spec 178, C41): a month's queries do not grow with the
-    // roster.
-    let ids: Vec<String> = live.iter().map(|(card, _)| card.employee.clone()).collect();
     // Read the month list first. A close during the line read then
     // invalidates this working even if only some inputs saw it.
     let closed_months = exemption::closed_months(handle, &was.company, &was.month).await?;
     let closed_lines = exemption::closed_lines(handle, &ids).await?;
     let mut first_cards = crate::cards::first_days(handle, &ids).await?;
-    let mut hired = if ctx.workspace_has("employees") && !ids.is_empty() {
-        xlarge_module_employees::published::hiring_days_of(handle, &ids).await?
-    } else {
-        HashMap::new()
-    };
     let mut exempt_bases = ExemptBases::new(&rows);
     let users = if ctx.workspace_has("employees") && !ids.is_empty() {
         xlarge_module_employees::published::users_of(handle, &ids).await?
@@ -580,7 +667,8 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
         HashMap::new()
     };
     let rates = if ctx.workspace_has("employees") && !ids.is_empty() {
-        xlarge_module_employees::published::hour_costs_on(handle, &ids, &last_day).await?
+        xlarge_module_employees::published::hour_costs_through(handle, &ids, &last_day, &through)
+            .await?
     } else {
         HashMap::new()
     };
@@ -588,9 +676,11 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
         let mut periods = Vec::with_capacity(users.len());
         for (employee, user) in &users {
             let lines = closed_lines.get(employee).map_or(&[][..], Vec::as_slice);
-            let pay_last_week = leaves_in_last_week(&contracts, employee, last);
+            let pay_last_week =
+                final_week.contains(employee) || leaves_in_last_week(&contracts, employee, last);
             periods.push(attendance::OvertimePeriod {
                 person: user.clone(),
+                service: employment.remove(employee),
                 from: first,
                 to: last,
                 pay_last_week,
@@ -602,29 +692,25 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
         std::collections::BTreeMap::new()
     };
     let mut written = Vec::new();
-    for (card, person) in live {
-        let spans = month_spans(
-            month_cards
-                .get(&card.employee)
-                .map_or(&[][..], Vec::as_slice),
-            &card,
-            first,
-            last,
-        )?;
-        let from = spans.first().map_or(first, |span| span.from);
+    for (card, person, spans) in live {
         let days: i64 = spans.iter().map(|span| span.days).sum();
         let kept = typed.iter().find(|line| line.employee == card.employee);
         let pending_for = pending.filter(|line| line.employee == card.employee);
-        let meal_days = match pending_for.and_then(|line| line.meal_days) {
-            Some(days) => days,
-            None => match kept {
-                Some(line) => line.meal_days,
-                None if card.meal_daily > Decimal::ZERO || card.travel_daily > Decimal::ZERO => {
-                    working_days(&week, &holidays, from, last)?
-                }
-                None => 0,
-            },
-        };
+        let override_days = pending_for.and_then(|line| line.meal_days).or_else(|| {
+            kept.filter(|line| line.automatic_days != Some(true))
+                .map(|line| line.meal_days)
+        });
+        let mut calendar_days = 0;
+        if card.meal_daily > Decimal::ZERO || card.travel_daily > Decimal::ZERO {
+            for span in &spans {
+                calendar_days += working_days(&week, &holidays, span.from, span.until)?;
+            }
+        }
+        let meal_days = override_days.unwrap_or(calendar_days);
+        let covered_days = spans
+            .iter()
+            .map(|s| (s.until - s.from).num_days() + 1)
+            .sum();
         // What was typed is the extra less the overtime the last working put
         // there; this working adds the period's overtime back, so working the
         // month out twice does not pay it twice (gap list C, task 41).
@@ -684,7 +770,10 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
             discount: settings.treasury_discount,
             manufacturing: settings.manufacturing,
         };
-        let pieces = rates::pieces(&rows, from, last)?;
+        let mut pieces = Vec::new();
+        for span in &spans {
+            pieces.extend(rates::pieces(&rows, span.from, span.until)?);
+        }
         if pieces.is_empty() {
             return Err(missing(working::Missing {
                 key: "min_wage_monthly".into(),
@@ -733,7 +822,10 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
             .collect();
         written.push(Written {
             employee: card.employee.clone(),
-            employee_name: person.name.clone(),
+            employee_name: person,
+            automatic_days: override_days.is_none(),
+            covered_days,
+            through: through.remove(&card.employee).expect("last paid day"),
             days,
             meal_days,
             extra: extra.to_string(),
@@ -759,6 +851,8 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
             tax_short_months: before.short,
         });
     }
+    // Resolve names on read so erasure also applies to exclusion notices.
+    let ids = |people: Vec<String>| (!people.is_empty()).then_some(people);
     let mut closed_before = closed_months;
     if !ctx.workspace_keeps_records("attendance").await? {
         let year = was.month.get(..4).unwrap_or(&was.month);
@@ -768,6 +862,10 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
     handle
         .guarded(format!(
             "LET $moved = (UPDATE type::record('payroll_run', $id) SET worked_at = time::now(),
+                 left_before_month = IF ($left_before_month ?? NONE) = NONE THEN NONE ELSE $left_before_month.map(|$e| type::record('employees', $e)) END,
+                 unavailable = IF ($unavailable ?? NONE) = NONE THEN NONE ELSE $unavailable.map(|$e| type::record('employees', $e)) END,
+                 no_pay_card = IF ($no_pay_card ?? NONE) = NONE THEN NONE ELSE $no_pay_card.map(|$e| type::record('employees', $e)) END,
+                 missing_holiday_year = $missing_holiday_year ?? NONE,
                  closed_before = $closed_before, version = version + 1 WHERE version = $version AND state = 'draft' AND {READ_IN} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{STALE}' }};
              DELETE payroll_line WHERE run = type::record('payroll_run', $id)
@@ -778,7 +876,8 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
                      SET run = type::record('payroll_run', $id),
                      employee = type::record('employees', $line.employee),
                      employee_name = $line.employee_name, paid_on = $paid_on, days = $line.days,
-                     meal_days = $line.meal_days, extra = <decimal> $line.extra,
+                     covered_days = $line.covered_days, paid_through = $line.through,
+                     automatic_days = $line.automatic_days, meal_days = $line.meal_days, extra = <decimal> $line.extra,
                      overtime_hours = <decimal> $line.overtime_hours,
                      overtime_pay = <decimal> $line.overtime_pay,
                      overtime_week = $line.overtime_week,
@@ -810,6 +909,10 @@ async fn apply_working(ctx: &Ctx, at: At, pending: Option<&PendingLine>) -> Resu
         .bind("id", &was.id)
         .bind("version", at.version)
         .bind("paid_on", day_text(last))
+        .bind("left_before_month", ids(left_before_month))
+        .bind("unavailable", ids(unavailable))
+        .bind("no_pay_card", ids(no_pay_card))
+        .bind("missing_holiday_year",missing_holiday_year)
         .bind("closed_before", closed_before)
         .bind(
             "people",
@@ -890,6 +993,11 @@ async fn move_to(ctx: &Ctx, at: At, from: &[&str], to: &str) -> Result<Run> {
              LET $moved = (UPDATE type::record('payroll_run', $id) SET state = $to, version = version + 1
                  WHERE version = $version AND state IN $from AND {READ_IN} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{STALE}' }};
+             IF $to = 'reviewed' AND array::len(SELECT VALUE id FROM payroll_line
+                 WHERE run = type::record('payroll_run', $id) AND employee.left_at != NONE
+                   AND employee.left_at < (paid_through ?? paid_on) LIMIT 1) > 0 {{
+                 THROW '{{\"code\":\"payroll.departure_changed\"}}'
+             }};
              LET $earlier = IF $to = 'reviewed' {{
                  (SELECT VALUE month FROM payroll_run
                      WHERE record::id(company ?? type::record('company', 'the')) = $company
@@ -1123,8 +1231,7 @@ mod tests {
     }
 
     fn days(cards: &[CardRow], first: &str, last: &str) -> Vec<i64> {
-        let newest = cards.last().expect("a card");
-        month_spans(cards, newest, day(first), day(last))
+        month_spans(cards, day(first), day(last), &[(day(first), day(last))])
             .expect("spans")
             .iter()
             .map(|span| span.days)

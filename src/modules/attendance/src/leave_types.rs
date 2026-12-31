@@ -183,7 +183,12 @@ pub async fn allocations(
         .bind(("year", year))
         .await
         .map_err(AppError::from)?;
-    found.take(0).map_err(AppError::from)
+    let mut rows: Vec<Allocation> = found.take(0)?;
+    for row in rows.iter_mut().filter(|row| row.leave_type == "annual") {
+        let balance = crate::leave::balance(ctx.handle(), &row.person, row.year as i32).await?;
+        row.carried = Some(balance.carried);
+    }
+    Ok(rows)
 }
 
 /// A person's days or hours of one type in a year, with the paper that says

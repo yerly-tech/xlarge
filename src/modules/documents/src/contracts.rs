@@ -25,13 +25,13 @@ const KINDS: [&str; 3] = ["customer", "supplier", "other"];
 const RENEWALS: [&str; 3] = ["none", "automatic", "notice"];
 
 const FIELDS: &str = "record::id(id) AS id, number, title, record::id(partner) AS partner, \
-     partner.name AS partner_name, kind, starts_on, ends_on, value, currency, renewal, \
+     partner.name AS partner_name, kind, starts_on, ends_on, value, currency, renewal, renewal_months, \
      IF document = NONE THEN NONE ELSE record::id(document) END AS document, \
      IF document = NONE THEN NONE ELSE document.number END AS document_number, \
      note, state, version";
 
 const AMENDMENT_FIELDS: &str = "record::id(id) AS id, title, partner.name AS partner_name, kind, \
-     starts_on, ends_on, value, currency, renewal, note, replaced_in_version, \
+     starts_on, ends_on, value, currency, renewal, renewal_months, note, replaced_in_version, \
      <string> replaced_at AS replaced_at";
 
 fn in_thirty_days(today: &str) -> Result<String> {
@@ -45,7 +45,9 @@ fn in_thirty_days(today: &str) -> Result<String> {
 /// Active and ending within thirty days, or past its end and not yet expired
 /// or renewed (821).
 fn expiring(row: &ContractRow, horizon: &str) -> bool {
-    row.state == "active" && row.ends_on.as_deref().is_some_and(|ends| ends <= horizon)
+    row.state == "active"
+        && ((row.renewal == "automatic" && row.renewal_months.is_none())
+            || row.ends_on.as_deref().is_some_and(|ends| ends <= horizon))
 }
 
 async fn row(handle: &Handle, id: &str) -> Result<ContractRow> {
@@ -79,6 +81,13 @@ pub async fn get(ctx: &Ctx, id: &str) -> Result<Contract> {
     let horizon = in_thirty_days(&today)?;
     Ok(Contract {
         expiring: expiring(&row, &horizon),
+        missing_term: matches!(row.state.as_str(), "draft" | "active")
+            && row.renewal == "automatic"
+            && row.renewal_months.is_none(),
+        suggested_months: row
+            .ends_on
+            .as_deref()
+            .and_then(|end| suggestion(&row.starts_on, end)),
         draft: row.state == "draft",
         active: row.state == "active",
         expired: row.state == "expired",
@@ -102,7 +111,7 @@ pub async fn list(ctx: &Ctx, page: Page, filter: ContractFilter) -> Result<Listi
         binds.push(("kind", serde_json::json!(kind)));
     }
     if tidy(filter.expiring).as_deref() == Some("yes") {
-        conditions.push("state = 'active' AND ends_on != NONE AND ends_on <= $horizon");
+        conditions.push("state = 'active' AND ((ends_on != NONE AND ends_on <= $horizon) OR (renewal = 'automatic' AND renewal_months = NONE))");
         binds.push((
             "horizon",
             serde_json::json!(in_thirty_days(&ctx.today().to_string())?),
@@ -178,6 +187,17 @@ async fn document_named(handle: &Handle, id: &str) -> Result<String> {
         .ok_or_else(|| AppError::not_found("documents.no_such_document").on_field("document"))
 }
 
+async fn resume_contracts(handle: &Handle, year: &str) -> Result<()> {
+    series::resume(handle, SERIES, year, async {
+        handle
+            .conn()
+            .query("SELECT VALUE number FROM contract")
+            .await?
+            .check()
+    })
+    .await
+}
+
 /// A new contract, always a draft (847).
 pub async fn create(ctx: &Ctx, input: NewContract) -> Result<Contract> {
     let handle = ctx.handle();
@@ -198,6 +218,9 @@ pub async fn create(ctx: &Ctx, input: NewContract) -> Result<Contract> {
         "renewal",
         "documents.no_such_renewal",
     )?;
+    if input.renewal_months.is_some() && renewal != "automatic" {
+        return Err(AppError::new("documents.term_requires_automatic").on_field("renewalMonths"));
+    }
     let starts_on = a_day(&input.starts_on, "startsOn")?;
     let ends_on = match tidy(input.ends_on) {
         Some(day) => Some(a_day(&day, "endsOn")?),
@@ -210,14 +233,7 @@ pub async fn create(ctx: &Ctx, input: NewContract) -> Result<Contract> {
     let id = ids::new_id();
     let take = numbered(ctx, SERIES, "SZL-", &starts_on).await?;
     let _one_at_a_time = series::hold(handle).await;
-    series::resume(handle, SERIES, &starts_on[..4], async {
-        handle
-            .conn()
-            .query("SELECT VALUE number FROM contract")
-            .await?
-            .check()
-    })
-    .await?;
+    resume_contracts(handle, &starts_on[..4]).await?;
     handle
         .guarded(format!(
             "{take}
@@ -225,7 +241,7 @@ pub async fn create(ctx: &Ctx, input: NewContract) -> Result<Contract> {
                  partner = type::record('partner', $partner), kind = $kind,
                  starts_on = $starts_on, ends_on = $ends_on ?? NONE,
                  value = IF ($value ?? NONE) = NONE THEN NONE ELSE type::decimal($value) END,
-                 currency = $currency ?? NONE, renewal = $renewal,
+                 currency = $currency ?? NONE, renewal = $renewal, renewal_months = $months ?? NONE,
                  document = IF ($document ?? NONE) = NONE THEN NONE
                             ELSE type::record('document', $document) END,
                  note = $note ?? NONE, created_by = type::record('app_user', $by);"
@@ -236,6 +252,7 @@ pub async fn create(ctx: &Ctx, input: NewContract) -> Result<Contract> {
         .bind("kind", kind)
         .bind("starts_on", starts_on)
         .bind("ends_on", ends_on)
+        .bind("months", input.renewal_months)
         .bind(
             "value",
             input.value.map(|value| value.normalize().to_string()),
@@ -288,6 +305,11 @@ pub async fn update(ctx: &Ctx, change: ContractChange) -> Result<Contract> {
         )?),
         None => None,
     };
+    if change.renewal_months.is_some()
+        && renewal.as_deref().unwrap_or(&found.renewal) != "automatic"
+    {
+        return Err(AppError::new("documents.term_requires_automatic").on_field("renewalMonths"));
+    }
     let starts_on = match tidy(change.starts_on) {
         Some(day) => Some(a_day(&day, "startsOn")?),
         None => None,
@@ -302,13 +324,33 @@ pub async fn update(ctx: &Ctx, change: ContractChange) -> Result<Contract> {
         Some(None) => Some(None),
         None => None,
     };
+    let moving = starts_on
+        .as_ref()
+        .filter(|day| found.state == "draft" && day[..4] != found.starts_on[..4]);
+    let _turn = if moving.is_some() {
+        Some(series::hold(handle).await)
+    } else {
+        None
+    };
+    let take = if let Some(day) = moving {
+        let take = numbered(ctx, SERIES, "SZL-", day).await?;
+        resume_contracts(handle, &found.starts_on[..4]).await?;
+        resume_contracts(handle, &day[..4]).await?;
+        take
+    } else {
+        String::new()
+    };
     handle
-        .guarded(
-            "LET $changed = (UPDATE type::record('contract', $id) SET
+        .guarded(take + "
+             LET $changed = (UPDATE type::record('contract', $id) SET number = $number ?? number,
                  title = $title ?? title,
                  partner = IF ($partner ?? NONE) = NONE THEN partner
                            ELSE type::record('partner', $partner) END,
+                 renewal_anchor = IF ($starts_on ?? starts_on) != starts_on
+                     OR ($set_ends AND ($ends_on ?? NONE) != ends_on)
+                     THEN NONE ELSE renewal_anchor END,
                  kind = $kind ?? kind, starts_on = $starts_on ?? starts_on,
+                 renewal_months = IF ($renewal ?? renewal) = 'automatic' THEN $months ?? renewal_months ELSE NONE END,
                  ends_on = IF $set_ends THEN $ends_on ?? NONE ELSE ends_on END,
                  value = IF $set_value = false THEN value
                          ELSE IF ($value ?? NONE) = NONE THEN NONE ELSE type::decimal($value) END,
@@ -328,6 +370,7 @@ pub async fn update(ctx: &Ctx, change: ContractChange) -> Result<Contract> {
         .bind("partner", partner)
         .bind("kind", kind)
         .bind("starts_on", starts_on)
+        .bind("months", change.renewal_months)
         .bind("set_ends", ends_on.is_some())
         .bind("ends_on", ends_on.flatten())
         .bind("set_value", change.value.is_some())
@@ -396,6 +439,107 @@ pub async fn delete_draft(ctx: &Ctx, at: At) -> Result<()> {
         .map(|_| ())
 }
 
+/// A form default only. The job never infers a term from dates.
+fn suggestion(start: &str, end: &str) -> Option<i64> {
+    use chrono::{Datelike, Months, NaiveDate};
+    let start = start.parse::<NaiveDate>().ok()?;
+    let after = end.parse::<NaiveDate>().ok()?.succ_opt()?;
+    let months = (after.year() - start.year()) * 12 + after.month() as i32 - start.month() as i32;
+    (months > 0 && start.checked_add_months(Months::new(months as u32))? == after)
+        .then_some(i64::from(months))
+}
+
+#[derive(surrealdb::types::SurrealValue)]
+struct Due {
+    id: String,
+    version: i64,
+    ends_on: String,
+    anchor: String,
+    renewal_months: i64,
+}
+
+/// Preserve the first end's day even after a short month. Editing the end
+/// sets a fresh anchor without changing the agreed length.
+fn advance(
+    end: chrono::NaiveDate,
+    anchor: chrono::NaiveDate,
+    months: u32,
+) -> Option<chrono::NaiveDate> {
+    use chrono::{Datelike, Months};
+    let first = end.with_day(1)?.checked_add_months(Months::new(months))?;
+    let last = first.checked_add_months(Months::new(1))?.pred_opt()?;
+    if anchor.succ_opt()?.day() == 1 {
+        Some(last)
+    } else {
+        first.with_day(anchor.day().min(last.day()))
+    }
+}
+
+async fn renew_one(ctx: &Ctx, row: Due, today: chrono::NaiveDate) -> Result<usize> {
+    let (Ok(mut end), Ok(anchor), Ok(months)) = (
+        row.ends_on.parse(),
+        row.anchor.parse(),
+        u32::try_from(row.renewal_months),
+    ) else {
+        return Ok(0);
+    };
+    let mut count = 0;
+    while end <= today {
+        let Some(next) = advance(end, anchor, months).filter(|day| *day > end) else {
+            break;
+        };
+        let ids: Vec<String> = ctx
+            .handle()
+            .guarded(
+                "UPDATE type::record('contract', $id) SET renewal_anchor = $anchor,
+                     ends_on = $next, version += 1
+                 WHERE version = $version AND state = 'active' AND renewal = 'automatic'
+                   AND ends_on = $end AND renewal_months = $months RETURN VALUE record::id(id);",
+            )
+            .bind("id", row.id.clone())
+            .bind("anchor", row.anchor.clone())
+            .bind("months", row.renewal_months)
+            .bind("version", row.version + count)
+            .bind("end", end.to_string())
+            .bind("next", next.to_string())
+            .run()
+            .await?
+            .take(0)?;
+        if ids.is_empty() {
+            break;
+        }
+        count += 1;
+        end = next;
+    }
+    Ok(count as usize)
+}
+
+/// Old automatic contracts lack an explicit term and remain for review.
+pub async fn renew_due(ctx: &Ctx) -> Result<usize> {
+    let today = ctx.today().date;
+    let mut found = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT record::id(id) AS id, version, ends_on,
+                 renewal_anchor ?? ends_on AS anchor, renewal_months
+             FROM contract WHERE state = 'active' AND renewal = 'automatic'
+               AND renewal_months != NONE AND ends_on != NONE AND ends_on <= $today",
+        )
+        .bind(("today", today.to_string()))
+        .await?;
+    let due: Vec<Due> = found.take(0)?;
+    let mut renewed = 0;
+    let mut failure = None;
+    for row in due {
+        match renew_one(ctx, row, today).await {
+            Ok(count) => renewed += count,
+            Err(err) => failure = Some(err),
+        }
+    }
+    failure.map_or(Ok(renewed), Err)
+}
+
 /// Thirty days before an active contract ends the managers are told, once per
 /// contract and end day: a renewed contract with a new end is new news.
 pub async fn ending_rule(handle: &Handle) -> Result<()> {
@@ -418,4 +562,21 @@ pub async fn ending_rule(handle: &Handle) -> Result<()> {
     )
     .await
     .map(|_| ())
+}
+
+#[test]
+fn explicit_term_preserves_the_first_end_and_suggests_only_whole_months() {
+    for (first, current, months, want) in [
+        ("2027-01-01", "2027-01-01", 12, "2028-01-01"),
+        ("2027-02-15", "2027-03-15", 1, "2027-04-15"),
+        ("2027-01-31", "2027-02-28", 1, "2027-03-31"),
+        ("2027-01-30", "2027-02-28", 1, "2027-03-30"),
+        ("2025-02-28", "2025-02-28", 12, "2026-02-28"),
+        ("2025-02-28", "2027-02-28", 12, "2028-02-29"),
+    ] {
+        let next = advance(current.parse().unwrap(), first.parse().unwrap(), months).unwrap();
+        assert_eq!(next.to_string(), want);
+    }
+    assert_eq!(suggestion("2027-01-01", "2027-12-31"), Some(12));
+    assert_eq!(suggestion("2027-01-01", "2027-01-14"), None);
 }

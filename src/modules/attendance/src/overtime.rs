@@ -52,6 +52,8 @@ pub struct Period {
     pub to: NaiveDate,
     /// Include the week ending after the period for someone leaving.
     pub pay_last_week: bool,
+    /// Restrict this month's clock entries to days in employment.
+    pub service: Option<Vec<(NaiveDate, NaiveDate)>>,
     pub previous: Vec<PreviousWeek>,
 }
 
@@ -319,6 +321,7 @@ pub async fn of_people(
             from,
             to,
             pay_last_week: false,
+            service: None,
             previous: Vec::new(),
         })
         .collect();
@@ -422,6 +425,13 @@ pub async fn of_periods(ctx: &Ctx, periods: &[Period]) -> Result<BTreeMap<String
             let Ok(day) = day.parse::<NaiveDate>() else {
                 continue;
             };
+            if day >= period.from
+                && period.service.as_ref().is_some_and(|spans| {
+                    !spans.iter().any(|&(from, to)| (from..=to).contains(&day))
+                })
+            {
+                continue;
+            }
             if (period.from..=period.to).contains(&day) {
                 extra.daily_minutes += (minutes - rule.daily_minutes).max(0);
             }

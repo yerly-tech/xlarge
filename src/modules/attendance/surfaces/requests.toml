@@ -36,6 +36,12 @@ submit_label = "attendance.action.set_balance"
 after = "screen:attendance.requests"
 
 [[components]]
+id = "check_carry"
+type = "Text"
+parent = "grant"
+code = "attendance.text.check_carry"
+
+[[components]]
 id = "grant_person"
 type = "Field"
 parent = "grant"

@@ -1080,6 +1080,7 @@ async fn walk_every_field_of_every_form() {
         let contract = call(
             "documents.new_contract",
             serde_json::json!({ "title": "Analysis agreement",
+                                "renewal": "automatic", "endsOn": "2026-12-31",
                                 "partner": partners["rows"][0]["id"],
                                 "startsOn": "2026-01-01" }),
         )

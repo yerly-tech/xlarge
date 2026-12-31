@@ -191,3 +191,8 @@ format = "date"
 field = "state"
 label = "documents.field.state"
 enum_prefix = "documents.contract_state."
+
+[[components.columns]]
+field = "renewal_months"
+label = "documents.field.renewal_months"
+format = "number"

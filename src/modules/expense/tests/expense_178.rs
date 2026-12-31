@@ -908,3 +908,50 @@ async fn a_claim_is_re_invoiced_in_its_own_company() -> Result<()> {
     assert_eq!(still.lines.len(), open.lines.len());
     Ok(())
 }
+
+#[tokio::test]
+async fn year_end_draft_claim_takes_a_fresh_number() -> Result<()> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(xlarge_platform::clock::Clock::fixed("2026-12-01T09:00:00Z").unwrap());
+    let handle = workspace(&db, "acme").await?;
+    let ada = signed_in(&db, &handle, "acme", "ada@example.com", Role::Operator).await?;
+    let draft = || NewClaim {
+        title: "Journey".into(),
+        period: Some("2026-12".into()),
+    };
+    let old = claims::create(&ada, draft()).await?.listed.row;
+    use xlarge_platform::series;
+    let version = series::shown_one(&handle, "expense.claim", "UTC")
+        .await?
+        .unwrap()
+        .version;
+    series::change(
+        &handle,
+        "UTC",
+        series::Changing {
+            id: "expense.claim".into(),
+            prefix: Some("EXP-".into()),
+            padding: None,
+            next_count: None,
+            version,
+        },
+    )
+    .await?;
+    let moved = claims::update(
+        &ada,
+        xlarge_module_expense::model::ClaimChange {
+            id: old.id,
+            version: Some(old.version),
+            title: None,
+            period: Some("2027-01".into()),
+        },
+    )
+    .await?;
+    assert_eq!(moved.listed.row.code, "EXP-2027-0001");
+    assert_eq!(
+        claims::create(&ada, draft()).await?.listed.row.code,
+        "EXP-2026-0002"
+    );
+    Ok(())
+}

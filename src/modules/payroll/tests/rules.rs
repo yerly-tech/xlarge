@@ -1648,3 +1648,125 @@ async fn a_line_outside_the_caller_s_companies_is_left_alone() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn year_end_keeps_departures_through_the_last_month() -> Result<()> {
+    let world = world().await?;
+    let owner = &world.owner;
+    the_year(owner, &[]).await?;
+    accept_the_year(owner).await?;
+    for id in [&world.ayse, &world.ben, &world.can] {
+        meal_card(owner, id, "30000").await?;
+    }
+    let dana = an_employee(&world.handle, "Dana").await?;
+    let old = an_employee(&world.handle, "Erin").await?;
+    meal_card(owner, &old, "30000").await?;
+    let draft = worked(owner, &a_run(owner, "2026-12").await?).await?;
+    for (id, day) in [
+        (&world.ayse, "2026-12-01"),
+        (&world.ben, "2027-01-03"),
+        (&world.can, "2026-11-30"),
+        (&old, "2026-10-31"),
+        (&dana, "2026-12-07"),
+    ] {
+        xlarge_module_employees::actions::leave(
+            &world.handle,
+            xlarge_module_employees::model::Leaving {
+                id: id.clone(),
+                version: 1,
+                left_at: day.into(),
+                leaving_reason: None,
+            },
+        )
+        .await?;
+    }
+    refused_with(
+        runs::review(owner, at_version(&draft)).await,
+        "payroll.departure_changed",
+    );
+    let run = worked(owner, &draft).await?;
+    assert_eq!(run.people, 2);
+    let paid = line(&run, "Ayse");
+    assert_eq!((paid.days, paid.gross, paid.meal_days), (1, d("1000"), 1));
+    assert!(paid.net < line(&draft, "Ayse").net);
+    xlarge_module_employees::actions::rehire(
+        &world.handle,
+        xlarge_module_employees::model::Rehiring {
+            id: world.ayse.clone(),
+            version: 2,
+            hired_at: "2026-12-30".into(),
+        },
+    )
+    .await?;
+    let again = worked(owner, &run).await?;
+    let paid = line(&again, "Ayse");
+    assert_eq!((paid.days, paid.gross, paid.meal_days), (3, d("3000"), 3));
+    assert_eq!(line(&run, "Ben").net, line(&draft, "Ben").net);
+    assert_eq!(serde_json::json!(run)["leftBeforeMonth"], "Can");
+    assert_eq!(serde_json::json!(run)["noPayCard"], "Dana");
+    meal_card(owner, &dana, "30000").await?;
+    let corrected = worked(owner, &again).await?;
+    assert_eq!(line(&corrected, "Dana").days, 7);
+    assert!(corrected.row.no_pay_card.is_none());
+    runs::review(owner, at_version(&corrected)).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_end_meals_warn_about_an_empty_calendar() -> Result<()> {
+    let owner = holiday_workspace("winter").await?;
+    the_year(&owner, &[]).await?;
+    accept_the_year(&owner).await?;
+    let id = an_employee(owner.handle(), "Ben").await?;
+    meal_card(&owner, &id, "30000").await?;
+    xlarge_module_attendance::leave::set_settings(
+        owner.handle(),
+        xlarge_module_attendance::model::SettingsChange {
+            working_days: None,
+            holidays: Some("2025-01-01".into()),
+        },
+    )
+    .await?;
+    let run = worked(&owner, &a_run(&owner, "2026-01").await?).await?;
+    assert_eq!(line(&run, "Ben").meal_days, 22);
+    for result in [run.clone(), worked(&owner, &run).await?] {
+        assert_eq!(serde_json::json!(result)["missingHolidayYear"], "2026");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_term_typed_meals_are_kept() -> Result<()> {
+    let world = world().await?;
+    let owner = &world.owner;
+    the_year(owner, &[]).await?;
+    accept_the_year(owner).await?;
+    cards::create(
+        owner,
+        NewCard {
+            employee: world.ayse.clone(),
+            from_on: "2026-12-15".into(),
+            gross: d("30000"),
+            meal_daily: Some(d("100")),
+            travel_daily: Some(d("20")),
+            disability: None,
+            note: None,
+        },
+    )
+    .await?;
+    let run = worked(owner, &a_run(owner, "2026-12").await?).await?;
+    for days in [15, 18] {
+        let changed = runs::change_line(
+            owner,
+            LineChange {
+                id: line(&run, "Ayse").id.clone(),
+                extra: None,
+                meal_days: Some(days),
+            },
+        )
+        .await?;
+        assert_eq!(changed.meal_days, days);
+        assert_eq!(serde_json::json!(changed)["checkMealDays"], days > 17);
+    }
+    Ok(())
+}
