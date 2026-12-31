@@ -109,9 +109,9 @@ async fn write_ledger_adjustment(
     };
     let company = company::write_company(handle, Some(&draft.company))?;
     let year = &draft.day[..4];
+    let _one_at_a_time = series::hold(handle).await;
     let key = the_series(handle, &journal, &company, draft.ledger, year).await?;
     let take = series::taking(&key, year, "number")?;
-    let _one_at_a_time = series::hold(handle).await;
     let id = ids::new_id();
     let period = draft.day[..7].to_string();
     let source = if draft.adjusts.is_some() {
@@ -119,16 +119,18 @@ async fn write_ledger_adjustment(
     } else {
         "reversal"
     };
+    // The tail is the one seal no later entry cites. A date, a number
+    // and even a shared transaction timestamp can all sort out of order.
     let seal_amount = debit.normalize().to_string();
     handle
         .guarded(format!(
             "{take}
-             LET $seal_previous = (SELECT VALUE seal FROM journal_entry
+             LET $links = (SELECT seal, seal_previous FROM journal_entry
                  WHERE journal = $journal
                    AND company = type::record('company', $company)
                    AND (ledger ?? 'VUK') = $ledger
-                   AND seal != NONE
-                 ORDER BY number DESC LIMIT 1)[0] ?? '';
+                   AND seal != NONE);
+             LET $seal_previous = array::complement($links.seal, $links.seal_previous)[0] ?? '';
              LET $seal = crypto::sha256($seal_previous + '|' + $number + '|' + $day + '|'
                  + $journal + '|' + $seal_amount + '|' + $description);
              LET $written = array::map($lines, |$line| {{

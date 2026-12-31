@@ -537,6 +537,14 @@ async fn a_new_pair_after_migration_continues_both_existing_number_series() -> R
         .await?
         .check()?;
 
+    ledger::add_entry(
+        &world.ctx,
+        NewEntry {
+            day: Some("2027-01-01".into()),
+            ..hand("new year")
+        },
+    )
+    .await?;
     let written = ledger::add_entry(&world.ctx, hand("after migration")).await?;
     assert_eq!(written.number, "YEV-2026-000002");
     let rows = stored(&world.handle).await?;
@@ -780,5 +788,90 @@ async fn a_cut_after_one_mirror_leaves_the_repair_due() -> Result<()> {
     assert!(!xlarge_module_accounting::migrate(handle).await?);
     assert_eq!(stored(handle).await?.len(), 4);
     assert_eq!(completion(handle).await?, Some(1));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn late_documents_continue_both_ledgers_in_posting_order() -> Result<()> {
+    let world = ready().await?;
+    let december = || NewEntry {
+        day: Some("2026-12-31".into()),
+        ..hand("closing")
+    };
+    let january = || NewEntry {
+        day: Some("2027-01-01".into()),
+        ..hand("opening")
+    };
+    let ctx = &world.ctx;
+    ctx.db()
+        .set_clock(xlarge_platform::clock::Clock::fixed("2026-12-31T21:30:00Z").expect("instant"));
+    ledger::add_entry(ctx, december()).await?;
+    ledger::add_entry(ctx, january()).await?;
+    let late = ledger::add_entry(ctx, december()).await?;
+    assert_eq!(late.number, "YEV-2026-000002");
+    for _ in 0..3 {
+        let (a, b) = tokio::join!(
+            ledger::add_entry(ctx, january()),
+            ledger::add_entry(ctx, december())
+        );
+        a?;
+        b?;
+    }
+    let rows = stored(&world.handle).await?;
+    for kind in ["VUK", "TFRS_IFRS"] {
+        let mut numbers = rows
+            .iter()
+            .filter(|row| row.ledger == kind)
+            .map(|row| row.number.clone())
+            .collect::<Vec<_>>();
+        numbers.sort();
+        let mut expected = Vec::new();
+        for (year, count) in [(2026, 5), (2027, 4)] {
+            for n in 1..=count {
+                expected.push(format!("YEV-{year}-{n:06}"));
+            }
+        }
+        assert_eq!(numbers, expected);
+    }
+    for row in rows.iter().filter(|row| row.ledger == "VUK") {
+        assert_mirror(row, mirror_of(&rows, row));
+    }
+    let report = ledger::check_seal(
+        ctx,
+        xlarge_module_accounting::model::SealAsk {
+            journal: "general".into(),
+        },
+    )
+    .await?;
+    assert!(report.ok);
+    assert_eq!(report.checked, 9);
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_documents_check_the_mirror_chain_too() -> Result<()> {
+    let world = ready().await?;
+    let entry = ledger::add_entry(&world.ctx, hand("first")).await?;
+    world
+        .handle
+        .guarded(
+            "LET $lines = (SELECT VALUE lines FROM type::record('journal_entry', $entry))[0];
+         CREATE journal_entry SET ledger = 'TFRS_IFRS', number = 'YEV-2025-000007',
+             day = '2025-12-31', period = '2025-12', journal = 'general', source = 'manual',
+             description = 'Disconnected', lines = $lines, created_by = 'system',
+             seal_previous = string::repeat('a', 64), seal = string::repeat('b', 64);",
+        )
+        .bind("entry", entry.id)
+        .run()
+        .await?;
+    let report = ledger::check_seal(
+        &world.ctx,
+        xlarge_module_accounting::model::SealAsk {
+            journal: "general".into(),
+        },
+    )
+    .await?;
+    assert!(!report.ok);
+    assert_eq!(report.broken.as_deref(), Some("YEV-2025-000007"));
     Ok(())
 }

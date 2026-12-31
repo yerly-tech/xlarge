@@ -73,7 +73,7 @@ pub(super) async fn the_series(
         },
     )
     .await?;
-    let number_prefix = [prefix, year, "-"].concat();
+    let number_prefix = [current.prefix.as_str(), year, "-"].concat();
     let mut response = handle
         .conn()
         .query(
@@ -94,7 +94,7 @@ pub(super) async fn the_series(
         .filter_map(|number| number.strip_prefix(&number_prefix)?.parse::<i64>().ok())
         .max()
         .unwrap_or(0);
-    if current.period.as_str() < year || (current.period == year && current.next < highest) {
+    if highest > 0 && (current.period != year || current.next < highest) {
         series::advance_to_in_period(handle, &key, year, highest).await?;
     }
     Ok(key)
@@ -138,8 +138,8 @@ pub(super) async fn ensure_postable_in(
 /// Its checks are the database's; the ones here only say them sooner and on the
 /// right field. The answer remains the VUK id for existing callers.
 pub(crate) async fn write(handle: &Handle, by: &str, draft: Draft) -> Result<String> {
-    let entry = prepare(handle, by, draft).await?;
     let _one_at_a_time = series::hold(handle).await;
+    let entry = prepare(handle, by, draft).await?;
     let mut transaction = handle.guarded(entry.sql);
     for (key, value) in entry.binds {
         transaction = transaction.bind(key, value);
@@ -162,9 +162,9 @@ pub(crate) async fn write_together(
     first: Draft,
     second: Draft,
 ) -> Result<(String, String)> {
+    let _one_at_a_time = series::hold(handle).await;
     let first = prepare(handle, by, first).await?;
     let second = prepare(handle, by, second).await?;
-    let _one_at_a_time = series::hold(handle).await;
     let mut transaction = handle.guarded(first.sql);
     for (key, value) in first.binds {
         transaction = transaction.bind(key, value);
@@ -223,15 +223,17 @@ async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
     let mirror_take = series::taking(&mirror_key, &draft.day[..4], "mirror_number")?;
     let id = ids::new_id();
     let mirror_id = ids::new_id();
+    // The tail is the one seal no later entry cites. A date, a number
+    // and even a shared transaction timestamp can all sort out of order.
     let seal_amount = debit.normalize().to_string();
     let sql = format!(
             "{take}
-             LET $seal_previous = (SELECT VALUE seal FROM journal_entry
+             LET $links = (SELECT seal, seal_previous FROM journal_entry
                  WHERE journal = $journal
                    AND company = type::record('company', $company)
                    AND (ledger ?? 'VUK') = 'VUK'
-                   AND seal != NONE
-                 ORDER BY number DESC LIMIT 1)[0] ?? '';
+                   AND seal != NONE);
+             LET $seal_previous = array::complement($links.seal, $links.seal_previous)[0] ?? '';
              LET $seal = crypto::sha256($seal_previous + '|' + $number + '|' + $day + '|'
                  + $journal + '|' + $seal_amount + '|' + $description);
              LET $written = array::map($lines, |$line| {{
@@ -255,11 +257,11 @@ async fn prepare(handle: &Handle, by: &str, draft: Draft) -> Result<Prepared> {
                  document = $document ?? NONE, lines = $written, created_by = $by,
                  created_at = <datetime> $created_at, seal = $seal, seal_previous = $seal_previous;
              {mirror_take}
-             LET $mirror_seal_previous = (SELECT VALUE seal FROM journal_entry
+             LET $links = (SELECT seal, seal_previous FROM journal_entry
                  WHERE journal = $journal
                    AND company = type::record('company', $company)
-                   AND ledger = 'TFRS_IFRS' AND seal != NONE
-                 ORDER BY number DESC LIMIT 1)[0] ?? '';
+                   AND ledger = 'TFRS_IFRS' AND seal != NONE);
+             LET $mirror_seal_previous = array::complement($links.seal, $links.seal_previous)[0] ?? '';
              LET $mirror_seal = crypto::sha256($mirror_seal_previous + '|' + $mirror_number + '|'
                  + $day + '|' + $journal + '|' + $seal_amount + '|' + $description);
              LET $mirror_reverses = IF ($reverses ?? NONE) = NONE THEN NONE

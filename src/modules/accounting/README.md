@@ -30,7 +30,9 @@ the ledger's card on the management overview.
   workspace's currency, copied from the document's
   distribution. Each entry belongs to one journal: sales (`SAT-`), purchase
   (`ALS-`), bank (`BNK-`), cash (`NAK-`) or general (`YEV-`). Each journal
-  numbers its own entries, again each year. A posting chooses the journal
+  counts each document year separately within its company and ledger.
+  December entries posted in January continue December's count. Seals
+  follow posting order across years. A posting chooses the journal
   from the document's kind. An entry written by hand stays on the general
   journal. Schema 30 (spec 204) gives every entry a fixed ledger, `VUK` or
   `TFRS_IFRS`. The migration labels existing entries VUK and creates one linked

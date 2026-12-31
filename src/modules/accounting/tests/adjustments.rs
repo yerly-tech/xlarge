@@ -698,3 +698,45 @@ async fn a_raw_reversal_or_adjustment_without_its_links_is_refused() -> Result<(
     assert_eq!(stored(&world.handle).await?, before);
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_adjust_the_requested_year_only() -> Result<()> {
+    let world = ready().await?;
+    world
+        .owner
+        .db()
+        .set_clock(xlarge_platform::clock::Clock::fixed("2026-12-31T21:30:00Z").expect("instant"));
+    let base = base(&world).await?;
+    for (key, day, expected) in [
+        ("jan", "2027-01-01", "YEV-2027-000001"),
+        ("dec", "2026-12-31", "YEV-2026-000002"),
+        ("next", "2027-01-02", "YEV-2027-000002"),
+    ] {
+        let mut input = adjustment(&base, LedgerKind::VUK, key);
+        input.day = Some(day.into());
+        assert_eq!(
+            ledger::adjust(&world.accountant, input).await?.number,
+            expected
+        );
+    }
+    let mut december = adjustment(&base, LedgerKind::VUK, "dec-owner");
+    december.day = Some("2026-12-31".into());
+    let mut january = adjustment(&base, LedgerKind::VUK, "jan-accountant");
+    january.day = Some("2027-01-01".into());
+    let (late, opening) = tokio::join!(
+        ledger::adjust(&world.owner, december),
+        ledger::adjust(&world.accountant, january)
+    );
+    assert_eq!(late?.number, "YEV-2026-000003");
+    assert_eq!(opening?.number, "YEV-2027-000003");
+    let report = ledger::check_seal(
+        &world.accountant,
+        xlarge_module_accounting::model::SealAsk {
+            journal: "general".into(),
+        },
+    )
+    .await?;
+    assert!(report.ok);
+    assert_eq!(report.checked, 6);
+    Ok(())
+}
