@@ -1,0 +1,1 @@
+- Sellers see when they can retry a payment request by confirming a draft. Changing just the note leaves the request alone.

@@ -27,6 +27,13 @@ pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>
         {
             let code = if ctx.principal().portal.is_some() {
                 "payment.advance_stale"
+            } else if head.state != "draft"
+                || ctx.is_read_only("sales")
+                || head.advance_minor.is_none_or(|amount| amount <= 0)
+            {
+                "payment.advance_unavailable"
+            } else if ctx.is_read_only("payment") {
+                "payment.advance_payment_read_only"
             } else if ctx.is_read_only("invoice") {
                 "payment.advance_read_only"
             } else {
