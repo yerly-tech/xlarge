@@ -890,22 +890,21 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     // A debit note counts on its own series (`invoice.debit`, prefix DBT),
     // in the year of the day the person chose. A credit note still takes the
     // next number of the invoice's own series (spec 196).
-    let (letters, key, period) = if debit {
+    let (letters, key) = if debit {
         (
             String::from("DBT"),
             company::series_key("invoice.debit", &company),
-            on.chars().take(4).collect::<String>(),
         )
     } else {
         (
             crate::invoices::letters_of(&profile, &identity).to_string(),
             company::series_key(crate::invoices::series_of(&profile), &company),
-            series::period_at(series::Reset::Yearly, ctx.now(), ctx.timezone()),
         )
     };
     // The note as it is about to be written, held to the authority's rules
     // before it takes a number: this one is of its series and nobody's.
-    let year: String = period.chars().take(4).collect();
+    let period = on[..4].to_owned();
+    let year = &period;
     let about_to_be = Note {
         id: id.clone(),
         invoice: invoice.row.id.clone(),
@@ -940,6 +939,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
     crate::invoices::the_series(handle, &key).await?;
     let take = series::taking(&key, &period, "sequence")?;
     let _one_at_a_time = series::hold(handle).await;
+    crate::invoices::resume_numbering(handle, &key, &company, &period, &profile, debit).await?;
     let differences = match base_gross {
         Some(gross) => standing.closing_fx(
             payable,
@@ -1009,7 +1009,7 @@ async fn issue_note(ctx: &Ctx, input: NewNote, debit: bool) -> Result<Note> {
         .bind("base_withheld", base_withheld)
         .bind("id", id.clone())
         .bind("letters", letters)
-        .bind("year", period.chars().take(4).collect::<String>())
+        .bind("year", period)
         .bind("invoice", invoice.row.id.clone())
         .bind("partner", invoice.row.partner.clone())
         .bind("profile", profile)

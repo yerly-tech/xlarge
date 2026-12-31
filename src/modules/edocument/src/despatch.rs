@@ -749,6 +749,14 @@ async fn keep(
         // Held while the number is taken, the same way an invoice number is: the
         // in-memory engine can lose an update when two writers meet on the series.
         let _turn = series::hold(handle).await;
+        series::resume(handle, SERIES, year, async {
+            handle
+                .conn()
+                .query("SELECT VALUE number FROM edocument_despatch")
+                .await?
+                .check()
+        })
+        .await?;
         // Named in capitals so the tenant-boundary scan can see this is the SQL
         // `series::taking` returns, not a caller's text.
         #[allow(non_snake_case)]

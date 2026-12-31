@@ -283,10 +283,22 @@ pub async fn plan(ctx: &Ctx, input: NewJob) -> Result<JobRow> {
     let company = company::write_company(handle, None)?;
     let series_key = company::series_key(SERIES, &company);
     the_series(handle, &series_key).await?;
-    let period = series::period_now(handle, &series_key, ctx.timezone()).await?;
+    let period = day[..4].to_owned();
     let take = series::taking(&series_key, &period, "code")?;
     let id = ids::new_id();
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, &series_key, &period, async {
+        handle
+            .conn()
+            .query(
+                "SELECT VALUE code FROM service_job
+             WHERE company = type::record('company', $company)",
+            )
+            .bind(("company", company.clone()))
+            .await?
+            .check()
+    })
+    .await?;
     handle
         .guarded(format!(
             "{take}

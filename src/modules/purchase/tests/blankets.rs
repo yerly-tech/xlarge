@@ -586,3 +586,24 @@ async fn blanket_sets_the_price_and_the_remaining_drops() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_date_blankets() -> Result<()> {
+    let world = ready().await?;
+    world
+        .buyer
+        .db()
+        .set_clock(xlarge_platform::clock::Clock::fixed("2026-01-01T09:00:00Z").expect("instant"));
+    let draft = blankets::add(
+        &world.buyer,
+        NewBlanket {
+            partner: world.supplier.clone(),
+            from_on: "2025-12-31".into(),
+            to_on: "2027-01-01".into(),
+            currency: None,
+        },
+    )
+    .await?;
+    assert_eq!(draft.code, "CZV-2025-0001");
+    Ok(())
+}

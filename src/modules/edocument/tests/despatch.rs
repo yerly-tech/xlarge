@@ -429,3 +429,21 @@ async fn two_who_write_it_at_once_get_one_file() -> Result<()> {
     assert_eq!(next.number, "EIR2026000000002");
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_resume_the_shipping_year() -> Result<()> {
+    let world = ready().await?;
+    whole_seller(&world).await?;
+    let customer = company(&world, "Deniz Su", "1111111114").await?;
+    let id = shipped(&world, &customer).await?;
+    let first = despatch::file(&world.ctx, driven(&id)).await?;
+    assert_eq!(first.number, "EIR2026000000001");
+    xlarge_platform::series::advance_to_in_period(&world.handle, "edocument.despatch", "2027", 7)
+        .await?;
+    let other = shipped(&world, &customer).await?;
+    assert_eq!(
+        despatch::file(&world.ctx, driven(&other)).await?.number,
+        "EIR2026000000002"
+    );
+    Ok(())
+}

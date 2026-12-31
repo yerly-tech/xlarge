@@ -264,9 +264,17 @@ pub async fn add(ctx: &Ctx, input: NewBlanket) -> Result<Blanket> {
     let currency = orders::currency_named(handle, input.currency.as_deref(), &base).await?;
     the_series(handle).await?;
     let company = company::write_company(handle, None)?;
-    let period = series::period_now(handle, SERIES, ctx.timezone()).await?;
+    let period = from_on[..4].to_owned();
     let take = series::taking(SERIES, &period, "code")?;
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, SERIES, &period, async {
+        handle
+            .conn()
+            .query("SELECT VALUE code FROM purchase_blanket")
+            .await?
+            .check()
+    })
+    .await?;
     let id = ids::new_id();
     handle
         .guarded(format!(

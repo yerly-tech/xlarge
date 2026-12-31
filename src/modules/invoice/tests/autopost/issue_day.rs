@@ -216,3 +216,57 @@ async fn an_invoice_issued_before_this_keeps_the_days_it_was_printed_with() -> R
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_issue_in_the_scheduled_year() -> Result<()> {
+    let world = ready_in(Some("Europe/Istanbul".into()), "2026-12-30T09:00:00Z").await?;
+    let december = issue(&world, &draft(&world, Some(14)).await?).await?;
+    assert!(
+        december
+            .row
+            .number
+            .as_deref()
+            .expect("number")
+            .ends_with("2026000000001")
+    );
+    issue(&world, &draft(&world, Some(14)).await?).await?;
+    super::opt_in(&world, &world.customer).await?;
+    let pending = draft(&world, Some(14)).await?;
+    invoices::set_autopost(
+        &world.ctx,
+        Autopost {
+            id: pending.row.id.clone(),
+            version: pending.row.version,
+            auto_post: "at_date".into(),
+            post_on: Some("2026-12-31".into()),
+        },
+    )
+    .await?;
+    let manual = draft(&world, Some(14)).await?;
+    world.at("2026-12-31T21:10:00Z");
+    let january = issue(&world, &manual).await?;
+    assert!(
+        january
+            .row
+            .number
+            .as_deref()
+            .expect("number")
+            .ends_with("2027000000001")
+    );
+    // An earlier installation retained only the latest period.
+    world
+        .handle
+        .guarded("DELETE type::record('number_series', ['invoice.earsiv', '2026']);")
+        .run()
+        .await?;
+    assert_eq!(invoices::autopost_due(&world.ctx).await?, 1);
+    let late = invoices::get(&world.handle, &pending.row.id).await?;
+    assert!(
+        late.row
+            .number
+            .as_deref()
+            .expect("number")
+            .ends_with("2026000000003")
+    );
+    Ok(())
+}

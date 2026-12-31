@@ -208,8 +208,16 @@ pub async fn create(ctx: &Ctx, input: NewContract) -> Result<Contract> {
         None => None,
     };
     let id = ids::new_id();
-    let take = numbered(ctx, SERIES, "SZL-").await?;
+    let take = numbered(ctx, SERIES, "SZL-", &starts_on).await?;
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, SERIES, &starts_on[..4], async {
+        handle
+            .conn()
+            .query("SELECT VALUE number FROM contract")
+            .await?
+            .check()
+    })
+    .await?;
     handle
         .guarded(format!(
             "{take}

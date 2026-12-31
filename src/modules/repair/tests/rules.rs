@@ -801,3 +801,21 @@ fn partner_choices_match_the_form() {
         "all partner kinds are eligible"
     );
 }
+
+#[tokio::test]
+async fn late_documents_date_repairs() -> Result<()> {
+    let world = ready().await?;
+    let input = serde_json::from_value(json!({
+        "product": "PUMP",
+        "lot": "SN-1",
+        "partner": world.partner,
+        "description": "Leaks",
+        "plannedAt": "2025-12-31T14:00"
+    }))
+    .expect("order");
+    assert_eq!(
+        orders::open(&world.owner, input).await?.code,
+        "TMR-2025-0001"
+    );
+    Ok(())
+}

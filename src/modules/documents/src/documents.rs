@@ -254,9 +254,9 @@ async fn the_series(handle: &Handle, key: &str, prefix: &str) -> Result<()> {
     .map(|_| ())
 }
 
-pub(crate) async fn numbered(ctx: &Ctx, key: &str, prefix: &str) -> Result<String> {
+pub(crate) async fn numbered(ctx: &Ctx, key: &str, prefix: &str, day: &str) -> Result<String> {
     the_series(ctx.handle(), key, prefix).await?;
-    let period = series::period_at(series::Reset::Yearly, ctx.now(), ctx.timezone());
+    let period = day[..4].to_owned();
     series::taking(key, &period, "number")
 }
 
@@ -278,7 +278,7 @@ pub async fn register(ctx: &Ctx, input: NewDocument) -> Result<Document> {
         None => None,
     };
     let id = ids::new_id();
-    let take = numbered(ctx, SERIES, "DOK-").await?;
+    let take = numbered(ctx, SERIES, "DOK-", &ctx.today().to_string()).await?;
     let _one_at_a_time = series::hold(handle).await;
     handle
         .guarded(format!(

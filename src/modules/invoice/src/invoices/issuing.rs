@@ -122,12 +122,10 @@ pub(crate) async fn issue_checked<'a>(
     let key = company::series_key(series_of(profile), &company);
     the_series(handle, &key).await?;
     // The year of the number is the year of the issue day, read from one clock.
-    let period = match on {
-        Some(day) => day.chars().take(4).collect::<String>(),
-        None => series::period_at(series::Reset::Yearly, ctx.now(), ctx.timezone()),
-    };
+    let period = today[..4].to_owned();
     let take = series::taking(&key, &period, "sequence")?;
     let _one_at_a_time = series::hold(handle).await;
+    resume_numbering(handle, &key, &company, &period, profile, false).await?;
     let outbox = xlarge_platform::event::statement();
     // What the sale puts on the books in the workspace's currency, stored now
     // in its whole minor units so a later run reads the same: the gross at
@@ -207,7 +205,7 @@ pub(crate) async fn issue_checked<'a>(
         .bind("xl_open", open)
         .bind("xl_companies", companies)
         .bind("letters", letters)
-        .bind("year", period.chars().take(4).collect::<String>())
+        .bind("year", period)
         .bind("profile", profile.to_string())
         .bind("today", today)
         .bind("rate", rate.map(|rate| rate.to_string()))
@@ -614,6 +612,44 @@ async fn bank_rate(
             && chrono::NaiveDate::parse_from_str(&rate.day, "%Y-%m-%d")
                 .is_ok_and(|on| (day - on).num_days() <= BANK_DAYS_BACK)
     }))
+}
+
+/// Credits share the original profile's count. A debit uses its own,
+/// across profiles. Recover both from the printed year, even after a
+/// change to the seller's three letters.
+pub(crate) async fn resume_numbering(
+    handle: &Handle,
+    key: &str,
+    company: &str,
+    year: &str,
+    profile: &str,
+    debit: bool,
+) -> Result<()> {
+    let company = company::write_company(handle, Some(company))?;
+    let profiles = match series_of(profile) {
+        "invoice.efatura" => vec!["efatura", "ticari", "kamu"],
+        "invoice.export" => vec!["export"],
+        _ => vec!["earsiv"],
+    };
+    series::resume(handle, key, year, async {
+        handle
+            .conn()
+            .query(
+                "SELECT VALUE number FROM invoice
+                   WHERE company = type::record('company', $company) AND number != NONE
+                     AND !$debit AND profile IN $profiles;
+                 SELECT VALUE number FROM invoice_note
+                   WHERE company = type::record('company', $company)
+                     AND (($debit AND direction = 'debit') OR
+                          (!$debit AND direction = 'credit' AND profile IN $profiles));",
+            )
+            .bind(("company", company))
+            .bind(("debit", debit))
+            .bind(("profiles", profiles))
+            .await?
+            .check()
+    })
+    .await
 }
 
 /// An invoice's number is the law's sixteen characters (three letters, the

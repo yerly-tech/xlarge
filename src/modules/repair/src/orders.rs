@@ -415,8 +415,7 @@ pub async fn open(ctx: &Ctx, input: NewOrder) -> Result<OrderRow> {
     let planned_at = match tidy(input.planned_at) {
         Some(typed) => Some(
             xlarge_platform::clock::instant(&typed, ctx.timezone())
-                .ok_or_else(|| AppError::new("repair.bad_time").on_field("plannedAt"))?
-                .to_rfc3339(),
+                .ok_or_else(|| AppError::new("repair.bad_time").on_field("plannedAt"))?,
         ),
         None => None,
     };
@@ -431,10 +430,22 @@ pub async fn open(ctx: &Ctx, input: NewOrder) -> Result<OrderRow> {
     let company = xlarge_module_stock::published::company_of_shelf(handle, &shelf).await?;
     let company = company::write_company(handle, company.as_deref())?;
     the_series(handle).await?;
-    let period = series::period_now(handle, SERIES, ctx.timezone()).await?;
+    let period = series::period_at(
+        series::Reset::Yearly,
+        planned_at.unwrap_or_else(|| ctx.now()),
+        ctx.timezone(),
+    );
     let take = series::taking(SERIES, &period, "code")?;
     let id = ids::new_id();
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, SERIES, &period, async {
+        handle
+            .conn()
+            .query("SELECT VALUE code FROM repair_order")
+            .await?
+            .check()
+    })
+    .await?;
     handle
         .guarded(format!(
             "{take}
@@ -456,7 +467,7 @@ pub async fn open(ctx: &Ctx, input: NewOrder) -> Result<OrderRow> {
         .bind("priority", priority)
         .bind("reference", tidy(input.reference))
         .bind("description", input.description.trim())
-        .bind("planned_at", planned_at)
+        .bind("planned_at", planned_at.map(|at| at.to_rfc3339()))
         .bind("shelf", shelf)
         .bind("by", ctx.principal().user.clone())
         .run()

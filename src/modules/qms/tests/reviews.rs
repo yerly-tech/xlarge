@@ -228,3 +228,33 @@ async fn a_finalised_review_keeps_the_inputs_it_was_drafted_with() -> Result<()>
     assert_eq!(kept.inputs.complaints_open, 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_date_reviews() -> Result<()> {
+    let world = ready().await?;
+    let item = reviews::draft(
+        &world.owner,
+        NewReview {
+            title: "December".into(),
+            held_on: "2025-12-31".into(),
+        },
+    )
+    .await?;
+    assert_eq!(item.row.number, "MR-2025-0001");
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_documents_date_audits() -> Result<()> {
+    let world = ready().await?;
+    let item = audits::plan(
+        &world.owner,
+        NewAudit {
+            title: "December".into(),
+            planned_on: "2025-12-31".into(),
+        },
+    )
+    .await?;
+    assert_eq!(item.row.number, "AUD-2025-0001");
+    Ok(())
+}

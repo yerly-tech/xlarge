@@ -963,3 +963,15 @@ async fn a_failed_incident_link_rolls_back_the_work_order() -> Result<()> {
     assert_eq!(linked.actions[0].id, jobs[0]);
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_date_incidents_locally() -> Result<()> {
+    let world = ready().await?;
+    let mut report = a_near_miss(None);
+    report.occurred_at = "2025-12-31T20:30:00Z".into();
+    assert_eq!(
+        incidents::report(&world.staff, report).await?.listed.code,
+        "ISG-2025-0001"
+    );
+    Ok(())
+}

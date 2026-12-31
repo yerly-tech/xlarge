@@ -1431,3 +1431,15 @@ async fn erasure_refuses_a_missing_installed_report_table() -> Result<()> {
     assert_eq!(error.code, "erasure.missing_table");
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_date_inspections() -> Result<()> {
+    let world = ready().await?;
+    let mut input = planned(&world, &world.marmara, &world.lifting, None);
+    input.planned_on = "2025-12-31".into();
+    assert_eq!(
+        visits::plan(&world.owner, input).await?.row.code,
+        "INS-2025-0001"
+    );
+    Ok(())
+}

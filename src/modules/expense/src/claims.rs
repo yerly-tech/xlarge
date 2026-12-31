@@ -369,10 +369,22 @@ pub async fn create(ctx: &Ctx, input: NewClaim) -> Result<Claim> {
         .base_currency;
     let company = company::write_company(handle, None)?;
     let key = the_series(handle, &company).await?;
-    let at = series::period_now(handle, &key, ctx.timezone()).await?;
+    let at = period[..4].to_owned();
     let take = series::taking(&key, &at, "code")?;
     let id = ids::new_id();
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, &key, &at, async {
+        handle
+            .conn()
+            .query(
+                "SELECT VALUE code FROM expense_claim
+             WHERE company = type::record('company', $company)",
+            )
+            .bind(("company", company.clone()))
+            .await?
+            .check()
+    })
+    .await?;
     handle
         .guarded(format!(
             "{take}

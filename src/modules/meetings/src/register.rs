@@ -280,10 +280,18 @@ pub async fn create(ctx: &Ctx, input: NewMeeting) -> Result<Meeting> {
         return Err(AppError::new("meetings.ends_before_it_starts").on_field("endsAt"));
     }
     the_series(handle).await?;
-    let period = series::period_now(handle, SERIES, ctx.timezone()).await?;
+    let period = series::period_at(series::Reset::Yearly, start, ctx.timezone());
     let take = series::taking(SERIES, &period, "code")?;
     let id = xlarge_platform::ids::new_id();
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, SERIES, &period, async {
+        handle
+            .conn()
+            .query("SELECT VALUE code FROM meeting")
+            .await?
+            .check()
+    })
+    .await?;
     handle
         .guarded(format!(
             "{take}
@@ -335,10 +343,18 @@ pub(crate) async fn plan_for_deal(
         }
     }
     the_series(handle).await?;
-    let period = series::period_now(handle, SERIES, ctx.timezone()).await?;
+    let period = series::period_at(series::Reset::Yearly, start, ctx.timezone());
     let take = series::taking(SERIES, &period, "code")?;
     let id = xlarge_platform::ids::new_id();
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, SERIES, &period, async {
+        handle
+            .conn()
+            .query("SELECT VALUE code FROM meeting")
+            .await?
+            .check()
+    })
+    .await?;
     handle
         .guarded(format!(
             "{take}

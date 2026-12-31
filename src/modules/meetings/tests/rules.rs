@@ -709,3 +709,18 @@ async fn a_meeting_planned_from_a_deal_keeps_the_deal_and_the_guests_in_one_writ
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_date_meetings_locally() -> Result<()> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(Clock::fixed("2026-12-31T21:30:00Z").expect("instant"));
+    let handle = workspace(&db, "acme").await?;
+    let mia = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
+    let id = a_meeting(&mia, "Close", "2025-12-31T23:30").await?;
+    assert_eq!(
+        register::meeting(&mia, &id).await?.row.code,
+        "TOP-2025-0001"
+    );
+    Ok(())
+}

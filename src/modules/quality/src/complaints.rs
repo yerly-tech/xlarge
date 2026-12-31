@@ -153,7 +153,15 @@ pub async fn receive(ctx: &Ctx, input: NewComplaint) -> Result<Complaint> {
     let id = ids::new_id();
     let company = company::write_company(handle, None)?;
     let _one_at_a_time = series::hold(handle).await;
-    let take = numbered(handle, ctx.now(), ctx.timezone(), SERIES, "SK-").await?;
+    let take = numbered(handle, &received_on, SERIES, "SK-").await?;
+    series::resume(handle, SERIES, &received_on[..4], async {
+        handle
+            .conn()
+            .query("SELECT VALUE number FROM complaint")
+            .await?
+            .check()
+    })
+    .await?;
     handle
         .guarded(format!(
             "{take}

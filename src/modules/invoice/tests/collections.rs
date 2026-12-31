@@ -1780,3 +1780,22 @@ async fn a_supplier_return_earns_no_monthly_sales_or_commission() -> Result<()> 
     assert_eq!(row.commission, Some(d("20.00")));
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_date_return_forms_by_document() -> Result<()> {
+    let world = ready().await?;
+    let invoice = issued(&world.ctx, &world.customer, 30, &[("1", "100", "KDV20")]).await?;
+    let form = collections::start_return(
+        &world.ctx,
+        NewReturn {
+            id: invoice.row.id,
+            document_kind: "return_form".into(),
+            document_number: None,
+            document_on: "2025-12-31".into(),
+            note: None,
+        },
+    )
+    .await?;
+    assert_eq!(form.row.document_number, "IAF-2025-0001");
+    Ok(())
+}

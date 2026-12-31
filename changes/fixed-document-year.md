@@ -1,0 +1,1 @@
+- Each year or month keeps its own document numbers. A late December posting continues December’s count in each ledger. Journal seals follow posting order across years. Scheduled invoices keep their issue day.

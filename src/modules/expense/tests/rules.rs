@@ -1157,3 +1157,22 @@ async fn vat_currency_places_kwd() -> Result<()> {
 async fn vat_currency_places_try() -> Result<()> {
     vat_currency_places("TRY", "833.33", "166.67", "83.33").await
 }
+
+#[tokio::test]
+async fn late_documents_date_claims_by_month() -> Result<()> {
+    let world = ready().await?;
+    world
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2026-12-31T21:30:00Z").expect("instant"));
+    a_claim(&world.ada, "Travel").await?;
+    let late = claims::create(
+        &world.ada,
+        NewClaim {
+            title: "December".into(),
+            period: Some("2025-12".into()),
+        },
+    )
+    .await?;
+    assert_eq!(late.listed.row.code, "MSR-2025-0001");
+    Ok(())
+}

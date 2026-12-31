@@ -79,8 +79,7 @@ fn severity(given: Option<String>, fallback: &str) -> Result<String> {
 /// The SurrealQL that takes the next number of a yearly series into `$number`.
 pub(crate) async fn numbered(
     handle: &Handle,
-    now: chrono::DateTime<chrono::Utc>,
-    timezone: &str,
+    day: &str,
     key: &str,
     prefix: &str,
 ) -> Result<String> {
@@ -95,7 +94,7 @@ pub(crate) async fn numbered(
         },
     )
     .await?;
-    let period = series::period_at(series::Reset::Yearly, now, timezone);
+    let period = day[..4].to_owned();
     series::taking(key, &period, "number")
 }
 
@@ -289,8 +288,7 @@ pub async fn record_check(ctx: &Ctx, input: NewCheck) -> Result<Check> {
     } else {
         let take = numbered(
             handle,
-            ctx.now(),
-            ctx.timezone(),
+            &ctx.today().to_string(),
             NONCONFORMITY_SERIES,
             "UYG-",
         )
@@ -410,8 +408,7 @@ pub async fn open_nonconformity(ctx: &Ctx, input: NewNonconformity) -> Result<No
     let _one_at_a_time = series::hold(handle).await;
     let take = numbered(
         handle,
-        ctx.now(),
-        ctx.timezone(),
+        &ctx.today().to_string(),
         NONCONFORMITY_SERIES,
         "UYG-",
     )
@@ -633,8 +630,7 @@ pub async fn from_result(ctx: &Ctx, payload: &serde_json::Value) -> Result<()> {
     let _one_at_a_time = series::hold(handle).await;
     let take = numbered(
         handle,
-        ctx.now(),
-        ctx.timezone(),
+        &ctx.today().to_string(),
         NONCONFORMITY_SERIES,
         "UYG-",
     )
@@ -746,7 +742,15 @@ pub async fn report_incident(ctx: &Ctx, input: NewIncident) -> Result<Incident> 
     let id = ids::new_id();
     let company = company::write_company(handle, None)?;
     let _one_at_a_time = series::hold(handle).await;
-    let take = numbered(handle, ctx.now(), ctx.timezone(), INCIDENT_SERIES, "OLY-").await?;
+    let take = numbered(handle, &happened_on, INCIDENT_SERIES, "OLY-").await?;
+    series::resume(handle, INCIDENT_SERIES, &happened_on[..4], async {
+        handle
+            .conn()
+            .query("SELECT VALUE number FROM incident")
+            .await?
+            .check()
+    })
+    .await?;
     handle
         .guarded(format!(
             "{take}
@@ -808,8 +812,7 @@ pub async fn escalate(ctx: &Ctx, at: At) -> Result<Nonconformity> {
     let _one_at_a_time = series::hold(handle).await;
     let take = numbered(
         handle,
-        ctx.now(),
-        ctx.timezone(),
+        &ctx.today().to_string(),
         NONCONFORMITY_SERIES,
         "UYG-",
     )

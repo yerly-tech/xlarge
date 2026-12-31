@@ -3761,6 +3761,18 @@ async fn a_supplier_debit_note_is_dated_and_raises_what_is_open() -> Result<()> 
     assert_eq!(note.reason.as_deref(), Some("price difference"));
     let after = payments::shown(&world.handle, &invoice.id).await?.open;
     assert_eq!(after - before, d("120"));
+    let current = debit::issue(
+        &world.buyer,
+        NewDebit {
+            id: invoice.id.clone(),
+            day: "2026-01-01".into(),
+            net: d("1"),
+            vat: d("0"),
+            reason: None,
+        },
+    )
+    .await?;
+    assert_eq!(current.number, "DBT2026000000001");
     let second = debit::issue(
         &world.buyer,
         NewDebit {
@@ -3773,6 +3785,18 @@ async fn a_supplier_debit_note_is_dated_and_raises_what_is_open() -> Result<()> 
     )
     .await?;
     assert_eq!(second.number, "DBT2025000000002");
+    let next = debit::issue(
+        &world.buyer,
+        NewDebit {
+            id: invoice.id.clone(),
+            day: "2026-01-02".into(),
+            net: d("1"),
+            vat: d("0"),
+            reason: None,
+        },
+    )
+    .await?;
+    assert_eq!(next.number, "DBT2026000000002");
 
     let due = xlarge_platform::event::pending(&world.handle)
         .await?
@@ -3793,7 +3817,7 @@ async fn a_supplier_debit_note_is_dated_and_raises_what_is_open() -> Result<()> 
     xlarge_module_accounting::seed(&world.handle).await?;
     xlarge_module_accounting::posting::run(&world.buyer).await?;
     let open_after_posting = payments::shown(&world.handle, &invoice.id).await?.open;
-    assert_eq!(open_after_posting, after + d("1"));
+    assert_eq!(open_after_posting, after + d("3"));
     xlarge_module_accounting::posting::run(&world.buyer).await?;
     assert_eq!(
         payments::shown(&world.handle, &invoice.id).await?.open,

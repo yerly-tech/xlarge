@@ -6,7 +6,7 @@
 //! rows in a table to find the next one, which is right exactly until two
 //! people click at the same moment.
 //!
-//! Here the number is taken by one statement. Two callers arriving together get
+//! Here the number is taken in one transaction. Two callers arriving together get
 //! two numbers, in some order, and neither gets the other's.
 //!
 //! A write that must leave no hole takes its number in its own transaction:
@@ -213,7 +213,31 @@ pub async fn advance_to(handle: &Handle, key: &str, at_least: i64) -> Result<()>
     Ok(())
 }
 
-/// Move a resetting series to an existing period and count, never backwards.
+// The ordinary row keeps the latest count and the owner's formatting. Keep
+// each earlier count under an array id so a module key can never address it.
+// An @ in its unique key separates it from every valid public series key.
+// Even an earlier period touches the ordinary row so writers on different
+// servers conflict there before they can branch a journal seal chain.
+const PERIOD_COUNTER: &str = "
+    LET $series_row = (SELECT * FROM type::record('number_series', $series_key))[0];
+    IF $series_row = NONE { THROW '{\"code\":\"series.unknown\"}' };
+    LET $series_period = IF $series_follows_clock = true AND $series_period < $series_row.period
+        THEN $series_row.period ELSE $series_period END;
+    IF $series_period > $series_row.period AND $series_row.period != '' {
+        UPSERT type::record('number_series', [$series_key, $series_row.period])
+            SET key = $series_key + '@' + $series_row.period,
+                period = $series_row.period, next = $series_row.next;
+    };
+    IF $series_period < $series_row.period {
+        UPDATE $series_row.id SET next = next;
+    };
+    LET $series_id = IF $series_period < $series_row.period THEN
+        type::record('number_series', [$series_key, $series_period])
+        ELSE $series_row.id END;
+    LET $counter_key = IF $series_period < $series_row.period THEN
+        $series_key + '@' + $series_period ELSE $series_key END;";
+
+/// Raise the floor of one period without spending a number in another.
 /// A migration that copied already-numbered rows uses this before the next take.
 pub async fn advance_to_in_period(
     handle: &Handle,
@@ -222,19 +246,59 @@ pub async fn advance_to_in_period(
     at_least: i64,
 ) -> Result<()> {
     handle
-        .guarded(
-            "UPDATE type::record('number_series', $key)
-                 SET next = IF period < $period THEN $at_least
-                     ELSE IF period = $period AND next < $at_least THEN $at_least
-                     ELSE next END,
-                 period = IF period < $period THEN $period ELSE period END",
-        )
-        .bind("key", key)
-        .bind("period", period)
+        .guarded(format!(
+            "{PERIOD_COUNTER}
+             UPSERT $series_id SET key = $counter_key,
+                 next = IF period = $series_period AND next > $at_least THEN next ELSE $at_least END,
+                 period = $series_period;"
+        ))
+        .bind("series_key", key)
+        .bind("series_period", period)
         .bind("at_least", at_least)
         .run()
         .await?;
     Ok(())
+}
+
+/// Older workspaces kept only the newest count. On first use of a missing
+/// earlier period, recover the floor from the module's own numbered rows.
+/// Each query returns just the printed numbers sharing this series. The
+/// caller holds the series turn through recovery and the document write.
+pub async fn resume(
+    handle: &Handle,
+    key: &str,
+    period: &str,
+    printed: impl IntoFuture<Output = surrealdb::Result<surrealdb::IndexedResults>>,
+) -> Result<()> {
+    let series = get(handle, key)
+        .await?
+        .ok_or_else(|| AppError::not_found("series.unknown").with("series", key))?;
+    if series.period.as_str() <= period {
+        return Ok(());
+    }
+    if saved_count(handle, key, period).await?.is_some() {
+        return Ok(());
+    }
+    let mut rows = printed.await?;
+    let mut highest = 0;
+    for index in 0..rows.num_statements() {
+        let numbers: Vec<String> = rows.take(index)?;
+        for number in numbers {
+            // A normal code ends in YYYY-N. A fiscal number has three
+            // letters, four year digits and the sequence without separators.
+            let digits = if series.show_period {
+                number
+                    .rsplit_once('-')
+                    .and_then(|(head, tail)| head.ends_with(period).then_some(tail))
+            } else {
+                number.get(3..).and_then(|rest| rest.strip_prefix(period))
+            };
+            if let Some(count) = digits.and_then(|digits| digits.parse::<i64>().ok()) {
+                highest = highest.max(count);
+            }
+        }
+    }
+    advance_to_in_period(handle, key, period, highest).await
 }
 
 /// One series, or nothing.
@@ -255,7 +319,7 @@ pub async fn list(handle: &Handle) -> Result<Vec<Series>> {
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {FIELDS} FROM number_series ORDER BY key ASC"
+            "SELECT {FIELDS} FROM number_series WHERE key = record::id(id) ORDER BY key ASC"
         ))
         .await
         .map_err(AppError::from)?;
@@ -264,24 +328,19 @@ pub async fn list(handle: &Handle) -> Result<Vec<Series>> {
 
 /// Take the next number.
 ///
-/// One statement, so the count moves once per caller however many callers there
+/// One transaction, so the count moves once per caller however many callers there
 /// are. The period is decided by the caller's clock and the tenant's timezone,
 /// and the statement compares it with the period the row was last used in: the
 /// restart at the turn of a year happens inside the same write that takes the
 /// number, never in a separate read that another request could slip between.
 pub async fn next(handle: &Handle, key: &str, timezone: &str) -> Result<String> {
-    next_at(handle, key, timezone, Utc::now()).await
+    next_at(handle, key, timezone, handle.now()).await
 }
 
 /// Take the next number as a caller whose clock reads `now`.
 ///
-/// The period only ever moves forward. A caller that decided its period just
-/// before the turn of a year, and whose write lands just after another caller
-/// has already started the new one, takes the next number in the new period.
-/// Comparing for equality instead sent the series back a year: it handed out a
-/// number already printed on last January's first invoice, and the next caller
-/// restarted the new year a second time. Periods are written so that their text
-/// sorts in time order, which is what lets the comparison happen in the write.
+/// A clock-only caller arriving late follows the active period. Documents
+/// with a date use `taking` directly and keep the period they name.
 pub async fn next_at(
     handle: &Handle,
     key: &str,
@@ -307,6 +366,7 @@ pub async fn next_at(
     // here and one taken there are written by the same hand.
     let mut committed = handle
         .guarded(format!("{}\nRETURN $code;", taking(key, &period, "code")?))
+        .bind("series_follows_clock", true)
         .run()
         .await?;
     let code: Option<String> = committed.answer()?;
@@ -322,7 +382,9 @@ pub async fn next_at(
 ///
 /// The key and the period are written into the text, so both are held to the
 /// characters a key and a period are made of; the key is the caller's own
-/// constant and the period is `period_now`'s.
+/// constant and the period comes from the document or `period_now`.
+/// Only `next_at` binds `$series_follows_clock` to follow a later clock
+/// reading that committed first.
 pub fn taking(key: &str, period: &str, into: &str) -> Result<String> {
     let plain = |text: &str, extra: &[char]| {
         text.chars()
@@ -332,27 +394,25 @@ pub fn taking(key: &str, period: &str, into: &str) -> Result<String> {
         return Err(AppError::internal("series.bad_key").with("series", key));
     }
     Ok(format!(
-        "LET $series_row = (UPDATE type::record('number_series', '{key}') SET
-             next = IF '{period}' > period THEN 1 ELSE next + 1 END,
-             period = IF '{period}' > period THEN '{period}' ELSE period END
-             RETURN AFTER)[0];
-         IF $series_row = NONE {{
-             THROW '{{\"code\":\"series.unknown\",\"params\":{{\"series\":\"{key}\"}}}}'
-         }};
-         LET $series_count = <string> $series_row.next;
+        "LET $series_key = '{key}';
+         LET $series_period = '{period}';
+         {PERIOD_COUNTER}
+         LET $series_count = <string> (UPSERT $series_id SET key = $counter_key,
+             next = IF period = $series_period THEN (next ?? 0) + 1 ELSE 1 END,
+             period = $series_period RETURN VALUE next)[0];
          LET $series_digits = IF $series_row.padding > string::len($series_count)
              THEN string::repeat('0', $series_row.padding - string::len($series_count))
                   + $series_count
              ELSE $series_count END;
-         LET ${into} = IF $series_row.show_period AND $series_row.period != ''
-             THEN $series_row.prefix + $series_row.period + '-' + $series_digits
+         LET ${into} = IF $series_row.show_period AND $series_period != ''
+             THEN $series_row.prefix + $series_period + '-' + $series_digits
              ELSE $series_row.prefix + $series_digits END;"
     ))
 }
 
-/// The period a number taken now falls in, for `fn::series_take`.
+/// The period of the workspace clock for a document issued now.
 pub async fn period_now(handle: &Handle, key: &str, timezone: &str) -> Result<String> {
-    period_at_moment(handle, key, timezone, Utc::now()).await
+    period_at_moment(handle, key, timezone, handle.now()).await
 }
 
 async fn period_at_moment(
@@ -375,6 +435,29 @@ pub async fn hold(handle: &Handle) -> tokio::sync::MutexGuard<'_, ()> {
     handle.turn().lock().await
 }
 
+async fn saved_count(handle: &Handle, key: &str, period: &str) -> Result<Option<i64>> {
+    let mut saved = handle
+        .conn()
+        .query("SELECT VALUE next FROM type::record('number_series', [$key, $period])")
+        .bind(("key", key.to_owned()))
+        .bind(("period", period.to_owned()))
+        .await?;
+    Ok(saved.take(0)?)
+}
+
+impl Series {
+    async fn upcoming(&self, handle: &Handle, period: &str) -> Result<(i64, String)> {
+        let last = match period.cmp(&self.period) {
+            std::cmp::Ordering::Greater => 0,
+            std::cmp::Ordering::Equal => self.next,
+            std::cmp::Ordering::Less => saved_count(handle, &self.key, period)
+                .await?
+                .unwrap_or_default(),
+        };
+        Ok((last + 1, self.format(last + 1, period)))
+    }
+}
+
 /// What the next number would look like, without taking it.
 ///
 /// A person filling in a form wants to see the number they are about to get.
@@ -384,13 +467,8 @@ pub async fn preview(handle: &Handle, key: &str, timezone: &str) -> Result<Strin
     let series = get(handle, key)
         .await?
         .ok_or_else(|| AppError::not_found("series.unknown").with("series", key))?;
-    let period = series.reset()?.period_of(Utc::now(), timezone);
-    // The same rule as taking one: a period only moves forward.
-    if period > series.period {
-        Ok(series.format(1, &period))
-    } else {
-        Ok(series.format(series.next + 1, &series.period))
-    }
+    let period = series.reset()?.period_of(handle.now(), timezone);
+    Ok(series.upcoming(handle, &period).await?.1)
 }
 
 /// A series as the owner's screen shows it (spec 133): its shape, whether a
@@ -436,7 +514,7 @@ struct Kept {
 const KEPT: &str = "key, prefix, padding, reset, show_period, period, next, version, fixed";
 
 impl Kept {
-    fn shown(self, now: DateTime<Utc>, timezone: &str) -> Result<Shown> {
+    async fn shown(self, handle: &Handle, now: DateTime<Utc>, timezone: &str) -> Result<Shown> {
         let reset: Reset = self.reset.parse()?;
         let period = reset.period_of(now, timezone);
         let series = Series {
@@ -448,12 +526,7 @@ impl Kept {
             period: self.period.clone(),
             next: self.next,
         };
-        // The same rule as taking one: a period only moves forward.
-        let (next_count, next_number) = if period > self.period {
-            (1, series.format(1, &period))
-        } else {
-            (self.next + 1, series.format(self.next + 1, &self.period))
-        };
+        let (next_count, next_number) = series.upcoming(handle, &period).await?;
         let module = crate::entitlement::module_of(&self.key).to_string();
         let rest = self
             .key
@@ -485,15 +558,21 @@ pub async fn shown(
 ) -> Result<Vec<Shown>> {
     let mut response = handle
         .conn()
-        .query(format!("SELECT {KEPT} FROM number_series ORDER BY key ASC"))
+        .query(format!(
+            "SELECT {KEPT} FROM number_series WHERE key = record::id(id) ORDER BY key ASC"
+        ))
         .await
         .map_err(AppError::from)?;
     let kept: Vec<Kept> = response.take(0).map_err(AppError::from)?;
-    let now = Utc::now();
-    kept.into_iter()
+    let now = handle.now();
+    let mut result = Vec::new();
+    for row in kept
+        .into_iter()
         .filter(|row| has(crate::entitlement::module_of(&row.key)))
-        .map(|row| row.shown(now, timezone))
-        .collect()
+    {
+        result.push(row.shown(handle, now, timezone).await?);
+    }
+    Ok(result)
 }
 
 /// One series as the owner's screen shows it, or nothing.
@@ -507,7 +586,10 @@ pub async fn shown_one(handle: &Handle, key: &str, timezone: &str) -> Result<Opt
         .await
         .map_err(AppError::from)?;
     let kept: Option<Kept> = response.take(0).map_err(AppError::from)?;
-    kept.map(|row| row.shown(Utc::now(), timezone)).transpose()
+    match kept {
+        Some(row) => Ok(Some(row.shown(handle, handle.now(), timezone).await?)),
+        None => Ok(None),
+    }
 }
 
 /// What the owner changes of a series (spec 133).
@@ -542,7 +624,7 @@ const NEVER_BACK: &str = "{\"code\":\"series.never_back\",\"field\":\"nextCount\
 /// the screen.
 pub async fn change(handle: &Handle, timezone: &str, changing: Changing) -> Result<Shown> {
     let key = changing.id.trim().to_string();
-    let now = Utc::now();
+    let now = handle.now();
     let kept = shown_one(handle, &key, timezone)
         .await?
         .ok_or_else(|| AppError::not_found("series.unknown").with("series", &key))?;
@@ -585,13 +667,18 @@ pub async fn change(handle: &Handle, timezone: &str, changing: Changing) -> Resu
         .guarded(format!(
             "LET $row = (SELECT next, period FROM ONLY type::record('number_series', $key));
              IF $row = NONE {{ THROW '{STALE}' }};
-             LET $last = IF $period > $row.period THEN 0 ELSE $row.next END;
+             LET $last = IF $period > $row.period THEN 0
+                 ELSE IF $period = $row.period THEN $row.next
+                 ELSE (SELECT VALUE next FROM type::record('number_series', [$key,$period]))[0] ?? 0 END;
              IF $after >= 0 AND $after < $last {{ THROW '{NEVER_BACK}' }};
-             LET $raised = $after > $last;
+             IF $after > $last {{
+                 LET $series_key = $key;
+                 LET $series_period = $period;
+                 {PERIOD_COUNTER}
+                 UPSERT $series_id SET key = $counter_key, next = $after, period = $period;
+             }};
              LET $done = (UPDATE type::record('number_series', $key) SET
                  prefix = $prefix, padding = $padding,
-                 next = IF $raised THEN $after ELSE next END,
-                 period = IF $raised AND $period > period THEN $period ELSE period END,
                  version = version + 1
                  WHERE version = $version RETURN VALUE id);
              IF array::len($done) = 0 {{ THROW '{STALE}' }};"

@@ -1296,3 +1296,12 @@ async fn a_completion_that_stopped_after_the_put_back_does_not_return_twice() ->
     assert_eq!(on_the_shelf(&world.handle, "FILTER").await?, d("2"));
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_date_service_visits() -> Result<()> {
+    let world = ready().await?;
+    let mut input = a_job(&world, None);
+    input.planned_at = "2025-12-31T14:00".into();
+    assert_eq!(jobs::plan(&world.owner, input).await?.code, "SRV-2025-0001");
+    Ok(())
+}

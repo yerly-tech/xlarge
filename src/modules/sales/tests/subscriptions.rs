@@ -625,3 +625,14 @@ async fn two_changes_at_one_version_keep_one_and_refuse_the_other() -> Result<()
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_date_each_renewal_by_period() -> Result<()> {
+    let world = ready().await?;
+    let draft = subscriptions::create(&world.ctx, new_one(&world, "monthly", "2025-12-31")).await?;
+    let active = subscriptions::activate(&world.ctx, at(&draft)).await?;
+    let first = subscriptions::write_now(&world.ctx, ById { id: active.row.id }).await?;
+    assert_eq!(first.orders[0].code, "SIP-2025-0001");
+    assert_eq!(draft.row.code, "ABO-2025-0001");
+    Ok(())
+}

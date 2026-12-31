@@ -1071,3 +1071,39 @@ async fn an_open_escalation_keeps_the_incidents_company() -> Result<()> {
     assert_eq!(companies, ["south"]);
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_date_complaints_when_received() -> Result<()> {
+    let world = ready().await?;
+    let item = complaints::receive(
+        &world.operator,
+        NewComplaint {
+            partner: None,
+            customer_name: Some("Walk-in".into()),
+            title: "Price".into(),
+            description: None,
+            about: None,
+            received_on: Some("2025-12-31".into()),
+        },
+    )
+    .await?;
+    assert_eq!(item.row.number, "SK-2025-0001");
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_documents_date_incidents_when_they_happen() -> Result<()> {
+    let world = ready().await?;
+    let item = issues::report_incident(
+        &world.operator,
+        NewIncident {
+            title: "Door".into(),
+            description: None,
+            severity: None,
+            happened_on: Some("2025-12-31".into()),
+        },
+    )
+    .await?;
+    assert_eq!(item.row.number, "OLY-2025-0001");
+    Ok(())
+}

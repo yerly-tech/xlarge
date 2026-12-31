@@ -150,6 +150,18 @@ pub async fn issue(ctx: &Ctx, input: NewDebit) -> Result<DebitNote> {
     let year: String = day.chars().take(4).collect();
     let take = series::taking(&key, &year, "sequence")?;
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, &key, &year, async {
+        handle
+            .conn()
+            .query(
+                "SELECT VALUE number FROM purchase_debit_note
+             WHERE company = type::record('company', $company)",
+            )
+            .bind(("company", company.clone()))
+            .await?
+            .check()
+    })
+    .await?;
     let id = ids::new_id();
     let books = books::statement();
     handle

@@ -2658,3 +2658,16 @@ async fn an_order_cancelled_while_it_ships_has_no_note() -> Result<()> {
     assert!(note.code.ends_with("0001"), "{}", note.code);
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_keep_the_shipping_year() -> Result<()> {
+    let world = ready().await?;
+    let ctx = invoiced(&world).await?;
+    let note = a_note(&world).await?;
+    world
+        ._db
+        .set_clock(Clock::fixed("2026-12-31T21:30:00Z").expect("instant"));
+    let first = despatch::download(&ctx, &note.id).await?;
+    assert_eq!(first["printed"]["filename"], "EIR2026000000001.xml");
+    Ok(())
+}

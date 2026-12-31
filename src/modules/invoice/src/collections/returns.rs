@@ -155,6 +155,7 @@ pub async fn start_return(ctx: &Ctx, input: NewReturn) -> Result<Return> {
                     created_by = type::record('app_user', $by);
                 UPDATE type::record('invoice', $invoice) SET version = version + 1 WHERE {READ_IN};"
     );
+    let _one_at_a_time = series::hold(handle).await;
     let statement = match (kind.as_str(), series_of(&kind)) {
         ("return_invoice", _) => {
             let given = tidy(input.document_number)
@@ -184,13 +185,21 @@ pub async fn start_return(ctx: &Ctx, input: NewReturn) -> Result<Return> {
                 },
             )
             .await?;
-            let period = series::period_at(series::Reset::Yearly, ctx.now(), ctx.timezone());
+            let period = document_on[..4].to_owned();
+            series::resume(handle, key, &period, async {
+                handle
+                    .conn()
+                    .query("SELECT VALUE number FROM invoice_return WHERE kind = $kind")
+                    .bind(("kind", kind.clone()))
+                    .await?
+                    .check()
+            })
+            .await?;
             let take = series::taking(key, &period, "number")?;
             handle.guarded(format!("{take} {body}"))
         }
         _ => return Err(AppError::new("invoice.no_such_document_kind").on_field("documentKind")),
     };
-    let _one_at_a_time = series::hold(handle).await;
     statement
         .bind("xl_open", open)
         .bind("xl_companies", companies)

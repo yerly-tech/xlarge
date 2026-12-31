@@ -548,3 +548,80 @@ async fn a_series_declaration_that_collides_is_made_again() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn late_documents_keep_each_months_count() -> Result<()> {
+    let handle = ready().await?;
+    series::ensure(
+        &handle,
+        NewSeries {
+            reset: Reset::Monthly,
+            ..invoices()
+        },
+    )
+    .await?;
+    for (period, expected) in [
+        ("2026-12", "INV-2026-12-000001"),
+        ("2027-01", "INV-2027-01-000001"),
+        ("2026-12", "INV-2026-12-000002"),
+        ("2027-01", "INV-2027-01-000002"),
+        ("2026-11", "INV-2026-11-000009"),
+    ] {
+        series::advance_to_in_period(&handle, "invoice", "2026-11", 8).await?;
+        let take = series::taking("invoice", period, "code")?;
+        let mut done = handle
+            .guarded(format!("{take} RETURN $code;"))
+            .run()
+            .await?;
+        let number = done.answer::<Option<String>>()?.expect("number");
+        assert_eq!(number, expected);
+    }
+    assert_eq!(series::list(&handle).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_documents_share_the_workspace_clock_with_the_preview() -> Result<()> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(xlarge_platform::clock::Clock::fixed("2031-12-31T21:01:00Z").expect("instant"));
+    let handle = db.tenant(&TenantId::parse("acme")?).await?;
+    identity::migrate(&handle).await?;
+    series::ensure(&handle, invoices()).await?;
+    let zone = "Europe/Istanbul";
+    assert_eq!(series::period_now(&handle, "invoice", zone).await?, "2032");
+    assert_eq!(
+        series::preview(&handle, "invoice", zone).await?,
+        "INV-2032-000001"
+    );
+    assert_eq!(
+        series::next(&handle, "invoice", zone).await?,
+        "INV-2032-000001"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn late_documents_preview_and_raise_the_workspace_period() -> Result<()> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(xlarge_platform::clock::Clock::fixed("2026-12-31T20:55:00Z").expect("instant"));
+    let handle = db.tenant(&TenantId::parse("acme")?).await?;
+    identity::migrate(&handle).await?;
+    series::ensure(&handle, invoices()).await?;
+    series::advance_to_in_period(&handle, "invoice", "2026", 4).await?;
+    series::advance_to_in_period(&handle, "invoice", "2027", 9).await?;
+    let zone = "Europe/Istanbul";
+    assert_eq!(
+        series::preview(&handle, "invoice", zone).await?,
+        "INV-2026-000005"
+    );
+    let raised = series::change(&handle, zone, change(None, None, Some(7), 1)).await?;
+    assert_eq!(raised.next_number, "INV-2026-000007");
+    db.set_clock(xlarge_platform::clock::Clock::fixed("2026-12-31T21:00:00Z").expect("midnight"));
+    assert_eq!(
+        series::preview(&handle, "invoice", zone).await?,
+        "INV-2027-000010"
+    );
+    Ok(())
+}

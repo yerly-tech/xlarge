@@ -365,10 +365,18 @@ pub async fn report(ctx: &Ctx, input: Reporting) -> Result<Incident> {
     let hurt_employee = a_card(handle, input.hurt_employee).await?;
     let photo = a_photo(handle, input.photo).await?;
     the_series(handle).await?;
-    let period = series::period_now(handle, SERIES, ctx.timezone()).await?;
+    let period = series::period_at(series::Reset::Yearly, occurred_at, ctx.timezone());
     let take = series::taking(SERIES, &period, "code")?;
     let id = ids::new_id();
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, SERIES, &period, async {
+        handle
+            .conn()
+            .query("SELECT VALUE code FROM ohs_incident")
+            .await?
+            .check()
+    })
+    .await?;
     handle
         .guarded(format!(
             "{take}

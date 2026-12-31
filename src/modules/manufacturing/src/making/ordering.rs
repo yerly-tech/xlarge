@@ -511,10 +511,23 @@ pub async fn make(ctx: &Ctx, input: NewOrder) -> Result<OrderRow> {
     };
     let series_key = company::series_key(SERIES, &company_id);
     the_series(handle, &series_key).await?;
-    let period = series::period_now(handle, &series_key, ctx.timezone()).await?;
+    let planned_on = a_day(input.planned_on, "plannedOn")?;
+    let period = planned_on.as_deref().unwrap_or(&ctx.today().to_string())[..4].to_owned();
     let take = series::taking(&series_key, &period, "code")?;
     let id = ids::new_id();
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, &series_key, &period, async {
+        handle
+            .conn()
+            .query(
+                "SELECT VALUE code FROM mfg_order
+             WHERE company = type::record('company', $company)",
+            )
+            .bind(("company", company_id.clone()))
+            .await?
+            .check()
+    })
+    .await?;
     handle
         .guarded(format!(
             "{take}
@@ -530,7 +543,7 @@ pub async fn make(ctx: &Ctx, input: NewOrder) -> Result<OrderRow> {
         .bind("product", &bill.product)
         .bind("sku", &bill.sku)
         .bind("qty", input.qty.to_string())
-        .bind("planned_on", a_day(input.planned_on, "plannedOn")?)
+        .bind("planned_on", planned_on)
         .bind("shelf", shelf)
         .bind("note", tidy(input.note))
         .run()

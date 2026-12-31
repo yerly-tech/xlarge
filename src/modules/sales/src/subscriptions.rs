@@ -300,9 +300,17 @@ pub async fn create(ctx: &Ctx, input: NewSubscription) -> Result<Subscription> {
     };
     the_series(handle).await?;
     let company = company::write_company(handle, None)?;
-    let period_key = series::period_now(handle, SERIES, ctx.timezone()).await?;
+    let period_key = start_on[..4].to_owned();
     let take = series::taking(SERIES, &period_key, "code")?;
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, SERIES, &period_key, async {
+        handle
+            .conn()
+            .query("SELECT VALUE code FROM sales_subscription")
+            .await?
+            .check()
+    })
+    .await?;
     let id = ids::new_id();
     handle
         .guarded(format!(
@@ -452,9 +460,21 @@ async fn write_next(ctx: &Ctx, found: &SubscriptionRow) -> Result<Option<String>
     // working in another. A company this request cannot see is refused.
     let company = company::write_company(handle, Some(&found.company))?;
     let key = crate::orders::the_series(handle, &company).await?;
-    let period_key = series::period_now(handle, &key, ctx.timezone()).await?;
+    let period_key = period_on[..4].to_owned();
     let take = series::taking(&key, &period_key, "code")?;
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, &key, &period_key, async {
+        handle
+            .conn()
+            .query(
+                "SELECT VALUE code FROM sales_order
+             WHERE company = type::record('company', $company)",
+            )
+            .bind(("company", company.clone()))
+            .await?
+            .check()
+    })
+    .await?;
     let id = ids::new_id();
     handle
         .guarded(format!(

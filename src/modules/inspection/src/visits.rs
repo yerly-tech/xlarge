@@ -304,10 +304,18 @@ pub async fn plan(ctx: &Ctx, input: NewInspection) -> Result<Inspection> {
     }
     let inspector = inspector_for(handle, input.inspector, &scheme, &region).await?;
     the_series(handle).await?;
-    let period = series::period_now(handle, SERIES, ctx.timezone()).await?;
+    let period = planned_on[..4].to_owned();
     let take = series::taking(SERIES, &period, "code")?;
     let id = ids::new_id();
     let _hold = series::hold(handle).await;
+    series::resume(handle, SERIES, &period, async {
+        handle
+            .conn()
+            .query("SELECT VALUE code FROM inspection; SELECT VALUE number FROM inspection_report")
+            .await?
+            .check()
+    })
+    .await?;
     handle
         .guarded(format!(
             "{take}

@@ -185,7 +185,7 @@ fn present(stored: Stored, actions: Vec<ReviewActionRow>) -> Review {
     }
 }
 
-async fn numbered(ctx: &Ctx) -> Result<String> {
+async fn numbered(ctx: &Ctx, day: &str) -> Result<String> {
     series::ensure(
         ctx.handle(),
         series::NewSeries {
@@ -197,7 +197,7 @@ async fn numbered(ctx: &Ctx) -> Result<String> {
         },
     )
     .await?;
-    let period = series::period_at(series::Reset::Yearly, ctx.now(), ctx.timezone());
+    let period = day[..4].to_owned();
     series::taking(SERIES, &period, "number")
 }
 
@@ -296,8 +296,16 @@ pub async fn draft(ctx: &Ctx, input: NewReview) -> Result<Review> {
     let held_on = day(&input.held_on)?;
     let complaints = xlarge_module_quality::published::complaints_now(ctx.handle()).await?;
     let id = ids::new_id();
-    let take = numbered(ctx).await?;
+    let take = numbered(ctx, &held_on).await?;
     let _one_at_a_time = series::hold(ctx.handle()).await;
+    series::resume(ctx.handle(), SERIES, &held_on[..4], async {
+        ctx.handle()
+            .conn()
+            .query("SELECT VALUE number FROM management_review")
+            .await?
+            .check()
+    })
+    .await?;
     ctx.handle()
         .guarded(format!(
             "LET $audits_open = array::len(SELECT VALUE id FROM internal_audit WHERE state != 'closed');

@@ -565,12 +565,16 @@ async fn a_debit_note_is_dated_and_numbered_on_its_own() -> Result<()> {
     assert_eq!(note.issued_on, "2025-12-15");
     assert_eq!(note.origin_note.as_deref(), Some(issued_credit.id.as_str()));
     assert!(note.origin_note.is_some());
+    let current = notes::debit_note(&world.ctx, credit(&invoice.row.id, "1")).await?;
+    assert_eq!(current.number, "DBT2026000000001");
 
     let mut again = credit(&invoice.row.id, "1");
     again.day = Some("2025-12-20".into());
     let second = notes::debit_note(&world.ctx, again).await?;
     assert_eq!(second.number, "DBT2025000000002");
     assert!(second.origin_note.is_none());
+    let next_current = notes::debit_note(&world.ctx, credit(&invoice.row.id, "1")).await?;
+    assert_eq!(next_current.number, "DBT2026000000002");
 
     let mut bad_day = credit(&invoice.row.id, "1");
     bad_day.day = Some("tomorrow".into());

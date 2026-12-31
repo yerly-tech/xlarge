@@ -115,17 +115,27 @@ async fn the_series(handle: &Handle) -> Result<()> {
     .map(|_| ())
 }
 
-async fn number_of(ctx: &Ctx, id: &str) -> Result<String> {
+async fn number_of(ctx: &Ctx, id: &str, shipped_on: &str) -> Result<String> {
     let handle = ctx.handle();
     let letters = letters_of(ctx).await?;
     the_series(handle).await?;
-    let period = series::period_at(series::Reset::Yearly, ctx.now(), ctx.timezone());
-    let year: String = period.chars().take(4).collect();
+    let period = shipped_on
+        .get(..4)
+        .ok_or_else(|| AppError::internal("stock.despatch_number"))?
+        .to_owned();
     let take = series::taking(SERIES, &period, "sequence")?;
     // One writer at a time, and the read is inside the same transaction as
     // the take: a second download finds the number the first one stored and
     // takes none.
     let _one_at_a_time = series::hold(handle).await;
+    series::resume(handle, SERIES, &period, async {
+        handle
+            .conn()
+            .query("SELECT VALUE number FROM stock_despatch_file")
+            .await?
+            .check()
+    })
+    .await?;
     let mut committed = handle
         .guarded(format!(
             "LET $had = (SELECT VALUE number FROM type::record('stock_despatch_file', $id))[0];
@@ -140,7 +150,7 @@ async fn number_of(ctx: &Ctx, id: &str) -> Result<String> {
         ))
         .bind("id", id.to_string())
         .bind("letters", letters)
-        .bind("year", year)
+        .bind("year", period)
         .run()
         .await?;
     committed
@@ -189,7 +199,7 @@ pub async fn download(ctx: &Ctx, id: &str) -> Result<serde_json::Value> {
         return Err(AppError::new("stock.despatch_needs_lines").on_field("lines"));
     }
     let seller = stored_seller(ctx).await?;
-    let number = number_of(ctx, &note.id).await?;
+    let number = number_of(ctx, &note.id, &note.shipped_on).await?;
     let xml = document(&note, &seller, &number);
     Ok(serde_json::json!({
         "rows": note.lines,

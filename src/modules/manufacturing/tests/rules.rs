@@ -3354,3 +3354,16 @@ fn step_choices_accept_digits_from_a_select() {
         );
     }
 }
+
+#[tokio::test]
+async fn late_documents_date_manufacturing_orders() -> Result<()> {
+    let world = ready().await?;
+    let input =
+        serde_json::from_value(json!({"bill":world.bill.id,"qty":"20","plannedOn":"2025-12-31"}))
+            .expect("order");
+    assert_eq!(
+        making::make(&world.owner, input).await?.code,
+        "URT-2025-0001"
+    );
+    Ok(())
+}
