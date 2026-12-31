@@ -374,7 +374,7 @@
 "accounting.field.until" = "Until"
 "accounting.field.granted_by" = "Granted by"
 "accounting.example.person" = "owner@example.com"
-"accounting.example.until" = "2026-12-31"
+"accounting.example.until" = "2030-12-31"
 "accounting.example.journal" = "general"
 "accounting.bad_journal" = "Name one of the five journals: sales, purchase, bank, cash or general."
 "accounting.the_owner_grants" = "Only the owner grants a lock exception."
