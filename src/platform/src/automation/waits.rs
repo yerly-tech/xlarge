@@ -41,13 +41,14 @@ pub(super) async fn remember_wait(
         .query(
             "CREATE automation_wait SET
                  model = $model, record_id = $id, before_json = $before,
-                 after_json = $after, at = $at",
+                 after_json = $after, at = $at, asked_by = $asked_by",
         )
         .bind(("model", model.to_string()))
         .bind(("id", id.to_string()))
         .bind(("before", before_json))
         .bind(("after", after_json))
         .bind(("at", ctx.now()))
+        .bind(("asked_by", ctx.set_going_by()))
         .await
         .and_then(|response| response.check())
         .map_err(AppError::from)?;
@@ -62,12 +63,14 @@ pub(super) async fn drain_waits(registry: &Registry, ctx: &Ctx) -> Result<()> {
         record_id: String,
         before_json: Option<String>,
         after_json: String,
+        asked_by: Vec<String>,
     }
     let mut response = ctx
         .handle()
         .conn()
         .query(
-            "SELECT record::id(id) AS id, model, record_id, before_json, after_json
+            "SELECT record::id(id) AS id, model, record_id, before_json, after_json,
+                    asked_by ?? [] AS asked_by
              FROM automation_wait ORDER BY at ASC LIMIT 50",
         )
         .await
@@ -91,6 +94,8 @@ pub(super) async fn drain_waits(registry: &Registry, ctx: &Ctx) -> Result<()> {
             delete_wait(ctx, &row.id).await?;
             continue;
         };
+        // The pass is the machine's; the write it finishes was not.
+        let ctx = &ctx.also_asked_by(row.asked_by);
         if let Err(err) = Box::pin(after_write(
             registry,
             ctx,

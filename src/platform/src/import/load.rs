@@ -86,6 +86,9 @@ pub async fn step(ctx: &Ctx, input: Continuing) -> Result<Job> {
     if waiting.is_empty() {
         return finish(ctx, &input.id).await;
     }
+    // The rows are asked for by whoever started the job, however long ago and
+    // whoever carries it on, and then by whoever asked for this step.
+    let rows_ctx = ctx.also_asked_by(job_row.asked_by.iter().cloned());
     crate::schema::importing(handle, async {
         for n in waiting {
             // Claimed on the row's own key: a second person carrying the same job
@@ -95,7 +98,7 @@ pub async fn step(ctx: &Ctx, input: Continuing) -> Result<Job> {
             }
             let outcome = match by_number.get(&n) {
                 Some(cells) => match row_input(cells, &mapping, &target, sheet.delimiter) {
-                    Ok(row) => registry.dispatch(ctx, &target.action, row).await,
+                    Ok(row) => registry.dispatch(&rows_ctx, &target.action, row).await,
                     Err(why) => Err(why),
                 },
                 None => Err(AppError::new("imports.row_gone")),

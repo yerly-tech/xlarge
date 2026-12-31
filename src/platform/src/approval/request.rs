@@ -167,6 +167,7 @@ pub(super) async fn checked(
         "input": asking.input,
         "reviewed": crate::review::seen(asking.action),
         "steps": steps,
+        "asked_before": ctx.askers(),
     });
     Ok((id, row))
 }
@@ -245,6 +246,41 @@ pub struct ApprovedWrite {
     /// What the asker's card showed, when an assistant's card asked
     /// (`crate::review`): the approved write is held to it as the press was.
     pub reviewed: Option<String>,
+    /// Everybody who had a hand in asking for it, the first to ask first and
+    /// the request's own asker last.
+    pub asked_by: Vec<String>,
+}
+
+/// Everybody who asked for a request, as ids: whoever asked for what it came
+/// out of, then its own asker.
+const ASKED_BY: &str = "array::distinct(array::append(asked_before ?? [], requested_by))
+     .map(|$one| record::id($one)) AS asked_by";
+
+/// Who asked for the work an approved request ran inside its decision. Empty
+/// for a write gated as itself, which the registry runs and names them on.
+pub(crate) async fn asked_for_the_effect(handle: &Handle, request: &str) -> Result<Vec<String>> {
+    let mut response = handle
+        .conn()
+        .query(format!(
+            "SELECT subject, action, {ASKED_BY} FROM type::record('approval_request', $request)"
+        ))
+        .bind(("request", request.to_string()))
+        .await
+        .map_err(AppError::from)?;
+    let found: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
+    Ok(found
+        .first()
+        .filter(|row| {
+            gated_write(row["subject"].as_str().unwrap_or_default()) != row["action"].as_str()
+        })
+        .map(|row| ids_in(&row["asked_by"]))
+        .unwrap_or_default())
+}
+
+fn ids_in(list: &serde_json::Value) -> Vec<String> {
+    let ids = list.as_array().into_iter().flatten();
+    ids.filter_map(|id| id.as_str().map(str::to_string))
+        .collect()
 }
 
 /// The write an approved request gates as itself, and what it was asked
@@ -253,11 +289,12 @@ pub struct ApprovedWrite {
 pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<ApprovedWrite>> {
     let mut response = handle
         .conn()
-        .query(
-            "SELECT subject, action, input, reviewed, record::id(company ?? company:the) AS company
+        .query(format!(
+            "SELECT subject, action, input, reviewed, {ASKED_BY},
+                    record::id(company ?? company:the) AS company
              FROM type::record('approval_request', $request)
-             WHERE state = 'approved' AND ran = NONE",
-        )
+             WHERE state = 'approved' AND ran = NONE"
+        ))
         .bind(("request", request.to_string()))
         .await
         .map_err(AppError::from)?;
@@ -271,6 +308,7 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
             action: action.to_string(),
             input: row["input"].clone(),
             reviewed: row["reviewed"].as_str().map(str::to_string),
+            asked_by: ids_in(&row["asked_by"]),
         })
     }))
 }
@@ -334,7 +372,7 @@ pub(crate) async fn asked_again(handle: &Handle, request: &str) -> Result<String
                  subject = $old.subject, about = $old.about, transition = $old.transition,
                  amount = $old.amount, requested_by = $old.requested_by,
                  company = $old.company, action = $old.action, input = $old.input,
-                 reviewed = $old.reviewed;
+                 reviewed = $old.reviewed, asked_before = $old.asked_before;
              FOR $at IN $steps {
                  CREATE type::record('approval_step', $at.id) SET
                      request = $new, position = $at.position, needs_role = $at.needs_role

@@ -519,7 +519,9 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
                  encoding = $encoding, sheet = $sheet ?? NONE,
                  started_by = type::record('app_user', $by),
                  claim = $claim, companies = $companies, ignored = $ignored,
-                 partial = $partial, language = $language;
+                 partial = $partial, language = $language,
+                 asked_before = IF array::len($asked_before) = 0 THEN NONE
+                     ELSE $asked_before.map(|$one| type::record('app_user', $one)) END;
              FOR $row IN $rows {
                  CREATE type::record('import_row', [$id, $row.n]) SET
                      job = $job, n = $row.n, state = $row.state,
@@ -537,6 +539,7 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
         .bind("encoding", sheet.encoding)
         .bind("sheet", chosen_sheet.clone())
         .bind("by", &ctx.principal().user)
+        .bind("asked_before", ctx.askers())
         .bind("claim", &claim)
         .bind("companies", &companies)
         .bind("held", &held)
@@ -679,6 +682,9 @@ pub(super) struct Stored {
     pub(super) partial: bool,
     pub(super) language: Option<String>,
     pub(super) rejected: Option<String>,
+    /// Who had a hand in starting it, the first to ask first and whoever it
+    /// was started as last: they asked for every row of it.
+    pub(super) asked_by: Vec<String>,
 }
 
 pub(super) async fn stored(handle: &Handle, id: &str) -> Result<Stored> {
@@ -687,6 +693,8 @@ pub(super) async fn stored(handle: &Handle, id: &str) -> Result<Stored> {
         .query(format!(
             "SELECT action, IF file = NONE THEN NONE ELSE record::id(file) END AS file,
                     sheet, mapping, cancelled, partial ?? false AS partial, language,
+                    array::distinct(array::append(asked_before ?? [], started_by))
+                        .map(|$one| record::id($one)) AS asked_by,
                     IF rejected = NONE THEN NONE ELSE record::id(rejected) END AS rejected
              FROM type::record('import_job', $id) WHERE {SEEN}"
         ))

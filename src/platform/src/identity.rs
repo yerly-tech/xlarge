@@ -207,7 +207,10 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// approval lends nothing.
 /// 118 keeps on a notice the company it is about. It is optional: one from
 /// before has none and is read by everybody in its role, as it was.
-pub const SCHEMA_VERSION: u32 = 118;
+/// 119 keeps who asked for the write an approval request, a proposal, an
+/// import or a waiting rule came out of (`asked_before`, `asked_by`), and names
+/// them on the chain's entry. All are optional and no old row is rewritten.
+pub const SCHEMA_VERSION: u32 = 119;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

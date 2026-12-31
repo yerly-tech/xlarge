@@ -1062,6 +1062,28 @@ Whoever counts what was done (a job, an import, a runner) uses `dispatch` and
 counts `approval` as waiting. A call made in a context of its own
 (`Ctx::for_one_call`, or a task of its own) is not the caller's to wait for.
 
+**Who asked for a write that waited.** An approved write runs as whoever said
+the last yes, so `ctx.principal()` is the approver. `ctx.asked_by()` is
+everybody who had a hand in asking for it, as account ids, the first to ask
+first and without the one it runs as. A rule that keeps two people apart asks
+both:
+
+```rust
+let me = &ctx.principal().user;
+let entered = [vec![me.clone()], ctx.asked_by()].concat(); // none of these may check it
+```
+
+It is empty for a write nobody had to be asked about, and the same in the
+handler, its guards and hooks and every call made with that `ctx`. An effect
+has it as `$asked_by`, records like `$asker`. It follows a request asked from
+inside an approved write, as deep as that goes, and an import's rows name
+whoever started the import. What a script or an automation rule writes names
+whoever ran the script or set the rule off. A script or a portal's customer
+that asked is named as the request names it (`script:<id>`), which is no
+account. The core's own records say it; no input can. A subscriber runs after
+the write, as the machine, and is told of nobody: put who asked in the event if
+it needs to know.
+
 Use `approval::outcomes(ctx.handle(), &ids)` to read the requests your
 module raised. One query follows further approvals, with a budget of 200
 distinct ids including follow-ups. Only the requested ids appear in the map.
@@ -1524,7 +1546,7 @@ leaves the claim. Taking it back does the same thing twice.
     row does, or says why the order the two writes land in cannot matter.
 
     **An approval effect** uses only what the platform hands it — `$input`,
-    `$about`, `$asker`, `$request_id`, `$decider`, `$today` — and its own `LET`s, and is
+    `$about`, `$asker`, `$asked_by`, `$request_id`, `$decider`, `$today` — and its own `LET`s, and is
     bound to the one subject whose policy decides it. A request asks only for
     its own module's work: its subject and action start with the same key.
 

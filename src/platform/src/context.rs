@@ -91,6 +91,11 @@ pub struct Ctx {
     /// for a decision because it or a call of its own asked for one, never
     /// because of anything its answer says.
     approval: Asked,
+    /// Everybody who had a hand in asking for the work this context does, the
+    /// first to ask first (`asked_by`). Read from the core's own rows by the
+    /// registry and the import and carried by every copy; nothing a caller
+    /// sends reaches it.
+    askers: Arc<Vec<String>>,
     /// The workspace's timezone, read once at the door with the rest of the
     /// tenant record, so that "today" is the workspace's day (contract rule 15).
     timezone: String,
@@ -139,6 +144,7 @@ impl Ctx {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
+            askers: Default::default(),
             timezone,
             language: "en".into(),
         })
@@ -176,6 +182,7 @@ impl Ctx {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
+            askers: Default::default(),
             timezone,
             language: "en".into(),
         })
@@ -205,6 +212,7 @@ impl Ctx {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
+            askers: Default::default(),
             timezone,
             language: "en".into(),
         })
@@ -231,6 +239,7 @@ impl Ctx {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
+            askers: Default::default(),
             timezone,
             language: "en".into(),
         })
@@ -259,6 +268,7 @@ impl Ctx {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
+            askers: Default::default(),
             timezone,
             language: "en".into(),
         })
@@ -324,6 +334,7 @@ impl Ctx {
             entitled: Arc::new(reachable(&self.workspace, &principal)),
             principal,
             handle,
+            askers: Arc::new(self.set_going_by()),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
@@ -523,6 +534,67 @@ impl Ctx {
         &self.principal.user
     }
 
+    /// Who asked for the write being carried out: every account that had a
+    /// hand in asking for it, the first to ask first, without the one it runs
+    /// as. Empty for a write nobody had to be asked about.
+    ///
+    /// A write that waited for a second person's yes runs as whoever said it,
+    /// so `principal` names the approver. This names the people before them,
+    /// as many questions deep as it went, and is the same in the handler, its
+    /// guards and hooks, and every call made with this context. An import, a
+    /// script and an automation rule name whoever started them, whether or not
+    /// anybody was asked. It is read from the core's own records: nothing in
+    /// an input can change it.
+    pub fn asked_by(&self) -> Vec<String> {
+        self.askers
+            .iter()
+            .filter(|asker| **asker != self.principal.user)
+            .cloned()
+            .collect()
+    }
+
+    /// Everybody who asked, whoever this runs as: what a request, a proposal
+    /// or an import made from here keeps. One made by the only person who
+    /// asked names them already.
+    pub(crate) fn askers(&self) -> &[String] {
+        match self.askers.as_slice() {
+            [only] if *only == self.principal.user => &[],
+            askers => askers,
+        }
+    }
+
+    /// The same context for work these people asked for, before whoever had a
+    /// hand in it already.
+    pub(crate) fn also_asked_by(&self, first: impl IntoIterator<Item = String>) -> Self {
+        let mut askers: Vec<String> = Vec::new();
+        for asker in first.into_iter().chain(self.askers.iter().cloned()) {
+            if !askers.contains(&asker) {
+                askers.push(asker);
+            }
+        }
+        Self {
+            askers: Arc::new(askers),
+            ..self.clone()
+        }
+    }
+
+    /// Who had a hand in what this context sets going under another name: a
+    /// script's work or a rule's was asked for by whoever's call it runs in.
+    /// The machine, a guest and another script are no account.
+    pub(crate) fn set_going_by(&self) -> Vec<String> {
+        let mut askers = self.askers.to_vec();
+        let me = &self.principal;
+        if (me.is_person()
+            || me.is_agent()
+            || me.kind == "automation"
+            || me.kind.starts_with("key:"))
+            && !askers.contains(&me.user)
+        {
+            askers.push(me.user.clone());
+        }
+        askers
+    }
+
     /// The same context with an empty before-image and no approval asked, for
     /// one call.
     ///
@@ -616,6 +688,7 @@ impl Ctx {
     pub fn as_script(&self, id: &str, grants: Vec<String>) -> Self {
         Self {
             principal: identity::Principal::script(id, grants),
+            askers: Arc::new(self.set_going_by()),
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             ..self.clone()

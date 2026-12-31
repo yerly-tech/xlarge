@@ -35,7 +35,7 @@ pub use request::{
     asked_for_any, assign_companies, belongs_to, outcomes, ran, requests_in, waiting_under,
     waiting_under_with_company,
 };
-pub(crate) use request::{asked_again, ran_with_record};
+pub(crate) use request::{asked_again, asked_for_the_effect, ran_with_record};
 pub(crate) use standing::{Standing, standings};
 pub use waiting::{
     Pending, Waiting, current_role, inbox, inbox_page, pending_asked_by, waiting_for, waiting_on,
@@ -72,7 +72,11 @@ const WRITE_REQUESTS: &str = "
             requested_by = type::record('app_user', $ask.asker),
             company = type::record('company', $ask.company),
             action = $ask.action, input = $ask.input,
-            reviewed = $ask.reviewed ?? NONE;
+            reviewed = $ask.reviewed ?? NONE,
+            -- Who asked for the write this request came out of. NONE for a
+            -- request nobody else had a hand in.
+            asked_before = IF array::len($ask.asked_before) = 0 THEN NONE
+                           ELSE $ask.asked_before.map(|$one| type::record('app_user', $one)) END;
         FOR $at IN $ask.steps {
             -- The id is the server's, and sortable (ADR 0007): lexicographic
             -- order is creation order. The inbox pages by it, so what has
@@ -172,8 +176,9 @@ pub async fn ask_in(ctx: &Ctx, asking: Asking<'_>, company: Option<&str>) -> Res
 /// carry a caller's words, and that batch could carry `USE DB` into another
 /// workspace. The compiler is what says so, as it does for `page::Source`.
 ///
-/// Inside the body, `$input` is what the request was asked with and `$about` is
-/// the row it names.
+/// Inside the body, `$input` is what the request was asked with, `$about` is
+/// the row it names and `$asked_by` is everybody who asked, as
+/// `Ctx::asked_by` says it.
 #[derive(Debug, Clone, Copy)]
 pub struct EffectDef {
     /// The action name the request carries, `<module>.<verb>`.
@@ -392,8 +397,8 @@ pub async fn decide(
         -- leaves neither the decision nor the effect.
         --
         -- What an effect is handed, and all it may use (contract rule 10):
-        -- $input, $about, $asker, $request_id, $decider, $today, and its own
-        -- LETs. $today is the workspace's day on the server's clock, a
+        -- $input, $about, $asker, $asked_by, $request_id, $decider, $today,
+        -- and its own LETs. $today is the workspace's day on the server's clock, a
         -- `YYYY-MM-DD` string, so an effect that dates a row dates it the way
         -- every other writer does (ADR 0014, idiom 19).
         -- The names above this line are this function's working, and an effect
@@ -406,6 +411,10 @@ pub async fn decide(
         -- `record<app_user>` field would fail inside the approving
         -- transaction if it were handed the bare id.
         LET $decider = type::record('app_user', $decider_id);
+        -- Everybody who had a hand in asking, records too, the first to ask
+        -- first and without the decider: `Ctx::asked_by` for an effect.
+        LET $asked_by = array::distinct(array::append($r.asked_before ?? [], $asker))
+            .filter(|$one| $one != $decider);
         -- An effect may say the books are owed something, by setting these.
         -- Left as they are, nothing is written, which is every effect but a
         -- stocktake difference (spec 143). The statement is the platform's,

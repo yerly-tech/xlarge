@@ -540,6 +540,9 @@ DEFINE FIELD OVERWRITE connector ON audit TYPE option<string> READONLY;
 -- and this is that owner's account id. Hashed only when present. Rows written
 -- before carry none.
 DEFINE FIELD OVERWRITE acting_for ON audit TYPE option<string> READONLY;
+-- Who asked for a write that ran as somebody else (version 119): account ids,
+-- the first to ask first. Hashed only when present.
+DEFINE FIELD OVERWRITE asked_by ON audit TYPE option<array<string>> READONLY;
 DEFINE FIELD OVERWRITE prev_hash ON audit TYPE string READONLY;
 DEFINE FIELD OVERWRITE hash ON audit TYPE string
     ASSERT string::len($value) = 64
@@ -583,6 +586,7 @@ DEFINE FIELD OVERWRITE subject_id ON audit_open TYPE option<string>;
 DEFINE FIELD OVERWRITE lending ON audit_open TYPE option<string>;
 DEFINE FIELD OVERWRITE connector ON audit_open TYPE option<string>;
 DEFINE FIELD OVERWRITE acting_for ON audit_open TYPE option<string>;
+DEFINE FIELD OVERWRITE asked_by ON audit_open TYPE option<array<string>>;
 
 DEFINE INDEX OVERWRITE audit_open_at ON audit_open FIELDS at;
 
@@ -1082,6 +1086,11 @@ DEFINE FIELD OVERWRITE amount ON approval_request TYPE option<decimal>;
 -- value for the separation-of-duties rule below to compare against and let
 -- through.
 DEFINE FIELD OVERWRITE requested_by ON approval_request TYPE record<app_user>;
+-- Version 119: who asked for the write this request came out of, the first to
+-- ask first, as deep as it goes. NONE where nobody but its own asker had a hand
+-- in it, and on every request from before.
+DEFINE FIELD OVERWRITE asked_before ON approval_request
+    TYPE option<array<record<app_user>>> READONLY;
 
 -- What happens if it is approved: an action name and what to call it with. The
 -- effect runs once, inside the decision's own transaction.
@@ -1386,6 +1395,9 @@ DEFINE FIELD OVERWRITE created_at ON import_job TYPE datetime DEFAULT time::now(
 -- records. Older claims without a company still hold the file everywhere.
 -- A job that made nothing releases its claim (the index skips NONE, ADR 0014).
 DEFINE FIELD OVERWRITE claim ON import_job TYPE option<string>;
+-- Version 119: who asked for the start, when it waited for a yes and so ran
+-- as somebody else. They asked for every row of the job.
+DEFINE FIELD OVERWRITE asked_before ON import_job TYPE option<array<record<app_user>>> READONLY;
 -- Version 109: the companies the start resolved, the ones whose people see
 -- and handle the job: a person sees it when they may read every one. Empty for
 -- shared records, which belong to no company. NONE on a job from before, which
@@ -2951,6 +2963,8 @@ DEFINE FIELD OVERWRITE before_json ON automation_wait TYPE option<string>
 DEFINE FIELD OVERWRITE after_json ON automation_wait TYPE string
     ASSERT string::len($value) > 0 AND string::len($value) <= 100000;
 DEFINE FIELD OVERWRITE at ON automation_wait TYPE datetime;
+-- Whose write it was and who asked for it (version 119).
+DEFINE FIELD OVERWRITE asked_by ON automation_wait TYPE option<array<string>>;
 
 -- A goal, a challenge and a badge (spec 178). A score is a whole number,
 -- written by the scheduled job while today sits inside the challenge.
@@ -3338,6 +3352,8 @@ DEFINE FIELD OVERWRITE reason ON proposal TYPE string READONLY
 -- Whose agent asked. Never option: there is no proposal nobody made.
 DEFINE FIELD OVERWRITE proposed_by ON proposal TYPE record<app_user> READONLY
     ASSERT record::exists($value);
+-- Who asked for the work the agent was carrying out (version 119).
+DEFINE FIELD OVERWRITE asked_before ON proposal TYPE option<array<record<app_user>>> READONLY;
 DEFINE FIELD OVERWRITE lending ON proposal TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE connector ON proposal TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE workspace ON proposal TYPE string READONLY

@@ -62,12 +62,17 @@ pub struct Entry {
     /// chain learned this, carry none. Hashed only when present.
     #[serde(default)]
     pub acting_for: Option<String>,
+    /// Who asked for a write that waited for somebody's yes, when that was
+    /// not whoever it ran as (`Ctx::asked_by`): account ids, the first to ask
+    /// first. Hashed only when present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asked_by: Option<Vec<String>>,
     pub prev_hash: String,
     pub hash: String,
 }
 
 const FIELDS: &str = "seq, at, actor, actor_email, kind, action, tenant, \
-                      input, before, after, subject_kind, subject_id, lending, connector, acting_for, prev_hash, hash";
+                      input, before, after, subject_kind, subject_id, lending, connector, acting_for, asked_by, prev_hash, hash";
 
 /// What one entry is about to say. The hash is computed from exactly this.
 pub struct Record<'a> {
@@ -89,9 +94,24 @@ pub struct Subject {
     pub id: String,
 }
 
+/// Whom an entry names beside its actor.
+#[derive(Clone, Copy, Default)]
+struct Naming<'a> {
+    /// The owner a delegation was held for, where the principal does not say.
+    acting_for: Option<&'a str>,
+    /// Who asked for the write (`Entry::asked_by`).
+    asked_by: &'a [String],
+}
+
+impl Naming<'_> {
+    fn asked_by(&self) -> Option<Vec<String>> {
+        (!self.asked_by.is_empty()).then(|| self.asked_by.to_vec())
+    }
+}
+
 /// Add an entry to the chain.
 pub async fn write(handle: &Handle, record: Record<'_>) -> Result<Entry> {
-    write_chosen(handle, record, None).await
+    write_closing(handle, record, Naming::default(), Closing::Nothing).await
 }
 
 /// The machine's lapse (spec 149). The actor carries no delegation, and the
@@ -101,21 +121,17 @@ pub(crate) async fn write_naming_the_owner(
     record: Record<'_>,
     owner: &str,
 ) -> Result<Entry> {
-    write_chosen(handle, record, Some(owner)).await
+    let naming = Naming {
+        acting_for: Some(owner),
+        ..Naming::default()
+    };
+    write_closing(handle, record, naming, Closing::Nothing).await
 }
 
-async fn write_chosen(
+async fn write_closing(
     handle: &Handle,
     record: Record<'_>,
-    acting_for: Option<&str>,
-) -> Result<Entry> {
-    write_closing_chosen(handle, record, acting_for, Closing::Nothing).await
-}
-
-async fn write_closing_chosen(
-    handle: &Handle,
-    record: Record<'_>,
-    acting_for: Option<&str>,
+    naming: Naming<'_>,
     closing: Closing<'_>,
 ) -> Result<Entry> {
     // Appends from this server take turns. Two appends at once read the same
@@ -135,7 +151,7 @@ async fn write_closing_chosen(
             "writes left open by a stopped server could not be closed into the chain; they stay open"
         );
     }
-    append_taking_turns(handle, &record, acting_for, closing).await
+    append_taking_turns(handle, &record, naming, closing).await
 }
 
 /// The append, again after a collision with another writer. The caller holds
@@ -143,7 +159,7 @@ async fn write_closing_chosen(
 async fn append_taking_turns(
     handle: &Handle,
     record: &Record<'_>,
-    acting_for: Option<&str>,
+    naming: Naming<'_>,
     closing: Closing<'_>,
 ) -> Result<Entry> {
     // Another server, or the command line, can still collide with this one.
@@ -152,7 +168,7 @@ async fn append_taking_turns(
     let mut attempt = 0;
     loop {
         attempt += 1;
-        match append(handle, record, acting_for, closing).await {
+        match append(handle, record, naming, closing).await {
             Err(err) if collided(&err) && crate::db::worth_another_try(attempt as u32, started) => {
                 tracing::debug!(
                     attempt,
@@ -283,6 +299,19 @@ impl Drop for Opened {
 /// refuses the write when this cannot be written: a change the chain could
 /// not hear of is a change that does not happen.
 pub async fn open(handle: &Handle, record: Record<'_>) -> Result<Opened> {
+    open_asked(handle, record, &[]).await
+}
+
+/// [`open`], for a write these people asked for.
+pub(crate) async fn open_asked(
+    handle: &Handle,
+    record: Record<'_>,
+    asked_by: &[String],
+) -> Result<Opened> {
+    let naming = Naming {
+        asked_by,
+        ..Naming::default()
+    };
     let id = crate::ids::new_id();
     handle
         .conn()
@@ -291,9 +320,11 @@ pub async fn open(handle: &Handle, record: Record<'_>) -> Result<Opened> {
                  at = $at, actor = $actor, kind = $kind, action = $action,
                  tenant = $tenant, input = $input,
                  subject_kind = $subject_kind, subject_id = $subject_id,
-                 lending = $lending, connector = $connector, acting_for = $acting_for",
+                 lending = $lending, connector = $connector, acting_for = $acting_for,
+                 asked_by = $asked_by",
         )
         .bind(("id", id.clone()))
+        .bind(("asked_by", naming.asked_by()))
         .bind(("at", handle.now()))
         .bind(("actor", record.principal.user.clone()))
         .bind(("kind", record.principal.kind.clone()))
@@ -340,9 +371,22 @@ pub async fn open(handle: &Handle, record: Record<'_>) -> Result<Opened> {
 /// transaction. When the entry cannot be written the write stays open, and
 /// the chain takes it in as unfinished.
 pub async fn write_opened(opened: &Opened, record: Record<'_>) -> Result<Entry> {
+    write_opened_asked(opened, record, &[]).await
+}
+
+/// [`write_opened`], for a write these people asked for.
+pub(crate) async fn write_opened_asked(
+    opened: &Opened,
+    record: Record<'_>,
+    asked_by: &[String],
+) -> Result<Entry> {
     use std::sync::atomic::Ordering;
-    let written =
-        write_closing_chosen(&opened.handle, record, None, Closing::Recorded(&opened.id)).await;
+    let naming = Naming {
+        asked_by,
+        ..Naming::default()
+    };
+    let closing = Closing::Recorded(&opened.id);
+    let written = write_closing(&opened.handle, record, naming, closing).await;
     let state = if written.is_ok() { RECORDED } else { KEPT };
     let _ = opened
         .state
@@ -365,10 +409,11 @@ struct OpenRow {
     lending: Option<String>,
     connector: Option<String>,
     acting_for: Option<String>,
+    asked_by: Option<Vec<String>>,
 }
 
 const OPEN_FIELDS: &str = "record::id(id) AS id, at, actor, kind, action, tenant, input, \
-                           subject_kind, subject_id, lending, connector, acting_for";
+                           subject_kind, subject_id, lending, connector, acting_for, asked_by";
 
 /// Close one open write into the chain as unfinished, taking this server's
 /// turn. Nothing when it was closed already.
@@ -443,7 +488,10 @@ async fn close_row(handle: &Handle, row: OpenRow) -> Result<()> {
     match append_taking_turns(
         handle,
         &record,
-        row.acting_for.as_deref(),
+        Naming {
+            acting_for: row.acting_for.as_deref(),
+            asked_by: row.asked_by.as_deref().unwrap_or_default(),
+        },
         Closing::Unfinished(&row.id),
     )
     .await
@@ -477,7 +525,7 @@ fn pause_before(attempt: u64) -> std::time::Duration {
 async fn append(
     handle: &Handle,
     record: &Record<'_>,
-    naming: Option<&str>,
+    naming: Naming<'_>,
     closing: Closing<'_>,
 ) -> Result<Entry> {
     let previous = head(handle).await?;
@@ -517,13 +565,14 @@ async fn append(
             .first()
             .map(|lent| lent.id.as_str()),
         connector: record.principal.connector.as_deref(),
-        acting_for: naming.or_else(|| {
+        acting_for: naming.acting_for.or_else(|| {
             record
                 .principal
                 .delegation
                 .as_ref()
                 .map(|held| held.owner.as_str())
         }),
+        asked_by: naming.asked_by,
         prev_hash: &prev_hash,
     });
 
@@ -534,7 +583,7 @@ async fn append(
              input = $input, before = $before, after = $after,
              subject_kind = $subject_kind, subject_id = $subject_id,
              lending = $lending, connector = $connector, acting_for = $acting_for,
-             prev_hash = $prev, hash = $hash
+             asked_by = $asked_by, prev_hash = $prev, hash = $hash
          RETURN {FIELDS}"
     );
     // The entry and the end of the open write it closes are one transaction:
@@ -599,7 +648,7 @@ async fn append(
         .bind(("connector", record.principal.connector.clone()))
         .bind((
             "acting_for",
-            naming.map(str::to_string).or_else(|| {
+            naming.acting_for.map(str::to_string).or_else(|| {
                 record
                     .principal
                     .delegation
@@ -607,6 +656,7 @@ async fn append(
                     .map(|held| held.owner.clone())
             }),
         ))
+        .bind(("asked_by", naming.asked_by()))
         .bind(("prev", prev_hash))
         .bind(("hash", hash))
         .await
@@ -690,6 +740,9 @@ pub struct Line {
     /// The fields the entry changed, sorted (rule 112). None for a write that
     /// kept no before-image: a record made rather than changed.
     pub changed: Vec<String>,
+    /// Who asked for it, said as `actor` is, when it ran as somebody else.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub asked_by: Vec<String>,
 }
 
 /// What a row's actor shows when it names a deleted account: a word of the
@@ -760,10 +813,12 @@ struct Read {
     before: Option<serde_json::Value>,
     #[serde(default)]
     after: Option<serde_json::Value>,
+    #[serde(default)]
+    asked_by: Option<Vec<String>>,
 }
 
 const READ_FIELDS: &str = "record::id(id) AS id, seq, at, actor, actor_email, kind, action, \
-                           subject_kind, subject_id, before, after";
+                           subject_kind, subject_id, before, after, asked_by";
 
 /// The chain read back for a person, newest first (rule 114), a page at a time
 /// (spec 008). `timezone` is the workspace's, which is where a day asked for by
@@ -862,7 +917,14 @@ pub async fn read_back(
         |row: &Read| Cursor::at(row.seq.to_string(), row.id.clone()),
     )
     .await?;
-    let named = who_acted(handle, read.rows.iter().map(|row| row.actor.as_str())).await?;
+    let named = who_acted(
+        handle,
+        read.rows.iter().flat_map(|row| {
+            let asked = row.asked_by.iter().flatten().map(String::as_str);
+            std::iter::once(row.actor.as_str()).chain(asked)
+        }),
+    )
+    .await?;
     Ok(crate::page::Listing {
         rows: read
             .rows
@@ -886,6 +948,12 @@ pub async fn read_back(
                 action: row.action,
                 subject_kind: row.subject_kind,
                 subject_id: row.subject_id,
+                asked_by: row
+                    .asked_by
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|asker| named.get(&asker).cloned().unwrap_or(asker))
+                    .collect(),
             })
             .collect(),
         next_cursor: read.next_cursor,
@@ -1012,6 +1080,7 @@ pub async fn verify(handle: &Handle) -> Result<Verdict> {
             lending: entry.lending.as_deref(),
             connector: entry.connector.as_deref(),
             acting_for: entry.acting_for.as_deref(),
+            asked_by: entry.asked_by.as_deref().unwrap_or_default(),
             prev_hash: &entry.prev_hash,
         });
         if recomputed != entry.hash {
@@ -1050,6 +1119,8 @@ struct Hashed<'a> {
     connector: Option<&'a str>,
     /// The owner a delegation was held for, when the actor was the manager.
     acting_for: Option<&'a str>,
+    /// Who asked for it, when that was somebody else.
+    asked_by: &'a [String],
     prev_hash: &'a str,
 }
 
@@ -1106,6 +1177,13 @@ fn digest_of(entry: &Hashed<'_>) -> String {
     if let Some(acting_for) = entry.acting_for {
         hasher.update(b"acting_for ");
         hasher.update(acting_for.as_bytes());
+        hasher.update(b"\n");
+    }
+    // Who asked for a write that ran as somebody else, one by one and in
+    // order; none of them for every other entry, which hashes as it did.
+    for asker in entry.asked_by {
+        hasher.update(b"asked_by ");
+        hasher.update(asker.as_bytes());
         hasher.update(b"\n");
     }
     hasher.update(entry.prev_hash.as_bytes());
