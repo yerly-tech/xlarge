@@ -140,30 +140,40 @@ pub(crate) async fn for_signing(ctx: &Ctx) -> Result<Key> {
     if one(handle, FROM_BEFORE).await?.is_none() {
         return Err(AppError::new("esign.no_key"));
     }
-    match create(handle, None).await {
+    let record = |after, subject| Record {
+        tenant: ctx.tenant().as_str(),
+        action: "esign.generate_key",
+        principal: ctx.principal(),
+        input: None,
+        before: None,
+        after,
+        subject,
+    };
+    // Said before the key is made, as the door says a write (ADR 0011): when
+    // the server stops before the entry, the chain still hears of the key.
+    let opened = audit::open(handle, record(None, None)).await?;
+    let made = create(handle, None).await;
+    let noted = match &made {
         Ok(made) => {
-            audit::write(
-                handle,
-                Record {
-                    tenant: ctx.tenant().as_str(),
-                    action: "esign.generate_key",
-                    principal: ctx.principal(),
-                    input: None,
-                    before: None,
-                    after: Some(serde_json::json!({
-                        "id": made.id, "algorithm": made.algorithm, "insteadOf": FROM_BEFORE,
-                    })),
-                    subject: Some(Subject {
-                        kind: "signing_key".into(),
-                        id: made.id.clone(),
-                    }),
-                },
-            )
-            .await?;
+            let after = serde_json::json!({
+                "id": made.id, "algorithm": made.algorithm, "insteadOf": FROM_BEFORE,
+            });
+            let subject = Subject {
+                kind: "signing_key".into(),
+                id: made.id.clone(),
+            };
+            audit::write_opened(&opened, record(Some(after), Some(subject)))
+                .await
+                .map(|_| ())
         }
+        Err(_) => Ok(()),
+    };
+    opened.ended().await;
+    noted?;
+    match made {
         // Somebody signing at the same moment made it.
-        Err(err) if err.code == "esign.key_exists" => {}
-        Err(err) => return Err(err),
+        Err(err) if err.code != "esign.key_exists" => return Err(err),
+        _ => {}
     }
     in_use(handle)
         .await?

@@ -426,3 +426,39 @@ async fn sealing_again_counts_what_the_new_server_key_opens() -> Result<()> {
     }
     Ok(())
 }
+
+/// The key the first signature makes is in the chain even when its own entry
+/// could not be written: the chain says that it began.
+#[tokio::test]
+async fn a_key_whose_entry_failed_is_still_in_the_chain() -> Result<()> {
+    let (_db, handle, who) = from_before().await?;
+    xlarge_module_esign::migrate(&handle).await?;
+    rows(
+        &handle,
+        "DEFINE EVENT OVERWRITE a_full_disk ON TABLE audit
+             WHEN $event = 'CREATE' AND $after.action = 'esign.generate_key'
+             THEN { THROW '{\"code\":\"test.full\"}' };
+         RETURN []",
+    )
+    .await?;
+    sign(&who, b"one")
+        .await
+        .expect_err("no entry, no signature");
+    rows(
+        &handle,
+        "REMOVE EVENT a_full_disk ON TABLE audit;
+         UPDATE audit_open SET at = at - 2h;
+         RETURN []",
+    )
+    .await?;
+    sign(&who, b"one").await?;
+    let written = rows(
+        &handle,
+        "SELECT VALUE action FROM audit WHERE action IN ['esign.generate_key', 'esign.sign']
+             ORDER BY seq",
+    )
+    .await?;
+    assert_eq!(written, [json!("esign.generate_key"), json!("esign.sign")]);
+    assert!(audit::verify(&handle).await?.is_whole());
+    Ok(())
+}
