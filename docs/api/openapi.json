@@ -9691,6 +9691,14 @@
       "confirm": false
     },
     {
+      "name": "payment.apply_late",
+      "module": "payment",
+      "summary": "Apply a receipt from a closed request to its original order",
+      "permission": "payment.write",
+      "kind": "write",
+      "confirm": false
+    },
+    {
       "name": "payment.ask_iyzico",
       "module": "payment",
       "summary": "Ask iyzico about the payment pages it has not told us the end of",
@@ -9816,6 +9824,14 @@
       "summary": "Review a payment and any use of the purchase before refunding it",
       "permission": "payment.write",
       "kind": "read",
+      "confirm": false
+    },
+    {
+      "name": "payment.resolve_advance",
+      "module": "payment",
+      "summary": "Identify a possible duplicate advance receipt as the same or a separate payment",
+      "permission": "payment.write",
+      "kind": "write",
       "confirm": false
     },
     {
