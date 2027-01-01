@@ -902,6 +902,16 @@ DEFINE EVENT OVERWRITE posting_wait_resolved ON TABLE posting_wait
     WHEN $event = 'DELETE' OR ($event = 'UPDATE' AND
         ($before.amount != $after.amount OR $before.day != $after.day OR $before.reference != $after.reference))
     THEN {
+        LET $company = record::id($before.company);
+        FOR $notice IN (SELECT id, params.active AS pending FROM notification
+            WHERE company = $company AND code IN ['accounting.alert.waits', 'accounting.alert.more_waits']
+                AND $before.document IN params.active) {
+            LET $remaining = array::filter($notice.pending, |$doc| $doc != $before.document);
+            UPDATE $notice.id SET params.active = $remaining, about = $remaining[0],
+                rule = IF array::len($remaining) = 0 THEN NONE ELSE rule END,
+                read_at = IF array::len($remaining) = 0 THEN read_at ?? time::now() ELSE read_at END;
+        };
+        -- Release individual notices created by earlier versions too.
         LET $key = string::concat('accounting.wait:', record::id($before.company), ':', $before.document);
         UPDATE notification SET read_at = read_at ?? time::now(), rule = NONE
             WHERE rule = $key AND (company = NONE OR company = record::id($before.company));

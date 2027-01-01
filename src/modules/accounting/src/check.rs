@@ -10,7 +10,7 @@ use serde::Serialize;
 use xlarge_platform::company;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::Result;
-use xlarge_platform::identity::Role;
+use xlarge_platform::identity::{self, Role};
 use xlarge_platform::notify;
 
 use std::collections::{BTreeMap, HashMap};
@@ -150,40 +150,88 @@ pub struct Checked {
 /// independent of the daily reminder for other errors.
 pub async fn check(ctx: &Ctx) -> Result<Checked> {
     let found = findings(ctx).await?;
-    let mut wrong: BTreeMap<(&str, Option<&str>), usize> = BTreeMap::new();
+    let mut wrong = BTreeMap::<_, usize>::new();
+    let mut waits = BTreeMap::<_, Vec<_>>::new();
+    let mut errors = 0;
     for finding in found.iter().filter(|f| f.severity == "error") {
+        errors += 1;
         let company = finding.company.as_deref().unwrap_or("the");
-        let wait = (finding.kind == "closed_month" && finding.document.starts_with("fixed_asset:"))
-            .then_some(finding.document.as_str());
-        *wrong.entry((company, wait)).or_default() += 1;
+        if finding.kind == "closed_month" && finding.document.starts_with("fixed_asset:") {
+            waits.entry(company).or_default().push(finding);
+        } else {
+            *wrong.entry(company).or_default() += 1;
+        }
     }
-    let errors: usize = wrong.values().sum();
+    for (company, rows) in waits {
+        tell_waits(ctx, company, &rows).await?;
+    }
     let checked = Checked {
         errors,
         notes: found.len() - errors,
     };
     let today = ctx.today().to_string();
-    for ((company, wait), count) in wrong {
+    for (company, count) in wrong {
         let told = [Role::Owner, Role::Accountant];
         for role in notify::roles_to_tell(ctx.handle(), company, &told).await? {
-            let mut message =
-                notify::Message::to(notify::To::Role(role), "accounting.alert.findings")
-                    .at(notify::Level::Danger)
-                    .with(serde_json::json!({ "count": count }))
-                    .pointing_at("screen:accounting.findings")
-                    .in_company(company);
-            message = match wait {
-                Some(document) => message.once_about(
-                    format!("accounting.wait:{company}:{document}"),
-                    role.as_str(),
-                ),
-                None => message.once_about(
+            let message = notify::Message::to(notify::To::Role(role), "accounting.alert.findings")
+                .at(notify::Level::Danger)
+                .with(serde_json::json!({ "count": count }))
+                .pointing_at("screen:accounting.findings")
+                .in_company(company)
+                .once_about(
                     "accounting.findings",
                     company::series_key(&format!("{today}:{}", role.as_str()), company),
-                ),
-            };
+                );
             notify::raise(ctx.handle(), message).await?;
         }
     }
     Ok(checked)
+}
+
+// A role notice also reaches higher roles. Address each reader once and
+// keep their read receipt independent of everyone else's.
+async fn tell_waits(ctx: &Ctx, company: &str, rows: &[&Finding]) -> Result<()> {
+    let handle = ctx.handle();
+    let members = identity::people_of_company(handle, company).await?;
+    for user in identity::list_users(handle).await? {
+        if user.state != "active"
+            || !matches!(user.role()?, Role::Owner | Role::Accountant)
+            || members.as_ref().is_some_and(|ids| !ids.contains(&user.id))
+        {
+            continue;
+        }
+        // Acknowledging a notice does not release the waits. The posting_wait
+        // event removes each document when it changes or stops waiting.
+        let rule = format!("accounting.waits:{company}:{}", user.id);
+        let mut response=handle.conn().query("SELECT VALUE params.active FROM notification WHERE company=$company AND user=$user AND rule=$rule")
+            .bind(("company",company.to_owned())).bind(("user",user.id.clone())).bind(("rule",rule.clone())).await?;
+        let batches: Vec<Vec<String>> = response.take(0)?;
+        let active: std::collections::BTreeSet<_> = batches.into_iter().flatten().collect();
+        let fresh: Vec<_> = rows
+            .iter()
+            .filter(|row| !active.contains(&row.document))
+            .collect();
+        let Some(first) = fresh.first() else { continue };
+        let items = fresh
+            .iter()
+            .take(10)
+            .map(|row| format!("{} ({})", row.reference, &row.day[..7]))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let more = fresh.len().saturating_sub(10);
+        let code = if more == 0 {
+            "accounting.alert.waits"
+        } else {
+            "accounting.alert.more_waits"
+        };
+        let documents: Vec<_> = fresh.iter().map(|row| &row.document).collect();
+        let message = notify::Message::to(notify::To::Person(user.id), code)
+            .at(notify::Level::Danger)
+            .with(serde_json::json!({"items":items,"more":more,"active":documents}))
+            .pointing_at("screen:accounting.findings")
+            .in_company(company)
+            .once_about(rule, &first.document);
+        notify::raise(handle, message).await?;
+    }
+    Ok(())
 }
