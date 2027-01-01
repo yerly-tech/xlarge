@@ -24,3 +24,5 @@ Transfer, malı bir raftan başka bir rafa iki adımda taşır: siz gönderirsin
 - **Gönderildi** ve **Teslim alındı** her adımın gününü gösterir.
 - Transfer, çıktığı rafın şirketine aittir; onu yalnız o şirketin kişileri görür ya da ilerletir. Yalnız çalıştığınız bir şirketin rafından transfer başlatabilirsiniz.
 - İki raf da aynı şirkete ait olmalıdır. İki şirketin rafları arasındaki transfer başlarken ve her adımda reddedilir, elle yapılan hareket de öyle. Deposu olmayan raf ilk şirketin sayılır. Malı bir şirketten diğerine geçirmek için satış yapın.
+- Yalnızca boşken ürün kabul eden bir rafa aynı teslimatın veya transferin tüm kalemleri birlikte konabilir. Transfer yola çıkınca raf o transfer için ayrılır. Sayımda ise rafta ne varsa kaydedilir.
+- Raf kuralı yüzünden onay veremezseniz talep beklemede kalır. Stokları düzenleme yetkisi olan biri raf kuralını değiştirebilir. Raf uygun olduğunda aynı talebi yeniden onaylamayı deneyin.

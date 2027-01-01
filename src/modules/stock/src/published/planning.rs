@@ -145,6 +145,21 @@ pub async fn subcontractor_places(
     crate::actions::held_by(handle, partners, company).await
 }
 
+/// Move a whole consignment in its sending document's transaction.
+pub async fn transfer_moves(
+    handle: &Handle,
+    by: &str,
+    parts: Vec<Selling>,
+    to: &str,
+    day: &str,
+    company: &str,
+) -> Result<super::SaleMoves> {
+    let handle = &handle.only_in(company)?;
+    let mut moves = super::receiving::outward_moves(handle, by, "transfer", parts, to, day).await?;
+    moves.binds.push(("only_company", company.into()));
+    Ok(moves)
+}
+
 /// Goods moved from one internal place to another (spec 117: components
 /// sent to a subcontractor), refused as any move is when the shelf has not
 /// got them; nothing is due to the books, the goods being ours still.

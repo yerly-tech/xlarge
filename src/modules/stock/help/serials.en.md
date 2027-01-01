@@ -7,6 +7,7 @@ screens = ["stock.lot", "stock.receive"]
 asks = ["how do I keep a product by serial number", "why is a serial refused", "how do I receive units with serials"]
 +++
 Each unit has its own serial number. You can’t yet set up a product to use serial numbers on screen. To receive several units, leave **Batch** blank and enter one number per line in **Serial numbers**, one for each unit.
+An empty-only shelf accepts all serial numbers in one receipt together. If any unit is refused, none of them is received.
 
 ## Receiving one unit
 1. In **Receive stock**, enter a quantity of 1.

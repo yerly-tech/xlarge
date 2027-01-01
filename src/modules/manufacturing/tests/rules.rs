@@ -146,6 +146,10 @@ async fn ready() -> Result<World> {
 }
 
 async fn ready_in(currency: &str) -> Result<World> {
+    stocked(currency, false).await
+}
+
+async fn stocked(currency: &str, exact: bool) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-13T09:00:00Z").expect("an instant"));
@@ -155,28 +159,42 @@ async fn ready_in(currency: &str) -> Result<World> {
     product(&handle, "A", "KG", true).await?;
     product(&handle, "B", "PCS", false).await?;
     let by = owner.principal().user.clone();
-    // A: 10 kg at 10.00 in B-LATE, 10 kg at 10.00 in B-SOON; B: 5 at 4.00.
-    receive(
-        &handle,
-        &by,
-        "A",
-        Some("B-LATE"),
-        Some("2027-06-30"),
-        "10",
-        "100",
-    )
-    .await?;
-    receive(
-        &handle,
-        &by,
-        "A",
-        Some("B-SOON"),
-        Some("2026-12-31"),
-        "10",
-        "100",
-    )
-    .await?;
-    receive(&handle, &by, "B", None, None, "5", "20").await?;
+    if exact {
+        receive(
+            &handle,
+            &by,
+            "A",
+            Some("B-LATE"),
+            Some("2027-06-30"),
+            "2",
+            "20",
+        )
+        .await?;
+        receive(&handle, &by, "B", None, None, "1", "4").await?;
+    } else {
+        // A: 10 kg at 10.00 in B-LATE, 10 kg at 10.00 in B-SOON; B: 5 at 4.00.
+        receive(
+            &handle,
+            &by,
+            "A",
+            Some("B-LATE"),
+            Some("2027-06-30"),
+            "10",
+            "100",
+        )
+        .await?;
+        receive(
+            &handle,
+            &by,
+            "A",
+            Some("B-SOON"),
+            Some("2026-12-31"),
+            "10",
+            "100",
+        )
+        .await?;
+        receive(&handle, &by, "B", None, None, "5", "20").await?;
+    }
     making::add_centre(
         &handle,
         serde_json::from_value(json!({ "code": "fill", "name": "Filling", "rate": "120" }))
@@ -3607,10 +3625,237 @@ async fn finishing_explains_why_the_orders_shelf_is_reserved() -> Result<()> {
             .await
             .unwrap_err();
         assert_eq!(failure.code, expected);
+        assert_eq!(failure.params["place"], "STOCK");
+        assert_eq!(failure.params["sku"], "KIT");
+        assert_eq!(failure.params["next"], "stock.shelf_fixed");
         assert_eq!(
             making::order_row(h, &order.id).await?.version,
             order.version
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_write_two_orders_join_the_same_new_batch() -> Result<()> {
+    let world = ready().await?;
+    let first = started(&world, "10").await?;
+    let second = started(&world, "10").await?;
+    let finish = |order: &OrderRow| {
+        let mut input = completing(order, Some("A=B-LATE"), "0");
+        input.lot = Some("SHARED".into());
+        making::complete(&world.owner, input)
+    };
+    let (a, b) = tokio::join!(finish(&first), finish(&second));
+    assert_eq!(a?.row.state, "done");
+    assert_eq!(b?.row.state, "done");
+    let h = &world.handle;
+    let batches =
+        xlarge_module_stock::published::batches_on(h, "KIT", "STOCK", "2026-10-13").await?;
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].qty, d("20"));
+    let cost = xlarge_module_stock::actions::cost(h, "KIT").await?;
+    assert_eq!(cost.on_hand_value, d("168"));
+    for order in [first, second] {
+        assert_eq!(
+            due_for(h, &format!("mfg_order:{}", order.id)).await?.len(),
+            1
+        );
+    }
+    Ok(())
+}
+
+async fn strict(world: &World, rule: &str) -> Result<()> {
+    use xlarge_module_stock::putaway;
+    let h = &world.handle;
+    let cat = putaway::add_storage_category(
+        h,
+        putaway::NewStorageCategory {
+            name: "Strict".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    putaway::set_storage(h, "STOCK", &cat.id).await?;
+    putaway::set_allow_new(h, &cat.id, rule).await?;
+    Ok(())
+}
+
+async fn finish(world: &World, order: &OrderRow) -> Result<OrderRow> {
+    Ok(
+        making::complete(&world.owner, completing(order, Some("A=B-LATE"), "0"))
+            .await?
+            .row,
+    )
+}
+
+#[tokio::test]
+async fn one_write_checks_both_outputs_together() -> Result<()> {
+    let world = stocked("TRY", true).await?;
+    let h = &world.handle;
+    product(h, "OFFCUT", "KG", true).await?;
+    making::add_byproduct(
+        h,
+        serde_json::from_value(json!({
+            "id": world.bill.id, "version": world.bill.version, "product": "OFFCUT",
+            "qty": "1", "share": "25"
+        }))
+        .expect("a by-product"),
+    )
+    .await?;
+    let order = started(&world, "10").await?;
+    strict(&world, "empty").await?;
+    let done = finish(&world, &order).await?;
+    assert_eq!(on_the_shelf(h, "KIT").await?, d("10"));
+    assert_eq!(on_the_shelf(h, "OFFCUT").await?, Decimal::ONE);
+    let err = making::unbuild(&world.owner, at(&done)).await.unwrap_err();
+    assert_eq!(err.code, "stock.shelf_not_empty");
+    assert_eq!(err.params["place"], "STOCK");
+    assert_eq!(on_the_shelf(h, "KIT").await?, d("10"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_write_replaces_parts_and_unbuild_replaces_goods() -> Result<()> {
+    let world = stocked("TRY", true).await?;
+    let order = started(&world, "10").await?;
+    strict(&world, "empty").await?;
+    let done = finish(&world, &order).await?;
+    making::unbuild(&world.owner, at(&done)).await?;
+    for (sku, qty) in [("KIT", "0"), ("A", "2"), ("B", "1")] {
+        assert_eq!(on_the_shelf(&world.handle, sku).await?, d(qty));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_write_unbuild_needs_all_the_goods() -> Result<()> {
+    let world = stocked("TRY", true).await?;
+    let done = finish(&world, &started(&world, "10").await?).await?;
+    xlarge_module_stock::actions::move_stock(
+        &world.handle,
+        &world.owner.principal().user,
+        "issue",
+        xlarge_module_stock::model::Moving {
+            sku: "KIT".into(),
+            lot: done.lot.clone(),
+            from: "STOCK".into(),
+            to: "CUSTOMER".into(),
+            qty: d("5"),
+            unit: None,
+            value: None,
+            reference: Some("out".into()),
+        },
+        "2026-10-13",
+    )
+    .await?;
+    strict(&world, "empty").await?;
+    let err = making::unbuild(&world.owner, at(&done)).await.unwrap_err();
+    assert_eq!(err.code, "manufacturing.unbuild_short");
+    assert_eq!(on_the_shelf(&world.handle, "KIT").await?, d("5"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_write_counts_only_what_stays() -> Result<()> {
+    for (rule, stays, expected) in [
+        ("empty", "B", Some("stock.shelf_not_empty")),
+        ("same", "B", Some("stock.shelf_same_product")),
+        ("same", "KIT", None),
+    ] {
+        let world = stocked("TRY", true).await?;
+        let h = &world.handle;
+        receive(
+            h,
+            &world.owner.principal().user,
+            stays,
+            (stays == "KIT").then_some("OLD"),
+            None,
+            "1",
+            "4",
+        )
+        .await?;
+        let order = started(&world, "10").await?;
+        strict(&world, rule).await?;
+        let result = finish(&world, &order).await;
+        if let Some(code) = expected {
+            assert_eq!(result.unwrap_err().code, code);
+            assert_eq!(on_the_shelf(h, "A").await?, d("2"));
+            assert_eq!(on_the_shelf(h, "B").await?, d("2"));
+            assert_eq!(
+                making::order_row(h, &order.id).await?.version,
+                order.version
+            );
+        } else {
+            result?;
+            assert_eq!(on_the_shelf(h, "KIT").await?, d("11"));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_write_only_one_order_can_replace_the_same_parts() -> Result<()> {
+    let world = stocked("TRY", true).await?;
+    let a = started(&world, "10").await?;
+    let b = started(&world, "10").await?;
+    strict(&world, "empty").await?;
+    let (a, b) = tokio::join!(finish(&world, &a), finish(&world, &b));
+    assert_ne!(a.is_ok(), b.is_ok(), "{a:?} {b:?}");
+    assert_eq!(on_the_shelf(&world.handle, "KIT").await?, d("10"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_write_reports_the_batch_day_and_current_restrictions() -> Result<()> {
+    use xlarge_module_stock::{actions, model::NewLotEvent};
+    let world = ready().await?;
+    let h = &world.handle;
+    let join = async |day: &str| {
+        let order = started(&world, "10").await?;
+        let mut input = completing(&order, Some("A=B-LATE"), "0");
+        input.lot = Some("SHARED".into());
+        input.expires_on = Some(day.into());
+        making::complete(&world.owner, input)
+            .await
+            .map(|done| json!(done))
+    };
+    assert!(join("2027-01-01").await?["said"].is_null());
+    let answer = join("2027-02-01").await?;
+    let day_notice = answer["said"]["params"]["expiry"].clone();
+    let lot: Vec<String> = h
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM stock_lot WHERE product.sku='KIT' AND code='SHARED'",
+        )
+        .await?
+        .take(0)?;
+    for (what, field) in [
+        ("quarantined", "held"),
+        ("recalled", "recalled"),
+        ("released", ""),
+    ] {
+        actions::record_lot_event(
+            h,
+            &world.owner.principal().user,
+            NewLotEvent {
+                lot: lot[0].clone(),
+                what: what.into(),
+                note: None,
+            },
+        )
+        .await?;
+        let answer = join("2027-01-01").await?;
+        if field.is_empty() {
+            assert!(answer["said"].is_null());
+        } else {
+            assert_eq!(answer["said"]["params"][field], "KIT / SHARED");
+        }
+    }
+    let batches =
+        xlarge_module_stock::published::batches_on(h, "KIT", "STOCK", "2026-10-13").await?;
+    assert_eq!(batches[0].expires_on.as_deref(), Some("2027-01-01"));
+    assert_eq!(batches[0].qty, d("50"));
+    assert_eq!(day_notice, "2027-01-01");
     Ok(())
 }
