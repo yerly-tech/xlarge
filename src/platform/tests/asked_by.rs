@@ -2241,7 +2241,10 @@ async fn direct_asker_can_withdraw_from_the_request_card() -> Result<()> {
     assert_eq!(result["outcome"], "rejected");
     let entries = audit::all(&world.handle).await?;
     assert_eq!(
-        entries.last().unwrap().input.as_ref().unwrap()["reason"],
+        entries
+            .last()
+            .and_then(|entry| entry.input.as_ref())
+            .expect("recorded decision")["reason"],
         "Wrong quantity"
     );
     assert_eq!(
@@ -2489,8 +2492,8 @@ async fn can_stop_own_requests(change: &str) -> Result<()> {
 
 fn refusal_button(card: &Value, label: &str) {
     let screen: toml::Value =
-        toml::from_str(include_str!("../surfaces/approvals-request.toml")).unwrap();
-    let components = screen["components"].as_array().unwrap();
+        toml::from_str(include_str!("../surfaces/approvals-request.toml")).expect("request screen");
+    let components = screen["components"].as_array().expect("request components");
     let forms: Vec<_> = components
         .iter()
         .filter(|form| {
@@ -2498,9 +2501,9 @@ fn refusal_button(card: &Value, label: &str) {
                 && form["submit"].as_str() == Some("approvals.decide")
                 && card[form["when"]
                     .as_str()
-                    .unwrap()
+                    .expect("form visibility path")
                     .strip_prefix("/request/")
-                    .unwrap()]
+                    .expect("request field")]
                     == true
         })
         .collect();
@@ -2538,13 +2541,13 @@ async fn the_request_card_offers_a_confirmed_no() -> Result<()> {
     }
     assert!(world.registry.get("approvals.decide")?.confirm);
     let screen: toml::Value =
-        toml::from_str(include_str!("../surfaces/approvals-decide.toml")).unwrap();
+        toml::from_str(include_str!("../surfaces/approvals-decide.toml")).expect("decision screen");
     let decision = screen["components"]
         .as_array()
-        .unwrap()
+        .expect("decision components")
         .iter()
         .find(|field| field["id"].as_str() == Some("decision"))
-        .unwrap();
+        .expect("decision field");
     assert_ne!(
         decision.get("default").and_then(toml::Value::as_str),
         Some("approved")
@@ -2589,7 +2592,7 @@ async fn an_own_proposal_stays_direct_after_the_other_person_leaves() -> Result<
     assert_eq!(
         call(&world, &owner, "approvals.decide", decide("approved"))
             .await
-            .unwrap_err()
+            .expect_err("still a direct request")
             .code,
         "approvals.asker_cannot_decide"
     );
