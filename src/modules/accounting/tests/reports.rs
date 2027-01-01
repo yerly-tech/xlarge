@@ -1002,3 +1002,28 @@ async fn year_turn_remembers_start() -> Result<()> {
     assert_eq!(income.net, d("10"));
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_warning_names_company_and_remedy() -> Result<()> {
+    let world = ready().await?;
+    world
+        .handle
+        .conn()
+        .query("CREATE company:south SET name = 'South'")
+        .await?
+        .check()?;
+    turn(&world.ctx, "2026-01-01", "100", "500", "50", "opening").await?;
+    let sheet = statements::balance_sheet(
+        &world.ctx,
+        At {
+            at: Some("2026-01-31".into()),
+            ..At::default()
+        },
+    )
+    .await?;
+    let warning = &json(&sheet)["differences"][0];
+    let name = identity::company_of(&world.handle, "the").await?.name;
+    assert_eq!(warning["company"], name);
+    assert!(!warning["advice"].as_str().unwrap_or_default().is_empty());
+    Ok(())
+}

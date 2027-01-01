@@ -69,6 +69,11 @@ field = "difference"
 label = "accounting.field.carry_difference"
 grow = true
 
+[[components.columns]]
+field = "advice"
+label = "accounting.field.note"
+grow = true
+
 [[components]]
 id = "table"
 type = "Table"

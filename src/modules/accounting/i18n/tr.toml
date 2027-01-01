@@ -501,3 +501,4 @@
 "accounting.field.carry_difference" = "Açılış bakiyesi ile önceki günün bakiyesi arasındaki fark"
 "accounting.alert.waits" = "Kapalı aylarda bekleyen amortisman kayıtları: {items}."
 "accounting.alert.more_waits" = "Kapalı aylarda bekleyen amortisman kayıtları: {items} ve {more} kayıt daha."
+"accounting.correct_opening" = "Eksik hesabı açılış kaydına ekleyin ya da kaydı düzeltin."

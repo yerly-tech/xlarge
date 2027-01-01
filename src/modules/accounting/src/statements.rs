@@ -477,6 +477,8 @@ pub struct BalanceSheet {
 /// An opening may span several entries on the same day.
 #[derive(Debug, Clone, Serialize)]
 pub struct CarryDifference {
+    pub company: Option<String>,
+    pub advice: String,
     pub number: String,
     pub difference: String,
 }
@@ -498,12 +500,12 @@ fn accumulate<'a>(totals: &mut Totals<'a>, entry: &'a Entry, names: &BTreeMap<St
 
 /// Walk the included postings in day order once, stopping before each
 /// carry date. Reversed carries no longer make a claim about the balances.
-fn differences(
+async fn differences(
     ctx: &Ctx,
     included: &[Entry],
     excluded: &[Entry],
     names: &BTreeMap<String, Kinded>,
-) -> Vec<CarryDifference> {
+) -> Result<Vec<CarryDifference>> {
     let reversed: BTreeSet<_> = excluded
         .iter()
         .filter_map(|e| e.reverses.as_ref().map(|n| (&e.company, n)))
@@ -517,6 +519,19 @@ fn differences(
             carries.entry((&e.day, &e.company)).or_default().push(e);
         }
     }
+    if carries.is_empty() {
+        return Ok(Vec::new());
+    }
+    let several = xlarge_platform::identity::companies(ctx.handle())
+        .await?
+        .len()
+        > 1;
+    let advice = xlarge_platform::i18n::say_from(
+        crate::dictionary,
+        ctx.language(),
+        "accounting.correct_opening",
+        &[],
+    );
     let equity = xlarge_platform::i18n::say_from(
         crate::dictionary,
         ctx.language(),
@@ -552,7 +567,22 @@ fn differences(
             })
             .collect();
         if !parts.is_empty() {
+            // The company comes only from a carry in this reader's ledger scope.
+            let company_name = if several {
+                Some(
+                    xlarge_platform::identity::company_of(ctx.handle(), company)
+                        .await?
+                        .name,
+                )
+            } else {
+                None
+            };
             warnings.push(CarryDifference {
+                advice: match &company_name {
+                    Some(name) => format!("{name} — {advice}"),
+                    None => advice.clone(),
+                },
+                company: company_name,
                 number: group
                     .iter()
                     .map(|e| e.number.as_str())
@@ -562,7 +592,7 @@ fn differences(
             });
         }
     }
-    warnings
+    Ok(warnings)
 }
 
 async fn first_month(ctx: &Ctx, selected: Option<String>) -> Result<String> {
@@ -609,7 +639,7 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
         entries.into_iter().partition(Entry::counts_in_balance);
     let names = chart(handle).await?;
     let mut rows = Vec::new();
-    let differences = differences(ctx, &entries, &excluded, &names);
+    let differences = differences(ctx, &entries, &excluded, &names).await?;
     let first = first_month(ctx, tidy(at.first_month)).await?;
     let start = year_start(&day, &first)?;
     let mut prior_result: Decimal = entries
