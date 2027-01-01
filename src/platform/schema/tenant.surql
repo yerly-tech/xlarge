@@ -1197,6 +1197,7 @@ DEFINE FIELD OVERWRITE decided_by ON approval_step TYPE option<record<app_user>>
     ASSERT $value = NONE OR record::exists($value);
 DEFINE FIELD OVERWRITE decision ON approval_step TYPE option<string>
     ASSERT $value = NONE OR $value IN ['approved', 'rejected'];
+DEFINE FIELD OVERWRITE only_decider ON approval_step TYPE option<bool>;
 DEFINE FIELD OVERWRITE decided_at ON approval_step TYPE option<datetime>;
 -- Whose lent authority decided it, when the decider's own did not reach (spec
 -- 025): the lender, named beside the delegate, never instead of them.
@@ -1240,14 +1241,29 @@ DEFINE FUNCTION OVERWRITE fn::in_company($person: record<app_user>, $company: re
       ELSE { array::len((SELECT VALUE id FROM company)) <= 1 };
 };
 
-DEFINE FUNCTION OVERWRITE fn::sole_account() -> bool {
-    RETURN count(SELECT id FROM app_user WHERE state IN ['active', 'invited'] LIMIT 2) = 1;
+-- A lender must be able to decide in person. Lending the initiator's
+-- authority never supplies an independent decision.
+DEFINE FUNCTION OVERWRITE fn::held_steps($r: record<approval_request>) -> array {
+    RETURN array::concat(
+        (SELECT VALUE decided_by FROM approval_step WHERE request = $r AND decided_by != NONE),
+        (SELECT VALUE on_behalf_of FROM approval_step WHERE request = $r AND on_behalf_of != NONE));
 };
 
--- Contributors stay on the request. Only its initiator stands aside.
-DEFINE FUNCTION OVERWRITE fn::excluded_askers($r: record<approval_request>) -> array {
+DEFINE FUNCTION OVERWRITE fn::other_deciders($r: record<approval_request>, $role: string) -> array {
+    LET $company = $r.company ?? company:the;
+    LET $held = fn::held_steps($r);
+    LET $trigger = $r.triggered_by;
+    RETURN SELECT VALUE id FROM app_user
+        WHERE state IN ['active', 'invited'] AND role != 'staff'
+          AND fn::role_rank(role) >= fn::role_rank($role)
+          AND record::id(id) != $trigger AND id NOT IN $held
+          AND fn::in_company(id, $company) ORDER BY email;
+};
+
+DEFINE FUNCTION OVERWRITE fn::excluded_askers($r: record<approval_request>, $role: string) -> array {
     IF $r.automated = NONE { RETURN IF $r.on_delivery = true THEN [] ELSE [$r.requested_by] END };
-    IF $r.triggered_by = NONE OR ($r.automated AND fn::sole_account()) { RETURN [] };
+    IF $r.triggered_by = NONE { RETURN [] };
+    IF $r.automated AND array::len(fn::other_deciders($r, $role)) = 0 { RETURN [] };
     RETURN [type::record('app_user', $r.triggered_by)];
 };
 
@@ -1263,7 +1279,7 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
     THEN {
         -- Segregation of duties (docs/invariants.md 128). The asker cannot be
         -- the decider, whatever their role would otherwise allow.
-        LET $excluded = fn::excluded_askers($after.request);
+        LET $excluded = fn::excluded_askers($after.request, $after.needs_role);
         IF $after.decided_by IN $excluded {
             THROW '{"code":"approvals.asker_cannot_decide","field":"decidedBy","params":{"role":"'
                 + 'identity.role.' + $after.needs_role + '"}}'
@@ -1291,7 +1307,7 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
             IF fn::role_rank($decider.role) >= fn::role_rank($after.needs_role) {
                 THROW '{"code":"approvals.no_lent_authority_needed","field":"onBehalfOf"}'
             };
-            IF $after.on_behalf_of IN $excluded {
+            IF $after.on_behalf_of IN $excluded OR record::id($after.on_behalf_of) = $after.request.triggered_by {
                 THROW '{"code":"approvals.asker_cannot_decide","field":"onBehalfOf","params":{"role":"'
                     + 'identity.role.' + $after.needs_role + '"}}'
             };

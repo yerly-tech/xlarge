@@ -88,6 +88,8 @@ pub struct Pending {
     on_delivery: bool,
     #[serde(skip)]
     unknown_origin: bool,
+    #[serde(skip)]
+    alternatives: Option<Vec<String>>,
     pub requested_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -105,6 +107,9 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
      (request.asked_before ?? request.recovered_askers ?? []).map(|$one| fn::named($one) ?? 'identity.state.deleted') AS prior,
      request.on_delivery ?? false AS on_delivery,
      request.unknown_origin ?? false AS unknown_origin,
+     IF request.automated = true AND request.triggered_by = $person
+        THEN fn::other_deciders(request, needs_role).map(|$one| fn::named($one))
+        ELSE NONE END AS alternatives,
      request.created_at AS requested_at";
 
 /// What `WAITING` compares a request's company with: whether the caller sees
@@ -172,20 +177,21 @@ pub(super) fn of_their_companies(handle: &Handle, asked: &Waiting) -> bool {
 /// keeps it from being per row.
 const WAITING: &str = "decision = NONE
      AND request.state = 'pending'
-     AND type::record('app_user', $person) NOT IN fn::excluded_askers(request)
+     AND type::record('app_user', $person) NOT IN fn::excluded_askers(request, needs_role)
      AND ($every = true
           OR (record::id(request.company ?? type::record('company', 'the')) IN $mine
               AND (string::starts_with(request.subject, 'action:') = false
                    OR record::id(request.company ?? type::record('company', 'the')) = $here)))
      AND (fn::role_rank(needs_role)
               <= fn::role_rank((SELECT * FROM type::record('app_user', $person))[0].role)
-          OR { LET $excluded = fn::excluded_askers($this.request);
+          OR { LET $excluded = fn::excluded_askers($this.request, $this.needs_role);
+               LET $trigger = $this.request.triggered_by;
                LET $needs_role = $this.needs_role;
                LET $company = $this.request.company ?? type::record('company', 'the');
                (SELECT VALUE id FROM approval_delegation
                 WHERE delegate = type::record('app_user', $person) AND ended_at = NONE
                       AND starts_at <= time::now() AND ends_at > time::now()
-                      AND lender NOT IN $excluded
+                      AND lender NOT IN $excluded AND record::id(lender) != $trigger
                       AND lender.state NOT IN ['disabled', 'deleted']
                       AND fn::in_company(lender, $company)
                       AND fn::role_rank(lender.role) >= fn::role_rank($needs_role))[0] != NONE })
@@ -342,7 +348,7 @@ pub(super) async fn card(ctx: &crate::context::Ctx, id: &str) -> Result<serde_js
     let rows: Vec<Pending> = handle.conn().query(format!(
         "SELECT {PENDING_FIELDS}, position FROM approval_step
          WHERE (request = type::record('approval_request', $id) OR id = type::record('approval_step', $id))
-         AND (({WAITING}) OR (request.on_delivery != true AND request.requested_by = type::record('app_user', $person)
+         AND (({WAITING}) OR (((request.on_delivery != true AND request.requested_by = type::record('app_user', $person)) OR request.triggered_by = $person)
             AND ($every OR record::id(request.company ?? type::record('company', 'the')) IN $mine)
             AND decision = NONE AND request.state = 'pending'))
          ORDER BY position LIMIT 1"
@@ -409,6 +415,19 @@ async fn shown(ctx: &crate::context::Ctx, row: &Pending) -> Result<serde_json::V
         format!("{words} · {requested}")
     }
     .into();
+    if let Some(others) = &row.alternatives {
+        let note = if others.is_empty() {
+            say("approvals.only_decider")
+        } else {
+            crate::i18n::say(
+                ctx.language(),
+                "approvals.can_decide",
+                &[("people", &others.join(", "))],
+            )
+        };
+        answer["label"] =
+            format!("{} · {note}", answer["label"].as_str().unwrap_or_default()).into();
+    }
     Ok(answer)
 }
 

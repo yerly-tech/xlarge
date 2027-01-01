@@ -43,7 +43,7 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
                         .as_deref()
                         .ok_or_else(|| crate::error::AppError::internal("approvals.not_decided"))?;
                     ctx.remember(before);
-                    let (outcome, on_behalf_of) = decide_with_lender(
+                    let (outcome, on_behalf_of, only_decider) = decide_with_lender(
                         &ctx,
                         EFFECTS.get().copied().unwrap_or(&[]),
                         &args.step,
@@ -56,6 +56,7 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
                         "subject": before.subject,
                         "decision": args.decision,
                         "onBehalfOf": on_behalf_of,
+                        "onlyDecider": only_decider,
                         "outcome": match outcome {
                             Outcome::Approved => "approved",
                             Outcome::Rejected => "rejected",

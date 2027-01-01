@@ -255,7 +255,7 @@ pub async fn decide(
 ) -> Result<Outcome> {
     decide_with_lender(ctx, effects, step, decision)
         .await
-        .map(|(outcome, _)| outcome)
+        .map(|(outcome, ..)| outcome)
 }
 
 // Return the lender selected for this transaction with its answer. No
@@ -265,7 +265,7 @@ async fn decide_with_lender(
     effects: &[EffectDef],
     step: &str,
     decision: &str,
-) -> Result<(Outcome, Option<String>)> {
+) -> Result<(Outcome, Option<String>, bool)> {
     // The decider is the session, never something the caller sent. An approval
     // whose approver could be named in the request body is not an approval.
     // A person decides, and the machine is not one.
@@ -413,7 +413,9 @@ async fn decide_with_lender(
         IF $current != $step {{
             THROW '{{\"code\":\"approvals.not_the_current_step\",\"field\":\"step\"}}'
         }};
+        LET $only = $r.automated = true AND $r.triggered_by = $decider_id;
         UPDATE type::record('approval_step', $step_id) SET
+            only_decider = $only,
             decided_by = type::record('app_user', $decider_id),
             on_behalf_of = IF ($on_behalf ?? NONE) = NONE THEN NONE
                            ELSE type::record('app_user', $on_behalf) END,
@@ -424,10 +426,10 @@ async fn decide_with_lender(
         IF $decision = 'rejected' {{
             UPDATE type::record('approval_request', record::id($request)) SET
                 state = 'rejected', resolved_at = time::now();
-            RETURN {{ outcome: 'rejected', left: $left }};
+            RETURN {{ only: $only, outcome: 'rejected', left: $left }};
         }};
         IF $left > 0 {{
-            RETURN {{ outcome: 'waiting', left: $left }};
+            RETURN {{ only: $only, outcome: 'waiting', left: $left }};
         }};
         UPDATE type::record('approval_request', record::id($request)) SET
             state = 'approved', resolved_at = time::now();
@@ -473,7 +475,7 @@ async fn decide_with_lender(
         IF $books_kind != NONE AND $books_amount > 0dec {{
             {books};
         }};
-        RETURN {{ outcome: 'approved', left: 0 }};
+        RETURN {{ only: $only, outcome: 'approved', left: 0 }};
         }};
         ",
         effect = effect.map(|def| def.body).unwrap_or(""),
@@ -524,6 +526,7 @@ async fn decide_with_lender(
         .await?;
     let answer: Option<serde_json::Value> = committed.answer()?;
     let answer = answer.ok_or_else(|| AppError::internal("approvals.not_decided"))?;
+    let only = answer["only"] == true;
     let left = answer["left"].as_u64().unwrap_or(0) as usize;
     match answer["outcome"].as_str() {
         Some("approved") => {
@@ -546,10 +549,10 @@ async fn decide_with_lender(
             {
                 crate::person_account::revoke(handle, about).await?;
             }
-            Ok((Outcome::Approved, lender))
+            Ok((Outcome::Approved, lender, only))
         }
-        Some("rejected") => Ok((Outcome::Rejected, lender)),
-        Some("waiting") => Ok((Outcome::StillWaiting { steps_left: left }, lender)),
+        Some("rejected") => Ok((Outcome::Rejected, lender, only)),
+        Some("waiting") => Ok((Outcome::StillWaiting { steps_left: left }, lender, only)),
         _ => Err(AppError::internal("approvals.not_decided")),
     }
 }

@@ -212,8 +212,8 @@ async fn first_step_by_rule(
 /// Everybody in this company who could decide a step needing this role.
 ///
 /// "Could" is authority, not availability: a role that meets or exceeds what the
-/// step needs (`docs/invariants.md` 127). The asker is left out here because
-/// they are left out everywhere — that is the whole rule.
+/// step needs (`docs/invariants.md` 127). A direct asker is always left out. A machine's
+/// initiator can decide if there is nobody else, so any eligible account suffices.
 pub(super) async fn who_could_decide(
     handle: &Handle,
     needs: Role,
@@ -223,19 +223,9 @@ pub(super) async fn who_could_decide(
 ) -> Result<Vec<String>> {
     let people = identity::people_of_company(handle, company).await?;
     let users = identity::list_users(handle).await?;
-    // The company-scoped list may show only one of several accounts.
-    let solo = automated
-        && trigger.is_some()
-        && handle
-            .conn()
-            .query("RETURN fn::sole_account()")
-            .await?
-            .check()?
-            .take::<Option<bool>>(0)?
-            == Some(true);
     Ok(users
         .into_iter()
-        .filter(|user| solo || Some(user.id.as_str()) != trigger)
+        .filter(|user| automated || Some(user.id.as_str()) != trigger)
         .filter(|user| people.as_ref().is_none_or(|ids| ids.contains(&user.id)))
         .filter(|user| user.state().is_ok_and(|state| state.may_sign_in()))
         .filter(|user| user.role().is_ok_and(|role| role.stands_for(needs)))

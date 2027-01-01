@@ -15,7 +15,7 @@ Bazı işler başkasının onayını bekler: bir tutarın üstündeki bir sipari
 4. İzne çıkacaksanız **Onay devirleri** ekranında **Onay yetkimi devret** ile yetkinizi belirli günler için bir başkasına verin; **Şimdi bitir** ile erken bitirin.
 
 ## Bilmeniz gerekenler
-- Kendi isteğiniz hakkında karar veremezsiniz. Bir işleminiz otomatik olarak onay isteği oluşturursa kartta adınız görünür ve kararı başkası verir. Çalışma alanında yalnızca siz oturum açabiliyorsanız sistemin oluşturduğu istekler hakkında karar verebilirsiniz.
+- Kendi talebiniz hakkında karar veremezsiniz. Yaptığınız bir işlem otomatik bir talep oluşturursa kartta kimlerin karar verebileceğini görürsünüz. Bu adımda şirketinizde karar verebilecek başka kimse yoksa kararı siz verebilirsiniz. Bu istisna karar geçmişine kaydedilir. Kuralı siz yazmış veya betiği siz onaylamış olsanız da başkasının işlemiyle oluşan talep hakkında karar verebilirsiniz.
 - Kimsenin başlatmadığı işler kartta “Otomatik istek” olarak görünür. Güncellemeden önce kaydedilen kuralları ve betik aboneliklerini kimin istediği bilinmiyor.
 - Hangi tutardan sonra onay gerektiğini **Onay kademeleri** ekranında sahip belirler. Bir kademe, derlemenin herhangi bir yazmasını da konu alabilir ve ilk adımını bir **kural tablosu**ndan okuyabilir.
 - Onay ve red kararları denetim günlüğünde kimin verdiğiyle birlikte kalır.

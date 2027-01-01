@@ -1093,10 +1093,12 @@ Draining events or passing over waiting rules adds nobody. Pressing
 The waiting card names the known accounts behind the request. Only the person
 who triggered this request must stand aside, including through lent authority.
 A rule or script author may decide another person's trigger. Without an
-external trigger the author of the rule or the script setup stands behind it. A direct asker
-always needs somebody else. Where the workspace has only one account that
-can sign in, that person can still decide a machine request. The inbox
-and the decision check use the same rule.
+external trigger the rule author or script setup account stands behind it.
+A direct asker always needs somebody else. For a machine request, the
+initiator can decide only if nobody else in the company can decide this
+step. Check current roles and earlier decisions. Being away does not
+remove authority. The initiator's card names the alternatives or explains
+the exception, which the step and decision history record as well.
 
 Rules and script subscriptions saved before version 120 have no record
 of who requested their setup. Keep any known author and trigger accounts

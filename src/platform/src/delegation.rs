@@ -516,7 +516,8 @@ pub(crate) async fn lender_for(
                  ELSE (SELECT VALUE lender FROM approval_delegation
                        WHERE delegate = $me.id AND ended_at = NONE
                              AND starts_at <= time::now() AND ends_at > time::now()
-                             AND lender NOT IN fn::excluded_askers($r.id)
+                             AND lender NOT IN fn::excluded_askers($r.id, $s.needs_role)
+                             AND record::id(lender) != $r.triggered_by
                        ORDER BY created_at) END;
              LET $able = (SELECT VALUE record::id(id) FROM app_user
                           WHERE id IN $lent AND state NOT IN ['disabled', 'deleted']

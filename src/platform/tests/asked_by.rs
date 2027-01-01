@@ -1692,3 +1692,52 @@ async fn a_rule_author_stands_aside_on_own_and_unattended_runs() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn only_decider_is_recorded_on_card_and_decision() -> Result<()> {
+    let world = gated(&[]).await?;
+    let owner = world.as_("owner").await?;
+    query(
+        &world,
+        "UPDATE app_user SET state = 'disabled', version += 1 WHERE role = 'manager'",
+    )
+    .await?;
+    adjusts(owner.as_script("robot", vec![]), thing("one")).await?;
+    let inbox = call(&world, &owner, "approvals.inbox", json!({})).await?;
+    assert!(
+        inbox["rows"][0]["label"]
+            .as_str()
+            .unwrap()
+            .contains("Only you")
+    );
+    assert_eq!(yes_as(&world, &owner).await?["onlyDecider"], true);
+    assert_eq!(
+        read(&world, "SELECT only_decider FROM approval_step").await?[0]["only_decider"],
+        true
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_initiator_can_see_who_else_can_decide() -> Result<()> {
+    let world = gated(&[]).await?;
+    let manager = world.as_("manager").await?;
+    let reply = adjusts(manager.as_script("robot", vec![]), thing("away")).await?;
+    let card = call(
+        &world,
+        &manager,
+        "approvals.request",
+        json!({"id":reply["request"]}),
+    )
+    .await?;
+    let label = card["label"].as_str().unwrap();
+    assert!(
+        label.contains("second@example.com") && !label.contains("operator@example.com"),
+        "{label}"
+    );
+    assert_eq!(
+        approval::waiting_for(manager.handle(), manager.actor()).await?,
+        0
+    );
+    Ok(())
+}
