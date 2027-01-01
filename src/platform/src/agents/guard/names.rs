@@ -295,10 +295,10 @@ async fn names_in(handle: &Handle, asked: &[(String, String)]) -> Result<Vec<Opt
     REQUESTS.with(|sent| sent.set(sent.get() + 1));
     let (open, companies) = crate::company::bound(handle);
     let timeout = crate::db::read_timeout_clause();
-    let mut text = String::new();
+    let mut reads = String::new();
     for (at, (table, field)) in asked.iter().enumerate() {
         let wall = crate::company::wall(table).unwrap_or_else(|| "true".into());
-        text.push_str(&format!(
+        reads.push_str(&format!(
             "SELECT id, {field} AS display FROM type::table($tables[{at}])
                  WHERE {field} IS NOT NONE AND {field} != '' AND {wall} {timeout};\n"
         ));
@@ -306,7 +306,7 @@ async fn names_in(handle: &Handle, asked: &[(String, String)]) -> Result<Vec<Opt
     let tables: Vec<String> = asked.iter().map(|(table, _)| table.clone()).collect();
     let mut found = crate::company::reading(handle, first)
         .conn()
-        .query(text)
+        .query(reads)
         .bind(("tables", tables))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
