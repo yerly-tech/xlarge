@@ -25,3 +25,13 @@ test("a saved filter sends only an edit and binds it to the sheet company", asyn
   expect(withDefaults(fields, { firstMonth: "07" }, model)).toEqual({ company: "south" });
   expect(withDefaults(fields, { firstMonth: "01" }, model)).toEqual({ company: "south", firstMonth: "01" });
 });
+
+test("Show replaces the named answer fields alone, and more appends only rows", async () => {
+  const { listAnswer } = await import("../src/list-answer");
+  const first = { rows: [1], differences: ["old"], company: "south" };
+  const next = { rows: [2], company: "south", secret: 3, nextCursor: "later" };
+  expect(listAnswer(first, next)).toEqual({ rows: [2], differences: null, company: "south" });
+  expect(listAnswer(first, next, true)).toEqual({ ...first, rows: [1, 2] });
+  expect(listAnswer([1], next, true)).toEqual([1, 2]);
+  expect(listAnswer([1], next)).toEqual([2]);
+});
