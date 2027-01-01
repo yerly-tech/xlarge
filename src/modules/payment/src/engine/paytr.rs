@@ -1449,21 +1449,39 @@ async fn list_advances(
 ) -> Result<std::collections::BTreeMap<String, String>> {
     use xlarge_module_sales::published as sales;
     let (open, companies) = bound(ctx.handle());
-    let ids: Vec<String> = ctx
+    // Confirmation settles the order currency only. A different currency
+    // or an unanswered receipt still needs review after confirmation.
+    #[derive(Deserialize, SurrealValue)]
+    struct History {
+        document_id: String,
+        currencies: Vec<String>,
+        waiting: i64,
+    }
+    let history: Vec<History> = ctx
         .handle()
         .company_read()
         .conn()
         .query(format!(
-            "SELECT VALUE document_id FROM payment_transaction WHERE document_kind='order'
-         AND (invoice_payment!=NONE OR advance_due=false)
-         {READ_AND} GROUP BY document_id"
+            "SELECT document_id, array::group(currency) AS currencies,
+                count(advance_due=false AND dealt_at=NONE) AS waiting
+             FROM payment_transaction WHERE document_kind='order'
+             AND (invoice_payment!=NONE OR advance_due=false)
+             {READ_AND} GROUP BY document_id"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .await?
         .take(0)?;
+    let mut ids = Vec::new();
+    let mut exceptions = Vec::new();
+    for entry in history {
+        if entry.waiting > 0 || entry.currencies.len() > 1 {
+            exceptions.push(entry.document_id.clone());
+        }
+        ids.push(entry.document_id);
+    }
     let mut summaries = std::collections::BTreeMap::new();
-    for head in sales::advances_for_review(ctx.handle(), ids).await? {
+    for head in sales::advances_for_review(ctx.handle(), ids, exceptions).await? {
         let places = sales::places_of(ctx.handle(), &head.currency).await?;
         let balance =
             super::orders::balance(ctx, &head.id, &head.company, &head.currency, places, "")

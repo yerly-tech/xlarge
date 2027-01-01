@@ -208,21 +208,36 @@ pub struct AdvanceReview {
     pub confirmed: bool,
 }
 
-pub async fn advances_for_review(handle: &Handle, ids: Vec<String>) -> Result<Vec<AdvanceReview>> {
+/// The state index finds open and cancelled orders. Only a payment that
+/// needs an answer or a second currency can reopen review on a paid order.
+pub async fn advances_for_review(
+    handle: &Handle,
+    ids: Vec<String>,
+    exceptions: Vec<String>,
+) -> Result<Vec<AdvanceReview>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
     let (open, companies) = company::bound(handle);
-    Ok(handle
-        .company_read()
-        .conn()
+    let mut reply = handle.company_read().conn()
         .query(format!(
-            "SELECT record::id(id) AS id, code, currency, record::id(company ?? company:the) AS company, state='cancelled' AS cancelled, state='confirmed' AS confirmed
-         FROM array::map($ids, |$id| type::record('sales_order',$id))
-         WHERE (state='cancelled' OR prepayment_state IN ['due','paid']) AND {READ_IN}"
+            "SELECT record::id(id) AS id, code, currency, record::id(company ?? company:the) AS company,
+                    state='cancelled' AS cancelled, false AS confirmed
+             FROM sales_order WHERE state IN ['draft','cancelled'] AND prepayment_state IN ['due','paid']
+                 AND record::id(id) IN $ids AND {READ_IN};
+             SELECT record::id(id) AS id, code, currency, record::id(company ?? company:the) AS company,
+                    false AS cancelled, true AS confirmed
+             FROM array::map($exceptions, |$id| type::record('sales_order',$id))
+             WHERE state='confirmed' AND prepayment_state='paid' AND {READ_IN}"
         ))
         .bind(("ids", ids))
+        .bind(("exceptions", exceptions))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
-        .await?
-        .take(0)?)
+        .await?.check()?;
+    let mut orders: Vec<AdvanceReview> = reply.take(0)?;
+    orders.extend(reply.take::<Vec<AdvanceReview>>(1)?);
+    Ok(orders)
 }
 
 /// Confirmation permanently records receipt of the prepayment, even if

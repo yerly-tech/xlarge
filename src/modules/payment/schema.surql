@@ -207,6 +207,8 @@ DEFINE FIELD OVERWRITE dealt_by ON payment_transaction TYPE option<record<app_us
     ASSERT ($value != NONE) = ($this.dealt_at != NONE);
 DEFINE FIELD OVERWRITE created_at ON payment_transaction TYPE datetime DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON payment_transaction TYPE int DEFAULT 1;
+-- Receipt history for a particular order, including its refunded parts.
+DEFINE INDEX OVERWRITE payment_transaction_by_document ON payment_transaction FIELDS document_id, document_kind;
 DEFINE INDEX OVERWRITE payment_transaction_link ON payment_transaction FIELDS link UNIQUE;
 -- An invoice, order or withdrawn course releases its place. Earlier links
 -- and provider notices still address the original transaction.

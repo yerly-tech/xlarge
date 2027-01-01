@@ -232,7 +232,7 @@ async fn settings_pass_over_a_thousand_paid_advances() -> Result<()> {
         .take(0)?;
     assert_eq!(ids.len(), 1000);
     assert!(
-        xlarge_module_sales::published::advances_for_review(handle, ids)
+        xlarge_module_sales::published::advances_for_review(handle, ids, Vec::new())
             .await?
             .is_empty()
     );
