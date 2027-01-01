@@ -25,7 +25,7 @@ A manager or the owner sets up work centres and bills of materials and can creat
 - A finished order can be **taken apart** once. The goods leave the shelf and the components return in the batches they were used from. The operations' books entry is reversed once, for the same amount. The component moves carry no value. By-products stay where they are.
 - Use **Split** to divide a draft or **Merge** to choose another draft by number with the same bill and shelf. The order shows how much of each component is on hand.
 - The product's screen shows the bills that make it and the ones that use it.
-- The shelf rule uses the stock present before the order moves anything. It checks the finished goods and by-products together, or all returned parts together when you take an order apart. A refusal leaves the order and stock unchanged.
+- The shelf rule counts what remains after the order takes its parts or, when you take it apart, its finished goods. It checks the finished goods and by-products together, or all returned parts together when you take an order apart. A refusal leaves the order and stock unchanged.
 - Two orders can use the same batch code for the same product. Each adds its own quantity and cost to that batch.
 
 ## The batch record

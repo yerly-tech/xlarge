@@ -289,8 +289,6 @@ pub async fn production_moves(
         super::receiving::outward_moves(handle, by, "issue", inputs, &place, day).await?;
     take.binds.push(("only_company", company.into()));
     let mut rows = Vec::with_capacity(outputs.len());
-    take.statement
-        .insert_str(0, &crate::actions::production_shelves());
     let mut lot = None;
     for (index, mut line) in outputs.into_iter().enumerate() {
         let mut batch = None;
@@ -321,7 +319,7 @@ pub async fn production_moves(
         };
         rows.push(crate::actions::production_output(handle, reason, moving, batch, day).await?);
     }
-    let mut statement = String::new();
+    let mut statement = crate::actions::production_shelves();
     if matches!(kind, Production::Build { .. }) {
         add_issue_costs(&mut take);
         statement.push_str(

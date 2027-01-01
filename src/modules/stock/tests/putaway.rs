@@ -822,11 +822,11 @@ async fn two_outputs_can_name_the_finished_batch() -> Result<()> {
 }
 
 #[tokio::test]
-async fn one_write_cannot_empty_its_own_destination() -> Result<()> {
+async fn one_write_cannot_ignore_a_remaining_unit() -> Result<()> {
     use xlarge_module_stock::published::{Production, Selling, production_moves};
     let world = world().await?;
     let h = &world.handle;
-    routes::receive_in(h, &world.keeper, "ACID", Decimal::ONE, "2026-10-02").await?;
+    routes::receive_in(h, &world.keeper, "ACID", d("2"), "2026-10-02").await?;
     let category = category_of(&world, "Strict", "10").await?;
     putaway::set_storage(h, "STOCK", &category).await?;
     putaway::set_allow_new(h, &category, "empty").await?;
@@ -855,9 +855,9 @@ async fn one_write_cannot_empty_its_own_destination() -> Result<()> {
             .run()
             .await
             .err()
-            .expect("occupied before the order");
+            .expect("one unit stays");
         assert_eq!(error.code, "stock.shelf_not_empty");
-        assert_eq!(on_hand(&world, "ACID", "STOCK").await?, Decimal::ONE);
+        assert_eq!(on_hand(&world, "ACID", "STOCK").await?, d("2"));
         assert_eq!(on_hand(&world, "BASE", "STOCK").await?, Decimal::ZERO);
     }
     Ok(())

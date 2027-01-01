@@ -552,8 +552,7 @@ pub(crate) async fn production_output(
     Ok(row)
 }
 
-/// Check the entire destination before issuing even the first component.
-/// An issue cannot make its own order eligible for an empty shelf.
+/// Check what remains after all issues and before the first output.
 pub(crate) fn production_shelves() -> String {
     format!("LET $order_shelf = true; {}", check_shelves("$outputs"))
 }

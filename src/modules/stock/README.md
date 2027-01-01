@@ -284,7 +284,8 @@ cannot take the quantity is skipped, and with nowhere that fits the goods
 stay where the route sent them (spec 181). A shelf restricted to one product
 checks every line of a package, including when it starts empty. A shelf that
 must be empty takes all lines of one write together. Production checks all
-outputs before issuing components, including the reverse moves on unbuild. Both rules count goods already
+outputs after issuing components. Unbuild checks returned parts after taking
+the finished goods off the shelf. Both rules count goods already
 on their way to the shelf. Putaway skips shelves that would refuse the
 goods and counts space assigned to earlier lines of the same picking.
 A mixed shelf spreads arrivals across 128 guard keys. All lines in one

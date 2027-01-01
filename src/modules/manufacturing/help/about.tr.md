@@ -25,7 +25,7 @@ asks = ["Bir ürünün nelerden yapıldığını nasıl tanımlarım?", "Bileşe
 - Bitmiş bir emir bir kez **sökülebilir**. Üretilen mal raftan çıkar, bileşenler kullanıldıkları partilerle rafa döner. Operasyonların muhasebe kaydı aynı tutarla bir kez tersine yazılır. Bileşen hareketleri tutar taşımaz. Yan ürünler yerinde kalır.
 - Taslağı ikiye ayırmak için **Böl**'ü, aynı ürün ağacı ve raftaki diğer taslağı numarasıyla seçip birleştirmek için **Birleştir**'i kullanın. Emir, her bileşenden rafta ne kadar olduğunu gösterir.
 - Ürünün ekranı, onu üreten ve onu kullanan ürün ağaçlarını gösterir.
-- Raf kuralı uygulanırken işlem başlamadan önce rafta ne olduğuna bakılır. Üretim tamamlanırken ana ürünle yan ürünler, üretim emri sökülürken de rafa dönen parçalar birlikte değerlendirilir. Raf uygun değilse emir ve stoklar değişmez.
+- Raf kuralı uygulanırken üretimde kullanılan parçalar, sökümde ise bitmiş ürün raftan alındıktan sonra geriye ne kaldığına bakılır. Üretim tamamlanırken ana ürünle yan ürünler, üretim emri sökülürken de rafa dönen parçalar birlikte değerlendirilir. Raf uygun değilse emir ve stoklar değişmez.
 - İki üretim emrinde aynı ürün için aynı parti kodunu kullanabilirsiniz. Her emrin miktarı ve maliyeti o partiye ayrı ayrı eklenir.
 
 ## Parti kaydı
