@@ -142,7 +142,7 @@ pub(super) async fn checked(
         .conn()
         .query(
             "RETURN array::len(fn::approval_choices(type::record('company', $company), $action,
-            $roles, [], IF $automated THEN NONE ELSE type::record('app_user', $asker) END, [], false, $continuing).choices)",
+            $roles, [], IF $automated THEN NONE ELSE type::record('app_user', $asker) END, [], false, $continuing, fn::approval_roster()).choices)",
         )
         .bind(("company", company.clone()))
         .bind(("action", asking.action.to_owned()))

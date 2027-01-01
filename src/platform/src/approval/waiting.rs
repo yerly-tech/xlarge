@@ -108,6 +108,9 @@ pub struct Pending {
     pub requested_at: chrono::DateTime<chrono::Utc>,
 }
 
+const PREPARE: &str = "LET $roster = fn::approval_roster();
+    LET $authority = fn::viewer_authority($roster, type::record('app_user', $person));";
+
 /// What an inbox line selects, in one place, because three readers ask the same
 /// question: the screen's page, the dashboard's count, and the whole list the
 /// count is still taken from.
@@ -126,7 +129,7 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
         ELSE IF request.triggered_by = 'guest:' THEN 'approvals.guest'
         ELSE IF request.triggered_by = 'public' THEN 'approvals.visitor' ELSE NONE END AS visitor,
      (request.automated = NONE) AS legacy,
-     fn::approval_card(request, id, type::record('app_user', $person)) AS options,
+     fn::approval_card(request, id, type::record('app_user', $person), $roster) AS options,
      request.created_at AS requested_at";
 
 /// What `WAITING` compares a request's company with: whether the caller sees
@@ -159,7 +162,7 @@ const WAITING: &str = "decision = NONE
               AND (string::starts_with(request.subject, 'action:') = false
                    OR record::id(request.company ?? type::record('company', 'the')) = $here)))
      AND (request.automated = true OR request.on_delivery = true OR record::id(request.requested_by) != $person OR $person IN (request.approval_chain ?? []))
-     AND type::record('app_user', $person) IN fn::step_choices(request, id, true).choices.person";
+     AND type::record('app_user', $person) IN fn::step_choices(request, id, true, $authority).choices.person";
 
 /// How many requests this person asked for that nobody has decided yet.
 pub async fn pending_asked_by(handle: &Handle, person: &str) -> Result<usize> {
@@ -225,7 +228,7 @@ async fn filtered_page(
         binds.push(("descriptions", descriptions.into()));
     }
     binds.extend(page.query_binds());
-    crate::page::read_ordered(
+    crate::page::read_prepared(
         handle,
         crate::page::Source {
             table: "approval_step",
@@ -237,6 +240,7 @@ async fn filtered_page(
         },
         page,
         binds,
+        PREPARE,
         |row: &Pending| crate::page::Cursor::by_id(row.id.clone()),
     )
     .await
@@ -252,7 +256,7 @@ pub async fn waiting_for(handle: &Handle, person: &str) -> Result<usize> {
     let mut response = handle
         .conn()
         .query(format!(
-            "RETURN count(SELECT id FROM approval_step WHERE {WAITING})"
+            "RETURN {{ {PREPARE} RETURN count(SELECT id FROM approval_step WHERE {WAITING}); }}"
         ))
         .bind(("every", every))
         .bind(("mine", mine))
@@ -276,9 +280,9 @@ pub async fn inbox(handle: &Handle, person: &str) -> Result<Vec<Pending>> {
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT {PENDING_FIELDS} FROM approval_step
+            "RETURN {{ {PREPARE} RETURN SELECT {PENDING_FIELDS} FROM approval_step
              WHERE {WAITING}
-             ORDER BY id ASC"
+             ORDER BY id ASC; }}"
         ))
         .bind(("every", every))
         .bind(("mine", mine))
@@ -307,12 +311,12 @@ pub(super) async fn card(ctx: &crate::context::Ctx, id: &str) -> Result<serde_js
     let handle = ctx.handle();
     let (every, mine, here) = companies_here(handle);
     let rows: Vec<Pending> = handle.conn().query(format!(
-        "SELECT {PENDING_FIELDS}, position FROM approval_step
+        "RETURN {{ {PREPARE} RETURN SELECT {PENDING_FIELDS}, position FROM approval_step
          WHERE (request = type::record('approval_request', $id) OR id = type::record('approval_step', $id))
          AND (({WAITING}) OR (((request.on_delivery != true AND request.requested_by = type::record('app_user', $person)) OR type::record('app_user', $person) IN fn::behind(request))
             AND ($every OR record::id(request.company ?? type::record('company', 'the')) IN $mine)
             AND decision = NONE AND request.state = 'pending'))
-         ORDER BY position LIMIT 1"
+         ORDER BY position LIMIT 1; }}"
     )).bind(("id",id.to_owned())).bind(("person",ctx.principal().user.clone()))
         .bind(("every",every)).bind(("mine",mine)).bind(("here",here)).await?.take(0)?;
     let row = rows

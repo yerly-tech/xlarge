@@ -510,10 +510,31 @@ pub(crate) async fn read_ordered<T: SurrealValue>(
     read_with(handle, source, page, binds, cursor_of, ReadMode::Ordered).await
 }
 
+/// Prepare shared values once inside the same statement as an ordered page.
+pub(crate) async fn read_prepared<T: SurrealValue>(
+    handle: &Handle,
+    source: Source<'_>,
+    page: &Page,
+    binds: Vec<(&'static str, serde_json::Value)>,
+    prepare: &'static str,
+    cursor_of: impl Fn(&T) -> Cursor,
+) -> Result<Listing<T>> {
+    read_with(
+        handle,
+        source,
+        page,
+        binds,
+        cursor_of,
+        ReadMode::Prepared(prepare),
+    )
+    .await
+}
+
 enum ReadMode {
     Default,
     Editor,
     Ordered,
+    Prepared(&'static str),
 }
 
 async fn read_with<T: SurrealValue>(
@@ -646,7 +667,7 @@ async fn read_with<T: SurrealValue>(
     // used. A list's own search box is not the palette: a person asking for
     // the next page of what they found has to get it, so a page larger than
     // the palette's keeps the list's order and its cursor (spec 008).
-    let searching = !matches!(mode, ReadMode::Ordered)
+    let searching = !matches!(mode, ReadMode::Ordered | ReadMode::Prepared(_))
         && page.searched().is_some()
         && cursor.is_none()
         && page.limit() <= PALETTE_LIMIT;
@@ -657,9 +678,11 @@ async fn read_with<T: SurrealValue>(
             source.fields, source.table,
         ))
     } else if source.sort_key == SortKey::Id && source.order_by == "id" {
-        reading
-            .conn()
-            .query(id_page(&source, &where_clause, direction, &timeout))
+        let sql = id_page(&source, &where_clause, direction, &timeout);
+        reading.conn().query(match mode {
+            ReadMode::Prepared(prepare) => format!("RETURN {{ {prepare} RETURN {sql}; }}"),
+            _ => sql,
+        })
     } else {
         reading.conn().query(format!(
             "SELECT {} FROM {} {where_clause} ORDER BY {} {direction}{tiebreak} LIMIT $limit {timeout}",

@@ -1259,21 +1259,42 @@ DEFINE FUNCTION OVERWRITE fn::platform_apps() -> array {
     RETURN /* PLATFORM */ [];
 };
 
+-- One snapshot per inbox read. No membership means the sole company
+-- only, just as in fn::in_company. A decision takes a fresh snapshot.
+DEFINE FUNCTION OVERWRITE fn::approval_roster() -> object {
+    LET $companies = (SELECT VALUE id FROM company LIMIT 2);
+    LET $fallback = IF array::len($companies) = 1 THEN $companies ELSE [] END;
+    LET $members = (SELECT user, array::group(company) AS companies FROM company_member GROUP BY user);
+    LET $by_user = object::from_entries($members.map(|$m| [record::id($m.user), $m.companies]));
+    LET $people = (SELECT id, fn::role_rank(role) AS rank, email, modules,
+            $by_user[record::id(id)] ?? $fallback AS companies FROM app_user
+        WHERE state = 'active' AND (locked_until = NONE OR locked_until <= time::now())
+          AND role != 'staff' ORDER BY email);
+    LET $loans = (SELECT delegate AS person, lender, created_at FROM approval_delegation
+        WHERE ended_at = NONE AND starts_at <= time::now() AND ends_at > time::now()
+        ORDER BY created_at);
+    RETURN { people: $people, loans: $loans };
+};
+
+-- A refusal can only use the viewer's own rank or a loan to them.
+-- Reserve the full roster for cards that actually make the page.
+DEFINE FUNCTION OVERWRITE fn::viewer_authority($roster: object, $viewer: record<app_user>) -> object {
+    LET $loans = array::filter($roster.loans, |$loan| $loan.person = $viewer);
+    LET $people = array::filter($roster.people, |$p| $p.id = $viewer OR $p.id IN $loans.lender);
+    RETURN { people: $people, loans: $loans };
+};
+
 -- Each choice consumes a person and, when needed, the authority lent
 -- to them. Keep the direct requester out even when no choice remains.
 DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $action: string,
-    $roles: array, $held: array, $direct: option<record<app_user>>, $behind: array, $refuse: bool, $continuing: bool) -> object {
+    $roles: array, $held: array, $direct: option<record<app_user>>, $behind: array, $refuse: bool, $continuing: bool, $roster: object) -> object {
     LET $needs = $roles.map(|$role| fn::role_rank($role));
     LET $later = array::slice($needs, 1);
     LET $app = string::split($action, '.')[0];
     LET $platform = $app IN fn::platform_apps();
-    LET $eligible = (SELECT id, fn::role_rank(role) AS rank, email FROM app_user
-        WHERE state = 'active' AND (locked_until = NONE OR locked_until <= time::now())
-          AND role != 'staff'
-          AND ($platform OR modules = NONE OR $app IN modules)
-          AND (id NOT IN $held OR ($refuse AND id IN $behind)) AND fn::in_company(id, $company)
-          AND ($refuse OR $continuing OR id != $direct)
-        ORDER BY email);
+    LET $eligible = array::filter($roster.people, |$p| $company IN $p.companies
+        AND ($platform OR $p.modules = NONE OR $app IN $p.modules)
+        AND ($p.id NOT IN $held OR ($refuse AND $p.id IN $behind)));
     -- A signer running an approved write is the next request's nominal
     -- asker. Prefer anyone else, even the first asker, before that signer.
     LET $without = array::filter($eligible, |$p| $p.id != $direct);
@@ -1289,12 +1310,10 @@ DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $actio
     LET $rank = IF $refuse THEN math::min($needs) ELSE $needs[0] END;
     LET $own = array::filter($pool, |$p| $p.rank >= $rank OR ($refuse AND $p.id IN $behind));
     LET $lower = array::filter($pool, |$p| $p.rank < $rank AND ($refuse = false OR $p.id NOT IN $behind));
-    LET $loans = (SELECT delegate AS person, lender, created_at FROM approval_delegation
-        WHERE delegate IN $lower.id AND lender IN $own.id AND lender NOT IN $behind
-          AND ended_at = NONE AND starts_at <= time::now() AND ends_at > time::now()
-        ORDER BY created_at);
+    LET $loans = array::filter($roster.loans, |$loan| $loan.person IN $lower.id
+        AND $loan.lender IN $own.id AND $loan.lender NOT IN $behind);
     LET $possible = array::concat($own.map(|$p| { person: $p.id }), $loans);
-    IF $refuse { RETURN { choices: $possible } };
+    IF $refuse OR array::len($later) = 0 { RETURN { choices: $possible } };
     LET $safe = array::filter($possible, |$c| fn::missing_rank($pool, $later, [$c.person, $c.lender]) = 0);
     LET $independent = array::filter($safe, |$c| $c.person NOT IN $behind);
     RETURN { choices: IF array::len($independent) > 0 THEN $independent ELSE $safe END };
@@ -1324,7 +1343,7 @@ DEFINE FUNCTION OVERWRITE fn::approval_chain($r: record<approval_request>) -> ar
     RETURN array::union(fn::behind($r), fn::prior_signers($r)).map(|$p| record::id($p));
 };
 
-DEFINE FUNCTION OVERWRITE fn::step_choices($r: record<approval_request>, $step: record<approval_step>, $refuse: bool) -> object {
+DEFINE FUNCTION OVERWRITE fn::step_choices($r: record<approval_request>, $step: record<approval_step>, $refuse: bool, $roster: object) -> object {
     -- A decision event sees the row after the write. Include that step in
     -- the work still to do and omit it from signatures already spent.
     LET $open = (SELECT id, needs_role, position FROM approval_step
@@ -1333,11 +1352,11 @@ DEFINE FUNCTION OVERWRITE fn::step_choices($r: record<approval_request>, $step: 
     LET $direct = IF $r.automated = true OR $r.on_delivery = true THEN NONE ELSE $r.requested_by END;
     RETURN fn::approval_choices($r.company ?? company:the, $r.action, $open.needs_role,
         fn::held_steps($r, $step), $direct, fn::behind($r), $refuse,
-        $direct != NONE AND record::id($direct) IN ($r.approval_chain ?? []));
+        $direct != NONE AND record::id($direct) IN ($r.approval_chain ?? []), $roster);
 };
 
-DEFINE FUNCTION OVERWRITE fn::approval_card($r: record<approval_request>, $step: record<approval_step>, $viewer: record<app_user>) -> object {
-    LET $yes = fn::step_choices($r, $step, false);
+DEFINE FUNCTION OVERWRITE fn::approval_card($r: record<approval_request>, $step: record<approval_step>, $viewer: record<app_user>, $roster: object) -> object {
+    LET $yes = fn::step_choices($r, $step, false, $roster);
     LET $names = IF $viewer IN fn::behind($r)
         AND ($r.automated = true OR $r.requested_by != $viewer OR record::id($viewer) IN ($r.approval_chain ?? []))
         THEN array::filter($yes.choices.person, |$one| $one != $viewer).map(|$one| fn::named($one))
@@ -1358,7 +1377,7 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
         -- Segregation of duties (docs/invariants.md 128). The asker cannot be
         -- the decider, whatever their role would otherwise allow.
         LET $behind = fn::behind($after.request);
-        LET $choices = fn::step_choices($after.request, $after.id, $after.decision = 'rejected').choices;
+        LET $choices = fn::step_choices($after.request, $after.id, $after.decision = 'rejected', fn::approval_roster()).choices;
         LET $valid = array::filter($choices, |$c| $c.person = $after.decided_by
             AND $c.lender = $after.on_behalf_of);
         IF $after.decided_by IN $behind AND array::len($valid) = 0 {

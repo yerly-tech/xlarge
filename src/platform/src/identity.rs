@@ -223,7 +223,8 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 128 separates refusal from reserving future approvals.
 /// 129 keeps approval participants through proposals and imports.
 /// 130 applies the platform app list to approvals.
-pub const SCHEMA_VERSION: u32 = 130;
+/// 131 reads approval authority once per page.
+pub const SCHEMA_VERSION: u32 = 131;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

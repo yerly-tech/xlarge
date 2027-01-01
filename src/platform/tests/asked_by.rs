@@ -2318,3 +2318,74 @@ async fn platform_work_is_open_even_when_limited_to_stock() -> Result<()> {
     assert!(read(&world, "SELECT id FROM import_job").await?.is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn measure_waiting() -> Result<()> {
+    let world = gated(&[]).await?;
+    let owner = world.as_("owner").await?;
+    query(&world,"LET $n = count(SELECT id FROM app_user);
+    FOR $i IN $n..1000 { CREATE app_user SET email='person'+<string>$i+'@example.com', name='Test', state='active', role='manager' };
+    LET $asker = (SELECT VALUE id FROM app_user WHERE role='operator')[0];
+    FOR $i IN 0..1000 {
+        LET $r = type::record('approval_request',<string>$i);
+        CREATE $r SET subject='things.adjustment', action='things.post', input={}, requested_by=$asker;
+        CREATE approval_step SET request=$r, position=0, needs_role='manager';
+    }").await?;
+    let now = std::time::Instant::now();
+    assert_eq!(
+        approval::waiting_for(owner.handle(), owner.actor()).await?,
+        1000
+    );
+    eprintln!("count {:?}", now.elapsed());
+    let now = std::time::Instant::now();
+    let page = approval::inbox_page(
+        owner.handle(),
+        owner.actor(),
+        &xlarge_platform::page::Page {
+            limit: Some(20),
+            ..Default::default()
+        },
+    )
+    .await?;
+    assert_eq!(page.rows.len(), 20);
+    eprintln!("page {:?}", now.elapsed());
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_people_read_per_inbox_or_count() -> Result<()> {
+    let world = gated(&[]).await?;
+    let owner = world.as_("owner").await?;
+    let operator = world.as_("operator").await?;
+    for code in ["a", "b", "c"] {
+        adjusts(operator.clone(), thing(code)).await?;
+    }
+    // Instrument the actual function at the people SELECT, after preflight.
+    let select = "LET $people = (SELECT id, fn::role_rank(role)";
+    let (before, after) = identity::SCHEMA.split_once(select).unwrap();
+    let start = before.rfind("DEFINE FUNCTION").unwrap();
+    let end = after.find("\n};").unwrap();
+    query(
+        &world,
+        &format!(
+            "DEFINE TABLE roster_read SCHEMALESS; {} CREATE roster_read; {select}{}",
+            &before[start..],
+            &after[..end + 3]
+        ),
+    )
+    .await?;
+    assert_eq!(
+        approval::waiting_for(owner.handle(), owner.actor()).await?,
+        3
+    );
+    assert_eq!(read(&world, "SELECT id FROM roster_read").await?.len(), 1);
+    let rows = approval::inbox_page(
+        owner.handle(),
+        owner.actor(),
+        &xlarge_platform::page::Page::default(),
+    )
+    .await?;
+    assert_eq!(rows.rows.len(), 3);
+    assert_eq!(read(&world, "SELECT id FROM roster_read").await?.len(), 2);
+    Ok(())
+}

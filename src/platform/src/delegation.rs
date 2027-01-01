@@ -510,7 +510,7 @@ pub(crate) async fn lender_for(
         .conn()
         .query(
             "LET $s = (SELECT * FROM type::record('approval_step', $step))[0];
-             LET $choices = fn::step_choices($s.request, $s.id, $refuse).choices;
+             LET $choices = fn::step_choices($s.request, $s.id, $refuse, fn::approval_roster()).choices;
              LET $mine = array::filter($choices, |$c| record::id($c.person) = $decider);
              IF $s.decision = NONE AND $s.request.state = 'pending'
                 AND type::record('app_user', $decider) IN fn::behind($s.request)

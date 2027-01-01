@@ -414,7 +414,7 @@ async fn decide_with_lender(
             THROW '{{\"code\":\"approvals.not_the_current_step\",\"field\":\"step\"}}'
         }};
         LET $actor = type::record('app_user', $decider_id);
-        LET $only = $decision = 'approved' AND $actor IN fn::behind($request) AND $actor IN fn::step_choices($request, $step, false).choices.person;
+        LET $only = $decision = 'approved' AND $actor IN fn::behind($request) AND $actor IN fn::step_choices($request, $step, false, fn::approval_roster()).choices.person;
         UPDATE type::record('approval_step', $step_id) SET
             only_decider = $only,
             decided_by = type::record('app_user', $decider_id),
