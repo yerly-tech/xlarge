@@ -177,10 +177,13 @@ pub(crate) async fn send(
                 "an index is in error, and is built again"
             );
         }
-        // An upgrade or restore can add a whole empty table. Deferring
-        // its index leaves the file unrecorded, so the grant step runs
-        // the same definitions and recompute again.
-        if index.unique || (found.status.is_none() && empty(handle, &index.table).await) {
+        // Adding or replacing an index on an empty table needs no scan.
+        // Deferring it leaves the file unrecorded through the grant step.
+        // Leave running builds and recovery to the background worker.
+        if index.unique
+            || (matches!(found.status.as_deref(), None | Some("ready"))
+                && empty(handle, &index.table).await)
+        {
             build_now(handle, index, &found).await?;
         } else {
             pending.push(index.clone());
