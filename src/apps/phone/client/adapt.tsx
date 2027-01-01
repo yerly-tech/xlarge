@@ -260,6 +260,15 @@ export function reachable(registry: ComponentRegistry, words: PartWords): Compon
     const draw = registry.resolve(CATALOG_ID, type);
     if (draw !== undefined) registry.register(CATALOG_ID, type, sideways(draw, need));
   }
+  // This button needs a browser. Leave it out before drawing its wrapper.
+  const button = registry.resolve(CATALOG_ID, "Button");
+  if (button !== undefined) {
+    registry.register(CATALOG_ID, "Button", (props) => (
+      <If when={unwrapOptionalString(props.bridge.prop("action")()) !== "auth.passkey_start"}>
+        {button(props)}
+      </If>
+    ));
+  }
   registry.register(CATALOG_ID, "Image", (props) => <Picture part={props} parts={words} />);
   const code = registry.resolve(CATALOG_ID, "QrCode");
   if (code !== undefined) {

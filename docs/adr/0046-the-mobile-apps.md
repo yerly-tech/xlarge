@@ -413,3 +413,6 @@ from 581,535 to 1,574,191 bytes (129,109 more bytes with gzip).
 the phone's language. It keeps the part's visibility rules. A child missing
 from the answer gets a line only where its parent asks to show it. If the
 whole screen is invalid, the app still reports the broken screen.
+
+**Sign-in.** The phone leaves out the button for `auth.passkey_start` wherever
+it occurs. Downloads still direct the person to a browser.
