@@ -1712,7 +1712,9 @@ pub async fn dealt(ctx: &Ctx) -> Result<Vec<Dealt>> {
                    AND (({RETURNED}) != NONE OR unplaced != NONE OR refused_notice != NONE)
              ORDER BY dealt_at DESC LIMIT {MOST_LISTED};
              SELECT ({REVIEW_ID}) AS order, dealt_kurus ?? (amount_kurus - refunded_kurus) AS amount_kurus, currency,
-                    test ?? false AS test, unrecorded, true AS over, created_at,
+                    test ?? false AS test, unrecorded,
+                    IF advance_due=false AND invoice_payment=NONE THEN 'payment.advance_same' ELSE NONE END AS trouble,
+                    true AS over, created_at,
                     dealt_by.name ?? fn::named(dealt_by) AS dealt_by, dealt_at
              FROM payment_transaction WHERE dealt_at != NONE {READ_AND}
              ORDER BY dealt_at DESC LIMIT {MOST_LISTED};
