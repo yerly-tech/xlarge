@@ -1,0 +1,1 @@
+- The phone app is built with nsh 0.12.0. What the app writes on the phone is now known to be written or refused, Android's large text follows the system's own curve, and the RSA library in the Android app is the release that closes its advisory.
