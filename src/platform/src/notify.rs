@@ -210,6 +210,41 @@ pub struct ItemList {
 }
 
 impl ItemList {
+    /// Each eligible member gets an independent receipt. When there are
+    /// none, tell the active workspace owners, even outside this company.
+    pub async fn tell_roles(
+        &self,
+        handle: &Handle,
+        company: &str,
+        roles: &[Role],
+        items: &[(&str, String)],
+    ) -> Result<()> {
+        let roles: Vec<_> = roles.iter().map(|role| role.as_str()).collect();
+        let mut response = handle.conn().query(
+            "LET $members = (SELECT VALUE record::id(id) FROM app_user
+                WHERE state='active' AND role IN $roles AND fn::in_company(id, type::record('company',$company)));
+             RETURN IF array::len($members) > 0 THEN $members ELSE
+                (SELECT VALUE record::id(id) FROM app_user WHERE state='active' AND role='owner') END")
+            .bind(("company",company.to_owned())).bind(("roles",roles)).await?;
+        let readers: Vec<String> = response.take(1)?;
+        // An owner who was covering a vacancy can hand it back.
+        handle
+            .conn()
+            .query(
+                "DELETE notification WHERE company=$company AND code IN $codes
+            AND rule != NONE AND user NOT IN $readers",
+            )
+            .bind(("company", company.to_owned()))
+            .bind(("codes", vec![self.code, self.more_code]))
+            .bind(("readers", readers.clone()))
+            .await?
+            .check()?;
+        for user in readers {
+            self.tell(handle, company, &user, items).await?;
+        }
+        Ok(())
+    }
+
     /// Give the complete outstanding list, as (stable key, display text).
     /// Only additions ring again. Older workspaces can have several batches
     /// for one reader, so keep keys already named in other batches there.
@@ -220,31 +255,53 @@ impl ItemList {
         user: &str,
         items: &[(&str, String)],
     ) -> Result<()> {
+        let companies = crate::identity::companies_of(handle, user).await?;
+        let prefix = if companies.len() == 1 && companies[0] == company {
+            String::new()
+        } else {
+            format!(
+                "{} — ",
+                crate::identity::company_of(handle, company).await?.name
+            )
+        };
         let rule = format!("{}:{company}:{user}", self.rule);
         let mut response = handle
             .conn()
             .query(
-                "SELECT VALUE params.active FROM notification
+                "SELECT params.active AS active, params.prefix AS prefix, created_at FROM notification
             WHERE company=$company AND user=$user AND rule=$rule ORDER BY created_at",
             )
             .bind(("company", company.to_owned()))
             .bind(("user", user.to_owned()))
             .bind(("rule", rule.clone()))
             .await?;
-        let batches: Vec<Vec<String>> = response.take(0)?;
+        #[derive(SurrealValue)]
+        struct Batch {
+            active: Vec<String>,
+            prefix: Option<String>,
+        }
+        let batches: Vec<Batch> = response.take(0)?;
         let mut batches = batches.iter();
         let current = batches.next();
-        let others: std::collections::BTreeSet<_> = batches.flatten().map(String::as_str).collect();
+        let others: std::collections::BTreeSet<_> = batches
+            .flat_map(|b| &b.active)
+            .map(String::as_str)
+            .collect();
         let pending: Vec<_> = items
             .iter()
             .filter(|(key, _)| !others.contains(key))
             .collect();
+        let fresh = current.is_none_or(|old| {
+            pending
+                .iter()
+                .any(|(key, _)| !old.active.iter().any(|id| id == key))
+        });
         if pending.is_empty()
-            || current.is_some_and(|old| {
-                pending
-                    .iter()
-                    .all(|(key, _)| old.iter().any(|id| id == key))
-            })
+            || (!fresh
+                && current
+                    .and_then(|b| b.prefix.as_deref())
+                    .unwrap_or_default()
+                    == prefix)
         {
             return Ok(());
         }
@@ -257,26 +314,27 @@ impl ItemList {
             .join(", ");
         let more = active.len().saturating_sub(10);
         let code = if more == 0 { self.code } else { self.more_code };
-        let params = serde_json::json!({"items":labels,"more":more,"active":active});
+        let params = serde_json::json!({"items":format!("{prefix}{labels}"),"prefix":prefix,"more":more,"active":active});
         if let Some(old) = current {
             let mut response = handle
                 .conn()
                 .query(format!(
                     "UPDATE notification SET params=$params,
-                code=$code, read_at=NONE, about=$first
+                code=$code, read_at=IF $fresh THEN NONE ELSE read_at END, about=$first
                 WHERE company=$company AND user=$user AND rule=$rule AND params.active=$old
                 RETURN {FIELDS}"
                 ))
                 .bind(("company", company.to_owned()))
                 .bind(("user", user.to_owned()))
                 .bind(("rule", rule))
-                .bind(("old", old.clone()))
+                .bind(("old", old.active.clone()))
+                .bind(("fresh", fresh))
                 .bind(("first", active[0].to_owned()))
                 .bind(("params", params))
                 .bind(("code", code))
                 .await?;
             let updated: Vec<Notification> = response.take(0)?;
-            for notice in updated {
+            for notice in updated.into_iter().filter(|_| fresh) {
                 push(handle, &notice).await;
             }
         } else {
@@ -308,7 +366,7 @@ impl ItemList {
             }} ELSE {{
                 LET $items = ({labels});
                 UPDATE $notice.id SET params.active = $remaining, about = $remaining[0],
-                    params.items = array::join($items, ', '),
+                    params.items = string::concat(params.prefix ?? '', array::join($items, ', ')),
                     params.more = IF $count > 10 THEN $count - 10 ELSE 0 END,
                     code = IF $count > 10 THEN '{more_code}' ELSE '{code}' END;
             }};

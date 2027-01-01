@@ -10,7 +10,7 @@ use serde::Serialize;
 use xlarge_platform::company;
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::Result;
-use xlarge_platform::identity::{self, Role};
+use xlarge_platform::identity::Role;
 use xlarge_platform::notify;
 
 use std::collections::{BTreeMap, HashMap};
@@ -192,7 +192,6 @@ pub async fn check(ctx: &Ctx) -> Result<Checked> {
 // keep their read receipt independent of everyone else's.
 async fn tell_waits(ctx: &Ctx, company: &str, rows: &[&Finding]) -> Result<()> {
     let handle = ctx.handle();
-    let members = identity::people_of_company(handle, company).await?;
     let items: Vec<_> = rows
         .iter()
         .map(|row| {
@@ -202,16 +201,7 @@ async fn tell_waits(ctx: &Ctx, company: &str, rows: &[&Finding]) -> Result<()> {
             )
         })
         .collect();
-    for user in identity::list_users(handle).await? {
-        if user.state != "active"
-            || !matches!(user.role()?, Role::Owner | Role::Accountant)
-            || members.as_ref().is_some_and(|ids| !ids.contains(&user.id))
-        {
-            continue;
-        }
-        xlarge_platform::books::WAITS
-            .tell(handle, company, &user.id, &items)
-            .await?;
-    }
-    Ok(())
+    xlarge_platform::books::WAITS
+        .tell_roles(handle, company, &[Role::Owner, Role::Accountant], &items)
+        .await
 }

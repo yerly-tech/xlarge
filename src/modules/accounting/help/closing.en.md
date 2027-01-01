@@ -27,3 +27,4 @@ Issued invoices, payments and returns are posted every night. After checking the
 - Only the owner or a manager changes profiles. Existing entries stay as they are.
 - The ledger is checked twice a day; when errors are found, the owner and the accountant are told.
 - If a deferral cannot be posted, the run lists its description, month and reason and continues with other schedules. Run it again after resolving the issue.
+- Closed depreciation months share one notice per reader. If the company has no active owner or accountant, the workspace owner receives it.

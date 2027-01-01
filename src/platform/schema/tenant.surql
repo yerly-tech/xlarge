@@ -2778,6 +2778,14 @@ DEFINE FIELD OVERWRITE user ON company_member TYPE record<app_user>
 DEFINE FIELD OVERWRITE created_at ON company_member TYPE datetime DEFAULT time::now() READONLY;
 DEFINE INDEX OVERWRITE company_member_once ON company_member FIELDS company, user UNIQUE;
 DEFINE INDEX OVERWRITE company_member_user ON company_member FIELDS user;
+-- Company lists contain names from the books even after acknowledgement.
+DEFINE EVENT OVERWRITE company_member_leaves_lists ON TABLE company_member
+    WHEN $event = 'DELETE' OR ($event = 'UPDATE' AND
+        ($before.company != $after.company OR $before.user != $after.user))
+    THEN {
+        DELETE notification WHERE company = record::id($before.company)
+            AND user = record::id($before.user) AND params.active != NONE;
+    };
 
 -- The record a person's company session signs in as (spec 189). The id is
 -- the person's id. `companies` is what `$auth.companies` reads, so a

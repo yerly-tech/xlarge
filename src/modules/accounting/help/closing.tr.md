@@ -27,3 +27,4 @@ Kesilen faturalar, tahsilatlar ve iadeler her gece deftere kaydedilir. Sahip, de
 - Profilleri sahip ya da yönetici değiştirir. Yazılmış fişler değişmez.
 - Defter günde iki kez denetlenir; hata bulunursa sahibe ve muhasebe rolündekilere haber verilir.
 - **Ertelenenler** ekranında bir kayıt yapılamazsa açıklamasını, hangi ayda beklediğini ve nedenini görürsünüz. Diğer planlar devam eder. Sorunu giderince **Gelen ayları kaydet** düğmesine tekrar basın.
+- Kapalı aylarda bekleyen amortisman kayıtları her kişiye tek bildirimde gösterilir. Şirket üyeleri arasında etkin bir sahip veya muhasebeci yoksa bildirim çalışma alanının sahibine gider.
