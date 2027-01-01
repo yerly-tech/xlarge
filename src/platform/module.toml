@@ -272,7 +272,12 @@ erased_by = "auth.delete_account"
 # to change without telling anybody.
 [publishes]
 # A person's name, as a report signs with it (spec 038).
-fields = ["app_user.email", "app_user.name"]
+fields = [
+  "app_user.email", "app_user.name",
+  # Document extensions release only their own waiting record on refusal.
+  "approval_request.state", "approval_request.subject", "approval_request.action",
+  "approval_request.about", "approval_request.company",
+]
 
 [invariants]
 legacy_tables = [

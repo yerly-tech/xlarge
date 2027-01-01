@@ -402,7 +402,7 @@ pub(crate) async fn asked_again(ctx: &Ctx, request: &str) -> Result<String> {
         .bind("id", &id)
         // Keep a proposer of the decision too. The unspent approval
         // itself contributes no new account.
-        .bind("people", ctx.askers())
+        .bind("people", ctx.asked_by())
         .bind("steps", steps)
         .run()
         .await?;
