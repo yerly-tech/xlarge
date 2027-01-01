@@ -87,3 +87,31 @@ async fn same_money_leaves_only_the_typed_receipt() -> Result<()> {
     assert_eq!(rows[0].review_id, None);
     Ok(())
 }
+#[tokio::test]
+async fn void_after_confirmation_reports_the_gap() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    a.confirm().await?;
+    a.void(a.link().await?.unwrap()).await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
+    let text = engine::order_instructions(&a.ctx.clone().with_language("en"), &a.order)
+        .await?
+        .unwrap_or_default();
+    assert!(text.contains("short by 36.00 TRY"), "{text}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn replaced_receipt_points_to_the_invoice_for_a_refund() -> Result<()> {
+    let a = corrected().await?;
+    a.manual("24").await?;
+    a.ctx
+        .handle()
+        .guarded("UPDATE payment_transaction SET provider='paytr',version+=1")
+        .run()
+        .await?;
+    assert_eq!(
+        engine::refund(&a.ctx, &a.id, 600).await.unwrap_err().code,
+        "payment.refund_replacement"
+    );
+    Ok(())
+}

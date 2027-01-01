@@ -228,16 +228,32 @@ pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>
     let balance = receipts(ctx, &head, "").await?;
     let paid = balance.total;
     let others = other_balances(ctx, order, &head.company, &head.currency).await?;
-    let text = if head.state == "cancelled" || balance.waiting() {
+    let confirmed = head.state == "confirmed" && balance.payment.is_some();
+    let text = if confirmed || head.state == "cancelled" || balance.waiting() {
         None
     } else {
         remaining_instructions(ctx, order, &head, paid).await?
     };
-    if others.is_empty() && (paid == 0 || head.advance_minor.is_none() || head.state == "confirmed")
+    let mut summary = if confirmed
+        && let Some(asked) = head.advance_minor.filter(|n| *n > 0 && !covered(*n, paid))
+    {
+        xlarge_platform::i18n::say_from(
+            crate::dictionary,
+            ctx.language(),
+            "payment.advance_short",
+            &[
+                ("amount", &money_of(asked - paid, head.places).to_string()),
+                ("currency", &head.currency),
+            ],
+        )
+    } else if others.is_empty()
+        && !balance.waiting()
+        && (paid == 0 || head.advance_minor.is_none() || head.state == "confirmed")
     {
         return Ok(text);
-    }
-    let mut summary = balance.summary(ctx, &head);
+    } else {
+        balance.summary(ctx, &head)
+    };
     for (code, places, held) in others {
         summary.push_str(" · ");
         summary.push_str(&xlarge_platform::i18n::say_from(

@@ -876,7 +876,15 @@ async fn refund_with(
                 .await?,
         ),
         ("order" | "quote", Some(payment)) if !payment.is_empty() => {
-            Some(xlarge_module_invoice::published::invoice_of_payment(ctx.handle(), payment).await?)
+            let invoice =
+                xlarge_module_invoice::published::invoice_of_payment(ctx.handle(), payment).await?;
+            if row.document_kind == "order"
+                && invoice.paid > rust_decimal::Decimal::ZERO
+                && !xlarge_module_invoice::published::payment_is_live(ctx.handle(), payment).await?
+            {
+                return Err(AppError::new("payment.refund_replacement").on_field("id"));
+            }
+            Some(invoice)
         }
         _ => None,
     };

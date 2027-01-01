@@ -310,3 +310,5 @@
 "payment.advance_waiting" = "Diese Zahlung wartet auf Ihre Entscheidung. Geben Sie in der Prüfliste an, ob der Beleg dieselbe Zahlung betrifft."
 "payment.advance_check" = "Auf der Rechnung steht auch ein Beleg über {amount} {currency}. Geben Sie in der Prüfliste an, ob es dieselbe Zahlung ist."
 "audit.action.payment.resolve_advance" = "Anzahlung geprüft"
+"payment.advance_short" = "Der Auftrag ist bestätigt, aber bei der Anzahlung fehlen {amount} {currency}."
+"payment.refund_replacement" = "Der ursprüngliche Beleg wurde storniert. Erstatten Sie die Kartenzahlung im Portal des Zahlungsanbieters. Stornieren Sie den Ersatzbeleg auf der Anzahlungsrechnung und erfassen Sie den einbehaltenen Betrag neu."

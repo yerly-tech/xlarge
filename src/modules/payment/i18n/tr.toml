@@ -310,3 +310,5 @@
 "payment.advance_waiting" = "Bu ödeme yanıt bekliyor. Bekleyen ödemeler listesinde tahsilatla aynı ödeme olup olmadığını belirtin."
 "payment.advance_check" = "Faturada ayrıca {amount} {currency} tutarında tahsilat var. Bekleyen ödemeler listesinde aynı ödeme olup olmadığını belirtin."
 "audit.action.payment.resolve_advance" = "Ön ödeme kontrol edildi."
+"payment.advance_short" = "Sipariş onaylandı ancak ön ödeme {amount} {currency} eksik."
+"payment.refund_replacement" = "İlk tahsilat iptal edildi. Kart iadesini ödeme kuruluşunun panelinden yapın. Ön ödeme faturasında yeni tahsilatı iptal edip varsa kalan tutarı yeniden girin."
