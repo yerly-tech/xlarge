@@ -3,7 +3,7 @@
 //! field masked; at *full*, the answer, a secret never. Every test talks to the
 //! scripted provider, and any call to the network fails the test.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use xlarge_platform::agents::company::{Attempt, CompanyProvider};
@@ -19,7 +19,8 @@ use xlarge_platform::identity::{self, NewUser, Role};
 use xlarge_platform::lending::{self, Lent};
 use xlarge_platform::manifest::{LendsDecl, ReadPolicyDecl};
 use xlarge_platform::registry::{
-    ActionDef, ActionKind, Became, Dispatched, Registry, ReviewField, ScreenFact, SubjectDef,
+    ActionDef, ActionKind, Became, Dispatched, DraftField, Registry, ReviewField, ScreenFact,
+    SubjectDef,
 };
 use xlarge_platform::second_step::Key;
 use xlarge_platform::tenant::{self, NewTenant};
@@ -1456,6 +1457,262 @@ async fn presses_do_not_reset_the_step_limit_or_reveal_an_id() -> Result<()> {
     assert_eq!(answer.stopped.as_deref(), Some("agent.too_many_steps"));
     assert!(answer.steps.is_empty());
     assert!(!provider.sent().join(" ").contains("note:first"));
+    Ok(())
+}
+
+/// How often the file's own read ran, by person: each test has a registry of
+/// its own, but not a counter.
+static FILED: [AtomicUsize; 3] = [const { AtomicUsize::new(0) }; 3];
+
+/// A conversation whose first step read a record with no `name` in the answer,
+/// and whose second is a card that has been pressed: each reply after it is
+/// given the reference the model was told for the record. The workspace has a
+/// record of the person's own company, Ada Kafe (`near`), and one of a company
+/// they are not in, Bora Kafe (`far`).
+async fn after_a_press(
+    name: &'static str,
+    handler: xlarge_platform::registry::ActionHandler,
+    words: &str,
+    then: Vec<fn(&str) -> Reply>,
+) -> Result<turn::Answered> {
+    use xlarge_platform::agents::memory;
+    use xlarge_platform::agents::provider::Said;
+    const FILES: &str = "book.files";
+    let mut ready = ready().await?;
+    ready.registry.add([ActionDef {
+        name,
+        permission: "book.read",
+        kind: ActionKind::Read,
+        confirm: false,
+        script_safe: true,
+        summary: "One file of the book",
+        personal: &[],
+        handler,
+    }])?;
+    ready.registry.declare_screens(vec![ScreenFact {
+        has_query: true,
+        needs_record: true,
+        only_writes: false,
+        draft_fields: vec![DraftField {
+            field: "person".into(),
+            input: "record".into(),
+            form: "note".into(),
+            submit: "book.note".into(),
+        }],
+        ..the_form("book.desk", &[])
+    }])?;
+    ready
+        .handle
+        .conn()
+        .query(format!(
+            "DEFINE TABLE quote SCHEMALESS {};
+             CREATE company:south SET name = 'South';
+             CREATE quote:near SET name = 'Ada Kafe', company = company:the;
+             CREATE quote:far SET name = 'Bora Kafe', company = company:south;",
+            xlarge_platform::company::RULE
+        ))
+        .await?
+        .check()?;
+    ready.registry.lendable(
+        "book",
+        &[],
+        &[LendsDecl {
+            name: FILES.into(),
+            summary: "Read a file and write a note".into(),
+            actions: vec!["book.note".into(), name.into()],
+            rate: 60,
+            days: 1,
+        }],
+    )?;
+    ready.local_model_at("blind").await?;
+    let ctx = &ready.owner;
+    ready.lend(ctx, FILES).await?;
+    let mut lines: Vec<Line> = vec![
+        Box::new(move |_| Reply::calling(name, serde_json::json!({}))),
+        Box::new(|_| Reply::calling("book.note", serde_json::json!({"text":"first"}))),
+    ];
+    for reply in then {
+        lines.push(Box::new(move |asked| {
+            let told = asked.said.iter().find_map(|said| match said {
+                Said::Tool { told, .. } => told["done"].as_str(),
+                _ => None,
+            });
+            reply(told.expect("the file's reference"))
+        }));
+    }
+    let provider = Scripted::answering(lines);
+    let first = memory::converse(&ready.registry, ctx, &provider, words, FILES, None).await?;
+    let review = first.resume.as_ref().expect("a card");
+    let card = first.steps.last().expect("a step");
+    xlarge_platform::once::call(
+        &ready.registry,
+        ctx,
+        &card.action,
+        card.input.clone(),
+        Some(&review.keys[0]),
+    )
+    .await?;
+    memory::resume(&ready.registry, ctx, &provider, review).await
+}
+
+/// **The turn after a press reads no record nobody will see.** The names of
+/// every earlier step's record were read again for a card there might be, and
+/// after the last step there is none: on a busy server that was ten of the
+/// thirteen seconds between the press and "done".
+#[tokio::test]
+async fn the_turn_after_the_last_press_reads_no_earlier_record_again() -> Result<()> {
+    let answer = after_a_press(
+        "book.file",
+        |_, _| {
+            Box::pin(async {
+                FILED[0].fetch_add(1, Ordering::SeqCst);
+                Ok(serde_json::json!({ "id": "file:one", "title": "Kestrel" }))
+            })
+        },
+        "a note",
+        vec![|_| Reply::saying("Done")],
+    )
+    .await?;
+    assert_eq!(answer.words.as_deref(), Some("Done"));
+    assert_eq!(
+        FILED[0].load(Ordering::SeqCst),
+        1,
+        "the model's own read, and no other"
+    );
+    Ok(())
+}
+
+/// A record of an earlier step that the model speaks of is still drawn by its
+/// name, read as the person.
+#[tokio::test]
+async fn an_earlier_record_the_model_speaks_of_has_its_name() -> Result<()> {
+    let answer = after_a_press(
+        "book.paper",
+        |_, _| {
+            Box::pin(async {
+                FILED[1].fetch_add(1, Ordering::SeqCst);
+                Ok(serde_json::json!({ "id": "file:two", "title": "Kestrel" }))
+            })
+        },
+        "a note",
+        vec![about_it],
+    )
+    .await?;
+    assert_eq!(name_spoken(&answer).as_deref(), Some("Kestrel"));
+    assert_eq!(FILED[1].load(Ordering::SeqCst), 2);
+    Ok(())
+}
+
+fn about_it(reference: &str) -> Reply {
+    Reply::saying(&format!("The note is on {reference}."))
+}
+
+/// The name the screen draws for the one reference in the model's last words.
+fn name_spoken(answer: &turn::Answered) -> Option<String> {
+    let words = answer.words.as_deref().expect("words");
+    let labels = answer.labels.as_ref().expect("labels");
+    let (_, label) = labels
+        .iter()
+        .find(|(reference, _)| words.contains(*reference))
+        .expect("a reference of this turn");
+    match label {
+        turn::ReferenceLabel::Record { name } => Some(name.clone()),
+        _ => None,
+    }
+}
+
+/// **A record the person named themselves keeps its name after a press.** The
+/// next turn knows it by their own words, and gives the earlier step's record a
+/// reference of its own: that one was drawn with a count, as if nobody could
+/// name it. No read is made for a name that is known.
+#[tokio::test]
+async fn an_earlier_record_the_person_named_has_its_name_in_the_words() -> Result<()> {
+    let answer = after_a_press(
+        "book.sheet",
+        |_, _| {
+            Box::pin(async {
+                FILED[2].fetch_add(1, Ordering::SeqCst);
+                Ok(serde_json::json!({ "id": "near" }))
+            })
+        },
+        "a note for Ada Kafe",
+        vec![about_it],
+    )
+    .await?;
+    assert_eq!(answer.sent.as_deref(), Some("a note for @n1"));
+    assert_eq!(name_spoken(&answer).as_deref(), Some("Ada Kafe"));
+    assert_eq!(
+        FILED[2].load(Ordering::SeqCst),
+        1,
+        "the model's own read, and no other"
+    );
+    Ok(())
+}
+
+/// A form opened with that reference says the name too, above it and in the
+/// field that holds the record.
+#[tokio::test]
+async fn a_form_opened_with_an_earlier_record_the_person_named_has_its_name() -> Result<()> {
+    let answer = after_a_press(
+        "book.sheet",
+        |_, _| Box::pin(async { Ok(serde_json::json!({ "id": "near" })) }),
+        "a note for Ada Kafe",
+        vec![open_the_desk, |_| Reply::saying("Here it is")],
+    )
+    .await?;
+    let open = answer.steps[0].open.as_ref().expect("the form");
+    assert_eq!(open.name.as_deref(), Some("Ada Kafe"));
+    let names = open.draft_names.as_ref().expect("the field's name");
+    assert_eq!(names["person"], "Ada Kafe");
+    Ok(())
+}
+
+fn open_the_desk(reference: &str) -> Reply {
+    Reply::calling(
+        "screen.open",
+        serde_json::json!({ "screens": [{
+            "surface": "book.desk", "about": reference, "draft": { "person": reference },
+        }] }),
+    )
+}
+
+/// A record that is read again after the press has a second reference, with the
+/// name. The first one is the same record, and has it as well.
+#[tokio::test]
+async fn an_earlier_record_read_again_has_its_name_on_its_first_reference() -> Result<()> {
+    let answer = after_a_press(
+        "book.sheet",
+        |_, _| Box::pin(async { Ok(serde_json::json!({ "id": "file:one", "name": "Kestrel" })) }),
+        "a note",
+        vec![
+            |_| Reply::calling("book.sheet", serde_json::json!({})),
+            about_it,
+        ],
+    )
+    .await?;
+    assert_eq!(name_spoken(&answer).as_deref(), Some("Kestrel"));
+    Ok(())
+}
+
+/// **A name this person may not see is given to no reference.** The record they
+/// name is of a company they are not in: their words stay words, no read names
+/// it for them, and neither the model's words nor a form does.
+#[tokio::test]
+async fn an_earlier_record_the_person_may_not_see_has_no_name() -> Result<()> {
+    let read: xlarge_platform::registry::ActionHandler =
+        |_, _| Box::pin(async { Ok(serde_json::json!({ "id": "far" })) });
+    let words = "a note for bora kafe";
+    let answer = after_a_press("book.sheet", read, words, vec![about_it]).await?;
+    assert_eq!(answer.sent.as_deref(), Some(words), "no reference to it");
+    assert_eq!(name_spoken(&answer), None);
+
+    let then: Vec<fn(&str) -> Reply> = vec![open_the_desk, about_it];
+    let answer = after_a_press("book.sheet", read, words, then).await?;
+    let open = answer.steps[0].open.as_ref().expect("the form");
+    assert_eq!((&open.name, &open.draft_names), (&None, &None));
+    assert_eq!(name_spoken(&answer), None);
+    let all = serde_json::to_string(&(&answer.steps, &answer.labels)).expect("json");
+    assert!(!all.contains("Bora"), "{all}");
     Ok(())
 }
 
