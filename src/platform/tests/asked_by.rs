@@ -1815,9 +1815,48 @@ async fn a_legacy_machine_request_is_unknown_and_decidable() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn recovery_can_page_in_row_order_for_one_job_and_state() {
-    assert!(include_str!("../schema/tenant.surql").contains("ON import_row FIELDS job, state, n"));
+/// The recovery reads one job's rows from its cursor on, by the rows' own key:
+/// never the other jobs' rows, and never through an index an existing
+/// workspace would have to rebuild for it.
+#[tokio::test]
+async fn recovery_can_page_in_row_order_for_one_job_and_state() -> Result<()> {
+    let page = "FROM import_row:[$job, $after]>..[$job, '']";
+    assert!(include_str!("../src/identity/ancestry.rs").contains(page));
+    let index = "DEFINE INDEX OVERWRITE import_row_state ON import_row FIELDS job, state;";
+    for schema in [
+        include_str!("../schema/tenant.surql"),
+        include_str!("fixtures/tenant-schema-v115.surql"),
+    ] {
+        assert!(schema.contains(index));
+    }
+    let world = gated(&[]).await?;
+    query(
+        &world,
+        "OPTION IMPORT; FOR $job IN ['a', 'b', 'c'] { FOR $n IN 1..12 {
+             CREATE type::record('import_row', [$job, $n]) SET n = $n } }",
+    )
+    .await?;
+    let rows: Vec<i64> = world
+        .handle
+        .conn()
+        .query(format!("SELECT VALUE n {page} ORDER BY n LIMIT 256"))
+        .bind(("job", "b"))
+        .bind(("after", 2))
+        .await?
+        .take(0)?;
+    assert_eq!(rows, (3..12).collect::<Vec<i64>>());
+    let plan: Vec<Value> = world
+        .handle
+        .conn()
+        .query(format!("SELECT n {page} ORDER BY n LIMIT 256 EXPLAIN"))
+        .bind(("job", "b"))
+        .bind(("after", 2))
+        .await?
+        .take(0)?;
+    let plan = serde_json::json!(plan).to_string();
+    assert!(plan.contains("RecordIdScan"), "{plan}");
+    assert!(plan.contains("import_row:['b', 2]>..['b', '']"), "{plan}");
+    Ok(())
 }
 
 #[test]

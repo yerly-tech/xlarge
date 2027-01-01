@@ -123,16 +123,18 @@ pub(super) async fn recover(handle: &Handle) -> Result<()> {
         if targets.is_empty() {
             continue;
         }
-        // The (job, state, n) index follows the cursor in row order. Checkpoint
-        // only after all links on the page are durable. A replay is harmless.
+        // A row's id is its job and its number, so the cursor reads on from
+        // the last one and needs no index of its own: one more column on the
+        // index every workspace has is a rebuild of it. Text sorts after every
+        // number, which ends the range at the job's last row. Checkpoint only
+        // after all links on the page are durable. A replay is harmless.
         let mut after = job.ancestry_after.unwrap_or_default();
         loop {
             let page: Vec<WaitingRow> = handle
                 .conn()
                 .query(
-                    "SELECT n, field FROM import_row
-                 WHERE job = type::record('import_job', $job) AND state = 'unknown'
-                   AND code = 'imports.waits_approval' AND field != NONE AND n > $after
+                    "SELECT n, field FROM import_row:[$job, $after]>..[$job, '']
+                 WHERE state = 'unknown' AND code = 'imports.waits_approval' AND field != NONE
                  ORDER BY n LIMIT 256",
                 )
                 .bind(("job", job.id.clone()))

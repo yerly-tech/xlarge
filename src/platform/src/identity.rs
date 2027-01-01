@@ -227,7 +227,9 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 132 lets participants stop an open request after signing or losing app access.
 /// 133 requires a second participant for a continuing approval.
 /// 134 keeps decision reasons and notifies participants when a request stops.
-pub const SCHEMA_VERSION: u32 = 134;
+/// 135 keeps the import rows' index as it was: the recovery of older links
+/// reads rows by their own key, and an upgrade rebuilds no index for it.
+pub const SCHEMA_VERSION: u32 = 135;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

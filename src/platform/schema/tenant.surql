@@ -1648,7 +1648,7 @@ DEFINE FIELD OVERWRITE field_label ON import_row TYPE option<string>;
 DEFINE FIELD OVERWRITE made ON import_row TYPE option<string>;
 -- When it was claimed, by the context's clock, bound in rather than read here.
 DEFINE FIELD OVERWRITE sent_at ON import_row TYPE option<datetime>;
-DEFINE INDEX OVERWRITE import_row_state ON import_row FIELDS job, state, n;
+DEFINE INDEX OVERWRITE import_row_state ON import_row FIELDS job, state;
 
 -- A row only moves forward: made waiting or failed; waiting to sent or
 -- dropped; sent to done, failed or unknown. A settled row never changes. A
