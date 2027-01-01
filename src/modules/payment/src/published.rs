@@ -15,3 +15,46 @@ pub use crate::model::NoticeIn;
 /// How many places an amount in a currency has: a payment's amount is whole
 /// minor units at these.
 pub use xlarge_module_sales::published::places_of;
+
+#[derive(Debug, Clone, Copy, serde::Deserialize, surrealdb::types::SurrealValue)]
+pub struct Refund {
+    pub taken: bool,
+    pub partial: bool,
+    pub purchase: bool,
+}
+
+impl Refund {
+    pub fn message(self) -> &'static str {
+        match (self.purchase, self.partial, self.taken) {
+            (false, true, _) => "payment.refund.money_part",
+            (false, false, _) => "payment.refund.money",
+            (true, true, true) => "payment.refund.part_returned",
+            (true, true, false) => "payment.refund.part_kept",
+            (true, false, true) => "payment.refund.returned",
+            (true, false, false) => "payment.refund.kept",
+        }
+    }
+}
+
+/// The outcome for the holder of a ticket or course enrolment. No payment
+/// details leave this module. Older refunds did not record a decision.
+pub async fn returned(
+    handle: &xlarge_platform::db::Handle,
+    payment: Option<&str>,
+) -> xlarge_platform::error::Result<Option<Refund>> {
+    use xlarge_platform::company::{READ_IN, bound};
+    let Some(id) = payment else { return Ok(None) };
+    let (open, companies) = bound(handle);
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT taken_back AS taken, (state = 'partly_refunded') AS partial, (refund_pending = false) AS purchase FROM ONLY type::record('payment_transaction',$id)
+         WHERE refunded_kurus > 0 AND taken_back != NONE AND {READ_IN}"
+        ))
+        .bind(("id", id.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?;
+    Ok(response.take(0)?)
+}

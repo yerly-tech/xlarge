@@ -268,3 +268,8 @@
 "erasure.kind.training_record" = "Training record"
 "erasure.kind.attempt" = "Exam attempt"
 "erasure.kind.course_learner_session" = "Course session"
+
+"trainings.outside.refunded" = "You received a refund and your course access ended."
+"trainings.outside.kept" = "You received a refund and still have access to the course."
+"trainings.outside.part_kept" = "Part of your course fee was refunded and you still have access to the course."
+"trainings.outside.part_returned" = "Part of your course fee was refunded and your course access ended."

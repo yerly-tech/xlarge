@@ -657,6 +657,39 @@ async fn a_priced_course_admits_when_demo_is_done_and_not_before() -> Result<()>
     let html = outside::html("en", &shown, None, None);
     assert!(html.contains("Leave the building"), "{html}");
     engine::clear_script();
+    xlarge_module_trainings::extend(&handle).await?;
+    let refund = xlarge_module_payment::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "payment.refund")
+        .expect("registered action");
+    let part = (refund.handler)(
+        ctx.clone(),
+        serde_json::json!({"id":paid.payment,"amountKurus":100}),
+    )
+    .await?;
+    assert_eq!(part["takenBack"], false);
+    let partial = outside::page(&handle, Some("FIRE-1"), Some(&learner.id), "TRY").await?;
+    assert!(outside::html("en", &partial, None, None).contains("Part of your course fee"));
+    assert!(outside::join(&ctx, &learner.id, &course).await?.admitted);
+    (refund.handler)(
+        ctx.clone(),
+        serde_json::json!({"id":paid.payment,"amountKurus":2400,"takeBack":true}),
+    )
+    .await?;
+    assert!(!outside::join(&ctx, &learner.id, &course).await?.admitted);
+    let closed = outside::page(&handle, Some("FIRE-1"), Some(&learner.id), "TRY").await?;
+    assert!(outside::html("en", &closed, None, None).contains("course access ended"));
+    assert!(outside::mark(&ctx, &learner.id, &lesson).await.is_err());
+    assert_eq!(ids(&handle, "course_progress").await?.len(), 1);
+    engine::script(Step {
+        paid: true,
+        fee_kurus: 0,
+    });
+    let repaid = outside::pay(&ctx, &learner.id, &course, ask("demo", None)).await?;
+    engine::clear_script();
+    assert_ne!(repaid.payment, paid.payment);
+    assert!(repaid.admitted);
+    assert_eq!(engine::opened(&ctx, &paid.payment).await?.state, "refunded");
     Ok(())
 }
 
@@ -834,6 +867,31 @@ async fn iyzico_admits_only_after_the_signed_notice() -> Result<()> {
         ids(&handle, "course_payment").await?
     );
     assert!(!kept.contains("11111111111"), "{kept}");
+    xlarge_module_trainings::extend(&handle).await?;
+    let actions = xlarge_module_payment::actions::definitions();
+    let review = actions
+        .iter()
+        .find(|a| a.name == "payment.refundable")
+        .expect("review");
+    let refund = actions
+        .iter()
+        .find(|a| a.name == "payment.refund")
+        .expect("refund");
+    let id = &pending.payment;
+    let shown = (review.handler)(ctx.clone(), serde_json::json!({"id":id})).await?;
+    assert_eq!(shown["panel"], true);
+    assert_eq!(shown["choice"], true);
+    let part = serde_json::json!({"id":id,"amount":"15,50","version":shown["version"],"seenUsage":shown["usage"],"choice":"keep","recordPanel":true});
+    let paid = (refund.handler)(ctx.clone(), part.clone()).await?;
+    assert_eq!(paid["refundedKurus"], 1550);
+    assert_eq!(paid["takenBack"], false);
+    assert!(outside::join(&ctx, &learner.id, &course).await?.admitted);
+    assert!((refund.handler)(ctx.clone(), part).await.is_err());
+    let full = serde_json::json!({"id":id,"amount":"9,50","version":paid["version"],"seenUsage":shown["usage"],"choice":"take","recordPanel":true});
+    let paid = (refund.handler)(ctx.clone(), full).await?;
+    assert_eq!(paid["state"], "refunded");
+    assert_eq!(paid["takenBack"], true);
+    assert!(!outside::join(&ctx, &learner.id, &course).await?.admitted);
     Ok(())
 }
 

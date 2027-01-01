@@ -314,6 +314,15 @@ pub fn event_pass(theme: &str, language: &str, pass: &crate::tickets::Pass) -> S
             p { (pass.ticket_name) }
             @if let Some(qr) = &pass.qr {
                 (PreEscaped(qr.as_str()))
+                @if pass.refund.is_some_and(|r|r.partial && !r.taken) {
+                    p { (word(language, "website.event.part_kept")) }
+                } @else if pass.refund.is_some_and(|r|!r.taken) {
+                    p { (word(language, "website.event.ticket_kept")) }
+                }
+            } @else if pass.refund.is_some_and(|r|r.partial && r.taken) {
+                p { (word(language, "website.event.part_returned")) }
+            } @else if pass.refund.is_some_and(|r|r.taken) {
+                p { (word(language, "website.event.ticket_refunded")) }
             } @else if pass.cancelled {
                 p { (word(language, "website.event.ticket_cancelled")) }
             } @else {

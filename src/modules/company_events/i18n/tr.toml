@@ -355,3 +355,6 @@
 "erasure.from.counted_at" = "Sayıldığı gün"
 "erasure.from.registered_at" = "Kaydolduğu gün"
 "company_events.booths.cancelled" = "Etkinlik iptal edildi. Havale geldiyse gönderene iade edin."
+
+"company_events.registration.refunded" = "İade edildi"
+"company_events.ticket_refunded" = "Bu biletin ücreti iade edildi, bilet artık geçerli değil."

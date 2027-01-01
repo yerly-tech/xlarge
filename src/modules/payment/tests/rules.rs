@@ -311,3 +311,22 @@ async fn an_upgrade_keeps_one_pending_invoice_and_releases_a_finished_one() -> R
     ran(&h, &row("fourth", "finished-invoice", "pending", 100, 0, 0)).await?;
     Ok(())
 }
+
+#[test]
+fn the_refund_box_accepts_a_decimal_and_shows_the_actual_default() {
+    let def = xlarge_catalog::SurfaceDef::parse(include_str!("../surfaces/return_payment.toml"))
+        .expect("screen");
+    let field = |id: &str| {
+        &def.components
+            .iter()
+            .find(|c| c.id == id)
+            .expect("component")
+            .properties
+    };
+    assert_eq!(field("amount")["input"].as_str(), Some("money"));
+    assert_eq!(
+        field("choice")["default"].as_str(),
+        Some("/payment/defaultChoice")
+    );
+    assert_eq!(field("panel")["when"].as_str(), Some("/payment/panel"));
+}

@@ -408,3 +408,8 @@
 "erasure.from.requested_at" = "The day it was requested"
 "erasure.from.touched_at" = "The day it was last touched"
 "website.event.transfer" = "Bank transfer"
+
+"website.event.ticket_refunded" = "Your ticket was refunded and is no longer valid."
+"website.event.ticket_kept" = "You received a refund and your ticket is still valid."
+"website.event.part_kept" = "Part of your fare was refunded and your ticket is still valid."
+"website.event.part_returned" = "Part of your ticket price was refunded and your ticket is no longer valid."

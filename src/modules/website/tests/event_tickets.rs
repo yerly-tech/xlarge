@@ -573,6 +573,27 @@ async fn a_paid_ticket_is_confirmed_only_when_the_payment_is_done() -> Result<()
         "{page_html}"
     );
     no_legal_text(&page_html);
+    xlarge_module_company_events::extend(&handle).await?;
+    engine::refund(&ctx, cem.payment.as_deref().expect("paid purchase"), 1500).await?;
+    let pass = page::pass(&handle, cem.ticket_code.as_deref().expect("paid purchase"))
+        .await?
+        .expect("paid purchase");
+    assert!(pass.qr.is_none());
+    assert!(page::pass_html("default", "en", &pass).contains("refunded"));
+    let bought_again = page::submit(
+        &ctx,
+        &event,
+        page::SignUp {
+            ticket: paid.id.clone(),
+            name: "Cem".into(),
+            email: "cem@example.com".into(),
+        },
+        ask("demo"),
+    )
+    .await?;
+    assert!(!bought_again.pending);
+    assert!(bought_again.ticket_href.is_some());
+    assert_ne!(bought_again.ticket_href, done.ticket_href);
 
     let full = tickets::create_ticket_type(&manager, &event, kind("Last", 2500, 1)).await?;
     enable_transfers(&handle, &ctx).await?;
