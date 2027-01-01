@@ -404,7 +404,10 @@ pub async fn line(ctx: &Ctx, id: &str) -> Result<OrderLineView> {
 
 /// An order as a screen reads it: each line's margin filled from the cost port.
 pub(super) async fn shown(ctx: &Ctx, mut order: Order) -> Result<Order> {
-    if order.row.prepayment_state.is_some() && !order.lines.is_empty() {
+    if !order.lines.is_empty()
+        && (order.row.prepayment_state.is_some()
+            || (order.cancelled && crate::prepay::is_wired() && ctx.workspace_has("payment")))
+    {
         order.instructions = crate::prepay::instructions(ctx, &order.row.id).await?;
     }
     if order.confirmed {

@@ -213,6 +213,21 @@ impl Balance {
     }
 
     pub(super) fn summary(&self, ctx: &Ctx, head: &OrderPrepay) -> String {
+        if head.state == "cancelled"
+            && self.total > 0
+            && !self.waiting()
+            && ctx.principal().portal.is_none()
+        {
+            return xlarge_platform::i18n::say_from(
+                crate::dictionary,
+                ctx.language(),
+                "payment.cancelled_receipt",
+                &[
+                    ("amount", &money_of(self.total, head.places).to_string()),
+                    ("currency", &head.currency),
+                ],
+            );
+        }
         let mut summary = progress(ctx, head, self.total);
         self.explain_review(ctx, &head.currency, head.places, &mut summary);
         summary
@@ -273,7 +288,9 @@ pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>
         )
     } else if others.is_empty()
         && !balance.waiting()
-        && (paid == 0 || head.advance_minor.is_none() || head.state == "confirmed")
+        && (paid == 0
+            || (head.advance_minor.is_none() && head.state != "cancelled")
+            || head.state == "confirmed")
     {
         return Ok(text);
     } else {

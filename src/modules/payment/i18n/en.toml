@@ -245,6 +245,7 @@
 "payment.field.dealt_at" = "Dealt with on"
 "payment.field.dealt_by" = "Dealt with by"
 "audit.action.payment.dealt_with" = "Payment marked as dealt with"
+"payment.cancelled_receipt" = "This order is cancelled. Check and return the {amount} {currency} received."
 "payment.order_cancelled" = "This order is cancelled. If the transfer arrived, return the money to the sender."
 "payment.quote_waiting" = "The quote is paid. The payment is waiting for its order."
 "payment.quote_revised" = "The quote was revised. Check the payment against the new quote."

@@ -223,7 +223,7 @@ pub async fn advances_for_review(
         .query(format!(
             "SELECT record::id(id) AS id, code, currency, record::id(company ?? company:the) AS company,
                     state='cancelled' AS cancelled, false AS confirmed
-             FROM sales_order WHERE state IN ['draft','cancelled'] AND prepayment_state IN ['due','paid']
+             FROM sales_order WHERE (state='cancelled' OR (state='draft' AND prepayment_state IN ['due','paid']))
                  AND record::id(id) IN $ids AND {READ_IN};
              SELECT record::id(id) AS id, code, currency, record::id(company ?? company:the) AS company,
                     false AS cancelled, true AS confirmed

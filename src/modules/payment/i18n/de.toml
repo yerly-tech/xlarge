@@ -245,6 +245,7 @@
 "payment.field.dealt_at" = "Erledigt am"
 "payment.field.dealt_by" = "Erledigt von"
 "audit.action.payment.dealt_with" = "Zahlung als erledigt vermerkt"
+"payment.cancelled_receipt" = "Der Auftrag wurde storniert. Prüfen Sie den Eingang von {amount} {currency} und erstatten Sie den Betrag."
 "payment.order_cancelled" = "Dieser Auftrag wurde storniert. Wenn die Überweisung eingegangen ist, überweisen Sie das Geld zurück."
 "payment.quote_waiting" = "Das Angebot ist bezahlt. Die Zahlung wartet auf den Auftrag."
 "payment.quote_revised" = "Das Angebot wurde überarbeitet. Prüfen Sie die Zahlung anhand des neuen Angebots."

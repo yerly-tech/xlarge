@@ -245,6 +245,7 @@
 "payment.field.dealt_at" = "Halledildiği tarih"
 "payment.field.dealt_by" = "Halleden"
 "audit.action.payment.dealt_with" = "Ödeme halledildi olarak işaretlendi"
+"payment.cancelled_receipt" = "Sipariş iptal edildi. Aldığınız {amount} {currency} tutarını kontrol edip iade edin."
 "payment.order_cancelled" = "Bu sipariş iptal edildi. Havale geldiyse parayı gönderene iade edin."
 "payment.quote_waiting" = "Teklifin ödemesi alındı. Sipariş oluşturulunca ödeme siparişe aktarılacak."
 "payment.quote_revised" = "Teklif değişti. Ödemeyi yeni teklifle karşılaştırın."
