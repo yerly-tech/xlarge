@@ -836,7 +836,12 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
         LET $v = $c.value ?? 0dec;
         -- No average while all there is carries no price: unknown, not free.
         LET $average = IF $q > ($c.unvalued ?? 0dec) THEN $v / $q ELSE NONE END;
-        LET $moved = IF $m.value != NONE THEN <decimal>$m.value
+        -- A supplier credit keeps its face value on the movement. Only
+        -- stock still on hand can carry it. The rest adjusts cost of sales.
+        LET $moved = IF $m.reason = 'return' AND $m.qty < 0dec AND $m.value != NONE
+                         AND ($q + $m.qty = 0dec OR $v + $m.value < 0dec)
+                     THEN 0dec - $v
+                     ELSE IF $m.value != NONE THEN <decimal>$m.value
                      ELSE IF $average != NONE THEN $m.qty * $average
                      ELSE 0dec END;
         LET $unpriced = IF $m.value = NONE AND $average = NONE AND $m.qty > 0dec
@@ -1927,7 +1932,12 @@ FOR $m IN (SELECT * FROM stock_move
         LET $v = $c.value ?? 0dec;
         -- No average while all there is carries no price: unknown, not free.
         LET $average = IF $q > ($c.unvalued ?? 0dec) THEN $v / $q ELSE NONE END;
-        LET $moved = IF $m.value != NONE THEN <decimal>$m.value
+        -- A supplier credit keeps its face value on the movement. Only
+        -- stock still on hand can carry it. The rest adjusts cost of sales.
+        LET $moved = IF $m.reason = 'return' AND $m.qty < 0dec AND $m.value != NONE
+                         AND ($q + $m.qty = 0dec OR $v + $m.value < 0dec)
+                     THEN 0dec - $v
+                     ELSE IF $m.value != NONE THEN <decimal>$m.value
                      ELSE IF $average != NONE THEN $m.qty * $average
                      ELSE 0dec END;
         LET $unpriced = IF $m.value = NONE AND $average = NONE AND $m.qty > 0dec

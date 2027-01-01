@@ -4147,9 +4147,10 @@ pub(super) async fn conserved(
     let amounts: Vec<String> = handle
         .conn()
         .query(
-            "SELECT VALUE payload.amount FROM _outbox WHERE name = 'books.entry_due'
+            "SELECT VALUE IF payload.kind = 'return.cost' THEN '-' + payload.amount ELSE payload.amount END
+         FROM _outbox WHERE name = 'books.entry_due'
          AND (payload.company ?? 'the') = 'the' AND payload.day <= $day
-         AND payload.kind IN ['stock.scrap', 'delivery.cost']",
+         AND payload.kind IN ['stock.scrap', 'delivery.cost', 'return.cost']",
         )
         .bind(("day", day.to_owned()))
         .await?
@@ -4410,4 +4411,37 @@ async fn goods_day_fifo_deficit() -> Result<()> {
     conserved(&h, "2026-12-28", 20, 0, 0).await?;
     conserved(&h, "2026-12-29", 20, 20, 0).await?;
     conserved(&h, "2026-12-30", 120, 50, 0).await
+}
+
+#[tokio::test]
+async fn goods_day_empty_after_supplier_return() -> Result<()> {
+    let (_, h, who) = ready().await?;
+    priced(&h, &who, "2026-12-01", 100).await?;
+    priced(&h, &who, "2026-12-02", 200).await?;
+    actions::move_stock(
+        &h,
+        &who,
+        "scrap",
+        moving("ACID-1", "STOCK", "SCRAP", "10"),
+        "2026-12-03",
+    )
+    .await?;
+    let mut back = moving("ACID-1", "STOCK", "SUPPLIER", "10");
+    back.value = Some((-200).into());
+    actions::move_stock(&h, &who, "return", back, "2026-12-04").await?;
+    assert_eq!(running(&h).await?.1, "0");
+    let amounts:Vec<String>=h.conn().query("SELECT VALUE payload.amount FROM _outbox WHERE name='books.entry_due' AND payload.kind='return.cost'").await?.take(0)?;
+    assert_eq!(amounts, ["50"]);
+    priced(&h, &who, "2026-12-05", 100).await?;
+    assert_eq!(running(&h).await?.1, "100");
+    for (day, paid, out) in [
+        ("2026-12-01", 100, 0),
+        ("2026-12-02", 300, 0),
+        ("2026-12-03", 300, 100),
+        ("2026-12-04", 100, 100),
+        ("2026-12-05", 200, 100),
+    ] {
+        conserved(&h, day, paid, out, 0).await?;
+    }
+    Ok(())
 }

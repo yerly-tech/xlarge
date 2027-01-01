@@ -463,6 +463,24 @@ fn move_body(books: &str) -> String {
                  value_currency = $rate_currency ?? NONE,
                  value_rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
                  value_rate_day = $rate_day ?? NONE;
+             -- As with a supplier bill, move the difference between the
+             -- supplier credit and the shelf cost between 153 and 621.
+             IF $reason = 'return' AND $from_is_a_shelf AND $paid != NONE
+                 AND (SELECT VALUE kind FROM $to)[0] = 'supplier' {{
+                 LET $written = (SELECT VALUE value FROM stock_move_cost
+                     WHERE company = $move_company AND move = type::record('stock_move', $out_id))[0];
+                 LET $difference = $paid - $written;
+                 IF $difference != 0dec {{
+                     LET $books_kind = IF $difference > 0dec THEN $delivery_cost ELSE $return_cost END;
+                     LET $books_amount = math::abs($difference);
+                     LET $books_document = 'stock_move:' + $out_id + ':left';
+                     LET $books_company = record::id($move_company);
+                     LET $books_partner = NONE;
+                     LET $books_lines = [{{ product: $product_id, sku: $product.sku, name: $product.name,
+                         qty: '0', cost: <string>$books_amount }}];
+                     {books};
+                 }};
+             }};
              -- Goods that went out to a customer, or came back from one, take
              -- their cost out of the books or put it back (spec 079): the
              -- shelf line's cost, as its move just wrote it. A delivery note
