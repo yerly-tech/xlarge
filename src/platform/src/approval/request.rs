@@ -362,14 +362,28 @@ pub(crate) async fn asked_again(ctx: &Ctx, request: &str) -> Result<String> {
     let handle = ctx.handle();
     let mut response = handle
         .conn()
-        .query(
+        .query(format!(
             "SELECT position, needs_role FROM approval_step
-             WHERE request = type::record('approval_request', $request) ORDER BY position",
-        )
+             WHERE request = type::record('approval_request', $request) ORDER BY position;
+             SELECT {ASKED_BY}, fn::prior_signers(id).map(|$p| record::id($p)) AS signers
+             FROM type::record('approval_request', $request);"
+        ))
         .bind(("request", request.to_string()))
         .await
         .map_err(AppError::from)?;
     let steps: Vec<serde_json::Value> = response.take(0).map_err(AppError::from)?;
+    let old: Vec<serde_json::Value> = response.take(1).map_err(AppError::from)?;
+    let (asked, signed) = old
+        .first()
+        .map(|row| (ids_in(&row["asked_by"]), ids_in(&row["signers"])))
+        .unwrap_or_default();
+    // Keep a proposer of the decision too. The unspent approval itself
+    // contributes no new account: whoever signed it asked for nothing.
+    let people: Vec<&String> = ctx
+        .askers()
+        .iter()
+        .filter(|one| asked.contains(one) || !signed.contains(one))
+        .collect();
     let steps: Vec<serde_json::Value> = steps
         .into_iter()
         .map(|mut step| {
@@ -400,9 +414,7 @@ pub(crate) async fn asked_again(ctx: &Ctx, request: &str) -> Result<String> {
         )
         .bind("request", request)
         .bind("id", &id)
-        // Keep a proposer of the decision too. The unspent approval
-        // itself contributes no new account.
-        .bind("people", ctx.askers())
+        .bind("people", people)
         .bind("steps", steps)
         .run()
         .await?;
