@@ -133,7 +133,13 @@ pub async fn sale(ctx: &Ctx, id: &str) -> Result<Sale> {
                 &format!("pos.date.{reason}"),
                 &[
                     ("time", &stamp),
-                    ("day", row.booked_on.as_deref().unwrap_or_default()),
+                    (
+                        "day",
+                        row.completed_on
+                            .as_deref()
+                            .or(row.booked_on.as_deref())
+                            .unwrap_or_default(),
+                    ),
                 ],
             )
         }),

@@ -17,27 +17,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, Result};
 
-/// The ledger supplies the workspace-wide close check. Workspaces without
-/// a ledger have no periods to close. No company figures cross this boundary.
-type MonthCheck = for<'a> fn(
-    &'a crate::db::Handle,
-    &'a str,
-) -> std::pin::Pin<
-    Box<dyn std::future::Future<Output = Result<bool>> + Send + 'a>,
->;
-static MONTH_CHECK: std::sync::OnceLock<MonthCheck> = std::sync::OnceLock::new();
-
-pub fn register_month_check(check: MonthCheck) {
-    let _ = MONTH_CHECK.set(check);
-}
-
-pub async fn month_closed(handle: &crate::db::Handle, period: &str) -> Result<bool> {
-    match MONTH_CHECK.get() {
-        Some(check) => check(handle, period).await,
-        None => Ok(false),
-    }
-}
-
 /// The event: an entry is due in the books.
 pub const DUE: &str = "books.entry_due";
 

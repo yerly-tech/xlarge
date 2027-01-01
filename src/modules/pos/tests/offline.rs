@@ -566,3 +566,43 @@ async fn review_stock_on_each_day() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn review_month_closes_after_numbering() -> Result<()> {
+    let world = ready().await?;
+    after_midnight(&world);
+    let batch = dated(&world, "resume", "2027-01-07T20:00:00Z");
+    db::stopped_after(
+        |body| body.contains("state = 'completing', cash"),
+        offline::flush(&world.owner, batch.clone()),
+    )
+    .await;
+    assert_eq!(
+        count(
+            &world,
+            "SELECT id FROM pos_sale WHERE state='completing' AND code='SAT-2026-0001'"
+        )
+        .await?,
+        1
+    );
+    world
+        .handle
+        .conn()
+        .query("CREATE type::record('fiscal_period','2026-12') SET state = 'closed'")
+        .await?
+        .check()?;
+    let made = offline::flush(&world.owner, batch).await?;
+    let row = &made.sales[0].sale.row;
+    assert_eq!(row.completed_on.as_deref(), Some("2027-01-01"));
+    assert_eq!(row.code.as_deref(), Some("SAT-2026-0001"));
+    assert_eq!(row.date_reason.as_deref(), Some("closed"));
+    assert_eq!(
+        count(
+            &world,
+            "SELECT id FROM stock_move WHERE moved_on='2027-01-01' AND qty < 0dec"
+        )
+        .await?,
+        2
+    );
+    Ok(())
+}

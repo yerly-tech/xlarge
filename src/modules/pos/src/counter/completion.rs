@@ -99,7 +99,19 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
         now.row.booked_at.unwrap_or_else(|| ctx.now()),
         ctx.timezone(),
     );
-    let take = series::taking(SERIES, &period, "code")?;
+    let mut take = series::taking(SERIES, &period, "code")?;
+    if now.row.booked_at.is_some() {
+        let current = numbering.reset()?.period_of(ctx.now(), ctx.timezone());
+        if period != current {
+            let fallback = series::taking(SERIES, &current, "fallback")?;
+            let original = series::taking(SERIES, &period, "original")?;
+            take = format!(
+                "LET $code = IF fn::books_closed_between($day, $today) {{
+                {fallback} $fallback
+            }} ELSE {{ {original} $original }};"
+            );
+        }
+    }
     let _one_at_a_time = series::hold(handle).await;
     if now.row.booked_at.is_some() {
         series::resume(handle, SERIES, &period, async {
@@ -134,6 +146,8 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
              }};
              RETURN $code;"
         ))
+        .bind("day", &now.row.booked_on)
+        .bind("today", ctx.today().date.to_string())
         .bind("by_link", already_paid)
         .bind("id", &paying.id)
         .bind("version", paying.version)
@@ -194,7 +208,15 @@ pub(crate) async fn finish_sale(ctx: &Ctx, now: &Sale) -> Result<Sale> {
     ctx.refuse_read_only("stock", "pos.complete")?;
     let handle = ctx.handle();
     let id = &now.row.id;
-    match hand_over(ctx, now).await {
+    // A close between numbering and handover rolls back the entire
+    // handover. Retry once on the current day, keeping the issued number.
+    let result = match hand_over(ctx, now, false).await {
+        Err(err) if err.code == "stock.closed_movement_day" && now.row.booked_at.is_some() => {
+            hand_over(ctx, now, true).await
+        }
+        result => result,
+    };
+    match result {
         Ok(()) => {
             crate::display::show(handle, &now.row.till, None).await?;
             sale(ctx, id).await
@@ -234,7 +256,7 @@ pub(crate) async fn finish_sale(ctx: &Ctx, now: &Sale) -> Result<Sale> {
 
 /// One transaction: the sale completed, its goods off the shelf, and the books
 /// told. A line the shelf has not got refuses all of it.
-async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
+async fn hand_over(ctx: &Ctx, now: &Sale, fallback: bool) -> Result<()> {
     let handle = ctx.handle();
     let id = &now.row.id;
     let code = now
@@ -242,11 +264,15 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
         .code
         .clone()
         .ok_or_else(|| AppError::internal("pos.not_numbered"))?;
-    let today = now
-        .row
-        .booked_on
-        .clone()
-        .unwrap_or_else(|| ctx.today().date.to_string());
+    let instant = ctx.now();
+    let current = xlarge_platform::clock::LocalDay::of(instant, ctx.timezone())
+        .date
+        .to_string();
+    let today = if fallback {
+        current.clone()
+    } else {
+        now.row.booked_on.clone().unwrap_or_else(|| current.clone())
+    };
     let (_, places) = currency(ctx).await?;
     let selling = now
         .row
@@ -304,7 +330,10 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
     // into the supplement. Late pay links keep their next-session rule.
     let mut write = handle
         .guarded(format!(
-            "LET $own = (UPDATE type::record('pos_session', $rung_in) SET version += 1
+            "IF $offline AND $today != $current AND fn::books_closed_between($today, $current) {{
+                 THROW '{{\"code\":\"stock.closed_movement_day\"}}'
+             }};
+             LET $own = (UPDATE type::record('pos_session', $rung_in) SET version += 1
                  WHERE state = 'open'{READ_AND} RETURN VALUE id);
              LET $supplement = array::len($own) = 0 AND $offline;
              IF array::len($own) = 0 AND $offline = false {{
@@ -317,7 +346,7 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
                  WHERE till = type::record('pos_till', $till) AND state = 'open'{READ_AND}
              }};
              LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'completed',
-                 completed_at = booked_at ?? time::now(), completed_on = $today,
+                 completed_at = IF $fallback THEN type::datetime($instant) ELSE booked_at ?? time::now() END, completed_on = $today,
                  after_count = $supplement, version = version + 1
              WHERE state = 'completing'{READ_AND} RETURN VALUE id);
              IF array::len($moved) = 0 {{
@@ -330,6 +359,9 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
              {outbox};"
         ))
         .bind("id", id)
+        .bind("current",current)
+        .bind("fallback",fallback)
+        .bind("instant",instant)
         .bind("offline", now.row.booked_at.is_some())
         .bind("paid_by", now.paid_by.as_deref().unwrap_or_default())
         .bind("rung_in", now.row.session.clone().unwrap_or_default())
