@@ -24,3 +24,5 @@ A transfer moves goods from one shelf to another in two steps: you send it, and 
 - **Sent** and **Received** show the day of each step.
 - A transfer belongs to the company of the shelf it leaves, and only people of that company see or move it. You can start one only from a shelf of a company you work in.
 - Both shelves must belong to the same company. Between two companies' shelves, a transfer is refused when it is started and again at each step, and so is a move by hand. A shelf with no warehouse counts as the first company's. To pass goods from one company to the other, sell them.
+- An empty-only shelf takes all lines of one delivery or transfer together. Once a transfer is on its way, the shelf is reserved. A count still records what is physically there.
+- If the shelf refuses an approval, the request stays pending. Someone with stock write access can change the rule. Try approving the same request again when the shelf can take the goods.

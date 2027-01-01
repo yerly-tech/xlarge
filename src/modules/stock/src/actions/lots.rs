@@ -297,37 +297,7 @@ pub async fn receive_with_serials(
             .with("serials", named.len())
             .on_field("serials"));
     }
-    let each = moving.value.map(|value| value / moving.qty);
-    let mut rows = Vec::new();
-    for serial in named {
-        let lot = find_or_create_lot_on(
-            handle,
-            NewLot {
-                sku: moving.sku.clone(),
-                code: serial,
-                produced_on: None,
-                expires_on: None,
-            },
-            Some(on_day),
-        )
-        .await?;
-        rows.extend(
-            receive_booked(
-                handle,
-                by,
-                Moving {
-                    lot: Some(lot.code),
-                    qty: Decimal::ONE,
-                    value: each,
-                    ..moving.clone()
-                },
-                on_day,
-                variant.clone(),
-            )
-            .await?,
-        );
-    }
-    Ok(rows)
+    super::moving::serial_receipt(handle, by, moving, named, on_day, variant).await
 }
 
 /// One receipt, with the variant it shelves. Issue and transfer do not come
