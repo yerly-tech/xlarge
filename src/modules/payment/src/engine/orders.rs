@@ -269,6 +269,15 @@ async fn order_payment(ctx: &Ctx, order: &str, quote: Option<&str>) -> Result<Op
     Ok(payment)
 }
 
+pub(super) async fn refresh_invoice(ctx: &Ctx, invoice: &str) -> Result<()> {
+    if let Some(order) =
+        xlarge_module_invoice::published::advance_order(ctx.handle(), invoice).await?
+    {
+        refresh_order(ctx, &order).await?;
+    }
+    Ok(())
+}
+
 /// Refresh only a request already sent. Editing a line never collects a charge.
 pub async fn refresh_order(ctx: &Ctx, order: &str) -> Result<()> {
     refresh_balance(ctx, order, false).await

@@ -1195,13 +1195,21 @@ async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> 
     let unconfirmed = orders_not_confirmed(ctx, came_to).await?;
     if !ctx.is_read_only("invoice") && !ctx.is_read_only("sales") {
         let (open, companies) = bound(ctx.handle());
-        let booked:Vec<String>=ctx.handle().company_read().conn().query(format!(
-            "SELECT VALUE document_id FROM payment_transaction WHERE document_kind='order'
-             AND invoice_payment!=NONE AND state IN ['done','partly_refunded'] AND dealt_at=NONE {READ_AND}
+        let booked: Vec<String> = ctx
+            .handle()
+            .company_read()
+            .conn()
+            .query(format!(
+                "SELECT VALUE document_id FROM payment_transaction WHERE document_kind='order'
+             AND (invoice_payment!=NONE OR advance_due=false) AND dealt_at=NONE {READ_AND}
              GROUP BY document_id"
-        )).bind(("xl_open",open)).bind(("xl_companies",companies)).await?.take(0)?;
+            ))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies))
+            .await?
+            .take(0)?;
         for id in xlarge_module_sales::published::prepayments_due(ctx.handle(), booked).await? {
-            if let Err(err) = super::orders::reconsider(ctx, &id).await {
+            if let Err(err) = super::orders::refresh_order(ctx, &id).await {
                 tracing::warn!(order=%id,code=%err.code,"booked advance still waiting");
             }
         }

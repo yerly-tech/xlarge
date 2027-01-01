@@ -1188,13 +1188,14 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
             .run()
             .await?;
     }
+    // The receipt is committed. Recovery retries the order independently
+    // so a failed refresh never invites the payer to pay again.
     if row.document_kind == "invoice"
         && !recovering
         && (paid_already || marked)
-        && let Some(order) =
-            xlarge_module_invoice::published::advance_order(ctx.handle(), &row.document_id).await?
+        && let Err(err) = orders::refresh_invoice(ctx, &row.document_id).await
     {
-        orders::refresh_order(ctx, &order).await?;
+        tracing::warn!(payment=%row.id,code=%err.code,"advance refresh deferred");
     }
     if row.document_kind == "credit" {
         match xlarge_module_partners::published::payment::settle_purchase_checked(

@@ -249,3 +249,24 @@ async fn confirm_after_all_parts_refunded_and_replaced() -> Result<()> {
     assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
     Ok(())
 }
+
+#[tokio::test]
+async fn booked_invoice_link_survives_failed_order_refresh() -> Result<()> {
+    let a = booked_part().await?;
+    engine::refund(&a.ctx, &a.id, 600).await?;
+    a.ctx.handle().guarded("UPDATE sales_order SET prepayment_percent=20,version+=1;
+    CREATE payment_transaction:extra SET provider='transfer',document_kind='invoice',document_id=$bill,link='extra',amount_kurus=600,currency='TRY'").bind("bill",a.invoice().await?.row.id).run().await?;
+    a.ctx.handle().conn().query("DEFINE EVENT reject_confirmation ON sales_order WHEN $after.state='confirmed' THEN { THROW 'temporarily unavailable' }").await?.check()?;
+    assert_eq!(engine::confirm(&a.ctx, "extra").await?.state, "done");
+    assert_eq!(a.invoice().await?.paid, d("24"));
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    a.ctx
+        .handle()
+        .conn()
+        .query("REMOVE EVENT reject_confirmation ON sales_order")
+        .await?
+        .check()?;
+    engine::paytr_ask(&a.ctx).await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
+    Ok(())
+}
