@@ -355,12 +355,35 @@ pub(crate) const SHELF_RULE: &str = r#"LET $sent = $loads.filter(|$load| $load.t
              };
          };"#;
 
+/// Corrections carry the old cost reversed and the new cost as separate
+/// lines. The posting run rounds each line in the company's currency.
+pub(crate) const CHANGED_COSTS: &str = "
+    LET $books_corrections = SELECT move.books_kind AS kind,
+        'stock_move:' + record::id(move) AS original,
+        IF move.books_kind = NONE AND reason = 'issue' AND reference != NONE THEN {
+            LET $delivery_code = reference;
+            LET $delivery_day = moved_on;
+            (SELECT VALUE 'delivery:' + record::id(id) FROM stock_delivery
+             WHERE code = $delivery_code AND (sales_order.company ?? company:the) = $move_company
+             AND shipped_on = $delivery_day LIMIT 1)[0];
+        } ELSE NONE END AS delivery,
+        'stock_revision:' + record::id(revised_by) + ':' + record::id(move) AS document,
+        math::abs(value) - math::abs(previous_value) AS amount,
+        moved_on AS day, reference ?? product.sku AS reference, move.books_partner AS partner,
+        record::id(company) AS company,
+        [{product: record::id(product), sku: product.sku, name: product.name,
+          qty: '0', cost: <string>(0dec - math::abs(previous_value))},
+         {product: record::id(product), sku: product.sku, name: product.name,
+          qty: '0', cost: <string>math::abs(value)}] AS lines
+        FROM stock_move_cost WHERE revised_by = $trigger AND company = $move_company;";
+
 /// The statements that write one move: its two lines, the guard's checks about
 /// the pair, and what the books are owed. Every per-move value is a parameter
 /// (`$product_id`, `$qty`, ...), so `move_stock` binds them and
 /// `moves_statement` sets them from each of its `$moves` in turn: one text for
 /// both, and one place for the guard to run.
 fn move_body(books: &str) -> String {
+    use books::CORRECTIONS;
     format!(
         "LET $product = type::record('product', $product_id);
              -- None is the product's own shelf. A size is that variant (spec 187).
@@ -422,33 +445,6 @@ fn move_body(books: &str) -> String {
              IF $paid != NONE AND $from_is_a_shelf = $to_is_a_shelf {{
                  THROW '{{\"code\":\"stock.value_needs_an_outside\",\"field\":\"value\"}}'
              }};
-             -- The arriving line first: a move between two of our own
-             -- shelves of all there is of a product would otherwise pass
-             -- through nothing on hand, and the arriving line would find no
-             -- average to be costed at (spec 117). Only internal lines are
-             -- costed, so for any other move the order changes nothing.
-             CREATE type::record('stock_move', $in_id) SET
-                 product = $product, variant = $variant, lot = $lot,
-                 location = $to, company = $move_company, guard_slot = $stock_slot,
-                 qty = type::decimal($qty), reason = $reason,
-                 value = IF $to_is_a_shelf THEN $paid ELSE NONE END,
-                 reference = $reference ?? NONE,
-                 by = type::record('app_user', $by), moved_on = $on_day,
-                 unit = type::record('uom', $unit_id),
-                 value_currency = $rate_currency ?? NONE,
-                 value_rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
-                 value_rate_day = $rate_day ?? NONE;
-             CREATE type::record('stock_move', $out_id) SET
-                 product = $product, variant = $variant, lot = $lot,
-                 location = $from, company = $move_company,
-                 qty = -type::decimal($qty), reason = $reason,
-                 value = IF $from_is_a_shelf THEN $paid ELSE NONE END,
-                 reference = $reference ?? NONE,
-                 by = type::record('app_user', $by), moved_on = $on_day,
-                 unit = type::record('uom', $unit_id),
-                 value_currency = $rate_currency ?? NONE,
-                 value_rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
-                 value_rate_day = $rate_day ?? NONE;
              -- Goods that went out to a customer, or came back from one, take
              -- their cost out of the books or put it back (spec 079): the
              -- shelf line's cost, as its move just wrote it. A delivery note
@@ -465,6 +461,38 @@ fn move_body(books: &str) -> String {
                      AND (SELECT VALUE kind FROM $to)[0] = 'scrap'
                      THEN 'stock.scrap'
                  ELSE NONE END;
+             -- The arriving line first: a move between two of our own
+             -- shelves of all there is of a product would otherwise pass
+             -- through nothing on hand, and the arriving line would find no
+             -- average to be costed at (spec 117). Only internal lines are
+             -- costed, so for any other move the order changes nothing.
+             CREATE type::record('stock_move', $in_id) SET
+                 product = $product, variant = $variant, lot = $lot,
+                 location = $to, company = $move_company, guard_slot = $stock_slot,
+                 qty = type::decimal($qty), reason = $reason,
+                 books_kind = IF $to_is_a_shelf THEN $books_kind ELSE NONE END,
+                 value = IF $to_is_a_shelf THEN $paid ELSE NONE END,
+                 reference = $reference ?? NONE,
+                 by = type::record('app_user', $by), moved_on = $on_day,
+                 unit = type::record('uom', $unit_id),
+                 value_currency = $rate_currency ?? NONE,
+                 value_rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
+                 value_rate_day = $rate_day ?? NONE;
+             CREATE type::record('stock_move', $out_id) SET
+                 product = $product, variant = $variant, lot = $lot,
+                 location = $from, company = $move_company,
+                 qty = -type::decimal($qty), reason = $reason,
+                 books_kind = IF $from_is_a_shelf THEN $books_kind ELSE NONE END,
+                 value = IF $from_is_a_shelf THEN $paid ELSE NONE END,
+                 reference = $reference ?? NONE,
+                 by = type::record('app_user', $by), moved_on = $on_day,
+                 unit = type::record('uom', $unit_id),
+                 value_currency = $rate_currency ?? NONE,
+                 value_rate = IF ($rate ?? NONE) = NONE THEN NONE ELSE type::decimal($rate) END,
+                 value_rate_day = $rate_day ?? NONE;
+             LET $trigger = type::record('stock_move', IF $to_is_a_shelf THEN $in_id ELSE $out_id END);
+             {CHANGED_COSTS}
+             {CORRECTIONS}
              IF $books_kind != NONE {{
                  LET $books_line = IF $from_is_a_shelf THEN $out_id ELSE $in_id END;
                  LET $books_document = 'stock_move:' + $books_line;
@@ -798,7 +826,7 @@ pub async fn cost(handle: &Handle, sku: &str) -> Result<Cost> {
                           WHERE product = $p
                             AND record::id(company ?? type::record('company', 'the')) = $company
                             {READ_AND}
-                          ORDER BY at DESC, id DESC LIMIT 1)[0];
+                          ORDER BY moved_on DESC, at DESC, id DESC LIMIT 1)[0];
              RETURN {{
                  product: $product,
                  -- The SKU the lookup already answered with. Read back out of

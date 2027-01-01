@@ -522,3 +522,4 @@
 "audit.action.stock.fulfil_procurement" = "Beschaffung weitergegeben"
 
 "stock.warehouse_name" = "Lager"
+"stock.closed_movement_day" = "Der Monat ist abgeschlossen. Wählen Sie einen Tag bis heute in einem offenen Monat."

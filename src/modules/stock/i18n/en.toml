@@ -522,3 +522,4 @@
 "audit.action.stock.fulfil_procurement" = "Procurement handed on"
 
 "stock.warehouse_name" = "Warehouse"
+"stock.closed_movement_day" = "That month has closed. Choose a day in an open month up to today."

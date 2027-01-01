@@ -514,3 +514,4 @@
 "audit.action.stock.fulfil_procurement" = "Tedarik devredildi"
 
 "stock.warehouse_name" = "Depo"
+"stock.closed_movement_day" = "Bu ay kapandı. Açık bir aydan bugünü veya daha önceki bir günü seçin."

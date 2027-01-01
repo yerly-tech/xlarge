@@ -46,6 +46,10 @@ async fn flush(ctx: &Ctx, till: &str, sales: &[QueuedSale]) -> Result<Flushed> {
 }
 
 async fn stock_up(world: &World, qty: &str) -> Result<()> {
+    receive_on(world, qty, "2026-10-13").await
+}
+
+async fn receive_on(world: &World, qty: &str, day: &str) -> Result<()> {
     xlarge_module_stock::published::receive(
         &world.handle,
         &world.owner.principal().user,
@@ -62,7 +66,7 @@ async fn stock_up(world: &World, qty: &str) -> Result<()> {
             rate: None,
             variant: None,
         },
-        "2026-10-13",
+        day,
     )
     .await
 }
@@ -541,5 +545,24 @@ async fn sale_day_is_local_to_each_till_and_leaves_a_reservation_alone() -> Resu
         1
     );
     assert_eq!(completed(&world).await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_stock_on_each_day() -> Result<()> {
+    let world = ready().await?;
+    after_midnight(&world);
+    receive_on(&world, "100", "2027-01-01").await?;
+    offline::flush(&world.owner, dated(&world, "stock", "2027-01-07T20:00:00Z")).await?;
+    for (day, qty) in [("2026-12-31", "3"), ("2027-01-01", "103")] {
+        let rows = xlarge_module_stock::worth::on_day(
+            &world.handle,
+            day.parse().expect("day"),
+            world.owner.timezone(),
+        )
+        .await?;
+        let paper = rows.iter().find(|r| r.sku == "PAPER").expect("paper");
+        assert_eq!((paper.qty, paper.value), (d(qty), d(qty) * d("40")));
+    }
     Ok(())
 }

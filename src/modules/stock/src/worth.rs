@@ -79,6 +79,7 @@ struct Closing {
 
 #[derive(Debug, Deserialize, SurrealValue)]
 struct Last {
+    day: Option<String>,
     on_hand_qty: Decimal,
     on_hand_value: Decimal,
     average: Option<Decimal>,
@@ -90,6 +91,7 @@ struct Last {
 
 #[derive(Debug, Deserialize, SurrealValue)]
 struct Added {
+    day: String,
     product: String,
     company: String,
     value: Decimal,
@@ -108,8 +110,11 @@ fn added_after(last: &Last, added: &[Added], product: &str, company: &str) -> De
         .filter(|row| {
             row.product == product
                 && row.company == company
-                && chrono::DateTime::parse_from_rfc3339(&row.posted_at)
-                    .is_ok_and(|posted| posted > last_at)
+                && chrono::DateTime::parse_from_rfc3339(&row.posted_at).is_ok_and(|posted| {
+                    last.day
+                        .as_ref()
+                        .map_or(posted > last_at, |day| (&row.day, posted) > (day, last_at))
+                })
         })
         .fold(Decimal::ZERO, |sum, row| sum + row.value)
 }
@@ -143,18 +148,18 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
         .conn()
         .query(format!(
             // Pick the last line per product and company in one pass.
-            // The pair (at, id) breaks ties as ORDER BY at DESC, id DESC
-            // did, without a separate query for each running balance.
+            // Entry time and the immutable move id break ties as the cost event
+            // does, without a separate query for each running balance.
             "SELECT record::id(product) AS product,
                     record::id(company ?? type::record('company', 'the')) AS company,
                     product.sku AS sku, product.name AS name
                  FROM stock_cost WHERE {READ_IN} {timeout};
              SELECT record::id(product) AS product,
                     record::id(company ?? type::record('company', 'the')) AS company,
-                    array::max([at, id, {{
-                        on_hand_qty: on_hand_qty, on_hand_value: on_hand_value,
+                    array::max([moved_on ?? time::format(at, '%Y-%m-%d'), at, move, {{
+                        day: moved_on, on_hand_qty: on_hand_qty, on_hand_value: on_hand_value,
                         average: average, unvalued: unvalued, at: time::format(at, '%+')
-                    }}])[2] AS last
+                    }}])[3] AS last
                  FROM stock_move_cost
                  WHERE ((moved_on IS NOT NONE AND moved_on <= $day) OR (moved_on IS NONE AND at < type::datetime($day_end)))
                    {READ_AND}
@@ -164,17 +169,18 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
              -- first, up to that day.
              SELECT record::id(product) AS product,
                     record::id(company ?? type::record('company', 'the')) AS company,
-                    qty, <decimal>value AS value
+                    qty, <decimal>value AS value,
+                    moved_on ?? time::format(at, '%Y-%m-%d') AS movement_day
                  FROM stock_move
                  WHERE location IN $internal AND value != NONE AND qty > 0dec
                    AND ((moved_on IS NOT NONE AND moved_on <= $day) OR (moved_on IS NONE AND at < type::datetime($day_end)))
                    {READ_AND}
-                 ORDER BY at DESC, id DESC {timeout};
+                 ORDER BY movement_day DESC, at DESC, id DESC {timeout};
              -- What suppliers' bills added to the goods on the shelf, or took
              -- off them, on the days the books put it on 153.
              SELECT record::id(product) AS product,
                     record::id(company ?? type::record('company', 'the')) AS company,
-                    value, time::format(at, '%+') AS posted_at
+                    day, value, time::format(at, '%+') AS posted_at
                  FROM stock_value_share
                  WHERE day <= $day AND value != 0dec {READ_AND} {timeout};",
         ))
@@ -199,6 +205,7 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
     // `company:the`.
     #[derive(Deserialize, SurrealValue)]
     struct Posted {
+        day: String,
         product: String,
         company: String,
         minor: i64,
@@ -210,14 +217,14 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
         .query(
             "SELECT record::id(product) AS product,
                     record::id(landed.company ?? type::record('company', 'the')) AS company,
-                    math::sum(amount) AS minor,
+                    landed.day AS day, math::sum(amount) AS minor,
                     landed.places ?? 2 AS places,
                     time::format(landed.posted_at, '%+') AS posted_at
              FROM stock_landed_cost_line
              WHERE landed.state = 'posted' AND landed.day <= $day
                AND ($xl_open = true OR \
                     record::id(landed.company ?? type::record('company', 'the')) IN $xl_companies)
-             GROUP BY product, company, places, posted_at;",
+             GROUP BY product, company, day, places, posted_at;",
         )
         .bind(("day", day))
         .bind(("xl_open", open))
@@ -226,6 +233,7 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
         .map_err(AppError::from)?;
     let landed: Vec<Posted> = landed.take(0).map_err(AppError::from)?;
     added.extend(landed.into_iter().map(|row| Added {
+        day: row.day,
         product: row.product,
         company: row.company,
         value: Decimal::new(row.minor, row.places),

@@ -264,6 +264,24 @@ pub struct DueLine {
     pub cost: Decimal,
 }
 
+// Both the original entry and a correction use exactly this payload.
+macro_rules! entry_statement {
+    () => {
+        "CREATE type::record('_outbox', rand::ulid()) SET
+         name = 'books.entry_due',
+         payload = {
+             document: $books_document, kind: $books_kind, day: $books_day,
+             reference: $books_reference, partner: $books_partner ?? NONE,
+             amount: <string> $books_amount, vat: <string> ($books_vat ?? 0),
+             other: <string> ($books_other ?? 0),
+             lines: $books_lines ?? [], account: $books_account ?? NONE,
+             contra: $books_contra ?? NONE, company: $books_company ?? NONE
+         },
+         at = time::now(), attempts = 0, delivered = [], delivered_at = NONE,
+         last_error = NONE, asked_by = $event_origin, script_depth = $script_depth"
+    };
+}
+
 /// The statement that writes the event, for a module's own `Handle::guarded`
 /// body: the entry cannot be committed without the move or the move without it.
 ///
@@ -281,19 +299,38 @@ pub struct DueLine {
 /// is writing. `Handle::guarded` binds it when the caller does not, so a
 /// script that reached this entry cannot start the next one at depth zero.
 pub fn statement() -> &'static str {
-    "CREATE type::record('_outbox', rand::ulid()) SET
-         name = 'books.entry_due',
-         payload = {
-             document: $books_document, kind: $books_kind, day: $books_day,
-             reference: $books_reference, partner: $books_partner ?? NONE,
-             amount: <string> $books_amount, vat: <string> ($books_vat ?? 0),
-             other: <string> ($books_other ?? 0),
-             lines: $books_lines ?? [], account: $books_account ?? NONE,
-             contra: $books_contra ?? NONE, company: $books_company ?? NONE
-         },
-         at = time::now(), attempts = 0, delivered = [], delivered_at = NONE,
-         last_error = NONE, asked_by = $event_origin, script_depth = $script_depth"
+    entry_statement!()
 }
+
+/// Post each changed cost under its own document. The signed difference
+/// follows the original posting profile, including a reduction in cost.
+pub const CORRECTIONS: &str = concat!(
+    "FOR $change IN $books_corrections {
+        -- Older moves did not keep the posting profile. Only correct
+        -- those for which this company actually sent a book entry.
+        LET $original = IF $change.kind = NONE THEN
+            (SELECT VALUE payload FROM _outbox WHERE name = 'books.entry_due'
+                AND (payload.company ?? 'the') = $change.company
+                AND payload.day = $change.day
+                AND (payload.document = $change.original OR
+                    ($change.delivery != NONE AND payload.document = $change.delivery))
+                LIMIT 1)[0] ELSE NONE END;
+        LET $books_kind = $change.kind ?? $original.kind;
+        IF $books_kind = NONE { CONTINUE };
+        LET $books_document = $change.document;
+        LET $books_amount = $change.amount;
+        LET $books_day = $change.day;
+        LET $books_reference = $change.reference;
+        LET $books_company = $change.company;
+        LET $books_lines = $change.lines;
+        LET $books_partner = $change.partner ?? $original.partner;
+        LET $books_vat = 0dec;
+        LET $books_other = 0dec;
+        ",
+    entry_statement!(),
+    ";
+    };"
+);
 
 /// How long before and after its moment a document's entry is looked for.
 const NEAR: chrono::Duration = chrono::Duration::minutes(10);
