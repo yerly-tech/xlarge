@@ -2783,8 +2783,10 @@ DEFINE EVENT OVERWRITE company_member_leaves_lists ON TABLE company_member
     WHEN $event = 'DELETE' OR ($event = 'UPDATE' AND
         ($before.company != $after.company OR $before.user != $after.user))
     THEN {
-        DELETE notification WHERE company = record::id($before.company)
-            AND user = record::id($before.user) AND params.active != NONE;
+        LET $reader = record::id($before.user);
+        LET $company = record::id($before.company);
+        DELETE (SELECT VALUE id FROM notification WHERE user = $reader
+            AND company = $company AND params.active != NONE);
     };
 
 -- The record a person's company session signs in as (spec 189). The id is

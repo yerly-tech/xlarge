@@ -212,9 +212,11 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// them on the chain's entry. All are optional and no old row is rewritten.
 /// 120 carries account ids through events, rule and script setup and
 /// manual job requests. Waiting work can also recover older parent links.
+/// 123 looks up the reader’s list notices by key before removing them.
+/// 122 withdraws personal lists when a company membership ends.
 /// 121 distinguishes the execution principal of a queue pass from
 /// the accounts that asked for a subsequent approval or import.
-pub const SCHEMA_VERSION: u32 = 122;
+pub const SCHEMA_VERSION: u32 = 123;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;
