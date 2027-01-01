@@ -330,7 +330,7 @@ fn colons_tight(text: &str) -> String {
 ///
 /// The later entries are not named in the spec's list. A secret-shaped field
 /// on each one is why they are here.
-pub const PRIVATE: [&str; 74] = [
+pub const PRIVATE: [&str; 75] = [
     "app_user",
     "session",
     "login_code",
@@ -446,6 +446,9 @@ pub const PRIVATE: [&str; 74] = [
     // A cashier's PIN hash (spec 178, A50). The till module owns it, and no
     // alert rule reads it.
     "pos_cashier",
+    // Drawer reconciliation is internal. A reader sees only the session
+    // supplement after the till's company wall has been checked.
+    "pos_late_cash",
     // A table's QR menu code (spec 178, A52). Knowing it orders for that table.
     "pos_menu_code",
     // A counter kiosk's code (spec 178, pos_self_order). Knowing it orders at
