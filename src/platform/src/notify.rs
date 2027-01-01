@@ -202,6 +202,9 @@ pub async fn roles_to_tell(handle: &Handle, company: &str, roles: &[Role]) -> Re
 /// A personal notice about an ordered list. The rule is scoped to the
 /// company and reader. Reading the notice never settles any of its items.
 pub struct ItemList {
+    /// Trusted platform query returning ordered document and label pairs
+    /// still outstanding for $company among $keys and $old.
+    pub(crate) live: &'static str,
     pub rule: &'static str,
     pub code: &'static str,
     pub more_code: &'static str,
@@ -217,7 +220,7 @@ impl ItemList {
         handle: &Handle,
         company: &str,
         roles: &[Role],
-        items: &[(&str, String)],
+        items: &[&str],
     ) -> Result<()> {
         let roles: Vec<_> = roles.iter().map(|role| role.as_str()).collect();
         let mut response = handle.conn().query(
@@ -245,7 +248,7 @@ impl ItemList {
         Ok(())
     }
 
-    /// Give the complete outstanding list, as (stable key, display text).
+    /// Recheck keys and labels because the findings may already have changed.
     /// Only additions ring again. Older workspaces can have several batches
     /// for one reader, so keep keys already named in other batches there.
     pub async fn tell(
@@ -253,7 +256,7 @@ impl ItemList {
         handle: &Handle,
         company: &str,
         user: &str,
-        items: &[(&str, String)],
+        items: &[&str],
     ) -> Result<()> {
         let companies = crate::identity::companies_of(handle, user).await?;
         let prefix = if companies.len() == 1 && companies[0] == company {
@@ -268,7 +271,7 @@ impl ItemList {
         let mut response = handle
             .conn()
             .query(
-                "SELECT params.active AS active, params.prefix AS prefix, created_at FROM notification
+                "SELECT params.active AS active, created_at FROM notification
             WHERE company=$company AND user=$user AND rule=$rule ORDER BY created_at",
             )
             .bind(("company", company.to_owned()))
@@ -278,7 +281,6 @@ impl ItemList {
         #[derive(SurrealValue)]
         struct Batch {
             active: Vec<String>,
-            prefix: Option<String>,
         }
         let batches: Vec<Batch> = response.take(0)?;
         let mut batches = batches.iter();
@@ -287,64 +289,63 @@ impl ItemList {
             .flat_map(|b| &b.active)
             .map(String::as_str)
             .collect();
-        let pending: Vec<_> = items
+        let keys: Vec<_> = items
             .iter()
-            .filter(|(key, _)| !others.contains(key))
+            .copied()
+            .filter(|key| !others.contains(key))
             .collect();
-        let fresh = current.is_none_or(|old| {
-            pending
-                .iter()
-                .any(|(key, _)| !old.active.iter().any(|id| id == key))
-        });
-        if pending.is_empty()
-            || (!fresh
-                && current
-                    .and_then(|b| b.prefix.as_deref())
-                    .unwrap_or_default()
-                    == prefix)
-        {
+        let old = current.map(|b| b.active.as_slice()).unwrap_or_default();
+        if keys.is_empty() && current.is_none() {
             return Ok(());
         }
-        let active: Vec<_> = pending.iter().map(|(key, _)| *key).collect();
-        let labels = pending
-            .iter()
-            .take(10)
-            .map(|(_, label)| label.as_str())
-            .collect::<Vec<_>>()
-            .join(", ");
-        let more = active.len().saturating_sub(10);
-        let code = if more == 0 { self.code } else { self.more_code };
-        let params = serde_json::json!({"items":format!("{prefix}{labels}"),"prefix":prefix,"more":more,"active":active});
-        if let Some(old) = current {
-            let mut response = handle
-                .conn()
-                .query(format!(
-                    "UPDATE notification SET params=$params,
-                code=$code, read_at=IF $fresh THEN NONE ELSE read_at END, about=$first
-                WHERE company=$company AND user=$user AND rule=$rule AND params.active=$old
-                RETURN {FIELDS}"
-                ))
-                .bind(("company", company.to_owned()))
-                .bind(("user", user.to_owned()))
-                .bind(("rule", rule))
-                .bind(("old", old.active.clone()))
-                .bind(("fresh", fresh))
-                .bind(("first", active[0].to_owned()))
-                .bind(("params", params))
-                .bind(("code", code))
-                .await?;
-            let updated: Vec<Notification> = response.take(0)?;
-            for notice in updated.into_iter().filter(|_| fresh) {
-                push(handle, &notice).await;
-            }
-        } else {
-            let message = Message::to(To::Person(user.to_owned()), code)
-                .at(self.level)
-                .with(params)
-                .pointing_at(self.link)
-                .in_company(company)
-                .once_about(rule, active[0]);
-            raise(handle, message).await?;
+        // A settlement also edits the receipt. Check its previous keys before
+        // replacing it, and decide whether to ring using only live additions.
+        let live = self.live;
+        let result = handle
+            .guarded(format!(
+                "LET $live = ({live});
+                 LET $active = $live.document;
+                 LET $count = array::len($active);
+                 LET $fresh = array::any($active, |$key| $key NOT IN $old);
+                 LET $params = {{active: $active, prefix: $prefix,
+                     items: string::concat($prefix, array::join(array::slice($live.label, 0, 10), ', ')),
+                     more: IF $count > 10 THEN $count - 10 ELSE 0 END}};
+                 LET $code = IF $count > 10 THEN $more_code ELSE $single_code END;
+                 LET $written = IF $existing {{
+                     UPDATE notification SET params=$params, code=$code, about=$active[0],
+                         rule=IF $count = 0 THEN NONE ELSE $rule END,
+                         read_at=IF $count = 0 THEN read_at ?? time::now() ELSE IF $fresh THEN NONE ELSE read_at END
+                     WHERE company=$company AND user=$user AND rule=$rule AND params.active=$old
+                         AND ($count = 0 OR params != $params)
+                     RETURN {FIELDS}
+                 }} ELSE IF $count > 0 {{
+                     CREATE notification SET id=type::record('notification', $id),
+                         company=$company, user=$user, rule=$rule, code=$code,
+                         about=$active[0], params=$params, level=$level, link=$link RETURN {FIELDS}
+                 }} ELSE {{ [] }};
+                 RETURN IF $fresh THEN $written ELSE [] END;"
+            ))
+            .bind("company", company)
+            .bind("user", user)
+            .bind("rule", rule)
+            .bind("old", old)
+            .bind("existing", current.is_some())
+            .bind("keys", keys)
+            .bind("prefix", prefix)
+            .bind("more_code", self.more_code)
+            .bind("single_code", self.code)
+            .bind("level", self.level.as_str())
+            .bind("link", self.link)
+            .bind("id", crate::ids::new_id())
+            .run_block()
+            .await;
+        let written: Vec<Notification> = match result {
+            Ok(mut response) => response.answer()?,
+            Err(err) if err.code == "db.duplicate" => return Ok(()),
+            Err(err) => return Err(err),
+        };
+        for notice in written {
+            push(handle, &notice).await;
         }
         Ok(())
     }
@@ -361,10 +362,10 @@ impl ItemList {
                 AND $item IN params.active) {{
             LET $remaining = array::filter($notice.pending, |$doc| $doc != $item);
             LET $count = array::len($remaining);
-            IF $count = 0 {{
+            LET $items = ({labels});
+            IF $count = 0 OR array::len($items) = 0 {{
                 UPDATE $notice.id SET read_at = read_at ?? time::now(), rule = NONE, params.active = [];
             }} ELSE {{
-                LET $items = ({labels});
                 UPDATE $notice.id SET params.active = $remaining, about = $remaining[0],
                     params.items = string::concat(params.prefix ?? '', array::join($items, ', ')),
                     params.more = IF $count > 10 THEN $count - 10 ELSE 0 END,

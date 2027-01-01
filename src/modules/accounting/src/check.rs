@@ -192,15 +192,7 @@ pub async fn check(ctx: &Ctx) -> Result<Checked> {
 // keep their read receipt independent of everyone else's.
 async fn tell_waits(ctx: &Ctx, company: &str, rows: &[&Finding]) -> Result<()> {
     let handle = ctx.handle();
-    let items: Vec<_> = rows
-        .iter()
-        .map(|row| {
-            (
-                row.document.as_str(),
-                format!("{} ({})", row.reference, &row.day[..7]),
-            )
-        })
-        .collect();
+    let items: Vec<_> = rows.iter().map(|row| row.document.as_str()).collect();
     xlarge_platform::books::WAITS
         .tell_roles(handle, company, &[Role::Owner, Role::Accountant], &items)
         .await
