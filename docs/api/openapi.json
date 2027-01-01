@@ -1166,7 +1166,7 @@
       "name": "approvals.decide",
       "module": "approvals",
       "summary": "Approve or reject one step of a request",
-      "permission": "approvals.approve",
+      "permission": "approvals.read",
       "kind": "write",
       "confirm": true
     },
@@ -1200,6 +1200,14 @@
       "summary": "Lend one's own approval authority to another person for a range of days",
       "permission": "approvals.approve",
       "kind": "write",
+      "confirm": false
+    },
+    {
+      "name": "approvals.mine",
+      "module": "approvals",
+      "summary": "Requests I made or triggered, including recent decisions",
+      "permission": "approvals.read",
+      "kind": "read",
       "confirm": false
     },
     {
