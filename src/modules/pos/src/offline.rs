@@ -13,6 +13,7 @@
 
 use chrono::{DateTime, Duration, Utc};
 use rust_decimal::Decimal;
+use xlarge_platform::books::MONTH_CLOSED;
 use xlarge_platform::clock::LocalDay;
 use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::context::Ctx;
@@ -122,7 +123,7 @@ impl Transmission {
             let closed: Option<bool> = ctx
                 .handle()
                 .conn()
-                .query(format!("RETURN {}", xlarge_platform::books::MONTH_CLOSED))
+                .query(format!("RETURN {MONTH_CLOSED}"))
                 .bind(("period_day", day))
                 .await?
                 .take(0)?;
