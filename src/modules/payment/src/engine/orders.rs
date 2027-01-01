@@ -204,6 +204,10 @@ async fn order_payment(ctx: &Ctx, order: &str, quote: Option<&str>) -> Result<Op
 
 /// Refresh only a request already sent. Editing a line never collects a charge.
 pub async fn refresh_order(ctx: &Ctx, order: &str) -> Result<()> {
+    refresh_balance(ctx, order, false).await
+}
+
+pub(super) async fn refresh_balance(ctx: &Ctx, order: &str, open_missing: bool) -> Result<()> {
     let head = match xlarge_module_sales::published::order_prepay(ctx.handle(), order).await {
         Err(err) if err.code == "sales.order_has_no_lines" => return Ok(()),
         other => other?,
@@ -211,39 +215,44 @@ pub async fn refresh_order(ctx: &Ctx, order: &str) -> Result<()> {
     let Some(amount) = head.advance_minor.filter(|amount| *amount > 0) else {
         return Ok(());
     };
+    if head.state != "draft" {
+        return Ok(());
+    }
     let paid = received(ctx, &head, "").await?;
     if covered(amount, paid) {
         return reconsider(ctx, order).await;
     }
     let amount = amount - paid;
-    let Some(id) = order_payment(ctx, order, head.quote.as_deref()).await? else {
-        return Ok(());
+    let payment = match order_payment(ctx, order, head.quote.as_deref()).await? {
+        Some(id) => Some(super::load(ctx.handle(), &id).await?),
+        None if open_missing => None,
+        None => return Ok(()),
     };
-    let payment = super::load(ctx.handle(), &id).await?;
-    if payment.state == "pending"
-        && (payment.amount_kurus != amount || payment.currency != head.currency)
+    if payment.as_ref().is_some_and(|p| {
+        p.state != "pending" || (p.amount_kurus == amount && p.currency == head.currency)
+    }) {
+        return Ok(());
+    }
+    let methods = super::methods(ctx, &head.company, &head.currency, amount, true).await?;
+    if let Some(provider) = methods
+        .iter()
+        .find(|&&kind| payment.as_ref().is_some_and(|p| kind == p.provider))
+        .or(methods.first())
     {
-        let methods = super::methods(ctx, &head.company, &head.currency, amount, true).await?;
-        if let Some(provider) = methods
-            .iter()
-            .find(|&&kind| kind == payment.provider)
-            .or(methods.first())
-        {
-            begin_with_key(
-                ctx,
-                provider,
-                Document {
-                    replacing: Some(&payment),
-                    ..Document::of("order", order)
-                },
-                amount,
-                &head.currency,
-                None,
-            )
-            .await?;
-        } else {
-            retire(ctx, &payment).await?;
-        }
+        begin_with_key(
+            ctx,
+            provider,
+            Document {
+                replacing: payment.as_ref(),
+                ..Document::of("order", order)
+            },
+            amount,
+            &head.currency,
+            None,
+        )
+        .await?;
+    } else if let Some(payment) = payment {
+        retire(ctx, &payment).await?;
     }
     Ok(())
 }

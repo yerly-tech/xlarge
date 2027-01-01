@@ -147,7 +147,9 @@ pub async fn apply_late(ctx: &Ctx, reference: &str) -> Result<()> {
     match sales::require_waiting_order(write, order).run().await {
         Ok(_) => {
             finish(ctx, &late.payment).await?;
-            Ok(())
+            // The claim retired the old balance. Offer only what is still
+            // missing, without collecting a second charge on this press.
+            orders::refresh_balance(ctx, &order.id, true).await
         }
         Err(err)
             if err.code == "payment.stale"

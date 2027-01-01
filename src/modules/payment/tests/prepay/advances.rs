@@ -867,3 +867,23 @@ async fn a_partly_returned_late_card_has_no_dead_button() -> Result<()> {
     assert_eq!(list[0].why, "payment.late_refunded");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_late_part_leaves_a_payable_balance() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    let h = a.ctx.handle();
+    xlarge_module_bank::migrate(h).await?;
+    h.guarded("CREATE bank_account SET name='Lira', bank='Bank', iban='TR330006100519786457841326', currency='TRY', ledger_account='102';
+        CREATE payment_provider:transfer SET kind='transfer',enabled=true,live=false;
+        CREATE payment_iban SET currency='TRY',iban='TR330006100519786457841326', company=company:the;
+        CREATE payment_transaction:late SET provider='transfer',document_kind='order',document_id=$closed,link='late',amount_kurus=2400,currency='TRY',state='failed',unrecorded='payment.transfer_retired'")
+        .bind("closed",format!("closed:{}:late",a.order)).run().await?;
+    engine::apply_late(&a.ctx, "late").await?;
+    let pending: Vec<i64> = h
+        .conn()
+        .query("SELECT VALUE amount_kurus FROM payment_transaction WHERE state='pending'")
+        .await?
+        .take(0)?;
+    assert_eq!(pending, [1200]);
+    Ok(())
+}
