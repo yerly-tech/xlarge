@@ -445,7 +445,7 @@ async fn decide_with_lender(
             THROW '{{\"code\":\"approvals.not_the_current_step\",\"field\":\"step\"}}'
         }};
         LET $only = $decision = 'approved' AND $actor IN fn::behind($request) AND $actor IN fn::step_choices($request, $step, false, fn::approval_roster()).choices.person;
-        UPDATE $current SET
+        UPDATE type::record('approval_step', record::id($current)) SET
             reason = $reason ?? NONE,
             only_decider = $only,
             decided_by = type::record('app_user', $decider_id),
@@ -651,7 +651,7 @@ pub const WITHDRAW_REQUEST: &str = "
         IF $linked != NONE {
             LET $open_step = (SELECT VALUE id FROM approval_step
                 WHERE request = $linked.id AND decision = NONE ORDER BY position LIMIT 1)[0];
-            UPDATE $open_step SET decision = 'rejected',
+            UPDATE type::record('approval_step', record::id($open_step)) SET decision = 'rejected',
                 decided_by = type::record('app_user', $withdraw_by), decided_at = time::now();
             UPDATE type::record('approval_request', $withdraw) SET state = 'rejected',
                 resolved_at = time::now();

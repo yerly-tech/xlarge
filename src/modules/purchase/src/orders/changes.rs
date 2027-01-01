@@ -392,12 +392,13 @@ async fn set_state(ctx: &Ctx, at: At, state: &str) -> Result<Order> {
     handle
         .guarded(format!(
             "{RELEASE_ORDER}
-             LET $previous = (UPDATE type::record('purchase_order', $id) SET state = $state,
+             LET $changed = (UPDATE type::record('purchase_order', $id) SET state = $state,
                  cancelled_on = IF $state = 'cancelled' THEN $today ELSE cancelled_on END,
                  request = IF $state = 'draft' THEN NONE ELSE request END,
                  version = version + 1
-             WHERE version = $version AND {READ_IN} RETURN BEFORE)[0];
-             IF $previous = NONE {{ THROW '{{\"code\":\"purchase.stale\",\"field\":\"version\"}}' }};
+             WHERE version = $version AND {READ_IN} RETURN BEFORE);
+             IF array::len($changed) = 0 {{ THROW '{{\"code\":\"purchase.stale\",\"field\":\"version\"}}' }};
+             LET $previous = $changed[0];
              LET $withdraw = IF $previous.state = 'waiting' THEN $previous.request ELSE NONE END;
              LET $approval_company = record::id($previous.company ?? company:the);
              {WITHDRAW_REQUEST}"
