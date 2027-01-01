@@ -229,6 +229,7 @@ async fn every_report_reads_and_labels_one_ledger() -> Result<()> {
     let vuk_sheet = statements::balance_sheet(
         &world.ctx,
         At {
+            company: None,
             first_month: None,
             at: Some("2026-09-30".into()),
             ledger: LedgerKind::VUK,
@@ -238,6 +239,7 @@ async fn every_report_reads_and_labels_one_ledger() -> Result<()> {
     let tfrs_sheet = statements::balance_sheet(
         &world.ctx,
         At {
+            company: None,
             first_month: None,
             at: Some("2026-09-30".into()),
             ledger: LedgerKind::TfrsIfrs,
@@ -533,6 +535,7 @@ async fn year_turn_keeps_the_sale_and_carries_its_result_once() -> Result<()> {
             let sheet = statements::balance_sheet(
                 &world.ctx,
                 At {
+                    company: None,
                     first_month: None,
                     at: Some(day.into()),
                     ledger,
@@ -563,6 +566,7 @@ async fn year_turn_first_opening_is_cash() -> Result<()> {
     let sheet = statements::balance_sheet(
         &world.ctx,
         At {
+            company: None,
             first_month: None,
             at: Some("2026-12-31".into()),
             ledger: LedgerKind::VUK,
@@ -630,6 +634,7 @@ async fn check_turn(
         let sheet = statements::balance_sheet(
             ctx,
             At {
+                company: None,
                 first_month: None,
                 at: Some(day.into()),
                 ledger,
@@ -1053,4 +1058,32 @@ fn year_turn_tax_provision_help() {
     ] {
         assert!(help.contains(phrase), "{phrase}");
     }
+}
+
+#[tokio::test]
+async fn year_turn_show_is_read_only_and_an_edit_belongs_to_the_requested_company() -> Result<()> {
+    let world = ready().await?;
+    let db = world.handle.conn();
+    db.query("CREATE company:south SET name='South'")
+        .await?
+        .check()?;
+    let ask = |input| {
+        statements::balance_sheet(&world.ctx, serde_json::from_value(input).expect("sheet"))
+    };
+    ask(serde_json::json!({"at":"2027-01-01","company":"south","firstMonth":"01"})).await?;
+    let saved: Vec<String> = db
+        .query("SELECT VALUE first_month FROM statement_year")
+        .await?
+        .take(0)?;
+    assert!(saved.is_empty(), "{saved:?}");
+    ask(serde_json::json!({"at":"2027-01-01","company":"south","firstMonth":"07"})).await?;
+    for (company, first) in [("the", "01"), ("south", "07")] {
+        assert_eq!(
+            ask(serde_json::json!({"at":"2027-01-01","company":company}))
+                .await?
+                .first_month,
+            first
+        );
+    }
+    Ok(())
 }

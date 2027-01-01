@@ -496,6 +496,7 @@
 "accounting.year_end.ordinary" = "Laufende Buchung"
 "accounting.field.excluded" = "Ausgelassene Buchungen"
 "accounting.year_end.initial" = "Anfangsbestände"
+"accounting.action.show_sheet" = "Anzeigen und Änderungen am ersten Monat speichern"
 "accounting.field.first_month" = "Erster Monat des Geschäftsjahres"
 "accounting.bad_first_month" = "Wählen Sie einen Monat von 01 bis 12."
 "accounting.field.carry_difference" = "Differenz beim Eröffnungssaldo"

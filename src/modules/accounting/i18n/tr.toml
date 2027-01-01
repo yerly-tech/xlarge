@@ -496,6 +496,7 @@
 "accounting.year_end.ordinary" = "Normal kayıt"
 "accounting.field.excluded" = "Hesaba katılmayan kayıt sayısı"
 "accounting.year_end.initial" = "İlk bakiyeler"
+"accounting.action.show_sheet" = "Göster ve ilk ayı değiştirdiysen kaydet"
 "accounting.field.first_month" = "Hesap döneminin ilk ayı"
 "accounting.bad_first_month" = "01 ile 12 arasında bir ay seçin."
 "accounting.field.carry_difference" = "Açılış bakiyesindeki fark"

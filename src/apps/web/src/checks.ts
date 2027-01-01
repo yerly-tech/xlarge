@@ -20,6 +20,7 @@ import { atPath, CHECKS, type AppError, type Component } from "./protocol";
  *  the screen was read for. */
 export function defaultOf(props: Record<string, unknown>, model?: unknown, draft?: Record<string, unknown>): unknown {
   const given = props.default;
+  if (given && typeof given === "object" && "saved" in given) return atPath(model, String(given.saved));
   if (given && typeof given === "object" && "yearStartOf" in given && "path" in given) {
     const start = atPath(model, String(given.path));
     const end = draft?.[String(given.yearStartOf)];
@@ -144,6 +145,11 @@ export function withDefaults(
     // Leave an untouched derived month to the server. Typing that same
     // month explicitly pins it even if the purchase date later changes.
     const fallback = props.default;
+    if (fallback && typeof fallback === "object" && "saved" in fallback && "company" in fallback) {
+      sent.company = atPath(model, String(fallback.company));
+      const edit = draft[draftKey(field)];
+      if (edit === undefined || edit === defaultOf(props, model)) continue;
+    }
     if (fallback && typeof fallback === "object" && "monthOf" in fallback && draft[draftKey(field)] === undefined) continue;
     const value = draft[draftKey(field)] ?? defaultOf(props, model, draft);
     if (value !== undefined) sent[name] = value;

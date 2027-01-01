@@ -20,7 +20,7 @@ id = "filter"
 type = "Form"
 parent = "root"
 filters = "table"
-submit_label = "accounting.action.show"
+submit_label = "accounting.action.show_sheet"
 
 [[components]]
 id = "at"
@@ -51,7 +51,7 @@ field = "firstMonth"
 label = "accounting.field.first_month"
 input = "choice"
 options = ["01","02","03","04","05","06","07","08","09","10","11","12"]
-default = "/sheet/firstMonth"
+default = { saved = "/sheet/firstMonth", company = "/sheet/company" }
 
 [[components]]
 id = "differences"
