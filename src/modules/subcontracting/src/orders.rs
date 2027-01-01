@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 use rust_decimal::{Decimal, RoundingStrategy};
 use xlarge_module_stock::published as stock;
 use xlarge_platform::books;
-use xlarge_platform::company::{self, READ_IN};
+use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -696,16 +696,20 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
     let send = fee.and(format!(
         "LET $claimed = (UPDATE type::record('subcontract_order', $sub) SET state = 'sending',
             version += 1 WHERE state = 'draft' AND version = $version
-            AND (company ?? company:the) = type::record('company', $only_company) RETURN VALUE id);
+            AND (company ?? company:the) = type::record('company', $only_company){READ_AND} RETURN VALUE id);
          IF array::len($claimed) = 0 {{ THROW '{STALE}' }};"
     ));
-    let write = goods.append_to(send).and(
+    let write = goods.append_to(send).and(format!(
         "UPDATE type::record('subcontract_order', $sub) SET state = 'sent', version += 1,
-            parts = array::map($parts, |$p| { sku: $p.sku, lot: $p.lot ?? NONE, qty: <decimal>$p.qty }),
+            parts = array::map($parts, |$p| {{ sku: $p.sku, lot: $p.lot ?? NONE, qty: <decimal>$p.qty }}),
             place = $place, sent_on = $on_day, purchase_order = $purchase
-            WHERE (company ?? company:the) = type::record('company', $only_company);"
-    ).bind("sub",&was.id).bind("version",at.version).bind("parts",parts)
-        .bind("place",place).bind("purchase",purchase);
+            WHERE (company ?? company:the) = type::record('company', $only_company){READ_AND};"
+    ))
+    .bind("sub", &was.id)
+    .bind("version", at.version)
+    .bind("parts", parts)
+    .bind("place", place)
+    .bind("purchase", purchase);
     {
         let _one_at_a_time = series::hold(handle).await;
         write.run().await?;
