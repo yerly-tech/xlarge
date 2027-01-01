@@ -142,9 +142,9 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
      fn::approval_card(request, id, type::record('app_user', $person), $roster) AS options,
      IF decision = 'rejected' AND decided_by IN fn::behind(request)
         THEN 'withdrawn' ELSE request.state END AS state,
-     array::join((SELECT VALUE reason FROM approval_step
-         WHERE request = $parent.request AND decision != NONE AND reason != NONE
-         ORDER BY position), ' · ') AS reason,
+     { LET $asked = $this.request; array::join((SELECT VALUE reason FROM approval_step
+         WHERE request = $asked AND decision != NONE AND reason != NONE
+         ORDER BY position), ' · ') } AS reason,
      request.resolved_at AS resolved_at,
      request.created_at AS requested_at";
 
@@ -327,8 +327,8 @@ pub async fn current_role(handle: &Handle, request: &str) -> Result<Option<Strin
 // Only the last decided step represents a closed request.
 const CLOSED: &str = "request.state IN ['approved', 'rejected']
     AND request.resolved_at >= time::now() - 30d AND decision != NONE
-    AND id = (SELECT VALUE id FROM approval_step WHERE request = $parent.request
-              AND decision != NONE ORDER BY position DESC LIMIT 1)[0]";
+    AND id = { LET $asked = $this.request; (SELECT VALUE id FROM approval_step
+              WHERE request = $asked AND decision != NONE ORDER BY position DESC LIMIT 1)[0] }";
 const MINE: &str = "type::record('app_user', $person) IN fn::behind(request)";
 
 /// Order the open and closed groups separately by the sortable step key.
