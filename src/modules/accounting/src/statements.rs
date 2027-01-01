@@ -454,6 +454,7 @@ pub struct SheetRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BalanceSheet {
+    pub first_month: String,
     pub differences: Vec<CarryDifference>,
     pub excluded_count: usize,
     pub excluded: Vec<Entry>,
@@ -564,6 +565,36 @@ fn differences(
     warnings
 }
 
+async fn first_month(ctx: &Ctx, selected: Option<String>) -> Result<String> {
+    let handle = ctx.handle();
+    let company = xlarge_platform::company::write_company(handle, None)?;
+    if let Some(first) = selected {
+        if first.len() != 2
+            || !first.bytes().all(|b| b.is_ascii_digit())
+            || !matches!(first.parse::<u8>(), Ok(1..=12))
+        {
+            return Err(AppError::new("accounting.bad_first_month").on_field("firstMonth"));
+        }
+        handle.conn().query("UPSERT type::record('statement_year',$id) SET company=type::record('company',$id), first_month=$first")
+            .bind(("id",company)).bind(("first",first.clone())).await?.check()?;
+        return Ok(first);
+    }
+    let mut response=handle.conn().query("SELECT VALUE first_month FROM type::record('statement_year',$id) WHERE company=type::record('company',$id)")
+        .bind(("id",company)).await?;
+    let first: Option<String> = response.take(0)?;
+    Ok(first.unwrap_or_else(|| "01".into()))
+}
+
+fn year_start(day: &str, first: &str) -> Result<String> {
+    let year = day[..4]
+        .parse::<i32>()
+        .map_err(|_| AppError::new("accounting.bad_day"))?;
+    Ok(format!(
+        "{:04}-{first}-01",
+        year - i32::from(&day[5..7] < first)
+    ))
+}
+
 /// What the workspace has and owes on a day (429). An empty ledger's is
 /// nought on both sides (450).
 pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
@@ -579,14 +610,8 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
     let names = chart(handle).await?;
     let mut rows = Vec::new();
     let differences = differences(ctx, &entries, &excluded, &names);
-    let first = tidy(at.first_month).unwrap_or_else(|| "01".into());
-    if first.len() != 2 || !matches!(first.parse::<u8>(), Ok(1..=12)) {
-        return Err(AppError::new("accounting.bad_first_month").on_field("firstMonth"));
-    }
-    let year = day[..4]
-        .parse::<i32>()
-        .map_err(|_| AppError::new("accounting.bad_day"))?;
-    let start = format!("{:04}-{first}-01", year - i32::from(day[5..7] < first[..]));
+    let first = first_month(ctx, tidy(at.first_month)).await?;
+    let start = year_start(&day, &first)?;
     let mut prior_result: Decimal = entries
         .iter()
         .filter(|e| e.day < start)
@@ -658,6 +683,7 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
     }
     let places = places(ctx).await?;
     Ok(BalanceSheet {
+        first_month: first.clone(),
         differences,
         excluded_count: excluded.len(),
         printed: serde_json::json!({
@@ -716,7 +742,11 @@ pub struct IncomeStatement {
 pub async fn income_statement(ctx: &Ctx, range: Range) -> Result<IncomeStatement> {
     let handle = ctx.handle();
     let ledger = range.ledger;
-    let (from, to) = range_of(ctx, range)?;
+    let default_start = range.from.as_deref().is_none_or(|v| v.trim().is_empty());
+    let (mut from, to) = range_of(ctx, range)?;
+    if default_start {
+        from = year_start(&to, &first_month(ctx, None).await?)?;
+    }
     let entries = ledger::entries_in_ledger(handle, Some(&from), &to, ledger).await?;
     let (entries, excluded): (Vec<_>, Vec<_>) =
         entries.into_iter().partition(Entry::counts_in_balance);

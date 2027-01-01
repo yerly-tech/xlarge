@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 50 |
+| Schema version | 51 |
 
 ## What it holds
 
@@ -58,6 +58,7 @@ the ledger's card on the management overview.
   Schema 44 adds an optional year-end mark to entries and held drafts.
   In schema 45 a closed depreciation month stays in the ledger check by company and document until reopening. Schema 48 resolves its notice when the wait changes or ends.
   Schema 50 groups new depreciation waits per reader and releases each wait when it changes or ends.
+  Schema 51 keeps the last financial year start month per company for both statements.
   Schema 49 distinguishes initial balances from carries. Only ordinary entries and initial balances contribute to balances. The sheet checks carries against the preceding day in each company and ledger. Its first month selects the business year. Earnings include prior distributions and transfers in 570/580/590/591. Both statements list omitted entries.
   Income and profitability exclude both marks. Schema 47 enforces each
   blocking budget across the workspace. A marked charge still consumes

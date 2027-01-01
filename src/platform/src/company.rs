@@ -558,6 +558,7 @@ const REACHED_THROUGH: &[(&str, &str, &str)] = &[
     ("sales_order_line", "sales_order", "sales_order"),
     ("sales_payment_intent", "quote", "quote"),
     ("sales_subscription_period", "sales_order", "sales_order"),
+    ("statement_year", "company", "company"),
     ("stock_count_line", "count", "stock_count"),
     ("stock_delivery", "sales_order", "sales_order"),
     ("stock_delivery_line", "delivery", "stock_delivery"),

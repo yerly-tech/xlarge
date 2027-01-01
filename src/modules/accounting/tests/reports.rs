@@ -976,3 +976,29 @@ async fn year_turn_first_revenue() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_remembers_start() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2025-11-01", "100", "600", "10", "ordinary").await?;
+    let mut at = At {
+        at: Some("2026-03-31".into()),
+        first_month: Some("07".into()),
+        ..At::default()
+    };
+    statements::balance_sheet(ctx, at.clone()).await?;
+    at.first_month = None;
+    assert_eq!(statements::balance_sheet(ctx, at).await?.result, d("10"));
+    let income = statements::income_statement(
+        ctx,
+        Range {
+            to: Some("2026-03-31".into()),
+            ..Range::default()
+        },
+    )
+    .await?;
+    assert_eq!(income.from, "2025-07-01");
+    assert_eq!(income.net, d("10"));
+    Ok(())
+}

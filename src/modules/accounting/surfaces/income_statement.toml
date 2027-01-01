@@ -26,6 +26,7 @@ id = "from"
 type = "Field"
 parent = "filter"
 field = "from"
+default = "/income/from"
 label = "accounting.field.first_day"
 input = "date"
 

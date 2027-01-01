@@ -927,3 +927,10 @@ FOR $row IN (SELECT company, ledger, journal, time::max(created_at) AS latest
     UPSERT type::record('journal_watermark', $scope)
         SET newest = time::max([newest ?? $row.latest, $row.latest]);
 };
+
+-- The last financial year selected for this company's statements.
+DEFINE TABLE OVERWRITE statement_year SCHEMAFULL PERMISSIONS FOR select WHERE company IN $auth.companies;
+DEFINE FIELD OVERWRITE company ON statement_year TYPE record<company> READONLY
+    ASSERT record::id($value) = record::id($this.id);
+DEFINE FIELD OVERWRITE first_month ON statement_year TYPE string
+    ASSERT string::matches($value, '^(0[1-9]|1[012])$');
