@@ -25,6 +25,8 @@ asks = ["Bir ürünün nelerden yapıldığını nasıl tanımlarım?", "Bileşe
 - Bitmiş bir emir bir kez **sökülebilir**. Üretilen mal raftan çıkar, bileşenler kullanıldıkları partilerle rafa döner. Operasyonların muhasebe kaydı aynı tutarla bir kez tersine yazılır. Bileşen hareketleri tutar taşımaz. Yan ürünler yerinde kalır.
 - Taslağı ikiye ayırmak için **Böl**'ü, aynı ürün ağacı ve raftaki diğer taslağı numarasıyla seçip birleştirmek için **Birleştir**'i kullanın. Emir, her bileşenden rafta ne kadar olduğunu gösterir.
 - Ürünün ekranı, onu üreten ve onu kullanan ürün ağaçlarını gösterir.
+- Raf kuralı uygulanırken üretimde kullanılan parçalar, sökümde ise bitmiş ürün raftan alındıktan sonra geriye ne kaldığına bakılır. Üretim tamamlanırken ana ürünle yan ürünler, üretim emri sökülürken de rafa dönen parçalar birlikte değerlendirilir. Raf uygun değilse emir ve stoklar değişmez.
+- İki üretim emrinde aynı ürün için aynı parti kodunu kullanabilirsiniz. Her emrin miktarı ve maliyeti o partiye ayrı ayrı eklenir. Mevcut bir partiye ürün eklediğinizde partinin son kullanma tarihi değişmez. Farklı bir tarih girdiyseniz veya parti karantinadaysa ya da geri çağrıldıysa ekranda bir uyarı görürsünüz.
 
 ## Parti kaydı
 Parti prosedürü numaralı adımlardan oluşur. İlk adımdan sonra yayınlayabilirsiniz. Yayınlayınca yeni adım almaz. **Parti kayıtları**'nda bir üretim emrinin koduna karşı kayıt açılır: adımlar kopyalanır, prosedürün kodu ve sürümü kayıtta kalır. Adımı numarasına ve talimatına göre seçip ölçümü girin. Kayıtlı adımı yalnızca başka biri doğrulayabilir. Doğrulanan adım olduğu gibi kalır. Bitirme düğmesi her zorunlu adımın sayısı yazılınca görünür. Kayıt silinmez.

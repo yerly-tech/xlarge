@@ -39,19 +39,13 @@ the supplier's invoice. Withholding on that bill is not posted yet.
   order show the place of the company worked in, and nothing where it has none.
 - Sending and receiving work in the order's company, whichever company the
   person has open: its stock moves, its fee is ordered and its books are told.
-- Sending moves the order to `sending` at the version read before a
-  component moves (`just rehearse subcontract`: eight at once over two
-  servers leave one, sending and receiving, three rounds), then each
-  component of the bill for the quantity from the order's shelf to the
-  subcontractor's place, one batch a component, and the order sent; a
-  component short puts back what was moved and the order a draft. When the
-  components have moved, sending raises a purchase order for the service
-  Fason işçilik (Subcontracting labour), one line at the fee a unit. The
-  line's VAT rate is a placeholder of nought. A fee that cannot be raised
-  puts the components back and the order to draft.
+- Sending claims the order at its current version, transfers the components
+  together and raises the service purchase order in one transaction. It has
+  one line at the fee per unit with a placeholder VAT rate of zero. If the
+  fee or a component is refused, the order stays a draft and nothing moves.
 - Receiving moves the order to `receiving` at the version read, consumes
   the components from the subcontractor's place at their cost, and puts the
-  goods onto the shelf through stock's `produce`, in a batch of their own
+  goods onto the shelf through stock's `production_moves`, in a batch of their own
   where the product is kept by batch, at that cost plus quantity × fee.
   Open orders and receipts round the total fee to the workspace currency's
   decimal places, with ties away from zero. Schema version 4 saves the posted

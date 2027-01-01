@@ -177,7 +177,9 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         &order.company,
         using,
         outputs,
-        Production::Build { expires_on },
+        Production::Build {
+            expires_on: expires_on.clone(),
+        },
     )
     .await?;
 
@@ -211,7 +213,7 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         )
         .bind("factor", 10_i64.pow(places));
     let books = books::statement();
-    moves.lay.append_to(valued)
+    let batches: Vec<stock::OutputBatch> = moves.lay.append_to(valued)
         .and(format!(
             "UPDATE type::record('mfg_order', $id) SET state = 'done',
                  scrap = <decimal>$scrap, produced = <decimal>$produced,
@@ -237,7 +239,44 @@ pub async fn complete(ctx: &Ctx, input: Completing) -> Result<Order> {
         .bind("books_partner", Option::<String>::None)
         .bind("books_company", &order.company)
         .bind("books_amount", conversion.to_string())
+        .and(stock::output_batches())
         .run()
-        .await?;
-    self::order(ctx, &input.id).await
+        .await?
+        .answer()?;
+    let mut done = self::order(ctx, &input.id).await?;
+    done.said = batch_notice(&batches, &order.sku, expires_on.as_deref());
+    Ok(done)
+}
+
+fn batch_notice(
+    batches: &[stock::OutputBatch],
+    sku: &str,
+    requested: Option<&str>,
+) -> Option<serde_json::Value> {
+    let changed = batches
+        .iter()
+        .find(|b| b.sku == sku && requested.is_some() && b.expiry.as_deref() != requested);
+    let names = |status: &str| {
+        let mut names = batches
+            .iter()
+            .filter(|b| b.restriction.as_deref() == Some(status))
+            .map(|b| format!("{} / {}", b.sku, b.code))
+            .collect::<Vec<_>>();
+        names.sort();
+        names.dedup();
+        names.join(", ")
+    };
+    let held = names("quarantined");
+    let recalled = names("recalled");
+    let code = match (changed.is_some(), !held.is_empty() || !recalled.is_empty()) {
+        (false, false) => return None,
+        (true, false) => "manufacturing.batch_expiry_kept",
+        (false, true) => "manufacturing.batch_restricted",
+        (true, true) => "manufacturing.batch_expiry_and_restriction",
+    };
+    Some(serde_json::json!({"code":code, "params":{
+        "batch": changed.map(|b| b.code.as_str()).unwrap_or_default(),
+        "expiry": changed.and_then(|b| b.expiry.as_deref()).unwrap_or("manufacturing.no_batch_expiry"),
+        "held":if held.is_empty() { "—" } else { &held }, "recalled":if recalled.is_empty() { "—" } else { &recalled },
+    }}))
 }

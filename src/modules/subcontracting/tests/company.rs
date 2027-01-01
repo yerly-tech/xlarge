@@ -546,7 +546,10 @@ async fn a_step_of_south_s_that_is_refused_puts_its_goods_back() -> Result<()> {
     let order = two.order(&two.both, &two.bill, Some("SOUTH-STOCK")).await?;
     done(
         handle,
-        "DEFINE EVENT no_fee ON TABLE purchase_order WHEN $event = 'CREATE'
+        "CREATE stock_storage_category:strict SET name='Strict',allow_new='empty';
+         UPDATE stock_location SET version += 1, storage_category=stock_storage_category:strict
+             WHERE code='SOUTH-STOCK' AND warehouse.company=company:south;
+         DEFINE EVENT no_fee ON TABLE purchase_order WHEN $event = 'CREATE'
              THEN { THROW 'no fee' };",
     )
     .await?;
@@ -557,20 +560,25 @@ async fn a_step_of_south_s_that_is_refused_puts_its_goods_back() -> Result<()> {
     assert_eq!(standing(&two, "A").await?, ["SOUTH-STOCK 10", "STOCK 20"]);
     let fees = "SELECT VALUE record::id(company) FROM purchase_order";
     assert!(rows(handle, fees).await?.is_empty());
-    done(handle, "REMOVE EVENT no_fee ON TABLE purchase_order").await?;
+    done(handle, "REMOVE EVENT no_fee ON TABLE purchase_order;
+        UPDATE stock_location SET version += 1, storage_category=NONE WHERE code='SOUTH-STOCK' AND warehouse.company=company:south").await?;
 
     let at = two.at(&order["id"]).await?;
     two.asks(&two.both, "subcontracting.send", at).await?;
     done(
         handle,
-        "DEFINE EVENT no_goods ON TABLE stock_move
+        "UPDATE stock_location SET version += 1, storage_category=stock_storage_category:strict
+             WHERE code='SOUTH-SUB' AND warehouse.company=company:south;
+         DEFINE EVENT no_goods ON TABLE stock_move
              WHEN $event = 'CREATE' AND $after.product.sku = 'KIT'
              THEN { THROW 'no goods' };",
     )
     .await?;
     let at = two.at(&order["id"]).await?;
+    let at_before = at.clone();
     let refused = two.asks(&two.both, "subcontracting.receive", at).await;
     assert!(refused.is_err(), "the goods were refused");
+    assert_eq!(two.at(&order["id"]).await?, at_before);
     assert_eq!(
         standing(&two, "A").await?,
         ["SOUTH-STOCK 8", "SOUTH-SUB 2", "STOCK 20"]
