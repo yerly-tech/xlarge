@@ -534,6 +534,7 @@ quantities = [
   "approval_step.position",
   # A spreadsheet row's number, as the spreadsheet shows it: how a person finds
   # the row that did not go in. Stored: the file it came from is removed.
+  "import_job.ancestry_after",
   "import_row.n",
   # How many times a webhook delivery was tried (spec 023). Stored, not
   # derivable: no log of tries is kept, and the fifth is the last.
