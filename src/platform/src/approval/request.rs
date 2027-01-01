@@ -312,15 +312,17 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
         let subject = row["subject"].as_str()?;
         let action = row["action"].as_str()?;
         let company = row["company"].as_str()?;
+        // The last signer runs the write. Keep them in the approval chain,
+        // but do not turn that signature into a new asker on a retry.
+        let mut earlier_signers = ids_in(&row["signers"]);
+        earlier_signers.pop();
         (gated_write(subject) == Some(action)).then(|| ApprovedWrite {
             company: company.to_owned(),
             action: action.to_string(),
             input: row["input"].clone(),
             reviewed: row["reviewed"].as_str().map(str::to_string),
             asked_by: Ctx::asking_accounts(
-                ids_in(&row["asked_by"])
-                    .into_iter()
-                    .chain(ids_in(&row["signers"])),
+                ids_in(&row["asked_by"]).into_iter().chain(earlier_signers),
             ),
             approval_chain: ids_in(&row["participants"]),
             unknown_origin: row["unknown_origin"] == true,
