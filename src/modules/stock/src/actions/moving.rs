@@ -616,9 +616,10 @@ pub(super) async fn serial_receipt(
         .and(check_shelves("$outputs"))
         .and(batch_outputs_statement())
         .and(format!(
-            "LET $written = array::concat($outputs.in_id, $outputs.out_id)
-                 .map(|$key| type::record('stock_move', $key));
-             RETURN SELECT {MOVE_FIELDS} FROM stock_move WHERE id IN $written {READ_AND};"
+            "RETURN array::concat($outputs.in_id, $outputs.out_id)
+             .map(|$key| (SELECT {MOVE_FIELDS} FROM type::record('stock_move', $key)
+                 WHERE {READ_IN})[0])
+             .filter(|$line| $line != NONE);"
         ))
         .bind("outputs", &rows);
     for (key, value) in move_binds(handle, by, day)? {
