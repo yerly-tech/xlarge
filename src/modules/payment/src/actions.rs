@@ -15,6 +15,11 @@ use crate::terminal;
 /// its kind.
 pub const SUBJECTS: &[SubjectDef] = &[
     SubjectDef {
+        action: "payment.resolve_advance",
+        kind: "payment_transaction",
+        id: "id",
+    },
+    SubjectDef {
         action: "payment.save",
         kind: "payment_provider",
         id: "kind",
@@ -89,6 +94,7 @@ pub const WRITE_COMPANIES: &[WriteCompany] = &[
             })
         },
     },
+    of_transaction("payment.resolve_advance", &["id"]),
     of_transaction("payment.iyzico_webhook", &["conversationId"]),
     WriteCompany {
         action: "payment.apply_late",
@@ -261,6 +267,23 @@ pub fn definitions() -> Vec<ActionDef> {
                         .await?;
                     serde_json::to_value(xlarge_platform::page::Listing::of_all(rows, &page))
                         .map_err(|_| AppError::internal("action.bad_output"))
+                })
+            },
+        },
+        ActionDef {
+            name: "payment.resolve_advance",
+            permission: "payment.write",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Identify a possible duplicate advance receipt as the same or a separate payment",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let id: String = read(input["id"].clone())?;
+                    let same: bool = read(input["same"].clone())?;
+                    engine::resolve_advance(&ctx, id.trim(), same).await?;
+                    Ok(serde_json::json!({"id":id.trim(),"same":same}))
                 })
             },
         },

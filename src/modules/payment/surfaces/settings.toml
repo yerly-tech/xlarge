@@ -297,6 +297,10 @@ rows = "/shown/lookAt"
 button_action = "payment.apply_late"
 button_label = "payment.action.apply_late"
 button_id = "applyId"
+buttons = [
+    { action = "payment.resolve_advance", field = "reviewId", label = "payment.action.same", input = { same = true } },
+    { action = "payment.resolve_advance", field = "reviewId", label = "payment.action.other", input = { same = false } },
+]
 
 [[components.columns]]
 field = "openedAt"

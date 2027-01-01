@@ -108,6 +108,7 @@ pub(crate) const PAYMENT_RECORDED: &str =
          paid_on = $invoice_payment.paid_on,
          amount = type::decimal($invoice_payment.amount), method = $invoice_payment.method,
          reference = $invoice_payment.reference ?? NONE,
+         reviewed_advance = IF ($invoice_payment.reviewed ?? NONE) != NONE THEN type::record('invoice_down_payment', $invoice_payment.reviewed) ELSE NONE END,
          base_settled = $invoice_payment.base_settled,
          base_cash = $invoice_payment.base_cash,
          cash_rate = IF ($invoice_payment.cash_rate ?? NONE) = NONE THEN NONE
@@ -115,6 +116,14 @@ pub(crate) const PAYMENT_RECORDED: &str =
          created_by = type::record('app_user', $invoice_payment.by);";
 
 pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<PaymentWrite> {
+    checked_payment(ctx, input, None).await
+}
+
+pub(crate) async fn checked_payment(
+    ctx: &Ctx,
+    input: NewPayment,
+    reviewed: Option<&str>,
+) -> Result<PaymentWrite> {
     let handle = ctx.handle();
     let invoice = crate::invoices::get(handle, &input.id).await?;
     super::receivable(&invoice)?;
@@ -127,7 +136,7 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
             .with("places", places.to_string())
             .on_field("amount"));
     }
-    if input.amount > invoice.open {
+    if input.amount > invoice.open && reviewed.is_none() {
         return Err(AppError::new("invoice.pays_more_than_open")
             .with("open", invoice.open.to_string())
             .with("currency", &invoice.row.currency)
@@ -185,6 +194,7 @@ pub(crate) async fn payment_write(ctx: &Ctx, input: NewPayment) -> Result<Paymen
             "base_cash": cash,
             "cash_rate": cash_rate.map(|rate| rate.normalize().to_string()),
             "seen": standing.version,
+            "reviewed":reviewed,
             "by": ctx.principal().user,
         }),
         id,

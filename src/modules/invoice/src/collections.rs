@@ -324,7 +324,8 @@ pub use book::RECEIVABLES_SEARCH;
 pub use book::receivables::{aging, credits, receivables, receivables_page};
 pub use month::invoiced_month;
 pub(crate) use payments::{
-    PAYMENT_RECORDED, PAYMENT_VOIDED, REFUND_RECORDED, payment_write, refund_write, void_write,
+    PAYMENT_RECORDED, PAYMENT_VOIDED, REFUND_RECORDED, checked_payment, payment_write,
+    refund_write, void_write,
 };
 pub use payments::{payment, record_payment, void_payment};
 pub(crate) use returns::return_taxes;

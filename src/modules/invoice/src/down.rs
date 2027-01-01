@@ -465,6 +465,34 @@ pub fn guard_advance_collections(write: Guarded<'_>) -> Guarded<'_> {
     ))
 }
 
+pub async fn advance_invoice(
+    handle: &Handle,
+    transaction: &str,
+    order: &str,
+    company: &str,
+    currency: &str,
+) -> Result<String> {
+    let (open, companies) = company::bound(handle);
+    let id: Option<String> = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(id) FROM invoice WHERE kind='down_payment' AND state='issued'
+         AND id=type::record('invoice_down_payment',$transaction).invoice
+         AND sales_order=type::record('sales_order',$order) AND currency=$currency
+         AND (company ?? company:the)=type::record('company',$company) {READ_AND}"
+        ))
+        .bind(("transaction", transaction.to_owned()))
+        .bind(("order", order.to_owned()))
+        .bind(("company", company.to_owned()))
+        .bind(("currency", currency.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?;
+    id.ok_or_else(|| AppError::new("invoice.not_issued"))
+}
+
 pub async fn advance_order(handle: &Handle, invoice: &str) -> Result<Option<String>> {
     let (open, companies) = company::bound(handle);
     Ok(handle

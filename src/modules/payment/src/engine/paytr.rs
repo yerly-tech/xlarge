@@ -298,8 +298,10 @@ async fn standing_document(ctx: &Ctx, row: &Linked) -> Result<(String, bool)> {
                     .await
                 {
                     Ok(order) => {
-                        let paid = super::orders::received(ctx, &order, "").await?;
-                        order.state == "draft"
+                        let balance = super::orders::receipts(ctx, &order, "").await?;
+                        let paid = balance.total;
+                        !balance.waiting()
+                            && order.state == "draft"
                             && order.currency == row.currency
                             && order
                                 .advance_minor
@@ -1201,7 +1203,7 @@ async fn finish_what_is_left(ctx: &Ctx, came_to: &mut AskedAbout) -> Result<()> 
             .conn()
             .query(format!(
                 "SELECT VALUE document_id FROM payment_transaction WHERE document_kind='order'
-             AND (invoice_payment!=NONE OR advance_due=false) AND dealt_at=NONE {READ_AND}
+             AND (invoice_payment!=NONE OR advance_due=false) {READ_AND}
              GROUP BY document_id"
             ))
             .bind(("xl_open", open))
@@ -1323,6 +1325,7 @@ async fn ask_later(ctx: &Ctx, one: &Try, now: DateTime<Utc>, trouble: Option<&st
 #[serde(rename_all = "camelCase")]
 pub struct LookAt {
     pub apply_id: Option<String>,
+    pub review_id: Option<String>,
     pub sales_order: Option<String>,
     pub advance: Option<String>,
     /// PayTR's order number, which is how its panel finds it.
@@ -1340,6 +1343,7 @@ pub struct LookAt {
 
 #[derive(Debug, Default, Deserialize, SurrealValue)]
 struct LookRow {
+    review_id: Option<String>,
     payment_id: Option<String>,
     sales_order: Option<String>,
     order: String,
@@ -1370,6 +1374,7 @@ impl LookRow {
                 "payment.order_currency" => "payment.order_currency",
                 "payment.ticket_unconfirmed"
                 | "payment.booth_unconfirmed"
+                | "payment.advance_waiting"
                 | "payment.advance_foreign"
                 | "payment.advance_paid"
                 | "payment.late_refunded"
@@ -1450,7 +1455,7 @@ async fn list_advances(
         .conn()
         .query(format!(
             "SELECT VALUE document_id FROM payment_transaction WHERE document_kind='order'
-         AND (invoice_payment!=NONE OR advance_due=false) AND dealt_at=NONE
+         AND (invoice_payment!=NONE OR advance_due=false)
          {READ_AND} GROUP BY document_id"
         ))
         .bind(("xl_open", open))
@@ -1465,7 +1470,7 @@ async fn list_advances(
                 .await?;
         let mut balances =
             super::orders::other_balances(ctx, &head.id, &head.company, &head.currency).await?;
-        if balances.is_empty() && (balance.total == 0 || head.confirmed) {
+        if balances.is_empty() && (balance.total == 0 || (head.confirmed && !balance.waiting())) {
             continue;
         }
         let summary = match sales::order_prepay(ctx.handle(), &head.id).await {
@@ -1476,10 +1481,28 @@ async fn list_advances(
             }
         };
         summaries.insert(head.id.clone(), summary);
-        if balance.total > 0 && !head.confirmed {
+        if balance.total > 0 && (!head.confirmed || balance.waiting()) {
             balances.push((head.currency.clone(), places, balance));
         }
         for (currency, _, balance) in balances {
+            let mut ordinary = balance.total;
+            for part in balance.parts.iter().filter(|part| part.waiting) {
+                ordinary -= part.amount;
+                rows.push(LookRow {
+                    order: part.key.clone(),
+                    review_id: Some(part.key.clone()),
+                    sales_order: Some(head.id.clone()),
+                    currency: currency.clone(),
+                    amount_kurus: part.amount,
+                    test: part.test,
+                    created_at: part.created_at,
+                    unrecorded: Some("payment.advance_waiting".into()),
+                    ..LookRow::default()
+                });
+            }
+            if ordinary == 0 || (head.confirmed && currency == head.currency) {
+                continue;
+            }
             let mut held = Vec::new();
             for receipt in &balance.collected {
                 let original = balance
@@ -1494,7 +1517,8 @@ async fn list_advances(
                 ));
             }
             for part in &balance.parts {
-                if part.receipt.is_none()
+                if !part.waiting
+                    && part.receipt.is_none()
                     && !rows
                         .iter()
                         .any(|r| r.payment_id.as_ref() == Some(&part.key))
@@ -1508,11 +1532,7 @@ async fn list_advances(
                     order: key.clone(),
                     sales_order: Some(head.id.clone()),
                     currency: currency.clone(),
-                    amount_kurus: if head.cancelled {
-                        amount
-                    } else {
-                        balance.total
-                    },
+                    amount_kurus: if head.cancelled { amount } else { ordinary },
                     test,
                     created_at,
                     unrecorded: if head.cancelled {
@@ -1645,6 +1665,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
         }
         listed.push(LookAt {
             apply_id,
+            review_id: row.review_id.clone(),
             sales_order: row.sales_order.clone(),
             advance,
             order: row.order.clone(),

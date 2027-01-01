@@ -14,6 +14,8 @@ pub use late::apply_late;
 mod money;
 mod notice;
 mod orders;
+mod review;
+pub use review::resolve_advance;
 mod pages;
 mod paytr;
 mod provider;
@@ -1029,7 +1031,7 @@ async fn write_the_refund(
              state = IF (refunded_kurus + $given) = amount_kurus
                  THEN 'refunded' ELSE 'partly_refunded' END,
              unrecorded = IF dealt_at = NONE THEN $unrecorded ?? NONE ELSE unrecorded END,
-             advance_due = NONE,
+             advance_due = IF advance_due=false THEN false ELSE NONE END,
              refunded_kurus = refunded_kurus + $given,
              version = version + 1
          WHERE version = $version {READ_AND}
@@ -1400,27 +1402,28 @@ async fn invoice_payment_for(
     } else {
         "card"
     };
-    xlarge_module_invoice::published::payment_unwritten(
-        ctx,
-        xlarge_module_invoice::published::NewPayment {
-            id: invoice.id,
-            paid_on: row
-                .done_on
-                .clone()
-                .filter(|day| !day.is_empty())
-                .unwrap_or_else(|| ctx.today().to_string()),
-            amount,
-            method: method.to_string(),
-            // A test's money is none, and the invoice's own screen says so
-            // where the payment is listed.
-            reference: Some(if row.test == Some(true) {
-                format!("TEST {}", row.id)
-            } else {
-                row.id.clone()
-            }),
-        },
-    )
-    .await
+    let input = xlarge_module_invoice::published::NewPayment {
+        id: invoice.id,
+        paid_on: row
+            .done_on
+            .clone()
+            .filter(|day| !day.is_empty())
+            .unwrap_or_else(|| ctx.today().to_string()),
+        amount,
+        method: method.to_string(),
+        // A test's money is none, and the invoice's own screen says so
+        // where the payment is listed.
+        reference: Some(if row.test == Some(true) {
+            format!("TEST {}", row.id)
+        } else {
+            row.id.clone()
+        }),
+    };
+    if row.document_kind == "order" && row.advance_due == Some(false) {
+        xlarge_module_invoice::published::reviewed_advance(ctx, input, &row.id).await
+    } else {
+        xlarge_module_invoice::published::payment_unwritten(ctx, input).await
+    }
 }
 
 /// Record what the customer paid and name it on the row, in one transaction,

@@ -23,14 +23,15 @@ pub(super) const KEPT: &str = "document_kind = 'order' AND document_id = $advanc
     AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)";
 
 pub(super) const LINKED: &str =
-    "document_kind='order' AND document_id=$advance_id AND invoice_payment!=NONE
+    "document_kind='order' AND document_id=$advance_id AND (invoice_payment!=NONE OR advance_due=false)
     AND (company ?? company:the)=type::record('company',$advance_company)";
 
 use xlarge_module_invoice::published::{ADVANCE_BILLS, ADVANCE_RECEIPTS};
 
 /// Once a part has a receipt, only its live balance counts. Before that,
 /// keep the part and show any competing receipt on its bill separately.
-pub(super) const PARTS: &str = "record::id(id) AS key, invoice_payment AS receipt,
+pub(super) const PARTS: &str =
+    "record::id(id) AS key, invoice_payment AS receipt, advance_due=false AS waiting,
     amount_kurus - refunded_kurus AS amount, created_at, test ?? false AS test";
 pub(super) const UNWRITTEN: &str = "LET $unwritten = array::filter($parts, |$p| $p.receipt = NONE)";
 pub(super) const BALANCE: &str = "
@@ -48,6 +49,7 @@ pub(super) struct Collection {
 #[derive(Deserialize, SurrealValue)]
 pub(super) struct Part {
     pub key: String,
+    pub waiting: bool,
     pub receipt: Option<String>,
     pub amount: i64,
     pub test: bool,
@@ -189,6 +191,10 @@ pub(super) fn progress(ctx: &Ctx, head: &OrderPrepay, paid: i64) -> String {
 }
 
 impl Balance {
+    pub(super) fn waiting(&self) -> bool {
+        self.parts.iter().any(|part| part.waiting)
+    }
+
     pub(super) fn summary(&self, ctx: &Ctx, head: &OrderPrepay) -> String {
         let mut summary = progress(ctx, head, self.total);
         if self.uncertain > 0 && ctx.principal().portal.is_none() {
@@ -222,7 +228,7 @@ pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>
     let balance = receipts(ctx, &head, "").await?;
     let paid = balance.total;
     let others = other_balances(ctx, order, &head.company, &head.currency).await?;
-    let text = if head.state == "cancelled" {
+    let text = if head.state == "cancelled" || balance.waiting() {
         None
     } else {
         remaining_instructions(ctx, order, &head, paid).await?
@@ -349,7 +355,11 @@ pub(super) async fn refresh_balance(ctx: &Ctx, order: &str, open_missing: bool) 
     if head.state != "draft" {
         return Ok(());
     }
-    let paid = received(ctx, &head, "").await?;
+    let balance = receipts(ctx, &head, "").await?;
+    if balance.waiting() {
+        return Ok(());
+    }
+    let paid = balance.total;
     if covered(amount, paid) {
         return reconsider(ctx, order).await;
     }
@@ -422,6 +432,12 @@ async fn take_order_inner(
     key: Option<&str>,
 ) -> Result<Attempt> {
     let head = xlarge_module_sales::published::order_prepay(ctx.handle(), order).await?;
+    if head.state == "draft" && head.advance_minor.is_some() {
+        let balance = receipts(ctx, &head, "").await?;
+        if balance.waiting() && !covered(head.advance_minor.unwrap_or_default(), balance.total) {
+            return Err(AppError::new("payment.advance_waiting"));
+        }
+    }
     if let Some(attempt) = carry_payment(ctx, &head).await? {
         return Ok(attempt);
     }
