@@ -229,6 +229,7 @@ pub(super) async fn who_could_decide(
             .conn()
             .query("RETURN fn::sole_account()")
             .await?
+            .check()?
             .take::<Option<bool>>(0)?
             == Some(true);
     Ok(users
