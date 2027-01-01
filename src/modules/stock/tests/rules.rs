@@ -4168,6 +4168,37 @@ pub(super) async fn conserved(
 }
 
 #[tokio::test]
+async fn goods_day_two_people_enter_receipts_after_the_report() -> Result<()> {
+    let (_, h, who) = ready().await?;
+    let second = identity::create_user(
+        &h,
+        NewUser {
+            email: "second@example.com".into(),
+            name: "Second keeper".into(),
+            role: Role::Operator,
+            password: None,
+        },
+    )
+    .await?;
+    priced(&h, &who, "2026-12-03", 100).await?;
+    conserved(&h, "2026-12-03", 100, 0, 0).await?;
+    let (first, other) = tokio::join!(
+        priced(&h, &who, "2026-12-01", 200),
+        priced(&h, &second.id, "2026-12-02", 300)
+    );
+    first?;
+    other?;
+    for (day, paid) in [
+        ("2026-12-01", 200),
+        ("2026-12-02", 500),
+        ("2026-12-03", 600),
+    ] {
+        conserved(&h, day, paid, 0, 0).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn goods_day_upgrade_keeps_the_old_bill_once() -> Result<()> {
     let (_, h, who) = ready().await?;
     priced(&h, &who, "2026-12-01", 100).await?;

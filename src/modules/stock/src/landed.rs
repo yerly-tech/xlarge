@@ -340,7 +340,8 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
                    AND {READ_IN};
              }};
              UPDATE type::record('stock_landed_cost', $id) SET
-                 state = 'posted', places = $places, posted_at = time::now(), version = version + 1
+                 state = 'posted', day = $books_day, places = $places,
+                 posted_at = time::now(), version = version + 1
              WHERE {READ_IN};
              LET $books_document = 'stock_landed_cost:' + $id;
              LET $books_reference = $code;
