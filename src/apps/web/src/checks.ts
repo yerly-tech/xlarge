@@ -20,6 +20,14 @@ import { atPath, CHECKS, type AppError, type Component } from "./protocol";
  *  the screen was read for. */
 export function defaultOf(props: Record<string, unknown>, model?: unknown, draft?: Record<string, unknown>): unknown {
   const given = props.default;
+  if (given && typeof given === "object" && "yearStartOf" in given && "path" in given) {
+    const start = atPath(model, String(given.path));
+    const end = draft?.[String(given.yearStartOf)];
+    if (typeof start !== "string" || typeof end !== "string" || !end || end >= start) return start;
+    const month = start.slice(5, 7);
+    const year = Number(end.slice(0, 4)) - Number(end.slice(5, 7) < month);
+    return `${String(year).padStart(4, "0")}-${month}-01`;
+  }
   if (given && typeof given === "object" && "monthOf" in given) {
     const day = draft?.[String(given.monthOf)];
     return typeof day === "string" ? day.slice(0, 7) : undefined;
