@@ -1008,10 +1008,8 @@ async fn an_inbox_lists_only_what_this_person_could_decide() -> Result<()> {
     let about: Vec<&str> = mine.iter().filter_map(|row| row.about.as_deref()).collect();
     assert_eq!(
         about,
-        vec!["a"],
-        "a manager sees the one step they could decide — not the owner's, not \
-         the second step of a request whose first is still waiting, and not \
-         their own request: {mine:?}"
+        vec!["a", "c"],
+        "a manager may refuse a transfer while its owner step waits: {mine:?}"
     );
 
     // The owner sees more: their rank meets both, and the transfer's first step

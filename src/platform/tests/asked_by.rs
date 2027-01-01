@@ -1372,7 +1372,8 @@ async fn an_event_origin_cannot_decide_even_with_the_step_id() -> Result<()> {
     let other = world.as_("second").await?;
     let inbox = call(&world, &other, "approvals.inbox", json!({})).await?;
     let row = &inbox["rows"][0];
-    for decision in ["approved", "rejected"] {
+    {
+        let decision = "approved";
         let error = call(
             &world,
             &manager,
@@ -1385,7 +1386,7 @@ async fn an_event_origin_cannot_decide_even_with_the_step_id() -> Result<()> {
     }
     assert_eq!(
         approval::waiting_for(manager.handle(), manager.actor()).await?,
-        0
+        1
     );
     assert_eq!(row["requestedBy"], manager.principal().email);
     yes_as(&world, &other).await?;
@@ -1595,7 +1596,7 @@ async fn a_rule_author_can_decide_another_persons_trigger() -> Result<()> {
     );
     assert_eq!(
         approval::waiting_for(manager.handle(), manager.actor()).await?,
-        0
+        1
     );
     yes_as(&world, &author).await?;
     Ok(())
@@ -1653,7 +1654,7 @@ async fn a_bulk_request_excludes_the_script_runner() -> Result<()> {
     call(&world, &script, "things.many", json!({"ids":["one","two"]})).await?;
     assert_eq!(
         approval::waiting_for(manager.handle(), manager.actor()).await?,
-        0
+        1
     );
     yes_as(&world, &owner).await?;
     assert_eq!(made(&world, "bulk").await?, ["owner", "manager"]);
@@ -1707,7 +1708,7 @@ async fn a_rule_author_stands_aside_on_own_and_unattended_runs() -> Result<()> {
         call(&world, ctx, "things.card", json!({})).await?;
         assert_eq!(
             approval::waiting_for(author.handle(), author.actor()).await?,
-            0
+            1
         );
         yes(&world, "second").await?;
     }
@@ -1767,7 +1768,7 @@ async fn the_initiator_can_see_who_else_can_decide() -> Result<()> {
     );
     assert_eq!(
         approval::waiting_for(manager.handle(), manager.actor()).await?,
-        0
+        1
     );
     Ok(())
 }
@@ -2067,7 +2068,12 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             }
             let mut allowed = Vec::new();
             for (name, ctx) in &people {
-                if approval::waiting_for(ctx.handle(), ctx.actor()).await? == 1 {
+                let inbox = call(&world, ctx, "approvals.inbox", json!({})).await?;
+                assert_eq!(
+                    approval::waiting_for(ctx.handle(), ctx.actor()).await?,
+                    inbox["rows"].as_array().unwrap().len()
+                );
+                if inbox["rows"][0]["canApprove"] == true {
                     allowed.push(*name);
                 }
             }
@@ -2142,6 +2148,94 @@ async fn a_lone_owner_cannot_fill_two_steps() -> Result<()> {
         read(&world, "SELECT id FROM approval_request")
             .await?
             .is_empty()
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn departure_cannot_trap_a_waiting_request() -> Result<()> {
+    let world = gated(&[]).await?;
+    query(&world, "UPDATE app_user SET state='disabled', version+=1 WHERE role='manager' AND email!='manager@example.com';
+        UPDATE approval_policy SET steps=['manager','owner'], version+=1").await?;
+    let operator = world.as_("operator").await?;
+    let owner = world.as_("owner").await?;
+    adjusts(operator, thing("left")).await?;
+    query(
+        &world,
+        "UPDATE app_user SET state='disabled', version+=1 WHERE role='manager'",
+    )
+    .await?;
+    assert_eq!(
+        approval::waiting_for(owner.handle(), owner.actor()).await?,
+        1
+    );
+    let page = call(&world, &owner, "approvals.inbox", json!({})).await?;
+    let row = &page["rows"][0];
+    let label = row["label"].as_str().unwrap();
+    assert!(
+        label.contains("Manager") && label.contains("assign"),
+        "{label}"
+    );
+    let decide = |decision| json!({"step":row["id"],"decision":decision});
+    assert_eq!(
+        call(&world, &owner, "approvals.decide", decide("approved"))
+            .await
+            .unwrap_err()
+            .code,
+        "approvals.not_senior_enough"
+    );
+    call(&world, &owner, "approvals.decide", decide("rejected")).await?;
+    assert_eq!(
+        read(&world, "SELECT state FROM approval_request").await?[0]["state"],
+        "rejected"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn trigger_can_refuse_without_the_required_role() -> Result<()> {
+    let world = gated(&[]).await?;
+    let operator = world.as_("operator").await?;
+    adjusts(operator.as_script("receipt", vec![]), thing("stop")).await?;
+    let page = call(&world, &operator, "approvals.inbox", json!({})).await?;
+    let step = page["rows"][0]["id"].as_str().expect("may refuse");
+    call(
+        &world,
+        &operator,
+        "approvals.decide",
+        json!({"step":step,"decision":"rejected"}),
+    )
+    .await?;
+    assert_eq!(
+        approval::waiting_for(operator.handle(), operator.actor()).await?,
+        0
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn direct_asker_can_withdraw_from_the_request_card() -> Result<()> {
+    let world = gated(&[]).await?;
+    let operator = world.as_("operator").await?;
+    let asked = adjusts(operator.clone(), thing("withdraw")).await?;
+    let card = call(
+        &world,
+        &operator,
+        "approvals.request",
+        json!({"id":asked["request"]}),
+    )
+    .await?;
+    let result = call(
+        &world,
+        &operator,
+        "approvals.decide",
+        json!({"step":card["id"],"decision":"rejected"}),
+    )
+    .await?;
+    assert_eq!(result["outcome"], "rejected");
+    assert_eq!(
+        approval::pending_asked_by(operator.handle(), operator.actor()).await?,
+        0
     );
     Ok(())
 }

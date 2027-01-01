@@ -125,6 +125,8 @@
 "approvals.not_decided" = "Karar kaydedilirken bizim tarafımızda bir sorun oldu. Hiçbir şey değişmedi."
 "approvals.nothing_to_run" = "Bizim tarafımızda bir sorun: bu talep, ürünün nasıl yapacağını bilmediği bir işi adlandırıyor."
 "approvals.unknown_decision" = "Bizim tarafımızda bir sorun: ne onaylama ne reddetme olan bir karar."
+"approvals.missing_role" = "Onay sürecinin devam etmesi için bu şirkette başka birine {role} rolünü verin."
+"approvals.refuse_only" = "Bu talebi reddedebilirsiniz ama onaylayamazsınız."
 "approvals.only_decider" = "Bu adımda yalnızca siz karar verebilirsiniz."
 "approvals.can_decide" = "Bu adımda karar verebilecek kişiler: {people}"
 "approvals.visitor" = "Web sitesini ziyaret eden biri"

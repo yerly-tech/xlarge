@@ -128,6 +128,8 @@
 "approvals.not_decided" = "Something went wrong at our end while recording the decision. Nothing was changed."
 "approvals.nothing_to_run" = "Something went wrong at our end: this request names work no part of this product knows how to do."
 "approvals.unknown_decision" = "Something went wrong at our end: a decision that is neither approving nor rejecting."
+"approvals.missing_role" = "To continue, assign the {role} role to another person in this company."
+"approvals.refuse_only" = "You can reject this request but cannot approve it."
 "approvals.only_decider" = "Only you can decide this step."
 "approvals.can_decide" = "Who can decide this step: {people}"
 "approvals.visitor" = "A visitor of the website"

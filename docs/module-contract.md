@@ -1107,6 +1107,12 @@ unlocked accounts count. An invitation alone does not qualify. Being away does n
 remove authority. The initiator's card names the alternatives or explains
 the exception, which the step and decision history record as well.
 
+Only a yes needs a plan for the remaining signatures. Anyone who could
+take any open role on its own can reject the request now. The initiator
+can stop an automatic request even below that rank. A direct requester
+can withdraw their request. If a departure makes approval impossible,
+the card names the role to assign to another person in the company.
+
 Rules and script subscriptions saved before version 120 have no record
 of who requested their setup. Keep any known author and trigger accounts
 and show the missing history as unknown. Older machine and script requests

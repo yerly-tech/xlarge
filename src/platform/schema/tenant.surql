@@ -1246,38 +1246,46 @@ DEFINE FUNCTION OVERWRITE fn::in_company($person: record<app_user>, $company: re
 -- Roles are nested. At each rank there must be at least as many people
 -- at or above it as there are steps at or above it. A loan cannot add a
 -- person: the lender could sign in person and both signatures are spent.
-DEFINE FUNCTION OVERWRITE fn::can_finish($people: array, $needs: array, $spent: array) -> bool {
-    FOR $rank IN array::distinct($needs) {
+DEFINE FUNCTION OVERWRITE fn::missing_rank($people: array, $needs: array, $spent: array) -> int {
+    FOR $rank IN array::sort::desc(array::distinct($needs)) {
         IF array::len(array::filter($people, |$p| $p.rank >= $rank AND $p.id NOT IN $spent))
-            < array::len(array::filter($needs, |$n| $n >= $rank)) { RETURN false };
+            < array::len(array::filter($needs, |$n| $n >= $rank)) { RETURN $rank };
     };
-    RETURN true;
+    RETURN 0;
 };
 
 -- Each choice consumes a person and, when needed, the authority lent
 -- to them. Keep the direct requester out even when no choice remains.
 DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $action: string,
-    $roles: array, $held: array, $direct: option<record<app_user>>, $behind: array) -> array {
+    $roles: array, $held: array, $direct: option<record<app_user>>, $behind: array, $refuse: bool) -> object {
     LET $needs = $roles.map(|$role| fn::role_rank($role));
     LET $later = array::slice($needs, 1);
     LET $people = (SELECT id, fn::role_rank(role) AS rank, email FROM app_user
         WHERE state = 'active' AND (locked_until = NONE OR locked_until <= time::now())
           AND role != 'staff'
           AND (modules = NONE OR string::split($action, '.')[0] IN modules)
-          AND id != $direct AND id NOT IN $held AND fn::in_company(id, $company)
+          AND (id NOT IN $held OR ($refuse AND id IN $behind)) AND fn::in_company(id, $company)
+          AND ($refuse OR id != $direct)
         ORDER BY email);
+    -- A refusal ends the whole request. Any one outstanding role suffices.
+    LET $missing = IF $refuse THEN 0 ELSE fn::missing_rank($people, $needs, []) END;
+    IF $missing > 0 {
+        RETURN { choices: [], missing: array::filter($roles, |$role| fn::role_rank($role) = $missing)[0] }
+    };
     LET $others = array::filter($people, |$p| $p.id NOT IN $behind);
-    LET $pool = IF fn::can_finish($others, $needs, []) THEN $others ELSE $people END;
-    LET $own = array::filter($pool, |$p| $p.rank >= $needs[0]);
-    LET $lower = array::filter($pool, |$p| $p.rank < $needs[0]);
+    LET $pool = IF $refuse OR fn::missing_rank($others, $needs, []) != 0 THEN $people ELSE $others END;
+    LET $rank = IF $refuse THEN math::min($needs) ELSE $needs[0] END;
+    LET $own = array::filter($pool, |$p| $p.rank >= $rank OR ($refuse AND $p.id IN $behind));
+    LET $lower = array::filter($pool, |$p| $p.id NOT IN $own.id);
     LET $loans = (SELECT delegate AS person, lender, created_at FROM approval_delegation
         WHERE delegate IN $lower.id AND lender IN $own.id AND lender NOT IN $behind
           AND ended_at = NONE AND starts_at <= time::now() AND ends_at > time::now()
         ORDER BY created_at);
     LET $possible = array::concat($own.map(|$p| { person: $p.id }), $loans);
-    LET $safe = array::filter($possible, |$c| fn::can_finish($pool, $later, [$c.person, $c.lender]));
+    IF $refuse { RETURN { choices: $possible } };
+    LET $safe = array::filter($possible, |$c| fn::missing_rank($pool, $later, [$c.person, $c.lender]) = 0);
     LET $independent = array::filter($safe, |$c| $c.person NOT IN $behind);
-    RETURN IF array::len($independent) > 0 THEN $independent ELSE $safe END;
+    RETURN { choices: IF array::len($independent) > 0 THEN $independent ELSE $safe END };
 };
 
 DEFINE FUNCTION OVERWRITE fn::held_steps($r: record<approval_request>, $step: record<approval_step>) -> array {
@@ -1304,15 +1312,24 @@ DEFINE FUNCTION OVERWRITE fn::approval_chain($r: record<approval_request>) -> ar
     RETURN array::union(fn::behind($r), fn::prior_signers($r)).map(|$p| record::id($p));
 };
 
-DEFINE FUNCTION OVERWRITE fn::step_choices($r: record<approval_request>, $step: record<approval_step>) -> array {
+DEFINE FUNCTION OVERWRITE fn::step_choices($r: record<approval_request>, $step: record<approval_step>, $refuse: bool) -> object {
     -- A decision event sees the row after the write. Include that step in
     -- the work still to do and omit it from signatures already spent.
     LET $open = (SELECT id, needs_role, position FROM approval_step
         WHERE request = $r AND (decision = NONE OR id = $step) ORDER BY position);
-    IF $open[0].id != $step { RETURN [] };
+    IF $open[0].id != $step { RETURN { choices: [] } };
     LET $direct = IF $r.automated = true OR $r.on_delivery = true THEN NONE ELSE $r.requested_by END;
     RETURN fn::approval_choices($r.company ?? company:the, $r.action, $open.needs_role,
-        fn::held_steps($r, $step), $direct, fn::behind($r));
+        fn::held_steps($r, $step), $direct, fn::behind($r), $refuse);
+};
+
+DEFINE FUNCTION OVERWRITE fn::approval_card($r: record<approval_request>, $step: record<approval_step>, $viewer: record<app_user>) -> object {
+    LET $yes = fn::step_choices($r, $step, false);
+    LET $names = IF $viewer IN fn::behind($r)
+        AND ($r.automated = true OR $r.requested_by != $viewer)
+        THEN array::filter($yes.choices.person, |$one| $one != $viewer).map(|$one| fn::named($one))
+        ELSE NONE END;
+    RETURN { allowed: $viewer IN $yes.choices.person, missing: $yes.missing, alternatives: $names };
 };
 
 -- The rule the previous system kept in one `if`, kept here instead.
@@ -1328,7 +1345,7 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
         -- Segregation of duties (docs/invariants.md 128). The asker cannot be
         -- the decider, whatever their role would otherwise allow.
         LET $behind = fn::behind($after.request);
-        LET $choices = fn::step_choices($after.request, $after.id);
+        LET $choices = fn::step_choices($after.request, $after.id, $after.decision = 'rejected').choices;
         LET $valid = array::filter($choices, |$c| $c.person = $after.decided_by
             AND $c.lender = $after.on_behalf_of);
         IF $after.decided_by IN $behind AND array::len($valid) = 0 {
@@ -1339,6 +1356,14 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
         LET $company = $after.request.company ?? type::record('company', 'the');
         IF fn::in_company($after.decided_by, $company) = false {
             THROW '{"code":"approvals.of_another_company","field":"decidedBy"}'
+        };
+        -- A refusal has already proved authority over one open role or
+        -- ownership of the trigger. It spends no further signature.
+        IF $after.decision = 'rejected' {
+            IF array::len($valid) = 0 {
+                THROW '{"code":"approvals.not_senior_enough","field":"decidedBy"}'
+            };
+            RETURN NONE
         };
         -- Senior enough for this step (docs/invariants.md 127). In Rust in the
         -- previous system, and the invariant list says plainly that no database

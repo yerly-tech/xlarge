@@ -504,12 +504,13 @@ pub(crate) async fn lender_for(
     handle: &Handle,
     decider: &str,
     step: &str,
+    refuse: bool,
 ) -> Result<Option<String>> {
     let response = handle
         .conn()
         .query(
             "LET $s = (SELECT * FROM type::record('approval_step', $step))[0];
-             LET $choices = fn::step_choices($s.request, $s.id);
+             LET $choices = fn::step_choices($s.request, $s.id, $refuse).choices;
              LET $mine = array::filter($choices, |$c| record::id($c.person) = $decider);
              IF $s.decision = NONE AND $s.request.state = 'pending'
                 AND type::record('app_user', $decider) IN fn::behind($s.request)
@@ -521,6 +522,7 @@ pub(crate) async fn lender_for(
         )
         .bind(("step", step.to_string()))
         .bind(("decider", decider.to_string()))
+        .bind(("refuse", refuse))
         .await
         .map_err(AppError::from)?;
     let mut response = response.check()?;

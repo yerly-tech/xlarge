@@ -68,6 +68,13 @@ pub async fn waiting_on(handle: &Handle, step: &str) -> Result<Waiting> {
         .ok_or_else(|| AppError::not_found("approvals.no_such_step").on_field("step"))
 }
 
+#[derive(Debug, Clone, Default, serde::Deserialize, SurrealValue)]
+struct Options {
+    allowed: bool,
+    missing: Option<String>,
+    alternatives: Option<Vec<String>>,
+}
+
 /// One line of somebody's inbox.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
@@ -97,7 +104,7 @@ pub struct Pending {
     #[serde(skip)]
     legacy: bool,
     #[serde(skip)]
-    alternatives: Option<Vec<String>>,
+    options: Options,
     pub requested_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -119,10 +126,7 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
         ELSE IF request.triggered_by = 'guest:' THEN 'approvals.guest'
         ELSE IF request.triggered_by = 'public' THEN 'approvals.visitor' ELSE NONE END AS visitor,
      (request.automated = NONE) AS legacy,
-     IF type::record('app_user', $person) IN fn::behind(request)
-        AND (request.automated = true OR record::id(request.requested_by) != $person)
-        THEN array::filter(fn::step_choices(request, id).person, |$one| record::id($one) != $person).map(|$one| fn::named($one))
-        ELSE NONE END AS alternatives,
+     fn::approval_card(request, id, type::record('app_user', $person)) AS options,
      request.created_at AS requested_at";
 
 /// What `WAITING` compares a request's company with: whether the caller sees
@@ -154,7 +158,8 @@ const WAITING: &str = "decision = NONE
           OR (record::id(request.company ?? type::record('company', 'the')) IN $mine
               AND (string::starts_with(request.subject, 'action:') = false
                    OR record::id(request.company ?? type::record('company', 'the')) = $here)))
-     AND type::record('app_user', $person) IN fn::step_choices(request, id).person";
+     AND (request.automated = true OR request.on_delivery = true OR record::id(request.requested_by) != $person)
+     AND type::record('app_user', $person) IN fn::step_choices(request, id, true).choices.person";
 
 /// How many requests this person asked for that nobody has decided yet.
 pub async fn pending_asked_by(handle: &Handle, person: &str) -> Result<usize> {
@@ -345,7 +350,7 @@ async fn shown(ctx: &crate::context::Ctx, row: &Pending) -> Result<serde_json::V
     let mut answer =
         serde_json::to_value(row).map_err(|_| AppError::internal("action.bad_output"))?;
     let words = words(ctx, row).await.unwrap_or_default();
-    let say = |key| crate::i18n::say(ctx.language(), key, &[]);
+    let say = |key: &str| crate::i18n::say(ctx.language(), key, &[]);
     let mut people = Vec::new();
     let direct = (!row.on_delivery).then_some(&row.requested_by);
     for name in row.prior.iter().chain(direct) {
@@ -375,8 +380,16 @@ async fn shown(ctx: &crate::context::Ctx, row: &Pending) -> Result<serde_json::V
         format!("{words} · {requested}")
     }
     .into();
-    if let Some(others) = &row.alternatives {
-        let note = if others.is_empty() {
+    answer["canApprove"] = row.options.allowed.into();
+    let note = if let Some(role) = &row.options.missing {
+        let role = say(&format!("identity.role.{role}"));
+        Some(crate::i18n::say(
+            ctx.language(),
+            "approvals.missing_role",
+            &[("role", &role)],
+        ))
+    } else if let Some(others) = &row.options.alternatives {
+        Some(if others.is_empty() {
             say("approvals.only_decider")
         } else {
             crate::i18n::say(
@@ -384,7 +397,11 @@ async fn shown(ctx: &crate::context::Ctx, row: &Pending) -> Result<serde_json::V
                 "approvals.can_decide",
                 &[("people", &others.join(", "))],
             )
-        };
+        })
+    } else {
+        (!row.options.allowed).then(|| say("approvals.refuse_only"))
+    };
+    if let Some(note) = note {
         answer["label"] =
             format!("{} · {note}", answer["label"].as_str().unwrap_or_default()).into();
     }

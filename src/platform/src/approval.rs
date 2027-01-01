@@ -415,7 +415,7 @@ async fn decide_with_lender(
             THROW '{{\"code\":\"approvals.not_the_current_step\",\"field\":\"step\"}}'
         }};
         LET $actor = type::record('app_user', $decider_id);
-        LET $only = $actor IN fn::behind($request) AND $actor IN fn::step_choices($request, $step).person;
+        LET $only = $decision = 'approved' AND $actor IN fn::behind($request) AND $actor IN fn::step_choices($request, $step, false).choices.person;
         UPDATE type::record('approval_step', $step_id) SET
             only_decider = $only,
             decided_by = type::record('app_user', $decider_id),
@@ -496,7 +496,8 @@ async fn decide_with_lender(
     } else {
         Vec::new()
     };
-    let on_behalf = crate::delegation::lender_for(handle, decider, step).await?;
+    let on_behalf =
+        crate::delegation::lender_for(handle, decider, step, decision == "rejected").await?;
     let lender = match &on_behalf {
         Some(id) => Some(crate::identity::get_by_id(handle, id).await?.email),
         None => None,
