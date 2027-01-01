@@ -218,7 +218,7 @@ async fn unversioned(
 ) -> Result<HashMap<(String, String), Amounts>> {
     let (open, companies) = company::bound(handle);
     let timeout = xlarge_platform::db::read_timeout_clause();
-    let mut response = handle.conn().query(format!(
+    let mut response = handle.company_read().conn().query(format!(
         "SELECT record::id(product) AS product,
                 record::id(company ?? type::record('company', 'the')) AS company,
                 IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant, time::format(at, '%+') AS at,

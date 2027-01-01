@@ -89,6 +89,7 @@ async fn advance(
     let (open, companies) = company::bound(handle);
     let timeout = xlarge_platform::db::read_timeout_clause();
     let mut response = handle
+        .company_read()
         .conn()
         .query(format!(
             "LET $p = type::record('product', $product);
@@ -270,6 +271,7 @@ pub(super) async fn products(handle: &Handle) -> Result<Vec<Held>> {
     let (open, companies) = company::bound(handle);
     let timeout = xlarge_platform::db::read_timeout_clause();
     let mut response = handle
+        .company_read()
         .conn()
         .query(format!(
             "SELECT record::id(product) AS product,
