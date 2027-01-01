@@ -272,8 +272,8 @@ struct Review {
 // The caller has read this asset in the request's companies.
 async fn review(handle: &Handle, id: &str) -> Result<Option<Review>> {
     let (open, companies) = company::bound(handle);
+    // The table is private. Keep the reader's company predicate on the server connection.
     let mut response = handle
-        .company_read()
         .conn()
         .query(format!(
             "SELECT cutoff, decision FROM type::record('asset_review',$id)

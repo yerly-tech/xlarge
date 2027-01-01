@@ -12,7 +12,7 @@ the books once per asset and month.
 | Group | commercial |
 | Depends on | employees |
 | Uses | currency |
-| Schema version | 5 |
+| Schema version | 6 |
 
 ## The rules the database keeps
 

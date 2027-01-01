@@ -200,9 +200,9 @@ pub(crate) async fn refused(ctx: &Ctx) -> Result<Vec<Refused>> {
     let (open, companies) = company::bound(ctx.handle());
     const FIELDS: &str =
         "document, reference, day, amount, record::id(company ?? company:the) AS company";
+    // The table is private. Keep the reader's company predicate on the server connection.
     let mut response = ctx
         .handle()
-        .company_read()
         .conn()
         .query(format!(
             "SELECT {FIELDS} FROM posting_intake WHERE profile = $profile AND {READ_IN};
