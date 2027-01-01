@@ -741,15 +741,15 @@ pub async fn recorded_sale(
     );
     moves
         .append_to(write)
-        .and(
+        .and(format!(
             "LET $trigger = type::record('stock_move', $moves[0].out_id);
          LET $shelf_company = $trigger.company;
          LET $changes = SELECT VALUE (cover_change ?? 0dec) +
              IF move.books_kind != NONE AND previous_value != NONE THEN
                  math::abs(value) - math::abs(previous_value) ELSE 0dec END
-             FROM stock_move_cost WHERE revised_by = $trigger AND company = $shelf_company;
-         RETURN { day: $on_day, correction: <decimal>math::sum($changes) };",
-        )
+             FROM stock_move_cost WHERE revised_by = $trigger AND company = $shelf_company{READ_AND};
+         RETURN {{ day: $on_day, correction: <decimal>math::sum($changes) }};",
+        ))
         .run()
         .await?
         .answer::<Option<RecordedSale>>()?
