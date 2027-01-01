@@ -1,0 +1,1 @@
+- A stored file can be chosen again for an import after every row of its earlier import was refused. The earlier import no longer deletes the file the new one reads.

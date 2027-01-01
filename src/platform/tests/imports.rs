@@ -2141,6 +2141,64 @@ async fn withdrawing_every_row_releases_the_file() -> Result<()> {
     Ok(())
 }
 
+/// **The same stored file is chosen again**, not a copy of it: the load that was
+/// handed back lets go of it without taking it from the one that starts now.
+/// That one loads from it, and the file goes when it is done.
+#[tokio::test]
+async fn a_stored_file_is_chosen_again_after_its_load_was_handed_back() -> Result<()> {
+    let world = World::new("acme").await?;
+    let manager = world.as_("manager").await?;
+    world.handle.conn().query("CREATE approval_policy SET subject='action:things.create', from_amount=0dec, steps=['manager']").await?.check()?;
+    let file = world
+        .upload(&manager, "again.csv", "code,name\nW-1,One\n")
+        .await?;
+    let call = async |action: &str, input: serde_json::Value| {
+        world.registry.call(&manager, action, input).await
+    };
+    let start = || serde_json::json!({"file":file,"action":"things.create","partial":true});
+    let first = id_of(&call("imports.start", start()).await?);
+    world.commit(&manager, &first).await?;
+    let steps: Vec<String> = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM approval_step")
+        .await?
+        .take(0)?;
+    call(
+        "approvals.decide",
+        serde_json::json!({"step":steps[0],"decision":"rejected"}),
+    )
+    .await?;
+    world
+        .handle
+        .conn()
+        .query("DELETE approval_policy")
+        .await?
+        .check()?;
+    // A start that is refused does not cost the file either.
+    let mut wrong = start();
+    wrong["language"] = "xx".into();
+    let refused = call("imports.start", wrong).await.expect_err("no language");
+    assert_eq!(refused.code, "imports.unknown_language");
+
+    let second = id_of(&call("imports.start", start()).await?);
+    assert_ne!(second, first);
+    files::get(&world.handle, &file)
+        .await
+        .expect("the file the second load reads");
+    let done = world.commit(&manager, &second).await?;
+    assert_eq!(done["done"], 1, "{done}");
+    assert_eq!(world.things().await?, ["W-1"]);
+    assert_eq!(
+        files::get(&world.handle, &file)
+            .await
+            .expect_err("the file once the second load is done")
+            .code,
+        "files.not_found"
+    );
+    Ok(())
+}
+
 /// Giving the load up does not keep the file either, before or after the last
 /// row was withdrawn. While one row still waits, it does.
 #[tokio::test]

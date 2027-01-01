@@ -10,7 +10,7 @@ use crate::db::Handle;
 use crate::error::{AppError, Result};
 use crate::page::Page;
 
-use super::load::finish;
+use super::load::{finish, let_go};
 use super::reading::parse_with;
 use super::value::{resolve, row_input};
 use super::{registry, target};
@@ -477,7 +477,7 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
         {
             return Err(already_loaded(handle, &holder).await?);
         }
-        finish(ctx, &holder).await?;
+        let_go(ctx, &holder, Some(&file.id)).await?;
         // A non-partial load may already have removed the original file.
         handle
             .guarded(
