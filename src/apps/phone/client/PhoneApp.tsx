@@ -50,7 +50,8 @@ export function PhoneApp(props: { settings: Settings }): JSX.Element {
             <Connect
               service={ask ?? ""}
               onPlace={(found) => {
-                void keepPlace(found);
+                // Not kept on a phone with no room left: it asks again next time.
+                void keepPlace(found).catch(() => undefined);
                 place.set(found);
               }}
             />
@@ -62,7 +63,7 @@ export function PhoneApp(props: { settings: Settings }): JSX.Element {
               onLeave={
                 own === undefined
                   ? () => {
-                      void forgetPlace();
+                      void forgetPlace().catch(() => undefined);
                       place.set(null);
                     }
                   : undefined

@@ -193,6 +193,38 @@ describe("the vault", () => {
     expect(items.size).toBe(0);
   });
 
+  test("on a phone with no room left, keeps no token by half and still forgets one", async () => {
+    const { items, safe, vault } = slow();
+    const change = { isRefused: false };
+    const full = <T,>(work: () => Promise<T>): Promise<T> =>
+      change.isRefused ? Promise.reject(new Error("no space left")) : work();
+    const files: Files = {
+      getItem: (key) => Promise.resolve(items.get(key) ?? null),
+      setItem: (key, value) => full(async () => void items.set(key, value)),
+      removeItem: (key) => full(async () => void items.delete(key)),
+      keys: () => Promise.resolve([...items.keys()]),
+    };
+    const module = safe.modules["phone-safe"];
+    const narrow = createVault(files, {
+      read: async (key) => module["Safe.read"](key),
+      keep: async (key, secret) => void module["Safe.keep"](key, secret),
+      remove: async (key) => void module["Safe.remove"](key),
+      clear: async () => void module["Safe.clear"](),
+    });
+    // A session that cannot be kept lasts as long as the app is open.
+    change.isRefused = true;
+    expect(await narrow.keep(at, "token")).toBe(false);
+    expect(safe.items.size).toBe(0);
+    // Signing out takes the token away, whatever the plain files say.
+    change.isRefused = false;
+    expect(await narrow.keep(at, "token")).toBe(true);
+    change.isRefused = true;
+    await narrow.forget(at);
+    expect(safe.items.size).toBe(0);
+    expect(await narrow.read(at)).toBe(null);
+    expect(await vault.read(at)).toBe(null);
+  });
+
   test("says of a write's key that it is not kept when the app's own files refuse", async () => {
     const full = (): Promise<never> => Promise.reject(new Error("no space left"));
     const files = { getItem: full, setItem: full, removeItem: full, keys: full } as Files;
