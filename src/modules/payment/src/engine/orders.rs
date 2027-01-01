@@ -197,6 +197,11 @@ impl Balance {
 
     pub(super) fn summary(&self, ctx: &Ctx, head: &OrderPrepay) -> String {
         let mut summary = progress(ctx, head, self.total);
+        self.explain_review(ctx, &head.currency, head.places, &mut summary);
+        summary
+    }
+
+    fn explain_review(&self, ctx: &Ctx, currency: &str, places: u32, summary: &mut String) {
         if (self.waiting() || self.uncertain > 0) && ctx.principal().portal.is_none() {
             let warning = xlarge_platform::i18n::say_from(
                 crate::dictionary,
@@ -207,14 +212,13 @@ impl Balance {
                     "payment.advance_waiting"
                 },
                 &[
-                    ("amount", &money_of(self.uncertain, head.places).to_string()),
-                    ("currency", &head.currency),
+                    ("amount", &money_of(self.uncertain, places).to_string()),
+                    ("currency", currency),
                 ],
             );
             summary.push_str(" · ");
             summary.push_str(&warning);
         }
-        summary
     }
 }
 
@@ -269,6 +273,7 @@ pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>
                 ("currency", &code),
             ],
         ));
+        held.explain_review(ctx, &code, places, &mut summary);
     }
     Ok(Some(match text {
         Some(text) => format!("{summary} · {text}"),
