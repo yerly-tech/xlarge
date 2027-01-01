@@ -26,6 +26,13 @@ pub const CHECK_MONTH: &str = "
         (SELECT VALUE state FROM type::record('fiscal_period', $month))[0] = 'closed'
     } ELSE { false };";
 
+/// Resolve the keys again inside the notification write. A wait can be
+/// settled or corrected after the night job reads its findings.
+pub(crate) const LIVE_WAITS: &str = "
+    SELECT document, day, string::concat(reference, ' (', string::slice(day, 0, 7), ')') AS label
+    FROM posting_wait WHERE company = type::record('company', $company)
+        AND (document IN $keys OR document IN $old) ORDER BY day, document";
+
 /// One running list of the closed months a producer still owes the books.
 pub const WAITS: crate::notify::ItemList = crate::notify::ItemList {
     rule: "accounting.waits",

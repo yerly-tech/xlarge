@@ -1217,6 +1217,14 @@ async fn year_turn_partial_wait_release() -> Result<()> {
         .query("DELETE posting_wait:Desk WHERE company=company:the")
         .await?
         .check()?;
+    // Replay the snapshot the job took before Desk was settled.
+    let stale = [
+        ("fixed_asset:Desk:2026-12", "Desk (2026-12)".into()),
+        ("fixed_asset:Van:2026-12", "Van (2026-12)".into()),
+    ];
+    xlarge_platform::books::WAITS
+        .tell_roles(handle, "the", &[Role::Owner], &stale)
+        .await?;
     assert_eq!(check::check(&world.ctx).await?.errors, 1);
     let items:Vec<String>=handle.conn().query("SELECT VALUE params.items FROM notification WHERE company='the' AND code='accounting.alert.waits' AND read_at=NONE").await?.take(0)?;
     assert_eq!(items, ["Van (2026-12)"]);
@@ -1238,6 +1246,9 @@ async fn year_turn_partial_wait_release() -> Result<()> {
         .query("DELETE posting_wait WHERE company=company:the")
         .await?
         .check()?;
+    xlarge_platform::books::WAITS
+        .tell_roles(handle, "the", &[Role::Owner], &stale)
+        .await?;
     let live: Vec<String> = handle
         .conn()
         .query("SELECT VALUE user FROM notification WHERE company='the' AND read_at=NONE")
