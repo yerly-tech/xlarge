@@ -153,16 +153,17 @@ fn statement(books: &str) -> String {
                  ELSE IF $worth <= 0dec THEN 0dec
                  ELSE IF $worth + $share < 0dec THEN 0dec - $worth
                  ELSE $share END;
-             IF $carried != 0dec {{
-                 UPDATE type::record('stock_cost', record::id($cost)) SET value = $worth + $carried,
-                    last_day = IF last_day > $value_share_day THEN last_day ELSE $value_share_day END;
-             }};
              CREATE stock_value_share SET
                  company = $share_company, product = $product, variant = $variant,
                  bill = $value_share_bill, document = $row.document,
                  reference = $value_share_reference, day = $value_share_day,
                  value = $carried, left_already = $share - $carried,
                  by = type::record('app_user', $value_share_by);
+             IF $carried != 0dec {{
+                 LET $charge_day = $value_share_day;
+                 LET $move_company = $share_company;
+                 {charge}
+             }};
          }};
          LET $value_share_left = <decimal> math::sum(SELECT VALUE left_already
              FROM stock_value_share WHERE bill = $value_share_bill{READ_AND});
@@ -185,6 +186,7 @@ fn statement(books: &str) -> String {
              LET $books_amount = math::abs($value_share_left);
              {books};
          }}",
+        charge = crate::actions::charge_costs(),
         dearer = books::kind::DELIVERY_COST,
         cheaper = books::kind::RETURN_COST,
     )

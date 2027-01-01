@@ -804,16 +804,25 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
     WHEN $event = "CREATE" AND $after.location.kind = 'internal' AND $after.owner = NONE
     THEN {
         LET $new = $after;
+        -- valuation: begin
         LET $key = record::id($new.variant ?? $new.product);
         LET $running = type::record('stock_cost', IF $new.company = company:the THEN $key
             ELSE $key + ':' + record::id($new.company) END);
         -- Older workspaces learn the watermark once, on first use.
-        LET $last_day = IF $running.last_day = NONE AND $running.qty != NONE THEN
-            (SELECT VALUE moved_on FROM stock_move_cost WHERE product = $new.product
+        LET $last_day = IF $running.last_day = NONE AND $running.qty != NONE THEN {
+            LET $movement = (SELECT VALUE moved_on FROM stock_move_cost WHERE product = $new.product
               AND variant = $new.variant AND (company ?? company:the) = $new.company
-              ORDER BY moved_on DESC LIMIT 1)[0]
-            ELSE $running.last_day END;
-        LET $replay = $new.moved_on != NONE AND $last_day != NONE AND $new.moved_on < $last_day;
+              ORDER BY moved_on DESC LIMIT 1)[0];
+            LET $bill = (SELECT VALUE day FROM stock_value_share WHERE product = $new.product
+              AND variant = $new.variant AND (company ?? company:the) = $new.company
+              AND value != 0dec ORDER BY day DESC LIMIT 1)[0];
+            LET $freight = IF $new.variant = NONE THEN
+                (SELECT VALUE landed.day FROM stock_landed_cost_line WHERE product = $new.product
+                 AND (landed.company ?? company:the) = $new.company AND landed.state = 'posted'
+                 ORDER BY landed.day DESC LIMIT 1)[0] ELSE NONE END;
+            array::max([$movement ?? '', $bill ?? '', $freight ?? '']);
+        } ELSE $running.last_day END;
+        LET $replay = $new.charge = true OR ($new.moved_on != NONE AND $last_day != NONE AND $new.moved_on < $last_day);
         LET $later = IF $replay THEN
             (SELECT * FROM stock_move WHERE product = $new.product AND variant = $new.variant
                 AND company = $new.company AND location.kind = 'internal' AND owner = NONE
@@ -842,7 +851,7 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
                     AND (landed.company ?? company:the) = $new.company AND landed.state = 'posted'
                     AND [landed.day, landed.posted_at] > $start)
                 ELSE [] END;
-            LET $events = array::concat([$new], $later, $shares, $landed);
+            LET $events = array::concat(IF $new.charge = true THEN [] ELSE [$new] END, $later, $shares, $landed);
             array::sort($events.map(|$e| [$e.moved_on, $e.at, $e.id, $e]))
                 .map(|$item| $item[3]);
         } ELSE [$new] END;
@@ -902,6 +911,7 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
         IF $replay {
             DELETE type::record('stock_rebuild', $running);
         };
+        -- valuation: end
     };
 
 -- ───────────────────────── a lot's life ──────────────────────────────

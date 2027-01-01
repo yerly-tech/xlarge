@@ -37,7 +37,7 @@ pub(crate) use moving::{
     Named, move_binds, moves_statement, prepared, prepared_named, production_output,
     production_outputs_statement, return_moves_statement,
 };
-pub(crate) use moving::{SHELF_RULE, changed_costs, move_stock_booked, shelf_loads};
+pub(crate) use moving::{SHELF_RULE, changed_costs, charge_costs, move_stock_booked, shelf_loads};
 #[cfg(test)]
 pub(crate) use places::sown_places;
 pub(crate) use places::{

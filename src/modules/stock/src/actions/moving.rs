@@ -374,6 +374,25 @@ pub(crate) const SHELF_RULE: &str = r#"LET $sent = $loads.filter(|$load| $load.t
              };
          };"#;
 
+/// A posted charge is already among the dated events. Run the same
+/// suffix as the move event, without inserting another movement.
+pub(crate) fn charge_costs() -> String {
+    let (_, body) = crate::SCHEMA
+        .split_once("-- valuation: begin")
+        .expect("valuation start");
+    let (body, _) = body.split_once("-- valuation: end").expect("valuation end");
+    let changes = changed_costs();
+    let corrections = books::CORRECTIONS;
+    format!(
+        "LET $trigger = type::record('stock_move', rand::ulid());
+        LET $new = {{ id: $trigger, charge: true, company: $move_company,
+            product: $product, variant: $variant, moved_on: $charge_day }};
+        {body}
+        {changes}
+        {corrections}"
+    )
+}
+
 /// Corrections carry the old cost reversed and the new cost as separate
 /// lines. The posting run rounds each line in the company's currency.
 pub(crate) fn changed_costs() -> String {

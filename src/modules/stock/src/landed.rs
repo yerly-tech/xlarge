@@ -323,7 +323,8 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
         })
         .collect();
     let total = Decimal::new(now.amount, places);
-    let books_day = ctx.today().to_string();
+    let books_day = now.day.clone();
+    let charge = crate::actions::charge_costs();
     let books = books::statement();
     let (open, companies) = company::bound(handle);
     handle
@@ -332,17 +333,16 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
                  UPDATE type::record('stock_landed_cost_line', $line.id)
                      SET amount = <int>$line.amount;
              }};
-             FOR $row IN $products {{
-                 UPDATE stock_cost SET value = value + type::decimal($row.delta),
-                     last_day = IF last_day > $books_day THEN last_day ELSE $books_day END
-                 WHERE id = type::record('stock_cost',
-                       IF $row.company = 'the' THEN $row.product
-                       ELSE $row.product + ':' + $row.company END)
-                   AND {READ_IN};
-             }};
              UPDATE type::record('stock_landed_cost', $id) SET
                  state = 'posted', places = $places, posted_at = time::now(), version = version + 1
              WHERE {READ_IN};
+             LET $charge_day = $books_day;
+             LET $variant = NONE;
+             FOR $row IN $products {{
+                 LET $move_company = type::record('company', $row.company);
+                 LET $product = type::record('product', $row.product);
+                 {charge}
+             }};
              LET $books_document = 'stock_landed_cost:' + $id;
              LET $books_reference = $code;
              LET $books_amount = type::decimal($amount);

@@ -4349,6 +4349,24 @@ async fn goods_day_closed_charge_is_in_the_opening_balance() -> Result<()> {
     conserved(&h, "2026-12-15", 240, 48, 0).await
 }
 
+#[tokio::test]
+async fn goods_day_charge_before_scrap_follows_its_day() -> Result<()> {
+    let (_db, h, who) = ready().await?;
+    priced(&h, &who, "2026-12-01", 100).await?;
+    actions::move_stock(
+        &h,
+        &who,
+        "scrap",
+        moving("ACID-1", "STOCK", "SCRAP", "4"),
+        "2026-12-05",
+    )
+    .await?;
+    bill_charge(&h, &who, "2026-12-03").await?;
+    conserved(&h, "2026-12-05", 120, 48, 0).await?;
+    priced(&h, &who, "2026-12-04", 200).await?;
+    conserved(&h, "2026-12-05", 320, 48, 0).await
+}
+
 async fn till_sale(h: &Handle, who: &str, day: &str) -> Result<()> {
     use xlarge_module_stock::published::{Selling, sale_moves};
     h.guarded("CREATE stock_location:customer SET kind='customer',issues_to_work=true,code='CUSTOMER',name='Counter';")
@@ -4388,4 +4406,17 @@ async fn goods_day_closed_charge_before_till() -> Result<()> {
     till_sale(&h, &who, "2026-12-10").await?;
     conserved(&h, "2026-12-10", 120, 36, 0).await?;
     conserved(&h, "2026-12-15", 120, 84, 0).await
+}
+
+#[tokio::test]
+async fn goods_day_upgrade_charge_sets_the_watermark() -> Result<()> {
+    let (_db, h, who) = ready().await?;
+    priced(&h, &who, "2026-12-01", 100).await?;
+    bill_charge(&h, &who, "2026-12-05").await?;
+    h.guarded("UPDATE stock_cost SET last_day = NONE WHERE company = company:the;")
+        .run()
+        .await?;
+    priced(&h, &who, "2026-12-03", 200).await?;
+    conserved(&h, "2026-12-03", 300, 0, 0).await?;
+    conserved(&h, "2026-12-05", 320, 0, 0).await
 }

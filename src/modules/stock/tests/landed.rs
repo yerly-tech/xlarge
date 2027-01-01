@@ -501,3 +501,49 @@ async fn currency_places_historical_kwd_posting_keeps_two_places() -> Result<()>
     assert_eq!(acid.value, d("115.00"));
     Ok(())
 }
+
+#[tokio::test]
+async fn goods_day_charge_drafted_before_scrap_posted_after() -> Result<()> {
+    let world = ready().await?;
+    let acid = receipt(&world, "ACID", "10", "100").await?;
+    let made = landed::add(
+        &world.handle,
+        &world.keeper,
+        "2026-09-03",
+        NewLanded {
+            code: "F1".into(),
+            kind: "freight".into(),
+            method: "qty".into(),
+            amount: 2000,
+            moves: vec![acid],
+            note: None,
+        },
+    )
+    .await?;
+    xlarge_module_stock::actions::move_stock(
+        &world.handle,
+        &world.keeper,
+        "scrap",
+        Moving {
+            sku: "ACID".into(),
+            lot: None,
+            from: "STOCK".into(),
+            to: "SCRAP".into(),
+            qty: d("4"),
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-09-05",
+    )
+    .await?;
+    landed::post(
+        &world.ctx,
+        At {
+            id: made.id,
+            version: made.version,
+        },
+    )
+    .await?;
+    super::rules::conserved(&world.handle, "2026-10-02", 120, 48, 0).await
+}
