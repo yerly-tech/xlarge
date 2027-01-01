@@ -275,10 +275,11 @@ pub fn output_batches() -> String {
     format!(
         "LET $receipts = $outputs.map(|$row| type::record('stock_move', $row.in_id));
          RETURN SELECT product.sku AS sku, lot.code AS code, lot.expires_on AS expiry,
-             (SELECT what, at, id FROM stock_lot_event WHERE lot = $parent.lot
-               AND what IN ['quarantined','released','recalled']
-               ORDER BY at DESC, id DESC LIMIT 1)[0].what AS restriction
-             FROM $receipts WHERE lot != NONE
+             {{ LET $batch = $this.lot;
+                (SELECT what, at, id FROM stock_lot_event WHERE lot = $batch
+                 AND what IN ['quarantined','released','recalled']
+                 ORDER BY at DESC, id DESC LIMIT 1)[0].what }} AS restriction
+             FROM stock_move WHERE id IN $receipts AND lot != NONE
                AND company = type::record('company', $only_company) {READ_AND};"
     )
 }

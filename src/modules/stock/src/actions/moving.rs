@@ -612,15 +612,13 @@ pub(super) async fn serial_receipt(
         rows.push(row);
     }
     let mut write = handle
-        .guarded(format!(
-            "LET $stock_slot = rand::int(0, 127);
-         {checks}
-         {outputs}
-         LET $written = array::concat($outputs.in_id, $outputs.out_id)
-             .map(|$key| type::record('stock_move', $key));
-         RETURN SELECT {MOVE_FIELDS} FROM $written WHERE {READ_IN};",
-            checks = check_shelves("$outputs"),
-            outputs = batch_outputs_statement(),
+        .guarded("LET $stock_slot = rand::int(0, 127)")
+        .and(check_shelves("$outputs"))
+        .and(batch_outputs_statement())
+        .and(format!(
+            "LET $written = array::concat($outputs.in_id, $outputs.out_id)
+                 .map(|$key| type::record('stock_move', $key));
+             RETURN SELECT {MOVE_FIELDS} FROM stock_move WHERE id IN $written {READ_AND};"
         ))
         .bind("outputs", &rows);
     for (key, value) in move_binds(handle, by, day)? {
