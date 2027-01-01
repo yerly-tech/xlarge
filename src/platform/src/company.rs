@@ -528,6 +528,7 @@ const REACHED_THROUGH: &[(&str, &str, &str)] = &[
     ("pos_kiosk_code", "till", "pos_till"),
     ("pos_kiosk_number", "till", "pos_till"),
     ("pos_kitchen_ticket", "sale", "pos_sale"),
+    ("pos_late_cash", "company", "company"),
     ("pos_menu_code", "table", "pos_table"),
     ("pos_offline_key", "till", "pos_till"),
     ("pos_pay_link", "sale", "pos_sale"),
