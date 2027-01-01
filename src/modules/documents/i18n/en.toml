@@ -254,3 +254,8 @@
 "documents.dispatch_state.accepted" = "Accepted"
 "documents.dispatch_state.created" = "Created"
 "documents.dispatch_state.sent" = "Sent"
+"audit.action.documents.renew_due" = "Checked automatic contract renewals"
+"documents.field.renewal_months" = "Renewal term (months)"
+"documents.action.set_term" = "Save term"
+"documents.text.missing_term" = "Automatic renewal needs a term in months."
+"documents.term_requires_automatic" = "Choose automatic renewal before entering a term."

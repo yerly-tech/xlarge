@@ -307,3 +307,101 @@ async fn a_done_iyzico_payment_confirms_the_ticket_and_the_booth() -> Result<()>
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_returned_ticket_frees_the_seat_and_stops_at_the_door() -> Result<()> {
+    let _demo = crate::DEMO.lock().await;
+    let db = Db::in_memory().await?;
+    let (handle, owner) = workspace(&db).await?;
+    xlarge_module_company_events::extend(&handle).await?;
+    assert!(!xlarge_module_company_events::extend(&handle).await?);
+    crate::booths::demo(&db, "acme").await?;
+    let event = agenda::create(&owner, meeting()).await?;
+    let seat = tickets::create_ticket_type(
+        &owner,
+        &event.row.id,
+        NewTicketType {
+            name: "Seat".into(),
+            price_kurus: 1500,
+            seat_limit: 1,
+            sale_from: None,
+            sale_until: None,
+        },
+    )
+    .await?;
+    let register = |name: &str| Registering {
+        ticket: seat.id.clone(),
+        name: name.into(),
+        email: format!("{name}@example.com"),
+    };
+    let first = tickets::register(&handle, register("Ada")).await?;
+    let payment = engine::begin(&owner, "demo", "event", &first.id, 1500, "TRY").await?;
+    tickets::remember_payment(&handle, &first.id, &payment.id).await?;
+    engine::collect(&owner, &payment.id).await?;
+    let code = tickets::confirm(&handle, &first.id)
+        .await?
+        .ticket_code
+        .expect("paid purchase");
+    let next = tickets::register(&handle, register("Mia")).await?;
+    assert_eq!(next.state, "waiting");
+    assert!(engine::refund(&owner, &payment.id, 1501).await.is_err());
+    assert_eq!(
+        tickets::registration(&handle, &first.id).await?.state,
+        "confirmed"
+    );
+    engine::refund(&owner, &payment.id, 1500).await?;
+    assert_eq!(
+        tickets::registration(&handle, &first.id).await?.state,
+        "refunded"
+    );
+    assert_eq!(
+        tickets::check_in(&owner, &code)
+            .await
+            .expect_err("refunded ticket")
+            .code,
+        "company_events.ticket_refunded"
+    );
+    assert_eq!(
+        tickets::registration(&handle, &next.id).await?.state,
+        "pending_payment"
+    );
+    let messages: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE body FROM mail WHERE string::lowercase(address)='ada@example.com'")
+        .await?
+        .take(0)?;
+    assert_eq!(messages.len(), 1);
+    let paid = engine::begin(&owner, "demo", "event", &next.id, 1500, "TRY").await?;
+    tickets::remember_payment(&handle, &next.id, &paid.id).await?;
+    engine::collect(&owner, &paid.id).await?;
+    let code = tickets::confirm(&handle, &next.id)
+        .await?
+        .ticket_code
+        .expect("paid purchase");
+    let again = tickets::register(&handle, register("Ada")).await?;
+    assert_ne!(first.id, again.id);
+    assert_eq!(again.state, "waiting");
+    let actions = xlarge_module_payment::actions::definitions();
+    let preview = actions
+        .iter()
+        .find(|a| a.name == "payment.refundable")
+        .expect("registered action");
+    let shown = (preview.handler)(owner.clone(), serde_json::json!({"id":paid.id})).await?;
+    assert_eq!(shown["usage"], "unused");
+    tickets::check_in(&owner, &code).await?;
+    let refund = actions
+        .iter()
+        .find(|a| a.name == "payment.refund")
+        .expect("refund");
+    let failed=(refund.handler)(owner.clone(),serde_json::json!({"id":paid.id,"amountKurus":1500,"choice":"take","seenUsage":shown["usage"]})).await.expect_err("scan changed the answer");
+    assert_eq!(failed.code, "payment.refund.changed");
+    assert_eq!(engine::opened(&owner, &paid.id).await?.refunded_kurus, 0);
+    let shown = (preview.handler)(owner.clone(), serde_json::json!({"id":paid.id})).await?;
+    assert_eq!(shown["usage"], "scanned");
+    engine::refund(&owner, &paid.id, 1500).await?;
+    assert_eq!(
+        tickets::registration(&handle, &next.id).await?.state,
+        "checked_in"
+    );
+    Ok(())
+}

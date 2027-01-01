@@ -67,7 +67,7 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Write,
             confirm: true,
             script_safe: false,
-            summary: "Generate this workspace's signing key, its private half sealed",
+            summary: "Generate this workspace's signing key, both private halves sealed",
             personal: &[],
             handler: |ctx, _input| Box::pin(async move { out(&signing::generate(&ctx).await?) }),
         },
@@ -147,7 +147,7 @@ pub fn definitions() -> Vec<ActionDef> {
             kind: ActionKind::Read,
             confirm: false,
             script_safe: false,
-            summary: "What a signature signed and who signed it, with the public key",
+            summary: "Check both signatures over the statement. An earlier signature returns a notice that verification requires the original document",
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {

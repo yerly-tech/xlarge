@@ -176,7 +176,7 @@ async fn a_person_in_one_company_does_not_touch_anothers_buying() -> Result<()> 
         "purchase.no_such_order"
     );
 
-    let hidden = rfqs::get(south.handle(), &rfq.row.id).await;
+    let hidden = rfqs::get(&south, &rfq.row.id).await;
     assert_eq!(
         hidden.expect_err("south does not open the request").code,
         "purchase.no_such_rfq"

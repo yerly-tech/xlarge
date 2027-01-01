@@ -2,7 +2,7 @@ key = "employees"
 name = "Employees"
 group = "master_data"
 edition = "community"
-schema_version = 8
+schema_version = 9
 # A card names its department, read through what departments publishes.
 depends_on = ["departments"]
 # A contract names a working calendar only where the workspace has attendance.
@@ -197,11 +197,12 @@ kept_from = "left_at"
 # "<table>.<field>" (contract rule 10). The name, which the directory shows
 # everybody anyway: equipment reads it beside the work somebody is assigned.
 # The account link is for schema guards and scheduled bell rules, which cannot
-# call the published Rust lookups. Never the dates. The manager link too
+# call the published Rust lookups. Payroll checks the departure through its
+# employee link inside the review transaction. The manager link too
 # (spec 120): a certificate's bell reaches the person's manager, and the org
 # chart shows the line to everybody anyway.
 [publishes]
-fields = ["employees.name", "employees.manager", "employees.user"]
+fields = ["employees.name", "employees.manager", "employees.user", "employees.left_at"]
 
 # What this module does with the rules the previous system enforced on its
 # tables (docs/invariants.md). `just module check employees` reads this and

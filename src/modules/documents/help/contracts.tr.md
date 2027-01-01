@@ -22,3 +22,4 @@ Müşteri ve tedarikçi sözleşmeleri tarihleri, tutarı ve yenileme biçimiyle
 - Feshetmeyi yalnız Sahip ya da Yönetici yapar.
 - Bir carinin sözleşmeleri, carinin kendi ekranında da listelenir.
 - Yürürlükteki sözleşmelerin bitişine en çok 30 gün kaldığında veya bitiş tarihi geçtiğinde yöneticilere uyarı gider.
+- Otomatik yenilemeyi seçtiğinizde sözleşme ekranında süreyi ay olarak kaydedin. Bir yıl için 12 girin. Süre girmezseniz sözleşme otomatik olarak uzamaz. Sistem kaçırdığı yenilemeleri bir sonraki kontrolde yapar. Önceki bitiş tarihini sözleşme geçmişinde görebilirsiniz. Bitiş tarihi geçmiş sözleşmeleri listeden kontrol edin. Taslağın başlangıcını başka bir yıla taşırsanız sözleşme yeni bir numara alır. Eski numara tekrar kullanılmaz.

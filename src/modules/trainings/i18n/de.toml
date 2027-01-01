@@ -268,3 +268,8 @@
 "erasure.kind.training_record" = "Schulungsnachweis"
 "erasure.kind.attempt" = "Prüfungsversuch"
 "erasure.kind.course_learner_session" = "Kurssitzung"
+
+"trainings.outside.refunded" = "Sie haben eine Erstattung erhalten und Ihr Kurszugang wurde beendet."
+"trainings.outside.kept" = "Sie haben eine Erstattung erhalten und behalten Ihren Kurszugang."
+"trainings.outside.part_kept" = "Ein Teil Ihrer Kursgebühr wurde erstattet und Sie haben weiterhin Zugang zum Kurs."
+"trainings.outside.part_returned" = "Ein Teil Ihrer Kursgebühr wurde erstattet und Ihr Kurszugang wurde beendet."

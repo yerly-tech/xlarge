@@ -408,3 +408,8 @@
 "erasure.from.requested_at" = "İstendiği gün"
 "erasure.from.touched_at" = "Son dokunulduğu gün"
 "website.event.transfer" = "Banka havalesi"
+
+"website.event.ticket_refunded" = "Bilet ücretiniz iade edildi, biletiniz artık geçerli değil."
+"website.event.ticket_kept" = "Ödemeniz iade edildi, biletiniz hâlâ geçerli."
+"website.event.part_kept" = "Bilet ücretinizin bir kısmı iade edildi, biletiniz hâlâ geçerli."
+"website.event.part_returned" = "Bilet ücretinizin bir kısmı iade edildi, biletiniz artık geçerli değil."

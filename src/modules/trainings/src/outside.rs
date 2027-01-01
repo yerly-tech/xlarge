@@ -161,6 +161,7 @@ pub struct CertificateShown {
 /// The course page, when the code is a public course.
 #[derive(Debug, Clone)]
 pub struct CourseShown {
+    pub refund: Option<xlarge_module_payment::published::Refund>,
     pub id: String,
     pub code: String,
     pub title: String,

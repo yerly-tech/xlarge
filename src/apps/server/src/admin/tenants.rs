@@ -90,6 +90,19 @@ pub(crate) enum TenantCommand {
         #[arg(long)]
         tenant: String,
     },
+    /// Seal a tenant's signing keys again under a new server key. Run it before
+    /// the server starts with the new one; what is signed does not change. The
+    /// tenant is brought up to this build first, and may be suspended.
+    ResealSigningKeys {
+        #[arg(long)]
+        tenant: String,
+        /// The file of the key they are sealed with now
+        #[arg(long)]
+        from: PathBuf,
+        /// The file of the key to seal them with
+        #[arg(long)]
+        to: PathBuf,
+    },
     /// Remove a tenant's database. Its data does not come back.
     Delete {
         #[arg(long)]
@@ -394,6 +407,59 @@ pub(crate) async fn tenant_command(db: &Db, store: &Store, command: TenantComman
             )
             .await?;
             println!("everybody is signed out of {}", record.key);
+            Ok(())
+        }
+        TenantCommand::ResealSigningKeys { tenant, from, to } => {
+            use xlarge_platform::second_step::Key;
+            let (from, to) = (Key::from_file(&from)?, Key::from_file(&to)?);
+            // Not the door a request goes through: a workspace that is kept
+            // and not served has keys too, and one left out could not sign
+            // when it is opened again. It stays closed. Opening a deleted one
+            // would make its database again.
+            let record = tenant::get(db, &tenant).await?;
+            if record.state()? == State::Deleted {
+                return Err(AppError::new("tenant.deleted").on_field("tenant"));
+            }
+            // As a start does: right after an upgrade this is the first
+            // command, and the schema before refuses a new seal.
+            let server = db.tenant_as_server(&record.id()?).await?;
+            bring_up_to_date(&server).await?;
+            let handle = db.tenant(&record.id()?).await?;
+            let (on, _) = modules::modules_on(&handle).await?;
+            if !on.contains("esign") {
+                return Err(AppError::not_found("esign.no_key"));
+            }
+            let sealed = xlarge_module_esign::signing::seal_again(&handle, &from, &to).await?;
+            // Written when all of it was done before, too: a run that stopped
+            // before this line left no entry.
+            note_in_the_chain(
+                &handle,
+                &record.key,
+                "esign.seal_again",
+                serde_json::json!({
+                    "keys": sealed.under_new, "moved": sealed.moved, "left": sealed.left,
+                    "from": from.id(), "to": to.id(),
+                }),
+            )
+            .await?;
+            let (keys, key) = (sealed.under_new, &record.key);
+            if sealed.moved == 0 {
+                println!(
+                    "{keys} signing keys of {key} were already sealed with the new server key"
+                );
+            } else {
+                println!(
+                    "{keys} signing keys of {key} are sealed with the new server key, {} of them now",
+                    sealed.moved
+                );
+            }
+            if sealed.left > 0 {
+                eprintln!(
+                    "{} earlier signing keys of {key} open with neither server key and stay as they \
+                     are. They sign nothing; what they signed is still checked.",
+                    sealed.left
+                );
+            }
             Ok(())
         }
         TenantCommand::Delete { tenant, yes } => {

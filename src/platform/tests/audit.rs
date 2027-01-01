@@ -1345,6 +1345,59 @@ async fn the_chain_read_back_is_newest_first_and_filtered_as_asked() -> Result<(
     Ok(())
 }
 
+#[tokio::test]
+async fn one_action_on_several_subjects_keeps_every_matching_entry() -> Result<()> {
+    let (_db, ctx) = signed_in_as(Role::Owner).await?;
+    let first = serde_json::json!({"text": "first"});
+    let second = serde_json::json!({"text": "second"});
+    for (action, kind, id, after) in [
+        ("notes.edit", "note", "one", None),
+        ("notes.edit", "note", "one", Some(first.clone())),
+        ("notes.edit", "note", "two", Some(second.clone())),
+        ("notes.edit", "note", "three", None),
+        ("notes.edit", "partner", "one", None),
+        ("notes.edit.more", "note", "two", None),
+    ] {
+        audit::write(
+            ctx.handle(),
+            audit::Record {
+                tenant: "before-restore",
+                action,
+                principal: ctx.principal(),
+                input: None,
+                before: None,
+                after,
+                subject: Some(audit::Subject {
+                    kind: kind.into(),
+                    id: id.into(),
+                }),
+            },
+        )
+        .await?;
+    }
+    let changes = audit::changes_for(
+        ctx.handle(),
+        "notes.edit",
+        "note",
+        &["one", "missing", "two"],
+    )
+    .await?;
+    assert_eq!(changes.len(), 3);
+    for (id, after) in [("one", None), ("one", Some(first)), ("two", Some(second))] {
+        assert!(
+            changes
+                .iter()
+                .any(|row| row.subject_id == id && row.after == after)
+        );
+    }
+    assert!(
+        audit::changes_for(ctx.handle(), "notes.edit", "note", &[])
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
+
 /// A record's history is asked for by its kind and its id together: the same
 /// id under another kind has none, and another workspace has none for it.
 #[tokio::test]

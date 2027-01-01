@@ -716,9 +716,11 @@ async fn a_request_for_quotation_is_awarded_and_raises_its_order_once() -> Resul
     assert!(asked.row.code.starts_with("TT-"), "{}", asked.row.code);
     assert_eq!(asked.row.state, "draft");
     let offer = |partner: &str, price: &str| NewQuote {
+        currency: None,
         id: asked.row.id.clone(),
         partner: partner.to_string(),
-        unit_price: d(price),
+        unit_price: Some(d(price)),
+        discount: None,
         line_prices: Vec::new(),
         lead_days: Some(5),
         note: None,
@@ -740,31 +742,78 @@ async fn a_request_for_quotation_is_awarded_and_raises_its_order_once() -> Resul
         .await
         .expect_err("a customer does not offer");
     assert_eq!(err.code, "purchase.not_a_supplier");
+    prices::set(
+        &world.buyer,
+        NewSupplierPrice {
+            product: "ACID".into(),
+            partner: other.clone(),
+            currency: None,
+            min_qty: d("20"),
+            unit_price: d("99"),
+            lead_days: Some(30),
+            supplier_code: None,
+            valid_from: None,
+            valid_to: None,
+        },
+    )
+    .await?;
     let dear = rfqs::add_quote(&world.buyer, offer(&world.supplier, "12.5")).await?;
     let cheap = rfqs::add_quote(&world.buyer, offer(&other, "11.75")).await?;
-    let found = rfqs::get(&world.handle, &asked.row.id).await?;
+    let found = rfqs::get(&world.buyer, &asked.row.id).await?;
     assert_eq!(found.cheapest_name.as_deref(), Some("Glassware Ltd"));
     assert_eq!(found.cheapest_price, Some(d("11.75")));
     // Nothing stored says which is cheapest: a cheaper offer moves it (319).
     let cheaper = rfqs::add_quote(&world.buyer, offer(&world.supplier, "11")).await?;
-    assert!(rfqs::quote(&world.handle, &cheaper.id).await?.cheapest);
-    assert!(!rfqs::quote(&world.handle, &cheap.id).await?.cheapest);
+    assert!(rfqs::quote(&world.buyer, &cheaper.id).await?.cheapest);
+    assert!(!rfqs::quote(&world.buyer, &cheap.id).await?.cheapest);
 
     rfqs::award(&world.buyer, &dear.id).await?;
-    let awarded = rfqs::get(&world.handle, &asked.row.id).await?;
+    let awarded = rfqs::get(&world.buyer, &asked.row.id).await?;
     assert_eq!(awarded.row.state, "awarded");
     assert_eq!(awarded.row.winner.as_deref(), Some(dear.id.as_str()));
     // Picking another moves the choice: one winner (331).
     rfqs::award(&world.buyer, &cheap.id).await?;
-    let moved = rfqs::get(&world.handle, &asked.row.id).await?;
+    let moved = rfqs::get(&world.buyer, &asked.row.id).await?;
     assert_eq!(moved.row.winner.as_deref(), Some(cheap.id.as_str()));
     assert_eq!(moved.quotes.iter().filter(|quote| quote.winner).count(), 1);
 
-    let order = rfqs::order(&world.buyer, &asked.row.id).await?;
+    let order = rfqs::order(&world.buyer, &asked.row.id, Some("KDV20A")).await?;
     assert_eq!(order.row.partner, other);
     assert_eq!(order.lines.len(), 1);
     assert_eq!(order.lines[0].unit_price, d("11.75"));
-    let err = rfqs::order(&world.buyer, &asked.row.id)
+    assert_eq!(order.lines[0].unit.as_deref(), Some("KG"));
+    assert_eq!(
+        order.lines[0].expected_on,
+        Some(
+            world
+                .buyer
+                .today()
+                .date
+                .checked_add_days(chrono::Days::new(5))
+                .unwrap()
+                .to_string()
+        )
+    );
+    let edit = |version, unit_price| LineChange {
+        id: order.lines[0].id.clone(),
+        version,
+        qty: Some(d("21")),
+        unit_price,
+        discount: None,
+        expected_on: None,
+    };
+    let edited =
+        orders::update_line(&world.buyer, edit(order.lines[0].version, Some(d("13")))).await?;
+    assert_eq!(edited.line.unit_price, d("13"));
+    let kept = orders::update_line(&world.buyer, edit(edited.line.version, None)).await?;
+    assert_eq!(kept.line.unit_price, d("13"));
+    for _ in 0..2 {
+        xlarge_module_purchase::migrate(&world.handle).await?;
+        let saved = orders::get(&world.handle, &order.row.id).await?;
+        assert_eq!(saved.row.code, order.row.code);
+        assert_eq!(saved.lines[0].unit_price, d("13"));
+    }
+    let err = rfqs::order(&world.buyer, &asked.row.id, Some("KDV20A"))
         .await
         .expect_err("ordered once");
     assert_eq!(err.code, "purchase.rfq_not_orderable");
@@ -853,19 +902,23 @@ async fn a_request_compares_each_line_and_orders_them_at_the_offered_prices() ->
         .expect_err("a writer cannot change the lines once open");
     assert_eq!(err.code, "purchase.rfq_lines_draft");
     let offer = |partner: &str, price: &str, line: &str| NewQuote {
+        currency: None,
         id: asked.row.id.clone(),
         partner: partner.to_string(),
-        unit_price: d(price),
-        line_prices: vec![d(line)],
+        unit_price: Some(d(price)),
+        discount: None,
+        line_prices: vec![Some(d(line))],
         lead_days: None,
         note: None,
     };
     let err = rfqs::add_quote(
         &world.buyer,
         NewQuote {
+            currency: None,
             id: asked.row.id.clone(),
             partner: world.supplier.clone(),
-            unit_price: d("8"),
+            unit_price: Some(d("8")),
+            discount: None,
             line_prices: Vec::new(),
             lead_days: None,
             note: None,
@@ -874,9 +927,10 @@ async fn a_request_compares_each_line_and_orders_them_at_the_offered_prices() ->
     .await
     .expect_err("an offer prices the further line");
     assert_eq!(err.code, "purchase.quote_lines");
+    priced_by_one_supplier(&world).await?;
     let supplier = rfqs::add_quote(&world.buyer, offer(&world.supplier, "10", "4")).await?;
     let glass = rfqs::add_quote(&world.buyer, offer(&other, "9", "6")).await?;
-    let found = rfqs::get(&world.handle, &asked.row.id).await?;
+    let found = rfqs::get(&world.buyer, &asked.row.id).await?;
     assert_eq!(found.cheapest_name.as_deref(), Some("Glassware Ltd"));
     assert_eq!(found.cheapest_price, Some(d("9")));
     let cheap = |product: &str| {
@@ -900,7 +954,7 @@ async fn a_request_compares_each_line_and_orders_them_at_the_offered_prices() ->
     );
     rfqs::award(&world.buyer, &supplier.id).await?;
     let _ = glass;
-    let order = rfqs::order(&world.buyer, &asked.row.id).await?;
+    let order = rfqs::order(&world.buyer, &asked.row.id, Some("KDV20A")).await?;
     assert_eq!(order.lines.len(), 2);
     assert_eq!(order.lines[0].product, "ACID");
     assert_eq!(order.lines[0].qty, d("2"));
@@ -945,9 +999,11 @@ async fn an_offer_of_another_request_is_never_the_winner() -> Result<()> {
     let theirs = rfqs::add_quote(
         &world.buyer,
         NewQuote {
+            currency: None,
             id: opened[1].clone(),
             partner: world.supplier.clone(),
-            unit_price: d("3"),
+            unit_price: Some(d("3")),
+            discount: None,
             line_prices: Vec::new(),
             lead_days: None,
             note: None,
@@ -969,7 +1025,7 @@ async fn an_offer_of_another_request_is_never_the_winner() -> Result<()> {
         .map_err(AppError::from)
         .expect_err("an offer of another request");
     assert_eq!(err.code, "purchase.offer_of_another_request");
-    assert_eq!(rfqs::get(&world.handle, &opened[0]).await?.row.winner, None);
+    assert_eq!(rfqs::get(&world.buyer, &opened[0]).await?.row.winner, None);
     Ok(())
 }
 
@@ -4811,5 +4867,456 @@ async fn goods_day_purchase_keeps_the_receipt_and_its_entry_together() -> Result
         let days: Vec<String> = response.take(index).map_err(AppError::from)?;
         assert_eq!(days, vec!["2026-12-30"; n]);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn chosen_offer_distinguishes_a_free_line_from_a_missing_price() -> Result<()> {
+    use serde_json::json;
+    use xlarge_module_purchase::rfqs;
+    let world = ready().await?;
+    let ctx = &world.buyer;
+    let asked = rfqs::add(
+        ctx,
+        serde_json::from_value(json!({"product":"ACID","qty":"1","currency":"EUR"})).unwrap(),
+    )
+    .await?;
+    let id = asked.row.id;
+    let lined = rfqs::add_line(
+        ctx,
+        serde_json::from_value(
+            json!({"id":id,"version":asked.row.version,"product":"ACID","qty":"10","unit":"KG"}),
+        )
+        .unwrap(),
+    )
+    .await?;
+    rfqs::open(
+        ctx,
+        At {
+            id: id.clone(),
+            version: lined.row.version,
+        },
+    )
+    .await?;
+    let offer = rfqs::add_quote(
+        ctx,
+        xlarge_platform::wire::read(json!({
+            "id": id, "partner": world.supplier, "unitPrice": "0",
+            "linePrices": [null], "discount": "10", "leadDays": "0"
+        }))?,
+    )
+    .await?;
+    rfqs::award(ctx, &offer.id).await?;
+    let missing = rfqs::order(ctx, &id, Some("KDV20A")).await.unwrap_err();
+    assert_eq!(missing.code, "purchase.rfq_missing_price");
+    assert_eq!(missing.params["product"], "ACID");
+    for (min, price) in [("1", "20"), ("10", "12"), ("11", "8")] {
+        prices::set(
+            ctx,
+            NewSupplierPrice {
+                product: "ACID".into(),
+                partner: world.supplier.clone(),
+                currency: Some("EUR".into()),
+                min_qty: d(min),
+                unit_price: d(price),
+                lead_days: None,
+                supplier_code: None,
+                valid_from: None,
+                valid_to: None,
+            },
+        )
+        .await?;
+    }
+    let order = rfqs::order(ctx, &id, Some("KDV20A")).await?;
+    assert_eq!(order.row.currency, "EUR");
+    assert_eq!(order.lines[0].unit_price, d("0"));
+    assert_eq!(order.lines[1].unit_price, d("12"));
+    assert_eq!(order.lines[1].discount, d("10"));
+    assert_eq!(order.lines[1].expected_on, Some(ctx.today().to_string()));
+    let lines = serde_json::to_value(&order.lines).unwrap();
+    assert_eq!(lines[0]["listPriceUsed"], false);
+    assert_eq!(lines[1]["listPriceUsed"], true);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bill_compares_with_the_discounted_offer_and_the_list_stays_put() -> Result<()> {
+    use serde_json::json;
+    use xlarge_module_purchase::{rfqs, supplier_invoices};
+    let world = ready().await?;
+    priced_by_one_supplier(&world).await?;
+    let ctx = &world.buyer;
+    let asked = rfqs::add(
+        ctx,
+        serde_json::from_value(json!({"product":"ACID","qty":"10"})).unwrap(),
+    )
+    .await?;
+    let id = asked.row.id;
+    rfqs::open(
+        ctx,
+        At {
+            id: id.clone(),
+            version: asked.row.version,
+        },
+    )
+    .await?;
+    let offer = rfqs::add_quote(
+        ctx,
+        serde_json::from_value(
+            json!({"id":id,"partner":world.supplier,"unitPrice":"80","discount":"10"}),
+        )
+        .unwrap(),
+    )
+    .await?;
+    rfqs::award(ctx, &offer.id).await?;
+    let order = rfqs::order(ctx, &id, Some("KDV20A")).await?;
+    assert_eq!(order.net, d("720"));
+    assert_eq!(
+        an_order(&world, "10", "KG", "1").await?.lines[0].unit_price,
+        d("100")
+    );
+    orders::submit(ctx, at(&order)).await?;
+    decide(&world, &world.manager, &order.row.id).await?;
+    orders::receive(
+        ctx,
+        Receiving {
+            id: order.lines[0].id.clone(),
+            qty: d("10"),
+            place: "STOCK".into(),
+            lot: None,
+            produced_on: None,
+            expires_on: None,
+        },
+    )
+    .await?;
+    let invoice = supplier_invoices::enter(
+        ctx,
+        xlarge_module_purchase::model::NewSupplierInvoice {
+            id: order.row.id,
+            number: "ABC2026000000012".into(),
+            day: ctx.today().to_string(),
+            net: Some(Some(d("750"))),
+            vat: None,
+        },
+    )
+    .await?;
+    assert_eq!((invoice.received, invoice.difference), (d("720"), d("30")));
+    Ok(())
+}
+
+async fn open_offer_request(world: &World, unit: &str) -> Result<String> {
+    use xlarge_module_purchase::rfqs;
+    let draft = rfqs::add(
+        &world.buyer,
+        xlarge_platform::wire::read(serde_json::json!({"product":"ACID","qty":"2","unit":unit}))?,
+    )
+    .await?;
+    rfqs::open(&world.buyer, at_rfq(&draft)).await?;
+    Ok(draft.row.id)
+}
+
+fn at_rfq(request: &xlarge_module_purchase::model::Rfq) -> At {
+    At {
+        id: request.row.id.clone(),
+        version: request.row.version,
+    }
+}
+
+async fn offer_terms(
+    world: &World,
+    id: &str,
+    price: Option<&str>,
+    discount: &str,
+    currency: &str,
+) -> Result<xlarge_module_purchase::model::Quote> {
+    let input = xlarge_platform::wire::read(serde_json::json!({
+        "id": id, "partner": world.supplier, "unitPrice": price,
+        "discount": discount, "currency": currency
+    }))?;
+    xlarge_module_purchase::rfqs::add_quote(&world.buyer, input).await
+}
+
+#[tokio::test]
+async fn offer_review_cheapest_counts_discount() -> Result<()> {
+    use xlarge_module_purchase::rfqs;
+    let world = ready().await?;
+    let id = open_offer_request(&world, "KG").await?;
+    let discounted = offer_terms(&world, &id, Some("100"), "20", "TRY").await?;
+    offer_terms(&world, &id, Some("90"), "0", "TRY").await?;
+    let found = rfqs::get(&world.buyer, &id).await?;
+    assert_eq!(found.cheapest_price, Some(d("80")));
+    assert!(found.comparison[0].cheapest);
+    assert_eq!(discounted.id, found.quotes[0].id);
+    Ok(())
+}
+
+#[tokio::test]
+async fn offer_review_cheapest_needs_rates() -> Result<()> {
+    use xlarge_module_purchase::rfqs;
+    let world = ready().await?;
+    let id = open_offer_request(&world, "KG").await?;
+    let discounted = offer_terms(&world, &id, Some("100"), "20", "TRY").await?;
+    let foreign = offer_terms(&world, &id, Some("70"), "0", "EUR").await?;
+    let found = rfqs::get(&world.buyer, &id).await?;
+    assert!(found.cheapest_name.is_none());
+    assert!(found.comparison.iter().all(|line| !line.cheapest));
+    assert_eq!(serde_json::to_value(&found).unwrap()["missingRate"], true);
+    let today = world.buyer.today().to_string();
+    xlarge_module_currency::actions::set_rate(
+        &world.handle,
+        xlarge_platform::wire::read(serde_json::json!({"currency":"EUR","day":today,"rate":"40"}))?,
+        "TRY",
+        &today,
+        &world.buyer.principal().user,
+    )
+    .await?;
+    assert!(rfqs::quote(&world.buyer, &discounted.id).await?.cheapest);
+    rfqs::award(&world.buyer, &foreign.id).await?;
+    let order = rfqs::order(&world.buyer, &id, Some("KDV20A")).await?;
+    assert_eq!(order.row.currency, "EUR");
+    assert_eq!(order.lines[0].unit_price, d("70"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn offer_review_converts_the_break_and_unit_price() -> Result<()> {
+    use xlarge_module_purchase::rfqs;
+    let world = ready().await?;
+    priced_by_one_supplier(&world).await?;
+    prices::set(
+        &world.buyer,
+        xlarge_platform::wire::read(serde_json::json!({
+            "product":"ACID","partner":world.supplier,"unitPrice":"10","minQty":"2000"
+        }))?,
+    )
+    .await?;
+    let id = open_offer_request(&world, "TON").await?;
+    let offer = offer_terms(&world, &id, None, "10", "TRY").await?;
+    rfqs::award(&world.buyer, &offer.id).await?;
+    let order = rfqs::order(&world.buyer, &id, Some("KDV20A")).await?;
+    assert_eq!(order.lines[0].unit_price, d("10000"));
+    assert_eq!(order.net, d("18000"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn offer_review_units_must_fit_on_both_forms() -> Result<()> {
+    use xlarge_module_purchase::rfqs;
+    let world = ready().await?;
+    let error = open_offer_request(&world, "unknown").await.unwrap_err();
+    assert_eq!(error.params["product"], "ACID");
+    let draft = rfqs::add(
+        &world.buyer,
+        xlarge_platform::wire::read(serde_json::json!({"product":"ACID","qty":"1"}))?,
+    )
+    .await?;
+    let error = rfqs::add_line(
+        &world.buyer,
+        xlarge_platform::wire::read(serde_json::json!({
+            "id":draft.row.id,"version":draft.row.version,"product":"ACID","qty":"2","unit":"ADET"
+        }))?,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.params["product"], "ACID");
+    Ok(())
+}
+
+#[tokio::test]
+async fn offer_review_uses_active_buying_rates() -> Result<()> {
+    use xlarge_module_purchase::rfqs;
+    let world = ready().await?;
+    let rate = xlarge_module_tax::published::by_code(&world.handle, "KDV20A")
+        .await?
+        .unwrap();
+    xlarge_module_tax::actions::archive(&world.handle, &rate.id, 1).await?;
+    xlarge_module_tax::actions::create(
+        &world.handle,
+        xlarge_platform::wire::read(serde_json::json!({
+            "code":"KDV22A","name":"Buying 22","rate":"22","side":"purchase"
+        }))?,
+    )
+    .await?;
+    for own in [false, true] {
+        if own {
+            world
+                .handle
+                .conn()
+                .query("UPDATE product SET tax = 'KDV1A', version = version + 1 WHERE sku = 'ACID'")
+                .await
+                .map_err(AppError::from)?
+                .check()
+                .map_err(AppError::from)?;
+        }
+        let id = open_offer_request(&world, "KG").await?;
+        let offer = offer_terms(&world, &id, Some("1"), "0", "TRY").await?;
+        rfqs::award(&world.buyer, &offer.id).await?;
+        let request = rfqs::get(&world.buyer, &id).await?;
+        assert_eq!(request.needs_vat, !own);
+        if !own {
+            let err = rfqs::order(&world.buyer, &id, None).await.unwrap_err();
+            assert_eq!(err.code, "purchase.no_buying_rate");
+            let archived = rfqs::order(&world.buyer, &id, Some("KDV20A"))
+                .await
+                .unwrap_err();
+            assert_eq!(archived.code, "purchase.vat_not_for_buying");
+        }
+        let order = rfqs::order(&world.buyer, &id, (!own).then_some("KDV22A")).await?;
+        assert_eq!(
+            order.lines[0].vat_code,
+            if own { "KDV1A" } else { "KDV22A" }
+        );
+        assert_eq!(order.lines[0].vat_rate, if own { d("1") } else { d("22") });
+    }
+    Ok(())
+}
+
+#[test]
+fn offer_review_tables_and_help_explain_the_discount() {
+    let form = include_str!("../surfaces/rfq.toml");
+    assert_eq!(form.matches("field = \"discount\"").count(), 3);
+}
+
+#[test]
+fn offer_review_help_explains_fallback_discount() {
+    for (help, words) in [
+        (include_str!("../help/rfq.en.md"), "discount also"),
+        (include_str!("../help/rfq.de.md"), "Rabatt gilt auch"),
+        (include_str!("../help/rfq.tr.md"), "iskonto liste"),
+    ] {
+        assert!(help.contains(words));
+    }
+}
+
+#[test]
+fn offer_review_prices_keep_their_position() {
+    for dictionary in [
+        include_str!("../i18n/en.toml"),
+        include_str!("../i18n/de.toml"),
+        include_str!("../i18n/tr.toml"),
+    ] {
+        assert!(
+            dictionary
+                .lines()
+                .find(|line| line.contains("purchase.quote_lines"))
+                .unwrap()
+                .contains("{count}")
+        );
+    }
+}
+
+#[tokio::test]
+async fn award_terms_a_whole_dozen_reaches_the_break() -> Result<()> {
+    use xlarge_module_purchase::rfqs;
+    let world = ready().await?;
+    let ctx = &world.buyer;
+    xlarge_module_uom::actions::create(
+        &world.handle,
+        xlarge_platform::wire::read(serde_json::json!({
+            "code":"DOZ","name":"Dozen","category":"count","factor":"12"
+        }))?,
+    )
+    .await?;
+    xlarge_module_products::actions::create(
+        &world.handle,
+        xlarge_platform::wire::read(serde_json::json!({
+            "sku":"PENS","name":"Pens","unit":"DOZ"
+        }))?,
+    )
+    .await?;
+    prices::set(
+        ctx,
+        xlarge_platform::wire::read(serde_json::json!({
+            "product":"PENS","partner":world.supplier,"minQty":"1","unitPrice":"120"
+        }))?,
+    )
+    .await?;
+    let draft = rfqs::add(
+        ctx,
+        xlarge_platform::wire::read(serde_json::json!({
+            "product":"PENS","qty":"12","unit":"PCS"
+        }))?,
+    )
+    .await?;
+    rfqs::open(ctx, at_rfq(&draft)).await?;
+    let offer = offer_terms(&world, &draft.row.id, None, "0", "TRY").await?;
+    rfqs::award(ctx, &offer.id).await?;
+    let order = rfqs::order(ctx, &draft.row.id, Some("KDV20A")).await?;
+    assert_eq!(order.lines[0].unit_price, d("10"));
+    assert_eq!(order.net, d("120"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn award_terms_no_implicit_buying_rate() -> Result<()> {
+    use xlarge_module_purchase::rfqs;
+    let world = ready().await?;
+    let id = open_offer_request(&world, "KG").await?;
+    let offer = offer_terms(&world, &id, Some("100"), "0", "TRY").await?;
+    rfqs::award(&world.buyer, &offer.id).await?;
+    let err = rfqs::order(&world.buyer, &id, None).await.unwrap_err();
+    assert_eq!(err.params["product"], "Sulphuric acid");
+    assert_eq!(err.field.as_deref(), Some("vatCode"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn award_terms_empty_foreign_offer_does_not_block_comparison() -> Result<()> {
+    use xlarge_module_purchase::rfqs;
+    let world = ready().await?;
+    let id = open_offer_request(&world, "KG").await?;
+    offer_terms(&world, &id, Some("10.01"), "10", "TRY").await?;
+    offer_terms(&world, &id, None, "0", "EUR").await?;
+    let found = rfqs::get(&world.buyer, &id).await?;
+    assert_eq!(found.cheapest_price, Some(d("9.009")));
+    assert!(found.comparison[0].cheapest);
+    Ok(())
+}
+
+async fn grams(listed: &str, price: &str, net: &str) -> Result<()> {
+    use xlarge_module_purchase::rfqs;
+    let world = ready().await?;
+    let ctx = &world.buyer;
+    prices::set(
+        ctx,
+        xlarge_platform::wire::read(serde_json::json!({
+            "product":"ACID","partner":world.supplier,"minQty":"0.5","unitPrice":listed
+        }))?,
+    )
+    .await?;
+    let draft = rfqs::add(
+        ctx,
+        xlarge_platform::wire::read(serde_json::json!({
+            "product":"ACID","qty":"500","unit":"G"
+        }))?,
+    )
+    .await?;
+    rfqs::open(ctx, at_rfq(&draft)).await?;
+    let offer = offer_terms(&world, &draft.row.id, None, "0", "TRY").await?;
+    rfqs::award(ctx, &offer.id).await?;
+    let order = rfqs::order(ctx, &draft.row.id, Some("KDV20A")).await?;
+    assert_eq!(order.net, d(net));
+    assert_eq!(order.lines[0].unit_price, d(price));
+    Ok(())
+}
+
+#[tokio::test]
+async fn award_terms_grams_are_not_free() -> Result<()> {
+    grams("2.50", "0.0025", "1.25").await
+}
+
+#[tokio::test]
+async fn award_terms_grams_are_not_doubled() -> Result<()> {
+    grams("5.00", "0.005", "2.50").await
+}
+
+#[tokio::test]
+async fn award_terms_cheapest_gram_keeps_its_precision() -> Result<()> {
+    use xlarge_module_purchase::rfqs;
+    let world = ready().await?;
+    let id = open_offer_request(&world, "G").await?;
+    offer_terms(&world, &id, Some("0.005"), "50", "TRY").await?;
+    let found = rfqs::get(&world.buyer, &id).await?;
+    assert_eq!(found.cheapest_price, Some(d("0.0025")));
     Ok(())
 }

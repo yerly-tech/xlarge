@@ -26,6 +26,8 @@ rows = [
   { field = "documentId", label = "esign.field.document_id" },
   { field = "meaning", label = "esign.field.meaning", enum_prefix = "esign.meaning." },
   { field = "at", label = "esign.field.at", format = "datetime" },
+  { field = "ways", label = "esign.field.ways", enum_prefix = "esign.ways." },
+  { field = "algorithm", label = "esign.field.algorithm", enum_prefix = "esign.algorithm." },
   { field = "digest", label = "esign.field.digest" },
   { field = "kind", label = "esign.field.kind", enum_prefix = "esign.signature_kind." },
 ]

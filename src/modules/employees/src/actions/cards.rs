@@ -227,7 +227,9 @@ pub async fn rehire(handle: &Handle, rehiring: Rehiring) -> Result<Employee> {
         handle
             .guarded(
                 "UPDATE type::record('employees', $id)
-                     SET left_at = NONE, archived = false, hired_at = $hired_at,
+                     SET previous_service = IF left_at = NONE THEN previous_service ELSE
+                         array::append(previous_service ?? [], { hired_at: hired_at, left_at: left_at }) END,
+                         left_at = NONE, archived = false, hired_at = $hired_at,
                          leaving_reason = NONE, version = version + 1
                      WHERE version = $version AND archived = true
                          AND (left_at = NONE OR left_at <= $hired_at)

@@ -184,6 +184,102 @@ async fn package_paid_once() -> Result<()> {
     assert_eq!(shown.left, 100);
     assert_eq!(shown.purchases.len(), 1);
     assert!(!shown.entries.is_empty());
+    let refund = xlarge_module_payment::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "payment.refund")
+        .expect("registered action");
+    let inspect = xlarge_module_payment::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "payment.refundable")
+        .expect("review");
+    let unused =
+        (inspect.handler)(ctx.clone(), serde_json::json!({"id":bought.transaction})).await?;
+    assert_eq!(unused["defaultChoice"], "automatic");
+    assert_eq!(unused["choices"][0], "automatic");
+    let part = (refund.handler)(
+        ctx.clone(),
+        serde_json::json!({"id":bought.transaction,"amountKurus":1}),
+    )
+    .await?;
+    assert_eq!(part["takenBack"], false);
+    assert_eq!(credits::shown(&ctx).await?.left, 100);
+    // A refusal in the wallet rolls back the payment too.
+    handle
+        .conn()
+        .query(
+            "DEFINE EVENT OVERWRITE refuse_debit ON TABLE credit_entry
+        WHEN $event = 'CREATE' AND $after.kind = 'refund' THEN { THROW 'test refusal' }",
+        )
+        .await?
+        .check()?;
+    let balance = bought.purchase.amount_kurus - 1;
+    assert!(
+        xlarge_module_payment::engine::refund(&ctx, &bought.transaction, balance)
+            .await
+            .is_err()
+    );
+    assert_eq!(credits::shown(&ctx).await?.left, 100);
+    assert_eq!(
+        xlarge_module_payment::engine::opened(&ctx, &bought.transaction)
+            .await?
+            .refunded_kurus,
+        1
+    );
+    handle
+        .conn()
+        .query("REMOVE EVENT refuse_debit ON TABLE credit_entry")
+        .await?
+        .check()?;
+    let rest = (refund.handler)(
+        ctx.clone(),
+        serde_json::json!({"id":bought.transaction,"amountKurus":bought.purchase.amount_kurus-1}),
+    )
+    .await?;
+    assert_eq!(rest["takenBack"], true);
+    assert_eq!(credits::shown(&ctx).await?.left, 0);
+    let second = credits::buy(
+        &ctx,
+        Buy {
+            credits: 100,
+            provider: "demo".into(),
+        },
+    )
+    .await?;
+    assert_ne!(second.transaction, bought.transaction);
+    assert_eq!(credits::shown(&ctx).await?.left, 100);
+    xlarge_module_partners::credits::spend(&handle, "sms", 12, None).await?;
+    let inspect = xlarge_module_payment::actions::definitions()
+        .into_iter()
+        .find(|a| a.name == "payment.refundable")
+        .expect("registered action");
+    let preview =
+        (inspect.handler)(ctx.clone(), serde_json::json!({"id":second.transaction})).await?;
+    assert_eq!(preview["usage"], "spent");
+    assert_eq!(
+        preview["remaining"],
+        format!(
+            "{}.{:02}",
+            second.purchase.amount_kurus / 100,
+            second.purchase.amount_kurus % 100
+        )
+    );
+    let answer = (refund.handler)(
+        ctx.clone(),
+        serde_json::json!({"id":second.transaction,"amount":"15,00","choice":"keep","seenUsage":"spent"}),
+    ).await?;
+    assert_eq!(answer["refundedKurus"], 1500);
+    (refund.handler)(
+        ctx.clone(),
+        serde_json::json!({"id":second.transaction,"amountKurus":100,"takeBack":true}),
+    )
+    .await?;
+    assert_eq!(credits::shown(&ctx).await?.left, 0);
+    (refund.handler)(
+        ctx.clone(),
+        serde_json::json!({"id":second.transaction,"amountKurus":second.purchase.amount_kurus-1600}),
+    )
+    .await?;
+    assert_eq!(credits::shown(&ctx).await?.left, 0);
     Ok(())
 }
 

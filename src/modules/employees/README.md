@@ -10,7 +10,7 @@ maintenance job all name a person, and this is where the person is.
 | Group | master data |
 | Depends on | departments |
 | Uses | attendance, for the working calendar, where the workspace has it |
-| Schema version | 8 |
+| Schema version | 9 |
 
 ## What a card keeps, and what it does not
 

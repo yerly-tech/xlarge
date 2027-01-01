@@ -21,6 +21,14 @@ enum_prefix = "attendance.state."
 tones = { asked = "info", approved = "success", refused = "danger", withdrawn = "neutral" }
 
 [[components]]
+id = "missing_holidays"
+type = "Text"
+parent = "root"
+code = "attendance.text.missing_holidays"
+params = { years = "/request/missingHolidayYears" }
+when = "/request/missingHolidayYears"
+
+[[components]]
 id = "approve"
 type = "Button"
 parent = "root"

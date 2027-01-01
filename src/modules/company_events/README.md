@@ -14,7 +14,7 @@ taken, each registration carrying a secret ticket code for its QR. The public li
 | Edition | community |
 | Group | organisation |
 | Depends on | nothing; uses teams, departments and employees |
-| Schema version | 17 |
+| Schema version | 21 |
 
 ## The rules the database keeps
 

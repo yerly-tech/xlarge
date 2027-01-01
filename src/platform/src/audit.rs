@@ -710,6 +710,49 @@ pub async fn all(handle: &Handle) -> Result<Vec<Entry>> {
     response.take(0).map_err(AppError::from)
 }
 
+/// What one entry says about its subject after the action.
+#[derive(Debug, Deserialize, SurrealValue)]
+pub struct SubjectChange {
+    pub subject_id: String,
+    pub after: Option<serde_json::Value>,
+}
+
+const NEXT_ID: &str = "LET $i = $i + 1;";
+const BY_SUBJECT: &str = "SELECT subject_id, after FROM audit WITH INDEX audit_subject
+    WHERE subject_kind = $kind AND subject_id = $ids[$i] AND action = $action";
+
+/// Every entry for this action and these subjects in the handle's chain.
+/// Entries may still name the workspace as it was before a restore.
+pub async fn changes_for(
+    handle: &Handle,
+    action: &str,
+    kind: &str,
+    ids: &[&str],
+) -> Result<Vec<SubjectChange>> {
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    // IN uses only the kind half of audit_subject. Send one equality per
+    // id in a single request so the planner can use both halves each time.
+    let each = format!("{NEXT_ID} {BY_SUBJECT};\n").repeat(ids.len());
+    let mut response = handle
+        .conn()
+        .query(each)
+        .bind(("i", -1))
+        .bind(("ids", ids.to_vec()))
+        .bind(("kind", kind.to_owned()))
+        .bind(("action", action.to_owned()))
+        .await?
+        .check()?;
+    let mut changes = Vec::new();
+    for i in 0..ids.len() {
+        // Each LET has its own result before the SELECT.
+        let rows: Vec<SubjectChange> = response.take(2 * i + 1)?;
+        changes.extend(rows);
+    }
+    Ok(changes)
+}
+
 /// What a person asks the chain (spec 008). Every part is optional, and the
 /// parts given are all met.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -1252,6 +1295,41 @@ fn quoted(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn both_audit_lookups_use_the_subject_index() -> Result<()> {
+        use crate::db::{Db, TenantId};
+        let db = Db::in_memory().await?;
+        let handle = db.tenant(&TenantId::parse("acme")?).await?;
+        crate::identity::migrate(&handle).await?;
+        for (kind, action, ids) in [
+            ("signing_key", "esign.generate_key", vec!["one"]),
+            ("signature", "esign.sign", vec!["one", "two"]),
+        ] {
+            let query = format!("{NEXT_ID} EXPLAIN {BY_SUBJECT};");
+            let mut response = handle
+                .conn()
+                .query(query.repeat(ids.len()))
+                .bind(("i", -1))
+                .bind(("ids", ids.clone()))
+                .bind(("kind", kind))
+                .bind(("action", action))
+                .await?
+                .check()?;
+            for (i, id) in ids.iter().enumerate() {
+                let plan: Option<String> = response.take(2 * i + 1)?;
+                let plan = plan.expect("a plan");
+                let access = format!("index: audit_subject, access: ['{kind}', '{id}']");
+                assert!(
+                    plan.contains("IndexScan")
+                        && plan.contains(&access)
+                        && !plan.contains("TableScan"),
+                    "{plan}"
+                );
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn the_same_content_hashes_the_same_way_whatever_order_it_arrived_in() {

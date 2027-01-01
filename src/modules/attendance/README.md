@@ -8,7 +8,7 @@ people who sign in.
 | Edition | community |
 | Group | organisation |
 | Depends on | nothing |
-| Schema version | 9 |
+| Schema version | 10 |
 
 Annual leave spanning New Year counts against each year's balance for
 the working days in that year. The two shares add up to the approved days.

@@ -15,6 +15,7 @@ mod orders;
 mod pages;
 mod paytr;
 mod provider;
+pub(crate) mod returns;
 mod rows;
 mod script;
 
@@ -127,6 +128,8 @@ pub fn confirm_booth<'a>(
 #[derive(Debug, Clone, Deserialize, Serialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct Attempt {
+    /// True once a refund has withdrawn the purchase, even on a later instalment.
+    pub taken_back: bool,
     pub id: String,
     pub state: String,
     pub amount_kurus: i64,
@@ -141,7 +144,7 @@ pub struct Attempt {
     pub unrecorded: Option<String>,
 }
 
-const ATTEMPT_FIELDS: &str = "record::id(id) AS id, state, amount_kurus, fee_kurus, \
+const ATTEMPT_FIELDS: &str = "record::id(id) AS id, (taken_back ?? false) AS taken_back, state, amount_kurus, fee_kurus, \
      refunded_kurus, currency, provider, version, unrecorded";
 
 /// What the invoice refuses a payment with that a person confirming a
@@ -816,6 +819,17 @@ pub async fn confirm(ctx: &Ctx, id: &str) -> Result<Attempt> {
 /// at most. Money taken in another currency than the invoice's is refused:
 /// its minor units are not the invoice's, and nothing is converted here.
 pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
+    refund_with(ctx, id, asked_kurus, returns::Decision::default()).await
+}
+
+/// A provider reports a cumulative amount. It must still be the same
+/// transaction version when we calculate and commit the difference.
+async fn refund_with(
+    ctx: &Ctx,
+    id: &str,
+    asked_kurus: i64,
+    decision: returns::Decision,
+) -> Result<Attempt> {
     xlarge_platform::gate::reached(xlarge_platform::gate::Gate::Money)?;
     // Take the version before checking the link. A delivery attaching a
     // payment afterwards invalidates a transaction-only refund.
@@ -873,7 +887,22 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
     if !matches!(attempt.state.as_str(), "done" | "partly_refunded") {
         return Err(AppError::new("payment.cannot_move").on_field("state"));
     }
-    let given = provider_for(&attempt.provider)?.give_back(still, asked_kurus)?;
+    if decision.version.is_some_and(|v| v != attempt.version) {
+        return Err(AppError::conflict("payment.stale").on_field("version"));
+    }
+    // A seller may record a return already made in the panel. This never
+    // invokes a provider and cannot acknowledge a different payment version.
+    if decision.record_panel && (attempt.provider != "iyzico" || decision.version.is_none()) {
+        return Err(AppError::new("payment.cannot_move").on_field("id"));
+    }
+    let given = if decision.provider || decision.record_panel {
+        if !(1..=still).contains(&asked_kurus) {
+            return Err(AppError::conflict("payment.stale").on_field("version"));
+        }
+        asked_kurus
+    } else {
+        provider_for(&attempt.provider)?.give_back(still, asked_kurus)?
+    };
     let mut refused = None;
     let paid = if let Some(invoice) = invoice {
         let payment = match row.invoice_payment.filter(|id| !id.is_empty()) {
@@ -951,8 +980,14 @@ pub async fn refund(ctx: &Ctx, id: &str, asked_kurus: i64) -> Result<Attempt> {
         // in a test. The write adds inside the database and keeps the version
         // this read saw, so the second sum cannot replace the first.
         overlap().await;
-        match write_the_refund(ctx, &attempt, given, written, refused).await {
-            Ok(()) => return load(ctx.handle(), &attempt.id).await,
+        match write_the_refund(ctx, &attempt, given, written, refused, &decision).await {
+            Ok(()) => {
+                let paid = load(ctx.handle(), &attempt.id).await?;
+                if let Err(err) = returns::notify(ctx, &paid).await {
+                    tracing::warn!(payment=%paid.id, code=%err.code, "refund mail could not be queued");
+                }
+                return Ok(paid);
+            }
             Err(err) if matches!(err.code.as_str(), "invoice.stale" | "db.busy") && tries < 3 => {
                 continue;
             }
@@ -969,19 +1004,27 @@ async fn write_the_refund(
     given: i64,
     written: Option<xlarge_module_invoice::published::Written>,
     refused: Option<&str>,
+    decision: &returns::Decision,
 ) -> Result<()> {
+    use crate::hooks::{CREDIT_USAGE, REFUND_USAGE};
     stopped(&attempt.id, Stop::RefundBusy)?;
-    let mut body = String::from(
-        "LET $taken = (UPDATE type::record('payment_transaction', $id) SET
+    let (open, companies) = bound(ctx.handle());
+    let mut body = format!(
+        "LET $usage = (SELECT VALUE ({REFUND_USAGE} ?? ({CREDIT_USAGE})) FROM ONLY type::record('payment_transaction', $id) WHERE {READ_IN});
+         IF ($seen != '' OR ($panel AND $usage != NONE)) AND $seen != $usage {{ THROW '{{\"code\":\"payment.refund.changed\"}}' }};
+         LET $withdraw = $usage != NONE AND ($explicit OR ($whole AND $usage = 'unused' AND !$legacy));
+         LET $taken = (UPDATE type::record('payment_transaction', $id) SET
+             refund_pending = IF $usage = NONE THEN NONE ELSE $provider_return AND taken_back != true AND !$withdraw END,
+             taken_back = taken_back = true OR $withdraw,
              state = IF (refunded_kurus + $given) = amount_kurus
                  THEN 'refunded' ELSE 'partly_refunded' END,
              unrecorded = IF dealt_at = NONE THEN $unrecorded ?? NONE ELSE unrecorded END,
              advance_due = NONE,
              refunded_kurus = refunded_kurus + $given,
              version = version + 1
-         WHERE version = $version
+         WHERE version = $version {READ_AND}
          RETURN VALUE id);
-         IF array::len($taken) = 0 { THROW '{\"code\":\"payment.stale\",\"field\":\"version\"}' };",
+         IF array::len($taken) = 0 {{ THROW '{{\"code\":\"payment.stale\",\"field\":\"version\"}}' }};",
     );
     if let Some(written) = &written {
         body.push_str(written.statement);
@@ -989,6 +1032,17 @@ async fn write_the_refund(
     let mut guarded = ctx
         .handle()
         .guarded(body)
+        .bind("xl_open", open)
+        .bind("xl_companies", companies)
+        .bind("explicit", decision.take)
+        .bind("seen", decision.seen.clone().unwrap_or_default())
+        .bind("provider_return", decision.provider)
+        .bind("panel", decision.record_panel)
+        .bind("legacy", decision.legacy)
+        .bind(
+            "whole",
+            given == attempt.amount_kurus - attempt.refunded_kurus,
+        )
         .bind("id", attempt.id.clone())
         .bind("given", given)
         .bind(
@@ -1003,6 +1057,7 @@ async fn write_the_refund(
     if let Some(written) = written {
         guarded = guarded.bind(written.bind, written.values);
     }
+    let guarded = crate::hooks::return_purchase(guarded);
     discard_advances(ctx, guarded.and("LET $payments = $taken"))
         .run()
         .await
@@ -1419,7 +1474,8 @@ pub(crate) async fn existing_document(
         .conn()
         .query(format!(
             "SELECT VALUE record::id(id) FROM payment_transaction
-             WHERE document_kind = $kind AND document_id = $id AND ($kind != 'invoice' OR state='pending') {READ_AND} ORDER BY id LIMIT 1"
+             WHERE document_kind = $kind AND document_id = $id AND ($kind != 'invoice' OR state='pending')
+               AND ($kind != 'course' OR taken_back != true) {READ_AND} ORDER BY id LIMIT 1"
         ))
         .bind(("kind", kind.to_string()))
         .bind(("id", id.to_string()))

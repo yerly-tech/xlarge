@@ -304,7 +304,9 @@ pub async fn leave(ctx: &Ctx, id: &str) -> Result<Leave> {
             (gone, found.lends && !gone)
         }
     };
+    let missing_holiday_years = missing_holidays(ctx.handle(), std::iter::once(&row)).await?;
     Ok(Leave {
+        missing_holiday_years,
         asked: row.state == "asked",
         awaiting,
         withdrawable: row.person == ctx.actor()
@@ -696,48 +698,82 @@ struct AnnualLeave {
 /// Keep the approved total, including hourly leave. Only a request that
 /// crosses New Year needs its working days divided between years.
 pub async fn balance(handle: &Handle, person: &str, year: i32) -> Result<Balance> {
-    let first =
-        NaiveDate::from_ymd_opt(year, 1, 1).ok_or_else(|| AppError::new("attendance.bad_year"))?;
+    use std::collections::BTreeMap;
+    #[derive(SurrealValue)]
+    struct AnnualGrant {
+        year: i32,
+        days: Decimal,
+        manual: Option<bool>,
+    }
     let last = NaiveDate::from_ymd_opt(year, 12, 31)
         .ok_or_else(|| AppError::new("attendance.bad_year"))?;
     let mut found = handle
         .conn()
         .query(
-            "SELECT VALUE days FROM ONLY type::record('leave_balance', [$person, $year]);
-             SELECT from_day, to_day, half_first, days FROM leave_request
-                 WHERE person = type::record('app_user', $person) AND kind = 'annual'
-                   AND state = 'approved' AND from_day <= $last AND to_day >= $first;",
+            "SELECT year, days, manual FROM leave_balance
+             WHERE person = type::record('app_user', $person) AND year <= $year;
+         SELECT from_day, to_day, half_first, days FROM leave_request
+             WHERE person = type::record('app_user', $person) AND kind = 'annual'
+               AND state = 'approved' AND from_day <= $last;",
         )
-        .bind(("person", person.to_string()))
-        .bind(("year", i64::from(year)))
-        .bind(("first", first.to_string()))
+        .bind(("person", person.to_owned()))
+        .bind(("year", year))
         .bind(("last", last.to_string()))
-        .await
-        .map_err(AppError::from)?;
-    let granted: Option<Decimal> = found.take(0).map_err(AppError::from)?;
-    let leaves: Vec<AnnualLeave> = found.take(1).map_err(AppError::from)?;
-    let granted = granted.unwrap_or_default();
-    let mut taken = Decimal::ZERO;
+        .await?
+        .check()?;
+    let balances: Vec<AnnualGrant> = found.take(0)?;
+    let leaves: Vec<AnnualLeave> = found.take(1)?;
+    // Derive carry on read, so a correction or a shortened leave changes
+    // every later year up to the next explicit balance. Never post it again.
+    let mut years = BTreeMap::<i32, (Option<AnnualGrant>, Decimal)>::new();
+    years.entry(year).or_default();
+    for grant in balances {
+        let y = grant.year;
+        years.entry(y).or_default().0 = Some(grant);
+    }
     for leave in leaves {
         let from = a_day(&leave.from_day, "from")?;
         let to = a_day(&leave.to_day, "to")?;
-        if from >= first && to <= last {
-            taken += leave.days;
+        let mut days = leave.days;
+        if from.year() != to.year() {
+            let december = NaiveDate::from_ymd_opt(from.year(), 12, 31).expect("December");
+            days = counted(handle, person, from, december, leave.half_first, false)
+                .await?
+                .min(leave.days);
+            if to <= last {
+                years.entry(to.year()).or_default().1 += leave.days - days;
+            }
+        }
+        years.entry(from.year()).or_default().1 += days;
+    }
+    let mut granted = Decimal::ZERO;
+    let mut taken = Decimal::ZERO;
+    let mut carried = Decimal::ZERO;
+    let mut check_carry = false;
+    for (period, (grant, used)) in years {
+        carried = granted - taken;
+        granted = carried;
+        if let Some(grant) = grant {
+            // Older totals have no provenance. Even an exact match with
+            // the statutory grant could be a manager's replacement.
+            if grant.manual != Some(false) {
+                check_carry = grant.manual.is_none() && (check_carry || !carried.is_zero());
+                carried = Decimal::ZERO;
+                granted = Decimal::ZERO;
+            }
+            granted += grant.days;
+        } else if period < year && used > carried.max(Decimal::ZERO) {
+            // Leave can consume known carry, but an absent grant is not
+            // evidence that the person borrowed from the following year.
+            check_carry = true;
+            taken = carried.max(Decimal::ZERO);
             continue;
         }
-        // The calendar can have changed since approval. Cap the first
-        // year's share and carry exactly the remainder into January.
-        let december = NaiveDate::from_ymd_opt(from.year(), 12, 31).expect("December");
-        let before = counted(handle, person, from, december, leave.half_first, false)
-            .await?
-            .min(leave.days);
-        taken += if from >= first {
-            before
-        } else {
-            leave.days - before
-        };
+        taken = used;
     }
     Ok(Balance {
+        check_carry,
+        carried,
         year,
         granted,
         taken,
@@ -745,10 +781,35 @@ pub async fn balance(handle: &Handle, person: &str, year: i32) -> Result<Balance
     })
 }
 
+async fn missing_holidays<'a>(
+    handle: &Handle,
+    rows: impl Iterator<Item = &'a LeaveRow>,
+) -> Result<Option<String>> {
+    let mut years = std::collections::BTreeSet::new();
+    for row in rows.filter(|row| row.unit == "day") {
+        years.extend(a_day(&row.from_day, "from")?.year()..=a_day(&row.to_day, "to")?.year());
+    }
+    if years.is_empty() {
+        return Ok(None);
+    }
+    let holidays = settings(handle).await?.holidays;
+    let missing: Vec<_> = years
+        .into_iter()
+        .map(|year| year.to_string())
+        .filter(|year| !holidays.iter().any(|day| day.starts_with(year)))
+        .collect();
+    Ok((!missing.is_empty()).then(|| missing.join(", ")))
+}
+
 /// One person's own requests and this year's balance.
 pub async fn mine(ctx: &Ctx) -> Result<Mine> {
+    let rows = requests(ctx.handle(), Some(ctx.actor()), None, None).await?;
+    let pending = rows
+        .iter()
+        .filter(|row| matches!(row.state.as_str(), "asked" | "first_approved"));
     Ok(Mine {
-        rows: requests(ctx.handle(), Some(ctx.actor()), None, None).await?,
+        missing_holiday_years: missing_holidays(ctx.handle(), pending).await?,
+        rows,
         balance: balance(ctx.handle(), ctx.actor(), ctx.today().date.year()).await?,
         may_delegate: xlarge_platform::permission::allows_for(ctx.principal(), "approvals.approve"),
     })
@@ -764,7 +825,7 @@ pub async fn set_balance(ctx: &Ctx, input: Granting) -> Result<Balance> {
     ctx.handle()
         .guarded(
             "UPSERT type::record('leave_balance', [$person, $year]) SET
-                 person = type::record('app_user', $person), year = $year, days = <decimal>$days;",
+                 person = type::record('app_user', $person), year = $year, manual = true, days = <decimal>$days;",
         )
         .bind("person", &person)
         .bind("year", i64::from(year))

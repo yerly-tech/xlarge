@@ -1,4 +1,4 @@
--- employees, schema version 8.
+-- employees, schema version 9.
 --
 -- The people who work in this workspace, whether or not they ever sign in, and
 -- the positions they hold. One module owns both tables: a position travels
@@ -160,6 +160,11 @@ DEFINE FIELD OVERWRITE hired_at ON employees TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE left_at ON employees TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+
+-- Preserve the employment periods that a rehire would otherwise overwrite.
+DEFINE FIELD OVERWRITE previous_service ON employees TYPE option<array<object>>;
+DEFINE FIELD OVERWRITE previous_service.*.hired_at ON employees TYPE option<string>;
+DEFINE FIELD OVERWRITE previous_service.*.left_at ON employees TYPE string;
 
 -- The account this person signs in with, if they sign in at all.
 --

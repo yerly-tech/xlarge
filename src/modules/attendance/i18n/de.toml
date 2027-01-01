@@ -291,3 +291,6 @@
 "attendance.accrual_no_change" = "Wählen Sie eine andere Tageszahl oder 0, um die Zuweisung zurückzunehmen."
 "attendance.accrual_correction_not_written" = "Die Jahresurlaubskorrektur konnte nach dem Schreiben nicht gelesen werden."
 "erasure.kind.leave_request" = "Urlaubsantrag"
+"attendance.text.missing_holidays" = "Für {years} sind keine Feiertage eingetragen. Prüfen Sie die Urlaubstage."
+"attendance.field.carried" = "Übertragene Tage"
+"attendance.text.check_carry" = "In älteren Einträgen können Resturlaubstage aus dem Vorjahr fehlen. Die Leitung kann die korrigierte Gesamtsumme eintragen."
