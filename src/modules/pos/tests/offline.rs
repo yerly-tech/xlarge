@@ -745,3 +745,44 @@ async fn review_day_shows_its_late_takings() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn review_a_lot_is_never_guessed_from_the_total() -> Result<()> {
+    let world = crate::rules::stocked("TRY", Some("LOT-1".into())).await?;
+    after_midnight(&world);
+    let batch = dated(&world, "lot", "2027-01-07T20:00:00Z");
+    assert_eq!(
+        offline::flush(&world.owner, batch)
+            .await
+            .expect_err("needs a lot")
+            .code,
+        "stock.lot_required"
+    );
+    assert_eq!(on_the_shelf(&world.handle).await?, d("5"));
+    assert_eq!(completed(&world).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_sold_out_stock_leaves_the_queue_retryable() -> Result<()> {
+    let world = ready().await?;
+    after_midnight(&world);
+    flush(&world.owner, &world.till, &[queued("last", "4")]).await?;
+    let batch = dated(&world, "retry", "2027-01-07T20:00:00Z");
+    assert_eq!(
+        offline::flush(&world.owner, batch.clone())
+            .await
+            .expect_err("empty")
+            .code,
+        "stock.would_go_negative"
+    );
+    assert_eq!(completed(&world).await?, 1);
+    assert_eq!(on_the_shelf(&world.handle).await?, Decimal::ZERO);
+    stock_up(&world, "2").await?;
+    for _ in 0..2 {
+        offline::flush(&world.owner, batch.clone()).await?;
+    }
+    assert_eq!(completed(&world).await?, 2);
+    assert_eq!(on_the_shelf(&world.handle).await?, Decimal::ZERO);
+    Ok(())
+}
