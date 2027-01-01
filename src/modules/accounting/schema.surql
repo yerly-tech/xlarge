@@ -910,9 +910,18 @@ DEFINE EVENT OVERWRITE posting_wait_resolved ON TABLE posting_wait
             WHERE company = $company AND code IN ['accounting.alert.waits', 'accounting.alert.more_waits']
                 AND $before.document IN params.active) {
             LET $remaining = array::filter($notice.pending, |$doc| $doc != $before.document);
-            UPDATE $notice.id SET params.active = $remaining, about = $remaining[0],
-                rule = IF array::len($remaining) = 0 THEN NONE ELSE rule END,
-                read_at = IF array::len($remaining) = 0 THEN read_at ?? time::now() ELSE read_at END;
+            LET $count = array::len($remaining);
+            IF $count = 0 {
+                UPDATE $notice.id SET read_at = read_at ?? time::now(), rule = NONE, params.active = [];
+            } ELSE {
+                LET $items = (SELECT VALUE string::concat(reference, ' (', string::slice(day, 0, 7), ')')
+                    FROM posting_wait WHERE company = $before.company AND document IN $remaining
+                    ORDER BY day, document LIMIT 10);
+                UPDATE $notice.id SET params.active = $remaining, about = $remaining[0],
+                    params.items = array::join($items, ', '),
+                    params.more = IF $count > 10 THEN $count - 10 ELSE 0 END,
+                    code = IF $count > 10 THEN 'accounting.alert.more_waits' ELSE 'accounting.alert.waits' END;
+            };
         };
         -- Release individual notices created by earlier versions too.
         LET $key = string::concat('accounting.wait:', record::id($before.company), ':', $before.document);

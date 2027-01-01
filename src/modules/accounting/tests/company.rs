@@ -1145,3 +1145,28 @@ async fn what_waits_for_the_books_is_its_own_company_s_to_see_and_post() -> Resu
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_partial_wait_release() -> Result<()> {
+    let world = ready().await?;
+    let handle = &world.handle;
+    xlarge_module_currency::migrate(handle).await?;
+    xlarge_module_currency::actions::seed(handle).await?;
+    xlarge_module_invoice::migrate(handle).await?;
+    posting::seed(handle).await?;
+    handle.conn().query("CREATE type::record('fiscal_period','2026-12') SET state='closed';
+        FOR $code IN ['Desk','Van'] {
+            CREATE type::record('posting_wait',$code) SET reference=$code, day='2026-12-31', amount=10dec,
+            company=company:the, document=string::concat('fixed_asset:', $code, ':2026-12');
+        }").await?.check()?;
+    assert_eq!(check::check(&world.ctx).await?.errors, 2);
+    handle
+        .conn()
+        .query("DELETE posting_wait:Desk WHERE company=company:the")
+        .await?
+        .check()?;
+    assert_eq!(check::check(&world.ctx).await?.errors, 1);
+    let items:Vec<String>=handle.conn().query("SELECT VALUE params.items FROM notification WHERE company='the' AND code='accounting.alert.waits' AND read_at=NONE").await?.take(0)?;
+    assert_eq!(items, ["Van (2026-12)"]);
+    Ok(())
+}
