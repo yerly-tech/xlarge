@@ -519,9 +519,10 @@
 "stock.warehouse_name" = "Depo"
 
 "stock.field.moved_on" = "Hareket tarihi (boş bırakırsanız bugün)"
-"stock.bad_movement_day" = "Bugün veya daha önceki bir tarihi seçin. Ay açık olmalı. Örneğin {day} tarihini kullanabilirsiniz."
-"stock.negative_on_day" = "{day} tarihinde {sku} için yeterli stok yoktu."
-"stock.closed_movement_day" = "Bu ay kapandı. Açık bir aydan bugünü veya daha önceki bir günü seçin."
+"stock.bad_movement_day" = "Bugünü seçebilir ya da açık bir aydan geçmiş bir tarih girebilirsiniz. {day} açık bir aya denk geliyor."
+"stock.negative_on_day" = "{day} tarihinde {sku} için yeterli stok yoktu. Şu anda {place} rafında bulabilirsiniz."
+"stock.no_stock_now" = "Şu anda gönderebileceğiniz {sku} yok."
+"stock.closed_movement_day" = "Bu ay kapandı. Bugünü seçin ya da geçmiş bir tarih için ayı yeniden açın."
 "stock.check_count" = "{count} sayımı daha sonra kapandı. {sku} için bu hareketin sayıma yansıyıp yansımadığını kontrol edin. Stok hâlâ değişecekse tekrar kaydedin."
 "stock.count_approval_day" = "Sayımın yapıldığı ay kapandı. Bekleyen farklar onaylandıkları gün kayda geçecek."
 "stock.transfer_day" = "Transferler yapıldıkları gün kayda geçer. Tarih girmeyin."

@@ -538,7 +538,9 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
                 });
             IF $history.bad != NONE {
                 THROW '{"code":"stock.negative_on_day","field":"movedOn","params":{"sku":"'
-                    + fn::json_text($product.sku) + '","day":"' + $history.bad + '"}}'
+                    + fn::json_text($product.sku) + '","day":"' + $history.bad
+                    + '","place":"' + fn::json_text($after.location.code)
+                    + ' (' + <string>($balance - $after.qty) + ')"}}'
             };
         };
 

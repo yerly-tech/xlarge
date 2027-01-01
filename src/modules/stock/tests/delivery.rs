@@ -2725,6 +2725,7 @@ async fn goods_day_shortage_today_names_the_day_and_product() -> Result<()> {
     assert_eq!(err.code, "stock.negative_on_day");
     assert!(format!("{err:?}").contains("ACID"));
     assert!(format!("{err:?}").contains("2026-10-02"));
+    assert!(err.params["place"].contains("STOCK"));
     Ok(())
 }
 
@@ -2801,35 +2802,7 @@ async fn goods_day_partial_hold() -> Result<()> {
 #[tokio::test]
 async fn goods_day_two_shippers() -> Result<()> {
     let world = with_lot_c("2026-12-01", "2").await?;
-    xlarge_module_stock::actions::add_location(
-        &world.handle,
-        NewLocation {
-            code: "FAR".into(),
-            name: "Far".into(),
-            kind: "internal".into(),
-            issues_to_work: false,
-            parent: Some("STOCK".into()),
-        },
-    )
-    .await?;
-    xlarge_module_stock::actions::move_stock(
-        &world.handle,
-        &world.keeper,
-        "transfer",
-        Moving {
-            sku: "ACID".into(),
-            lot: Some("B".into()),
-            from: "STOCK".into(),
-            to: "FAR".into(),
-            qty: d("3"),
-            unit: None,
-            value: None,
-            reference: None,
-        },
-        "2026-10-02",
-    )
-    .await?;
-
+    move_b_to_far(&world).await?;
     let a = an_order(&world, "6").await?;
     let b = an_order(&world, "8").await?;
     reserve(&world, &a.row.id).await?;
@@ -2936,5 +2909,53 @@ async fn goods_day_night_repairs_daily_totals() -> Result<()> {
     }
     let logged:Vec<String>=h.conn().query("SELECT VALUE after.sku FROM audit WHERE action='stock.rebuilt_days' AND after.company='the'").await?.take(0)?;
     assert_eq!(logged, ["ACID"]);
+    Ok(())
+}
+
+async fn move_b_to_far(world: &World) -> Result<()> {
+    xlarge_module_stock::actions::add_location(
+        &world.handle,
+        NewLocation {
+            code: "FAR".into(),
+            name: "Far".into(),
+            kind: "internal".into(),
+            issues_to_work: false,
+            parent: Some("STOCK".into()),
+        },
+    )
+    .await?;
+    xlarge_module_stock::actions::move_stock(
+        &world.handle,
+        &world.keeper,
+        "transfer",
+        Moving {
+            sku: "ACID".into(),
+            lot: Some("B".into()),
+            from: "STOCK".into(),
+            to: "FAR".into(),
+            qty: d("3"),
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-10-02",
+    )
+    .await?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_moved_batch_names_current_shelf() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "2").await?;
+    move_b_to_far(&world).await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let err=registry.call(&world.ctx,"stock.ship_line",serde_json::json!({
+        "line":order.lines[0].row.id,"lot":"B","from":"STOCK","qty":"2","movedOn":"2026-10-01"
+    })).await.expect_err("the batch moved to another shelf");
+    assert_eq!(err.params["sku"], "ACID");
+    assert!(err.params["place"].contains("FAR"));
     Ok(())
 }

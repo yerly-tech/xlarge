@@ -527,9 +527,10 @@
 "stock.warehouse_name" = "Lager"
 
 "stock.field.moved_on" = "Bewegungsdatum (leer für heute)"
-"stock.bad_movement_day" = "Wählen Sie einen Tag bis heute in einem offenen Monat, etwa den {day}."
-"stock.negative_on_day" = "Am {day} war nicht genug von {sku} auf Lager."
-"stock.closed_movement_day" = "Der Monat ist abgeschlossen. Wählen Sie einen Tag bis heute in einem offenen Monat."
+"stock.bad_movement_day" = "Wählen Sie heute oder einen früheren Tag in einem offenen Monat. Der {day} liegt in einem offenen Monat."
+"stock.negative_on_day" = "Am {day} war nicht genug von {sku} auf Lager. Aktuell finden Sie den Bestand auf {place}."
+"stock.no_stock_now" = "Von {sku} ist derzeit nichts für den Versand verfügbar."
+"stock.closed_movement_day" = "Der Monat ist abgeschlossen. Wählen Sie heute oder öffnen Sie den Monat für ein früheres Datum erneut."
 "stock.check_count" = "Die Inventur {count} wurde später abgeschlossen. Prüfen Sie, ob diese Bewegung von {sku} schon erfasst ist. Speichern Sie nur erneut, wenn der Bestand noch geändert werden muss."
 "stock.count_approval_day" = "Der Monat der Inventur ist abgeschlossen. Offene Differenzen werden am Tag der Freigabe gebucht."
 "stock.transfer_day" = "Umlagerungen gelten am Tag der Bewegung. Lassen Sie das Datum weg."

@@ -527,9 +527,10 @@
 "stock.warehouse_name" = "Warehouse"
 
 "stock.field.moved_on" = "Movement date (blank for today)"
-"stock.bad_movement_day" = "Choose a day in an open month up to today, for example {day}."
-"stock.negative_on_day" = "There was not enough {sku} on {day}."
-"stock.closed_movement_day" = "That month has closed. Choose a day in an open month up to today."
+"stock.bad_movement_day" = "Choose today or a past day in an open month. {day} falls in an open month."
+"stock.negative_on_day" = "There was not enough {sku} on {day}. You can now find it at {place}."
+"stock.no_stock_now" = "There is no {sku} available to ship now."
+"stock.closed_movement_day" = "That month has closed. Choose today or reopen the month for a past date."
 "stock.check_count" = "Count {count} closed later. Check whether it already included this movement of {sku}. Submit again only if the stock still needs changing."
 "stock.count_approval_day" = "The month of the count is closed. Pending differences will be posted on the day of approval."
 "stock.transfer_day" = "Transfers use the day the goods move. Leave the date out."

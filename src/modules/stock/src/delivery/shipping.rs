@@ -313,6 +313,18 @@ async fn ship_on(
     {
         return Err(reason.on_field("order"));
     }
+    if order.state == "confirmed"
+        && picks.is_empty()
+        && check_count.is_some()
+        && let Some(sku) = states
+            .iter()
+            .find(|s| s.to_ship > Decimal::ZERO)
+            .and_then(|s| s.sku.as_ref())
+    {
+        return Err(AppError::new("stock.no_stock_now")
+            .with("sku", sku)
+            .on_field("movedOn"));
+    }
     ship(ctx, day, check_count, &order, picks, weight_kg, parcels).await
 }
 
@@ -350,7 +362,7 @@ async fn ship_line_on(
         .filter(|lot| !lot.is_empty());
     let shelf_variant =
         crate::actions::receipt_variant(handle, product, line.variant.as_deref()).await?;
-    let found = on_shelves(
+    let shelves = on_shelves(
         handle,
         product,
         None,
@@ -358,10 +370,31 @@ async fn ship_line_on(
         &order.company,
         &mut None,
     )
-    .await?
-    .into_iter()
-    .find(|shelf| shelf.place.eq_ignore_ascii_case(&from) && shelf.lot.as_deref() == lot)
-    .ok_or_else(|| AppError::not_found("stock.not_on_that_shelf").on_field("from"))?;
+    .await?;
+    let found = shelves
+        .iter()
+        .find(|shelf| shelf.place.eq_ignore_ascii_case(&from) && shelf.lot.as_deref() == lot);
+    let today = ctx.today().to_string();
+    if day != today && found.is_none_or(|p| p.qty < input.qty) {
+        let places = shelves
+            .iter()
+            .filter(|shelf| shelf.lot.as_deref() == lot)
+            .map(|shelf| format!("{} ({})", shelf.place, shelf.qty.normalize()))
+            .collect::<Vec<_>>();
+        let code = if places.is_empty() {
+            "stock.no_stock_now"
+        } else {
+            "stock.negative_on_day"
+        };
+        return Err(AppError::new(code)
+            .with("sku", sku)
+            .with("day", &today)
+            .with("place", places.join(", "))
+            .on_field("movedOn"));
+    }
+    let found = found
+        .cloned()
+        .ok_or_else(|| AppError::not_found("stock.not_on_that_shelf").on_field("from"))?;
     if let Some(lot) = lot {
         crate::published::check_batch_removal(handle, sku, lot, day).await?;
     }
@@ -372,7 +405,6 @@ async fn ship_line_on(
         qty: input.qty,
         ..found
     };
-    let today = ctx.today().to_string();
     ship(ctx, day, check_count, &order, vec![pick], None, None)
         .await
         .map_err(|err| {
@@ -385,6 +417,14 @@ async fn ship_line_on(
                 AppError::new("stock.negative_on_day")
                     .with("sku", sku)
                     .with("day", today)
+                    .with(
+                        "place",
+                        format!(
+                            "{} ({})",
+                            from,
+                            err.params.get("available").map_or("0", String::as_str)
+                        ),
+                    )
                     .on_field("movedOn")
             } else {
                 err
