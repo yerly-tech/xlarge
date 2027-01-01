@@ -119,7 +119,7 @@ impl Transmission {
         let mut candidate = self.corrected(sold);
         if let Ok(at) = candidate {
             let day = LocalDay::of(at, ctx.timezone()).date.to_string();
-            let closed: bool = ctx
+            let closed: Option<bool> = ctx
                 .handle()
                 .conn()
                 .query("RETURN fn::books_closed_between($day, $today)")
@@ -127,7 +127,7 @@ impl Transmission {
                 .bind(("today", ctx.today().date.to_string()))
                 .await?
                 .take(0)?;
-            if closed {
+            if closed == Some(true) {
                 candidate = Err("closed");
             }
         }
