@@ -2140,3 +2140,66 @@ async fn withdrawing_every_row_releases_the_file() -> Result<()> {
     assert_ne!(id_of(&start().await?), id);
     Ok(())
 }
+
+/// Giving the load up does not keep the file either, before or after the last
+/// row was withdrawn. While one row still waits, it does.
+#[tokio::test]
+async fn a_load_given_up_and_withdrawn_releases_the_file() -> Result<()> {
+    for given_up_first in [false, true] {
+        let world = World::new("acme").await?;
+        let manager = world.as_("manager").await?;
+        world.handle.conn().query("CREATE approval_policy SET subject='action:things.create', from_amount=0dec, steps=['manager']").await?.check()?;
+        let start = async || {
+            let file = world
+                .upload(&manager, "again.csv", "code,name\nW-1,One\nW-2,Two\n")
+                .await?;
+            world
+                .registry
+                .call(
+                    &manager,
+                    "imports.start",
+                    serde_json::json!({"file":file,"action":"things.create","partial":true}),
+                )
+                .await
+        };
+        let id = id_of(&start().await?);
+        world.commit(&manager, &id).await?;
+        let steps: Vec<String> = world
+            .handle
+            .conn()
+            .query("SELECT VALUE record::id(id) FROM approval_step ORDER BY id")
+            .await?
+            .take(0)?;
+        assert_eq!(steps.len(), 2);
+        let cancel = async || {
+            world
+                .registry
+                .call(&manager, "imports.cancel", serde_json::json!({"id":id}))
+                .await
+        };
+        if given_up_first {
+            cancel().await?;
+        }
+        for step in &steps {
+            let held = start().await.expect_err("a row still waits");
+            assert_eq!(held.code, "imports.already_loaded");
+            world
+                .registry
+                .call(
+                    &manager,
+                    "approvals.decide",
+                    serde_json::json!({"step":step,"decision":"rejected"}),
+                )
+                .await?;
+        }
+        if !given_up_first {
+            cancel().await?;
+        }
+        assert_ne!(
+            id_of(&start().await?),
+            id,
+            "given up first: {given_up_first}"
+        );
+    }
+    Ok(())
+}

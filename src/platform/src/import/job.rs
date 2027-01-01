@@ -470,8 +470,9 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
             return Err(already_loaded(handle, &holder).await?);
         }
         let previous = job(handle, &holder).await?;
-        if previous.cancelled
-            || previous.waiting + previous.done + previous.unknown + previous.awaiting_approval > 0
+        // Given up or not: a load every row of which was refused or withdrawn
+        // made nothing, whichever came first.
+        if previous.waiting + previous.done + previous.unknown + previous.awaiting_approval > 0
             || previous.failed == 0
         {
             return Err(already_loaded(handle, &holder).await?);
