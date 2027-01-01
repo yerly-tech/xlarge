@@ -932,3 +932,19 @@ async fn an_empty_draft_keeps_its_receipt_in_review() -> Result<()> {
     assert!(list[0].apply_id.is_none());
     Ok(())
 }
+
+#[tokio::test]
+async fn a_replacement_and_the_final_bill_leave_only_the_unpaid_sale() -> Result<()> {
+    let a = booked_part().await?;
+    let bill = a.invoice().await?.row.id;
+    engine::refund(&a.ctx, &a.id, 600).await?;
+    a.ctx.handle().guarded("CREATE payment_transaction:replacement SET provider='transfer',document_kind='order',document_id=$order,link='replacement',amount_kurus=1800,currency='TRY'")
+        .bind("order",&a.order).run().await?;
+    engine::confirm(&a.ctx, "replacement").await?;
+    let final_bill = invoices::from_order(&a.ctx, &a.order).await?;
+    // Both issued advances are deducted. The first still has six open.
+    let original = invoices::get(a.ctx.handle(), &bill).await?;
+    assert_eq!(original.open, d("6"));
+    assert_eq!(final_bill.gross + original.open, d("84"));
+    Ok(())
+}
