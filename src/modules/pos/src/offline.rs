@@ -122,9 +122,8 @@ impl Transmission {
             let closed: Option<bool> = ctx
                 .handle()
                 .conn()
-                .query("RETURN fn::books_closed_between($day, $today)")
-                .bind(("day", day))
-                .bind(("today", ctx.today().date.to_string()))
+                .query(format!("RETURN {}", xlarge_platform::books::MONTH_CLOSED))
+                .bind(("period_day", day))
                 .await?
                 .take(0)?;
             if closed == Some(true) {

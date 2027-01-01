@@ -1,5 +1,5 @@
 use rust_decimal::Decimal;
-use xlarge_platform::books;
+use xlarge_platform::books::{self, MONTH_CLOSED};
 use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -106,7 +106,7 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
             let fallback = series::taking(SERIES, &current, "fallback")?;
             let original = series::taking(SERIES, &period, "original")?;
             take = format!(
-                "LET $code = IF fn::books_closed_between($day, $today) {{
+                "LET $code = IF {MONTH_CLOSED} {{
                 {fallback} $fallback
             }} ELSE {{ {original} $original }};"
             );
@@ -146,8 +146,7 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
              }};
              RETURN $code;"
         ))
-        .bind("day", &now.row.booked_on)
-        .bind("today", ctx.today().date.to_string())
+        .bind("period_day", &now.row.booked_on)
         .bind("by_link", already_paid)
         .bind("id", &paying.id)
         .bind("version", paying.version)
@@ -211,7 +210,7 @@ pub(crate) async fn finish_sale(ctx: &Ctx, now: &Sale) -> Result<Sale> {
     // A close between numbering and handover rolls back the entire
     // handover. Retry once on the current day, keeping the issued number.
     let result = match hand_over(ctx, now, false).await {
-        Err(err) if err.code == "stock.closed_movement_day" && now.row.booked_at.is_some() => {
+        Err(err) if err.code == "pos.date.closed" && now.row.booked_at.is_some() => {
             hand_over(ctx, now, true).await
         }
         result => result,
@@ -370,8 +369,8 @@ async fn hand_over(ctx: &Ctx, now: &Sale, fallback: bool) -> Result<()> {
     // into the supplement. Late pay links keep their next-session rule.
     let mut write = handle
         .guarded(format!(
-            "IF $offline AND $today != $current AND fn::books_closed_between($today, $current) {{
-                 THROW '{{\"code\":\"stock.closed_movement_day\"}}'
+            "IF $offline AND $today != $current AND {MONTH_CLOSED} {{
+                 THROW '{{\"code\":\"pos.date.closed\"}}'
              }};
              LET $own = (UPDATE type::record('pos_session', $rung_in) SET version += 1
                  WHERE state = 'open'{READ_AND} RETURN VALUE id);

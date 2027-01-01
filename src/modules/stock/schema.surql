@@ -235,9 +235,6 @@ DEFINE FIELD OVERWRITE unit ON stock_move TYPE option<record<uom>> READONLY;
 -- move, and watched it drift. Here a wrong price is undone by a reversing move
 -- carrying a negative value, and the average moves back by itself. The guard
 -- below refuses the other sign: money against its quantity.
--- The entry that consumed this cost, for subsequent corrections.
-DEFINE FIELD OVERWRITE books_partner ON stock_move TYPE option<string> READONLY;
-DEFINE FIELD OVERWRITE books_kind ON stock_move TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE value ON stock_move TYPE option<decimal>;
 
 DEFINE FIELD OVERWRITE reason ON stock_move TYPE string
@@ -689,7 +686,6 @@ DEFINE FIELD OVERWRITE company ON stock_cost TYPE record<company>
 DEFINE FIELD OVERWRITE product ON stock_cost TYPE record<product>;
 DEFINE FIELD OVERWRITE variant ON stock_cost TYPE option<record<product_variant>>;
 -- What is on every shelf of this company, and what it is worth.
-DEFINE FIELD OVERWRITE last_day ON stock_cost TYPE option<string>;
 DEFINE FIELD OVERWRITE qty ON stock_cost TYPE decimal;
 DEFINE FIELD OVERWRITE value ON stock_cost TYPE decimal;
 -- What went onto a shelf while there was no average to put it in at: a count
@@ -726,17 +722,11 @@ DEFINE FIELD OVERWRITE average ON stock_move_cost TYPE option<decimal> READONLY;
 DEFINE FIELD OVERWRITE unvalued ON stock_move_cost TYPE decimal READONLY;
 DEFINE FIELD OVERWRITE at ON stock_move_cost TYPE datetime READONLY;
 DEFINE FIELD OVERWRITE moved_on ON stock_move_cost TYPE option<string> READONLY;
-DEFINE FIELD OVERWRITE revised_by ON stock_move_cost TYPE option<record<stock_move>> READONLY;
-DEFINE FIELD OVERWRITE previous_value ON stock_move_cost TYPE option<decimal> READONLY;
-DEFINE INDEX OVERWRITE stock_move_cost_revision ON stock_move_cost FIELDS revised_by;
 DEFINE INDEX OVERWRITE stock_move_cost_move ON stock_move_cost FIELDS move UNIQUE;
 DEFINE INDEX OVERWRITE stock_move_cost_product ON stock_move_cost FIELDS product, at;
 DEFINE INDEX OVERWRITE stock_move_cost_reference ON stock_move_cost FIELDS reference;
 DEFINE EVENT OVERWRITE stock_move_cost_is_written_once ON TABLE stock_move_cost
-    WHEN $event = "UPDATE" OR ($event = "DELETE" AND !record::exists(stock_rebuild:cost)
-        AND !record::exists(type::record('stock_rebuild', type::record('stock_cost',
-            IF ($before.company ?? company:the) = company:the THEN record::id($before.variant ?? $before.product)
-            ELSE record::id($before.variant ?? $before.product) + ':' + record::id($before.company) END))))
+    WHEN $event = "UPDATE" OR ($event = "DELETE" AND !record::exists(stock_rebuild:cost))
     THEN { THROW '{"code":"stock.cost_is_derived"}' };
 
 -- One line at a shelf, costed: the running row moved and the line's cost
@@ -751,57 +741,7 @@ DEFINE EVENT OVERWRITE stock_move_cost_is_written_once ON TABLE stock_move_cost
 DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
     WHEN $event = "CREATE" AND $after.location.kind = 'internal' AND $after.owner = NONE
     THEN {
-        LET $new = $after;
-        LET $key = record::id($new.variant ?? $new.product);
-        LET $running = type::record('stock_cost', IF $new.company = company:the THEN $key
-            ELSE $key + ':' + record::id($new.company) END);
-        -- Older workspaces learn the watermark once, on first use.
-        LET $last_day = IF $running.last_day = NONE AND $running.qty != NONE THEN
-            (SELECT VALUE moved_on FROM stock_move_cost WHERE product = $new.product
-              AND variant = $new.variant AND (company ?? company:the) = $new.company
-              ORDER BY moved_on DESC LIMIT 1)[0]
-            ELSE $running.last_day END;
-        LET $replay = $new.moved_on != NONE AND $last_day != NONE AND $new.moved_on < $last_day;
-        LET $later = IF $replay THEN
-            (SELECT * FROM stock_move WHERE product = $new.product AND variant = $new.variant
-                AND company = $new.company AND location.kind = 'internal' AND owner = NONE
-                AND moved_on > $new.moved_on ORDER BY moved_on, at, id)
-            ELSE [] END;
-        LET $ordered = IF $replay THEN {
-            LET $prior = (SELECT * FROM stock_move_cost WHERE product = $new.product
-                AND variant = $new.variant AND (company ?? company:the) = $new.company
-                AND (moved_on = NONE OR moved_on <= $new.moved_on)
-                ORDER BY moved_on DESC, at DESC, move DESC LIMIT 1)[0];
-            UPDATE type::record('stock_cost', record::id($running)) SET
-                qty = $prior.on_hand_qty ?? 0dec, value = $prior.on_hand_value ?? 0dec,
-                unvalued = $prior.unvalued ?? 0dec;
-            CREATE type::record('stock_rebuild', $running);
-            -- Start just after the opening snapshot. A bill or landed
-            -- charge already carried by that row must not be added again.
-            LET $start = [$prior.moved_on ?? '', $prior.at];
-            LET $shares = SELECT day AS moved_on, at, value AS added, id FROM stock_value_share
-                WHERE product = $new.product AND variant = $new.variant
-                  AND (company ?? company:the) = $new.company
-                  AND [day, at] > $start AND value != 0dec;
-            LET $landed = IF $new.variant = NONE THEN
-                (SELECT landed.day AS moved_on, landed.posted_at AS at, id,
-                    <decimal>amount / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS added
-                 FROM stock_landed_cost_line WHERE product = $new.product
-                    AND (landed.company ?? company:the) = $new.company AND landed.state = 'posted'
-                    AND [landed.day, landed.posted_at] > $start)
-                ELSE [] END;
-            LET $events = array::concat([$new], $later, $shares, $landed);
-            array::sort($events.map(|$e| [$e.moved_on, $e.at, $e.id, $e]))
-                .map(|$item| $item[3]);
-        } ELSE [$new] END;
-        FOR $m IN $ordered {
-            IF $replay AND fn::books_closed($m.moved_on) {
-                THROW '{"code":"stock.closed_movement_day","field":"movedOn"}'
-            };
-            IF $m.added != NONE {
-                UPDATE type::record('stock_cost', record::id($running))
-                    SET value += $m.added, last_day = $m.moved_on;
-            } ELSE {
+        LET $m = $after;
         -- a line costed: begin
         LET $company = $m.company ?? type::record('company', 'the');
         LET $cost_key = record::id($m.variant ?? $m.product);
@@ -824,12 +764,8 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
                              ELSE ($c.unvalued ?? 0dec) + $unpriced END;
         UPSERT type::record('stock_cost', $stored_cost_key)
         SET company = $company, product = $m.product, variant = $m.variant,
-            qty = $nq, value = $nv, unvalued = $left_unpriced,
-            last_day = $m.moved_on ?? $c.last_day;
+            qty = $nq, value = $nv, unvalued = $left_unpriced;
         LET $move_id = $m.id;
-        LET $old = IF $replay = true AND $m.id != $new.id THEN
-            (SELECT VALUE value FROM stock_move_cost WHERE move = $move_id AND company = $company)[0]
-            ELSE NONE END;
         FOR $row IN (SELECT VALUE id FROM stock_move_cost WHERE move = $move_id) {
             DELETE type::record('stock_move_cost', record::id($row));
         };
@@ -840,14 +776,8 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
             on_hand_qty = $nq, on_hand_value = $nv, unvalued = $left_unpriced,
             average = IF $nq > $left_unpriced THEN $nv / $nq
                       ELSE IF $nq <= 0dec THEN $average ELSE NONE END,
-            revised_by = IF $old != NONE AND $old != $moved THEN $new.id ELSE NONE END,
-            previous_value = $old, at = $m.at, moved_on = $m.moved_on;
+            at = $m.at, moved_on = $m.moved_on;
         -- a line costed: end
-            };
-        };
-        IF $replay {
-            DELETE type::record('stock_rebuild', $running);
-        };
     };
 
 -- ───────────────────────── a lot's life ──────────────────────────────
@@ -1898,7 +1828,7 @@ FOR $m IN (SELECT * FROM stock_move
              AND ($rebuild_company_cost = true OR
                   { LET $move = $this.id;
                     count(SELECT VALUE id FROM stock_move_cost WHERE move = $move) = 0 })
-           ORDER BY moved_on, at, id) {
+           ORDER BY at, id) {
         -- a line costed: begin
         LET $company = $m.company ?? type::record('company', 'the');
         LET $cost_key = record::id($m.variant ?? $m.product);
@@ -1921,12 +1851,8 @@ FOR $m IN (SELECT * FROM stock_move
                              ELSE ($c.unvalued ?? 0dec) + $unpriced END;
         UPSERT type::record('stock_cost', $stored_cost_key)
         SET company = $company, product = $m.product, variant = $m.variant,
-            qty = $nq, value = $nv, unvalued = $left_unpriced,
-            last_day = $m.moved_on ?? $c.last_day;
+            qty = $nq, value = $nv, unvalued = $left_unpriced;
         LET $move_id = $m.id;
-        LET $old = IF $replay = true AND $m.id != $new.id THEN
-            (SELECT VALUE value FROM stock_move_cost WHERE move = $move_id AND company = $company)[0]
-            ELSE NONE END;
         FOR $row IN (SELECT VALUE id FROM stock_move_cost WHERE move = $move_id) {
             DELETE type::record('stock_move_cost', record::id($row));
         };
@@ -1937,8 +1863,7 @@ FOR $m IN (SELECT * FROM stock_move
             on_hand_qty = $nq, on_hand_value = $nv, unvalued = $left_unpriced,
             average = IF $nq > $left_unpriced THEN $nv / $nq
                       ELSE IF $nq <= 0dec THEN $average ELSE NONE END,
-            revised_by = IF $old != NONE AND $old != $moved THEN $new.id ELSE NONE END,
-            previous_value = $old, at = $m.at, moved_on = $m.moved_on;
+            at = $m.at, moved_on = $m.moved_on;
         -- a line costed: end
 };
 

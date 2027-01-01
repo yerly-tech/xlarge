@@ -3452,23 +3452,6 @@ DEFINE EVENT OVERWRITE proposals_are_kept ON TABLE proposal
     WHEN $event = "DELETE"
     THEN { THROW '{"code":"agents.proposal_kept"}' };
 
--- A document and its approval can both ask the books about a workspace
--- month, even when accounting has never been enabled.
-DEFINE FUNCTION OVERWRITE fn::books_closed($day: string) -> bool {
-    LET $month = type::record('fiscal_period', string::slice($day, 0, 7));
-    RETURN IF record::exists($month) THEN $month.state = 'closed' ELSE false END;
-};
-
--- An opening balance carries through months with no movements, too.
-DEFINE FUNCTION OVERWRITE fn::books_closed_between($day: string, $today: string) -> bool {
-    LET $first = string::slice($day, 0, 7);
-    LET $last = string::slice($today, 0, 7);
-    IF $first = $last { RETURN fn::books_closed($day) };
-    IF !schema::table::exists('fiscal_period') { RETURN false };
-    RETURN array::len(SELECT VALUE id FROM fiscal_period WHERE state = 'closed'
-        AND record::id(id) >= $first AND record::id(id) <= $last LIMIT 1) > 0;
-};
-
 -- recompute
 -- A secret being set up was the account's until spec 080, shown to every
 -- sign-in of it: removed. Whoever was setting one up is shown a fresh one at

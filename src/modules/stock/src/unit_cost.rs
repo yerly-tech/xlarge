@@ -102,7 +102,7 @@ pub async fn moving_kurus_of(
                AND record::id(company ?? type::record('company', 'the')) = $company
                AND (variant = NONE OR variant = type::record('product_variant', $key)
                     OR record::id(variant) = $key){READ_AND}
-             ORDER BY moved_on DESC, at DESC, id DESC LIMIT 1;",
+             ORDER BY at DESC, id DESC LIMIT 1;",
         ))
         .bind(("product", product.to_string()))
         .bind(("key", key))
