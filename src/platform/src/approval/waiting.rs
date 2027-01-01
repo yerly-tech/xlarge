@@ -116,7 +116,7 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
         ELSE IF request.triggered_by = 'public' THEN 'approvals.visitor' ELSE NONE END AS visitor,
      (request.automated = NONE) AS legacy,
      IF request.automated = true AND request.triggered_by = $person
-        THEN fn::other_deciders(request, needs_role).map(|$one| fn::named($one))
+        THEN array::filter(fn::step_choices(request, id).person, |$one| record::id($one) != $person).map(|$one| fn::named($one))
         ELSE NONE END AS alternatives,
      request.created_at AS requested_at";
 
@@ -142,71 +142,14 @@ pub(super) fn of_their_companies(handle: &Handle, asked: &Waiting) -> bool {
 /// What makes a step this person's to decide right now. Bind `$every`, `$mine`
 /// and `$here` from [`companies_here`].
 ///
-/// **Only what they could decide**, which is four conditions and not one: the
-/// request belongs to a company of theirs ([`of_their_companies`]), the
-/// step is the current one of a request that is still pending, their role — or
-/// a role lent to them now, by somebody other than the asker (spec 025) — meets
-/// or exceeds what it asks for, and they are not the person who asked
-/// (`docs/invariants.md` 129). An inbox that listed anything else would be an
-/// inbox of things somebody presses and is refused for — and the refusal would
-/// be correct, which is the worst kind of screen.
-///
-/// The role filter is in the query rather than in Rust. The previous system
-/// selected the rows and filtered them afterwards, which is the same answer and
-/// a different amount of work travelling; it also meant the rule lived in two
-/// places, and the one in the inbox was the one that could quietly disagree.
-///
-/// **The current step is asked for per row, with `$parent`.** It used to be a
-/// `LET` holding one row per pending request and a `{ request, at } IN $current`
-/// membership test: that reads the whole table into an array and then searches
-/// the array once per row, which is quadratic, and a `LET` cannot go through
-/// `page::read` — so the list it belonged to could not page at all.
-/// `$parent.request` inside a sub-select **does** correlate with the row being
-/// filtered, against the comment that used to stand here saying it does not.
-/// But read there it reads the whole table on SurrealDB 3.3.4, so the row's
-/// fields are copied into parameters first, `{ LET $request = $this.request;
-/// … }` (spec 138).
-///
-/// `position = 0 OR` is not an optimisation somebody can take out. It says the
-/// same thing — an undecided step at position 0 is the lowest undecided
-/// position of its request, because there is nothing below 0 — and it is what
-/// keeps the sub-select from running for the one-step requests that are nearly
-/// all of them. Measured on surrealdb 3.2.4 (memory engine, the development machine), pending
-/// steps against the whole list, a page of fifty, and the dashboard's count:
-///
-/// | steps | old, whole | this, whole | this, a page | this, counted |
-/// |---|---|---|---|---|
-/// | 1,000 | 200 ms | 13 ms | 1.0 ms | 13 ms |
-/// | 2,000 | 764 ms | 27 ms | 1.1 ms | 26 ms |
-/// | 3,000 | 1,707 ms | 41 ms | 1.1 ms | 39 ms |
-///
-/// Without the short circuit the same sub-select costs 891 ms, 3.6 s and 8.0 s
-/// for the whole list: a per-row correlated read is only cheap while something
-/// keeps it from being per row.
+/// The schema selects the current step and checks every remaining role.
 const WAITING: &str = "decision = NONE
      AND request.state = 'pending'
-     AND type::record('app_user', $person) NOT IN fn::excluded_askers(request, needs_role)
      AND ($every = true
           OR (record::id(request.company ?? type::record('company', 'the')) IN $mine
               AND (string::starts_with(request.subject, 'action:') = false
                    OR record::id(request.company ?? type::record('company', 'the')) = $here)))
-     AND (fn::role_rank(needs_role)
-              <= fn::role_rank((SELECT * FROM type::record('app_user', $person))[0].role)
-          OR { LET $excluded = fn::excluded_askers($this.request, $this.needs_role);
-               LET $trigger = $this.request.triggered_by;
-               LET $needs_role = $this.needs_role;
-               LET $company = $this.request.company ?? type::record('company', 'the');
-               (SELECT VALUE id FROM approval_delegation
-                WHERE delegate = type::record('app_user', $person) AND ended_at = NONE
-                      AND starts_at <= time::now() AND ends_at > time::now()
-                      AND lender NOT IN $excluded AND record::id(lender) != $trigger
-                      AND lender.state NOT IN ['disabled', 'deleted']
-                      AND fn::in_company(lender, $company)
-                      AND fn::role_rank(lender.role) >= fn::role_rank($needs_role))[0] != NONE })
-     AND (position = 0
-          OR position = { LET $request = $this.request;
-                          (SELECT VALUE math::min(position) FROM approval_step
-                           WHERE request = $request AND decision = NONE GROUP ALL)[0] })";
+     AND type::record('app_user', $person) IN fn::step_choices(request, id).person";
 
 /// How many requests this person asked for that nobody has decided yet.
 pub async fn pending_asked_by(handle: &Handle, person: &str) -> Result<usize> {

@@ -1241,30 +1241,61 @@ DEFINE FUNCTION OVERWRITE fn::in_company($person: record<app_user>, $company: re
       ELSE { array::len((SELECT VALUE id FROM company)) <= 1 };
 };
 
--- A lender must be able to decide in person. Lending the initiator's
--- authority never supplies an independent decision.
-DEFINE FUNCTION OVERWRITE fn::held_steps($r: record<approval_request>) -> array {
-    RETURN array::concat(
-        (SELECT VALUE decided_by FROM approval_step WHERE request = $r AND decided_by != NONE),
-        (SELECT VALUE on_behalf_of FROM approval_step WHERE request = $r AND on_behalf_of != NONE));
+-- Roles are nested. At each rank there must be at least as many people
+-- at or above it as there are steps at or above it. A loan cannot add a
+-- person: the lender could sign in person and both signatures are spent.
+DEFINE FUNCTION OVERWRITE fn::can_finish($people: array, $needs: array, $spent: array) -> bool {
+    FOR $rank IN array::distinct($needs) {
+        IF array::len(array::filter($people, |$p| $p.rank >= $rank AND $p.id NOT IN $spent))
+            < array::len(array::filter($needs, |$n| $n >= $rank)) { RETURN false };
+    };
+    RETURN true;
 };
 
-DEFINE FUNCTION OVERWRITE fn::other_deciders($r: record<approval_request>, $role: string) -> array {
-    LET $company = $r.company ?? company:the;
-    LET $held = fn::held_steps($r);
-    LET $trigger = $r.triggered_by;
-    RETURN SELECT VALUE id FROM app_user
+-- Each choice consumes a person and, when needed, the authority lent
+-- to them. Keep the direct requester out even when no choice remains.
+DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $action: string,
+    $roles: array, $held: array, $direct: option<record<app_user>>, $behind: array) -> array {
+    LET $needs = $roles.map(|$role| fn::role_rank($role));
+    LET $later = array::slice($needs, 1);
+    LET $people = (SELECT id, fn::role_rank(role) AS rank, email FROM app_user
         WHERE state IN ['active', 'invited'] AND role != 'staff'
-          AND fn::role_rank(role) >= fn::role_rank($role)
-          AND record::id(id) != $trigger AND id NOT IN $held
-          AND fn::in_company(id, $company) ORDER BY email;
+          AND id != $direct AND id NOT IN $held AND fn::in_company(id, $company)
+        ORDER BY email);
+    LET $others = array::filter($people, |$p| $p.id NOT IN $behind);
+    LET $pool = IF fn::can_finish($others, $needs, []) THEN $others ELSE $people END;
+    LET $own = array::filter($pool, |$p| $p.rank >= $needs[0]);
+    LET $lower = array::filter($pool, |$p| $p.rank < $needs[0]);
+    LET $loans = (SELECT delegate AS person, lender, created_at FROM approval_delegation
+        WHERE delegate IN $lower.id AND lender IN $own.id AND lender NOT IN $behind
+          AND ended_at = NONE AND starts_at <= time::now() AND ends_at > time::now()
+        ORDER BY created_at);
+    LET $possible = array::concat($own.map(|$p| { person: $p.id }), $loans);
+    LET $safe = array::filter($possible, |$c| fn::can_finish($pool, $later, [$c.person, $c.lender]));
+    LET $independent = array::filter($safe, |$c| $c.person NOT IN $behind);
+    RETURN IF array::len($independent) > 0 THEN $independent ELSE $safe END;
 };
 
-DEFINE FUNCTION OVERWRITE fn::excluded_askers($r: record<approval_request>, $role: string) -> array {
+DEFINE FUNCTION OVERWRITE fn::held_steps($r: record<approval_request>, $step: record<approval_step>) -> array {
+    LET $done = (SELECT decided_by, on_behalf_of FROM approval_step
+        WHERE request = $r AND id != $step AND decided_by != NONE);
+    RETURN array::concat($done.decided_by, $done.on_behalf_of);
+};
+
+DEFINE FUNCTION OVERWRITE fn::behind($r: record<approval_request>) -> array {
     IF $r.automated = NONE { RETURN IF $r.on_delivery = true THEN [] ELSE [$r.requested_by] END };
-    IF $r.triggered_by = NONE { RETURN [] };
-    IF $r.automated AND array::len(fn::other_deciders($r, $role)) = 0 { RETURN [] };
-    RETURN [type::record('app_user', $r.triggered_by)];
+    RETURN IF $r.triggered_by = NONE THEN [] ELSE [type::record('app_user', $r.triggered_by)] END;
+};
+
+DEFINE FUNCTION OVERWRITE fn::step_choices($r: record<approval_request>, $step: record<approval_step>) -> array {
+    -- A decision event sees the row after the write. Include that step in
+    -- the work still to do and omit it from signatures already spent.
+    LET $open = (SELECT id, needs_role, position FROM approval_step
+        WHERE request = $r AND (decision = NONE OR id = $step) ORDER BY position);
+    IF $open[0].id != $step { RETURN [] };
+    LET $direct = IF $r.automated = true OR $r.on_delivery = true THEN NONE ELSE $r.requested_by END;
+    RETURN fn::approval_choices($r.company ?? company:the, $r.action, $open.needs_role,
+        fn::held_steps($r, $step), $direct, fn::behind($r));
 };
 
 -- The rule the previous system kept in one `if`, kept here instead.
@@ -1279,8 +1310,11 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
     THEN {
         -- Segregation of duties (docs/invariants.md 128). The asker cannot be
         -- the decider, whatever their role would otherwise allow.
-        LET $excluded = fn::excluded_askers($after.request, $after.needs_role);
-        IF $after.decided_by IN $excluded {
+        LET $behind = fn::behind($after.request);
+        LET $choices = fn::step_choices($after.request, $after.id);
+        LET $valid = array::filter($choices, |$c| $c.person = $after.decided_by
+            AND $c.lender = $after.on_behalf_of);
+        IF $after.decided_by IN $behind AND array::len($valid) = 0 {
             THROW '{"code":"approvals.asker_cannot_decide","field":"decidedBy","params":{"role":"'
                 + 'identity.role.' + $after.needs_role + '"}}'
         };
@@ -1307,7 +1341,7 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
             IF fn::role_rank($decider.role) >= fn::role_rank($after.needs_role) {
                 THROW '{"code":"approvals.no_lent_authority_needed","field":"onBehalfOf"}'
             };
-            IF $after.on_behalf_of IN $excluded OR record::id($after.on_behalf_of) = $after.request.triggered_by {
+            IF $after.on_behalf_of IN $behind {
                 THROW '{"code":"approvals.asker_cannot_decide","field":"onBehalfOf","params":{"role":"'
                     + 'identity.role.' + $after.needs_role + '"}}'
             };
@@ -1332,16 +1366,14 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
         };
         -- And nobody holds two steps of one request: not in person, not
         -- through what they lent.
-        LET $held = array::concat(
-            (SELECT VALUE decided_by FROM approval_step
-             WHERE request = $after.request AND id != $after.id AND decided_by != NONE),
-            (SELECT VALUE on_behalf_of FROM approval_step
-             WHERE request = $after.request AND id != $after.id AND on_behalf_of != NONE)
-        );
+        LET $held = fn::held_steps($after.request, $after.id);
         LET $mine = IF $after.on_behalf_of = NONE THEN [$after.decided_by]
                     ELSE [$after.decided_by, $after.on_behalf_of] END;
         IF array::len(array::intersect($held, $mine)) > 0 {
             THROW '{"code":"approvals.one_person_one_step","field":"decidedBy"}'
+        };
+        IF array::len($valid) = 0 {
+            THROW '{"code":"approvals.not_senior_enough","field":"decidedBy"}'
         };
     };
 

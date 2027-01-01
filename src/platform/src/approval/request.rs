@@ -3,12 +3,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use rust_decimal::Decimal;
 use surrealdb::types::SurrealValue;
 
-use super::policy::{applies, who_could_decide};
+use super::policy::applies;
 use super::{BULK, WRITE_REQUESTS, any_write, ask_in, gated_write, policy_for};
 use crate::context::Ctx;
 use crate::db::Handle;
 use crate::error::{AppError, Result};
-use crate::identity::{self, Role};
+use crate::identity;
 
 /// What a module is asking to have approved.
 #[derive(Debug, Clone)]
@@ -138,17 +138,24 @@ pub(super) async fn checked(
     } else {
         Some(asker.as_str())
     };
-    for (position, needs) in policy.steps.iter().enumerate() {
-        let needs: Role = needs.parse()?;
-        if who_could_decide(handle, needs, trigger, automated, &company)
-            .await?
-            .is_empty()
-        {
-            return Err(AppError::forbidden("approvals.nobody_could_decide_this")
-                .with("subject", asking.subject)
-                .with("step", position + 1)
-                .with("role", needs.as_str()));
-        }
+    let mut result = handle
+        .conn()
+        .query(
+            "RETURN array::len(fn::approval_choices(type::record('company', $company), $action,
+            $roles, [], IF $automated THEN NONE ELSE type::record('app_user', $asker) END, []))",
+        )
+        .bind(("company", company.clone()))
+        .bind(("action", asking.action.to_owned()))
+        .bind(("roles", policy.steps.clone()))
+        .bind(("automated", automated))
+        .bind(("asker", asker.clone()))
+        .await?;
+    let count: Option<usize> = result.take(0)?;
+    if count.unwrap_or_default() == 0 {
+        return Err(AppError::forbidden("approvals.nobody_could_decide_this")
+            .with("subject", asking.subject)
+            .with("step", policy.steps.len())
+            .with("role", policy.steps.last().cloned().unwrap_or_default()));
     }
 
     let steps: Vec<serde_json::Value> = policy

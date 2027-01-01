@@ -1096,8 +1096,10 @@ who triggered this request must stand aside, including through lent authority.
 A rule or script author may decide another person's trigger. Without an
 external trigger the rule author or script setup account stands behind it.
 A direct asker always needs somebody else. For a machine request, the
-initiator can decide only if nobody else in the company can decide this
-step. Check current roles and earlier decisions. Being away does not
+initiator may take a step only if no independent choice leaves enough
+people for every remaining role. Each person can sign once. A loan
+uses both the delegate and the lender. Refuse a request before queuing
+it if the company cannot fill all the steps. Being away does not
 remove authority. The initiator's card names the alternatives or explains
 the exception, which the step and decision history record as well.
 

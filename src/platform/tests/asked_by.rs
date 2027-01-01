@@ -1851,3 +1851,136 @@ async fn visitors_are_named_without_their_pass_or_subject() -> Result<()> {
     }
     Ok(())
 }
+
+/// The first name at each step presses yes. Every other name in that
+/// list must have the same choice, and nobody else may have it.
+#[tokio::test]
+async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
+    use xlarge_platform::event::{self, SubscriberDef};
+    #[derive(Clone, Copy)]
+    enum Source {
+        Receipt,
+    }
+    struct Case {
+        people: &'static [&'static str],
+        starter: &'static str,
+        source: Source,
+        roles: &'static [&'static str],
+        choices: &'static [&'static [&'static str]],
+    }
+    let receipt = Case {
+        people: &["manager", "owner"],
+        starter: "manager",
+        source: Source::Receipt,
+        roles: &["manager", "owner"],
+        choices: &[&["manager"], &["owner"]],
+    };
+    for case in [
+        Case {
+            people: &["owner"],
+            starter: "owner",
+            roles: &["manager"],
+            choices: &[&["owner"]],
+            ..receipt
+        },
+        receipt,
+    ] {
+        let clock = Clock::fixed("2026-09-19T10:00:00Z").unwrap();
+        let gates: &[&str] = &[];
+        let world = gated_on(Db::in_memory().await?.with_clock(clock), gates).await?;
+        let emails: Vec<_> = case
+            .people
+            .iter()
+            .map(|name| format!("{name}@example.com"))
+            .collect();
+        query(
+            &world,
+            &format!(
+                "UPDATE app_user SET state='disabled', version += 1 WHERE email NOT IN {};
+            UPDATE approval_policy SET version += 1, steps={} WHERE subject='things.adjustment'",
+                json!(emails),
+                json!(case.roles)
+            ),
+        )
+        .await?;
+        let mut people = Vec::new();
+        for name in case.people {
+            people.push((*name, world.as_(name).await?));
+        }
+        let person = |name: &str| &people.iter().find(|(who, _)| *who == name).unwrap().1;
+        let starter = person(case.starter);
+        match case.source {
+            Source::Receipt => {
+                event::publish(starter.handle(), "things.sent", json!({})).await?;
+                let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+                let subscribers = [SubscriberDef {
+                    name: "things.ask",
+                    event: "things.sent",
+                    summary: "Ask after delivery",
+                    handler: |ctx, _| {
+                        Box::pin(async move { adjusts(ctx, thing("receipt")).await.map(|_| ()) })
+                    },
+                }];
+                assert_eq!(
+                    event::drain(&machine, machine.handle(), &subscribers, "later")
+                        .await?
+                        .delivered,
+                    1
+                );
+            }
+        }
+        for choices in case.choices {
+            let mut allowed = Vec::new();
+            for (name, ctx) in &people {
+                if approval::waiting_for(ctx.handle(), ctx.actor()).await? == 1 {
+                    allowed.push(*name);
+                }
+            }
+            assert_eq!(allowed, *choices, "started by {}", case.starter);
+            let who = person(choices[0]);
+            let inbox = call(&world, who, "approvals.inbox", json!({})).await?;
+            let row = &inbox["rows"][0];
+            let exception = choices[0] == case.starter;
+            assert_eq!(
+                row["label"].as_str().unwrap().contains("Only you"),
+                exception
+            );
+            assert_eq!(yes_as(&world, who).await?["onlyDecider"], exception);
+        }
+        assert!(
+            read(
+                &world,
+                "SELECT id FROM approval_request WHERE state != 'approved'"
+            )
+            .await?
+            .is_empty()
+        );
+        assert_eq!(
+            made(&world, "receipt").await?[0],
+            case.choices.last().unwrap()[0]
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lone_owner_cannot_fill_two_steps() -> Result<()> {
+    let world = gated(&[]).await?;
+    query(
+        &world,
+        "UPDATE app_user SET state='disabled', version += 1 WHERE role != 'owner';
+        UPDATE approval_policy SET version += 1, steps=['manager','owner']",
+    )
+    .await?;
+    let owner = world.as_("owner").await?;
+    let error = adjusts(owner.as_script("receipt", vec![]), thing("receipt"))
+        .await
+        .expect_err("needs two people");
+    assert_eq!(error.code, "approvals.nobody_could_decide_this");
+    assert!(
+        read(&world, "SELECT id FROM approval_request")
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
