@@ -23,3 +23,5 @@ asks = ["Stoğum ne kadar ediyor?", "Belli bir gündeki stok değeri", "Deponun 
 - Yönetim özeti, dönem sonundaki değeri bir önceki dönemin sonuyla karşılaştırarak gösterir.
 
 Ortalama maliyet ve FIFO hesabında önce hareket tarihine, aynı gün içinde de kayıt sırasına bakılır. Maliyet farkı ayrı bir kayıtla düzeltilir.
+
+Geç girilen bir hareket, fatura ya da ek masraf, satılan veya kullanılan malın maliyetini değiştirebilir. Deftere ayrı kaydedilen farkı stok değerinin yanında görebilirsiniz. Kasada satılan mal o gün stokta yoksa maliyeti mal geldiğinde kayda geçer.

@@ -842,6 +842,9 @@ DEFINE FIELD OVERWRITE script_depth ON _outbox TYPE int DEFAULT 0;
 DEFINE FIELD OVERWRITE claimed_by ON _outbox TYPE option<string>;
 DEFINE FIELD OVERWRITE claimed_until ON _outbox TYPE option<datetime>;
 
+-- Corrections for movements that predate posting profiles look up
+-- the original event by its document key.
+DEFINE INDEX OVERWRITE outbox_document ON _outbox FIELDS payload.document;
 DEFINE INDEX OVERWRITE outbox_waiting ON _outbox FIELDS delivered_at, at;
 
 -- Folding a code so that two spellings of it are one code.

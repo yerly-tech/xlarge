@@ -2403,7 +2403,14 @@ async fn goods_day_later_delivery_has_one_separate_correction() -> Result<()> {
         amounts.iter().map(|a| d(a)).collect::<Vec<_>>(),
         [d("40"), d("20")]
     );
-    Ok(())
+    let total =
+        xlarge_module_stock::worth::totals(&handle, "2026-12-29".parse().expect("day"), "UTC")
+            .await?;
+    assert_eq!(
+        serde_json::to_value(total).expect("stock totals")["corrections"].as_str(),
+        Some("20")
+    );
+    super::rules::conserved(&handle, "2026-12-29", 300, 40, 0).await
 }
 
 #[tokio::test]

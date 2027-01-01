@@ -345,6 +345,7 @@
 "stock.title.overview" = "Lager"
 "stock.value.books_from" = "Die Bücher führen die Kosten der Ware ab dem Tag, an dem diese Version den Arbeitsbereich erreicht hat. Frühere Lieferungen und Wareneingänge werden nicht nachträglich gebucht: was damals in den Regalen lag, ist die Eröffnungsbuchung Ihres Steuerberaters. Inventurdifferenzen, Ausschuss und ohne Lieferanten von Hand erfasste Eingänge erreichen die Bücher noch nicht; sie warten auf die Antwort des Steuerberaters."
 "stock.nav.value" = "Lagerwert"
+"stock.metric.corrections" = "Kostenkorrekturen für abgegangene Ware"
 "stock.metric.value" = "Lagerwert zum gleitenden Durchschnitt"
 "stock.metric.fifo" = "Lagerwert, FIFO"
 "stock.metric.unvalued" = "Produkte mit Bestand ohne Preis"

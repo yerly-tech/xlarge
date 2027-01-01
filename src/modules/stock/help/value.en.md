@@ -23,3 +23,5 @@ The **Stock value** screen lists every product in stock on a day with what is on
 - The management overview shows the value at the end of its period against the end of the period before.
 
 The movement day comes first. Within a day, entry order decides the average and FIFO. A change to an earlier cost is posted separately.
+
+A late movement, bill or freight charge can change what sold or used goods cost. The stock value screen shows the difference posted separately. If a counter sale predates the stock it used, the missing units take their cost when they arrive.

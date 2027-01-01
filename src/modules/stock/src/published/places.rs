@@ -254,6 +254,10 @@ pub async fn production_moves(
     let mut take =
         super::receiving::outward_moves(handle, by, "issue", inputs, &place, day).await?;
     take.binds.push(("only_company", company.into()));
+    // Parts restored by an unbuild have no cost link to the product.
+    // Only a subsequent change in its consumption must be posted.
+    take.binds
+        .push(("unbuilding", matches!(kind, Production::Unbuild).into()));
     let mut rows = Vec::with_capacity(outputs.len());
     let mut batches = std::collections::HashMap::new();
     let mut lot = None;

@@ -291,8 +291,7 @@ pub const CORRECTIONS: &str = concat!(
             (SELECT VALUE payload FROM _outbox WHERE name = 'books.entry_due'
                 AND (payload.company ?? 'the') = $change.company
                 AND payload.day = $change.day
-                AND (payload.document = $change.original OR
-                    ($change.delivery != NONE AND payload.document = $change.delivery))
+                AND payload.document IN [$change.original, $change.delivery ?? $change.original]
                 LIMIT 1)[0] ELSE NONE END;
         LET $books_kind = $change.kind ?? $original.kind;
         IF $books_kind = NONE { CONTINUE };
@@ -310,6 +309,24 @@ pub const CORRECTIONS: &str = concat!(
     ";
     };"
 );
+
+/// Signed changes already sent to the books, including movements
+/// whose stock is now exhausted. Never add these to inventory again.
+pub async fn stock_corrections(
+    handle: &crate::db::Handle,
+    day: chrono::NaiveDate,
+) -> Result<Decimal> {
+    let (open, companies) = crate::company::bound(handle);
+    let mut response = handle.conn().query(
+        "SELECT VALUE type::decimal(payload.amount) FROM _outbox
+         WHERE payload.document >= 'stock_revision:' AND string::starts_with(payload.document, 'stock_revision:')
+           AND name = 'books.entry_due' AND payload.day <= $day
+           AND ($xl_open = true OR (payload.company ?? 'the') IN $xl_companies)"
+    ).bind(("day",day.to_string())).bind(("xl_open",open)).bind(("xl_companies",companies))
+        .await.map_err(AppError::from)?;
+    let changes: Vec<Decimal> = response.take(0).map_err(AppError::from)?;
+    Ok(changes.into_iter().sum())
+}
 
 /// How long before and after its moment a document's entry is looked for.
 const NEAR: chrono::Duration = chrono::Duration::minutes(10);

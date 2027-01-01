@@ -99,6 +99,17 @@ icon = "circle"
 accent = "rose"
 
 [[components]]
+id = "corrections"
+type = "Metric"
+parent = "root"
+when = "/total/corrected"
+value = "/total/corrections"
+label = "stock.metric.corrections"
+format = "money"
+icon = "layers"
+accent = "blue"
+
+[[components]]
 id = "worth"
 type = "Table"
 parent = "root"

@@ -345,6 +345,7 @@
 "stock.title.overview" = "Stock"
 "stock.value.books_from" = "The books hold what goods cost from the day this version reached the workspace. Deliveries and receipts before it are not posted after the fact: what was on the shelves then is the opening entry your accountant writes. Stocktake differences, scrap, and goods received by hand from no supplier do not reach the books yet; they wait for the accountant's answer."
 "stock.nav.value" = "Stock value"
+"stock.metric.corrections" = "Cost corrections for goods that left stock"
 "stock.metric.value" = "Stock value at the moving average"
 "stock.metric.fifo" = "Stock value, FIFO"
 "stock.metric.unvalued" = "Products with stock nothing was paid for"

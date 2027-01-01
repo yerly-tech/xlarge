@@ -53,7 +53,7 @@ pub fn definitions() -> Vec<EffectDef> {
             // approving transaction writes the platform's statement from
             // these binds when the kind is set and the cost is more than
             // nothing. An effect may not name the outbox itself.
-            body: "
+            body: concat!("
             LET $qty = type::decimal($input.qty);
             LET $lot = IF ($input.lot ?? NONE) = NONE THEN NONE
                        ELSE type::record('stock_lot', $input.lot) END;
@@ -119,25 +119,9 @@ pub fn definitions() -> Vec<EffectDef> {
                     product.sku AS sku, product.name AS name,
                     <string> math::abs(qty) AS qty, <string> math::abs(value) AS cost
                 FROM stock_move_cost WHERE move = $line;
-            LET $books_corrections = SELECT move.books_kind AS kind,
-                'stock_move:' + record::id(move) AS original,
-                IF move.books_kind = NONE AND reason = 'issue' AND reference != NONE THEN {
-                    LET $delivery_code = reference;
-                    LET $delivery_day = moved_on;
-                    (SELECT VALUE 'delivery:' + record::id(id) FROM stock_delivery
-                     WHERE code = $delivery_code AND (sales_order.company ?? company:the) = $move_company
-                     AND shipped_on = $delivery_day LIMIT 1)[0];
-                } ELSE NONE END AS delivery,
-                'stock_revision:' + record::id(revised_by) + ':' + record::id(move) AS document,
-                math::abs(value) - math::abs(previous_value) AS amount,
-                moved_on AS day, reference ?? product.sku AS reference, move.books_partner AS partner,
-                record::id(company) AS company,
-                [{product: record::id(product), sku: product.sku, name: product.name,
-                  qty: '0', cost: <string>(0dec - math::abs(previous_value))},
-                 {product: record::id(product), sku: product.sku, name: product.name,
-                  qty: '0', cost: <string>math::abs(value)}] AS lines
-                FROM stock_move_cost WHERE revised_by = $line AND company = $move_company;
-        ",
+            LET $trigger = $line;",
+                include_str!("corrections.surql")
+            ),
         },
         EffectDef {
             action: "stock.issue",

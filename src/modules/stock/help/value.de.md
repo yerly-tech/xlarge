@@ -23,3 +23,5 @@ Der Bildschirm **Lagerwert** listet jedes Produkt, das an einem Tag auf Lager is
 - Die Management-Übersicht zeigt den Wert am Ende ihres Zeitraums gegenüber dem Ende des Zeitraums davor.
 
 Für Durchschnitt und FIFO zählt zuerst der Bewegungstag, dann die Reihenfolge der Eingabe. Eine Kostenkorrektur wird separat gebucht.
+
+Nachträgliche Bewegungen, Rechnungen oder Bezugskosten können die Kosten verkaufter oder verbrauchter Ware ändern. Die separat gebuchte Differenz steht neben dem Lagerwert. Fehlte beim Kassenverkauf Ware im Bestand, werden die Kosten der fehlenden Einheiten beim Wareneingang gebucht.

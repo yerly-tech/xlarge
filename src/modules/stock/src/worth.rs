@@ -46,6 +46,8 @@ pub struct Worth {
 pub struct Totals {
     pub day: String,
     pub products: usize,
+    pub corrections: Decimal,
+    pub corrected: bool,
     pub value: Decimal,
     pub fifo: Decimal,
     /// Products some of whose stock carries no price.
@@ -423,7 +425,10 @@ pub async fn page(
 /// A day's totals: what the books say stock is worth, and FIFO beside it.
 pub async fn totals(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<Totals> {
     let all = on_day(handle, day, timezone).await?;
+    let corrections = xlarge_platform::books::stock_corrections(handle, day).await?;
     Ok(Totals {
+        corrections,
+        corrected: !corrections.is_zero(),
         day: day.format("%Y-%m-%d").to_string(),
         products: all.len(),
         value: all.iter().map(|row| row.value).sum(),

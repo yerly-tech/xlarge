@@ -337,6 +337,7 @@
 "stock.title.overview" = "Stok"
 "stock.value.books_from" = "Defter, malın maliyetini bu sürümün çalışma alanına geldiği günden itibaren tutar. Daha önceki irsaliye ve mal kabulleri geriye dönük kaydedilmez: o gün raflarda olan, mali müşavirinizin yapacağı açılış kaydıdır. Sayım farkları, hurda ve tedarikçisiz elle yapılan mal girişleri henüz deftere gitmez; müşavirin cevabını bekler."
 "stock.nav.value" = "Stok değeri"
+"stock.metric.corrections" = "Çıkan malların maliyet farkı"
 "stock.metric.value" = "Hareketli ortalamayla stok değeri"
 "stock.metric.fifo" = "Stok değeri, FIFO"
 "stock.metric.unvalued" = "Bedeli bilinmeyen stoklu ürünler"
