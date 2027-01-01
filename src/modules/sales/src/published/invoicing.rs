@@ -197,16 +197,24 @@ pub async fn prepayments_due(handle: &Handle, ids: Vec<String>) -> Result<Vec<St
     response.take(0).map_err(AppError::from)
 }
 
-/// A cancelled order can still hold receipts that need to be returned.
-pub async fn cancelled_orders(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {
+/// Review uses the header even when a draft has no lines to price.
+#[derive(Deserialize, SurrealValue)]
+pub struct AdvanceReview {
+    pub id: String,
+    pub code: String,
+    pub cancelled: bool,
+}
+
+pub async fn advances_for_review(handle: &Handle, ids: Vec<String>) -> Result<Vec<AdvanceReview>> {
     let (open, companies) = company::bound(handle);
     Ok(handle
         .company_read()
         .conn()
         .query(format!(
-        "SELECT VALUE record::id(id) FROM array::map($ids, |$id| type::record('sales_order',$id))
-            WHERE state='cancelled' AND {READ_IN}"
-    ))
+            "SELECT record::id(id) AS id, code, state='cancelled' AS cancelled
+         FROM array::map($ids, |$id| type::record('sales_order',$id))
+         WHERE (state='cancelled' OR (state='draft' AND prepayment_state='due')) AND {READ_IN}"
+        ))
         .bind(("ids", ids))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))

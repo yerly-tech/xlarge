@@ -1427,6 +1427,16 @@ pub(crate) async fn may_be_dealt_with(ctx: &Ctx, typed: &str, most: usize) -> Re
     Ok(rows)
 }
 
+async fn review_progress(ctx: &Ctx, id: &str) -> Result<String> {
+    let head = xlarge_module_sales::published::order_prepay(ctx.handle(), id).await?;
+    let paid = super::orders::received(ctx, &head, "").await?;
+    Ok(format!(
+        "{} · {}",
+        head.code,
+        super::orders::progress(ctx, &head, paid)
+    ))
+}
+
 async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<Vec<LookAt>> {
     let credits = credits_not_given(ctx.handle()).await?;
     let (open, companies) = bound(ctx.handle());
@@ -1487,6 +1497,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
         let some: Vec<LookRow> = response.take(of).map_err(AppError::from)?;
         rows.extend(some);
     }
+    let mut headers = std::collections::BTreeMap::new();
     if !closable {
         let (open, companies) = bound(ctx.handle());
         let parts: Vec<LookRow> = ctx
@@ -1508,18 +1519,21 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
             .iter()
             .filter_map(|row| row.sales_order.clone())
             .collect();
-        let due =
-            xlarge_module_sales::published::prepayments_due(ctx.handle(), ids.clone()).await?;
-        let cancelled = xlarge_module_sales::published::cancelled_orders(ctx.handle(), ids).await?;
+        for head in xlarge_module_sales::published::advances_for_review(ctx.handle(), ids).await? {
+            headers.insert(head.id, (head.code, head.cancelled));
+        }
         let mut seen = std::collections::BTreeSet::new();
         for mut part in parts {
             let Some(id) = &part.sales_order else {
                 continue;
             };
-            if cancelled.contains(id) {
+            let Some((_, cancelled)) = headers.get(id) else {
+                continue;
+            };
+            if *cancelled {
                 // Keep each refundable payment visible, even for the same order.
                 part.unrecorded = Some("payment.order_cancelled".into());
-            } else if !due.contains(id) || !seen.insert(id.clone()) {
+            } else if !seen.insert(id.clone()) {
                 continue;
             }
             rows.push(part);
@@ -1533,13 +1547,14 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
         let places = xlarge_module_sales::published::places_of(ctx.handle(), &row.currency).await?;
         let mut advance = None;
         if let Some(id) = &row.sales_order {
-            let head = xlarge_module_sales::published::order_prepay(ctx.handle(), id).await?;
-            let paid = super::orders::received(ctx, &head, "").await?;
-            advance = Some(format!(
-                "{} · {}",
-                head.code,
-                super::orders::progress(ctx, &head, paid)
-            ));
+            // Keep the order code and receipt if pricing one draft fails.
+            advance = match review_progress(ctx, id).await {
+                Ok(text) => Some(text),
+                Err(err) => {
+                    tracing::warn!(order=%id,code=%err.code,"advance details unavailable");
+                    headers.get(id).map(|(code, _)| code.clone())
+                }
+            };
         }
         let mut apply_id = None;
         let partial = row.sales_order.is_some() && row.unrecorded.is_none();
@@ -1549,8 +1564,16 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
                     row.unrecorded.as_deref(),
                     Some("payment.transfer_retired" | "payment.iyzico_late")
                 ))
-            && let Some(late) =
-                super::late::find(ctx, id, row.unplaced.as_ref().map(|_| row.order.clone())).await?
+            && let Some(late) = super::late::find(
+                ctx,
+                id,
+                row.unplaced.as_ref().map(|_| row.order.clone()),
+            )
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(payment=%id,code=%err.code,"late payment details unavailable");
+                None
+            })
         {
             row.sales_order = Some(late.head.id.clone());
             advance = Some(format!(

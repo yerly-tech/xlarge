@@ -919,3 +919,16 @@ async fn a_price_change_during_confirmation_keeps_the_draft() -> Result<()> {
     assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
     Ok(())
 }
+
+#[tokio::test]
+async fn an_empty_draft_keeps_its_receipt_in_review() -> Result<()> {
+    let a = booked_part().await?;
+    let order = orders::get(&a.ctx, &a.order).await?;
+    orders::remove_line(&a.ctx, &order.lines[0].row.id).await?;
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list[0].sales_order.as_ref(), Some(&a.order));
+    assert_eq!(list[0].advance.as_ref(), Some(&order.row.code));
+    assert_eq!(list[0].amount, d("24"));
+    assert!(list[0].apply_id.is_none());
+    Ok(())
+}

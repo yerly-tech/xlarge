@@ -33,7 +33,7 @@ pub use drafts::{
     draft_order_with_id, lines_added, priced_lines,
 };
 pub use invoicing::{
-    LineToInvoice, OrderToInvoice, cancelled_orders, order_prepay, order_to_invoice,
+    LineToInvoice, OrderToInvoice, advances_for_review, order_prepay, order_to_invoice,
     prepayments_due, prepayments_received, settle_prepayment,
 };
 pub use quotes::{
