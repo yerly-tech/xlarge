@@ -155,14 +155,18 @@ pub(super) fn of_their_companies(handle: &Handle, asked: &Waiting) -> bool {
 /// and `$here` from [`companies_here`].
 ///
 /// The schema selects the current step and checks every remaining role.
-const WAITING: &str = "decision = NONE
+const OPEN: &str = "decision = NONE
      AND request.state = 'pending'
      AND ($every = true
           OR (record::id(request.company ?? type::record('company', 'the')) IN $mine
               AND (string::starts_with(request.subject, 'action:') = false
                    OR record::id(request.company ?? type::record('company', 'the')) = $here)))
-     AND (request.automated = true OR request.on_delivery = true OR record::id(request.requested_by) != $person OR $person IN (request.approval_chain ?? []))
      AND type::record('app_user', $person) IN fn::step_choices(request, id, true, $authority).choices.person";
+
+// Direct requests are counted separately. Their cards use the same
+// company and refusal checks as every inbox row.
+const INBOX: &str = "(request.automated = true OR request.on_delivery = true
+    OR record::id(request.requested_by) != $person OR $person IN (request.approval_chain ?? []))";
 
 /// How many requests this person asked for that nobody has decided yet.
 pub async fn pending_asked_by(handle: &Handle, person: &str) -> Result<usize> {
@@ -208,7 +212,7 @@ async fn filtered_page(
     page: &crate::page::Page,
     descriptions: bool,
 ) -> Result<crate::page::Listing<Pending>> {
-    let mut filter = vec![WAITING];
+    let mut filter = vec![INBOX, OPEN];
     if page.searched().is_some() {
         // The two searches are disjoint. A match on both a requester and
         // the document should be offered only once.
@@ -256,7 +260,7 @@ pub async fn waiting_for(handle: &Handle, person: &str) -> Result<usize> {
     let mut response = handle
         .conn()
         .query(format!(
-            "RETURN {{ {PREPARE} RETURN count(SELECT id FROM approval_step WHERE {WAITING}); }}"
+            "RETURN {{ {PREPARE} RETURN count(SELECT id FROM approval_step WHERE {INBOX} AND {OPEN}); }}"
         ))
         .bind(("every", every))
         .bind(("mine", mine))
@@ -281,7 +285,7 @@ pub async fn inbox(handle: &Handle, person: &str) -> Result<Vec<Pending>> {
         .conn()
         .query(format!(
             "RETURN {{ {PREPARE} RETURN SELECT {PENDING_FIELDS} FROM approval_step
-             WHERE {WAITING}
+             WHERE {INBOX} AND {OPEN}
              ORDER BY id ASC; }}"
         ))
         .bind(("every", every))
@@ -313,9 +317,7 @@ pub(super) async fn card(ctx: &crate::context::Ctx, id: &str) -> Result<serde_js
     let rows: Vec<Pending> = handle.conn().query(format!(
         "RETURN {{ {PREPARE} RETURN SELECT {PENDING_FIELDS}, position FROM approval_step
          WHERE (request = type::record('approval_request', $id) OR id = type::record('approval_step', $id))
-         AND (({WAITING}) OR (((request.on_delivery != true AND request.requested_by = type::record('app_user', $person)) OR type::record('app_user', $person) IN fn::behind(request))
-            AND ($every OR record::id(request.company ?? type::record('company', 'the')) IN $mine)
-            AND decision = NONE AND request.state = 'pending'))
+         AND {OPEN}
          ORDER BY position LIMIT 1; }}"
     )).bind(("id",id.to_owned())).bind(("person",ctx.principal().user.clone()))
         .bind(("every",every)).bind(("mine",mine)).bind(("here",here)).await?.take(0)?;

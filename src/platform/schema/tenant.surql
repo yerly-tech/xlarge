@@ -1268,8 +1268,7 @@ DEFINE FUNCTION OVERWRITE fn::approval_roster() -> object {
     LET $by_user = object::from_entries($members.map(|$m| [record::id($m.user), $m.companies]));
     LET $people = (SELECT id, fn::role_rank(role) AS rank, email, modules,
             $by_user[record::id(id)] ?? $fallback AS companies FROM app_user
-        WHERE state = 'active' AND (locked_until = NONE OR locked_until <= time::now())
-          AND role != 'staff' ORDER BY email);
+        WHERE state = 'active' AND (locked_until = NONE OR locked_until <= time::now()) ORDER BY email);
     LET $loans = (SELECT delegate AS person, lender, created_at FROM approval_delegation
         WHERE ended_at = NONE AND starts_at <= time::now() AND ends_at > time::now()
         ORDER BY created_at);
@@ -1292,9 +1291,13 @@ DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $actio
     LET $later = array::slice($needs, 1);
     LET $app = string::split($action, '.')[0];
     LET $platform = $app IN fn::platform_apps();
-    LET $eligible = array::filter($roster.people, |$p| $company IN $p.companies
-        AND ($platform OR $p.modules = NONE OR $app IN $p.modules)
-        AND ($p.id NOT IN $held OR ($refuse AND $p.id IN $behind)));
+    -- Stopping one's own work needs neither app access nor an unused signature.
+    -- This personal right cannot be lent.
+    LET $participants = array::union($behind, $held);
+    LET $eligible = array::filter($roster.people, |$p| $company IN $p.companies AND (
+        ($refuse AND $p.id IN $participants)
+        OR ($p.rank > 1 AND ($platform OR $p.modules = NONE OR $app IN $p.modules)
+            AND $p.id NOT IN $held)));
     -- A signer running an approved write is the next request's nominal
     -- asker. Prefer anyone else, even the first asker, before that signer.
     LET $without = array::filter($eligible, |$p| $p.id != $direct);
@@ -1308,10 +1311,10 @@ DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $actio
     LET $others = array::filter($people, |$p| $p.id NOT IN $behind);
     LET $pool = IF $refuse OR fn::missing_rank($others, $needs, []) != 0 THEN $people ELSE $others END;
     LET $rank = IF $refuse THEN math::min($needs) ELSE $needs[0] END;
-    LET $own = array::filter($pool, |$p| $p.rank >= $rank OR ($refuse AND $p.id IN $behind));
-    LET $lower = array::filter($pool, |$p| $p.rank < $rank AND ($refuse = false OR $p.id NOT IN $behind));
+    LET $own = array::filter($pool, |$p| $p.rank >= $rank OR ($refuse AND $p.id IN $participants));
+    LET $lower = array::filter($pool, |$p| $p.rank < $rank AND ($refuse = false OR $p.id NOT IN $participants));
     LET $loans = array::filter($roster.loans, |$loan| $loan.person IN $lower.id
-        AND $loan.lender IN $own.id AND $loan.lender NOT IN $behind);
+        AND $loan.lender IN $own.id AND $loan.lender NOT IN $participants);
     LET $possible = array::concat($own.map(|$p| { person: $p.id }), $loans);
     IF $refuse OR array::len($later) = 0 { RETURN { choices: $possible } };
     LET $safe = array::filter($possible, |$c| fn::missing_rank($pool, $later, [$c.person, $c.lender]) = 0);

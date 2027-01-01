@@ -213,6 +213,13 @@ pub enum Outcome {
 /// Attach the request only to the write that performs its effect. A
 /// registry-gated action has a separate call, with its own guards and entry.
 pub(crate) async fn prepare_decision(ctx: &Ctx, step: &str, decision: &str) -> Result<Ctx> {
+    if decision == "approved"
+        && !crate::permission::allows_for(ctx.principal(), "approvals.approve")
+    {
+        return Err(AppError::forbidden("action.not_allowed")
+            .with("action", "approvals.decide")
+            .with("permission", "approvals.approve"));
+    }
     let asked = waiting_on(ctx.handle(), step).await?;
     if !of_their_companies(ctx.handle(), &asked) {
         return Err(AppError::forbidden("approvals.of_another_company").on_field("step"));

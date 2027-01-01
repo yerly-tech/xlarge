@@ -19,9 +19,9 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
     let mut all = vec![
         crate::registry::ActionDef {
             name: "approvals.decide",
-            // The coarse gate. Which step this person may decide is the step's
-            // own business, and the database's.
-            permission: "approvals.approve",
+            // Anyone who can open the card can stop their own work. A yes
+            // still needs approvals.approve and the step's own authority.
+            permission: "approvals.read",
             kind: crate::registry::ActionKind::Write,
             confirm: true,
             script_safe: false,

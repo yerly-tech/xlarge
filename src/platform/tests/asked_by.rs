@@ -2389,3 +2389,85 @@ async fn one_people_read_per_inbox_or_count() -> Result<()> {
     assert_eq!(read(&world, "SELECT id FROM roster_read").await?.len(), 2);
     Ok(())
 }
+
+#[tokio::test]
+async fn departure_before_or_after_the_first_yes_leaves_a_way_to_say_no() -> Result<()> {
+    for signed in [false, true] {
+        let world = gated(&[]).await?;
+        query(&world, "UPDATE app_user SET state='disabled', version+=1 WHERE email NOT IN ['owner@example.com','manager@example.com'];
+            UPDATE approval_policy SET steps=['operator','manager'], version+=1").await?;
+        let owner = world.as_("owner").await?;
+        let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+        let asked = adjusts(machine, thing("timer")).await?;
+        if signed {
+            assert_eq!(yes_as(&world, &owner).await?["outcome"], "waiting");
+        }
+        query(
+            &world,
+            "UPDATE app_user SET state='disabled', version+=1 WHERE role='manager'",
+        )
+        .await?;
+        assert_eq!(
+            approval::waiting_for(owner.handle(), owner.actor()).await?,
+            1,
+            "signed={signed}"
+        );
+        let card = call(
+            &world,
+            &owner,
+            "approvals.request",
+            json!({"id":asked["request"]}),
+        )
+        .await?;
+        assert_eq!(card["canApprove"], false);
+        let result = call(
+            &world,
+            &owner,
+            "approvals.decide",
+            json!({"step":card["id"],"decision":"rejected"}),
+        )
+        .await?;
+        assert_eq!(result["outcome"], "rejected");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn staff_can_stop_their_own_requests() -> Result<()> {
+    can_stop_own_requests("role='staff'").await
+}
+
+#[tokio::test]
+async fn app_limits_do_not_prevent_stopping_own_requests() -> Result<()> {
+    can_stop_own_requests("modules=['stock']").await
+}
+
+async fn can_stop_own_requests(change: &str) -> Result<()> {
+    let world = gated(&[]).await?;
+    query(
+        &world,
+        &format!("UPDATE app_user SET {change}, version+=1 WHERE role='operator'"),
+    )
+    .await?;
+    let operator = world.as_("operator").await?;
+    for ctx in [operator.clone(), operator.as_script("receipt", vec![])] {
+        let asked = adjusts(ctx, thing("stop")).await?;
+        let card = call(
+            &world,
+            &operator,
+            "approvals.request",
+            json!({"id":asked["request"]}),
+        )
+        .await?;
+        assert_eq!(card["canApprove"], false);
+        let result = call(
+            &world,
+            &operator,
+            "approvals.decide",
+            json!({"step":card["id"],"decision":"rejected"}),
+        )
+        .await?;
+        assert_eq!(result["outcome"], "rejected");
+    }
+    Ok(())
+}

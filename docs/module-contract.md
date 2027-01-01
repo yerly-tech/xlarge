@@ -1115,9 +1115,10 @@ remove authority. The initiator's card names the alternatives or explains
 the exception, which the step and decision history record as well.
 
 Only a yes needs a plan for the remaining signatures. Anyone who could
-take any open role on its own can reject the request now. The initiator
-can stop an automatic request even below that rank. A direct requester
-can withdraw their request. If a departure makes approval impossible,
+take any open role on its own can reject the request now. Within the
+company, the requester, the person who triggered the request and earlier
+signers can open the pending card and stop the request, even as staff or
+after losing app access. This right cannot be lent. If a departure makes approval impossible,
 the card names the role to assign to another person in the company.
 
 Rules and script subscriptions saved before version 120 have no record
