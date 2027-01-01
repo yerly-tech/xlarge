@@ -506,7 +506,7 @@ async fn differences(
     ctx: &Ctx,
     included: &[Entry],
     excluded: &[Entry],
-    first_month: &str,
+    years: &BTreeMap<&str, String>,
     names: &BTreeMap<String, Kinded>,
 ) -> Result<Vec<CarryDifference>> {
     let reversed: BTreeSet<_> = excluded
@@ -520,7 +520,7 @@ async fn differences(
             && !reversed.contains(&(&e.company, &e.number))
         {
             // The opening describes the position before trading in the new year.
-            let cutoff = if &e.day[5..7] == first_month {
+            let cutoff = if e.day[5..7] == years[e.company.as_str()][5..7] {
                 &e.day[..7]
             } else {
                 &e.day
@@ -667,11 +667,19 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
     let mut rows = Vec::new();
     let company = xlarge_platform::company::write_company(handle, at.company.as_deref())?;
     let first = sheet_month(handle, &company, tidy(at.first_month)).await?;
-    let differences = differences(ctx, &entries, &excluded, &first, &names).await?;
-    let start = year_start(&day, &first)?;
+    // The ledger can include several companies. Use only companies in
+    // this reader's entries, including those with just a carry.
+    let mut years = BTreeMap::from([(company.as_str(), year_start(&day, &first)?)]);
+    for entry in entries.iter().chain(&excluded) {
+        if let std::collections::btree_map::Entry::Vacant(slot) = years.entry(&entry.company) {
+            let month = first_month(handle, &entry.company).await?;
+            slot.insert(year_start(&day, &month)?);
+        }
+    }
+    let differences = differences(ctx, &entries, &excluded, &years, &names).await?;
     let mut prior_result: Decimal = entries
         .iter()
-        .filter(|e| e.day < start)
+        .filter(|e| e.day < years[e.company.as_str()])
         .flat_map(|e| &e.lines)
         .filter(|line| {
             names
