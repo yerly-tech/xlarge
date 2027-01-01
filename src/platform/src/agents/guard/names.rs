@@ -218,12 +218,14 @@ async fn read_names(handle: &Handle) -> Result<Vec<DisplayName>> {
         .chain(shared.chunks(TABLES_A_REQUEST))
     {
         // A request that failed leaves every table of it to be read alone.
-        let mut answered = names_in(handle, together).await.unwrap_or_default();
-        answered.resize_with(together.len(), || None);
-        for (one, names) in together.iter().zip(answered) {
-            let names = match names {
-                Some(names) => Ok(names),
-                None => again(|| names_of(handle, one)).await,
+        let mut answered = names_in(handle, together)
+            .await
+            .unwrap_or_default()
+            .into_iter();
+        for one in together {
+            let names = match answered.next() {
+                Some(Ok(names)) => Ok(names),
+                _ => again(|| names_of(handle, one)).await,
             };
             let (table, field) = one;
             match names {
@@ -276,18 +278,18 @@ const TABLES_A_REQUEST: usize = 100;
 type Names = Vec<(String, String)>;
 
 /// One table and field alone, after the request it was part of could not
-/// answer for it.
+/// answer for it. Its statement failing is an error, not a table without names.
 async fn names_of(handle: &Handle, one: &(String, String)) -> Result<Names> {
     let mut answered = names_in(handle, std::slice::from_ref(one)).await?;
-    Ok(answered.pop().flatten().unwrap_or_default())
+    answered.pop().unwrap_or_else(|| Ok(Names::new()))
 }
 
 /// Fields of tables that are read on one connection, as display names, in the
-/// order they were asked for; none for a table whose statement failed. Each
+/// order they were asked for; the error of a table whose statement failed. Each
 /// table is a bound parameter. A field is a plain identifier from this
 /// repository's `module.toml`, never from a caller. Each read carries the
 /// platform's database `TIMEOUT`.
-async fn names_in(handle: &Handle, asked: &[(String, String)]) -> Result<Vec<Option<Names>>> {
+async fn names_in(handle: &Handle, asked: &[(String, String)]) -> Result<Vec<Result<Names>>> {
     let Some((first, _)) = asked.first() else {
         return Ok(Vec::new());
     };
@@ -313,7 +315,12 @@ async fn names_in(handle: &Handle, asked: &[(String, String)]) -> Result<Vec<Opt
         .await
         .map_err(AppError::from)?;
     Ok((0..asked.len())
-        .map(|at| found.take::<Vec<serde_json::Value>>(at).ok().map(named))
+        .map(|at| {
+            found
+                .take::<Vec<serde_json::Value>>(at)
+                .map(named)
+                .map_err(AppError::from)
+        })
         .collect())
 }
 

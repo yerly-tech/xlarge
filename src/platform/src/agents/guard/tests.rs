@@ -443,6 +443,51 @@ async fn the_names_of_every_table_are_read_in_a_few_requests() {
     assert!(sent <= 5, "{sent} requests for 251 tables");
 }
 
+/// **One table that cannot be read costs the index that table, and says so.**
+/// It is asked for with others in one request: theirs are kept, it is tried
+/// again alone, and then the log names it. Without a word nobody would know
+/// that its names are no longer looked for.
+#[tokio::test]
+async fn a_table_that_cannot_be_read_leaves_the_index_with_a_warning() {
+    let db = crate::db::Db::in_memory().await.expect("a database");
+    let handle = db
+        .tenant(&crate::db::TenantId::parse("acme").expect("a tenant"))
+        .await
+        .expect("a workspace");
+    handle
+        .conn()
+        .query(
+            "CREATE shelf_a:one SET name = 'Shelf of Ada';
+             CREATE shelf_b:one SET row = 1;
+             DEFINE FIELD name ON shelf_b COMPUTED <int>'torn';
+             CREATE shelf_c:one SET name = 'Shelf of Cem';",
+        )
+        .await
+        .expect("the rows")
+        .check()
+        .expect("the rows");
+    let log = crate::test_support::log::read(tracing::Level::WARN);
+    let before = names::REQUESTS.with(std::cell::Cell::get);
+    let run = Run::start(&handle, Level::Blind, true, Utc::now())
+        .await
+        .expect("the name index");
+    let sent = names::REQUESTS.with(std::cell::Cell::get) - before;
+    let names: Vec<&str> = run
+        .known_names()
+        .iter()
+        .map(|name| name.display.as_str())
+        .collect();
+    assert_eq!(names, ["Shelf of Ada", "Shelf of Cem"]);
+    assert_eq!(sent, 1 + NAME_READS as usize, "the others are asked once");
+    let log = log.text();
+    let warned: Vec<&str> = log
+        .lines()
+        .filter(|line| line.contains("a display name could not be checked"))
+        .collect();
+    assert_eq!(warned.len(), 1, "{log}");
+    assert!(warned[0].contains("table=shelf_b"), "{log}");
+}
+
 /// A name index that cannot be read at all is not a failed ask: the run
 /// starts with no names (the patterns still guard the call), and the
 /// failure is logged rather than shown to the person.
