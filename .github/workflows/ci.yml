@@ -789,13 +789,14 @@ jobs:
             if [ "$part" != after ]; then
               # A part with no walk in it is a mistake here, not a pass.
               npx playwright test --project=walks --shard="$part/6" --list | tail -n 1 | tee /dev/stderr | grep -qv 'Total: 0 '
-              exec npx playwright test --project=walks --shard="$part/6" --reporter=line,html
+              exec npx playwright test --project=walks --shard="$part/6" --reporter=line,html,./tests/fixtures/server-lines.ts
             fi
             # Each on a server of its own, one after another; a red one stops no other.
             red=0
             for project in blind sweep company companies; do
               PLAYWRIGHT_HTML_OUTPUT_DIR="playwright-report/$project" \
-                npx playwright test --project="$project" --no-deps --reporter=line,html || red=1
+                npx playwright test --project="$project" --no-deps --output="test-results/$project" \
+                --reporter=line,html,./tests/fixtures/server-lines.ts || red=1
             done
             exit "$red"
       - name: the database goes away and comes back
@@ -851,7 +852,7 @@ jobs:
         with:
           # The client built for release and served by the server, the way the
           # image serves it. Nothing of the development server is in it.
-          command: npx vite build && XLARGE_E2E_WEB="$PWD/dist" npx playwright test --grep @path --reporter=line
+          command: npx vite build && XLARGE_E2E_WEB="$PWD/dist" npx playwright test --grep @path --reporter=line,./tests/fixtures/server-lines.ts
 
   nightly:
     # Every night, and by hand.
@@ -895,7 +896,7 @@ jobs:
             export XLARGE_E2E_WEB="$PWD/dist"
             npx playwright test -c playwright.passkey.config.ts
             # With no policy header the entire CSP suite skips.
-            PLAYWRIGHT_JSON_OUTPUT_FILE=csp.json npx playwright test --project=walks --reporter=line,json csp.spec.ts
+            PLAYWRIGHT_JSON_OUTPUT_FILE=csp.json npx playwright test --project=walks --reporter=line,json,./tests/fixtures/server-lines.ts csp.spec.ts
             node -e 'const { expected, skipped } = require("./csp.json").stats; if (!expected || skipped) process.exit(1)'
       - uses: ./.github/actions/room
         if: matrix.suite != 'web'
