@@ -224,6 +224,21 @@ async fn year_turn_closed_depreciation_stays_in_the_check() {
     let mut notices=handle.conn().query("SELECT VALUE role FROM notification WHERE code='accounting.alert.findings' ORDER BY role").await.expect("notices");
     let roles: Vec<String> = notices.take(0).expect("roles");
     assert_eq!(roles, ["accountant", "owner"]);
+    handle
+        .conn()
+        .query("UPDATE posting_wait SET amount += 1dec WHERE company = company:the")
+        .await
+        .expect("change")
+        .check()
+        .expect("amount");
+    for _ in 0..2 {
+        call(&server, &owner, "accounting.check", json!({})).await;
+    }
+    let mut notices=handle.conn().query("SELECT VALUE role FROM notification WHERE code='accounting.alert.findings' ORDER BY role").await.expect("changed waits");
+    assert_eq!(
+        notices.take::<Vec<String>>(0).expect("roles"),
+        ["accountant", "accountant", "owner", "owner"]
+    );
     call(
         &server,
         &owner,
@@ -233,6 +248,8 @@ async fn year_turn_closed_depreciation_stays_in_the_check() {
     .await;
     let posted = call(&server, &owner, "assets.depreciate", json!({})).await;
     assert_eq!(posted["posted"], 1);
+    let mut unread=handle.conn().query("SELECT VALUE role FROM notification WHERE code='accounting.alert.findings' AND read_at=NONE").await.expect("bell");
+    assert!(unread.take::<Vec<String>>(0).expect("roles").is_empty());
     call(&server, &owner, "events.drain", json!({})).await;
     call(&server, &owner, "accounting.post", json!({})).await;
     let findings = call(&server, &owner, "accounting.findings", json!({})).await;

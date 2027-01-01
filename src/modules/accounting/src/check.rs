@@ -146,14 +146,16 @@ pub struct Checked {
 }
 
 /// The check run by the job: the owner and the accountant of a company are told
-/// how many errors are in its books, once a day.
+/// how many errors are in its books. A producer wait has its own lifetime,
+/// independent of the daily reminder for other errors.
 pub async fn check(ctx: &Ctx) -> Result<Checked> {
     let found = findings(ctx).await?;
-    let mut wrong: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut wrong: BTreeMap<(&str, Option<&str>), usize> = BTreeMap::new();
     for finding in found.iter().filter(|f| f.severity == "error") {
-        *wrong
-            .entry(finding.company.as_deref().unwrap_or("the"))
-            .or_default() += 1;
+        let company = finding.company.as_deref().unwrap_or("the");
+        let wait = (finding.kind == "closed_month" && finding.document.starts_with("fixed_asset:"))
+            .then_some(finding.document.as_str());
+        *wrong.entry((company, wait)).or_default() += 1;
     }
     let errors: usize = wrong.values().sum();
     let checked = Checked {
@@ -161,7 +163,7 @@ pub async fn check(ctx: &Ctx) -> Result<Checked> {
         notes: found.len() - errors,
     };
     let today = ctx.today().to_string();
-    for (company, count) in wrong {
+    for ((company, wait), count) in wrong {
         let told = [Role::Owner, Role::Accountant];
         for role in notify::roles_to_tell(ctx.handle(), company, &told).await? {
             let mut message =
@@ -170,13 +172,16 @@ pub async fn check(ctx: &Ctx) -> Result<Checked> {
                     .with(serde_json::json!({ "count": count }))
                     .pointing_at("screen:accounting.findings")
                     .in_company(company);
-            message.rule = Some("accounting.findings".into());
-            // Once a day for each of them: a notice is told once per rule and
-            // what it is about.
-            message.about = Some(company::series_key(
-                &format!("{today}:{}", role.as_str()),
-                company,
-            ));
+            message = match wait {
+                Some(document) => message.once_about(
+                    format!("accounting.wait:{company}:{document}"),
+                    role.as_str(),
+                ),
+                None => message.once_about(
+                    "accounting.findings",
+                    company::series_key(&format!("{today}:{}", role.as_str()), company),
+                ),
+            };
             notify::raise(ctx.handle(), message).await?;
         }
     }

@@ -1,3 +1,4 @@
+-- accounting, schema version 48: resolve wait alerts with their document.
 -- accounting, schema version 47: one workspace limit across companies.
 -- accounting, schema version 45: closed posting waits and year-end budget exclusions.
 -- accounting, schema version 44: optional closing and opening marks.
@@ -895,6 +896,16 @@ DEFINE FIELD OVERWRITE day ON posting_wait TYPE string
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE amount ON posting_wait TYPE decimal ASSERT $value > 0dec;
 DEFINE FIELD OVERWRITE company ON posting_wait TYPE record<company> READONLY;
+-- Keep the history, release the unique notice key and clear the bell.
+-- Repeated retries with identical facts leave even a read notice alone.
+DEFINE EVENT OVERWRITE posting_wait_resolved ON TABLE posting_wait
+    WHEN $event = 'DELETE' OR ($event = 'UPDATE' AND
+        ($before.amount != $after.amount OR $before.day != $after.day OR $before.reference != $after.reference))
+    THEN {
+        LET $key = string::concat('accounting.wait:', record::id($before.company), ':', $before.document);
+        UPDATE notification SET read_at = read_at ?? time::now(), rule = NONE
+            WHERE rule = $key AND (company = NONE OR company = record::id($before.company));
+    };
 
 -- recompute
 -- Seed once on upgrade without modifying history. Legacy groups with
