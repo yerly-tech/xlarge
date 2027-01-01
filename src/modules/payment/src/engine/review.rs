@@ -26,33 +26,36 @@ pub async fn resolve_advance(ctx: &Ctx, id: &str, same: bool) -> Result<()> {
     )
     .await?;
     let (open, companies) = bound(ctx.handle());
-    let (answer, receipt) = if same {
-        (
-            "dealt_kurus=amount_kurus-refunded_kurus, dealt_at=<datetime>$now, dealt_by=type::record('app_user',$by)",
-            None,
-        )
+    let receipt = if same {
+        None
     } else {
-        (
-            "invoice_payment=$receipt, advance_due=NONE",
-            Some(invoice_payment_for(ctx, &row, &invoice).await?),
-        )
+        Some(invoice_payment_for(ctx, &row, &invoice).await?)
     };
-    let mut write=ctx.handle().guarded(format!(
-        "LET $answered=(UPDATE type::record('payment_transaction',$id) SET {answer},version+=1
+    let mut write = ctx.handle().guarded(format!(
+        "LET $answered=(UPDATE type::record('payment_transaction',$id) SET
+              dealt_kurus=IF $same THEN amount_kurus-refunded_kurus ELSE NONE END,
+              dealt_at=IF $same THEN <datetime>$now ELSE NONE END,
+              dealt_by=IF $same THEN type::record('app_user',$by) ELSE NONE END,
+              invoice_payment=$receipt ?? NONE,
+              advance_due=IF $same THEN false ELSE NONE END, version+=1
           WHERE version=$version AND document_kind='order' AND advance_due=false AND invoice_payment=NONE
           AND state IN ['done','partly_refunded'] AND dealt_at=NONE AND unrecorded=NONE
           AND (company ?? company:the)=type::record('company',$company)
           AND (provider!='paytr' OR type::record('payment_try',provider_ref ?? record::id(id)).returned_at=NONE)
           {READ_AND} RETURN VALUE id);
          IF array::len($answered)=0 {{ THROW '{{\"code\":\"payment.stale\"}}' }};"
-    )).bind("id",id.to_owned()).bind("version",row.version).bind("company",company)
+    ))
+        .bind("same",same)
+        .bind("receipt",receipt.as_ref().map(|(id,_)|id.clone()))
+        .bind("id",id.to_owned())
+        .bind("version",row.version)
+        .bind("company",company)
         .bind("xl_open",open).bind("xl_companies",companies)
         .bind("by",ctx.principal().user.clone()).bind("now",ctx.now().to_rfc3339());
-    if let Some((payment, written)) = receipt {
+    if let Some((_, written)) = receipt {
         write = write
             .and(written.statement)
-            .bind(written.bind, written.values)
-            .bind("receipt", payment);
+            .bind(written.bind, written.values);
     }
     match write.run().await {
         Ok(_) => {
