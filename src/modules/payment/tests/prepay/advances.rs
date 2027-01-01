@@ -626,7 +626,8 @@ async fn a_customer_waits_for_a_new_request_even_when_invoices_are_read_only() -
         &["invoice".into()],
     )
     .await?;
-    let (token, _) = identity::open_portal_session(h, "customer").await?;
+    let partner = orders::get(&a.ctx, &a.order).await?.row.partner;
+    let (token, _) = identity::open_portal_session(h, &partner).await?;
     let customer = Ctx::open(&a.db, &Store::in_memory(), "acme", &token)
         .await?
         .with_language("en");
@@ -840,5 +841,17 @@ async fn a_lower_advance_closes_the_request_on_edit_retry_confirm_or_recovery() 
         assert_eq!(engine::opened(&a.ctx, "remaining").await?.state, "failed");
         assert_eq!(a.invoice().await?.payments.len(), 1);
     }
+    Ok(())
+}
+#[tokio::test]
+async fn a_portal_customer_cannot_read_another_orders_balance() -> Result<()> {
+    let a = booked_part().await?;
+    let (token, _) = identity::open_portal_session(a.ctx.handle(), "other").await?;
+    let customer = Ctx::open(&a.db, &Store::in_memory(), "acme", &token).await?;
+    assert!(
+        engine::order_instructions(&customer, &a.order)
+            .await?
+            .is_none()
+    );
     Ok(())
 }

@@ -108,6 +108,14 @@ pub(super) fn progress(ctx: &Ctx, head: &OrderPrepay, paid: i64) -> String {
 /// Payment instructions remain on the order while its advance is due.
 pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>> {
     let head = xlarge_module_sales::published::order_prepay(ctx.handle(), order).await?;
+    if ctx
+        .principal()
+        .portal
+        .as_ref()
+        .is_some_and(|partner| partner != &head.partner)
+    {
+        return Ok(None);
+    }
     let paid = received(ctx, &head, "").await?;
     let text = remaining_instructions(ctx, order, &head, paid).await?;
     if paid == 0 || head.advance_minor.is_none() {
