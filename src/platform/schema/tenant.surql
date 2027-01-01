@@ -1254,16 +1254,23 @@ DEFINE FUNCTION OVERWRITE fn::missing_rank($people: array, $needs: array, $spent
     RETURN 0;
 };
 
+-- Identity migration supplies entitlement::PLATFORM when applying this file.
+DEFINE FUNCTION OVERWRITE fn::platform_apps() -> array {
+    RETURN /* PLATFORM */ [];
+};
+
 -- Each choice consumes a person and, when needed, the authority lent
 -- to them. Keep the direct requester out even when no choice remains.
 DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $action: string,
     $roles: array, $held: array, $direct: option<record<app_user>>, $behind: array, $refuse: bool, $continuing: bool) -> object {
     LET $needs = $roles.map(|$role| fn::role_rank($role));
     LET $later = array::slice($needs, 1);
+    LET $app = string::split($action, '.')[0];
+    LET $platform = $app IN fn::platform_apps();
     LET $eligible = (SELECT id, fn::role_rank(role) AS rank, email FROM app_user
         WHERE state = 'active' AND (locked_until = NONE OR locked_until <= time::now())
           AND role != 'staff'
-          AND (modules = NONE OR string::split($action, '.')[0] IN modules)
+          AND ($platform OR modules = NONE OR $app IN modules)
           AND (id NOT IN $held OR ($refuse AND id IN $behind)) AND fn::in_company(id, $company)
           AND ($refuse OR $continuing OR id != $direct)
         ORDER BY email);

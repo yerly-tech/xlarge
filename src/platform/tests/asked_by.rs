@@ -2285,3 +2285,36 @@ async fn the_starter_cannot_sign_an_import_row() -> Result<()> {
     assert_eq!(made(&world, "one").await?, ["third", "manager", "second"]);
     Ok(())
 }
+
+#[tokio::test]
+async fn platform_work_is_open_even_when_limited_to_stock() -> Result<()> {
+    let world = gated(&["imports.start"]).await?;
+    query(&world,"UPDATE app_user SET modules=['stock'],version+=1 WHERE role='operator';
+        UPDATE approval_policy SET steps=['operator'],version+=1 WHERE subject='action:imports.start'").await?;
+    let installed: Vec<String> = world
+        .handle
+        .conn()
+        .query("RETURN fn::platform_apps()")
+        .await?
+        .take(0)?;
+    assert_eq!(installed, xlarge_platform::entitlement::PLATFORM);
+    let manager = world.as_("manager").await?;
+    let file = world
+        .upload(&manager, "things.csv", "code,name\none,One\n")
+        .await?;
+    call(
+        &world,
+        &manager,
+        "imports.start",
+        json!({"file":file,"action":"things.create"}),
+    )
+    .await?;
+    let operator = world.as_("operator").await?;
+    assert!(operator.may_use("imports.start"));
+    let answer = yes_as(&world, &operator).await?;
+    assert_eq!(answer["outcome"], "approved");
+    // The import itself still checks access to its target, outside Stock.
+    assert_eq!(answer["ran"], "entitlement.not_for_this_person");
+    assert!(read(&world, "SELECT id FROM import_job").await?.is_empty());
+    Ok(())
+}
