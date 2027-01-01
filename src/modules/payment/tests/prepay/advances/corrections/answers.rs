@@ -128,3 +128,100 @@ async fn replaced_receipt_points_to_the_invoice_for_a_refund() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn confirmed_advance_does_not_grow_with_extra_lines() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    a.confirm().await?;
+    orders::add_line(
+        &a.ctx,
+        NewLine {
+            id: a.order.clone(),
+            version: None,
+            panel: None,
+            product: Some("VISIT".into()),
+            variant: None,
+            description: None,
+            qty: d("1"),
+            unit: None,
+            unit_price: Some(d("25")),
+            discount: None,
+            vat_code: Some("KDV20".into()),
+        },
+    )
+    .await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.gross, d("150"));
+    assert_eq!(engine::order_instructions(&a.ctx, &a.order).await?, None);
+    a.void(a.link().await?.unwrap()).await?;
+    let text = engine::order_instructions(&a.ctx.clone().with_language("en"), &a.order)
+        .await?
+        .unwrap();
+    assert!(text.contains("short by 36.00 TRY"), "{text}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn same_payment_explains_the_closed_card() -> Result<()> {
+    let a = waiting_payment("12").await?;
+    engine::resolve_advance(&a.ctx, &a.id, true).await?;
+    assert_eq!(engine::dealt(&a.ctx).await?[0].why, "payment.advance_same");
+    Ok(())
+}
+
+#[tokio::test]
+async fn opposite_answers_report_the_winner() -> Result<()> {
+    let a = waiting_payment("12").await?;
+    let (same, separate) = tokio::join!(
+        engine::resolve_advance(&a.ctx, &a.id, true),
+        engine::resolve_advance(&a.ctx, &a.id, false)
+    );
+    match (same, separate) {
+        (Ok(()), Err(err)) => assert_eq!(err.code, "payment.advance_same"),
+        (Err(err), Ok(())) => assert_eq!(err.code, "payment.advance_separate"),
+        answers => panic!("{answers:?}"),
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn changing_currency_keeps_the_competing_receipt_visible() -> Result<()> {
+    let a = waiting_payment("12").await?;
+    a.rate("41").await?;
+    a.change_currency("USD").await?;
+    a.draft_with("24.00 TRY").await?;
+    a.draft_with("12.00 TRY").await
+}
+
+#[tokio::test]
+async fn settings_pass_over_a_thousand_paid_advances() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    a.confirm().await?;
+    let handle = a.ctx.handle();
+    // Clone only the confirmed headers and linked transactions read by review.
+    handle.conn().query("
+        LET $original = (SELECT * FROM sales_order LIMIT 1)[0];
+        FOR $i IN 1..1000 {
+            LET $key = 'paid' + <string>$i;
+            CREATE type::record('sales_order',$key) SET code=$key, partner=$original.partner,
+                created_by=$original.created_by, currency='TRY', prepayment_percent=30,
+                prepayment_state='paid',state='confirmed';
+            CREATE type::record('payment_transaction',$key) SET provider='transfer',document_kind='order',
+                document_id=$key,link=$key,amount_kurus=3600,currency='TRY',state='done',invoice_payment=$key;
+        }").await?.check()?;
+    let started = std::time::Instant::now();
+    let shown = settings::shown(&a.ctx).await?;
+    eprintln!("Settings with 1000 paid advances: {:?}", started.elapsed());
+    assert!(shown.look_at.is_empty());
+    let ids: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM sales_order")
+        .await?
+        .take(0)?;
+    assert_eq!(ids.len(), 1000);
+    assert!(
+        xlarge_module_sales::published::advances_for_review(handle, ids)
+            .await?
+            .is_empty()
+    );
+    Ok(())
+}
