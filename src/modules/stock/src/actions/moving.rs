@@ -654,6 +654,23 @@ pub(crate) fn moves_statement() -> String {
     each_move("$m.reference", "$m.books_reference")
 }
 
+/// Claim the company's sale key in the transaction that writes its movements.
+pub(crate) fn counter_statement(moves: &str) -> String {
+    format!(
+        "LET $counter_id = type::record('stock_counter_sale', [$writer, $counter_key]);
+         IF !record::exists($counter_id) {{
+             LET $only_company = $writer;
+             LET $on_day = IF fn::books_closed_between($on_day, $counter_today)
+                 THEN $counter_today ELSE $on_day END;
+             LET $books_day = $on_day;
+             CREATE type::record('stock_counter_sale', [$writer, $counter_key])
+                 SET company = type::record('company', $writer), pending = true;
+             {moves}
+             UPDATE type::record('stock_counter_sale', [$writer, $counter_key]) SET pending = false;
+         }};"
+    )
+}
+
 /// The same, every move named by `$return_code`: a document whose number is
 /// taken in the caller's transaction, above these statements, and is not known
 /// when the rows are made.

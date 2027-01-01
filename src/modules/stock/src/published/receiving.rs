@@ -431,20 +431,7 @@ pub async fn recorded_sale(
     let mut sale = sale_moves(handle, by, lines, &sold.to_string()).await?;
     sale.binds.push(("counter_key", key.to_owned().into()));
     sale.binds.push(("counter_today", today.to_string().into()));
-    let moves = sale.statement;
-    sale.statement = format!(
-        "LET $counter_id = type::record('stock_counter_sale', [$writer, $counter_key]);
-         IF !record::exists($counter_id) {{
-             LET $only_company = $writer;
-             LET $on_day = IF fn::books_closed_between($on_day, $counter_today)
-                 THEN $counter_today ELSE $on_day END;
-             LET $books_day = $on_day;
-             CREATE type::record('stock_counter_sale', [$writer, $counter_key])
-                 SET company = type::record('company', $writer), pending = true;
-             {moves}
-             UPDATE type::record('stock_counter_sale', [$writer, $counter_key]) SET pending = false;
-         }};"
-    );
+    sale.statement = crate::actions::counter_statement(&sale.statement);
     Ok(sale)
 }
 
