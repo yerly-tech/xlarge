@@ -1038,3 +1038,18 @@ async fn year_turn_split_opening() -> Result<()> {
     turn(ctx, "2026-01-05", "100", "500", "30", "opening").await?;
     check_turn(ctx, "2026-01-05", "60", "10", "0", false).await
 }
+
+#[test]
+// turkish-on-purpose: Verify the Turkish term in the localized help.
+fn year_turn_tax_provision_help() {
+    for (help, phrase) in [
+        (include_str!("../help/statements.en.md"), "tax provision"),
+        (include_str!("../help/statements.tr.md"), "vergi karşılığı"),
+        (
+            include_str!("../help/statements.de.md"),
+            "Steuerrückstellung",
+        ),
+    ] {
+        assert!(help.contains(phrase), "{phrase}");
+    }
+}
