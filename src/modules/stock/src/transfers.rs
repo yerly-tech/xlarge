@@ -279,6 +279,9 @@ pub async fn add_line(ctx: &Ctx, input: NewTransferLine) -> Result<TransferLine>
              IF $transfer = NONE {{
                  THROW '{{\"code\":\"stock.no_such_transfer\",\"field\":\"id\"}}'
              }};
+             -- A line can escape the sending that has read the lines unless both
+             -- transactions write the same row and one retries (ADR 0014).
+             UPDATE type::record('stock_transfer', $id) SET version = (version ?? 1) + 1;
              LET $next = array::len(SELECT VALUE id FROM stock_transfer_line
                                     WHERE transfer = $transfer) + 1;
              CREATE stock_transfer_line SET transfer = $transfer, position = $next,
@@ -423,7 +426,15 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
              LET $shelf = IF $state = 'sent' THEN $from ELSE $to END;
              LET $move_company = (SELECT VALUE warehouse.company FROM stock_location
                  WHERE id = $shelf)[0] ?? type::record('company', 'the');
+             -- The lines were read before this transaction. They are only ever
+             -- added, so as many now are the same ones; one more was added
+             -- meanwhile, and it would arrive without having left.
+             IF array::len(SELECT VALUE id FROM stock_transfer_line
+                           WHERE transfer = $transfer) != array::len($lines) {{
+                 THROW '{{\"code\":\"stock.stale\"}}'
+             }};
              LET $stepped = (UPDATE $transfer SET state = $state,
+                 version = (version ?? 1) + 1,
                  sent_on = IF $state = 'sent' THEN $today ELSE sent_on END,
                  received_on = IF $state = 'received' THEN $today ELSE received_on END
              WHERE state = $from_state{READ_AND} RETURN VALUE id);

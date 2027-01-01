@@ -1,0 +1,1 @@
+- A line added to a transfer while somebody sends it no longer makes goods from nothing. The transfer is sent with every line on it, or the sender is told it changed.

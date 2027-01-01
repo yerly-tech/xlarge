@@ -1627,6 +1627,48 @@ async fn route_picker_searches_warehouse_names_and_submits_codes() -> Result<()>
     Ok(())
 }
 
+/// A line added while the transfer is being sent is sent with it or not on it:
+/// what is received is what left, and nothing is made on the way.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_line_added_while_a_transfer_is_sent_makes_no_goods() -> Result<()> {
+    let (_db, handle, keeper, _) = ready().await?;
+    let whole = on_hand(&handle, "ACID", "STOCK").await?;
+    for round in 0..8u64 {
+        let made = transfers::new_transfer(
+            &keeper,
+            transfers::NewTransfer {
+                from: "STOCK".into(),
+                to: "LAB".into(),
+                note: None,
+            },
+        )
+        .await?;
+        transfers::add_line(&keeper, line(&made.id, "ACID", "0.5")).await?;
+        let late = async {
+            tokio::time::sleep(std::time::Duration::from_millis(round)).await;
+            transfers::add_line(&keeper, line(&made.id, "ACID", "0.5")).await
+        };
+        let (sent, added) = tokio::join!(transfers::send(&keeper, &made.id), late);
+        if let Err(err) = sent {
+            assert_eq!(code_of(err), "stock.stale", "round {round}");
+            assert!(added.is_ok(), "round {round}: refused for a line not added");
+            transfers::send(&keeper, &made.id).await?;
+        }
+        transfers::receive(&keeper, &made.id).await?;
+        assert_eq!(
+            on_hand(&handle, "ACID", "TRANSIT").await?,
+            Decimal::ZERO,
+            "round {round}"
+        );
+        assert_eq!(
+            on_hand(&handle, "ACID", "STOCK").await? + on_hand(&handle, "ACID", "LAB").await?,
+            whole,
+            "round {round}: a transfer made goods"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_transfer_checks_the_shelf_before_departure() -> Result<()> {
     use xlarge_module_stock::putaway::{self, NewStorageCategory};
