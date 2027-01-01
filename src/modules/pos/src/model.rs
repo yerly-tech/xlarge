@@ -576,6 +576,8 @@ pub struct SessionRow {
     pub closed_by_name: Option<String>,
     pub opened_at: chrono::DateTime<chrono::Utc>,
     pub closed_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(skip)]
+    pub(crate) counted_at: Option<chrono::DateTime<chrono::Utc>>,
     pub counted_cash: Option<Decimal>,
     pub expected_cash: Option<Decimal>,
     /// The counted cash less the expected cash: positive is over, negative

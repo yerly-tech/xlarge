@@ -167,7 +167,7 @@ const SESSION_FIELDS: &str = "record::id(id) AS id, record::id(till) AS till, \
      IF cashier = NONE THEN NONE ELSE cashier.name END AS cashier_name, \
      IF closed_by = NONE THEN NONE ELSE record::id(closed_by) END AS closed_by, \
      IF closed_by = NONE THEN NONE ELSE closed_by.name END AS closed_by_name, \
-     closed_at, counted_cash, expected_cash, difference, receipts, first_code, last_code, version";
+     closed_at, counted_at, counted_cash, expected_cash, difference, receipts, first_code, last_code, version";
 
 async fn open_session_of(handle: &Handle, till: &str) -> Result<Option<SessionRow>> {
     let _wall = handle.company_read();

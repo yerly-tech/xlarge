@@ -273,7 +273,9 @@ fn reconcile_count() -> String {
              LET $remaining = $shift.difference - $before_cash;
              LET $over = IF $remaining <= 0dec THEN 0dec
                          ELSE IF $remaining < $received THEN $remaining ELSE $received END;
-             LET $adjust_day = $cash_day;
+             LET $period_day = $count_day;
+             {GUARD_MONTH}
+             LET $adjust_day = IF {MONTH_CLOSED} THEN $current ELSE $count_day END;
              LET $adjust_company = $cash_company;
              LET $adjust_reference = $rung_in;
              IF $over > 0dec {{
@@ -361,6 +363,18 @@ async fn hand_over(ctx: &Ctx, now: &Sale, fallback: bool) -> Result<()> {
         "gross": now.due.to_string(),
         "day": today,
     });
+    // The overage or shortage was posted on the count day. The original
+    // sale can be earlier, particularly when a shift ran past midnight.
+    let count_day = if let (Some(session), Some(_)) = (&now.row.session, now.row.booked_at) {
+        let shift = session_row(handle, session).await?;
+        shift.counted_at.or(shift.closed_at).map(|at| {
+            xlarge_platform::clock::LocalDay::of(at, ctx.timezone())
+                .date
+                .to_string()
+        })
+    } else {
+        None
+    };
     let adjustment = reconcile_count();
     let moves = &goods.statement;
     let (open, companies) = company::bound(handle);
@@ -400,6 +414,7 @@ async fn hand_over(ctx: &Ctx, now: &Sale, fallback: bool) -> Result<()> {
              {outbox};"
         ))
         .bind("id", id)
+        .bind("count_day", count_day.as_ref().unwrap_or(&current))
         .bind("period_day", &today)
         .bind("current", current)
         .bind("fallback", fallback)
