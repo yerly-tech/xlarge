@@ -179,6 +179,7 @@ pub fn effect(catalog: &Catalog) -> crate::approval::EffectDef {
         subject: SUBJECT,
         summary: "Erase a person's fields, mark their files and log it, with no value",
         body: Box::leak(catalog.run_body().into_boxed_str()),
+        stopped: "",
     }
 }
 

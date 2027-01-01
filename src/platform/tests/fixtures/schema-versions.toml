@@ -281,9 +281,9 @@ extends_sha256 = "2f9e84fa8f2c3932a300196bc437678cd10b1de8915458e61832bb059a0a5a
 
 [[module]]
 key = "purchase"
-schema_version = 35
+schema_version = 34
 schema_sha256 = "a915df2011f7229081640aa82ad627476f588f59124441eec5fde91582e6c2c5"
-extends_sha256 = "df5c32f2c0497d324f447282d94437c9107e7424ac09d94bb1369b9575d136b8"
+extends_sha256 = "a27db16a1371e4834680efdf80b813c66132fb1afbe0fef652dcb0dea7c6f236"
 
 [[module]]
 key = "qms"

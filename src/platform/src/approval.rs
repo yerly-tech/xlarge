@@ -197,6 +197,18 @@ pub struct EffectDef {
     pub summary: &'static str,
     /// The work itself.
     pub body: &'static str,
+    /// What the module lets go of when its request ends without a yes: refused
+    /// by somebody who could decide it, or withdrawn by whoever asked. It runs
+    /// in the transaction that ends the request, so a document never waits on
+    /// a request that is gone. Empty when nothing of the module's waits.
+    ///
+    /// Inside it `$input`, `$about`, `$asker`, `$request_id`, `$decider` (who
+    /// ended it) and `$today` are what they are in `body`; there is no
+    /// `$asked_by`. It names the request in its own `WHERE`, because the
+    /// document may have moved on and be waiting on a newer one. A module that
+    /// takes its own document back ends the request with [`WITHDRAW_REQUEST`]
+    /// and writes the document itself: this does not run for it.
+    pub stopped: &'static str,
 }
 
 /// What a decision did.
@@ -352,10 +364,10 @@ async fn decide_with_lender(
     // `stock.moves` then refuses to show it, which is ADR 0011's "no row means
     // denied" broken in the one direction nobody looks.
     //
-    // Only approving. A rejection runs nothing of the module's: it marks the
-    // step and resolves the request, both of them the platform's own rows, so a
-    // manager can still clear work that a lapsed module left waiting. That is
-    // also why the inbox goes on showing it.
+    // Only approving. A rejection does none of the module's work: it marks the
+    // step, resolves the request and lets go of what waited on it
+    // (`EffectDef::stopped`), so a manager can still clear work that a lapsed
+    // module left waiting. That is also why the inbox goes on showing it.
     if decision == "approved"
         && let Some(def) = effect
         && !ctx.may_use(def.action)
@@ -372,7 +384,7 @@ async fn decide_with_lender(
 
     // The work is held to the read-only modules as the action it names is. The
     // refusal leaves the step and the request as they were, so the same yes is
-    // given again once the module is open. A no writes nothing of a module's.
+    // given again once the module is open. A no only lets go of what waited.
     let working = if decision == "approved" {
         ctx.for_approved_work(&asked.action)?
     } else {
@@ -436,9 +448,20 @@ async fn decide_with_lender(
             decided_at = time::now();
         LET $left = array::len((SELECT VALUE id FROM approval_step
                                 WHERE request = $request AND decision = NONE));
+        -- What a module's own statements are handed, whichever way this ends.
+        LET $about = $r.about;
+        LET $asker = $r.requested_by;
+        LET $request_id = record::id($request);
+        -- A record, like $asker: an effect that writes it into a
+        -- `record<app_user>` field would fail inside the approving
+        -- transaction if it were handed the bare id.
+        LET $decider = type::record('app_user', $decider_id);
         IF $decision = 'rejected' {{
             UPDATE type::record('approval_request', record::id($request)) SET
                 state = 'rejected', resolved_at = time::now();
+            -- The module hears of it here, in this transaction, whether the
+            -- request was refused or withdrawn.
+            {stopped}
             RETURN {{ only: $only, outcome: 'rejected', left: $left }};
         }};
         IF $left > 0 {{
@@ -463,13 +486,6 @@ async fn decide_with_lender(
         -- The names above this line are this function's working, and an effect
         -- that reached for them would break the day they were renamed — with a
         -- 500 inside the approving transaction and no check to say why.
-        LET $about = $r.about;
-        LET $asker = $r.requested_by;
-        LET $request_id = record::id($request);
-        -- A record, like $asker: an effect that writes it into a
-        -- `record<app_user>` field would fail inside the approving
-        -- transaction if it were handed the bare id.
-        LET $decider = type::record('app_user', $decider_id);
         -- Everybody who had a hand in asking, records too, the first to ask
         -- first and without the decider: `Ctx::asked_by` for an effect.
         LET $asked_by = $effect_askers.map(|$one| type::record('app_user', $one));
@@ -492,6 +508,7 @@ async fn decide_with_lender(
         }};
         ",
         effect = effect.map(|def| def.body).unwrap_or(""),
+        stopped = effect.map(|def| def.stopped).unwrap_or(""),
         books = crate::books::statement()
     );
 

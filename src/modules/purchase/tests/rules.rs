@@ -68,7 +68,6 @@ pub(super) async fn ready_in(currency: &str) -> Result<World> {
     xlarge_module_stock::extend(&handle).await?;
     xlarge_module_stock::actions::seed_locations(&handle).await?;
     xlarge_module_purchase::migrate(&handle).await?;
-    xlarge_module_purchase::extend(&handle).await?;
     xlarge_module_purchase::seed(&handle).await?;
     // A return to a supplier writes its invoice (spec 025).
     xlarge_module_invoice::migrate(&handle).await?;
@@ -5321,5 +5320,60 @@ async fn stopping_either_side_releases_the_order_and_the_request() -> Result<()>
                 .is_empty()
         );
     }
+    Ok(())
+}
+
+/// A workspace whose orders were waiting before the upgrade takes it twice,
+/// and its orders are released like any other. An older no never unlocks an
+/// order that was sent again since.
+#[tokio::test]
+async fn an_order_waiting_through_two_upgrades_is_released_by_its_own_request_alone() -> Result<()>
+{
+    let world = ready().await?;
+    let order = an_order(&world, "2", "KG", "25").await?;
+    orders::submit(&world.buyer, at(&order)).await?;
+    for _ in 0..2 {
+        xlarge_platform::identity::migrate(&world.handle).await?;
+        xlarge_module_purchase::migrate(&world.handle).await?;
+        xlarge_module_purchase::extend(&world.handle).await?;
+    }
+    let waiting = orders::get(&world.handle, &order.row.id).await?;
+    assert_eq!(waiting.row.state, "waiting");
+    let step = step_of(&world.handle, &order.row.id).await?;
+    let request = waiting.row.request.clone().expect("a request");
+    let refuse = async || {
+        approval::decide(
+            &world.manager,
+            &xlarge_module_purchase::approvals::definitions(),
+            &step,
+            "rejected",
+        )
+        .await
+    };
+    // Waiting on a newer request: the older one ends and leaves it be.
+    let points_at = async |request: &str| {
+        world
+            .handle
+            .conn()
+            .query(
+                "UPDATE type::record('purchase_order', $id) SET request = $request, version += 1",
+            )
+            .bind(("id", order.row.id.clone()))
+            .bind(("request", request.to_owned()))
+            .await?
+            .check()?;
+        Result::Ok(())
+    };
+    points_at("a-newer-one").await?;
+    refuse().await?;
+    let kept = orders::get(&world.handle, &order.row.id).await?;
+    assert_eq!(kept.row.state, "waiting");
+    // The ended request opens nothing twice.
+    points_at(&request).await?;
+    assert!(refuse().await.is_err());
+    // An order left waiting on a request that is gone can still be taken back.
+    let back = orders::get(&world.handle, &order.row.id).await?;
+    let draft = orders::withdraw(&world.buyer, at(&back)).await?;
+    assert_eq!(draft.row.state, "draft");
     Ok(())
 }

@@ -23,6 +23,7 @@ static EFFECTS: [approval::EffectDef; 1] = [approval::EffectDef {
     subject: "purchase.order",
     summary: "Approve the order",
     body: "CREATE posted SET what = $about, by = $decider;",
+    stopped: "",
 }];
 
 /// Two companies, the workspace's first and `south`; an owner and a manager in

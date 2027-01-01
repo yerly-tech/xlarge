@@ -602,18 +602,21 @@ static EFFECTS: [approval::EffectDef; 5] = [
         subject: "stock.adjustment",
         summary: "Post the adjustment that was approved",
         body: "CREATE posted SET what = $input.move, on_day = $today;",
+        stopped: "",
     },
     approval::EffectDef {
         action: "stock.post_transfer",
         subject: "stock.transfer",
         summary: "Post the transfer that was approved",
         body: "CREATE posted SET what = $input.move;",
+        stopped: "",
     },
     approval::EffectDef {
         action: "lab.release_result",
         subject: "lab.result",
         summary: "Release the result that was approved",
         body: "CREATE posted SET what = $input.move;",
+        stopped: "",
     },
     approval::EffectDef {
         action: "things.many",
@@ -621,6 +624,7 @@ static EFFECTS: [approval::EffectDef; 5] = [
         summary: "Record who asked for the batch",
         body: "CREATE thing SET code = 'bulk', name = 'Bulk', created_by = $decider,
                    asked = array::map($asked_by, |$one| record::id($one));",
+        stopped: "",
     },
     // `asked_by.rs`'s: the effects are kept once for the whole test process.
     approval::EffectDef {
@@ -629,6 +633,7 @@ static EFFECTS: [approval::EffectDef; 5] = [
         summary: "Make the thing that was approved",
         body: "CREATE thing SET code = $input.code, name = 'Posted', created_by = $decider,
                    asked = array::map($asked_by, |$one| record::id($one));",
+        stopped: "",
     },
 ];
 
@@ -1415,6 +1420,7 @@ async fn a_server_that_dies_between_the_decision_and_the_effect_leaves_neither()
         subject: "stock.adjustment",
         summary: "An effect that fails half way",
         body: "CREATE posted SET what = $input.move; THROW 'the machine stopped';",
+        stopped: "",
     }];
 
     let stopped = approval::decide(&decider, &BROKEN, &steps[0], "approved")
@@ -1451,6 +1457,75 @@ async fn a_server_that_dies_between_the_decision_and_the_effect_leaves_neither()
     // normally: nothing was left in a state that blocks a second attempt.
     approval::decide(&decider, effects(), &steps[0], "approved").await?;
     assert_eq!(how_many_posted(&handle).await?, 1);
+    Ok(())
+}
+
+/// A module hears that its request ended without a yes in the transaction that
+/// ends it, by one road: refused by a decider or withdrawn by the asker, at the
+/// first step or a later one. A yes never runs it, and a module that cannot
+/// let go takes the decision with it.
+#[tokio::test]
+async fn a_request_that_ends_without_a_yes_tells_its_module_in_the_same_write() -> Result<()> {
+    static HEARS: [approval::EffectDef; 1] = [approval::EffectDef {
+        action: "stock.post_adjustment",
+        subject: "stock.adjustment",
+        summary: "Say how the request ended",
+        body: "CREATE posted SET what = 'approved';",
+        stopped: "CREATE posted SET what = string::join(' ', 'stopped', $about, $input.move,
+                      $request_id, record::id($asker), record::id($decider)), on_day = $today;",
+    }];
+    static CANNOT: [approval::EffectDef; 1] = [approval::EffectDef {
+        stopped: "CREATE posted SET what = 'half'; THROW 'the document is stuck';",
+        ..HEARS[0]
+    }];
+    for (route, signed_first) in [
+        ("refused", false),
+        ("refused", true),
+        ("withdrawn", false),
+        ("withdrawn", true),
+        ("approved", false),
+    ] {
+        let (db, handle, request, steps) = asked(&["manager", "manager"]).await?;
+        let first = acting_as(&db, &handle, "decider@example.com").await?;
+        let second = acting_as(&db, &handle, "third@example.com").await?;
+        let asker = acting_as(&db, &handle, "asker@example.com").await?;
+        let mut step = &steps[0];
+        if signed_first || route == "approved" {
+            approval::decide(&first, &HEARS, step, "approved").await?;
+            assert_eq!(how_many_posted(&handle).await?, 0, "one yes ends nothing");
+            step = &steps[1];
+        }
+        let (who, decision) = match route {
+            "refused" => (&second, "rejected"),
+            "withdrawn" => (&asker, "rejected"),
+            _ => (&second, "approved"),
+        };
+        if decision == "rejected" {
+            assert!(
+                approval::decide(who, &CANNOT, step, decision)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(state_of(&handle, &request).await?, "pending");
+            assert_eq!(how_many_posted(&handle).await?, 0);
+        }
+        approval::decide(who, &HEARS, step, decision).await?;
+        let told: Vec<String> = handle
+            .conn()
+            .query("SELECT VALUE what FROM posted")
+            .await?
+            .take(0)?;
+        let wanted = if decision == "approved" {
+            "approved".to_owned()
+        } else {
+            format!(
+                "stopped stock_move:one stock_move:one {request} {} {}",
+                asker.actor(),
+                who.actor()
+            )
+        };
+        assert_eq!(told, [wanted], "{route}, signed first: {signed_first}");
+    }
     Ok(())
 }
 
