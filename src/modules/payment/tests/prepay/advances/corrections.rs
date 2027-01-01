@@ -33,7 +33,7 @@ impl Advance {
         );
         let text = engine::order_instructions(&self.ctx, &self.order)
             .await?
-            .unwrap();
+            .expect("advance instructions");
         assert!(text.contains(held), "{text}");
         Ok(())
     }
@@ -54,7 +54,7 @@ impl Advance {
 async fn corrected() -> Result<Advance> {
     wire_refresh();
     let a = booked_part().await?;
-    a.void(a.link().await?.unwrap()).await?;
+    a.void(a.link().await?.expect("booked receipt")).await?;
     Ok(a)
 }
 
@@ -141,7 +141,10 @@ async fn void_after_refund_is_refused_and_keeps_only_the_balance() -> Result<()>
     let a = booked_part().await?;
     engine::refund(&a.ctx, &a.id, 600).await?;
     assert_eq!(
-        a.void(a.link().await?.unwrap()).await.unwrap_err().code,
+        a.void(a.link().await?.expect("booked receipt"))
+            .await
+            .expect_err("refunded receipt cannot be voided")
+            .code,
         "invoice.payment_has_refunds"
     );
     a.draft_with("18.00").await
