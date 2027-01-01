@@ -937,3 +937,42 @@ async fn year_turn_legacy_close_is_counted_and_reported() -> Result<()> {
     turn(ctx, "2027-01-01", "100", "500", "10", "opening").await?;
     check_turn(ctx, "2027-01-01", "0", "0", "0", true).await
 }
+
+#[tokio::test]
+async fn year_turn_first_income() -> Result<()> {
+    let world = ready().await?;
+    turn(&world.ctx, "2026-06-01", "100", "600", "10", "initial").await?;
+    let income = statements::income_statement(
+        &world.ctx,
+        Range {
+            to: Some("2026-12-31".into()),
+            ..Range::default()
+        },
+    )
+    .await?;
+    assert_eq!((income.net, income.excluded_count), (d("10"), 0));
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_first_revenue() -> Result<()> {
+    let world = ready().await?;
+    turn(&world.ctx, "2026-06-01", "100", "600", "10", "initial").await?;
+    let period = Period::asked(
+        "between",
+        Some("2026-01-01"),
+        Some("2026-12-31"),
+        "2027-01-05".parse().expect("day"),
+    )?;
+    assert_eq!(
+        profit::profitability(&world.ctx, period.clone())
+            .await?
+            .revenue,
+        d("10")
+    );
+    assert_eq!(
+        profit::overview(&world.ctx, &period).await?["revenue"],
+        serde_json::json!(d("10"))
+    );
+    Ok(())
+}

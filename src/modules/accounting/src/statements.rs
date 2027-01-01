@@ -718,9 +718,8 @@ pub async fn income_statement(ctx: &Ctx, range: Range) -> Result<IncomeStatement
     let ledger = range.ledger;
     let (from, to) = range_of(ctx, range)?;
     let entries = ledger::entries_in_ledger(handle, Some(&from), &to, ledger).await?;
-    let (excluded, entries): (Vec<_>, Vec<_>) = entries
-        .into_iter()
-        .partition(|entry| entry.year_end.is_some());
+    let (entries, excluded): (Vec<_>, Vec<_>) =
+        entries.into_iter().partition(Entry::counts_in_balance);
     let names = chart(handle).await?;
     let mut rows = Vec::new();
     let (mut income, mut expense) = (Decimal::ZERO, Decimal::ZERO);

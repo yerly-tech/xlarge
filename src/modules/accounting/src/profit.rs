@@ -72,7 +72,7 @@ pub(crate) async fn books(
 ) -> Result<(Decimal, Decimal)> {
     let (mut revenue, mut cost) = (Decimal::ZERO, Decimal::ZERO);
     for entry in ledger::entries_in_ledger(handle, Some(from), to, ledger).await? {
-        if entry.year_end.is_some() {
+        if !entry.counts_in_balance() {
             continue;
         }
         for line in &entry.lines {
