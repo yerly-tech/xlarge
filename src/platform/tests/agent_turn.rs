@@ -3,7 +3,7 @@
 //! field masked; at *full*, the answer, a secret never. Every test talks to the
 //! scripted provider, and any call to the network fails the test.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use xlarge_platform::agents::company::{Attempt, CompanyProvider};
@@ -1456,6 +1456,125 @@ async fn presses_do_not_reset_the_step_limit_or_reveal_an_id() -> Result<()> {
     assert_eq!(answer.stopped.as_deref(), Some("agent.too_many_steps"));
     assert!(answer.steps.is_empty());
     assert!(!provider.sent().join(" ").contains("note:first"));
+    Ok(())
+}
+
+/// How often the file's own read ran, by person: each test has a registry of
+/// its own, but not a counter.
+static FILED: [AtomicUsize; 2] = [AtomicUsize::new(0), AtomicUsize::new(0)];
+
+/// A conversation whose first step read a record with no `name` in the answer,
+/// and whose second is a card that has been pressed: what the model says next
+/// is given the reference it was told for the record.
+async fn after_a_press(
+    name: &'static str,
+    handler: xlarge_platform::registry::ActionHandler,
+    says: fn(&str) -> String,
+) -> Result<turn::Answered> {
+    use xlarge_platform::agents::memory;
+    use xlarge_platform::agents::provider::Said;
+    const FILES: &str = "book.files";
+    let mut ready = ready().await?;
+    ready.registry.add([ActionDef {
+        name,
+        permission: "book.read",
+        kind: ActionKind::Read,
+        confirm: false,
+        script_safe: true,
+        summary: "One file of the book",
+        personal: &[],
+        handler,
+    }])?;
+    ready.registry.lendable(
+        "book",
+        &[],
+        &[LendsDecl {
+            name: FILES.into(),
+            summary: "Read a file and write a note".into(),
+            actions: vec!["book.note".into(), name.into()],
+            rate: 60,
+            days: 1,
+        }],
+    )?;
+    ready.local_model_at("blind").await?;
+    let ctx = &ready.owner;
+    ready.lend(ctx, FILES).await?;
+    let provider = Scripted::answering(vec![
+        Box::new(move |_| Reply::calling(name, serde_json::json!({}))),
+        Box::new(|_| Reply::calling("book.note", serde_json::json!({"text":"first"}))),
+        Box::new(move |asked| {
+            let told = asked.said.iter().find_map(|said| match said {
+                Said::Tool { told, .. } => told["done"].as_str(),
+                _ => None,
+            });
+            Reply::saying(&says(told.expect("the file's reference")))
+        }),
+    ]);
+    let first = memory::converse(&ready.registry, ctx, &provider, "a note", FILES, None).await?;
+    let review = first.resume.as_ref().expect("a card");
+    let card = first.steps.last().expect("a step");
+    xlarge_platform::once::call(
+        &ready.registry,
+        ctx,
+        &card.action,
+        card.input.clone(),
+        Some(&review.keys[0]),
+    )
+    .await?;
+    memory::resume(&ready.registry, ctx, &provider, review).await
+}
+
+/// **The turn after a press reads no record nobody will see.** The names of
+/// every earlier step's record were read again for a card there might be, and
+/// after the last step there is none: on a busy server that was ten of the
+/// thirteen seconds between the press and "done".
+#[tokio::test]
+async fn the_turn_after_the_last_press_reads_no_earlier_record_again() -> Result<()> {
+    let answer = after_a_press(
+        "book.file",
+        |_, _| {
+            Box::pin(async {
+                FILED[0].fetch_add(1, Ordering::SeqCst);
+                Ok(serde_json::json!({ "id": "file:one", "title": "Kestrel" }))
+            })
+        },
+        |_| "Done".into(),
+    )
+    .await?;
+    assert_eq!(answer.words.as_deref(), Some("Done"));
+    assert_eq!(
+        FILED[0].load(Ordering::SeqCst),
+        1,
+        "the model's own read, and no other"
+    );
+    Ok(())
+}
+
+/// A record of an earlier step that the model speaks of is still drawn by its
+/// name, read as the person.
+#[tokio::test]
+async fn an_earlier_record_the_model_speaks_of_has_its_name() -> Result<()> {
+    let answer = after_a_press(
+        "book.paper",
+        |_, _| {
+            Box::pin(async {
+                FILED[1].fetch_add(1, Ordering::SeqCst);
+                Ok(serde_json::json!({ "id": "file:two", "title": "Kestrel" }))
+            })
+        },
+        |reference| format!("The note is on {reference}."),
+    )
+    .await?;
+    let words = answer.words.expect("words");
+    let labels = answer.labels.expect("labels");
+    let named = labels
+        .iter()
+        .find(|(reference, _)| words.contains(*reference));
+    assert!(
+        matches!(named, Some((_, turn::ReferenceLabel::Record { name })) if name == "Kestrel"),
+        "{words}: {labels:?}"
+    );
+    assert_eq!(FILED[1].load(Ordering::SeqCst), 2);
     Ok(())
 }
 
