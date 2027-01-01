@@ -85,6 +85,8 @@ struct Change {
 struct Pool {
     layers: std::collections::VecDeque<(Decimal, Decimal)>,
     units: Decimal,
+    #[serde(default)]
+    shortage: Decimal,
     charges: Decimal,
     unvalued: Decimal,
 }
@@ -110,11 +112,21 @@ impl Pool {
             return (value, unvalued);
         }
         if qty > Decimal::ZERO {
-            self.layers.push_back((qty, value));
-            self.units += qty;
-            return (value, unvalued);
+            // The till has already sold the first units of this receipt.
+            // Keep only the remainder as a layer for future sales.
+            let covered = qty.min(self.shortage);
+            self.shortage -= covered;
+            let left = qty - covered;
+            if left.is_zero() {
+                return (Decimal::ZERO, unvalued);
+            }
+            let remaining = value - value * (covered / qty);
+            self.layers.push_back((left, remaining));
+            self.units += left;
+            return (remaining, unvalued);
         }
         let mut needed = (-qty).min(self.units);
+        self.shortage += -qty - needed;
         let mut issued = if needed == self.units {
             self.charges
         } else {

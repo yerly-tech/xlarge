@@ -4352,7 +4352,12 @@ async fn goods_day_counter_sale_and_partial_receipt() -> Result<()> {
     assert_eq!(cost.on_hand_qty, rust_decimal::Decimal::from(-3));
     assert_eq!(cost.on_hand_value, rust_decimal::Decimal::from(10));
     conserved(&h, "2026-12-30", 0, 0, 0).await?;
-    conserved(&h, "2026-12-31", 10, 0, 0).await
+    // The signed average still carries the paid 10. FIFO assigns all
+    // of this receipt to the earlier sale, with three units still owed.
+    let report =
+        xlarge_module_stock::worth::on_day(&h, sold.succ_opt().expect("receipt"), "UTC").await?;
+    assert_eq!(report[0].fifo, rust_decimal::Decimal::ZERO);
+    conserved(&h, "2026-12-31", 10, 10, 0).await
 }
 
 #[tokio::test]
@@ -4372,4 +4377,37 @@ async fn goods_day_later_commit() -> Result<()> {
     early.commit().await?;
     conserved(&h, "2026-12-01", 20, 0, 0).await?;
     conserved(&h, "2026-12-02", 120, 0, 0).await
+}
+
+#[tokio::test]
+async fn goods_day_fifo_deficit() -> Result<()> {
+    use xlarge_module_stock::published::{Selling, recorded_sale};
+    let (_, h, who) = ready().await?;
+    h.guarded("CREATE stock_location:customer SET kind='customer',issues_to_work=true,code='CUSTOMER',name='Counter';").run().await?;
+    let mut receipt = moving("ACID-1", "SUPPLIER", "STOCK", "2");
+    receipt.value = Some(20.into());
+    actions::move_stock(&h, &who, "receipt", receipt, "2026-12-28").await?;
+    let day = "2026-12-29".parse().expect("fixed day");
+    recorded_sale(
+        &h,
+        &who,
+        "T",
+        vec![Selling {
+            sku: "ACID-1".into(),
+            lot: None,
+            shelf: "STOCK".into(),
+            qty: 5.into(),
+            reference: "T".into(),
+        }],
+        day,
+        day,
+    )
+    .await?
+    .append_to(h.guarded("LET $other_work = true;"))
+    .run()
+    .await?;
+    priced(&h, &who, "2026-12-30", 100).await?;
+    conserved(&h, "2026-12-28", 20, 0, 0).await?;
+    conserved(&h, "2026-12-29", 20, 20, 0).await?;
+    conserved(&h, "2026-12-30", 120, 50, 0).await
 }
