@@ -887,3 +887,24 @@ async fn a_late_part_leaves_a_payable_balance() -> Result<()> {
     assert_eq!(pending, [1200]);
     Ok(())
 }
+
+#[tokio::test]
+async fn a_cancelled_draft_keeps_its_booked_money_visible_until_refund() -> Result<()> {
+    let a = booked_part().await?;
+    let before = orders::get(&a.ctx, &a.order).await?;
+    orders::cancel(
+        &a.ctx,
+        At {
+            id: a.order.clone(),
+            version: before.row.version,
+        },
+    )
+    .await?;
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].why, "payment.order_cancelled");
+    assert_eq!(list[0].amount, d("24"));
+    engine::refund(&a.ctx, &a.id, 2400).await?;
+    assert!(engine::look_at(&a.ctx).await?.is_empty());
+    Ok(())
+}

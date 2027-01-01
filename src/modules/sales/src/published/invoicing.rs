@@ -197,6 +197,23 @@ pub async fn prepayments_due(handle: &Handle, ids: Vec<String>) -> Result<Vec<St
     response.take(0).map_err(AppError::from)
 }
 
+/// A cancelled order can still hold receipts that need to be returned.
+pub async fn cancelled_orders(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {
+    let (open, companies) = company::bound(handle);
+    Ok(handle
+        .company_read()
+        .conn()
+        .query(format!(
+        "SELECT VALUE record::id(id) FROM array::map($ids, |$id| type::record('sales_order',$id))
+            WHERE state='cancelled' AND {READ_IN}"
+    ))
+        .bind(("ids", ids))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?)
+}
+
 /// Confirmation permanently records receipt of the prepayment, even if
 /// the order was later cancelled. An unconfirmed draft cannot clear a mark.
 pub async fn prepayments_received(handle: &Handle, ids: Vec<String>) -> Result<Vec<String>> {

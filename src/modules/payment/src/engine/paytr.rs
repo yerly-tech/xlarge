@@ -1504,20 +1504,26 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
             .bind(("xl_companies", companies))
             .await?
             .take(0)?;
-        let due = xlarge_module_sales::published::prepayments_due(
-            ctx.handle(),
-            parts
-                .iter()
-                .filter_map(|row| row.sales_order.clone())
-                .collect(),
-        )
-        .await?;
+        let ids: Vec<_> = parts
+            .iter()
+            .filter_map(|row| row.sales_order.clone())
+            .collect();
+        let due =
+            xlarge_module_sales::published::prepayments_due(ctx.handle(), ids.clone()).await?;
+        let cancelled = xlarge_module_sales::published::cancelled_orders(ctx.handle(), ids).await?;
         let mut seen = std::collections::BTreeSet::new();
-        rows.extend(parts.into_iter().filter(|row| {
-            row.sales_order
-                .as_ref()
-                .is_some_and(|id| due.contains(id) && seen.insert(id.clone()))
-        }));
+        for mut part in parts {
+            let Some(id) = &part.sales_order else {
+                continue;
+            };
+            if cancelled.contains(id) {
+                // Keep each refundable payment visible, even for the same order.
+                part.unrecorded = Some("payment.order_cancelled".into());
+            } else if !due.contains(id) || !seen.insert(id.clone()) {
+                continue;
+            }
+            rows.push(part);
+        }
     }
     // The queries' own order, so that a page goes on where the last one ended.
     rows.sort_by(|a, b| (b.created_at, &b.order).cmp(&(a.created_at, &a.order)));
@@ -1536,7 +1542,7 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
             ));
         }
         let mut apply_id = None;
-        let partial = row.sales_order.is_some();
+        let partial = row.sales_order.is_some() && row.unrecorded.is_none();
         if let Some(id) = &row.payment_id
             && (row.unplaced.as_deref() == Some("payment.paytr_closed")
                 || matches!(
