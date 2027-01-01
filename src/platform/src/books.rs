@@ -26,6 +26,22 @@ pub const CHECK_MONTH: &str = "
         (SELECT VALUE state FROM type::record('fiscal_period', $month))[0] = 'closed'
     } ELSE { false };";
 
+/// Keep one finding while a producer has to retry a closed period. Use
+/// after CHECK_MONTH with the same bindings as statement(). The fiscal
+/// period key serializes reopening, retry and removal of the finding.
+pub const TRACK_WAIT: &str = "
+    IF schema::table::exists('posting_wait') {
+        IF $month_closed {
+            UPSERT type::record('posting_wait', $books_document) SET
+                document = $books_document, reference = $books_reference,
+                day = $books_day, amount = <decimal> $books_amount,
+                company = type::record('company', $books_company);
+        } ELSE {
+            DELETE type::record('posting_wait', $books_document)
+                WHERE company = type::record('company', $books_company);
+        };
+    };";
+
 /// The event: an entry is due in the books.
 pub const DUE: &str = "books.entry_due";
 
@@ -280,7 +296,7 @@ pub fn statement() -> &'static str {
              contra: $books_contra ?? NONE, company: $books_company ?? NONE
          },
          at = time::now(), attempts = 0, delivered = [], delivered_at = NONE,
-         last_error = NONE, script_depth = $script_depth"
+         last_error = NONE, asked_by = $event_origin, script_depth = $script_depth"
 }
 
 /// How long before and after its moment a document's entry is looked for.

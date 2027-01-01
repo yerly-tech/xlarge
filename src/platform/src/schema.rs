@@ -107,6 +107,7 @@ struct StoredVersion {
     // Only on a restore's version-zero row. Replacing it after apply clears this hint.
     restored_from: Option<u32>,
     // Replacing the schema row invalidates its post-schema work too.
+    upgrade_done: Option<bool>,
     backfill: Option<u32>,
     backfill_epoch: Option<i64>,
 }
@@ -126,6 +127,7 @@ impl AppliedVersion {
             index_format: Some(4),
             definitions_version: None,
             restored_from: None,
+            upgrade_done: None,
             backfill: None,
             backfill_epoch: None,
         }
@@ -158,6 +160,48 @@ pub async fn apply_leaving(
     apply_file(handle, module, Some(version), surql, by_code, None).await
 }
 
+/// A restartable repair of legacy rows only. Installing a schema or restoring
+/// a workspace replaces the version row. Ordinary imports leave this mark alone.
+pub(crate) async fn finish_upgrade(
+    handle: &Handle,
+    module: &str,
+    version: u32,
+    work: impl Future<Output = Result<()>>,
+) -> Result<()> {
+    if handle.company_scope().restricted {
+        return Ok(());
+    }
+    let row: StoredVersion = handle
+        .conn()
+        .select((VERSION_TABLE, module))
+        .await?
+        .ok_or_else(|| contended(handle, module))?;
+    if row.defined() > version || row.upgrade_done == Some(true) {
+        return Ok(());
+    }
+    work.await?;
+    // A pending index build will replace the row. Never mark a newer apply.
+    if row.definitions_version.is_some() {
+        return Ok(());
+    }
+    let mut committed = handle
+        .guarded(
+            "UPDATE type::record('_schema_version', $module) SET upgrade_done = true
+             WHERE applied_at = <datetime>$at AND version = $version AND definitions_version = NONE
+             RETURN VALUE module",
+        )
+        .bind("module", module)
+        .bind("at", row.applied.applied_at)
+        .bind("version", version)
+        .run()
+        .await?;
+    let marked: Vec<String> = committed.answer()?;
+    if marked.is_empty() {
+        return Err(contended(handle, module));
+    }
+    Ok(())
+}
+
 /// One independently versioned, restartable pass after a module's schema.
 /// Schema CONTENT replaces the whole row, so an upgrade or a restore also
 /// forgets completion. Concurrent starters may both do work: each write must
@@ -180,7 +224,27 @@ pub async fn backfill_checked(
     still_done: impl Future<Output = Result<bool>>,
     work: impl Future<Output = Result<()>>,
 ) -> Result<()> {
-    let key = module.key.as_str();
+    backfill_for(
+        handle,
+        &module.key,
+        module.schema_version,
+        version,
+        indexes,
+        still_done,
+        work,
+    )
+    .await
+}
+
+async fn backfill_for(
+    handle: &Handle,
+    key: &str,
+    schema_version: u32,
+    version: u32,
+    indexes: &'static str,
+    still_done: impl Future<Output = Result<bool>>,
+    work: impl Future<Output = Result<()>>,
+) -> Result<()> {
     let mut status = handle.conn().query(
         "SELECT * FROM ONLY type::record('_schema_version', $module);
          RETURN array::len((SELECT VALUE id FROM _backfill_import WHERE started < time::now() - 24h LIMIT 1)) > 0;"
@@ -196,7 +260,7 @@ pub async fn backfill_checked(
     } else {
         status.take(0)?
     }.ok_or_else(|| contended(handle, key))?;
-    if row.defined() > module.schema_version || row.backfill.is_some_and(|done| done > version) {
+    if row.defined() > schema_version || row.backfill.is_some_and(|done| done > version) {
         return Ok(());
     }
     // An old server may share the schema version but know no repair.
@@ -724,6 +788,7 @@ async fn ensure_version_table(handle: &Handle) -> Result<()> {
              DEFINE FIELD IF NOT EXISTS restored_from ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS definitions_version ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS index_format ON {VERSION_TABLE} TYPE option<int>;
+             DEFINE FIELD IF NOT EXISTS upgrade_done ON {VERSION_TABLE} TYPE option<bool>;
              DEFINE FIELD IF NOT EXISTS backfill ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS backfill_epoch ON {VERSION_TABLE} TYPE option<int>;
              DEFINE FIELD IF NOT EXISTS fingerprint ON {VERSION_TABLE} TYPE option<string>;
@@ -832,6 +897,7 @@ async fn apply_file(
                     .clone()
                     .ok_or_else(|| AppError::busy("db.busy"))?;
                 ready.definitions_version = Some(work.record.version);
+                ready.upgrade_done = None;
                 ready.backfill = None;
                 match record_applied(handle, work.before.as_ref(), ready, "")
                     .await?

@@ -44,6 +44,9 @@ test("the cheaper offer is picked and its purchase order raised", async ({ page 
 
   await openEntry(page, text("purchase.nav.rfqs"));
   await page.getByRole("row").filter({ hasText: asked.code }).click();
+  const vat = page.getByRole("combobox", { name: text("purchase.field.vat") });
+  await expect(vat).toHaveValue("");
+  await vat.selectOption({ label: "KDV20A" });
   await page.getByRole("button", { name: text("purchase.action.order_from_rfq"), exact: true }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: text("action.yes_go_ahead"), exact: true }).click();
   await expect(page.getByRole("heading", { name: /SAS-\d{4}-\d{4}/ })).toBeVisible();

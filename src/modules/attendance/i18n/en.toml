@@ -291,3 +291,6 @@
 "attendance.accrual_no_change" = "Choose a different day count, or 0 to withdraw the grant."
 "attendance.accrual_correction_not_written" = "The annual-leave correction could not be read after it was written."
 "erasure.kind.leave_request" = "Leave request"
+"attendance.text.missing_holidays" = "No public holidays entered for {years}. Check the leave days."
+"attendance.field.carried" = "Days carried over"
+"attendance.text.check_carry" = "Older balances may omit unused days from last year. A manager can include them by entering the corrected total."

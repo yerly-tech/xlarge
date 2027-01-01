@@ -1273,3 +1273,49 @@ async fn a_provider_order_keeps_its_net_amount_and_closers_name() -> Result<()> 
     assert_eq!(history[0].dealt_by.as_deref(), Some("Seller"));
     Ok(())
 }
+
+#[tokio::test]
+async fn a_closed_review_outlives_its_payment() -> Result<()> {
+    let road = Road::open(false).await?;
+    let order = road.start().await?;
+    let ctx = road.ctx();
+    let h = ctx.handle();
+    h.guarded(
+        "UPDATE payment_try SET state='lapsed', holds=NONE, page=NONE,
+             unplaced='payment.paytr_paid_twice', dealt_at=time::now(),
+             dealt_by=type::record('app_user',$user);
+         DELETE payment_transaction;
+         UPDATE _schema_version:payment SET version=19, fingerprint=NONE",
+    )
+    .bind("user", &ctx.principal().user)
+    .run()
+    .await?;
+    assert!(xlarge_module_payment::migrate(h).await.expect("upgrade"));
+    let history = engine::dealt(ctx).await.expect("open history");
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].order, order);
+    assert_eq!(history[0].amount, rust_decimal::Decimal::ZERO);
+    assert_eq!(history[0].currency, "TRY");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_missing_payment_cannot_be_closed_from_an_old_list() -> Result<()> {
+    let road = Road::open(false).await?;
+    let order = road.start().await?;
+    let ctx = road.ctx();
+    ctx.handle()
+        .guarded(
+            "UPDATE payment_try SET state='lapsed', holds=NONE, page=NONE,
+                 unplaced='payment.paytr_paid_twice';
+             DELETE payment_transaction",
+        )
+        .run()
+        .await?;
+    assert!(engine::look_at(ctx).await?.is_empty());
+    assert_eq!(
+        engine::dealt_with(ctx, &order).await.unwrap_err().code,
+        "payment.nothing_to_deal_with"
+    );
+    Ok(())
+}

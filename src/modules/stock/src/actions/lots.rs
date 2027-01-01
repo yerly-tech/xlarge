@@ -72,24 +72,14 @@ async fn create_lot(
     arrived: Option<&str>,
 ) -> Result<Lot> {
     let produced_on = day(&input.produced_on, "producedOn")?;
-    let mut expires_on = day(&input.expires_on, "expiresOn")?;
-    if expires_on.is_none()
-        && let Some(base) = produced_on.as_deref().or(arrived)
-    {
-        let mut response = handle
-            .conn()
-            .query("SELECT VALUE shelf_life_days FROM type::record('stock_item', $product)")
-            .bind(("product", product.to_string()))
-            .await
-            .map_err(AppError::from)?;
-        let days: Option<Option<i64>> = response.take(0).map_err(AppError::from)?;
-        if let (Some(days), Ok(base)) = (
-            days.flatten(),
-            chrono::NaiveDate::parse_from_str(base, "%Y-%m-%d"),
-        ) {
-            expires_on = Some((base + chrono::Duration::days(days)).to_string());
-        }
-    }
+    let expires_on = day(&input.expires_on, "expiresOn")?;
+    let expires_on = expiry_on(
+        handle,
+        product,
+        expires_on,
+        produced_on.as_deref().or(arrived),
+    )
+    .await?;
     let mut response = handle
         .conn()
         .query(format!(
@@ -108,6 +98,33 @@ async fn create_lot(
         .map_err(AppError::from)?;
     let row: Option<Lot> = response.take(0).map_err(AppError::from)?;
     row.ok_or_else(|| AppError::internal("stock.lot_not_created"))
+}
+
+/// A new batch takes the product's shelf life unless it has an explicit date.
+pub(super) async fn expiry_on(
+    handle: &Handle,
+    product: &str,
+    mut expires_on: Option<String>,
+    base: Option<&str>,
+) -> Result<Option<String>> {
+    if expires_on.is_none()
+        && let Some(base) = base
+    {
+        let mut response = handle
+            .conn()
+            .query("SELECT VALUE shelf_life_days FROM type::record('stock_item', $product)")
+            .bind(("product", product.to_string()))
+            .await
+            .map_err(AppError::from)?;
+        let days: Option<Option<i64>> = response.take(0).map_err(AppError::from)?;
+        if let (Some(days), Ok(base)) = (
+            days.flatten(),
+            chrono::NaiveDate::parse_from_str(base, "%Y-%m-%d"),
+        ) {
+            expires_on = Some((base + chrono::Duration::days(days)).to_string());
+        }
+    }
+    Ok(expires_on)
 }
 
 pub(crate) async fn lot_by_code(handle: &Handle, product: &str, code: &str) -> Result<Option<Lot>> {

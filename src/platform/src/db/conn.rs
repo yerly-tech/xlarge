@@ -16,6 +16,9 @@ use super::*;
 pub struct Conn {
     shared: Arc<Surreal<Any>>,
     closed: Option<Arc<Closed>>,
+    // Only this call's handle carries its origin. Never set a session variable
+    // on the pooled connection shared with other requests.
+    pub(super) event_origin: Arc<Vec<String>>,
 }
 
 /// What one call may not write, and the call, for the refusal.
@@ -29,6 +32,7 @@ impl From<Arc<Surreal<Any>>> for Conn {
         Self {
             shared,
             closed: None,
+            event_origin: Default::default(),
         }
     }
 }
@@ -52,6 +56,7 @@ impl Conn {
         Self {
             shared,
             closed: self.closed.clone(),
+            event_origin: self.event_origin.clone(),
         }
     }
 
@@ -66,6 +71,7 @@ impl Conn {
         Self {
             shared: self.shared.clone(),
             closed,
+            event_origin: self.event_origin.clone(),
         }
     }
 
@@ -80,6 +86,10 @@ impl Conn {
             .and_then(|closed| closed.refusal(&text))
         {
             Some(refusal) => self.shared.query(refusal),
+            None if text.contains("$event_origin") => {
+                let query = self.shared.query(text);
+                query.bind(("event_origin", self.event_origin.as_ref().clone()))
+            }
             None => self.shared.query(text),
         }
     }

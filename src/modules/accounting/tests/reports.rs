@@ -518,9 +518,14 @@ async fn year_turn_keeps_the_sale_and_carries_its_result_once() -> Result<()> {
                 .debit,
             d("30")
         );
-        assert_eq!(
-            statements::income_statement(&world.ctx, range).await?.net,
-            d("10")
+        let income = statements::income_statement(&world.ctx, range).await?;
+        assert_eq!(income.net, d("10"));
+        assert_eq!(income.excluded_count, 2);
+        assert!(
+            income
+                .excluded
+                .iter()
+                .all(|e| e.year_end.as_deref() == Some("closing"))
         );
         for (day, current, prior) in [("2026-12-31", "10", "0"), ("2027-01-01", "0", "10")] {
             let sheet = statements::balance_sheet(
@@ -536,7 +541,48 @@ async fn year_turn_keeps_the_sale_and_carries_its_result_once() -> Result<()> {
                 (d("10"), d("10"), d(current))
             );
             assert_eq!(sheet.prior_result, d(prior));
+            assert_eq!(
+                sheet.excluded_count,
+                if day == "2026-12-31" { 2 } else { 3 }
+            );
         }
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_first_opening_is_cash() -> Result<()> {
+    let world = ready().await?;
+    let input=serde_json::from_value(serde_json::json!({"day":"2026-01-01","description":"Opening cash","yearEnd":"opening","debitAccount":"100","creditAccount":"500","amount":"50"})).expect("entry");
+    ledger::add_simple_entry(&world.ctx, input).await?;
+    let sheet = statements::balance_sheet(
+        &world.ctx,
+        At {
+            at: Some("2026-12-31".into()),
+            ledger: LedgerKind::VUK,
+        },
+    )
+    .await?;
+    assert_eq!(sheet.assets, d("50"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_management_keeps_the_sale() -> Result<()> {
+    let world = ready().await?;
+    for (debit, credit, mark) in [("100", "600", None), ("600", "500", Some("closing"))] {
+        let input=serde_json::from_value(serde_json::json!({"day":"2026-12-31","description":"Revenue","yearEnd":mark,"debitAccount":debit,"creditAccount":credit,"amount":"10"})).expect("entry");
+        ledger::add_simple_entry(&world.ctx, input).await?;
+    }
+    let period = Period::asked(
+        "between",
+        Some("2026-01-01"),
+        Some("2026-12-31"),
+        "2027-01-05".parse().expect("day"),
+    )?;
+    let report = profit::profitability(&world.ctx, period.clone()).await?;
+    let overview = profit::overview(&world.ctx, &period).await?;
+    assert_eq!(report.revenue, d("10"));
+    assert_eq!(overview["revenue"], serde_json::json!(d("10")));
     Ok(())
 }

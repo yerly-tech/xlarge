@@ -33,6 +33,10 @@ pub struct PickingLine {
     pub product: String,
     pub qty: Decimal,
     pub done: Decimal,
+    #[serde(skip)]
+    pub(super) unit: Option<String>,
+    #[serde(skip)]
+    pub(super) category: Option<String>,
 }
 
 /// A purchase, a manufacturing order, or a move, asked for and not yet done.
@@ -57,7 +61,9 @@ const PICKING_FIELDS: &str = "record::id(id) AS id, code, origin, sequence, oper
      IF backorder_of = NONE THEN NONE ELSE record::id(backorder_of) END AS backorder_of, \
      IF warehouse = NONE THEN NONE ELSE record::id(warehouse) END AS warehouse";
 
-const LINE_FIELDS: &str = "record::id(id) AS id, record::id(product) AS product, qty, done";
+const LINE_FIELDS: &str = "record::id(id) AS id, record::id(product) AS product, qty, done, \
+    IF product.unit = NONE THEN NONE ELSE record::id(product.unit) END AS unit, \
+    IF product.category = NONE THEN NONE ELSE record::id(product.category) END AS category";
 
 const PROCUREMENT_FIELDS: &str = "record::id(id) AS id, record::id(product) AS product, \
      product.sku AS sku, product.name AS product_name, qty, kind, origin, \
@@ -83,13 +89,18 @@ pub async fn pickings_of(handle: &Handle, origin: &str) -> Result<Vec<Picking>> 
 
 /// The lines of one picking.
 pub async fn lines_of(handle: &Handle, picking: &str) -> Result<Vec<PickingLine>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
         .query(format!(
             "SELECT {LINE_FIELDS} FROM stock_picking_line
-             WHERE picking = type::record('stock_picking', $id)"
+             WHERE picking IN (SELECT VALUE id FROM type::record('stock_picking', $id) WHERE {READ_IN})
+             ORDER BY id"
         ))
         .bind(("id", picking.to_string()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .await
         .map_err(AppError::from)?;
     response.take(0).map_err(AppError::from)

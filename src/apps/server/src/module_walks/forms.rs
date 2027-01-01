@@ -172,7 +172,7 @@ async fn purchase_offer_screen_prices_further_products_in_request_order() {
             .iter()
             .map(|b| {
                 assert_eq!(b["input"], "decimal");
-                assert_eq!(b["checks"], json!(["required"]));
+                assert_eq!(b["checks"], json!([]));
                 match b["label"].as_str().unwrap() {
                     "Zinc" => "3.25",
                     "Aluminium" => "0",
@@ -191,6 +191,46 @@ async fn purchase_offer_screen_prices_further_products_in_request_order() {
                 json!([])
             }
         );
+        if extra {
+            let partial = act(
+                "purchase.add_quote",
+                json!({
+                    "id":rfq["id"], "partner":supplier["id"],
+                    "unitPrice":null, "linePrices":[null,"0"], "discount":"10"
+                }),
+            )
+            .await;
+            assert_eq!(partial["linePrices"], json!([null, "0"]));
+            assert_eq!(partial["cheapest"], false);
+            assert_eq!(partial["discount"], "10");
+            for sku in ["T", "Z", "A"] {
+                act(
+                    "purchase.set_supplier_price",
+                    json!({"product":sku,"partner":supplier["id"],"unitPrice":"15","minQty":"1"}),
+                )
+                .await;
+            }
+            act("purchase.award", json!({"id":partial["id"]})).await;
+            let screen = act("screen:purchase.rfq", json!({"id":rfq["id"]})).await;
+            let orders = offered(&screen, "purchase.order_from_rfq");
+            assert_eq!(orders.len(), 1);
+            assert_eq!(orders[0]["component"], "Form");
+            let picker = components(&screen)
+                .iter()
+                .find(|c| c["field"] == "vatCode")
+                .unwrap();
+            assert_eq!(picker["checks"], json!(["required"]));
+            assert!(picker.get("default").is_none());
+            let order = act(
+                "purchase.order_from_rfq",
+                json!({"id":rfq["id"],"vatCode":"KDV20A"}),
+            )
+            .await;
+            assert_eq!(order["lines"][0]["vatCode"], "KDV20A");
+            assert_eq!(order["lines"][0]["listPriceUsed"], true);
+            assert_eq!(order["lines"][1]["unitPrice"], "15");
+            assert_eq!(order["lines"][2]["unitPrice"], "0");
+        }
     }
 }
 

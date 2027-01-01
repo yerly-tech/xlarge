@@ -198,6 +198,11 @@ pub struct RunRow {
     pub month: String,
     pub state: String,
     pub worked_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub left_before_month: Option<String>,
+    pub unavailable: Option<String>,
+    pub no_pay_card: Option<String>,
+    pub missing_holiday_year: Option<String>,
+
     pub closed_on: Option<String>,
     pub version: i64,
 }
@@ -216,6 +221,9 @@ pub struct LineRow {
     pub paid_on: String,
     pub days: i64,
     pub meal_days: i64,
+    #[serde(default, skip_serializing)]
+    pub automatic_days: Option<bool>,
+    pub check_meal_days: bool,
     pub extra: Decimal,
     /// The hours attendance counted beyond the day and the week, and what
     /// they came to (spec 178, C41).

@@ -37,6 +37,7 @@ rows = [
   { field = "rfq_code", label = "purchase.field.rfq" },
   { field = "unit_price", label = "purchase.field.unit_price", format = "decimal" },
   { field = "currency", label = "purchase.field.currency" },
+  { field = "discount", label = "purchase.field.discount", format = "decimal" },
   { field = "lead_days", label = "purchase.field.lead_days" },
   { field = "cheapest", label = "purchase.field.cheapest", format = "flag" },
   { field = "winner", label = "purchase.field.winner", format = "flag" },

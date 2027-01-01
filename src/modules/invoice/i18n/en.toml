@@ -391,6 +391,7 @@
 "invoice.intercompany_unwired" = "Turn on Purchasing to update the other company’s bill."
 "invoice.company_has_no_partner" = "This company has no partner yet."
 "invoice.line.down_payment" = "Down payment"
+"invoice.advance_line_stays" = "This line takes a paid advance off the invoice. Throw the draft away to free the advance."
 "invoice.down_payment_deducted" = "This down payment is already deducted."
 "invoice.down_payment_is_one_line" = "A down-payment invoice has one line."
 "invoice.kind.down_payment" = "Down payment"

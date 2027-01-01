@@ -1,3 +1,9 @@
+-- purchase, schema version 34: an offer may name its own currency. Older
+-- offers use the currency of their request.
+--
+-- purchase, schema version 33: offers can leave prices blank. A line from
+-- an award records whether it used the list. Older lines stay untouched.
+--
 -- purchase, schema version 32 (spec 189): a material request belongs to the
 -- company it was asked for in. One from before is given its company once, by
 -- `give_old_requests_a_company`. Versions 1 to 31 stay.
@@ -127,6 +133,7 @@ DEFINE FIELD OVERWRITE description ON purchase_order_line TYPE string
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE FIELD OVERWRITE qty ON purchase_order_line TYPE decimal ASSERT $value > 0dec;
 DEFINE FIELD OVERWRITE unit ON purchase_order_line TYPE option<string>;
+DEFINE FIELD OVERWRITE list_price_used ON purchase_order_line TYPE option<bool>;
 DEFINE FIELD OVERWRITE unit_price ON purchase_order_line TYPE decimal ASSERT $value >= 0dec;
 -- A percent taken off the line, 0 to 100 (spec 178). Nought is no discount,
 -- which is what every line written before this field was.
@@ -299,8 +306,8 @@ DEFINE FIELD OVERWRITE created_at ON rfq TYPE datetime DEFAULT time::now() READO
 DEFINE FIELD OVERWRITE version ON rfq TYPE int DEFAULT 1;
 -- Further lines, beyond the product on the request itself (spec 178, schema
 -- version 8). Empty on a request written before this, which stays one
--- product. Added only while the request is a draft; an offer then prices
--- each of them.
+-- product. Added only while the request is a draft. A blank price keeps
+-- its place in the offer.
 DEFINE FIELD OVERWRITE lines ON rfq TYPE array<object> DEFAULT [];
 DEFINE FIELD OVERWRITE lines.*.product ON rfq TYPE record<product>
     ASSERT record::exists($value);
@@ -349,7 +356,7 @@ DEFINE EVENT OVERWRITE rfq_is_kept ON TABLE rfq
     WHEN $event = "DELETE"
     THEN { THROW '{"code":"purchase.rfq_is_kept"}' };
 
--- A supplier's offer against one request, in the request's currency: a unit
+-- A supplier's offer defaults to the request currency and names a unit
 -- price, how many days to deliver, a note. Only a supplier offers, and only
 -- while the request is open; an offer is kept as it was given.
 DEFINE TABLE OVERWRITE rfq_quote SCHEMAFULL PERMISSIONS FOR select FULL;
@@ -357,11 +364,17 @@ DEFINE FIELD OVERWRITE rfq ON rfq_quote TYPE record<rfq> READONLY
     ASSERT record::exists($value);
 DEFINE FIELD OVERWRITE partner ON rfq_quote TYPE record<partner> READONLY
     ASSERT record::exists($value);
-DEFINE FIELD OVERWRITE unit_price ON rfq_quote TYPE decimal READONLY ASSERT $value >= 0dec;
+DEFINE FIELD OVERWRITE currency ON rfq_quote TYPE option<string> READONLY
+    ASSERT $value = NONE OR string::matches($value, '^[A-Z]{3}$');
+DEFINE FIELD OVERWRITE unit_price ON rfq_quote TYPE option<decimal> READONLY
+    ASSERT $value = NONE OR $value >= 0dec;
+DEFINE FIELD OVERWRITE discount ON rfq_quote TYPE option<decimal> READONLY
+    ASSERT $value = NONE OR ($value >= 0dec AND $value <= 100dec);
 -- A unit price for each further line, in the same order. Empty on an offer
 -- against a one-product request, whose price is unit_price (spec 178).
 DEFINE FIELD OVERWRITE line_prices ON rfq_quote TYPE array DEFAULT [];
-DEFINE FIELD OVERWRITE line_prices.* ON rfq_quote TYPE decimal ASSERT $value >= 0dec;
+DEFINE FIELD OVERWRITE line_prices.* ON rfq_quote TYPE option<decimal>
+    ASSERT $value = NONE OR $value >= 0dec;
 DEFINE FIELD OVERWRITE lead_days ON rfq_quote TYPE option<int> READONLY
     ASSERT $value = NONE OR $value >= 0;
 DEFINE FIELD OVERWRITE note ON rfq_quote TYPE option<string> READONLY;

@@ -72,7 +72,12 @@ const WRITE_REQUESTS: &str = "
             requested_by = type::record('app_user', $ask.asker),
             company = type::record('company', $ask.company),
             action = $ask.action, input = $ask.input,
-            reviewed = $ask.reviewed ?? NONE;
+            reviewed = $ask.reviewed ?? NONE,
+            on_delivery = $ask.on_delivery ?? NONE,
+            -- Who asked for the write this request came out of. NONE for a
+            -- request nobody else had a hand in.
+            asked_before = IF array::len($ask.asked_before) = 0 THEN NONE
+                           ELSE $ask.asked_before.map(|$one| type::record('app_user', $one)) END;
         FOR $at IN $ask.steps {
             -- The id is the server's, and sortable (ADR 0007): lexicographic
             -- order is creation order. The inbox pages by it, so what has
@@ -172,8 +177,9 @@ pub async fn ask_in(ctx: &Ctx, asking: Asking<'_>, company: Option<&str>) -> Res
 /// carry a caller's words, and that batch could carry `USE DB` into another
 /// workspace. The compiler is what says so, as it does for `page::Source`.
 ///
-/// Inside the body, `$input` is what the request was asked with and `$about` is
-/// the row it names.
+/// Inside the body, `$input` is what the request was asked with, `$about` is
+/// the row it names and `$asked_by` is everybody who asked, as
+/// `Ctx::asked_by` says it.
 #[derive(Debug, Clone, Copy)]
 pub struct EffectDef {
     /// The action name the request carries, `<module>.<verb>`.
@@ -205,6 +211,23 @@ pub enum Outcome {
     Rejected,
 }
 
+/// Attach the request only to the write that performs its effect. A
+/// registry-gated action has a separate call, with its own guards and entry.
+pub(crate) async fn prepare_decision(ctx: &Ctx, step: &str, decision: &str) -> Result<Ctx> {
+    let asked = waiting_on(ctx.handle(), step).await?;
+    if !of_their_companies(ctx.handle(), &asked) {
+        return Err(AppError::forbidden("approvals.of_another_company").on_field("step"));
+    }
+    let mut prepared =
+        if decision == "approved" && gated_write(&asked.subject) != Some(&asked.action) {
+            ctx.also_asked_by(asked.askers.iter().cloned())
+        } else {
+            ctx.clone()
+        };
+    prepared.decision = Some(asked.into());
+    Ok(prepared)
+}
+
 /// Approve or reject one step.
 ///
 /// Everything happens in one transaction: the step is marked, the request is
@@ -230,9 +253,21 @@ pub async fn decide(
     step: &str,
     decision: &str,
 ) -> Result<Outcome> {
+    decide_with_lender(ctx, effects, step, decision)
+        .await
+        .map(|(outcome, _)| outcome)
+}
+
+// Return the lender selected for this transaction with its answer. No
+// post-commit read may turn a committed decision into a failed call.
+async fn decide_with_lender(
+    ctx: &Ctx,
+    effects: &[EffectDef],
+    step: &str,
+    decision: &str,
+) -> Result<(Outcome, Option<String>)> {
     // The decider is the session, never something the caller sent. An approval
     // whose approver could be named in the request body is not an approval.
-    let handle = ctx.handle();
     // A person decides, and the machine is not one.
     //
     // A scheduled job, a migration and the command line all run as
@@ -264,10 +299,19 @@ pub async fn decide(
     // The action this request runs when it is approved, and the body that runs
     // it. Read before the transaction, because what a module declared is part
     // of the build and not of the workspace.
-    let asked = waiting_on(handle, step).await?;
-    if !of_their_companies(handle, &asked) {
-        return Err(AppError::forbidden("approvals.of_another_company").on_field("step"));
-    }
+    // Direct platform callers do not come through the registry.
+    let prepared;
+    let ctx = if ctx.decision.as_ref().is_some_and(|row| row.id == step) {
+        ctx
+    } else {
+        prepared = prepare_decision(ctx, step, decision).await?;
+        &prepared
+    };
+    let handle = ctx.handle();
+    let asked = ctx
+        .decision
+        .as_deref()
+        .ok_or_else(|| AppError::internal("approvals.not_decided"))?;
     let effect = effects.iter().find(|def| def.action == asked.action);
     // A write gated as itself (spec 134) has no effect of its own: the
     // registry runs the write once this says yes, as the person who said it.
@@ -282,7 +326,9 @@ pub async fn decide(
         // A request naming work no module in this build knows how to do. It
         // cannot be approved, because approving it would mean recording that
         // something happened when nothing did.
-        return Err(AppError::internal("approvals.nothing_to_run").with("action", asked.action));
+        return Err(
+            AppError::internal("approvals.nothing_to_run").with("action", asked.action.clone())
+        );
     }
     // A module whose grant has gone may not be written to, whoever presses the
     // button.
@@ -335,7 +381,7 @@ pub async fn decide(
     {
         return Err(AppError::forbidden("approvals.effect_not_for_this_subject")
             .with("action", def.action)
-            .with("subject", asked.subject));
+            .with("subject", asked.subject.clone()));
     }
 
     // Read into plain objects first, and never dereference a record link with a
@@ -353,7 +399,10 @@ pub async fn decide(
         -- inside a 4.1 block. Keep each decision in one RETURN statement.
         LET $input = $r.input;
         RETURN {{
-        IF !type::is_record($request, 'approval_request') OR $r.state != 'pending' {{
+        IF !type::is_record($request, 'approval_request') OR $r.state != 'pending'
+            OR record::id($request) != $expected_request
+            OR record::id($r.company ?? company:the) != $expected_company
+            OR record::id($r.requested_by) != $expected_asker OR $r.action != $expected_action {{
             THROW '{{\"code\":\"approvals.already_resolved\"}}'
         }};
         -- The current step is the lowest one nobody has decided. Naming any
@@ -392,8 +441,8 @@ pub async fn decide(
         -- leaves neither the decision nor the effect.
         --
         -- What an effect is handed, and all it may use (contract rule 10):
-        -- $input, $about, $asker, $request_id, $decider, $today, and its own
-        -- LETs. $today is the workspace's day on the server's clock, a
+        -- $input, $about, $asker, $asked_by, $request_id, $decider, $today,
+        -- and its own LETs. $today is the workspace's day on the server's clock, a
         -- `YYYY-MM-DD` string, so an effect that dates a row dates it the way
         -- every other writer does (ADR 0014, idiom 19).
         -- The names above this line are this function's working, and an effect
@@ -406,6 +455,9 @@ pub async fn decide(
         -- `record<app_user>` field would fail inside the approving
         -- transaction if it were handed the bare id.
         LET $decider = type::record('app_user', $decider_id);
+        -- Everybody who had a hand in asking, records too, the first to ask
+        -- first and without the decider: `Ctx::asked_by` for an effect.
+        LET $asked_by = $effect_askers.map(|$one| type::record('app_user', $one));
         -- An effect may say the books are owed something, by setting these.
         -- Left as they are, nothing is written, which is every effect but a
         -- stocktake difference (spec 143). The statement is the platform's,
@@ -436,14 +488,23 @@ pub async fn decide(
     // lapses are written after that transaction commits, by the person who
     // approved, and only for delegations that were held (spec 149).
     let lapses = if decision == "approved" {
-        delegations_cleared_by(handle, &asked).await?
+        delegations_cleared_by(handle, asked).await?
     } else {
         Vec::new()
     };
     let on_behalf = crate::delegation::lender_for(handle, decider, step).await?;
+    let lender = match &on_behalf {
+        Some(id) => Some(crate::identity::get_by_id(handle, id).await?.email),
+        None => None,
+    };
     let mut committed = working
         .guarded(body)
         .bind("step_id", step)
+        .bind("expected_request", &asked.request)
+        .bind("expected_company", &asked.company)
+        .bind("expected_action", &asked.action)
+        .bind("expected_asker", &asked.requested_by)
+        .bind("effect_askers", ctx.asked_by())
         .bind("decider_id", decider)
         .bind("on_behalf", on_behalf)
         // An owner who stops being one leaves somebody who can get in, and a
@@ -485,10 +546,10 @@ pub async fn decide(
             {
                 crate::person_account::revoke(handle, about).await?;
             }
-            Ok(Outcome::Approved)
+            Ok((Outcome::Approved, lender))
         }
-        Some("rejected") => Ok(Outcome::Rejected),
-        Some("waiting") => Ok(Outcome::StillWaiting { steps_left: left }),
+        Some("rejected") => Ok((Outcome::Rejected, lender)),
+        Some("waiting") => Ok((Outcome::StillWaiting { steps_left: left }, lender)),
         _ => Err(AppError::internal("approvals.not_decided")),
     }
 }

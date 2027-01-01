@@ -1,4 +1,5 @@
--- expense, schema version 9: approval and posting dates can differ.
+-- expense, schema version 10: approval and posting dates can differ.
+-- expense, schema version 9: draft numbering by year.
 --
 -- expense, schema version 8: a line keeps the account it was posted to.
 -- Renaming the category afterwards does not change the claim. Versions 1 to
@@ -111,9 +112,22 @@ DEFINE TABLE OVERWRITE expense_claim SCHEMAFULL PERMISSIONS FOR select, create, 
 DEFINE FIELD OVERWRITE company ON expense_claim TYPE record<company>
     DEFAULT type::record('company', 'the')
     VALUE $before.company ?? $value ?? type::record('company', 'the');
-DEFINE FIELD OVERWRITE code ON expense_claim TYPE string READONLY;
+DEFINE FIELD OVERWRITE code ON expense_claim TYPE string;
 -- One number is one claim of one company (spec 189). The first company
 -- keeps the series already printed. Another company counts from one.
+-- Only a draft moving between years may exchange its number.
+DEFINE EVENT OVERWRITE expense_claim_number_follows_year ON TABLE expense_claim
+    WHEN $event = "UPDATE"
+    THEN {
+        LET $year = string::slice($after.period, 0, 4);
+        LET $moving = $before.state = 'draft' AND $after.state = 'draft'
+            AND $year != string::slice($before.period, 0, 4);
+        IF ($moving AND ($before.code = $after.code
+            OR !string::matches($after.code, $year + '-[0-9]+$')))
+            OR (!$moving AND $before.code != $after.code) {
+            THROW '{"code":"expense.stale","field":"version"}'
+        };
+    };
 DEFINE INDEX OVERWRITE expense_claim_code ON expense_claim FIELDS company, code UNIQUE;
 -- Whose expenses they are: the account that wrote the claim (one's own).
 DEFINE FIELD OVERWRITE person ON expense_claim TYPE record<app_user> READONLY;
@@ -141,7 +155,7 @@ DEFINE FIELD OVERWRITE refused_by ON expense_claim TYPE option<record<app_user>>
 DEFINE FIELD OVERWRITE refused_at ON expense_claim TYPE option<datetime>;
 DEFINE FIELD OVERWRITE approved_by ON expense_claim TYPE option<record<app_user>>;
 DEFINE FIELD OVERWRITE approved_at ON expense_claim TYPE option<datetime>;
--- Before version 9 the posting date was always the approval date.
+-- Before version 10 the posting date was always the approval date.
 DEFINE FIELD OVERWRITE posted_on ON expense_claim TYPE option<string>;
 DEFINE FIELD OVERWRITE approved_on ON expense_claim TYPE option<string>;
 DEFINE FIELD OVERWRITE paid_by ON expense_claim TYPE option<record<app_user>>;

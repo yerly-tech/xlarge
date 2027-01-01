@@ -1036,6 +1036,12 @@ async fn a_product_s_list_price_and_vat_are_set_where_it_is_read() -> Result<()>
     Ok(())
 }
 
+/// The year a row made now is counted in: the database stamps it by its own
+/// clock, and the figures are asked for as Istanbul counts days.
+fn this_year() -> i32 {
+    xlarge_platform::clock::LocalDay::of(chrono::Utc::now(), "Europe/Istanbul").year()
+}
+
 /// A year's quotes in figures, worked out from the quotes themselves: the win
 /// rate is none, not nought, before anything is decided, and what was won is
 /// kept apart per currency. Another workspace's figures are its own.
@@ -1043,7 +1049,7 @@ async fn a_product_s_list_price_and_vat_are_set_where_it_is_read() -> Result<()>
 #[tokio::test]
 async fn a_year_s_quotes_in_figures() -> Result<()> {
     let world = ready().await?;
-    let none = actions::figures(&world.handle, 2026, "Europe/Istanbul").await?;
+    let none = actions::figures(&world.handle, this_year(), "Europe/Istanbul").await?;
     assert_eq!((none.total, none.win_rate), (0, None));
 
     let won = a_full_quote(&world).await?;
@@ -1076,7 +1082,7 @@ async fn a_year_s_quotes_in_figures() -> Result<()> {
     let euros = actions::send(&world.ctx, at(&euros)).await?;
     actions::accept(&world.ctx, at(&euros)).await?;
 
-    let figures = actions::figures(&world.handle, 2026, "Europe/Istanbul").await?;
+    let figures = actions::figures(&world.handle, this_year(), "Europe/Istanbul").await?;
     assert_eq!(
         (
             figures.total,
@@ -1105,7 +1111,7 @@ async fn a_year_s_quotes_in_figures() -> Result<()> {
     let globex = world.db.tenant(&TenantId::parse("globex")?).await?;
     xlarge_module_sales::migrate(&globex).await?;
     assert_eq!(
-        actions::figures(&globex, 2026, "Europe/Istanbul")
+        actions::figures(&globex, this_year(), "Europe/Istanbul")
             .await?
             .total,
         0
@@ -1147,7 +1153,7 @@ async fn a_years_won_value_takes_off_the_loyalty_discount() -> Result<()> {
     let quote = actions::send(&world.ctx, at(&quote)).await?;
     actions::accept(&world.ctx, at(&quote)).await?;
 
-    let figures = actions::figures(&world.handle, 2026, "Europe/Istanbul").await?;
+    let figures = actions::figures(&world.handle, this_year(), "Europe/Istanbul").await?;
     assert_eq!(figures.accepted, 1);
     let value: Vec<(&str, Decimal)> = figures
         .accepted_value
@@ -1614,4 +1620,44 @@ fn partner_choices_match_the_form() {
         let args = read.with.as_ref().expect("picker filters");
         assert_eq!(args["kind"].as_str(), Some("customer"));
     }
+}
+
+/// An order made from an accepted quote comes to what the customer accepted,
+/// the loyalty discount included.
+#[tokio::test]
+async fn an_order_from_a_quote_keeps_its_loyalty_discount() -> Result<()> {
+    let world = ready().await?;
+    let quote = actions::create(&world.ctx, new_quote(&world.customer)).await?;
+    let quote = add(
+        &world,
+        NewLine {
+            description: Some("Visit".into()),
+            unit_price: Some(d("100")),
+            vat_code: Some("KDV20".into()),
+            ..line(&quote)
+        },
+    )
+    .await?;
+    let statement = xlarge_module_sales::published::loyalty_discount_statement("quote")
+        .expect("a quote takes a loyalty discount");
+    world
+        .handle
+        .conn()
+        .query(statement)
+        .bind(("document", quote.row.id.clone()))
+        .bind(("amount", 1200))
+        .await?
+        .check()?;
+    let quote = actions::get(&world.handle, &quote.row.id).await?;
+    let sent = actions::send(&world.ctx, at(&quote)).await?;
+    let accepted = actions::accept(&world.ctx, at(&sent)).await?;
+    assert_eq!(accepted.gross, d("108.00"));
+    let order = xlarge_module_sales::orders::from_quote(
+        &world.ctx,
+        serde_json::from_value(serde_json::json!({ "id": accepted.row.id })).expect("an id"),
+    )
+    .await?;
+    assert_eq!(order.row.loyalty_discount, 1200);
+    assert_eq!((order.net, order.gross), (accepted.net, accepted.gross));
+    Ok(())
 }

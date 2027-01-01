@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use rust_decimal::Decimal;
 use xlarge_platform::company::{self, READ_AND, READ_IN};
 use xlarge_platform::db::Handle;
@@ -7,6 +9,7 @@ use xlarge_platform::wire::tidy;
 use xlarge_platform::{books, ids};
 
 use crate::model::{Cost, Move, Moving, OnHand};
+use crate::{SHELF_AND, WAREHOUSE_AND};
 
 use super::lots::{lot_by_code, product_named};
 use super::places::location_by_code;
@@ -24,16 +27,16 @@ const MOVE_FIELDS: &str = "record::id(id) AS id, record::id(product) AS product,
 // ─────────────────────────────── moving ──────────────────────────────
 
 /// What a caller named, as ids.
-pub(super) struct Named {
-    pub(super) product: String,
-    pub(super) from: String,
-    pub(super) to: String,
-    pub(super) lot: Option<String>,
+pub(crate) struct Named {
+    pub(crate) product: String,
+    pub(crate) from: String,
+    pub(crate) to: String,
+    pub(crate) lot: Option<String>,
     /// The quantity in the product's own unit, whatever it was counted in.
-    pub(super) qty: Decimal,
+    pub(crate) qty: Decimal,
     /// Which unit that is, by id: checked again inside the write, because a
     /// number is only a quantity in the unit it was counted in.
-    pub(super) unit: String,
+    pub(crate) unit: String,
 }
 
 /// How many places a quantity converted from another unit keeps in the
@@ -219,9 +222,12 @@ pub(crate) async fn move_stock_booked(
             .guarded(format!(
                 "LET $going = [type::record('stock_location', $to_id)];
              {loads}
+             LET $to = $going[0];
+             LET $incoming = [type::record('product', $product_id)];
+             {SHELF_RULE}
              {body}
              RETURN SELECT {MOVE_FIELDS} FROM stock_move
-                    WHERE product = $product ORDER BY at DESC LIMIT 2;"
+                    WHERE product = $product {READ_AND} ORDER BY at DESC LIMIT 2;"
             ))
             .bind("product_id", &product)
             .bind("variant_id", &variant)
@@ -300,34 +306,51 @@ async fn lines_of(handle: &Handle, out_id: &str, in_id: &str) -> Result<Vec<Move
     Ok(lines)
 }
 
-/// Read loads in the caller's companies once, before the first move.
-/// A delivery may put several lines on a shelf that started empty.
+/// Read each kind of stock once for all destinations. Only the lines of
+/// visible sent transfers may contribute to the expected products.
 pub(crate) fn shelf_loads() -> String {
     format!(
         "LET $strict = (SELECT id, storage_category.allow_new AS rule FROM stock_location
-             WHERE id IN $going AND storage_category.allow_new IN ['empty', 'same']);
+             WHERE id IN $going AND kind = 'internal'
+             AND storage_category.allow_new IN ['empty', 'same'] {WAREHOUSE_AND});
          LET $loads = IF array::len($strict) = 0 {{ [] }} ELSE {{
              (SELECT id, to_location FROM stock_transfer
               WHERE to_location IN $strict.id AND state = 'sent' {READ_AND})
          }};
-         LET $empty = $strict.filter(|$shelf| $shelf.rule = 'empty').map(|$shelf| $shelf.id);
-         LET $filled = IF array::len($empty) = 0 {{ [] }} ELSE {{
-             (SELECT VALUE location FROM stock_on_hand WHERE location IN $empty AND qty > 0dec)
+         LET $awaited = IF array::len($loads) = 0 {{ [] }} ELSE {{
+             (SELECT transfer, product FROM stock_transfer_line WHERE transfer IN $loads.id)
+         }};
+         LET $stocked = IF array::len($strict) = 0 {{ [] }} ELSE {{
+             (SELECT location, product FROM stock_on_hand
+              WHERE location IN $strict.id AND qty > 0dec {SHELF_AND})
          }};"
     )
 }
 
-/// Check an arrival or a whole load before dispatch. Goods in transit
-/// have to reach their destination even if the shelf changes on the way.
+/// A sent load can always finish its journey. Distinguish a conflict with
+/// that load from one with the goods already here or arriving together.
 pub(crate) const SHELF_RULE: &str = r#"LET $sent = $loads.filter(|$load| $load.to_location = $to).map(|$load| $load.id);
-         IF $to IN $filled OR ($to IN $empty AND array::len($sent) > 0) {
-             THROW '{"code":"stock.shelf_not_empty","field":"to"}'
+         LET $held = $stocked.filter(|$row| $row.location = $to).map(|$row| $row.product);
+         IF $to IN $strict.filter(|$s| $s.rule = 'empty').map(|$s| $s.id) {
+             IF array::len($sent) > 0 {
+                 IF $order_shelf = true {
+                     THROW '{"code":"stock.incoming_needs_empty","field":"to"}'
+                 };
+                 THROW '{"code":"stock.shelf_in_transit","field":"to"}'
+             };
+             IF array::len($held) > 0 {
+                 THROW '{"code":"stock.shelf_not_empty","field":"to"}'
+             };
          };
-         IF (SELECT VALUE storage_category.allow_new FROM stock_location WHERE id = $to)[0] = 'same' {
-             LET $held = SELECT VALUE product FROM stock_on_hand
-                 WHERE location = $to AND qty > 0dec;
-             LET $expected = SELECT VALUE product FROM stock_transfer_line WHERE transfer IN $sent;
-             IF array::len(array::distinct(array::concat($held, $expected, $incoming))) > 1 {
+         IF $to IN $strict.filter(|$s| $s.rule = 'same').map(|$s| $s.id) {
+             LET $expected = $awaited.filter(|$row| $row.transfer IN $sent).map(|$row| $row.product);
+             IF array::len($expected) > 0 AND array::len(array::distinct(array::concat($expected, $incoming))) > 1 {
+                 IF $order_shelf = true {
+                     THROW '{"code":"stock.incoming_needs_same","field":"to"}'
+                 };
+                 THROW '{"code":"stock.shelf_in_transit","field":"to"}'
+             };
+             IF array::len(array::distinct(array::concat($held, $incoming))) > 1 {
                  THROW '{"code":"stock.shelf_same_product","field":"to"}'
              };
          };"#;
@@ -359,13 +382,6 @@ fn move_body(books: &str) -> String {
              -- as a third receipt.
              LET $from_is_a_shelf = (SELECT VALUE kind FROM $from)[0] = 'internal';
              LET $to_is_a_shelf = (SELECT VALUE kind FROM $to)[0] = 'internal';
-             -- Whether a shelf was empty is asked of it as it stood before this
-             -- write ($filled), so what is put there together fits together.
-             -- Earlier moves of the write do count for the one product.
-             IF $to_is_a_shelf {{
-                 LET $incoming = [$product];
-                 {SHELF_RULE}
-             }};
              -- Two internal shelves of two companies do not move goods
              -- between them (spec 189). An intercompany sale is the way.
              -- A customer or supplier place can sit on Ana depo and still
@@ -413,7 +429,7 @@ fn move_body(books: &str) -> String {
              -- costed, so for any other move the order changes nothing.
              CREATE type::record('stock_move', $in_id) SET
                  product = $product, variant = $variant, lot = $lot,
-                 location = $to, company = $move_company,
+                 location = $to, company = $move_company, guard_slot = $stock_slot,
                  qty = type::decimal($qty), reason = $reason,
                  value = IF $to_is_a_shelf THEN $paid ELSE NONE END,
                  reference = $reference ?? NONE,
@@ -478,14 +494,7 @@ pub(crate) async fn prepared(
     if input.qty <= Decimal::ZERO {
         return Err(AppError::new("stock.quantity_must_be_positive").on_field("qty"));
     }
-    let Named {
-        product,
-        from,
-        to,
-        lot,
-        qty,
-        unit,
-    } = named(handle, &input).await?;
+    let named = named(handle, &input).await?;
     let books_reference = input
         .reference
         .as_deref()
@@ -493,15 +502,102 @@ pub(crate) async fn prepared(
         .filter(|reference| !reference.is_empty())
         .unwrap_or(&input.sku)
         .to_string();
-    Ok(serde_json::json!({
+    Ok(prepared_named(
+        named,
+        reason,
+        tidy(input.reference),
+        books_reference,
+        input.value,
+    ))
+}
+
+/// A picking already has the product, unit and location ids for every line.
+pub(crate) fn prepared_named(
+    named: Named,
+    reason: &str,
+    reference: Option<String>,
+    books_reference: String,
+    value: Option<Decimal>,
+) -> serde_json::Value {
+    let Named {
+        product,
+        from,
+        to,
+        lot,
+        qty,
+        unit,
+    } = named;
+    serde_json::json!({
         "product_id": product, "variant_id": null, "lot_id": lot,
         "from_id": from, "to_id": to, "qty": qty.to_string(), "unit_id": unit,
-        "paid_value": input.value.map(|v| v.to_string()), "reason": reason,
-        "reference": tidy(input.reference),
+        "paid_value": value.map(|v| v.to_string()), "reason": reason,
+        "reference": reference,
         "rate_currency": null, "rate": null, "rate_day": null,
         "out_id": ids::new_id(), "in_id": ids::new_id(),
         "books_reference": books_reference,
-    }))
+    })
+}
+
+/// Prepare the output without creating its batch until the order commits.
+/// Returned components already name their original batches in the move.
+pub(crate) async fn production_output(
+    handle: &Handle,
+    reason: &str,
+    moving: Moving,
+    batch: Option<(String, Option<String>)>,
+    day: &str,
+    batches: &mut HashMap<(String, String), String>,
+) -> Result<serde_json::Value> {
+    let mut row = prepared(handle, reason, moving).await?;
+    if let Some((code, expires)) = batch {
+        let product = row["product_id"]
+            .as_str()
+            .ok_or_else(|| AppError::internal("stock.no_such_product"))?;
+        // Match stock_lot_code. Only the first occurrence can create the
+        // batch, but each output keeps its own quantity and cost share.
+        let key = (
+            product.to_owned(),
+            xlarge_platform::i18n::fold_key(code.trim()),
+        );
+        if let Some(id) = batches.get(&key) {
+            row["lot_id"] = id.clone().into();
+            return Ok(row);
+        }
+        let id = if let Some(found) = lot_by_code(handle, product, &code).await? {
+            found.id
+        } else {
+            let expiry = super::lots::expiry_on(handle, product, expires, Some(day)).await?;
+            row["new_batch"] = code.into();
+            row["expires_on"] = expiry.into();
+            ids::new_id()
+        };
+        batches.insert(key, id.clone());
+        row["lot_id"] = id.into();
+    }
+    Ok(row)
+}
+
+pub(crate) fn production_outputs_statement() -> String {
+    // Each output sees the shelf after the preceding one, as if received
+    // separately. A refusal rolls back all the earlier lines too.
+    format!(
+        "LET $order_shelf = true;
+         FOR $row IN $outputs {{
+            IF $row.new_batch != NONE {{
+                CREATE type::record('stock_lot', $row.lot_id) SET
+                    product = type::record('product', $row.product_id),
+                    code = $row.new_batch, produced_on = $on_day,
+                    expires_on = $row.expires_on ?? NONE;
+            }};
+            LET $moves = [$row];
+            {moves}
+            IF $row.reason = 'receipt' AND ($row.lot_id ?? NONE) != NONE {{
+                CREATE stock_lot_event SET lot = type::record('stock_lot', $row.lot_id),
+                    what = 'produced', note = $row.reference, by = type::record('app_user', $by);
+            }};
+        }};",
+        moves = moves_statement()
+    )
 }
 
 /// Every row of `$moves` written as `move_stock` writes one, for a caller's
@@ -519,9 +615,18 @@ pub(crate) fn return_moves_statement() -> String {
 
 fn each_move(reference: &'static str, books_reference: &'static str) -> String {
     let loads = shelf_loads();
+    // Production takes its components first, then runs this same block
+    // per output. Reuse the slot picked before the outer loop.
     format!(
-        "LET $going = $moves.map(|$m| type::record('stock_location', $m.to_id));
+        "LET $stock_slot = $stock_slot ?? rand::int(0, 127);
+         LET $going = $moves.map(|$m| type::record('stock_location', $m.to_id));
          {loads}
+         FOR $shelf IN $strict {{
+             LET $to = $shelf.id;
+             LET $incoming = $moves.filter(|$m| $m.to_id = record::id($to))
+                                   .map(|$m| type::record('product', $m.product_id));
+             {SHELF_RULE}
+         }};
          FOR $m IN $moves {{
              LET $product_id = $m.product_id;
              LET $variant_id = $m.variant_id;

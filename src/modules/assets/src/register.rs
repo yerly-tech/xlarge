@@ -26,7 +26,7 @@ use crate::plan;
 pub(crate) const FIELDS: &str = "record::id(id) AS id, code, name, \
      record::id(category) AS category, category.name AS category_name, \
      category.expense_account AS expense_account, \
-     category.depreciation_account AS depreciation_account, acquired_on, cost, salvage, \
+     category.depreciation_account AS depreciation_account, acquired_on, first_month, cost, salvage, \
      life_months, state, retired_on, holder, note, created_at, version";
 
 const STALE: &str = "{\"code\":\"assets.stale\",\"field\":\"version\"}";
@@ -74,15 +74,25 @@ async fn name_of(handle: &Handle, card: Option<&str>) -> Result<Option<String>> 
     }
 }
 
-async fn listed(ctx: &Ctx, row: AssetRow, places: u32) -> Result<Listed> {
+async fn listed(
+    ctx: &Ctx,
+    row: AssetRow,
+    places: u32,
+) -> Result<(Listed, Vec<crate::model::PlanMonth>)> {
     let holder_name = name_of(ctx.handle(), row.holder.as_deref()).await?;
     let posted = plan::posted_months(ctx.handle(), &row.id).await?;
-    let book_value = plan::book_value(&row, &posted, places, &today(ctx));
-    Ok(Listed {
-        row,
-        holder_name,
-        book_value,
-    })
+    let mut months = plan::plan(&row, &posted, places);
+    let pending = plan::classify(ctx, &row, &mut months).await?;
+    let book_value = plan::value_at(&row, &months, &today(ctx));
+    Ok((
+        Listed {
+            pending,
+            row,
+            holder_name,
+            book_value,
+        },
+        months,
+    ))
 }
 
 fn live(row: &AssetRow) -> bool {
@@ -93,9 +103,8 @@ fn live(row: &AssetRow) -> bool {
 pub async fn asset(ctx: &Ctx, id: &str) -> Result<Asset> {
     let handle = ctx.handle();
     let row = row(handle, id).await?;
-    let posted = plan::posted_months(handle, &row.id).await?;
-    let places = plan::places(ctx).await?;
-    let months = plan::plan(&row, &posted, places);
+    let (listed, months) = listed(ctx, row, plan::places(ctx).await?).await?;
+    let row = &listed.row;
     let mut found = handle
         .conn()
         .query(
@@ -120,9 +129,10 @@ pub async fn asset(ctx: &Ctx, id: &str) -> Result<Asset> {
     }
     let state = row.state.clone();
     let held = row.holder.is_some();
-    let live = live(&row);
-    let unposted = posted.is_empty();
+    let live = live(row);
+    let unposted = !months.iter().any(|m| m.posted);
     Ok(Asset {
+        needs_review: listed.pending > 0,
         unposted,
         plan: months,
         custody,
@@ -131,7 +141,7 @@ pub async fn asset(ctx: &Ctx, id: &str) -> Result<Asset> {
         live,
         edit_basis: live && unposted,
         held,
-        listed: listed(ctx, row, places).await?,
+        listed,
     })
 }
 
@@ -173,7 +183,7 @@ pub async fn list(ctx: &Ctx, filter: AssetFilter) -> Result<Listing<Listed>> {
     let places = plan::places(ctx).await?;
     let mut rows = Vec::new();
     for row in listing.rows {
-        rows.push(listed(ctx, row, places).await?);
+        rows.push(listed(ctx, row, places).await?.0);
     }
     Ok(Listing {
         rows,
@@ -203,6 +213,13 @@ pub async fn create(ctx: &Ctx, input: NewAsset) -> Result<Asset> {
         .ok_or_else(|| AppError::new("assets.name_needed").on_field("name"))?;
     let category = categories::named(handle, &input.category).await?;
     let acquired_on = a_day(&input.acquired_on, "acquiredOn")?;
+    let first_month = tidy(input.first_month).unwrap_or_else(|| acquired_on[..7].to_string());
+    if first_month.len() != 7
+        || plan::a_month(&first_month).is_err()
+        || first_month.as_str() < &acquired_on[..7]
+    {
+        return Err(AppError::new("assets.bad_month").on_field("firstMonth"));
+    }
     let salvage = input.salvage.unwrap_or(Decimal::ZERO);
     amounts(input.cost, salvage, input.life_months)?;
     let id = ids::new_id();
@@ -216,7 +233,7 @@ pub async fn create(ctx: &Ctx, input: NewAsset) -> Result<Asset> {
              };
              CREATE type::record('fixed_asset', $id) SET code = $code, name = $name,
                  company = type::record('company', $company),
-                 category = type::record('asset_category', $category), acquired_on = $acquired_on,
+                 category = type::record('asset_category', $category), acquired_on = $acquired_on, first_month = $first_month,
                  cost = <decimal> $cost, salvage = <decimal> $salvage, life_months = $life,
                  note = $note ?? NONE, created_by = type::record('app_user', $me);",
         )
@@ -225,6 +242,7 @@ pub async fn create(ctx: &Ctx, input: NewAsset) -> Result<Asset> {
         .bind("code", code)
         .bind("name", name)
         .bind("category", category)
+        .bind("first_month",first_month)
         .bind("acquired_on", acquired_on)
         .bind("cost", input.cost.to_string())
         .bind("salvage", salvage.to_string())

@@ -1329,7 +1329,15 @@ fn defines(world: &World, module: &Module, fragment: &Fragment, found: &mut Vec<
 
 /// R5: an effect body uses what the platform hands it and its own LETs.
 fn effect_params(fragment: &Fragment, found: &mut Vec<Finding>) {
-    const HANDED: [&str; 6] = ["input", "about", "asker", "request_id", "decider", "today"];
+    const HANDED: [&str; 7] = [
+        "input",
+        "about",
+        "asker",
+        "asked_by",
+        "request_id",
+        "decider",
+        "today",
+    ];
     let own: BTreeSet<String> = (0..fragment.tokens.len())
         .filter(|&at| is(fragment.tokens.get(at), "LET"))
         .filter_map(|at| match fragment.tokens.get(at + 1) {

@@ -122,6 +122,7 @@ pub(crate) async fn write_from_quote(ctx: &Ctx, quote_id: &str, by: &str) -> Res
                  company = type::record('company', $company),
                  code = $code, quote = $quote, partner = $quote.partner,
                  currency = $quote.currency, note = $quote.note,
+                 loyalty_discount = $quote.loyalty_discount ?? 0,
                  prepayment_percent = $quote.prepayment_percent,
                  prepayment_state = IF $quote.prepayment_percent = NONE THEN NONE ELSE 'due' END,
                  salesperson = type::record('app_user', $by),

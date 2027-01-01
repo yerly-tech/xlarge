@@ -1,4 +1,4 @@
-use super::{EffectDef, Outcome, decide, waiting_on};
+use super::{EffectDef, Outcome, decide_with_lender};
 
 /// What a person may do with an approval, as actions.
 ///
@@ -38,19 +38,18 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
                     let args: Args = crate::wire::read(input)?;
                     // What it looked like before, so the chain carries the
                     // question as well as the answer.
-                    let before = waiting_on(ctx.handle(), &args.step).await?;
-                    ctx.remember(&before);
-                    let outcome = decide(
+                    let before = ctx
+                        .decision
+                        .as_deref()
+                        .ok_or_else(|| crate::error::AppError::internal("approvals.not_decided"))?;
+                    ctx.remember(before);
+                    let (outcome, on_behalf_of) = decide_with_lender(
                         &ctx,
                         EFFECTS.get().copied().unwrap_or(&[]),
                         &args.step,
                         &args.decision,
                     )
                     .await?;
-                    // A step decided on lent authority names both, here and
-                    // so in the chain (spec 025).
-                    let on_behalf_of =
-                        crate::delegation::named_on(ctx.handle(), &args.step).await?;
                     Ok(serde_json::json!({
                         "step": args.step,
                         "request": before.request,

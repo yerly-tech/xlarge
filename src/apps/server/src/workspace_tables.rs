@@ -149,10 +149,10 @@ pub(crate) const WORKSPACE: &[(&str, &str)] = &[
          website_partner wish",
     ),
     (
-        "The workspace signs with one key. Who may sign which kind with which meaning, and \
-         a person's lock after wrong passwords, name no record. A signature is its \
-         record's company's.",
-        "signing_key signing_lock signing_right",
+        "The workspace signs with one key at a time. Who may sign which kind with which \
+         meaning, and a person's lock after wrong passwords, name no record. A signature \
+         is its record's company's.",
+        "signing_key signing_key_in_use signing_lock signing_right",
     ),
     (
         "One register for the workspace: every company works in it together.",

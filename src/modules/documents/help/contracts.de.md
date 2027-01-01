@@ -22,3 +22,4 @@ Kunden- und Lieferantenverträge stehen hier mit Daten, Wert und Art der Verlän
 - Kündigen können nur Inhaber oder Manager.
 - Die Verträge eines Partners stehen auch auf seiner eigenen Seite.
 - Führungskräfte erhalten eine Warnung für aktive Verträge, die in höchstens 30 Tagen enden oder deren Enddatum schon vorbei ist.
+- Bestätigen Sie bei automatischer Verlängerung die Laufzeit in Monaten im Vertrag. Geben Sie für ein Jahr 12 ein. Verträge ohne Laufzeit bleiben zur Prüfung auf der Liste. Der nächste Lauf holt verpasste Verlängerungen nach. Das bisherige Ende steht im Verlauf. Prüfen Sie überfällige Verträge unter **Bald endend**. Ein Entwurf mit Beginn in einem anderen Jahr erhält eine neue Nummer. Die alte bleibt reserviert.

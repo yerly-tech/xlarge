@@ -335,3 +335,114 @@ async fn a_subscription_names_only_an_event_this_build_raises() {
     )
     .await;
 }
+
+#[tokio::test]
+async fn workspace_script_keeps_authors_and_event_origin() {
+    use serde_json::json;
+    use xlarge_platform::{audit, jobs};
+    let fixture = ready().await;
+    let owner = fixture.owner().await;
+    let writer = fixture.joins_as("writer@example.com", Role::Owner).await;
+    let drain = fixture.joins_as("drain@example.com", Role::Owner).await;
+    let trigger = fixture.joins(Role::Manager).await;
+    let approver = fixture
+        .joins_as("approver@example.com", Role::Manager)
+        .await;
+    let made = call(&fixture,&writer,"scripts.create",json!({
+        "name":"After receipt", "text":r#"call("products.create", #{ sku: input.sku + "-NEW", name: "Made", unit: "KG" })"#,
+        "grants":"products.create"
+    })).await;
+    call(
+        &fixture,
+        &owner,
+        "scripts.approve",
+        json!({"id":made["id"],"digest":made["digest"]}),
+    )
+    .await;
+    call(
+        &fixture,
+        &owner,
+        "scripts.subscribe",
+        json!({"id":made["id"],"event":"stock.received"}),
+    )
+    .await;
+    call(
+        &fixture,
+        &owner,
+        "products.create",
+        json!({"sku":"SCR-4","name":"Received","unit":"KG"}),
+    )
+    .await;
+    call(
+        &fixture,
+        &owner,
+        "approvals.add_policy",
+        json!({"subject":"action:stock.receive","firstStep":"manager"}),
+    )
+    .await;
+    call(
+        &fixture,
+        &trigger,
+        "stock.receive",
+        json!({"sku":"SCR-4","from":"SUPPLIER","to":"STOCK","qty":"1"}),
+    )
+    .await;
+    let inbox = call(&fixture, &approver, "approvals.inbox", json!({})).await;
+    let decided = call(
+        &fixture,
+        &approver,
+        "approvals.decide",
+        json!({"step":inbox["rows"][0]["id"],"decision":"approved"}),
+    )
+    .await;
+    assert_eq!(decided["ran"], "done", "{decided}");
+    call(&fixture, &drain, "events.drain", json!({})).await;
+    let machine = Ctx::system(&fixture.db, &fixture.files, "acme")
+        .await
+        .unwrap();
+    jobs::ensure(
+        machine.handle(),
+        jobs::NewJob {
+            key: "scripts.test".into(),
+            action: "scripts.run".into(),
+            input: Some(json!({"id":made["id"],"input":{"sku":"SCHEDULED"}})),
+            schedule: jobs::Schedule::Manual,
+            every_seconds: None,
+            at_hour: None,
+            at_minute: None,
+        },
+        "UTC",
+    )
+    .await
+    .unwrap();
+    jobs::run_now(machine.handle(), "scripts.test")
+        .await
+        .unwrap();
+    jobs::tick(
+        &machine,
+        &crate::modules::registry().unwrap(),
+        "UTC",
+        "test",
+    )
+    .await
+    .unwrap();
+    let entries: Vec<_> = audit::all(machine.handle())
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|e| e.action == "products.create" && e.kind == "script")
+        .collect();
+    assert_eq!(entries.len(), 2);
+    let id = async |token: &str| {
+        Ctx::open(&fixture.db, &fixture.files, "acme", token)
+            .await
+            .unwrap()
+            .actor()
+            .to_string()
+    };
+    let setup = vec![id(&writer).await, id(&owner).await];
+    let mut received = setup.clone();
+    received.extend([id(&trigger).await, id(&approver).await]);
+    assert_eq!(entries[0].asked_by, Some(received));
+    assert_eq!(entries[1].asked_by, Some(setup));
+}

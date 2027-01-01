@@ -1109,3 +1109,42 @@ async fn till_skips_providers_without_a_payer_page() {
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn only_confirming_the_draft_retries_after_a_note_edit() {
+    let (s, o, id) = waiting_advance().await;
+    read_only(&s, "payment", true).await;
+    done(
+        &s,
+        &o,
+        "sales.add_order_line",
+        json!({"id":id,"description":"More","qty":"1","unitPrice":"100","vatCode":"KDV20"}),
+    )
+    .await;
+    let order = done(&s, &o, "sales.order", json!({"id":id})).await;
+    let pending = "SELECT amount_kurus FROM payment_transaction WHERE state='pending'";
+    let confirm = "sales.confirm_order";
+    let refused = call(&s, &o, confirm, json!({"id":id,"version":order["version"]})).await;
+    says(&refused, "payment");
+    assert_eq!(rows(&s, pending).await, [json!({"amount_kurus":3600})]);
+    read_only(&s, "payment", false).await;
+    let saved = done(
+        &s,
+        &o,
+        "sales.update_order",
+        json!({"id":id,"version":order["version"],"note":"Call first"}),
+    )
+    .await;
+    assert_eq!(rows(&s, pending).await, [json!({"amount_kurus":3600})]);
+    let retry = call(&s, &o, confirm, json!({"id":id,"version":saved["version"]})).await;
+    assert_eq!(retry.1["code"], "sales.prepayment_due", "{retry:?}");
+    assert_eq!(rows(&s, pending).await, [json!({"amount_kurus":7200})]);
+    assert_eq!(
+        order["instructions"],
+        "Payments are read-only. You can't send a new payment request right now."
+    );
+    assert_eq!(
+        saved["instructions"],
+        "Confirm the draft order to try again. Changing only the note won't send a new payment request."
+    );
+}

@@ -344,6 +344,7 @@ pub struct ContractRow {
     pub currency: Option<String>,
     /// `none`, `automatic` or `notice`.
     pub renewal: String,
+    pub renewal_months: Option<i64>,
     pub document: Option<String>,
     pub document_number: Option<String>,
     pub note: Option<String>,
@@ -365,6 +366,7 @@ pub struct Amendment {
     pub value: Option<Decimal>,
     pub currency: Option<String>,
     pub renewal: String,
+    pub renewal_months: Option<i64>,
     pub note: Option<String>,
     pub replaced_in_version: i64,
     pub replaced_at: String,
@@ -379,6 +381,8 @@ pub struct Contract {
     /// Active, and ending within thirty days or already past its end
     /// (docs/invariants.md 821): worked out when asked.
     pub expiring: bool,
+    pub missing_term: bool,
+    pub suggested_months: Option<i64>,
     pub draft: bool,
     pub active: bool,
     pub expired: bool,
@@ -416,6 +420,8 @@ pub struct NewContract {
     pub currency: Option<String>,
     #[serde(default)]
     pub renewal: Option<String>,
+    #[serde(default, deserialize_with = "xlarge_platform::wire::optional_whole")]
+    pub renewal_months: Option<i64>,
     /// The document that holds its wording, by id.
     #[serde(default)]
     pub document: Option<String>,
@@ -444,6 +450,8 @@ pub struct ContractChange {
     pub currency: Option<Option<String>>,
     #[serde(default)]
     pub renewal: Option<String>,
+    #[serde(default, deserialize_with = "xlarge_platform::wire::optional_whole")]
+    pub renewal_months: Option<i64>,
     #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]
     pub document: Option<Option<String>>,
     #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned")]

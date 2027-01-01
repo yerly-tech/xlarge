@@ -8,6 +8,11 @@ profile = "full"
 action = "payroll.cards"
 key = "cards"
 
+[[reads]]
+action = "employees.list"
+key = "employees.list"
+with = { includeArchived = true }
+
 [[components]]
 id = "root"
 type = "Card"

@@ -44,7 +44,7 @@ mod lines;
 mod receiving;
 mod report;
 
-pub(crate) use changes::{OrderDraft, create_in, raise_service, write_order};
+pub(crate) use changes::{OrderDraft, create_in, prepare_order, raise_service, write_order};
 pub use changes::{
     cancel, create, lock, note_despatch, set_billing, submit, unlock, update, withdraw,
 };
@@ -76,6 +76,7 @@ struct LineRow {
     description: String,
     qty: Decimal,
     unit: Option<String>,
+    list_price_used: Option<bool>,
     unit_price: Decimal,
     discount: Decimal,
     expected_on: Option<String>,
@@ -87,7 +88,7 @@ struct LineRow {
 const LINE_FIELDS: &str = "record::id(id) AS id, record::id(purchase_order) AS order, position, \
      product.sku AS product, \
      IF variant != NONE THEN record::id(variant) ELSE NONE END AS variant, \
-     description, qty, unit, unit_price, discount, expected_on, \
+     description, qty, unit, list_price_used, unit_price, discount, expected_on, \
      vat_code, vat_rate, version";
 
 pub(crate) fn tidy(text: Option<String>) -> Option<String> {
@@ -97,7 +98,7 @@ pub(crate) fn tidy(text: Option<String>) -> Option<String> {
 
 /// The variant a line names, or the product's default. A named variant of
 /// another product, or an archived one, is refused.
-async fn variant_of(
+pub(crate) async fn variant_of(
     handle: &Handle,
     product: &str,
     asked: Option<&str>,
@@ -176,7 +177,7 @@ pub(crate) fn discounted(qty: Decimal, price: Decimal, discount: Decimal, places
 }
 
 /// A discount is a percent from 0 to 100. None is nought.
-fn discount_named(given: Option<Decimal>) -> Result<Decimal> {
+pub(crate) fn discount_named(given: Option<Decimal>) -> Result<Decimal> {
     let discount = given.unwrap_or(Decimal::ZERO);
     if discount < Decimal::ZERO || discount > Decimal::ONE_HUNDRED {
         return Err(AppError::new("purchase.discount_out_of_range").on_field("discount"));
@@ -287,6 +288,7 @@ async fn lines_of(handle: &Handle, order: &str, places: u32) -> Result<Vec<Order
                 description: row.description,
                 qty: row.qty,
                 unit: row.unit,
+                list_price_used: row.list_price_used,
                 unit_price: row.unit_price,
                 discount: row.discount,
                 expected_on: row.expected_on,
@@ -401,7 +403,10 @@ fn stale(found: &OrderRow, version: i64) -> Result<()> {
 }
 
 /// A buying VAT rate a line may take: in use, and for buying.
-async fn vat_named(handle: &Handle, code: &str) -> Result<xlarge_module_tax::published::RateRef> {
+pub(crate) async fn vat_named(
+    handle: &Handle,
+    code: &str,
+) -> Result<xlarge_module_tax::published::RateRef> {
     let rate = xlarge_module_tax::published::by_code(handle, code.trim())
         .await?
         .ok_or_else(|| {

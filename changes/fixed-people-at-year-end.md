@@ -1,0 +1,4 @@
+- Payroll includes people up to their departure day, skips gaps before a return and lists exclusions. Payroll and leave flag missing public holiday calendars.
+- Annual leave balances carry forward until a manager replaces the total. Older totals of uncertain origin stay unchanged and are flagged for review.
+- Automatic renewals use the confirmed term in months and catch up missed ends. Older contracts without a term stay available for review.
+- Draft claims and contracts moved to another year get a new number. The old number stays reserved.

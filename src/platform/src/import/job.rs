@@ -519,7 +519,9 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
                  encoding = $encoding, sheet = $sheet ?? NONE,
                  started_by = type::record('app_user', $by),
                  claim = $claim, companies = $companies, ignored = $ignored,
-                 partial = $partial, language = $language;
+                 partial = $partial, language = $language, on_delivery = $on_delivery,
+                 asked_before = IF array::len($asked_before) = 0 THEN NONE
+                     ELSE $asked_before.map(|$one| type::record('app_user', $one)) END;
              FOR $row IN $rows {
                  CREATE type::record('import_row', [$id, $row.n]) SET
                      job = $job, n = $row.n, state = $row.state,
@@ -537,6 +539,8 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
         .bind("encoding", sheet.encoding)
         .bind("sheet", chosen_sheet.clone())
         .bind("by", &ctx.principal().user)
+        .bind("asked_before", ctx.askers())
+        .bind("on_delivery", ctx.on_delivery())
         .bind("claim", &claim)
         .bind("companies", &companies)
         .bind("held", &held)
@@ -613,12 +617,19 @@ async fn previous_mapping(
     Ok(found.into_iter().next())
 }
 
-/// One job, with its counts, when this request may see it. A job of a
-/// company it may not read is `imports.not_found`, the same answer as no job.
-pub async fn job(handle: &Handle, id: &str) -> Result<Job> {
+// An empty key cannot be converted to a record id. The registry reads
+// the starter before the load handler reads the job's counts.
+fn check_id(id: &str) -> Result<()> {
     if id.is_empty() {
         return Err(AppError::not_found("imports.not_found").on_field("id"));
     }
+    Ok(())
+}
+
+/// One job, with its counts, when this request may see it. A job of a
+/// company it may not read is `imports.not_found`, the same answer as no job.
+pub async fn job(handle: &Handle, id: &str) -> Result<Job> {
+    check_id(id)?;
     let mut query = handle
         .conn()
         .query(format!(
@@ -679,14 +690,20 @@ pub(super) struct Stored {
     pub(super) partial: bool,
     pub(super) language: Option<String>,
     pub(super) rejected: Option<String>,
+    /// Who had a hand in starting it, the first to ask first and whoever it
+    /// was started as last: they asked for every row of it.
+    pub(super) asked_by: Vec<String>,
 }
 
 pub(super) async fn stored(handle: &Handle, id: &str) -> Result<Stored> {
+    check_id(id)?;
     let mut query = handle
         .conn()
         .query(format!(
             "SELECT action, IF file = NONE THEN NONE ELSE record::id(file) END AS file,
                     sheet, mapping, cancelled, partial ?? false AS partial, language,
+                    array::distinct(array::concat(asked_before ?? recovered_askers ?? [], IF on_delivery = true THEN [] ELSE [started_by] END))
+                        .map(|$one| record::id($one)) AS asked_by,
                     IF rejected = NONE THEN NONE ELSE record::id(rejected) END AS rejected
              FROM type::record('import_job', $id) WHERE {SEEN}"
         ))

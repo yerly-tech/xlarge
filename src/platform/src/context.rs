@@ -91,6 +91,15 @@ pub struct Ctx {
     /// for a decision because it or a call of its own asked for one, never
     /// because of anything its answer says.
     approval: Asked,
+    /// Everybody who had a hand in asking for the work this context does, the
+    /// first to ask first (`asked_by`). Read from the core's own rows by the
+    /// registry and the import and carried by every copy; nothing a caller
+    /// sends reaches it.
+    askers: Arc<Vec<String>>,
+    /// The current principal supplies the delivery authority only.
+    delivering: bool,
+    /// The step read before this decision's guards and audit opening.
+    pub(crate) decision: Option<Arc<crate::approval::Waiting>>,
     /// The workspace's timezone, read once at the door with the rest of the
     /// tenant record, so that "today" is the workspace's day (contract rule 15).
     timezone: String,
@@ -128,7 +137,9 @@ impl Ctx {
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle: handle.closed_to(OUTSIDE_A_CALL, read_only.clone()),
+            handle: handle
+                .closed_to(OUTSIDE_A_CALL, read_only.clone())
+                .with_origin(principal.account().into_iter().map(str::to_owned).collect()),
             db: db.clone(),
             files: files.clone(),
             principal,
@@ -139,6 +150,9 @@ impl Ctx {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
+            askers: Default::default(),
+            delivering: false,
+            decision: None,
             timezone,
             language: "en".into(),
         })
@@ -165,7 +179,9 @@ impl Ctx {
         let read_only = entitlement::read_only(db, tenant.as_str()).await?;
         Ok(Self {
             tenant,
-            handle: handle.closed_to(OUTSIDE_A_CALL, read_only.clone()),
+            handle: handle
+                .closed_to(OUTSIDE_A_CALL, read_only.clone())
+                .with_origin(principal.account().into_iter().map(str::to_owned).collect()),
             db: db.clone(),
             files: files.clone(),
             principal,
@@ -176,6 +192,9 @@ impl Ctx {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
+            askers: Default::default(),
+            delivering: false,
+            decision: None,
             timezone,
             language: "en".into(),
         })
@@ -205,6 +224,9 @@ impl Ctx {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
+            askers: Default::default(),
+            delivering: false,
+            decision: None,
             timezone,
             language: "en".into(),
         })
@@ -231,6 +253,9 @@ impl Ctx {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
+            askers: Default::default(),
+            delivering: false,
+            decision: None,
             timezone,
             language: "en".into(),
         })
@@ -259,6 +284,9 @@ impl Ctx {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
+            askers: Default::default(),
+            delivering: false,
+            decision: None,
             timezone,
             language: "en".into(),
         })
@@ -324,6 +352,8 @@ impl Ctx {
             entitled: Arc::new(reachable(&self.workspace, &principal)),
             principal,
             handle,
+            askers: Arc::new(self.set_going_by()),
+            delivering: false,
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
@@ -523,6 +553,97 @@ impl Ctx {
         &self.principal.user
     }
 
+    /// Who asked for the write being carried out: every account that had a
+    /// hand in asking for it, the first to ask first, without the one it runs
+    /// as. Delivery keeps every origin account even if one also drained the queue.
+    ///
+    /// A write that waited for a second person's yes runs as whoever said it,
+    /// so `principal` names the approver. This names the people before them,
+    /// as many questions deep as it went, and is the same in the handler, its
+    /// guards and hooks, and every call made with this context. An import, a
+    /// script and an automation rule name whoever started them, whether or not
+    /// anybody was asked. It is read from the core's own records: nothing in
+    /// an input can change it.
+    pub fn asked_by(&self) -> Vec<String> {
+        self.askers
+            .iter()
+            .filter(|asker| self.delivering || **asker != self.principal.user)
+            .cloned()
+            .collect()
+    }
+
+    /// The pass keeps the execution principal for permission checks.
+    /// A later approval or load must not append it to the saved origin.
+    pub(crate) fn on_delivery(&self) -> bool {
+        self.delivering
+    }
+
+    /// Everybody who asked, whoever this runs as: what a request, a proposal
+    /// or an import made from here keeps. One made by the only person who
+    /// asked names them already.
+    pub(crate) fn askers(&self) -> &[String] {
+        match self.askers.as_slice() {
+            [only] if !self.delivering && *only == self.principal.user => &[],
+            askers => askers,
+        }
+    }
+
+    /// Keep accounts in order of first appearance when combining stored
+    /// origins with the accounts behind a later write.
+    pub fn asking_accounts(people: impl IntoIterator<Item = String>) -> Vec<String> {
+        let mut askers: Vec<String> = Vec::new();
+        for asker in people {
+            // Legacy requested_by is a record link even for a synthetic
+            // principal. Accounts have bare ids, including after deletion.
+            if !asker.contains(':')
+                && !matches!(asker.as_str(), "" | "public" | "system" | "operator")
+                && !askers.contains(&asker)
+            {
+                askers.push(asker);
+            }
+        }
+        askers
+    }
+
+    /// The same context for work these people asked for, before whoever had a
+    /// hand in it already.
+    pub(crate) fn also_asked_by(&self, first: impl IntoIterator<Item = String>) -> Self {
+        let askers = Self::asking_accounts(first.into_iter().chain(self.askers.iter().cloned()));
+        let mut ctx = Self {
+            askers: Arc::new(askers),
+            ..self.clone()
+        };
+        let origin = ctx.set_going_by();
+        ctx.handle = ctx.handle.with_origin(origin);
+        ctx
+    }
+
+    /// Who had a hand in what this context sets going under another name: a
+    /// script's work or a rule's was asked for by whoever's call it runs in.
+    /// The machine, a guest and another script are no account.
+    pub fn set_going_by(&self) -> Vec<String> {
+        let mut askers = self.askers.to_vec();
+        let me = &self.principal;
+        if !self.delivering
+            && let Some(account) = me.account()
+            && !askers.contains(&me.user)
+        {
+            askers.push(account.to_owned());
+        }
+        askers
+    }
+
+    /// Keep the authority and company scope of the pass. Its caller and
+    /// anyone who requested the pass are unrelated to the queued write.
+    pub(crate) fn for_delivery(&self, origin: Vec<String>) -> Self {
+        Self {
+            askers: Default::default(),
+            delivering: true,
+            ..self.clone()
+        }
+        .also_asked_by(origin)
+    }
+
     /// The same context with an empty before-image and no approval asked, for
     /// one call.
     ///
@@ -535,6 +656,7 @@ impl Ctx {
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             approval: Asked::default(),
+            decision: None,
             ..self.clone()
         }
     }
@@ -563,7 +685,11 @@ impl Ctx {
             && crate::permission::allows_for(&self.principal, "approvals.read");
         let asked = allowed.then(|| own.to_owned()).into_iter().collect();
         Self {
-            handle: self.handle.closed_to(name, closed).for_approvals(asked),
+            handle: self
+                .handle
+                .closed_to(name, closed)
+                .for_approvals(asked)
+                .with_origin(self.set_going_by()),
             ..self.for_one_call()
         }
     }
@@ -605,10 +731,6 @@ impl Ctx {
             .collect()
     }
 
-    /// The same person, with an agent holding the authority (spec 033): every
-    /// call is still theirs and refused whatever they are refused, and the
-    /// chain says an agent made it. An agent decides nothing that waits on a
-    /// person's own word, such as an approval (`approval.rs`).
     /// This run of a workspace script (spec 135): named `script:<id>` in the
     /// chain, holding exactly `grants`. The nested `call`s go through the
     /// registry as this principal. What they ask an approval for, the call this
@@ -616,12 +738,22 @@ impl Ctx {
     pub fn as_script(&self, id: &str, grants: Vec<String>) -> Self {
         Self {
             principal: identity::Principal::script(id, grants),
+            askers: Arc::new(self.set_going_by()),
+            delivering: false,
             before: Arc::new(Mutex::new(None)),
             personal: Arc::new(Mutex::new(Vec::new())),
             ..self.clone()
         }
     }
 
+    /// Workspace scripts carry the setup of their approved version as
+    /// well as the run or event that triggered it.
+    pub fn as_configured_script(&self, id: &str, grants: Vec<String>, setup: Vec<String>) -> Self {
+        self.as_script(id, grants).also_asked_by(setup)
+    }
+
+    /// The same person, with an agent holding the authority (spec 033).
+    /// The chain names the person and records the agent's kind.
     pub fn as_an_agent(&self) -> Self {
         let mut principal = self.principal.clone();
         principal.kind = "agent".into();

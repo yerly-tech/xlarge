@@ -374,7 +374,7 @@
 "accounting.field.until" = "Bis"
 "accounting.field.granted_by" = "Gewährt von"
 "accounting.example.person" = "buecher@beispiel.de"
-"accounting.example.until" = "2026-12-31"
+"accounting.example.until" = "2030-12-31"
 "accounting.example.journal" = "general"
 "accounting.bad_journal" = "Nennen Sie eines der fünf Journale: Verkauf, Einkauf, Bank, Kasse oder Allgemein."
 "accounting.the_owner_grants" = "Nur der Inhaber gewährt eine Sperrausnahme."
@@ -494,3 +494,4 @@
 "accounting.section.prior_result" = "Ergebnis der Vorjahre"
 "accounting.deferrals_waiting" = "Ausstehende Buchungen: {items}"
 "accounting.year_end.ordinary" = "Laufende Buchung"
+"accounting.field.excluded" = "Ausgelassene Buchungen"

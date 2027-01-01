@@ -27,6 +27,16 @@ fn leading_to<T: Serialize>(value: &T, id: &str) -> Result<serde_json::Value> {
 /// What each write is about, for the chain (spec 008).
 pub const SUBJECTS: &[SubjectDef] = &[
     SubjectDef {
+        action: "assets.carried",
+        kind: "fixed_asset",
+        id: "id",
+    },
+    SubjectDef {
+        action: "assets.catch_up",
+        kind: "fixed_asset",
+        id: "id",
+    },
+    SubjectDef {
         action: "assets.create",
         kind: "fixed_asset",
         id: "id",
@@ -208,6 +218,30 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(
                     async move { out(&register::take_back(&ctx, read::<Retiring>(input)?).await?) },
                 )
+            },
+        },
+        ActionDef {
+            name: "assets.catch_up",
+            permission: "assets.admin",
+            kind: ActionKind::Write,
+            confirm: true,
+            script_safe: false,
+            summary: "Post the earlier missing months of this asset",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move { out(&plan::decide(&ctx, read::<At>(input)?, true).await?) })
+            },
+        },
+        ActionDef {
+            name: "assets.carried",
+            permission: "assets.admin",
+            kind: ActionKind::Write,
+            confirm: true,
+            script_safe: false,
+            summary: "Confirm that the earlier months are in the opening balances",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move { out(&plan::decide(&ctx, read::<At>(input)?, false).await?) })
             },
         },
         ActionDef {

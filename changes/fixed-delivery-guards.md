@@ -1,0 +1,1 @@
+- Deliveries with many lines use one guard key per mixed shelf and category, reducing retries when other deliveries arrive at the same time.

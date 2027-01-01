@@ -1,0 +1,1 @@
+- An order made from an accepted quote keeps the quote's loyalty discount, so the order and its invoice come to what the customer accepted.

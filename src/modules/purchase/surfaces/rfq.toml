@@ -44,6 +44,7 @@ label = "purchase.action.order_from_rfq"
 variant = "primary"
 action = "purchase.order_from_rfq"
 when = "/rfq/orderable"
+unless = "/rfq/needsVat"
 icon = "inbox"
 
 [[components]]
@@ -92,6 +93,7 @@ rows = [
   { field = "needed_by", label = "purchase.field.needed_by", format = "date" },
   { field = "state", label = "purchase.field.state", enum_prefix = "purchase.rfq_state." },
   { field = "cheapest_name", label = "purchase.field.cheapest" },
+  { field = "comparison_currency", label = "purchase.field.comparison_currency" },
   { field = "cheapest_price", label = "purchase.field.cheapest_price", format = "decimal" },
   { field = "winner_name", label = "purchase.field.winner" },
   { field = "purchase_order_code", label = "purchase.field.order" },
@@ -125,6 +127,17 @@ value = "id"
 checks = ["required"]
 
 [[components]]
+id = "currency"
+type = "Field"
+parent = "offer"
+field = "currency"
+label = "purchase.field.currency"
+input = "record"
+from = "currency.list"
+show = "code"
+value = "code"
+
+[[components]]
 id = "price"
 type = "Field"
 parent = "offer"
@@ -132,7 +145,15 @@ field = "unitPrice"
 label = "purchase.field.unit_price"
 input = "decimal"
 example = "12.5"
-checks = ["required"]
+
+[[components]]
+id = "discount"
+type = "Field"
+parent = "offer"
+field = "discount"
+label = "purchase.field.discount"
+input = "decimal"
+example = "10"
 
 [[components]]
 id = "days"
@@ -152,6 +173,34 @@ label = "purchase.field.note"
 input = "text"
 
 [[components]]
+id = "order_with_vat"
+type = "Form"
+parent = "root"
+title = "purchase.action.order_from_rfq"
+submit = "purchase.order_from_rfq"
+submit_label = "purchase.action.order_from_rfq"
+when = "/rfq/needsVat"
+
+[[components]]
+id = "vat"
+type = "Field"
+parent = "order_with_vat"
+field = "vatCode"
+label = "purchase.field.vat"
+input = "record"
+from = "tax.for_purchase"
+show = "code"
+value = "code"
+checks = ["required"]
+
+[[components]]
+id = "missing_rate"
+type = "Text"
+parent = "root"
+code = "purchase.rfq_missing_rate"
+when = "/rfq/missingRate"
+
+[[components]]
 id = "quotes"
 type = "Table"
 parent = "root"
@@ -166,6 +215,15 @@ grow = true
 [[components.columns]]
 field = "unitPrice"
 label = "purchase.field.unit_price"
+format = "decimal"
+
+[[components.columns]]
+field = "currency"
+label = "purchase.field.currency"
+
+[[components.columns]]
+field = "discount"
+label = "purchase.field.discount"
 format = "decimal"
 
 [[components.columns]]
@@ -230,6 +288,7 @@ parent = "add_line"
 field = "unit"
 label = "purchase.field.unit"
 input = "text"
+example = "KG"
 
 [[components]]
 id = "comparison"
@@ -254,6 +313,15 @@ label = "purchase.field.supplier"
 [[components.columns]]
 field = "unitPrice"
 label = "purchase.field.unit_price"
+format = "decimal"
+
+[[components.columns]]
+field = "currency"
+label = "purchase.field.currency"
+
+[[components.columns]]
+field = "discount"
+label = "purchase.field.discount"
 format = "decimal"
 
 [[components.columns]]

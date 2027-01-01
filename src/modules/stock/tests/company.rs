@@ -629,6 +629,11 @@ async fn a_pick_list_stays_with_its_transfers_company() -> Result<()> {
         .check()
         .map_err(AppError::from)?;
 
+    assert!(
+        routes::lines_of(&handle.only_in("the")?, "southpick")
+            .await?
+            .is_empty()
+    );
     let mixed = picking_batch::open(
         &south,
         Opening {
@@ -2570,6 +2575,27 @@ async fn what_lies_on_a_shelf_is_its_company_s(
         },
     )
     .await?;
+    putaway::add_putaway_rule(
+        south,
+        NewPutaway {
+            product: Some("ACID-1".into()),
+            category: None,
+            location: "BIN".into(),
+            sequence: None,
+        },
+    )
+    .await?;
+    let acid = xlarge_module_products::published::by_sku(handle, "ACID-1")
+        .await?
+        .expect("the stocked product");
+    assert_eq!(
+        putaway::land(south, &acid.id, "SOUTH-STOCK", d("1")).await?,
+        "BIN"
+    );
+    assert_eq!(
+        putaway::land(the, &acid.id, "SOUTH-STOCK", d("1")).await?,
+        "SOUTH-STOCK"
+    );
     let err = putaway::set_storage(the, "BIN", &bins.id)
         .await
         .expect_err("a shelf to size");

@@ -254,3 +254,8 @@
 "documents.dispatch_state.accepted" = "Angenommen"
 "documents.dispatch_state.created" = "Erstellt"
 "documents.dispatch_state.sent" = "Gesendet"
+"audit.action.documents.renew_due" = "Automatische Vertragsverlängerungen geprüft"
+"documents.field.renewal_months" = "Verlängerung (Monate)"
+"documents.action.set_term" = "Laufzeit speichern"
+"documents.text.missing_term" = "Für die automatische Verlängerung fehlt die Laufzeit in Monaten."
+"documents.term_requires_automatic" = "Wählen Sie zuerst die automatische Verlängerung aus, um eine Laufzeit einzugeben."

@@ -768,3 +768,40 @@ async fn an_archived_budget_stops_watching_until_it_is_back() -> Result<()> {
     assert_eq!(all.rows.len(), 1);
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_closing_does_not_restore_the_budget() -> Result<()> {
+    let world = ready().await?;
+    let sales = an_account(&world, "600.01", "income").await?;
+    let made = a_budget(&world, "Sales 2026", "block").await?;
+    a_line(&world, &made.id, &sales, "100").await?;
+    let sale = SimpleEntry {
+        year_end: None,
+        day: Some("2026-12-31".into()),
+        description: "Revenue".into(),
+        debit_account: "100".into(),
+        credit_account: "600.01".into(),
+        amount: d("90"),
+        partner: None,
+    };
+    ledger::add_simple_entry(&world.ctx, sale.clone()).await?;
+    ledger::add_simple_entry(
+        &world.ctx,
+        SimpleEntry {
+            year_end: Some("closing".into()),
+            debit_account: "600.01".into(),
+            credit_account: "500".into(),
+            ..sale.clone()
+        },
+    )
+    .await?;
+    assert_eq!(lines(&world).await?[0].actual, d("90"));
+    assert_eq!(
+        ledger::add_simple_entry(&world.ctx, sale)
+            .await
+            .expect_err("over budget")
+            .code,
+        "accounting.budget_exceeded"
+    );
+    Ok(())
+}

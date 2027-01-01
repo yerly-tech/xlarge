@@ -296,7 +296,7 @@ pub async fn list(ctx: &Ctx, page: Page, filter: Filter) -> Result<Listing<Line>
                          analytic: $l.analytic ?? []
                      }}) AS lines
                      FROM journal_entry
-                     WHERE (ledger ?? 'VUK') = 'VUK' AND day >= $from AND day <= $to{READ_AND}"
+                     WHERE year_end = NONE AND (ledger ?? 'VUK') = 'VUK' AND day >= $from AND day <= $to{READ_AND}"
                 ))
                 .bind(("from", from.to_string()))
                 .bind(("to", to.to_string()))

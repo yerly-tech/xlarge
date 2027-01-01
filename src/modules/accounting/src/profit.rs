@@ -72,6 +72,9 @@ pub(crate) async fn books(
 ) -> Result<(Decimal, Decimal)> {
     let (mut revenue, mut cost) = (Decimal::ZERO, Decimal::ZERO);
     for entry in ledger::entries_in_ledger(handle, Some(from), to, ledger).await? {
+        if entry.year_end.is_some() {
+            continue;
+        }
         for line in &entry.lines {
             let code = line.account.as_str();
             if under(code, "600") || under(code, "601") {

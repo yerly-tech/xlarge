@@ -1,3 +1,4 @@
+-- accounting, schema version 45: closed posting waits and year-end budget exclusions.
 -- accounting, schema version 44: optional closing and opening marks.
 --
 -- accounting, schema version 42 (spec 189): an analytic distribution belongs to
@@ -255,7 +256,7 @@ DEFINE EVENT OVERWRITE journal_entry_is_kept ON TABLE journal_entry
 -- to one budget line at the same moment collide on it and the one run again
 -- reads the other's write.
 DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_entry
-    WHEN $event = "CREATE" AND ($after.ledger ?? 'VUK') = 'VUK'
+    WHEN $event = "CREATE" AND $after.year_end = NONE AND ($after.ledger ?? 'VUK') = 'VUK'
     THEN {
         FOR $line IN $after.lines {
             LET $account = type::record('account', record::id($line.account));
@@ -280,7 +281,7 @@ DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_ent
                 IF $own = 0dec { CONTINUE };
                 LET $flat = array::flatten((SELECT VALUE lines FROM journal_entry
                     WHERE day >= $hit.first_day AND day <= $hit.last_day
-                      AND (ledger ?? 'VUK') = 'VUK' AND id != $after.id));
+                      AND (ledger ?? 'VUK') = 'VUK' AND year_end = NONE AND (company ?? company:the) = ($after.company ?? company:the) AND id != $after.id));
                 LET $mine = array::filter($flat, |$l| $l.account = $line.account);
                 LET $prior_balance = IF $hit.analytic = NONE
                     THEN (math::sum(array::map($mine, |$l| $l.debit)) ?? 0dec)
@@ -876,6 +877,16 @@ DEFINE INDEX OVERWRITE accrual_source_once ON accrual_line
 DEFINE EVENT OVERWRITE accrual_line_is_kept ON TABLE accrual_line
     WHEN $event = 'UPDATE' OR $event = 'DELETE'
     THEN { THROW '{"code":"accounting.accrual_line_is_kept"}' };
+
+-- A producer waiting for a closed period keeps a finding by document,
+-- separate from posting_intake until the entry actually becomes due.
+DEFINE TABLE OVERWRITE posting_wait SCHEMAFULL PERMISSIONS FOR select WHERE company IN $auth.companies;
+DEFINE FIELD OVERWRITE document ON posting_wait TYPE string READONLY;
+DEFINE FIELD OVERWRITE reference ON posting_wait TYPE string;
+DEFINE FIELD OVERWRITE day ON posting_wait TYPE string
+    ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+DEFINE FIELD OVERWRITE amount ON posting_wait TYPE decimal ASSERT $value > 0dec;
+DEFINE FIELD OVERWRITE company ON posting_wait TYPE record<company> READONLY;
 
 -- recompute
 -- Seed once on upgrade without modifying history. Legacy groups with

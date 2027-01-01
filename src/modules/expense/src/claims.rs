@@ -359,6 +359,25 @@ async fn the_series(handle: &Handle, company: &str) -> Result<String> {
     Ok(key)
 }
 
+async fn resume_claims(handle: &Handle, key: &str, year: &str, company: &str) -> Result<()> {
+    series::resume(handle, key, year, async {
+        let (open, companies) = company::bound(handle);
+        handle
+            .company_read()
+            .conn()
+            .query(format!(
+                "SELECT VALUE code FROM expense_claim WHERE {READ_IN}
+                 AND (company ?? type::record('company', 'the')) = type::record('company', $company)"
+            ))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies))
+            .bind(("company", company.to_owned()))
+            .await?
+            .check()
+    })
+    .await
+}
+
 /// A new claim, a draft (527), numbered, of whoever writes it.
 pub async fn create(ctx: &Ctx, input: NewClaim) -> Result<Claim> {
     let handle = ctx.handle();
@@ -374,18 +393,7 @@ pub async fn create(ctx: &Ctx, input: NewClaim) -> Result<Claim> {
     let take = series::taking(&key, &at, "code")?;
     let id = ids::new_id();
     let _one_at_a_time = series::hold(handle).await;
-    series::resume(handle, &key, &at, async {
-        handle
-            .conn()
-            .query(
-                "SELECT VALUE code FROM expense_claim
-             WHERE company = type::record('company', $company)",
-            )
-            .bind(("company", company.clone()))
-            .await?
-            .check()
-    })
-    .await?;
+    resume_claims(handle, &key, &at, &company).await?;
     handle
         .guarded(format!(
             "{take}
@@ -418,9 +426,27 @@ pub async fn update(ctx: &Ctx, change: ClaimChange) -> Result<Claim> {
         None => None,
     };
     let (open, companies) = company::bound(handle);
+    let moving = period
+        .as_ref()
+        .filter(|month| month[..4] != was.period[..4]);
+    let _turn = if moving.is_some() {
+        Some(series::hold(handle).await)
+    } else {
+        None
+    };
+    let take = if let Some(month) = moving {
+        let key = the_series(handle, &was.company).await?;
+        // Save a legacy year's high-water mark before its highest code disappears.
+        resume_claims(handle, &key, &was.period[..4], &was.company).await?;
+        resume_claims(handle, &key, &month[..4], &was.company).await?;
+        series::taking(&key, &month[..4], "code")?
+    } else {
+        String::new()
+    };
     handle
         .guarded(format!(
-            "LET $changed = (UPDATE type::record('expense_claim', $id) SET
+            "{take}
+             LET $changed = (UPDATE type::record('expense_claim', $id) SET code = $code ?? code,
                  title = $title ?? title, period = $period ?? period, version = version + 1
                  WHERE version = $version AND state = 'draft' AND {READ_IN} RETURN VALUE id);
              IF array::len($changed) = 0 {{ THROW '{STALE}' }};"
@@ -781,7 +807,7 @@ pub async fn approve(ctx: &Ctx, at: At) -> Result<Claim> {
     handle
         .guarded(format!(
             "{check}
-             LET $books_day = IF $month_closed THEN $approved_on ELSE $month_end END;
+             LET $books_day = IF $month_closed OR $approved_on < $month_end THEN $approved_on ELSE $month_end END;
              LET $claim = type::record('expense_claim', $id);
              LET $moved = (UPDATE $claim SET state = 'approved',
                  approved_by = type::record('app_user', $me), approved_at = time::now(),

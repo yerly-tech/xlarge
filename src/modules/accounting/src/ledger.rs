@@ -66,7 +66,7 @@ const KINDS: [&str; 5] = ["asset", "liability", "equity", "income", "expense"];
 
 const ACCOUNT_FIELDS: &str = "record::id(id) AS id, code, name, kind, archived, version";
 
-const ENTRY_FIELDS: &str = "record::id(id) AS id, number, day, period, year_end, description, source, \
+const ENTRY_FIELDS: &str = "record::id(id) AS id, record::id(company ?? company:the) AS company, number, day, period, year_end, description, source, \
              journal ?? 'general' AS journal, ledger ?? 'VUK' AS ledger, \
              IF base = NONE THEN NONE ELSE record::id(base) END AS base, \
              IF adjusts = NONE THEN NONE ELSE record::id(adjusts) END AS adjusts, posting, \
@@ -85,7 +85,7 @@ const ENTRY_FIELDS: &str = "record::id(id) AS id, number, day, period, year_end,
 fn statement_fields() -> &'static str {
     static FIELDS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     FIELDS.get_or_init(|| {
-        "record::id(id) AS id, number, day, period, year_end, description, source, \
+        "record::id(id) AS id, record::id(company ?? company:the) AS company, number, day, period, year_end, description, source, \
          journal ?? \"general\" AS journal, ledger ?? \"VUK\" AS ledger, \
          IF base = NONE THEN NONE ELSE record::id(base) END AS base, \
          IF adjusts = NONE THEN NONE ELSE record::id(adjusts) END AS adjusts, posting, \
@@ -122,6 +122,7 @@ async fn who_wrote(handle: &Handle, id: &str) -> String {
 /// lines here.
 #[derive(Deserialize, SurrealValue)]
 struct EntryRow {
+    company: String,
     id: String,
     number: String,
     day: String,
@@ -168,6 +169,7 @@ impl From<EntryRow> for Entry {
             number: row.number,
             day: row.day,
             period: row.period,
+            company: row.company,
             year_end: row.year_end,
             description: row.description,
             source: row.source,

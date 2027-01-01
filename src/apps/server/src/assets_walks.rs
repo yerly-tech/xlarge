@@ -176,3 +176,62 @@ async fn an_assets_month_of_depreciation_reaches_the_journal_once() {
     assert_eq!(status, 400, "{refused}");
     assert_eq!(refused["code"], "vehicles.odometer_back");
 }
+
+#[tokio::test]
+async fn year_turn_closed_depreciation_stays_in_the_check() {
+    let server = ready().await;
+    server
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2027-01-10T09:00:00Z").expect("fixed"));
+    for module in ["assets", "accounting"] {
+        entitlement::grant(&server.db, server.tenant.as_str(), module, None, None)
+            .await
+            .expect("grant");
+    }
+    let owner = server.owner().await;
+    call(&server,&owner,"assets.create",json!({"code":"OLD","name":"Desk","category":"computers","acquiredOn":"2026-11-01","cost":"100","lifeMonths":2})).await;
+    call(
+        &server,
+        &owner,
+        "accounting.close_period",
+        json!({"id":"2026-12"}),
+    )
+    .await;
+    let handle = server.db.tenant(&server.tenant).await.expect("workspace");
+    for _ in 0..2 {
+        let run = call(&server, &owner, "assets.depreciate", json!({})).await;
+        assert_eq!(run["waiting"][0]["month"], "2026-12", "{run}");
+        let mut rows = handle
+            .conn()
+            .query("SELECT VALUE reference FROM posting_wait")
+            .await
+            .expect("waits");
+        assert_eq!(
+            rows.take::<Vec<String>>(0).expect("waiting assets"),
+            ["OLD"]
+        );
+        call(&server, &owner, "events.drain", json!({})).await;
+        let findings = call(&server, &owner, "accounting.findings", json!({})).await;
+        assert_eq!(findings["rows"][0]["kind"], "closed_month", "{findings}");
+        assert_eq!(findings["rows"][0]["reference"], "OLD");
+        let check = call(&server, &owner, "accounting.check", json!({})).await;
+        assert_eq!(check["errors"], 1);
+    }
+
+    let mut notices=handle.conn().query("SELECT VALUE role FROM notification WHERE code='accounting.alert.findings' ORDER BY role").await.expect("notices");
+    let roles: Vec<String> = notices.take(0).expect("roles");
+    assert_eq!(roles, ["accountant", "owner"]);
+    call(
+        &server,
+        &owner,
+        "accounting.reopen_period",
+        json!({"id":"2026-12","reopenReason":"Post depreciation"}),
+    )
+    .await;
+    let posted = call(&server, &owner, "assets.depreciate", json!({})).await;
+    assert_eq!(posted["posted"], 1);
+    call(&server, &owner, "events.drain", json!({})).await;
+    call(&server, &owner, "accounting.post", json!({})).await;
+    let findings = call(&server, &owner, "accounting.findings", json!({})).await;
+    assert_eq!(findings["rows"], json!([]));
+}

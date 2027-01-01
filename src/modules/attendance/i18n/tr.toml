@@ -291,3 +291,6 @@
 "attendance.accrual_no_change" = "Farklı bir gün sayısı seçin veya tahsisi geri almak için 0 yazın."
 "attendance.accrual_correction_not_written" = "Yıllık izin düzeltmesi yazıldıktan sonra okunamadı."
 "erasure.kind.leave_request" = "İzin talebi"
+"attendance.text.missing_holidays" = "Takvimde {years} için resmî tatil yok. İzin günlerini kontrol edin."
+"attendance.field.carried" = "Devreden gün"
+"attendance.text.check_carry" = "Geçen yıldan kalan izin günleri eski kayıtlarda eksik olabilir. Eksikse yöneticiniz bu günleri de ekleyip toplamı yeniden girebilir."

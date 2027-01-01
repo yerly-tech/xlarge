@@ -1,3 +1,5 @@
+-- attendance, schema version 10: manual annual balance resets.
+--
 -- attendance, schema version 9 adds the write time of each clock line.
 -- Older lines keep their original IDs and are never rewritten.
 --
@@ -177,6 +179,7 @@ DEFINE EVENT OVERWRITE leave_request_is_kept ON TABLE leave_request
 DEFINE TABLE OVERWRITE leave_balance SCHEMAFULL PERMISSIONS FOR select FULL;
 DEFINE FIELD OVERWRITE person ON leave_balance TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE year ON leave_balance TYPE int READONLY ASSERT $value >= 2000 AND $value <= 2100;
+DEFINE FIELD OVERWRITE manual ON leave_balance TYPE option<bool>;
 DEFINE FIELD OVERWRITE days ON leave_balance TYPE decimal ASSERT $value >= 0dec AND $value <= 366dec;
 
 -- One statutory annual-leave grant for a person and hire anniversary (spec 205).

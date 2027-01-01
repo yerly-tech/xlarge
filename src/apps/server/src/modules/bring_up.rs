@@ -231,7 +231,7 @@ fn missing_table(err: &impl std::fmt::Display, table: &str) -> bool {
 /// note, or a job). The second is modules the grant left a mark for, which is
 /// what a boot may re-declare jobs for — a schema row without a mark is a
 /// leftover from an older build that applied every module, entitled or not.
-pub(super) async fn modules_on(
+pub(crate) async fn modules_on(
     handle: &Handle,
 ) -> Result<(
     std::collections::BTreeSet<String>,

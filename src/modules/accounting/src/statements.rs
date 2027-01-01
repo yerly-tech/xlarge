@@ -3,7 +3,7 @@
 //! partner's balance and statement, the trial balance, the balance sheet and
 //! the income statement, and the dashboard's receivables.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
@@ -441,6 +441,8 @@ pub struct SheetRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BalanceSheet {
+    pub excluded_count: usize,
+    pub excluded: Vec<Entry>,
     pub at: String,
     /// The one ledger this report read (spec 204).
     pub ledger: LedgerKind,
@@ -466,8 +468,21 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
         Some(day) => a_day(&day, "at")?,
         None => ctx.today().to_string(),
     };
-    let mut entries = ledger::entries_in_ledger(handle, None, &day, ledger).await?;
-    entries.retain(|entry| entry.year_end.is_none());
+    let entries = ledger::entries_in_ledger(handle, None, &day, ledger).await?;
+    // Only the same company's preceding year in this ledger can supply
+    // the balances brought forward. A first opening supplies them itself.
+    let mut closed = BTreeSet::new();
+    let (excluded, entries): (Vec<_>, Vec<_>) = entries.into_iter().partition(|entry| {
+        let year = entry.day[..4].parse::<i32>().unwrap_or_default();
+        match entry.year_end.as_deref() {
+            Some("closing") => {
+                closed.insert((entry.company.clone(), year));
+                true
+            }
+            Some("opening") => closed.contains(&(entry.company.clone(), year - 1)),
+            _ => false,
+        }
+    });
     let names = chart(handle).await?;
     let mut rows = Vec::new();
     // Entries are ordered by day. Earlier income stays on the sources side once.
@@ -535,10 +550,12 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
     }
     let places = places(ctx).await?;
     Ok(BalanceSheet {
+        excluded_count: excluded.len(),
         printed: serde_json::json!({
             "heading": printed(vec![
                 ("accounting.field.at", day.clone()),
                 ledger_printed(ledger),
+                ("accounting.field.excluded",excluded.len().to_string()),
             ]),
             "closing": printed(vec![
                 ("accounting.field.assets", money(assets, places)),
@@ -547,6 +564,7 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
         }),
         at: day,
         ledger,
+        excluded,
         rows,
         assets,
         liabilities,
@@ -570,6 +588,8 @@ pub struct IncomeRow {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IncomeStatement {
+    pub excluded_count: usize,
+    pub excluded: Vec<Entry>,
     pub from: String,
     pub to: String,
     /// The one ledger this report read (spec 204).
@@ -587,8 +607,10 @@ pub async fn income_statement(ctx: &Ctx, range: Range) -> Result<IncomeStatement
     let handle = ctx.handle();
     let ledger = range.ledger;
     let (from, to) = range_of(ctx, range)?;
-    let mut entries = ledger::entries_in_ledger(handle, Some(&from), &to, ledger).await?;
-    entries.retain(|entry| entry.year_end.is_none());
+    let entries = ledger::entries_in_ledger(handle, Some(&from), &to, ledger).await?;
+    let (excluded, entries): (Vec<_>, Vec<_>) = entries
+        .into_iter()
+        .partition(|entry| entry.year_end.is_some());
     let names = chart(handle).await?;
     let mut rows = Vec::new();
     let (mut income, mut expense) = (Decimal::ZERO, Decimal::ZERO);
@@ -628,11 +650,13 @@ pub async fn income_statement(ctx: &Ctx, range: Range) -> Result<IncomeStatement
     }
     let places = places(ctx).await?;
     Ok(IncomeStatement {
+        excluded_count: excluded.len(),
         printed: serde_json::json!({
             "heading": printed(vec![
                 ("accounting.field.first_day", from.clone()),
                 ("accounting.field.last_day", to.clone()),
                 ledger_printed(ledger),
+                ("accounting.field.excluded",excluded.len().to_string()),
             ]),
             "closing": printed(vec![
                 ("accounting.field.income", money(income, places)),
@@ -643,6 +667,7 @@ pub async fn income_statement(ctx: &Ctx, range: Range) -> Result<IncomeStatement
         from,
         to,
         ledger,
+        excluded,
         rows,
         income,
         expense,

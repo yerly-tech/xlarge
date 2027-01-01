@@ -55,6 +55,9 @@ fn balance_of(trial: &Value, code: &str) -> String {
 #[tokio::test]
 async fn a_claim_is_submitted_approved_by_another_posted_and_paid() {
     let server = ready().await;
+    server
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2027-01-10T09:00:00Z").expect("fixed"));
     for module in ["expense", "tax", "accounting"] {
         entitlement::grant(&server.db, server.tenant.as_str(), module, None, None)
             .await
@@ -134,7 +137,14 @@ async fn a_claim_is_submitted_approved_by_another_posted_and_paid() {
         ran["refused"].as_array().is_some_and(Vec::is_empty),
         "{ran}"
     );
-    let trial = call(&server, &owner, "accounting.trial_balance", json!({})).await;
+    assert_eq!(claim["postedOn"], "2026-10-31");
+    let trial = call(
+        &server,
+        &owner,
+        "accounting.trial_balance",
+        json!({"from":"2026-01-01","to":"2026-12-31"}),
+    )
+    .await;
     // 1560 of travel at 20 per cent is 1300 and 260; 2200 at 10 is 2000 and 200.
     assert_eq!(balance_of(&trial, "770"), "3300", "{trial}");
     assert_eq!(balance_of(&trial, "191"), "460", "{trial}");
@@ -154,7 +164,14 @@ async fn a_claim_is_submitted_approved_by_another_posted_and_paid() {
         ran["refused"].as_array().is_some_and(Vec::is_empty),
         "{ran}"
     );
-    let trial = call(&server, &owner, "accounting.trial_balance", json!({})).await;
+    // Clearing the liability spans the expense and its January payment.
+    let trial = call(
+        &server,
+        &owner,
+        "accounting.trial_balance",
+        json!({"from":"2026-01-01","to":"2027-01-10"}),
+    )
+    .await;
     assert_eq!(
         balance_of(&trial, "335"),
         "0",

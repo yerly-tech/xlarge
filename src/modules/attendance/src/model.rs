@@ -51,6 +51,7 @@ pub struct LeaveRow {
 pub struct Leave {
     #[serde(flatten)]
     pub row: LeaveRow,
+    pub missing_holiday_years: Option<String>,
     pub asked: bool,
     /// Waiting for one of its approvals, its first or its last (spec 178).
     pub awaiting: bool,
@@ -124,6 +125,8 @@ pub struct Shortening {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Balance {
+    pub carried: Decimal,
+    pub check_carry: bool,
     pub year: i32,
     pub granted: Decimal,
     pub taken: Decimal,
@@ -134,6 +137,7 @@ pub struct Balance {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Mine {
+    pub missing_holiday_years: Option<String>,
     /// Not `rows`: an answer with rows is read as a list, and its balance
     /// would be lost.
     #[serde(rename = "items")]
@@ -421,6 +425,7 @@ pub struct NewLeaveType {
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
 #[serde(rename_all = "camelCase")]
 pub struct Allocation {
+    pub carried: Option<Decimal>,
     pub id: String,
     pub person: String,
     pub email: String,

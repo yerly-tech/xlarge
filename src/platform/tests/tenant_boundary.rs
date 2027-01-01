@@ -155,6 +155,12 @@ const WRITTEN_BY_THE_CODE: &[(&str, &str, &str)] = &[
     ),
     (
         "platform/src/audit.rs",
+        "each",
+        "`changes_for`'s two fixed statements, `NEXT_ID` and `BY_SUBJECT`, once \
+         for each id asked about; the ids, the kind and the action are bound",
+    ),
+    (
+        "platform/src/audit.rs",
         "statement",
         "the chain's own `CREATE` (its `FIELDS` const), alone or inside one of          two fixed transactions that also close the open write, chosen by          `Closing`; every value is bound (ADR 0011)",
     ),

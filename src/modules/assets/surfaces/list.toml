@@ -70,6 +70,23 @@ example = "2026-10-01"
 checks = ["required"]
 
 [[components]]
+id = "first_month"
+type = "Field"
+parent = "create"
+field = "firstMonth"
+label = "assets.field.first_month"
+input = "text"
+default = { monthOf = "acquiredOn" }
+example = "2026-10"
+checks = ["required"]
+
+[[components]]
+id = "opening_hint"
+type = "Text"
+parent = "create"
+code = "assets.text.opening"
+
+[[components]]
 id = "cost"
 type = "Field"
 parent = "create"
@@ -152,3 +169,7 @@ field = "state"
 label = "assets.field.state"
 enum_prefix = "assets.state."
 tones = { active = "success", in_repair = "warning", retired = "neutral" }
+
+[[components.columns]]
+field = "pending"
+label = "assets.field.pending"

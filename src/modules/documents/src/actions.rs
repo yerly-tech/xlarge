@@ -575,6 +575,16 @@ pub fn definitions() -> Vec<ActionDef> {
             },
         },
         ActionDef {
+            name: "documents.renew_due",
+            permission: "documents.admin",
+            kind: ActionKind::Write,
+            confirm: false,
+            script_safe: false,
+            summary: "Renew due active contracts with an explicit term in months",
+            personal: &[],
+            handler: |ctx, _| Box::pin(async move { out(&contracts::renew_due(&ctx).await?) }),
+        },
+        ActionDef {
             name: "documents.renew_contract",
             permission: "documents.write",
             kind: ActionKind::Write,
@@ -742,6 +752,7 @@ pub const COMPANIES: xlarge_platform::registry::WriteCompanies =
         }],
         records: &[("documents.print_order", "order", "sales_order")],
         current: &[
+            "documents.renew_due",
             "documents.add_folder",
             "documents.delete_contract",
             "documents.new_contract",

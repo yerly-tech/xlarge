@@ -67,3 +67,31 @@ grow = true
 field = "amount"
 label = "accounting.field.amount"
 format = "money"
+
+[[components]]
+id = "excluded_count"
+type = "Metric"
+parent = "root"
+label = "accounting.field.excluded"
+value = "/sheet/excludedCount"
+
+[[components]]
+id = "excluded"
+type = "Table"
+parent = "root"
+rows = "/sheet/excluded"
+row_action = "screen:accounting.entry"
+
+[[components.columns]]
+field = "number"
+label = "accounting.field.number"
+
+[[components.columns]]
+field = "day"
+label = "accounting.field.day"
+format = "date"
+
+[[components.columns]]
+field = "year_end"
+label = "accounting.field.year_end"
+enum_prefix = "accounting.year_end."

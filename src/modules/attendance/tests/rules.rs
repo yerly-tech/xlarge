@@ -2205,3 +2205,178 @@ async fn late_documents_split_annual_leave_at_midnight() -> Result<()> {
     assert_eq!(leave::mine(&ada).await?.balance.taken, decimal("1"));
     Ok(())
 }
+
+#[tokio::test]
+async fn year_end_carries_the_unused_grant_once_until_a_manual_reset() -> Result<()> {
+    use xlarge_module_attendance::{
+        entitlement::{Entitlement, entitlement},
+        published,
+    };
+    let db = Db::in_memory()
+        .await?
+        .with_clock(xlarge_platform::clock::Clock::fixed("2027-01-02T09:00:00Z").unwrap());
+    let handle = workspace(&db, "acme").await?;
+    let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
+    let ada = signed_in(&db, &handle, "acme", "ada@example.com", Role::Operator).await?;
+    let Entitlement::Due { grant } = entitlement(
+        "2025-11-01".parse().unwrap(),
+        Some("1990-05-01".parse().unwrap()),
+        "2026-11-01".parse().unwrap(),
+    )
+    .unwrap() else {
+        panic!("anniversary")
+    };
+    published::write_annual_leave(
+        &handle,
+        ada.actor(),
+        &grant,
+        published::GrantSource::Daily,
+        None,
+    )
+    .await?;
+    let asked = leave::ask(&ada, asking("annual", "2026-12-31", "2027-01-01")).await?;
+    leave::approve(&manager, at_leave(&asked)).await?;
+    for _ in 0..2 {
+        let b = leave::mine(&ada).await?.balance;
+        assert_eq!(
+            (b.granted, b.taken, b.left),
+            (decimal("13"), decimal("1"), decimal("12"))
+        );
+    }
+    let mut next = grant;
+    next.service.anniversary = "2027-11-01".parse().unwrap();
+    next.service.completed_years = 2;
+    published::write_annual_leave(
+        &handle,
+        ada.actor(),
+        &next,
+        published::GrantSource::Daily,
+        None,
+    )
+    .await?;
+    assert_eq!(
+        leave::balance(&handle, ada.actor(), 2027).await?.left,
+        decimal("26")
+    );
+    published::correct_annual_leave(
+        &handle,
+        &format!("{}:2027-11-01", ada.actor()),
+        4,
+        "Correction",
+        manager.actor(),
+    )
+    .await?;
+    assert_eq!(
+        leave::balance(&handle, ada.actor(), 2027).await?.left,
+        decimal("16")
+    );
+    let allocations =
+        xlarge_module_attendance::leave_types::allocations(&ada, None, Some(2027)).await?;
+    assert_eq!(allocations[0].carried, Some(decimal("13")));
+    assert_eq!(allocations[0].days, decimal("4"));
+    // Retyping the exact corrected grant must still replace carryover.
+    leave::set_balance(
+        &manager,
+        Granting {
+            person: "ada@example.com".into(),
+            year: 2027,
+            days: decimal("4"),
+        },
+    )
+    .await?;
+    assert_eq!(leave::mine(&ada).await?.balance.left, decimal("3"));
+    assert_eq!(
+        leave::balance(&handle, ada.actor(), 2028).await?.left,
+        decimal("3")
+    );
+    leave::set_balance(
+        &manager,
+        Granting {
+            person: "ada@example.com".into(),
+            year: 2027,
+            days: decimal("0"),
+        },
+    )
+    .await?;
+    assert_eq!(
+        leave::balance(&handle, ada.actor(), 2028).await?.left,
+        decimal("-1")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_end_leave_names_only_the_missing_year() -> Result<()> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(xlarge_platform::clock::Clock::fixed("2026-12-01T09:00:00Z").unwrap());
+    let handle = workspace(&db, "acme").await?;
+    let ada = signed_in(&db, &handle, "acme", "ada@example.com", Role::Operator).await?;
+    leave::set_settings(
+        &handle,
+        SettingsChange {
+            working_days: None,
+            holidays: Some("2026-01-01".into()),
+        },
+    )
+    .await?;
+    let asked = leave::ask(&ada, asking("annual", "2026-12-31", "2027-01-01")).await?;
+    assert_eq!(asked.row.days, decimal("2"));
+    assert_eq!(serde_json::json!(asked)["missingHolidayYears"], "2027");
+    assert_eq!(
+        leave::mine(&ada).await?.missing_holiday_years.as_deref(),
+        Some("2027")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_end_unknown_old_total_is_preserved_and_flagged() -> Result<()> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(Clock::fixed("2027-12-02T09:00:00Z").unwrap());
+    let handle = workspace(&db, "acme").await?;
+    let ada = signed_in(&db, &handle, "acme", "ada@example.com", Role::Operator).await?;
+    use xlarge_module_attendance::published::*;
+    let Entitlement::Due { grant } = entitlement(
+        "2026-11-01".parse().unwrap(),
+        Some("1990-01-01".parse().unwrap()),
+        "2027-11-01".parse().unwrap(),
+    )
+    .unwrap() else {
+        panic!("due")
+    };
+    write_annual_leave(&handle, ada.actor(), &grant, GrantSource::Daily, None).await?;
+    handle.guarded("CREATE type::record('leave_balance',[$id,2026]) SET person=type::record('app_user',$id), year=2026,days=10dec;
+ UPDATE type::record('leave_balance',[$id,2027]) SET manual=NONE;").bind("id",ada.actor()).run().await?;
+    let b = leave::mine(&ada).await?.balance;
+    assert_eq!(b.granted, decimal("14"));
+    assert_eq!(serde_json::json!(b)["checkCarry"], true);
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_term_no_grant_is_not_a_debt() -> Result<()> {
+    let db = Db::in_memory()
+        .await?
+        .with_clock(Clock::fixed("2027-12-02T09:00:00Z").unwrap());
+    let handle = workspace(&db, "acme").await?;
+    let manager = signed_in(&db, &handle, "acme", "mia@example.com", Role::Manager).await?;
+    let ada = signed_in(&db, &handle, "acme", "ada@example.com", Role::Operator).await?;
+    let asked = leave::ask(&ada, asking("annual", "2026-12-01", "2026-12-04")).await?;
+    leave::approve(&manager, at_leave(&asked)).await?;
+    use xlarge_module_attendance::published::*;
+    let Entitlement::Due { grant } = entitlement(
+        "2026-11-01".parse().unwrap(),
+        Some("1990-01-01".parse().unwrap()),
+        "2027-11-01".parse().unwrap(),
+    )
+    .unwrap() else {
+        panic!("due")
+    };
+    write_annual_leave(&handle, ada.actor(), &grant, GrantSource::Daily, None).await?;
+    let b = leave::mine(&ada).await?.balance;
+    assert_eq!(b.left, decimal("14"));
+    assert!(b.check_carry);
+    Ok(())
+}

@@ -21,6 +21,11 @@ use super::{LOST_AFTER_MINUTES, MOST_PER_STEP, STEP, Target, build, registry, ta
 /// One step of the load: up to `limit` waiting rows, each through its owner's
 /// action as this person. Carried on by calling again.
 pub async fn step(ctx: &Ctx, input: Continuing) -> Result<Job> {
+    let ctx = super::prepare_load(ctx, &input.id).await?;
+    prepared_step(&ctx, input).await
+}
+
+pub(super) async fn prepared_step(ctx: &Ctx, input: Continuing) -> Result<Job> {
     let handle = ctx.handle();
     let before = job(handle, &input.id).await?;
     ctx.remember(&before);
