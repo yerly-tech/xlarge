@@ -37,6 +37,18 @@ impl Advance {
         assert!(text.contains(held), "{text}");
         Ok(())
     }
+    async fn cancel_order(&self) -> Result<()> {
+        let before = orders::get(&self.ctx, &self.order).await?;
+        orders::cancel(
+            &self.ctx,
+            At {
+                id: self.order.clone(),
+                version: before.row.version,
+            },
+        )
+        .await?;
+        Ok(())
+    }
 }
 
 async fn corrected() -> Result<Advance> {
@@ -139,5 +151,31 @@ async fn typed_before_delivery_does_not_add_to_the_payment() -> Result<()> {
     assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
     engine::take_order(&a.ctx, &a.order, 2400, "TRY").await?;
     assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_top_up_remains_after_the_order_payment_is_refunded() -> Result<()> {
+    let a = booked_part().await?;
+    engine::refund(&a.ctx, &a.id, 600).await?;
+    let extra = a.manual("6").await?;
+    a.cancel_order().await?;
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list.iter().map(|r| r.amount).sum::<Decimal>(), d("24"));
+    engine::refund(&a.ctx, &a.id, 1800).await?;
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].amount, d("6"));
+    assert_eq!(list[0].order, extra);
+    a.void(extra).await?;
+    assert!(engine::look_at(&a.ctx).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelled_void_leaves_review() -> Result<()> {
+    let a = corrected().await?;
+    a.cancel_order().await?;
+    assert!(engine::look_at(&a.ctx).await?.is_empty());
     Ok(())
 }

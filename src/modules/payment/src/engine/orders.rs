@@ -39,7 +39,25 @@ pub(super) const BALANCE: &str = "
     LET $total = math::sum($unwritten.amount) + math::sum($collected.amount)";
 
 #[derive(Deserialize, SurrealValue)]
+pub(super) struct Collection {
+    pub receipt: String,
+    pub amount: i64,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Deserialize, SurrealValue)]
+pub(super) struct Part {
+    pub key: String,
+    pub receipt: Option<String>,
+    pub amount: i64,
+    pub test: bool,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
+#[derive(Deserialize, SurrealValue)]
 pub(super) struct Balance {
+    pub collected: Vec<Collection>,
+    pub parts: Vec<Part>,
     pub total: i64,
     pub uncertain: i64,
     payment: Option<String>,
@@ -50,6 +68,25 @@ pub(super) async fn received(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Re
 }
 
 pub(super) async fn receipts(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Result<Balance> {
+    balance(
+        ctx,
+        &head.id,
+        &head.company,
+        &head.currency,
+        head.places,
+        current,
+    )
+    .await
+}
+
+pub(super) async fn balance(
+    ctx: &Ctx,
+    id: &str,
+    company: &str,
+    currency: &str,
+    places: u32,
+    current: &str,
+) -> Result<Balance> {
     let (open, companies) = super::bound(ctx.handle());
     // Like settled(), use the scoped editor lookup for provider returns.
     let mut response = ctx.handle().conn().query(format!(
@@ -57,12 +94,12 @@ pub(super) async fn receipts(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Re
          LET $linked = (SELECT VALUE invoice_payment FROM payment_transaction WHERE {LINKED} {READ_AND});
          LET $advance_bills = ({ADVANCE_BILLS} {READ_AND});
          {UNWRITTEN}; {ADVANCE_RECEIPTS}; {BALANCE};
-         RETURN {{ total: $total, uncertain: $uncertain, payment: $parts[0].key }}"
+         RETURN {{ collected: $collected, parts: $parts, total: $total, uncertain: $uncertain, payment: $parts[0].key }}"
     ))
-        .bind(("advance_id", head.id.clone()))
-        .bind(("advance_company", head.company.clone()))
-        .bind(("advance_currency", head.currency.clone()))
-        .bind(("factor",10i64.saturating_pow(head.places)))
+        .bind(("advance_id", id.to_owned()))
+        .bind(("advance_company", company.to_owned()))
+        .bind(("advance_currency", currency.to_owned()))
+        .bind(("factor",10i64.saturating_pow(places)))
         .bind(("prepayment", current.to_owned()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))

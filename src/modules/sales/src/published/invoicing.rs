@@ -200,6 +200,8 @@ pub async fn prepayments_due(handle: &Handle, ids: Vec<String>) -> Result<Vec<St
 /// Review uses the header even when a draft has no lines to price.
 #[derive(Deserialize, SurrealValue)]
 pub struct AdvanceReview {
+    pub company: String,
+    pub currency: String,
     pub id: String,
     pub code: String,
     pub cancelled: bool,
@@ -211,7 +213,7 @@ pub async fn advances_for_review(handle: &Handle, ids: Vec<String>) -> Result<Ve
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS id, code, state='cancelled' AS cancelled
+            "SELECT record::id(id) AS id, code, currency, record::id(company ?? company:the) AS company, state='cancelled' AS cancelled
          FROM array::map($ids, |$id| type::record('sales_order',$id))
          WHERE (state='cancelled' OR (state='draft' AND prepayment_state='due')) AND {READ_IN}"
         ))

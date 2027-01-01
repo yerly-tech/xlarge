@@ -1330,7 +1330,7 @@ pub struct LookAt {
     pub may_be_dealt_with: bool,
 }
 
-#[derive(Debug, Deserialize, SurrealValue)]
+#[derive(Debug, Default, Deserialize, SurrealValue)]
 struct LookRow {
     payment_id: Option<String>,
     sales_order: Option<String>,
@@ -1427,14 +1427,88 @@ pub(crate) async fn may_be_dealt_with(ctx: &Ctx, typed: &str, most: usize) -> Re
     Ok(rows)
 }
 
-async fn review_progress(ctx: &Ctx, id: &str) -> Result<String> {
-    let head = xlarge_module_sales::published::order_prepay(ctx.handle(), id).await?;
-    let paid = super::orders::received(ctx, &head, "").await?;
-    Ok(format!(
-        "{} · {}",
-        head.code,
-        super::orders::progress(ctx, &head, paid)
-    ))
+/// Refunded transactions still identify the order for receipts entered
+/// directly on its invoices. Keep the original payment id where available.
+async fn list_advances(
+    ctx: &Ctx,
+    rows: &mut Vec<LookRow>,
+) -> Result<std::collections::BTreeMap<String, String>> {
+    use xlarge_module_sales::published as sales;
+    let (open, companies) = bound(ctx.handle());
+    let ids: Vec<String> = ctx
+        .handle()
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE document_id FROM payment_transaction WHERE document_kind='order'
+         AND (invoice_payment!=NONE OR advance_due=false) AND dealt_at=NONE
+         {READ_AND} GROUP BY document_id"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?;
+    let mut summaries = std::collections::BTreeMap::new();
+    for head in sales::advances_for_review(ctx.handle(), ids).await? {
+        let places = sales::places_of(ctx.handle(), &head.currency).await?;
+        let balance =
+            super::orders::balance(ctx, &head.id, &head.company, &head.currency, places, "")
+                .await?;
+        if balance.total == 0 {
+            continue;
+        }
+        let summary = match sales::order_prepay(ctx.handle(), &head.id).await {
+            Ok(order) => format!("{} · {}", head.code, balance.summary(ctx, &order)),
+            Err(err) => {
+                tracing::warn!(order=%head.id,code=%err.code,"advance details unavailable");
+                head.code
+            }
+        };
+        summaries.insert(head.id.clone(), summary);
+        let mut held = Vec::new();
+        for receipt in &balance.collected {
+            let original = balance
+                .parts
+                .iter()
+                .find(|part| part.receipt.as_ref() == Some(&receipt.receipt));
+            held.push((
+                original.map_or(&receipt.receipt, |p| &p.key),
+                receipt.amount,
+                original.is_some_and(|p| p.test),
+                receipt.created_at,
+            ));
+        }
+        for part in &balance.parts {
+            if part.receipt.is_none()
+                && !rows
+                    .iter()
+                    .any(|r| r.payment_id.as_ref() == Some(&part.key))
+            {
+                held.push((&part.key, part.amount, part.test, part.created_at));
+            }
+        }
+        held.sort_by_key(|entry| std::cmp::Reverse(entry.3));
+        for (key, amount, test, created_at) in held {
+            rows.push(LookRow {
+                order: key.clone(),
+                sales_order: Some(head.id.clone()),
+                currency: head.currency.clone(),
+                amount_kurus: if head.cancelled {
+                    amount
+                } else {
+                    balance.total
+                },
+                test,
+                created_at,
+                unrecorded: head.cancelled.then(|| "payment.order_cancelled".into()),
+                ..LookRow::default()
+            });
+            if !head.cancelled {
+                break;
+            }
+        }
+    }
+    Ok(summaries)
 }
 
 async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<Vec<LookAt>> {
@@ -1497,65 +1571,21 @@ async fn listed(ctx: &Ctx, typed: &str, closable: bool, most: usize) -> Result<V
         let some: Vec<LookRow> = response.take(of).map_err(AppError::from)?;
         rows.extend(some);
     }
-    let mut headers = std::collections::BTreeMap::new();
-    if !closable {
-        let (open, companies) = bound(ctx.handle());
-        let parts: Vec<LookRow> = ctx
-            .handle()
-            .company_read()
-            .conn()
-            .query(format!(
-            "SELECT record::id(id) AS order, document_id AS sales_order, amount_kurus - refunded_kurus AS amount_kurus,
-             currency, test ?? false AS test, false AS over, created_at
-             FROM payment_transaction WHERE document_kind = 'order' AND invoice_payment != NONE
-             AND state IN ['done','partly_refunded'] AND dealt_at = NONE AND unrecorded = NONE
-             {READ_AND} ORDER BY created_at DESC"
-         ))
-            .bind(("xl_open", open))
-            .bind(("xl_companies", companies))
-            .await?
-            .take(0)?;
-        let ids: Vec<_> = parts
-            .iter()
-            .filter_map(|row| row.sales_order.clone())
-            .collect();
-        for head in xlarge_module_sales::published::advances_for_review(ctx.handle(), ids).await? {
-            headers.insert(head.id, (head.code, head.cancelled));
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        for mut part in parts {
-            let Some(id) = &part.sales_order else {
-                continue;
-            };
-            let Some((_, cancelled)) = headers.get(id) else {
-                continue;
-            };
-            if *cancelled {
-                // Keep each refundable payment visible, even for the same order.
-                part.unrecorded = Some("payment.order_cancelled".into());
-            } else if !seen.insert(id.clone()) {
-                continue;
-            }
-            rows.push(part);
-        }
-    }
+    let summaries = if closable {
+        Default::default()
+    } else {
+        list_advances(ctx, &mut rows).await?
+    };
     // The queries' own order, so that a page goes on where the last one ended.
     rows.sort_by(|a, b| (b.created_at, &b.order).cmp(&(a.created_at, &a.order)));
     rows.truncate(most);
     let mut listed = Vec::with_capacity(rows.len());
     for mut row in rows {
         let places = xlarge_module_sales::published::places_of(ctx.handle(), &row.currency).await?;
-        let mut advance = None;
-        if let Some(id) = &row.sales_order {
-            // Keep the order code and receipt if pricing one draft fails.
-            advance = match review_progress(ctx, id).await {
-                Ok(text) => Some(text),
-                Err(err) => {
-                    tracing::warn!(order=%id,code=%err.code,"advance details unavailable");
-                    headers.get(id).map(|(code, _)| code.clone())
-                }
-            };
-        }
+        let mut advance = row
+            .sales_order
+            .as_ref()
+            .and_then(|id| summaries.get(id).cloned());
         let mut apply_id = None;
         let partial = row.sales_order.is_some() && row.unrecorded.is_none();
         if let Some(id) = &row.payment_id
