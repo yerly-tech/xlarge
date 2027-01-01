@@ -498,7 +498,7 @@
 "accounting.year_end.initial" = "Anfangsbestände"
 "accounting.field.first_month" = "Erster Monat des Geschäftsjahres"
 "accounting.bad_first_month" = "Wählen Sie einen Monat von 01 bis 12."
-"accounting.field.carry_difference" = "Eröffnung abzüglich Vortagssaldo"
+"accounting.field.carry_difference" = "Differenz beim Eröffnungssaldo"
 "accounting.alert.waits" = "Ausstehende Abschreibungen für geschlossene Monate: {items}."
 "accounting.alert.more_waits" = "Ausstehende Abschreibungen für geschlossene Monate: {items} und {more} weitere."
 "accounting.correct_opening" = "Ergänzen Sie das fehlende Konto in der Eröffnungsbuchung oder korrigieren Sie die Buchung."

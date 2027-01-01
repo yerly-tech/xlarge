@@ -498,7 +498,7 @@
 "accounting.year_end.initial" = "Initial balances"
 "accounting.field.first_month" = "First month of the financial year"
 "accounting.bad_first_month" = "Choose a month from 01 to 12."
-"accounting.field.carry_difference" = "Opening less previous balance"
+"accounting.field.carry_difference" = "Opening balance difference"
 "accounting.alert.waits" = "Depreciation waiting for a closed month: {items}."
 "accounting.alert.more_waits" = "Depreciation waiting for a closed month: {items} and {more} more."
 "accounting.correct_opening" = "Add the missing account to the opening entry or correct the entry."

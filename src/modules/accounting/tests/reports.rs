@@ -1027,3 +1027,14 @@ async fn year_turn_warning_names_company_and_remedy() -> Result<()> {
     assert!(!warning["advice"].as_str().unwrap_or_default().is_empty());
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_split_opening() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2025-12-31", "100", "500", "50", "ordinary").await?;
+    turn(ctx, "2026-01-02", "100", "500", "20", "opening").await?;
+    turn(ctx, "2026-01-03", "100", "600", "10", "ordinary").await?;
+    turn(ctx, "2026-01-05", "100", "500", "30", "opening").await?;
+    check_turn(ctx, "2026-01-05", "60", "10", "0", false).await
+}

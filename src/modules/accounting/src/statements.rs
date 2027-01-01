@@ -474,7 +474,7 @@ pub struct BalanceSheet {
     pub printed: serde_json::Value,
 }
 
-/// An opening may span several entries on the same day.
+/// An opening may span several days in the financial year's first month.
 #[derive(Debug, Clone, Serialize)]
 pub struct CarryDifference {
     pub company: Option<String>,
@@ -504,6 +504,7 @@ async fn differences(
     ctx: &Ctx,
     included: &[Entry],
     excluded: &[Entry],
+    first_month: &str,
     names: &BTreeMap<String, Kinded>,
 ) -> Result<Vec<CarryDifference>> {
     let reversed: BTreeSet<_> = excluded
@@ -516,7 +517,13 @@ async fn differences(
             && e.reverses.is_none()
             && !reversed.contains(&(&e.company, &e.number))
         {
-            carries.entry((&e.day, &e.company)).or_default().push(e);
+            // The opening describes the position before trading in the new year.
+            let cutoff = if &e.day[5..7] == first_month {
+                &e.day[..7]
+            } else {
+                &e.day
+            };
+            carries.entry((cutoff, &e.company)).or_default().push(e);
         }
     }
     if carries.is_empty() {
@@ -542,7 +549,7 @@ async fn differences(
     let mut postings = included.iter().peekable();
     let mut warnings = Vec::new();
     for ((day, company), group) in carries {
-        while let Some(e) = postings.next_if(|e| &e.day < day) {
+        while let Some(e) = postings.next_if(|e| e.day.as_str() < day) {
             accumulate(balances.entry(&e.company).or_default(), e, names);
         }
         let mut delta = Totals::new();
@@ -639,8 +646,8 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
         entries.into_iter().partition(Entry::counts_in_balance);
     let names = chart(handle).await?;
     let mut rows = Vec::new();
-    let differences = differences(ctx, &entries, &excluded, &names).await?;
     let first = first_month(ctx, tidy(at.first_month)).await?;
+    let differences = differences(ctx, &entries, &excluded, &first, &names).await?;
     let start = year_start(&day, &first)?;
     let mut prior_result: Decimal = entries
         .iter()
