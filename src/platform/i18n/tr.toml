@@ -127,6 +127,7 @@
 "approvals.unknown_decision" = "Bizim tarafımızda bir sorun: ne onaylama ne reddetme olan bir karar."
 "approvals.only_decider" = "Bu adımda yalnızca siz karar verebilirsiniz."
 "approvals.can_decide" = "Bu adımda karar verebilecek kişiler: {people}"
+"approvals.guest" = "Misafir"
 "approvals.automatic" = "Otomatik talep"
 "approvals.unknown_origin" = "İlk talebi kimin oluşturduğu bilinmiyor"
 "approvals.asker_cannot_decide" = "Bu talebi siz başlattınız. Kararı {role} veya daha üst bir roldeki başka biri vermeli."

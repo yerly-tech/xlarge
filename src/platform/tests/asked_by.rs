@@ -1788,3 +1788,43 @@ fn refusal_covers_an_indirect_trigger_too() {
     assert!(!say("en", "approvals.asker_cannot_decide").contains("You asked"));
     assert!(say("tr", "approvals.automatic").contains("talep"));
 }
+
+#[tokio::test]
+async fn visitors_are_named_without_their_pass_or_subject() -> Result<()> {
+    use xlarge_platform::event::{self, SubscriberDef};
+    let world = gated(&[]).await?;
+    let owner = world.as_("owner").await?;
+    let (portal, _) = identity::open_portal_session(&world.handle, "customer:private").await?;
+    let guest = identity::open_guest_pass(
+        &world.handle,
+        "table_session:private",
+        chrono::Duration::hours(1),
+    )
+    .await?;
+    for (token, name) in [(portal, "Customer"), (guest.token, "Guest")] {
+        let visitor = Ctx::open(&world.db, &Store::in_memory(), "acme", &token).await?;
+        event::publish(visitor.handle(), "things.sent", json!({})).await?;
+        let subscribers = [SubscriberDef {
+            name: "things.visitor",
+            event: "things.sent",
+            summary: "Ask after delivery",
+            handler: |ctx, _| {
+                Box::pin(async move { adjusts(ctx, thing("visit")).await.map(|_| ()) })
+            },
+        }];
+        let pass = event::drain(&owner, owner.handle(), &subscribers, "later").await?;
+        assert_eq!(pass.delivered, 1);
+        let inbox = call(&world, &owner, "approvals.inbox", json!({})).await?;
+        let row = &inbox["rows"][0];
+        assert_eq!(row["requestedBy"], name);
+        assert!(!row.to_string().contains("private"));
+        call(
+            &world,
+            &owner,
+            "approvals.decide",
+            json!({"step":row["id"],"decision":"rejected"}),
+        )
+        .await?;
+    }
+    Ok(())
+}

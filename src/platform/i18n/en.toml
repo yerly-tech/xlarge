@@ -130,6 +130,7 @@
 "approvals.unknown_decision" = "Something went wrong at our end: a decision that is neither approving nor rejecting."
 "approvals.only_decider" = "Only you can decide this step."
 "approvals.can_decide" = "Who can decide this step: {people}"
+"approvals.guest" = "Guest"
 "approvals.automatic" = "Automatic request"
 "approvals.unknown_origin" = "Original requester unknown"
 "approvals.asker_cannot_decide" = "You started this request. Someone else with the {role} role or above must decide it."

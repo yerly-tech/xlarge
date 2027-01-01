@@ -139,7 +139,7 @@ impl Ctx {
             tenant,
             handle: handle
                 .closed_to(OUTSIDE_A_CALL, read_only.clone())
-                .with_trigger(principal.account().map(str::to_owned))
+                .with_trigger(principal.trigger())
                 .with_origin(principal.account().into_iter().map(str::to_owned).collect()),
             db: db.clone(),
             files: files.clone(),
@@ -182,7 +182,7 @@ impl Ctx {
             tenant,
             handle: handle
                 .closed_to(OUTSIDE_A_CALL, read_only.clone())
-                .with_trigger(principal.account().map(str::to_owned))
+                .with_trigger(principal.trigger())
                 .with_origin(principal.account().into_iter().map(str::to_owned).collect()),
             db: db.clone(),
             files: files.clone(),

@@ -131,7 +131,7 @@ pub(super) async fn checked(
     let automated = ctx.on_delivery()
         || matches!(
             ctx.principal().kind.as_str(),
-            "automation" | "script" | "system"
+            "automation" | "script" | "system" | "portal" | "guest"
         );
     let trigger = if automated {
         handle.conn().triggered_by.as_deref()

@@ -1106,6 +1106,9 @@ and show the missing history as unknown. Older machine and script requests
 with no stored people also show unknown. An unattended timer with no
 account behind it is an automatic request. Never infer a requester from
 the queue runner, payload or current owner.
+Portal and guest events carry a customer or guest label. Never copy a
+pass or portal subject into the card. Document details still come from
+the module read under the viewer’s permissions.
 
 Script, portal, guest and machine identities remain audit actors. Modules
 get no separate indication of a non-account asker. Only platform records

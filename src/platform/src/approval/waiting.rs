@@ -89,6 +89,8 @@ pub struct Pending {
     #[serde(skip)]
     unknown_origin: bool,
     #[serde(skip)]
+    visitor: Option<String>,
+    #[serde(skip)]
     legacy: bool,
     #[serde(skip)]
     alternatives: Option<Vec<String>>,
@@ -109,6 +111,8 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
      (request.asked_before ?? request.recovered_askers ?? []).map(|$one| fn::named($one) ?? 'identity.state.deleted') AS prior,
      request.on_delivery ?? false AS on_delivery,
      request.unknown_origin ?? false AS unknown_origin,
+     IF request.triggered_by = 'portal:' THEN 'identity.role.customer'
+        ELSE IF request.triggered_by = 'guest:' THEN 'approvals.guest' ELSE NONE END AS visitor,
      (request.automated = NONE) AS legacy,
      IF request.automated = true AND request.triggered_by = $person
         THEN fn::other_deciders(request, needs_role).map(|$one| fn::named($one))
@@ -398,12 +402,16 @@ async fn shown(ctx: &crate::context::Ctx, row: &Pending) -> Result<serde_json::V
     for name in row.prior.iter().chain(direct) {
         let name = match name.as_str() {
             "identity.the_machine" | "identity.a_script" => continue,
+            "identity.a_visitor" if row.visitor.is_some() => continue,
             key if key.starts_with("identity.") && !key.contains('@') => say(key),
             _ => name.clone(),
         };
         if !people.contains(&name) {
             people.push(name);
         }
+    }
+    if let Some(visitor) = &row.visitor {
+        people.push(say(visitor));
     }
     if row.unknown_origin || (row.legacy && people.is_empty()) {
         people.push(say("approvals.unknown_origin"));

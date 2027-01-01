@@ -169,8 +169,8 @@ extends_sha256 = "f5aa88f5bdfe6abe11fa6451fd5ed42cf836e09334d6d9ff955eb017933dab
 
 [[module]]
 key = "identity"
-schema_version = 122
-schema_sha256 = "d4ff862f2628428e269932f8a2e2831c4f9ee595c601afcf3b8959e21f727aab"
+schema_version = 123
+schema_sha256 = "48434bc72e27244eecab95354fb8eb51e2c390a4f7f19b409283284e89ad0f53"
 
 [[module]]
 key = "inspection"
