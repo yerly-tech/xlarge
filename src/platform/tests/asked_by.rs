@@ -1817,8 +1817,15 @@ async fn visitors_are_named_without_their_pass_or_subject() -> Result<()> {
         chrono::Duration::hours(1),
     )
     .await?;
-    for (token, name) in [(portal, "Customer"), (guest.token, "Guest")] {
-        let visitor = Ctx::open(&world.db, &Store::in_memory(), "acme", &token).await?;
+    for (token, name) in [
+        (Some(portal), "Customer"),
+        (Some(guest.token), "Guest"),
+        (None, "A visitor of the website"),
+    ] {
+        let visitor = match token {
+            Some(token) => Ctx::open(&world.db, &Store::in_memory(), "acme", &token).await?,
+            None => Ctx::stranger(&world.db, &Store::in_memory(), "acme").await?,
+        };
         event::publish(visitor.handle(), "things.sent", json!({})).await?;
         let subscribers = [SubscriberDef {
             name: "things.visitor",

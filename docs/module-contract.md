@@ -1090,6 +1090,7 @@ A subscriber sees this origin even if one of those people drains the queue.
 Draining events or passing over waiting rules adds nobody. Pressing
 `jobs.run_now` adds the caller to that run. A timer adds nobody.
 
+A website visit without a session carries only a public visitor label.
 The waiting card names the known accounts behind the request. Only the person
 who triggered this request must stand aside, including through lent authority.
 A rule or script author may decide another person's trigger. Without an

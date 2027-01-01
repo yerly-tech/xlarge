@@ -130,6 +130,7 @@
 "approvals.unknown_decision" = "Bei uns ist etwas schiefgelaufen: eine Entscheidung, die weder Freigabe noch Ablehnung ist."
 "approvals.only_decider" = "Nur Sie können über diesen Schritt entscheiden."
 "approvals.can_decide" = "Über diesen Schritt entscheiden können: {people}"
+"approvals.visitor" = "Ein Besucher der Website"
 "approvals.guest" = "Gast"
 "approvals.automatic" = "Automatische Anfrage"
 "approvals.unknown_origin" = "Ursprünglicher Antragsteller unbekannt"

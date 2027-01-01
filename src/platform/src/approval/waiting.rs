@@ -112,7 +112,8 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
      request.on_delivery ?? false AS on_delivery,
      request.unknown_origin ?? false AS unknown_origin,
      IF request.triggered_by = 'portal:' THEN 'identity.role.customer'
-        ELSE IF request.triggered_by = 'guest:' THEN 'approvals.guest' ELSE NONE END AS visitor,
+        ELSE IF request.triggered_by = 'guest:' THEN 'approvals.guest'
+        ELSE IF request.triggered_by = 'public' THEN 'approvals.visitor' ELSE NONE END AS visitor,
      (request.automated = NONE) AS legacy,
      IF request.automated = true AND request.triggered_by = $person
         THEN fn::other_deciders(request, needs_role).map(|$one| fn::named($one))

@@ -274,6 +274,7 @@ impl Ctx {
         Ok(Self {
             tenant,
             handle: handle
+                .with_trigger(Principal::stranger().trigger())
                 .for_approvals(BTreeSet::new())
                 .closed_to(OUTSIDE_A_CALL, read_only.clone()),
             db: db.clone(),
@@ -912,6 +913,7 @@ pub async fn for_a_visitor(db: &Db, tenant: &TenantId) -> Result<Handle> {
         .tenant(tenant)
         .await?
         .closed_to(OUTSIDE_A_CALL, read_only)
+        .with_trigger(Principal::stranger().trigger())
         .for_approvals(BTreeSet::new()))
 }
 

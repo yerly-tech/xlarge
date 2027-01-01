@@ -75,6 +75,7 @@ impl Principal {
         match self.kind.as_str() {
             "portal" => Some("portal:".into()),
             "guest" => Some("guest:".into()),
+            "public" => Some("public".into()),
             _ => self.account().map(str::to_owned),
         }
     }
