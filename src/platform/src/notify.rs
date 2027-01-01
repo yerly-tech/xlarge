@@ -15,6 +15,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
 
+use crate::books::LIVE_WAITS;
 use crate::db::Handle;
 use crate::error::{AppError, Result};
 use crate::identity::Role;
@@ -199,12 +200,18 @@ pub async fn roles_to_tell(handle: &Handle, company: &str, roles: &[Role]) -> Re
         .collect())
 }
 
+/// Which items are still outstanding when the notice is written.
+pub enum ListSource {
+    /// The caller supplies displayable keys directly.
+    Keys,
+    /// Recheck the producer's waits in the same transaction.
+    PostingWait,
+}
+
 /// A personal notice about an ordered list. The rule is scoped to the
 /// company and reader. Reading the notice never settles any of its items.
 pub struct ItemList {
-    /// Trusted platform query returning ordered document and label pairs
-    /// still outstanding for $company among $keys and $old.
-    pub(crate) live: &'static str,
+    pub source: ListSource,
     pub rule: &'static str,
     pub code: &'static str,
     pub more_code: &'static str,
@@ -300,10 +307,11 @@ impl ItemList {
         }
         // A settlement also edits the receipt. Check its previous keys before
         // replacing it, and decide whether to ring using only live additions.
-        let live = self.live;
         let result = handle
             .guarded(format!(
-                "LET $live = ({live});
+                "LET $live = IF $waits {{ ({LIVE_WAITS}) }} ELSE {{
+                     array::map($keys, |$key| {{ document: $key, label: $key }})
+                 }};
                  LET $active = $live.document;
                  LET $count = array::len($active);
                  LET $fresh = array::any($active, |$key| $key NOT IN $old);
@@ -330,6 +338,7 @@ impl ItemList {
             .bind("rule", rule)
             .bind("old", old)
             .bind("existing", current.is_some())
+            .bind("waits", matches!(self.source, ListSource::PostingWait))
             .bind("keys", keys)
             .bind("prefix", prefix)
             .bind("more_code", self.more_code)

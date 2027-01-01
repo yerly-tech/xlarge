@@ -18,6 +18,7 @@
 
 use rust_decimal::{Decimal, RoundingStrategy};
 use xlarge_platform::books;
+use xlarge_platform::books::CHECK_MONTH;
 use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -797,7 +798,6 @@ pub async fn approve(ctx: &Ctx, at: At) -> Result<Claim> {
         return Err(AppError::new("expense.not_now").on_field("state"));
     }
     let entry = books::statement();
-    let check = books::CHECK_MONTH;
     let month_end = chrono::NaiveDate::parse_from_str(&format!("{}-01", was.period), "%Y-%m-%d")
         .ok()
         .and_then(|day| day.checked_add_months(chrono::Months::new(1)))
@@ -806,7 +806,7 @@ pub async fn approve(ctx: &Ctx, at: At) -> Result<Claim> {
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
-            "{check}
+            "{CHECK_MONTH}
              LET $books_day = IF $month_closed OR $approved_on < $month_end THEN $approved_on ELSE $month_end END;
              LET $claim = type::record('expense_claim', $id);
              LET $moved = (UPDATE $claim SET state = 'approved',

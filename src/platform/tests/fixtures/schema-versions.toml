@@ -7,8 +7,8 @@
 
 [[module]]
 key = "accounting"
-schema_version = 55
-schema_sha256 = "2859562786b7f80dd7c5da137ddb18784744ec4f964f5c3f9bccba1c605e1536"
+schema_version = 56
+schema_sha256 = "47b9c45e422dbd94cd734d33f07ac51c2e76c7763e92eca20d393a3ecfa14c37"
 extends_sha256 = "d33969d828d373e43846a5e447071a6ab3b1859bd5026c08cabfc0aaae3b6682"
 
 [[module]]
@@ -19,8 +19,8 @@ extends_sha256 = "ba1cf37d703bb7532828e9dea5b8d66bec5d82ca61e8897700c402a6aa3b39
 
 [[module]]
 key = "assets"
-schema_version = 5
-schema_sha256 = "1c03fe18204437e4557ce13053e41b54a0b4d6e997c5f1f53b80db04ee660e6e"
+schema_version = 6
+schema_sha256 = "0262f1284f634244a6ef44d2630fb30fd1e8e06e35b20f84918d20cbe3fcc4b0"
 extends_sha256 = "13ce359cac5b0fa235c22b50f331f9e68d98602241a899e1ea6b821eedb0fe4f"
 
 [[module]]

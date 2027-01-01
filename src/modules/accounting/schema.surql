@@ -892,7 +892,7 @@ DEFINE EVENT OVERWRITE accrual_line_is_kept ON TABLE accrual_line
 
 -- A producer waiting for a closed period keeps a finding by document,
 -- separate from posting_intake until the entry actually becomes due.
-DEFINE TABLE OVERWRITE posting_wait SCHEMAFULL PERMISSIONS FOR select WHERE company IN $auth.companies;
+DEFINE TABLE OVERWRITE posting_wait SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE document ON posting_wait TYPE string READONLY;
 DEFINE FIELD OVERWRITE reference ON posting_wait TYPE string;
 DEFINE FIELD OVERWRITE day ON posting_wait TYPE string
@@ -901,7 +901,7 @@ DEFINE FIELD OVERWRITE amount ON posting_wait TYPE decimal ASSERT $value > 0dec;
 DEFINE FIELD OVERWRITE company ON posting_wait TYPE record<company> READONLY;
 
 -- The last financial year selected for this company's statements.
-DEFINE TABLE OVERWRITE statement_year SCHEMAFULL PERMISSIONS FOR select WHERE company IN $auth.companies;
+DEFINE TABLE OVERWRITE statement_year SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE company ON statement_year TYPE record<company> READONLY
     ASSERT record::id($value) = record::id($this.id);
 DEFINE FIELD OVERWRITE first_month ON statement_year TYPE string

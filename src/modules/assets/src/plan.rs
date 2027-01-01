@@ -12,11 +12,14 @@
 //! the asset and the month, written in the same transaction as the entry due,
 //! so a second run finds it there and writes neither.
 
+use crate::register::STALE;
 use chrono::{Datelike, NaiveDate};
 use rust_decimal::{Decimal, RoundingStrategy};
 use serde::Deserialize;
 use surrealdb::types::SurrealValue;
 use xlarge_platform::books;
+use xlarge_platform::books::CHECK_MONTH;
+use xlarge_platform::books::TRACK_WAIT;
 use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -269,13 +272,14 @@ struct Review {
 // The caller has read this asset in the request's companies.
 async fn review(handle: &Handle, id: &str) -> Result<Option<Review>> {
     let (open, companies) = company::bound(handle);
+    // The table is private. Keep the reader's company predicate on the server connection.
     let mut response = handle
-        .company_read()
         .conn()
-        .query(format!(
-            "SELECT cutoff, decision FROM type::record('asset_review',$id)
-            WHERE asset IN (SELECT VALUE id FROM type::record('fixed_asset',$id) WHERE {READ_IN})"
-        ))
+        .query(
+            "SELECT cutoff, decision FROM type::record('asset_review', $id)
+             WHERE asset = type::record('fixed_asset', $id)
+               AND ($xl_open OR record::id(asset.company ?? type::record('company', 'the')) IN $xl_companies)",
+        )
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .bind(("id", id.to_owned()))
@@ -337,9 +341,10 @@ pub async fn decide(ctx: &Ctx, at: crate::model::At, post: bool) -> Result<Depre
     let (open, companies) = company::bound(handle);
     handle
         .guarded(format!(
-            r#"LET $allowed = (SELECT VALUE id FROM type::record('fixed_asset',$id) WHERE version=$version AND {READ_IN});
+            "LET $allowed = (SELECT VALUE id FROM type::record('fixed_asset',$id) WHERE version=$version AND {READ_IN});
         LET $changed=(UPDATE type::record('asset_review',$id) SET decision=$decision WHERE decision=NONE AND asset IN $allowed RETURN VALUE id);
-        IF array::len($changed)=0 {{ THROW '{{"code":"assets.stale","field":"version"}}' }};"#))
+        IF array::len($changed)=0 {{ THROW '{STALE}' }};"
+        ))
         .bind("id",&row.id).bind("version",at.version).bind("decision",if post {"post"} else {"carried"}).bind("xl_open",open).bind("xl_companies",companies).run().await?;
     if !post {
         return Ok(Depreciated {
@@ -376,8 +381,6 @@ async fn run(ctx: &Ctx, asked: Depreciating, only: Option<&str>) -> Result<Depre
         return Err(AppError::new("assets.month_not_ended").on_field("month"));
     }
     let catch_up = asked.month.as_deref().is_none_or(|m| m.trim().is_empty());
-    let check = books::CHECK_MONTH;
-    let track = books::TRACK_WAIT;
     let (open, companies) = company::bound(handle);
     let mut found = handle
         .company_read()
@@ -433,8 +436,8 @@ async fn run(ctx: &Ctx, asked: Depreciating, only: Option<&str>) -> Result<Depre
                  LET $current = (SELECT VALUE version FROM type::record('fixed_asset',$asset)
                     WHERE (company ?? company:the) = type::record('company',$books_company) AND {READ_IN})[0];
                  IF $current != $version {{ THROW '{{\"code\":\"assets.stale\",\"field\":\"version\"}}' }};
-                 {check}
-                 {track}
+                 {CHECK_MONTH}
+                 {TRACK_WAIT}
                  IF !$month_closed {{
                      CREATE type::record('asset_depreciation', $key) SET
                          asset = type::record('fixed_asset', $asset), month = $month,

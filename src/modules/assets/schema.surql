@@ -151,7 +151,7 @@ DEFINE EVENT OVERWRITE asset_depreciation_is_kept ON TABLE asset_depreciation
 DEFINE FIELD OVERWRITE first_month_chosen ON fixed_asset TYPE option<bool>;
 DEFINE FIELD OVERWRITE first_month ON fixed_asset TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-(0[1-9]|1[0-2])$');
-DEFINE TABLE OVERWRITE asset_review SCHEMAFULL PERMISSIONS FOR select WHERE (asset.company ?? company:the) IN $auth.companies;
+DEFINE TABLE OVERWRITE asset_review SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE asset ON asset_review TYPE record<fixed_asset> READONLY;
 DEFINE FIELD OVERWRITE cutoff ON asset_review TYPE string READONLY
     ASSERT string::matches($value, '^[0-9]{4}-(0[1-9]|1[0-2])$');

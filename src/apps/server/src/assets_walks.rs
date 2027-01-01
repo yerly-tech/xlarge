@@ -211,7 +211,9 @@ async fn year_turn_closed_depreciation_stays_in_the_check() {
             .conn()
             .query("SELECT VALUE reference FROM posting_wait")
             .await
-            .expect("waits");
+            .expect("waits")
+            .check()
+            .expect("wait query");
         assert_eq!(
             rows.take::<Vec<String>>(0).expect("waiting assets"),
             ["OLD"]
@@ -251,7 +253,13 @@ async fn year_turn_closed_depreciation_stays_in_the_check() {
     .await;
     let posted = call(&server, &owner, "assets.depreciate", json!({})).await;
     assert_eq!(posted["posted"], 1);
-    let mut unread=handle.conn().query("SELECT VALUE user FROM notification WHERE code='accounting.alert.waits' AND read_at=NONE").await.expect("bell");
+    let mut unread = handle
+        .conn()
+        .query("SELECT VALUE user FROM notification WHERE code='accounting.alert.waits' AND read_at=NONE")
+        .await
+        .expect("bell")
+        .check()
+        .expect("notice query");
     assert!(unread.take::<Vec<String>>(0).expect("roles").is_empty());
     call(&server, &owner, "events.drain", json!({})).await;
     call(&server, &owner, "accounting.post", json!({})).await;
