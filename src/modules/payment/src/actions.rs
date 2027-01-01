@@ -283,7 +283,12 @@ pub fn definitions() -> Vec<ActionDef> {
                     let id: String = read(input["id"].clone())?;
                     let same: bool = read(input["same"].clone())?;
                     engine::resolve_advance(&ctx, id.trim(), same).await?;
-                    Ok(serde_json::json!({"id":id.trim(),"same":same}))
+                    let code = if same {
+                        "payment.advance_same"
+                    } else {
+                        "payment.advance_separate"
+                    };
+                    Ok(serde_json::json!({"id":id.trim(),"same":same,"said":{"code":code}}))
                 })
             },
         },
@@ -299,7 +304,9 @@ pub fn definitions() -> Vec<ActionDef> {
                 Box::pin(async move {
                     let id: String = read(input["id"].clone())?;
                     engine::apply_late(&ctx, id.trim()).await?;
-                    Ok(serde_json::json!({"id":id.trim()}))
+                    Ok(
+                        serde_json::json!({"id":id.trim(),"said":{"code":"audit.action.payment.apply_late"}}),
+                    )
                 })
             },
         },

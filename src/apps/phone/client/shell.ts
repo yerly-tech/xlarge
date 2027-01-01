@@ -18,7 +18,7 @@ import type { Answer, Door } from "./door";
 import { adapted, reachable } from "./adapt";
 import { NetFault } from "./net";
 import { pulling, type Pulled } from "./paging";
-import { BY_ITSELF, byItsButton } from "./pressed";
+import { BY_ITSELF, byItsButton, rowButtonActions } from "./pressed";
 import { MORE, isObject, type Json, type Refusal } from "./protocol";
 import { answeredBy, typingClock, type Began, type Sending } from "./sending";
 import type { Taken, Unresolved } from "./unresolved";
@@ -866,7 +866,7 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       from === undefined ||
       from.properties["answer"] !== undefined ||
       from.type === "Field" ||
-      from.type === "Table"
+      (from.type === "Table" && !rowButtonActions(from.properties).includes(name))
     ) {
       settle();
       if (waits || outcome.repeat) {

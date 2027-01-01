@@ -240,12 +240,21 @@ test("each card sends only its own payment id and answer", async () => {
         { action: "payment.resolve_advance", label: "Separate", field: "reviewId", input: { same: false } },
       ] },
   ], { payments: [{ order: "First" }, { order: "Second", reviewId: "card" }] }));
-  server.writes.set("payment.resolve_advance", () => ({}));
+  server.writes.set("payment.resolve_advance", () => {
+    server.screens.set(other, screen(other, [
+      { component: "Card", children: ["empty"] },
+      { id: "empty", component: "Text", code: "No more payments" },
+    ], {}));
+    return { said: { code: "Saved separately" } };
+  });
   await app.press("label:Customer 1 of one");
   await app.waitFor("text:Second");
   expect(app.count("label:Same")).toBe(1);
   expect(app.layout("label:Separate")!.height).toBeGreaterThan(43);
   await app.press("label:Separate");
   await app.waitUntil(() => server.did.length > 0);
+  await app.waitFor("text:No more payments");
+  await app.waitFor("text:Saved separately");
+  expect(app.count("label:Separate")).toBe(0);
   expect(server.did).toEqual([{ name: "payment.resolve_advance", input: { id: "card", same: false } }]);
 });
