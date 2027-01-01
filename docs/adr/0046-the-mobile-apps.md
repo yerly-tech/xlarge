@@ -394,3 +394,17 @@ compiled: the Keychain's needs a Mac and the Keystore's an NDK. The lock holds
 what nsh builds into the Android app. The runtime nsh brings for iOS is not in
 it. The advisories that do not reach the app are in `docs/advisories.toml` under
 `phone.triaged`, each with a day to look again and what would make it wrong.
+
+## Amended 2027-01-02
+
+**The workspace clock.** On sign-in and when opening a kept session the phone
+asks `shell.describe` for the person, the reads and `workspace.timezone` together.
+The first page loads alongside it and gives it up to half a second. A missing
+or unknown zone leaves times as written. A late answer applies to new pages
+without changing a page already shown. The zone lasts for that session alone.
+A date and time typed together go without an offset. The server reads them in
+the workspace's zone.
+
+All four manifests list the 598 names and links in nsh 0.12.0's time zone
+database. On the same phone sources, adding them took the release bytecode
+from 581,535 to 1,574,191 bytes (129,109 more bytes with gzip).
