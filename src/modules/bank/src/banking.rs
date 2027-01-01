@@ -725,6 +725,9 @@ pub async fn confirm(ctx: &Ctx, input: Matching) -> Result<Line> {
         }
         return Err(error);
     }
+    if found.direction == "in" {
+        xlarge_module_invoice::published::refresh_paid_advance(ctx, input.invoice.trim()).await;
+    }
     line(handle, &found.id).await
 }
 

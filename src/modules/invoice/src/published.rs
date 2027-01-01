@@ -11,7 +11,9 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 pub use crate::down::{
-    check_down_payment, discard_unissued_advances, issue_down_payment, issue_down_payment_checked,
+    advance_collections, advance_order, check_down_payment, discard_unissued_advances,
+    guard_advance_collections, issue_down_payment, issue_down_payment_checked,
+    refresh_paid_advance,
 };
 pub use crate::exemption::ExemptionList;
 pub use crate::intercompany::{

@@ -443,3 +443,54 @@ async fn deduction_exists(handle: &Handle, down_id: &str) -> Result<bool> {
     let found: Option<bool> = response.take(1).map_err(AppError::from)?;
     Ok(found.unwrap_or(false))
 }
+
+/// Receipts on issued advances other than the payments the caller already
+/// counted. The caller supplies the order, currency and company bindings.
+pub fn advance_collections(linked: &str) -> String {
+    format!(
+        "SELECT invoice, held FROM invoice_payment
+       WHERE invoice IN (SELECT VALUE id FROM invoice
+          WHERE kind='down_payment' AND state='issued' AND currency=$advance_currency
+          AND sales_order=type::record('sales_order',$advance_id)
+          AND (company ?? company:the)=type::record('company',$advance_company) {READ_AND})
+       AND record::id(id) NOT IN ({linked}) AND held>0dec"
+    )
+}
+
+/// A concurrent void or refund writes the same invoice. Only invoices
+/// contributing a separate collection need this additional guard.
+pub fn guard_advance_collections() -> String {
+    format!(
+        "UPDATE invoice SET version+=1 WHERE id IN $topups.invoice
+        AND (company ?? company:the)=type::record('company',$advance_company) {READ_AND}"
+    )
+}
+
+pub async fn advance_order(handle: &Handle, invoice: &str) -> Result<Option<String>> {
+    let (open, companies) = company::bound(handle);
+    Ok(handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT VALUE record::id(sales_order) FROM ONLY type::record('invoice',$invoice)
+         WHERE kind='down_payment' AND state='issued' AND sales_order!=NONE AND {READ_IN}"
+        ))
+        .bind(("invoice", invoice.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?)
+}
+
+/// A committed payment must not be retried if refreshing the order fails.
+/// The payment recovery pass checks booked advances again.
+pub async fn refresh_paid_advance(ctx: &Ctx, invoice: &str) {
+    if !ctx.workspace_has("payment") {
+        return;
+    }
+    match advance_order(ctx.handle(), invoice).await {
+        Ok(Some(id)) => xlarge_module_sales::published::refresh_advance(ctx, &id).await,
+        Ok(None) => {}
+        Err(err) => tracing::warn!(code=%err.code,"advance refresh deferred"),
+    }
+}

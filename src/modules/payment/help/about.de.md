@@ -48,3 +48,4 @@ Geben Sie für 15 Lira **15** oder **15,00** ein. Öffnen Sie bei Erstattungen d
 
 Erfassen Sie nur eine Erstattung, die Sie bereits beim Zahlungsanbieter vorgenommen haben. Beim Speichern wird kein Geld überwiesen.
 - Auftrag und Prüfliste zeigen die angeforderte, erhaltene und noch offene Anzahlung. Bis zur Bestätigung erhöht eine Rückerstattung den offenen Betrag. Geht Geld nach Abschluss der Zahlungsanforderung ein, prüfen Sie den Auftrag und wählen Sie **Auftrag zuordnen**. Wurde der Auftrag storniert oder bezahlt, prüfen Sie den Eingang vor der Rückerstattung.
+- Auch Zahlungen auf die Anzahlungsrechnung zählen für den Auftrag. Deckt der erhaltene Betrag nach einer Änderung die Anzahlung, wird der Auftrag automatisch bestätigt und die Zahlungsanforderung geschlossen. Sobald Sie eine verspätete Zahlung zuordnen, kann der Kunde den Restbetrag zahlen. Zahlungen für stornierte Aufträge bleiben bis zur Erstattung in der Liste.

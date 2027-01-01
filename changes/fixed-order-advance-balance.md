@@ -1,1 +1,1 @@
-- Orders wait for the full advance across payments. Sellers and customers can see the balance. Payments received after a request closes wait for the seller to apply them.
+- Orders wait for the full advance across payments, including receipts on advance invoices. Sellers and customers can see the balance. Payments received after a request closes wait for the seller to apply them. Receipts on cancelled orders stay visible until refunded.

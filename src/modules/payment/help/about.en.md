@@ -48,3 +48,4 @@ For 15 lira, enter **15** or **15.00**. For refunds made by the provider, open t
 
 Only record a refund you already made in the provider’s panel. Saving here sends no money.
 - The order and the payment review list show the advance requested, received and still due. A refund increases the amount due until confirmation. If money arrives after a request closes, check the order and choose **Apply to order**. If the order has been cancelled or paid, review the receipt before returning it.
+- Payments on the advance invoice also count toward the order. If an edit brings the advance down to what you have received, the order confirms and the request closes. After you apply a late payment, the customer can pay the remaining balance. Receipts awaiting a refund on cancelled orders stay in the list.

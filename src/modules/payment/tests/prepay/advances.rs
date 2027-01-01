@@ -1065,3 +1065,34 @@ async fn a_taken_back_part_and_credit_note_reduce_the_advance_only_once() -> Res
     assert!(progress.contains("30.00"), "{progress}");
     Ok(())
 }
+
+#[tokio::test]
+async fn an_invoice_top_up_completes_the_advance_once() -> Result<()> {
+    for manual in [true, false] {
+        let a = booked_part().await?;
+        engine::refund(&a.ctx, &a.id, 600).await?;
+        a.ctx
+            .handle()
+            .guarded("UPDATE sales_order SET prepayment_percent=20, version+=1")
+            .run()
+            .await?;
+        if manual {
+            xlarge_module_sales::prepay::wire(&BEGIN);
+            a.manual("6").await?;
+        } else {
+            a.ctx.handle().guarded("CREATE payment_transaction:extra SET provider='transfer',document_kind='invoice',document_id=$bill,link='extra',amount_kurus=600,currency='TRY'")
+             .bind("bill",a.invoice().await?.row.id).run().await?;
+            engine::confirm(&a.ctx, "extra").await?;
+        }
+        assert_eq!(a.invoice().await?.paid, d("24"));
+        assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
+        assert!(
+            engine::order_instructions(&a.ctx, &a.order)
+                .await?
+                .unwrap()
+                .contains("24.00")
+        );
+        assert_eq!(invoices::from_order(&a.ctx, &a.order).await?.gross, d("96"));
+    }
+    Ok(())
+}

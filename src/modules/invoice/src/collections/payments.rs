@@ -69,7 +69,10 @@ pub async fn record_payment(ctx: &Ctx, input: NewPayment) -> Result<Payment> {
             .run()
             .await
         {
-            Ok(_) => return payment(handle, &write.id).await,
+            Ok(_) => {
+                crate::down::refresh_paid_advance(ctx, &input.id).await;
+                return payment(handle, &write.id).await;
+            }
             Err(err) if matches!(err.code.as_str(), "invoice.stale" | "db.busy") && tries < 3 => {
                 continue;
             }

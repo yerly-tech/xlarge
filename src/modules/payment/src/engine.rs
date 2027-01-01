@@ -1188,6 +1188,13 @@ async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
             .run()
             .await?;
     }
+    if row.document_kind == "invoice" && !recovering && (paid_already || marked) {
+        if let Some(order) =
+            xlarge_module_invoice::published::advance_order(ctx.handle(), &row.document_id).await?
+        {
+            orders::refresh_order(ctx, &order).await?;
+        }
+    }
     if row.document_kind == "credit" {
         match xlarge_module_partners::published::payment::settle_purchase_checked(
             ctx.handle(),
@@ -1317,7 +1324,10 @@ async fn confirm_advance(
                     "IF $asked > 0 {{
                     LET $parts = (UPDATE payment_transaction SET version += 1
                         WHERE {} {READ_AND} RETURN VALUE amount_kurus - refunded_kurus);
-                    IF array::len($parts) = 0 OR math::sum($parts) < $asked - 1 {{
+                    LET $topups = ({});
+                    IF array::len($topups)>0 {{ {}; }};
+                    LET $total=math::sum($parts) + math::sum($topups.held) * $factor;
+                    IF $total <= 0 OR $total < $asked - 1 {{
                         THROW '{{\"code\":\"payment.stale\"}}'
                     }}
                  }};
@@ -1333,12 +1343,13 @@ async fn confirm_advance(
              IF array::len($recorded) = 0 {{
                  THROW '{{\"code\":\"payment.cannot_move\",\"field\":\"state\"}}'
              }} }}",
-                    orders::KEPT
+                    orders::KEPT, orders::topups(), xlarge_module_invoice::published::guard_advance_collections()
                 ))
                 .bind("advance_id", &order.id)
                 .bind("advance_currency", &order.currency)
                 .bind("advance_company", &order.company)
                 .bind("advance_quote", order.quote.as_deref().unwrap_or_default())
+                .bind("factor",10i64.saturating_pow(order.places))
                 .bind("asked", asked)
                 .bind("prepayment", current)
         })

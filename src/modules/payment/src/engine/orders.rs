@@ -22,6 +22,14 @@ pub(super) const KEPT: &str = "document_kind = 'order' AND document_id = $advanc
     AND (unrecorded ?? '') NOTINSIDE ['payment.paytr_given_back','payment.iyzico_late','payment.iyzico_twice','payment.iyzico_amount','payment.iyzico_no_place']
     AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)";
 
+pub(super) fn topups() -> String {
+    xlarge_module_invoice::published::advance_collections(&format!(
+        "SELECT VALUE invoice_payment FROM payment_transaction WHERE document_kind='order'
+         AND document_id=$advance_id AND invoice_payment!=NONE
+         AND (company ?? company:the)=type::record('company',$advance_company) {READ_AND}"
+    ))
+}
+
 pub(super) async fn received(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Result<i64> {
     Ok(receipts(ctx, head, current).await?.0)
 }
@@ -34,13 +42,14 @@ async fn receipts(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Result<(i64, 
         amount: i64,
         provider: String,
     }
-    let parts: Vec<Part> = ctx
+    let mut response = ctx
         .handle()
         .company_read()
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, amount_kurus - refunded_kurus AS amount, provider
-             FROM payment_transaction WHERE {KEPT} {READ_AND}"
+             FROM payment_transaction WHERE {KEPT} {READ_AND}; {}",
+            topups()
         ))
         .bind(("advance_id", head.id.clone()))
         .bind(("advance_company", head.company.clone()))
@@ -48,10 +57,21 @@ async fn receipts(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Result<(i64, 
         .bind(("prepayment", current.to_owned()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
-        .await?
-        .take(0)?;
+        .await?;
+    let parts: Vec<Part> = response.take(0)?;
+    #[derive(Deserialize, SurrealValue)]
+    struct TopUp {
+        held: rust_decimal::Decimal,
+    }
+    let extra: Vec<TopUp> = response.take(1)?;
     let mut receipt = None;
     let mut total = 0_i64;
+    for payment in extra {
+        let amount = xlarge_module_sales::published::minor_of(payment.held, head.places)?;
+        total = total
+            .checked_add(amount)
+            .ok_or_else(|| AppError::new("sales.amount_too_large"))?;
+    }
     for part in parts {
         // The company session cannot read provider returns. Check that part
         // through the same scoped lookup as delivery before counting it.

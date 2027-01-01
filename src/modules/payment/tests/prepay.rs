@@ -47,6 +47,14 @@ fn trial() -> Draft {
 struct BeginOnly;
 
 impl xlarge_module_sales::prepay::Take for BeginOnly {
+    fn refresh<'a>(
+        &'a self,
+        ctx: &'a Ctx,
+        order: &'a str,
+    ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
+        Box::pin(engine::refresh_order(ctx, order))
+    }
+
     fn take<'a>(
         &'a self,
         ctx: &'a Ctx,
