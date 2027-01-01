@@ -1335,3 +1335,36 @@ async fn a_rule_whose_write_asks_for_an_approval_says_that_it_waits() -> Result<
     assert_eq!(audit, vec![serde_json::json!("waiting")]);
     Ok(())
 }
+
+#[tokio::test]
+async fn both_authors_stand_behind_a_rule_on_a_child_activity() -> Result<()> {
+    let (db, ctx) = workspace().await?;
+    let first = signed(&db, "first@example.com", Role::Manager).await?;
+    let second = signed(&db, "second@example.com", Role::Manager).await?;
+    let registry = registry()?;
+    for (author, summary, action) in [
+        (
+            &first,
+            "parent",
+            serde_json::json!({"kind":"activity","activitySummary":"child"}),
+        ),
+        (
+            &second,
+            "child",
+            serde_json::json!({"kind":"write","field":"note","value":"done"}),
+        ),
+    ] {
+        registry.call(author, "automation.put", serde_json::json!({
+          "name":summary,"model":"activity","when":"created","filterField":"summary","filterEquals":summary,"actions":[action]
+        })).await?;
+    }
+    schedule(&registry, &ctx, first.actor(), "parent", "2026-10-20", None).await?;
+    let writes = rows(
+        &ctx,
+        "SELECT asked_by FROM audit WHERE action = 'activities.set_note'",
+    )
+    .await?;
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0]["asked_by"], serde_json::json!([first.actor()]));
+    Ok(())
+}

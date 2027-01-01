@@ -1328,3 +1328,182 @@ async fn subscriber_approval_keeps_the_delivery_origin() -> Result<()> {
     assert_eq!(made(&world, "sent").await?, ["fourth", "manager"]);
     Ok(())
 }
+
+#[tokio::test]
+async fn an_event_origin_cannot_decide_even_with_the_step_id() -> Result<()> {
+    use xlarge_platform::event::{self, SubscriberDef};
+    let world = gated(&[]).await?;
+    let manager = world.as_("manager").await?;
+    let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    event::publish(manager.handle(), "things.sent", json!({})).await?;
+    let subscribers = [SubscriberDef {
+        name: "things.ask",
+        event: "things.sent",
+        summary: "Ask after delivery",
+        handler: |ctx, _| Box::pin(async move { adjusts(ctx, thing("sent")).await.map(|_| ()) }),
+    }];
+    let pass = event::drain(&machine, machine.handle(), &subscribers, "later").await?;
+    assert_eq!(pass.delivered, 1);
+    let other = world.as_("second").await?;
+    let inbox = call(&world, &other, "approvals.inbox", json!({})).await?;
+    let row = &inbox["rows"][0];
+    for decision in ["approved", "rejected"] {
+        let error = call(
+            &world,
+            &manager,
+            "approvals.decide",
+            json!({"step":row["id"],"decision":decision}),
+        )
+        .await
+        .expect_err("the person behind the event");
+        assert_eq!(error.code, "approvals.asker_cannot_decide");
+    }
+    assert_eq!(
+        approval::waiting_for(manager.handle(), manager.actor()).await?,
+        0
+    );
+    assert_eq!(row["requestedBy"], manager.principal().email);
+    yes_as(&world, &other).await?;
+    assert_eq!(made(&world, "sent").await?, ["second", "manager"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_timer_has_no_requester_and_a_legacy_rule_has_missing_history() -> Result<()> {
+    let world = gated(&["things.set_note"]).await?;
+    let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+    adjusts(machine, thing("automatic")).await?;
+    let viewer = world.as_("fourth").await?;
+    let inbox = call(&world, &viewer, "approvals.inbox", json!({})).await?;
+    assert_eq!(
+        inbox["rows"][0]["requestedBy"],
+        xlarge_platform::i18n::say(viewer.language(), "approvals.automatic", &[])
+    );
+    yes_as(&world, &viewer).await?;
+    assert_eq!(made(&world, "automatic").await?, ["fourth"]);
+    let author = world.as_("third").await?;
+    call(
+        &world,
+        &author,
+        "automation.put",
+        json!({"name":"Old","model":"card","when":"created",
+        "actions":[{"kind":"write","field":"note","value":"set"}]}),
+    )
+    .await?;
+    query(&world, "DEFINE FIELD OVERWRITE asked_before ON automation_rule TYPE option<array<string>>; UPDATE automation_rule SET asked_before = NONE").await?;
+    call(
+        &world,
+        &world.as_("manager").await?,
+        "things.card",
+        json!({}),
+    )
+    .await?;
+    let inbox = call(&world, &viewer, "approvals.inbox", json!({})).await?;
+    let label = inbox["rows"][0]["label"].as_str().expect("waiting");
+    assert!(
+        label.contains(&author.principal().email)
+            && label.contains(&xlarge_platform::i18n::say(
+                viewer.language(),
+                "approvals.unknown_origin",
+                &[]
+            )),
+        "{label}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_upgrade_skips_rows_when_all_pending_requests_have_origins() -> Result<()> {
+    let world = gated(&["things.create"]).await?;
+    let job = started(&world, "manager", &["one"], None).await?;
+    world.commit(&world.as_("second").await?, &job).await?;
+    world
+        .handle
+        .conn()
+        .query(
+            "FOR $n IN 3..10003 {
+        CREATE type::record('import_row', [$job, $n]) SET
+            job = type::record('import_job', $job), n = $n, state = 'waiting' RETURN NONE;
+    }",
+        )
+        .bind(("job", job))
+        .await?
+        .check()?;
+    query(
+        &world,
+        "UPDATE _schema_version:identity SET upgrade_done = NONE;
+        DEFINE FIELD OVERWRITE field ON import_row COMPUTED { THROW 'unexpected ancestry scan' }",
+    )
+    .await?;
+    for _ in 0..2 {
+        let start = std::time::Instant::now();
+        identity::migrate(&world.handle).await?;
+        eprintln!("identity migration with 10,001 rows: {:?}", start.elapsed());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sole_account_can_still_decide_for_a_machine() -> Result<()> {
+    let world = gated(&[]).await?;
+    let owner = world.as_("owner").await?;
+    query(
+        &world,
+        "UPDATE app_user SET state = 'disabled', version += 1 WHERE role != 'owner'",
+    )
+    .await?;
+    let script = owner.as_script("robot", vec![]);
+    adjusts(script, thing("solo")).await?;
+    yes_as(&world, &owner).await?;
+    assert_eq!(made(&world, "solo").await?, ["owner"]);
+    let err = adjusts(owner, thing("direct"))
+        .await
+        .expect_err("no independent person");
+    assert_eq!(err.code, "approvals.nobody_could_decide_this");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_event_published_during_delivery_keeps_the_first_person() -> Result<()> {
+    use xlarge_platform::event::{self, SubscriberDef};
+    let world = gated(&[]).await?;
+    let manager = world.as_("manager").await?;
+    let third = world.as_("third").await?;
+    event::publish(manager.handle(), "things.first", json!({})).await?;
+    let subscribers = [
+        SubscriberDef {
+            name: "things.forward",
+            event: "things.first",
+            summary: "Publish again",
+            handler: |ctx, _| {
+                Box::pin(async move {
+                    event::publish(ctx.handle(), "things.next", json!({}))
+                        .await
+                        .map(|_| ())
+                })
+            },
+        },
+        SubscriberDef {
+            name: "things.next_ask",
+            event: "things.next",
+            summary: "Ask on the second event",
+            handler: |ctx, _| {
+                Box::pin(async move { adjusts(ctx, thing("next")).await.map(|_| ()) })
+            },
+        },
+    ];
+    for pass in ["first", "next"] {
+        event::drain(&third, third.handle(), &subscribers, pass).await?;
+    }
+    let inbox = call(
+        &world,
+        &world.as_("second").await?,
+        "approvals.inbox",
+        json!({}),
+    )
+    .await?;
+    assert_eq!(inbox["rows"][0]["requestedBy"], manager.principal().email);
+    yes(&world, "second").await?;
+    assert_eq!(made(&world, "next").await?, ["second", "manager"]);
+    Ok(())
+}
