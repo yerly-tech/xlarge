@@ -339,7 +339,7 @@ pub async fn production_moves(
             value: None,
             reference: Some(line.reference),
         };
-        rows.push(crate::actions::production_output(handle, reason, moving, batch, day).await?);
+        rows.push(crate::actions::batch_output(handle, reason, moving, batch, day).await?);
     }
     let mut statement = crate::actions::production_shelves();
     if matches!(kind, Production::Build { .. }) {
@@ -349,7 +349,7 @@ pub async fn production_moves(
                 object::extend($row, {paid_value: $output_values[$i]}));",
         );
     }
-    statement.push_str(&crate::actions::production_outputs_statement());
+    statement.push_str(&crate::actions::batch_outputs_statement());
     let lay = super::SaleMoves {
         statement,
         binds: vec![("outputs", rows.into())],

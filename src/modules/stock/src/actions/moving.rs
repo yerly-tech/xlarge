@@ -531,9 +531,9 @@ pub(crate) fn prepared_named(
     })
 }
 
-/// Prepare the output without creating its batch until the order commits.
+/// Prepare an output without creating its batch until the receipt or order commits.
 /// Returned components already name their original batches in the move.
-pub(crate) async fn production_output(
+pub(crate) async fn batch_output(
     handle: &Handle,
     reason: &str,
     moving: Moving,
@@ -557,7 +557,7 @@ pub(crate) fn production_shelves() -> String {
     format!("LET $order_shelf = true; {}", check_shelves("$outputs"))
 }
 
-pub(crate) fn production_outputs_statement() -> String {
+pub(crate) fn batch_outputs_statement() -> String {
     // Resolve the unique product/code pair on every transaction attempt.
     // This also finds a batch made by an earlier output of this order.
     format!(
@@ -568,18 +568,85 @@ pub(crate) fn production_outputs_statement() -> String {
                     WHERE product = $item AND code_key = fn::fold_key($m.batch_code) LIMIT 1)[0];
                 IF $found != NONE {{ $found }} ELSE {{
                     (CREATE stock_lot SET product = $item, code = $m.batch_code,
-                        produced_on = $on_day, expires_on = $m.expires_on ?? NONE
+                        produced_on = IF $order_shelf = true THEN $on_day ELSE NONE END,
+                        expires_on = $m.expires_on ?? NONE
                         RETURN VALUE record::id(id))[0]
                 }}
             }} ELSE {{ $m.lot_id }};
             {write}
-            IF $m.reason = 'receipt' AND ($batch ?? NONE) != NONE {{
+            IF $order_shelf = true AND $m.reason = 'receipt' AND ($batch ?? NONE) != NONE {{
                 CREATE stock_lot_event SET lot = type::record('stock_lot', $batch),
                     what = 'produced', note = $m.reference, by = type::record('app_user', $by);
             }};
         }};",
         write = write_move("$m.reference", "$m.books_reference", "$batch")
     )
+}
+
+/// Keep the per-serial ledger lines, their batches and the shelf check in
+/// one transaction. The last unit carries any decimal division remainder.
+pub(super) async fn serial_receipt(
+    handle: &Handle,
+    by: &str,
+    mut input: Moving,
+    serials: Vec<String>,
+    day: &str,
+    variant: Option<String>,
+) -> Result<Vec<Move>> {
+    let mut remaining = input.value;
+    let each = input.value.map(|total| total / input.qty);
+    input.qty = Decimal::ONE;
+    input.lot = None;
+    let mut rows = Vec::with_capacity(serials.len());
+    let count = serials.len();
+    for serial in serials {
+        input.value = if rows.len() + 1 == count {
+            remaining
+        } else {
+            each
+        };
+        remaining = remaining.zip(input.value).map(|(left, paid)| left - paid);
+        let mut row =
+            batch_output(handle, "receipt", input.clone(), Some((serial, None)), day).await?;
+        row["variant_id"] = variant.clone().into();
+        rows.push(row);
+    }
+    let mut write = handle
+        .guarded(format!(
+            "LET $stock_slot = rand::int(0, 127);
+         {checks}
+         {outputs}
+         LET $written = array::concat($outputs.in_id, $outputs.out_id)
+             .map(|$key| type::record('stock_move', $key));
+         RETURN SELECT {MOVE_FIELDS} FROM $written WHERE {READ_IN};",
+            checks = check_shelves("$outputs"),
+            outputs = batch_outputs_statement(),
+        ))
+        .bind("outputs", &rows);
+    for (key, value) in move_binds(handle, by, day)? {
+        write = write.bind(key, value);
+    }
+    match write.run().await {
+        Ok(mut committed) => committed.answer(),
+        Err(err) if err.outcome_is_unknown() => {
+            // The ids belong to this attempt alone. All pairs committed or none did.
+            let mut lines = Vec::with_capacity(2 * count);
+            for row in rows {
+                let pair = lines_of(
+                    handle,
+                    row["out_id"].as_str().unwrap_or_default(),
+                    row["in_id"].as_str().unwrap_or_default(),
+                )
+                .await?;
+                if pair.len() != 2 {
+                    return Err(err);
+                }
+                lines.extend(pair);
+            }
+            Ok(lines)
+        }
+        Err(err) => Err(err),
+    }
 }
 
 /// Every row of `$moves` written as `move_stock` writes one, for a caller's
