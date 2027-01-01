@@ -476,8 +476,11 @@ fn move_body(books: &str) -> String {
                      LET $books_document = 'stock_move:' + $out_id + ':left';
                      LET $books_company = record::id($move_company);
                      LET $books_partner = NONE;
-                     LET $books_lines = [{{ product: $product_id, sku: $product.sku, name: $product.name,
-                         qty: '0', cost: <string>$books_amount }}];
+                     LET $books_lines = SELECT record::id(product) AS product,
+                             product.sku AS sku, product.name AS name,
+                             '0' AS qty, <string>$books_amount AS cost
+                         FROM stock_move_cost WHERE company = $move_company
+                             AND move = type::record('stock_move', $out_id);
                      {books};
                  }};
              }};
