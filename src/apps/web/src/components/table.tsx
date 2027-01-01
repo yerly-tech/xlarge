@@ -661,12 +661,9 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
   // browser that is told a row is a grid can forget it is a row.
   // A surface may offer a write on individual rows. Only a row with
   // an id in the named field gets the button.
-  type RowButton = { action: string; field: string; label: string; input?: Record<string, unknown> };
+  type RowButton = { action: string; field: string; label: string; input: Record<string, unknown> };
   const buttons = createMemo(() => {
-    const list = [...((p().buttons as RowButton[] | undefined) ?? [])];
-    if (p().buttonAction) {
-      list.push({ action: String(p().buttonAction), field: String(p().buttonId), label: String(p().buttonLabel) });
-    }
+    const list = (p().buttons as RowButton[] | undefined) ?? [];
     return list.filter((button) => rows().some((row) => row[button.field]));
   });
   const hasButtons = () => buttons().length > 0;

@@ -227,3 +227,25 @@ describe("a line that is lost", () => {
     expect(server.rows.every((row) => row["archived"] === false)).toBe(true);
   });
 });
+
+test("each card sends only its own payment id and answer", async () => {
+  const { app, server } = await signedIn(2);
+  const other = "screen:partners.partner";
+  server.screens.set(other, screen(other, [
+    { component: "Card", children: ["payments"] },
+    { id: "payments", component: "Table", rows: { "@path": "/payments" },
+      columns: [{ field: "order", label: "partners.field.name" }],
+      buttons: [
+        { action: "payment.resolve_advance", label: "Same", field: "reviewId", input: { same: true } },
+        { action: "payment.resolve_advance", label: "Separate", field: "reviewId", input: { same: false } },
+      ] },
+  ], { payments: [{ order: "First" }, { order: "Second", reviewId: "card" }] }));
+  server.writes.set("payment.resolve_advance", () => ({}));
+  await app.press("label:Customer 1 of one");
+  await app.waitFor("text:Second");
+  expect(app.count("label:Same")).toBe(1);
+  expect(app.layout("label:Separate")!.height).toBeGreaterThan(43);
+  await app.press("label:Separate");
+  await app.waitUntil(() => server.did.length > 0);
+  expect(server.did).toEqual([{ name: "payment.resolve_advance", input: { id: "card", same: false } }]);
+});

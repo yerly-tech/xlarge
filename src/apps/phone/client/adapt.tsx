@@ -47,7 +47,7 @@ function table(component: Json, width: number): Json {
   // The renderer's own "more" asks for the first page again: it does not read
   // where `/_more` says the list stopped. The shell does, so it pages.
   const { listAction: _action, listInput: _input, ...rest } = component;
-  return width < NARROW ? twoLines(rest) : rest;
+  return width < NARROW && !Array.isArray(rest["buttons"]) ? twoLines(rest) : rest;
 }
 
 /** A card keeps its heading and its state on one line that does not wrap, and a
@@ -253,7 +253,7 @@ export function reachable(registry: ComponentRegistry, words: PartWords): Compon
   const table = registry.resolve(CATALOG_ID, "Table");
   if (table !== undefined) {
     registry.register(CATALOG_ID, "Table", (props) => (
-      <If when={windowSize().width < NARROW && onlyRows(props)} else={
+      <If when={Array.isArray(props.bridge.prop("buttons")()) || (windowSize().width < NARROW && onlyRows(props))} else={
         <View>
           {table(props)}
           <If when={!words.pending(props.node.componentId) && !hasRows(props)}>

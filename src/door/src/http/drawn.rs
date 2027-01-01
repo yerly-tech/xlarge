@@ -179,6 +179,14 @@ pub(crate) async fn drawn_for(
     });
     if before_a_session(&def.surface) {
         def.components.retain(|component| {
+            if let Some(toml::Value::Array(buttons)) = component.properties.get_mut("buttons") {
+                buttons.retain(|button| {
+                    button
+                        .get("action")
+                        .and_then(toml::Value::as_str)
+                        .is_some_and(|action| api.registry.authorize(ctx, action).is_ok())
+                });
+            }
             let leads_to = component
                 .properties
                 .get("action")

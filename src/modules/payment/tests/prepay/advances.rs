@@ -727,6 +727,22 @@ async fn a_retired_transfer_identifies_the_waiting_order() -> Result<()> {
     let listed = serde_json::to_value(engine::look_at(&a.ctx).await?).unwrap();
     assert_eq!(listed[0]["salesOrder"], a.order);
     assert_eq!(listed[0]["applyId"], a.id);
+    let screen =
+        xlarge_catalog::SurfaceDef::parse(include_str!("../../surfaces/settings.toml")).unwrap();
+    let table = screen
+        .components
+        .iter()
+        .find(|part| part.id == "look_at_rows")
+        .unwrap();
+    let buttons = table.properties["buttons"].as_array().unwrap();
+    assert_eq!(buttons.len(), 3);
+    for button in buttons {
+        let field = button["field"].as_str().unwrap();
+        assert!(
+            listed[0].get(field).is_some(),
+            "unknown payment row field {field}"
+        );
+    }
     engine::paytr_ask(&a.ctx).await?;
     assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
     a.ctx

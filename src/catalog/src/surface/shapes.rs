@@ -612,6 +612,27 @@ impl SurfaceDef {
             }
         }
 
+        if let Some(buttons) = component.properties.get("buttons") {
+            let valid = |button: &toml::Value| {
+                let word = |key: &str| button.get(key).and_then(toml::Value::as_str).unwrap_or("");
+                word("action").contains('.')
+                    && !word("action").contains(':')
+                    && word("label").contains('.')
+                    && !word("label").starts_with('/')
+                    && component_id(word("field"))
+                    && button.get("input").is_some_and(toml::Value::is_table)
+            };
+            if component.component_type != crate::component::TABLE
+                || !buttons
+                    .as_array()
+                    .is_some_and(|list| list.iter().all(valid))
+            {
+                return Err(format!(
+                    "{}: table '{}' buttons need an action, a row field, a label code and input",
+                    self.surface, component.id
+                ));
+            }
+        }
         // A row that can be clicked opens a screen.
         //
         // The renderer dispatches `row_action` the way it dispatches a button,

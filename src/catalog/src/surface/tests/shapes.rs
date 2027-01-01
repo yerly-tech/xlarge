@@ -570,3 +570,31 @@ fn columns_give_a_share_to_each_column_they_hold() {
     assert!(refused(&columns("widths = [5]")).contains("widths"));
     assert!(refused(&columns("widths = [5, 0]")).contains("widths"));
 }
+
+#[test]
+fn row_buttons_name_an_action_a_label_and_an_id_field() {
+    let table = |button: &str| {
+        format!(
+            r#"
+surface = "products.list"
+title = "products.title.list"
+[[components]]
+id = "root"
+type = "Table"
+rows = "/products"
+buttons = [{{ {button} }}]
+"#
+        )
+    };
+    let good = r#"action = "products.save", field = "saveId", label = "products.save", input = {}"#;
+    let def = SurfaceDef::parse(&table(good)).unwrap();
+    def.validate().unwrap();
+    assert!(def.references().contains(&"products.save".to_string()));
+    for bad in [
+        good.replace("saveId", ""),
+        good.replace("products.save", ""),
+        good.replace("input = {}", "input = false"),
+    ] {
+        assert!(refused(&table(&bad)).contains("buttons"));
+    }
+}
