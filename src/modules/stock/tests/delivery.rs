@@ -2671,3 +2671,63 @@ async fn late_documents_keep_the_shipping_year() -> Result<()> {
     assert_eq!(first["printed"]["filename"], "EIR2026000000001.xml");
     Ok(())
 }
+
+#[tokio::test]
+async fn goods_day_delivery_uses_the_requested_day() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "1").await?;
+    world.ctx.db().advance_days(1);
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let result = registry
+        .call(
+            &world.ctx,
+            "stock.ship_order",
+            serde_json::json!({"order":order.row.id, "movedOn":"2026-10-02"}),
+        )
+        .await?;
+    assert_eq!(result["shippedOn"], "2026-10-02");
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_delivery_cannot_spend_another_orders_reservation() -> Result<()> {
+    let world = ready().await?;
+    let first = an_order(&world, "18").await?;
+    reserve(&world, &first.row.id).await?;
+    let second = an_order(&world, "1").await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let err=registry.call(&world.ctx,"stock.ship_line",serde_json::json!({
+        "line":second.lines[0].row.id,"lot":"A","from":"STOCK","qty":"1","movedOn":"2026-10-01"
+    })).await.expect_err("the first order holds everything");
+    assert_eq!(err.code, "stock.over_reserved");
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_shortage_today_names_the_day_and_product() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "6").await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    let err = registry.call(&world.ctx, "stock.ship_line", serde_json::json!({
+        "line":order.lines[0].row.id,"lot":"A","from":"STOCK","qty":"6","movedOn":"2026-10-01"
+    })).await.expect_err("only five in this batch");
+    assert_eq!(err.code, "stock.negative_on_day");
+    assert!(format!("{err:?}").contains("ACID"));
+    assert!(format!("{err:?}").contains("2026-10-02"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_removal_checks_expiry_on_the_shipping_day() -> Result<()> {
+    let world = ready().await?;
+    let order = an_order(&world, "1").await?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    registry.call(&world.ctx, "stock.ship_line", serde_json::json!({
+        "line":order.lines[0].row.id,"lot":"C","from":"STOCK","qty":"1","movedOn":"2026-08-31"
+    })).await?;
+    Ok(())
+}

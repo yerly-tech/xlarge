@@ -297,10 +297,12 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             script_safe: true,
             summary: "Receive goods for a purchase order line onto a shelf",
             personal: &[],
-            handler: |ctx, input| {
+            handler: |ctx, mut input| {
                 Box::pin(async move {
+                    let (day, check_count) =
+                        xlarge_module_stock::published::movement_day(&ctx, &mut input).await?;
                     let input: Receiving = read(input)?;
-                    out(&orders::receive(&ctx, input).await?)
+                    out(&orders::receive_on(&ctx, input, day, check_count).await?)
                 })
             },
         },

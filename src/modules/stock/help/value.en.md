@@ -21,3 +21,5 @@ The **Stock value** screen lists every product in stock on a day with what is on
 - The books hold this from the day this version reached your workspace. Deliveries and receipts before it are not posted after the fact: what was on the shelves then is the opening entry your accountant writes.
 - Approved stocktake differences and scrap are posted at cost. A manual receipt without a supplier or an ordinary issue to scrap makes no entry. The stock screens can’t record scrap yet.
 - The management overview shows the value at the end of its period against the end of the period before.
+
+The movement day comes first. Within a day, entry order decides the average and FIFO. A change to an earlier cost is posted separately.

@@ -469,7 +469,9 @@ async fn decide_with_lender(
         LET $books_reference = '';
         LET $books_partner = NONE;
         LET $books_lines = [];
+        LET $books_corrections = [];
         {effect}
+        {corrections}
         IF $books_kind != NONE AND $books_amount > 0dec {{
             {books};
         }};
@@ -477,6 +479,7 @@ async fn decide_with_lender(
         }};
         ",
         effect = effect.map(|def| def.body).unwrap_or(""),
+        corrections = crate::books::CORRECTIONS,
         books = crate::books::statement()
     );
 

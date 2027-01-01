@@ -23,3 +23,5 @@ Eine Bestellung sagt, was Sie bei einem Lieferanten kaufen. Sie entsteht als Ent
 - Eine Position nimmt nie mehr an, als bestellt wurde. Ein Wareneingang wird einmal geschrieben; ein falscher wird mit einer Lagerbewegung korrigiert.
 - Ware einer Variante, etwa einer Größe, wird beim Eingang auf dieser Variante gezählt, und eine Rücksendung an den Lieferanten nimmt sie von dort. Eine Position auf dem Produkt selbst zählt auf dem Produkt.
 - Für eine Bestellung in Fremdwährung muss deren Kurs zuvor eingegeben sein.
+
+Geben Sie den Eingangstag ein oder lassen Sie das Datum für heute frei. Der Monat muss offen sein. Das Rechnungsdatum bleibt unverändert.

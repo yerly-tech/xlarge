@@ -235,6 +235,9 @@ DEFINE FIELD OVERWRITE unit ON stock_move TYPE option<record<uom>> READONLY;
 -- move, and watched it drift. Here a wrong price is undone by a reversing move
 -- carrying a negative value, and the average moves back by itself. The guard
 -- below refuses the other sign: money against its quantity.
+-- The entry that consumed this cost, for subsequent corrections.
+DEFINE FIELD OVERWRITE books_partner ON stock_move TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE books_kind ON stock_move TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE value ON stock_move TYPE option<decimal>;
 
 DEFINE FIELD OVERWRITE reason ON stock_move TYPE string
@@ -244,6 +247,7 @@ DEFINE FIELD OVERWRITE reference ON stock_move TYPE option<string>;
 
 -- An event sees the statement's input, not the caller's LET bindings.
 -- Pass the write's slot through $input without storing it on the ledger.
+DEFINE FIELD OVERWRITE check_count ON stock_move TYPE option<bool> VALUE NONE;
 DEFINE FIELD OVERWRITE guard_slot ON stock_move TYPE option<int> VALUE NONE;
 
 DEFINE FIELD OVERWRITE at ON stock_move TYPE datetime DEFAULT time::now() READONLY;
@@ -413,18 +417,28 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
             THROW '{"code":"stock.consignment_is_not_valued","field":"value"}'
         };
 
-        -- The sum includes the row just written: the event runs after the write,
-        -- inside its transaction. The owner's lines are a separate balance, so
-        -- issuing our own stock cannot take what they left here.
+        -- Our own stock keeps the id it has always had, so a workspace that
+        -- already holds a balance does not grow a second row for the same
+        -- shelf. Consignment adds the owner, and the two never share a row.
+        LET $parts = IF $after.owner = NONE THEN
+            [$after.product, $after.variant, $after.lot, $after.location]
+        ELSE
+            [$after.product, $after.variant, $after.lot, $after.location, $after.owner]
+        END;
         LET $product = $after.product;
-        LET $balance = (SELECT math::sum(qty) AS q FROM stock_move
-                        WHERE product = $product
-                              AND variant = $after.variant
-                              AND lot = $after.lot
-                              AND location = $after.location
-                              AND owner = $after.owner
-                        GROUP ALL)[0].q ?? 0dec;
-
+        LET $held = type::record('stock_on_hand', $parts);
+        LET $balance = ($held.qty ?? 0dec) + $after.qty;
+        LET $day = $after.moved_on;
+        LET $last = IF $held.last_day = NONE AND $held.qty != NONE AND $day != NONE
+                           AND $after.location.kind = 'internal' THEN
+            (SELECT VALUE array::max(moved_on) FROM stock_move
+             WHERE product = $product AND company = $after.company AND location = $after.location
+             AND variant = $after.variant AND lot = $after.lot AND owner = $after.owner
+             AND moved_on != NONE GROUP ALL)[0]
+            ELSE $held.last_day END;
+        IF $day != NONE AND $after.location.kind = 'internal' AND fn::books_closed($day) {
+            THROW '{"code":"stock.closed_movement_day","field":"movedOn"}'
+        };
         -- Below zero is impossible where the goods are on a shelf. Everywhere
         -- else a negative balance is not a shortage: a supplier place counts
         -- everything that has ever come from it.
@@ -451,10 +465,20 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
         -- and the second is judged after the first (spec 093).
         IF $after.product.stock_serial_tracked = true AND $after.location.kind = 'internal' {
             LET $units = (SELECT math::sum(qty) AS q FROM stock_move
-                          WHERE product = $product AND lot = $after.lot
+                          WHERE product = $product AND lot = $after.lot AND company = $after.company
                                 AND location.kind = 'internal'
                           GROUP ALL)[0].q ?? 0dec;
-            IF $units > 1dec {
+            LET $overlap = IF $day != NONE AND $after.qty > 0dec THEN {
+                LET $other_days = SELECT moved_on, math::sum(qty) AS change FROM stock_move
+                    WHERE product = $product AND company = $after.company AND lot = $after.lot
+                      AND location.kind = 'internal' AND moved_on > $day
+                    GROUP BY moved_on ORDER BY moved_on DESC;
+                LET $history = array::fold($other_days, { qty: $units, duplicate: false },
+                    |$state, $row| { RETURN { qty: $state.qty - $row.change,
+                        duplicate: $state.duplicate OR ($state.qty - $row.change > 1dec) }; });
+                $history.duplicate;
+            } ELSE false END;
+            IF $units > 1dec OR $overlap {
                 THROW '{"code":"stock.serial_on_a_shelf","field":"serials","params":{"serial":"'
                     + fn::json_text($after.lot.code) + '"}}'
             };
@@ -470,6 +494,41 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
             };
             THROW '{"code":"stock.lot_would_go_negative","field":"qty","params":{'
                 + $short + ',"lot":"' + fn::json_text($after.lot.code) + '"}}'
+        };
+
+        IF $input.check_count = true AND $after.location.kind = 'internal' {
+            LET $counted = (SELECT VALUE count.code FROM stock_count_line
+                WHERE product = $product AND location = $after.location
+                  AND variant = $after.variant AND lot = $after.lot AND counted != NONE
+                  AND count.company = $after.company AND count.state = 'closed'
+                  AND count.closed_on > $day LIMIT 1)[0];
+            IF $counted != NONE {
+                THROW '{"code":"stock.check_count","field":"movedOn","params":{"count":"'
+                    + fn::json_text($counted) + '","sku":"' + fn::json_text($product.sku) + '"}}'
+            };
+        };
+
+        -- Walk back from today's balance, undoing later days. Every
+        -- warehouse and batch is a sum of these disjoint shelf balances.
+        -- A row from before this version has no watermark yet.
+        IF $after.location.kind = 'internal' AND $day != NONE AND $after.qty < 0dec
+           AND ($last = NONE OR $last > $day) {
+            LET $later = SELECT moved_on, math::sum(qty) AS change FROM stock_move
+                WHERE product = $product AND company = $after.company
+                  AND location = $after.location AND variant = $after.variant
+                  AND lot = $after.lot AND owner = $after.owner AND moved_on > $day
+                GROUP BY moved_on ORDER BY moved_on DESC;
+            LET $history = array::fold($later, { qty: $balance, bad: NONE },
+                |$state, $row| {
+                    LET $before_day = $state.qty - $row.change;
+                    RETURN { qty: $before_day, bad: IF $before_day < 0dec THEN
+                        time::format(type::datetime($row.moved_on + 'T00:00:00Z') - 1d, '%Y-%m-%d')
+                        ELSE $state.bad END };
+                });
+            IF $history.bad != NONE {
+                THROW '{"code":"stock.negative_on_day","field":"movedOn","params":{"sku":"'
+                    + fn::json_text($product.sku) + '","day":"' + $history.bad + '"}}'
+            };
         };
 
         -- Even an unrestricted arrival must collide with an assignment or
@@ -550,18 +609,15 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
             };
         };
 
-        -- Our own stock keeps the id it has always had, so a workspace that
-        -- already holds a balance does not grow a second row for the same
-        -- shelf. Consignment adds the owner, and the two never share a row.
-        LET $parts = IF $after.owner = NONE THEN
-            [$after.product, $after.variant, $after.lot, $after.location]
-        ELSE
-            [$after.product, $after.variant, $after.lot, $after.location, $after.owner]
-        END;
+        -- Only this transaction can see the marker. Other writes must
+        -- still prove their quantity against the ledger.
+        CREATE type::record('stock_rebuild', $parts);
         UPSERT type::record('stock_on_hand', $parts)
             SET product = $after.product, variant = $after.variant, lot = $after.lot,
                 location = $after.location, owner = $after.owner,
-                qty = $balance, at = time::now();
+                qty = $balance, at = time::now(),
+                last_day = IF $last > $day THEN $last ELSE $day END;
+        DELETE type::record('stock_rebuild', $parts);
     };
 
 -- What is where, written by the guard and by nothing else.
@@ -577,6 +633,7 @@ DEFINE FIELD OVERWRITE lot ON stock_on_hand TYPE option<record<stock_lot>>;
 DEFINE FIELD OVERWRITE location ON stock_on_hand TYPE record<stock_location>;
 -- NONE is our own stock. Set, these goods belong to that partner (spec 178).
 DEFINE FIELD OVERWRITE owner ON stock_on_hand TYPE option<record<partner>> DEFAULT NONE;
+DEFINE FIELD OVERWRITE last_day ON stock_on_hand TYPE option<string>;
 DEFINE FIELD OVERWRITE qty ON stock_on_hand TYPE decimal;
 DEFINE FIELD OVERWRITE at ON stock_on_hand TYPE datetime DEFAULT time::now();
 -- The row's product, lot and place as one text, which is what `stock.on_hand`
@@ -595,13 +652,10 @@ DEFINE FIELD OVERWRITE key ON stock_on_hand TYPE string
 DEFINE INDEX OVERWRITE stock_on_hand_product ON stock_on_hand FIELDS product;
 DEFINE INDEX OVERWRITE stock_on_hand_key ON stock_on_hand FIELDS key;
 
--- The quantity is the guard's: the figure it writes is the ledger's own sum for
--- the row. SurrealDB gives an event no name for its writer, so the
--- event checks the figure instead: a write may change the quantity only to the
--- sum the ledger already answers, and the migration's `qty = qty` changes it
--- not at all. A caller who sends any other figure is refused, and a caller who
--- writes the ledger's figure has changed no quantity the ledger does not
--- already hold. A move is what changes the sum.
+-- Each guard advances its own row by the signed quantity. A marker
+-- scoped to that exact row exists only during the update, so even two
+-- unrelated shelves can advance together. A direct change still has
+-- to equal the sum of the ledger.
 -- A record session cannot grant itself permission to replace derived rows.
 DEFINE TABLE OVERWRITE stock_rebuild SCHEMAFULL PERMISSIONS FOR select FULL;
 -- A row is never deleted, with one exception: while the upgrade below folds a
@@ -619,6 +673,7 @@ DEFINE EVENT OVERWRITE stock_on_hand_is_the_guards_to_write ON TABLE stock_on_ha
                    END)))
          OR ($event != "DELETE"
              AND $after.qty != $before.qty
+             AND !record::exists(type::record('stock_rebuild', record::id($after.id)))
              AND $after.qty != {
                  LET $product = $after.product;
                  (SELECT VALUE math::sum(qty) FROM stock_move
@@ -686,6 +741,7 @@ DEFINE FIELD OVERWRITE company ON stock_cost TYPE record<company>
 DEFINE FIELD OVERWRITE product ON stock_cost TYPE record<product>;
 DEFINE FIELD OVERWRITE variant ON stock_cost TYPE option<record<product_variant>>;
 -- What is on every shelf of this company, and what it is worth.
+DEFINE FIELD OVERWRITE last_day ON stock_cost TYPE option<string>;
 DEFINE FIELD OVERWRITE qty ON stock_cost TYPE decimal;
 DEFINE FIELD OVERWRITE value ON stock_cost TYPE decimal;
 -- What went onto a shelf while there was no average to put it in at: a count
@@ -722,11 +778,17 @@ DEFINE FIELD OVERWRITE average ON stock_move_cost TYPE option<decimal> READONLY;
 DEFINE FIELD OVERWRITE unvalued ON stock_move_cost TYPE decimal READONLY;
 DEFINE FIELD OVERWRITE at ON stock_move_cost TYPE datetime READONLY;
 DEFINE FIELD OVERWRITE moved_on ON stock_move_cost TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE revised_by ON stock_move_cost TYPE option<record<stock_move>> READONLY;
+DEFINE FIELD OVERWRITE previous_value ON stock_move_cost TYPE option<decimal> READONLY;
+DEFINE INDEX OVERWRITE stock_move_cost_revision ON stock_move_cost FIELDS revised_by;
 DEFINE INDEX OVERWRITE stock_move_cost_move ON stock_move_cost FIELDS move UNIQUE;
 DEFINE INDEX OVERWRITE stock_move_cost_product ON stock_move_cost FIELDS product, at;
 DEFINE INDEX OVERWRITE stock_move_cost_reference ON stock_move_cost FIELDS reference;
 DEFINE EVENT OVERWRITE stock_move_cost_is_written_once ON TABLE stock_move_cost
-    WHEN $event = "UPDATE" OR ($event = "DELETE" AND !record::exists(stock_rebuild:cost))
+    WHEN $event = "UPDATE" OR ($event = "DELETE" AND !record::exists(stock_rebuild:cost)
+        AND !record::exists(type::record('stock_rebuild', type::record('stock_cost',
+            IF ($before.company ?? company:the) = company:the THEN record::id($before.variant ?? $before.product)
+            ELSE record::id($before.variant ?? $before.product) + ':' + record::id($before.company) END))))
     THEN { THROW '{"code":"stock.cost_is_derived"}' };
 
 -- One line at a shelf, costed: the running row moved and the line's cost
@@ -741,7 +803,57 @@ DEFINE EVENT OVERWRITE stock_move_cost_is_written_once ON TABLE stock_move_cost
 DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
     WHEN $event = "CREATE" AND $after.location.kind = 'internal' AND $after.owner = NONE
     THEN {
-        LET $m = $after;
+        LET $new = $after;
+        LET $key = record::id($new.variant ?? $new.product);
+        LET $running = type::record('stock_cost', IF $new.company = company:the THEN $key
+            ELSE $key + ':' + record::id($new.company) END);
+        -- Older workspaces learn the watermark once, on first use.
+        LET $last_day = IF $running.last_day = NONE AND $running.qty != NONE THEN
+            (SELECT VALUE moved_on FROM stock_move_cost WHERE product = $new.product
+              AND variant = $new.variant AND (company ?? company:the) = $new.company
+              ORDER BY moved_on DESC LIMIT 1)[0]
+            ELSE $running.last_day END;
+        LET $replay = $new.moved_on != NONE AND $last_day != NONE AND $new.moved_on < $last_day;
+        LET $later = IF $replay THEN
+            (SELECT * FROM stock_move WHERE product = $new.product AND variant = $new.variant
+                AND company = $new.company AND location.kind = 'internal' AND owner = NONE
+                AND moved_on > $new.moved_on ORDER BY moved_on, at, id)
+            ELSE [] END;
+        LET $ordered = IF $replay THEN {
+            LET $prior = (SELECT * FROM stock_move_cost WHERE product = $new.product
+                AND variant = $new.variant AND (company ?? company:the) = $new.company
+                AND (moved_on = NONE OR moved_on <= $new.moved_on)
+                ORDER BY moved_on DESC, at DESC, move DESC LIMIT 1)[0];
+            UPDATE type::record('stock_cost', record::id($running)) SET
+                qty = $prior.on_hand_qty ?? 0dec, value = $prior.on_hand_value ?? 0dec,
+                unvalued = $prior.unvalued ?? 0dec;
+            CREATE type::record('stock_rebuild', $running);
+            -- Start just after the opening snapshot. A bill or landed
+            -- charge already carried by that row must not be added again.
+            LET $start = [$prior.moved_on ?? '', $prior.at];
+            LET $shares = SELECT day AS moved_on, at, value AS added, id FROM stock_value_share
+                WHERE product = $new.product AND variant = $new.variant
+                  AND (company ?? company:the) = $new.company
+                  AND [day, at] > $start AND value != 0dec;
+            LET $landed = IF $new.variant = NONE THEN
+                (SELECT landed.day AS moved_on, landed.posted_at AS at, id,
+                    <decimal>amount / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS added
+                 FROM stock_landed_cost_line WHERE product = $new.product
+                    AND (landed.company ?? company:the) = $new.company AND landed.state = 'posted'
+                    AND [landed.day, landed.posted_at] > $start)
+                ELSE [] END;
+            LET $events = array::concat([$new], $later, $shares, $landed);
+            array::sort($events.map(|$e| [$e.moved_on, $e.at, $e.id, $e]))
+                .map(|$item| $item[3]);
+        } ELSE [$new] END;
+        FOR $m IN $ordered {
+            IF $replay AND fn::books_closed($m.moved_on) {
+                THROW '{"code":"stock.closed_movement_day","field":"movedOn"}'
+            };
+            IF $m.added != NONE {
+                UPDATE type::record('stock_cost', record::id($running))
+                    SET value += $m.added, last_day = $m.moved_on;
+            } ELSE {
         -- a line costed: begin
         LET $company = $m.company ?? type::record('company', 'the');
         LET $cost_key = record::id($m.variant ?? $m.product);
@@ -764,8 +876,12 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
                              ELSE ($c.unvalued ?? 0dec) + $unpriced END;
         UPSERT type::record('stock_cost', $stored_cost_key)
         SET company = $company, product = $m.product, variant = $m.variant,
-            qty = $nq, value = $nv, unvalued = $left_unpriced;
+            qty = $nq, value = $nv, unvalued = $left_unpriced,
+            last_day = $m.moved_on ?? $c.last_day;
         LET $move_id = $m.id;
+        LET $old = IF $replay = true AND $m.id != $new.id THEN
+            (SELECT VALUE value FROM stock_move_cost WHERE move = $move_id AND company = $company)[0]
+            ELSE NONE END;
         FOR $row IN (SELECT VALUE id FROM stock_move_cost WHERE move = $move_id) {
             DELETE type::record('stock_move_cost', record::id($row));
         };
@@ -776,8 +892,14 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
             on_hand_qty = $nq, on_hand_value = $nv, unvalued = $left_unpriced,
             average = IF $nq > $left_unpriced THEN $nv / $nq
                       ELSE IF $nq <= 0dec THEN $average ELSE NONE END,
-            at = $m.at, moved_on = $m.moved_on;
+            revised_by = IF $old != NONE AND $old != $moved THEN $new.id ELSE NONE END,
+            previous_value = $old, at = $m.at, moved_on = $m.moved_on;
         -- a line costed: end
+            };
+        };
+        IF $replay {
+            DELETE type::record('stock_rebuild', $running);
+        };
     };
 
 -- ───────────────────────── a lot's life ──────────────────────────────
@@ -1828,7 +1950,7 @@ FOR $m IN (SELECT * FROM stock_move
              AND ($rebuild_company_cost = true OR
                   { LET $move = $this.id;
                     count(SELECT VALUE id FROM stock_move_cost WHERE move = $move) = 0 })
-           ORDER BY at, id) {
+           ORDER BY moved_on, at, id) {
         -- a line costed: begin
         LET $company = $m.company ?? type::record('company', 'the');
         LET $cost_key = record::id($m.variant ?? $m.product);
@@ -1851,8 +1973,12 @@ FOR $m IN (SELECT * FROM stock_move
                              ELSE ($c.unvalued ?? 0dec) + $unpriced END;
         UPSERT type::record('stock_cost', $stored_cost_key)
         SET company = $company, product = $m.product, variant = $m.variant,
-            qty = $nq, value = $nv, unvalued = $left_unpriced;
+            qty = $nq, value = $nv, unvalued = $left_unpriced,
+            last_day = $m.moved_on ?? $c.last_day;
         LET $move_id = $m.id;
+        LET $old = IF $replay = true AND $m.id != $new.id THEN
+            (SELECT VALUE value FROM stock_move_cost WHERE move = $move_id AND company = $company)[0]
+            ELSE NONE END;
         FOR $row IN (SELECT VALUE id FROM stock_move_cost WHERE move = $move_id) {
             DELETE type::record('stock_move_cost', record::id($row));
         };
@@ -1863,7 +1989,8 @@ FOR $m IN (SELECT * FROM stock_move
             on_hand_qty = $nq, on_hand_value = $nv, unvalued = $left_unpriced,
             average = IF $nq > $left_unpriced THEN $nv / $nq
                       ELSE IF $nq <= 0dec THEN $average ELSE NONE END,
-            at = $m.at, moved_on = $m.moved_on;
+            revised_by = IF $old != NONE AND $old != $moved THEN $new.id ELSE NONE END,
+            previous_value = $old, at = $m.at, moved_on = $m.moved_on;
         -- a line costed: end
 };
 

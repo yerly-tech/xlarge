@@ -21,3 +21,5 @@ asks = ["Stoğum ne kadar ediyor?", "Belli bir gündeki stok değeri", "Deponun 
 - Defter bunu bu sürümün çalışma alanınıza geldiği günden itibaren tutar. Daha önceki irsaliye ve mal kabulleri geriye dönük kaydedilmez: o gün raflarda olan, mali müşavirinizin yapacağı açılış kaydıdır.
 - Onaylanan sayım farkları ve hurda kayıtları maliyet bedeliyle deftere geçer. Tedarikçisiz elle mal kabulünde ve hurdaya normal stok çıkışında kayıt oluşmaz. Stok ekranlarından henüz hurda kaydı yapılamaz.
 - Yönetim özeti, dönem sonundaki değeri bir önceki dönemin sonuyla karşılaştırarak gösterir.
+
+Ortalama maliyet ve FIFO hesabında önce hareket tarihine, aynı gün içinde de kayıt sırasına bakılır. Maliyet farkı ayrı bir kayıtla düzeltilir.

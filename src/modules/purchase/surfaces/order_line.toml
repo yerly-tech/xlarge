@@ -107,3 +107,11 @@ field = "expiresOn"
 label = "purchase.field.expires_on"
 input = "date"
 example = "2027-12-31"
+
+[[components]]
+id = "receive_day"
+type = "Field"
+parent = "receive"
+field = "movedOn"
+label = "stock.field.moved_on"
+input = "date"

@@ -11,7 +11,7 @@ arrive here as a move.
 | Edition | community |
 | Group | master data |
 | Depends on | products, uom, sales, partners |
-| Schema version | 62 |
+| Schema version | 63 |
 
 ## What it holds
 
@@ -47,6 +47,12 @@ arrive here as a move.
   product cost screen use the current company. Existing derived cost rows are
   rebuilt from the company-tagged moves. A row written before the field reads
   as the first company.
+- **Movement day.** Receipts and order deliveries accept `movedOn`. An empty
+  date means today in the workspace. A past day must leave every intervening
+  month open and every shelf and batch nonnegative. Check any later closed
+  count before confirming the movement with `countChecked`. The valuation
+  uses movement day followed by entry time. A changed posted cost gets a
+  separate correction. Supplier bills and customer invoices keep their dates.
 - **The ledger** (`stock_move`): signed lines, two per move — out of one place,
   into another — written together or not at all. Append-only. Each line says
   the unit its number is in, and the ledger refuses a line whose unit is no
@@ -112,6 +118,8 @@ arrive here as a move.
   for its place, product and batch at that moment; the difference is the count
   against that, so a receipt or an issue after the line was counted changes
   nothing. Closing raises a stocktake difference per differing line.
+  Approval uses the closing day while the period remains open. Otherwise
+  the difference is recorded on the approval day.
 - **Transfers** (`stock_transfer`, `stock_transfer_line`, spec 017): from one
   shelf to another, `TRF-2026-0001`; a draft gathers lines, sending moves them
   into in transit, receiving moves them onto the second shelf at the cost they

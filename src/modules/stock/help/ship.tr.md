@@ -23,3 +23,5 @@ Onaylanan bir satış siparişi için stok, raflardaki malı ayırır ve bir top
 - İrsaliye IRS-2026-0001 gibi numaralanır, bir kez yazılır ve değişmez.
 - Malı sevk edilmiş sipariş iptal edilemez.
 - Çalışma alanının para birimindeki taslakta **Nakliye satırını ekle** ile taşıyıcı seçin. Ücret bir kez eklenir. Ücret kuralı yoksa liste fiyatı geçerlidir. Kurallar henüz ekrandan ayarlanamaz. İrsaliyede taşıyıcı, ağırlık, koli sayısı ve deneme amaçlı takip numarası görünür. Taşıyıcıya talep gitmez.
+
+Malın çıktığı tarihi girin. Bugün çıktıysa tarihi boş bırakabilirsiniz. Ay açık olmalı. Fatura tarihi değişmez. Daha sonra sayım yapıldıysa tekrar kaydetmeden önce bu hareketin sayıma yansıyıp yansımadığını kontrol edin.

@@ -21,13 +21,22 @@ pub(super) fn outstanding(line: &crate::model::OrderLine) -> Option<Decimal> {
 
 /// Goods arriving for one line: onto a shelf, into the supplier's batch, on
 /// the line's variant (the default is stored as none), at what the line was
-/// priced, in the workspace's currency at the rate of today. Never more than is left of the line (docs/invariants.md 327).
+/// priced, in the workspace's currency at the receipt day's rate. Never more than is left of the line (docs/invariants.md 327).
 ///
 /// Stock's move, the receipt and what the books are owed are one transaction,
 /// with the order's state. What is left is checked here before it, and again
 /// by the receipt's own rule inside it, so a second person receiving the same
 /// line at the same moment is refused there and moves no goods.
 pub async fn receive(ctx: &Ctx, input: Receiving) -> Result<crate::model::Received> {
+    receive_on(ctx, input, ctx.today().to_string(), false).await
+}
+
+pub(crate) async fn receive_on(
+    ctx: &Ctx,
+    input: Receiving,
+    day: String,
+    check_count: bool,
+) -> Result<crate::model::Received> {
     let handle = ctx.handle();
     if input.qty <= Decimal::ZERO {
         return Err(AppError::new("purchase.quantity_must_be_positive").on_field("qty"));
@@ -54,13 +63,13 @@ pub async fn receive(ctx: &Ctx, input: Receiving) -> Result<crate::model::Receiv
     }
     let base = base_of(ctx).await?;
     let base_places = places_of(handle, &base).await?;
-    let today = ctx.today().to_string();
+
     let paid = input.qty * found.line.unit_price * (Decimal::ONE_HUNDRED - found.line.discount)
         / Decimal::ONE_HUNDRED;
     let (value, rate) = if order.currency == base {
         (money(paid, base_places), None)
     } else {
-        let rate = xlarge_module_currency::published::rate_on(handle, &order.currency, &today)
+        let rate = xlarge_module_currency::published::rate_on(handle, &order.currency, &day)
             .await?
             .ok_or_else(|| {
                 AppError::new("purchase.no_rate")
@@ -104,7 +113,7 @@ pub async fn receive(ctx: &Ctx, input: Receiving) -> Result<crate::model::Receiv
             rate: rate.clone(),
             variant: found.line.variant.clone(),
         },
-        &today,
+        &day,
         &books_company,
     )
     .await?;
@@ -130,7 +139,7 @@ pub async fn receive(ctx: &Ctx, input: Receiving) -> Result<crate::model::Receiv
                  lot = $receipt_lot ?? NONE,
                  variant = IF ($receipt_variant ?? NONE) = NONE THEN NONE
                            ELSE type::record('product_variant', $receipt_variant) END,
-                 received_on = $today, value = type::decimal($receipt_value),
+                 received_on = $receipt_day, value = type::decimal($receipt_value),
                  rate = IF ($receipt_rate ?? NONE) = NONE THEN NONE
                         ELSE type::decimal($receipt_rate) END,
                  by = type::record('app_user', $by);
@@ -139,7 +148,7 @@ pub async fn receive(ctx: &Ctx, input: Receiving) -> Result<crate::model::Receiv
              LET $books_partner = $receipt_books_partner;
              LET $books_company = $receipt_books_company;
              LET $books_document = 'receipt:' + $receipt;
-             LET $books_day = $today;
+             LET $books_day = $receipt_day;
              LET $books_amount = type::decimal($receipt_value);
              {books};
              -- Received in full when every line is, in part before (328).
@@ -169,7 +178,8 @@ pub async fn receive(ctx: &Ctx, input: Receiving) -> Result<crate::model::Receiv
         .bind("receipt_place", input.place.trim().to_string())
         .bind("receipt_lot", lot.clone())
         .bind("receipt_variant", goods.variant.clone())
-        .bind("today", today)
+        .bind("receipt_day", day)
+        .bind("check_count", check_count)
         .bind("receipt_value", value.to_string())
         .bind("receipt_rate", rate.map(|rate| rate.rate.to_string()))
         .bind("order_id", found.order.clone())

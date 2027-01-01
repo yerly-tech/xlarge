@@ -21,3 +21,5 @@ Der Bildschirm **Lagerwert** listet jedes Produkt, das an einem Tag auf Lager is
 - Die Bücher führen das ab dem Tag, an dem diese Version Ihren Arbeitsbereich erreicht hat. Frühere Lieferungen und Eingänge werden nicht nachträglich gebucht: was damals in den Regalen lag, ist die Eröffnungsbuchung Ihres Steuerberaters.
 - Freigegebene Inventurdifferenzen und Ausschuss werden zu Einstandskosten gebucht. Manuelle Eingänge ohne Lieferanten und normale Lagerausgänge zum Ausschuss lösen keine Buchung aus. In den Lageransichten lässt sich Ausschuss noch nicht erfassen.
 - Die Management-Übersicht zeigt den Wert am Ende ihres Zeitraums gegenüber dem Ende des Zeitraums davor.
+
+Für Durchschnitt und FIFO zählt zuerst der Bewegungstag, dann die Reihenfolge der Eingabe. Eine Kostenkorrektur wird separat gebucht.

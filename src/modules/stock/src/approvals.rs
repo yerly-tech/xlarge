@@ -76,35 +76,40 @@ pub fn definitions() -> Vec<EffectDef> {
             };
             LET $move_company = (IF $to_kind = 'internal' THEN $to_company ELSE $from_company END)
                 ?? type::record('company', 'the');
-            CREATE stock_move SET
-                product = type::record('product', $input.product),
-                variant = $variant, lot = $lot,
-                location = $from_loc, company = $move_company,
-                qty = -$qty, reason = 'adjustment',
-                reference = $request_id, by = $asker, moved_on = $today,
-                unit = $unit;
-            CREATE stock_move SET
-                product = type::record('product', $input.product),
-                variant = $variant, lot = $lot,
-                location = $to_loc, company = $move_company,
-                qty = $qty, reason = 'adjustment',
-                reference = $request_id, by = $asker, moved_on = $today,
-                unit = $unit;
-            LET $from_kind = (SELECT VALUE kind FROM type::record('stock_location', $input.from))[0];
-            LET $to_kind = (SELECT VALUE kind FROM type::record('stock_location', $input.to))[0];
+            -- Resolve the count through its actual request. A standalone
+            -- adjustment cannot supply its own closing date.
+            LET $closed = (SELECT VALUE count.closed_on FROM stock_count_line
+                WHERE request = $request_id AND count.company = $move_company
+                  AND count.state = 'closed' LIMIT 1)[0];
+            LET $adjusted_on = IF $closed != NONE AND !fn::books_closed_between($closed, $today)
+                THEN $closed ELSE $today END;
             LET $books_kind = IF $from_kind = 'inventory' AND $to_kind = 'internal'
                     THEN 'stocktake.surplus'
                 ELSE IF $from_kind = 'internal' AND $to_kind = 'inventory'
                     THEN 'stocktake.shortage'
                 ELSE NONE END;
+            CREATE stock_move SET
+                product = type::record('product', $input.product),
+                variant = $variant, lot = $lot,
+                location = $from_loc, company = $move_company,
+                qty = -$qty, reason = 'adjustment', books_kind = $books_kind,
+                reference = $request_id, by = $asker, moved_on = $adjusted_on,
+                unit = $unit;
+            CREATE stock_move SET
+                product = type::record('product', $input.product),
+                variant = $variant, lot = $lot,
+                location = $to_loc, company = $move_company,
+                qty = $qty, reason = 'adjustment', books_kind = $books_kind,
+                reference = $request_id, by = $asker, moved_on = $adjusted_on,
+                unit = $unit;
             LET $shelf = IF $to_kind = 'internal'
                     THEN type::record('stock_location', $input.to)
                 ELSE type::record('stock_location', $input.from) END;
             LET $line = (SELECT VALUE id FROM stock_move
-                WHERE reference = $request_id AND reason = 'adjustment' AND location = $shelf)[0];
+                WHERE company = $move_company AND reference = $request_id AND reason = 'adjustment' AND location = $shelf)[0];
             LET $books_document = IF $line = NONE THEN ''
                 ELSE 'stock_move:' + record::id($line) END;
-            LET $books_day = $today;
+            LET $books_day = $adjusted_on;
             LET $books_reference = $input.reference ?? $input.sku ?? '';
             LET $books_partner = NONE;
             LET $books_company = record::id($move_company);
@@ -114,6 +119,24 @@ pub fn definitions() -> Vec<EffectDef> {
                     product.sku AS sku, product.name AS name,
                     <string> math::abs(qty) AS qty, <string> math::abs(value) AS cost
                 FROM stock_move_cost WHERE move = $line;
+            LET $books_corrections = SELECT move.books_kind AS kind,
+                'stock_move:' + record::id(move) AS original,
+                IF move.books_kind = NONE AND reason = 'issue' AND reference != NONE THEN {
+                    LET $delivery_code = reference;
+                    LET $delivery_day = moved_on;
+                    (SELECT VALUE 'delivery:' + record::id(id) FROM stock_delivery
+                     WHERE code = $delivery_code AND (sales_order.company ?? company:the) = $move_company
+                     AND shipped_on = $delivery_day LIMIT 1)[0];
+                } ELSE NONE END AS delivery,
+                'stock_revision:' + record::id(revised_by) + ':' + record::id(move) AS document,
+                math::abs(value) - math::abs(previous_value) AS amount,
+                moved_on AS day, reference ?? product.sku AS reference, move.books_partner AS partner,
+                record::id(company) AS company,
+                [{product: record::id(product), sku: product.sku, name: product.name,
+                  qty: '0', cost: <string>(0dec - math::abs(previous_value))},
+                 {product: record::id(product), sku: product.sku, name: product.name,
+                  qty: '0', cost: <string>math::abs(value)}] AS lines
+                FROM stock_move_cost WHERE revised_by = $line AND company = $move_company;
         ",
         },
         EffectDef {

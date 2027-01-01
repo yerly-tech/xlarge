@@ -13,7 +13,7 @@ use super::lot_life::{lot_events, record_lot_event};
 use super::lot_status;
 use super::lots::{
     SerialsTyped, find_or_create_lot_on, keep_by_serial, keep_in_batches, lots, product_named,
-    receipt_variant, receive_with_serials, variant_asked,
+    receipt_variant, variant_asked,
 };
 use super::moving::{cost, move_stock, moves, on_hand};
 use super::places::{
@@ -131,8 +131,10 @@ pub fn definitions() -> Vec<ActionDef> {
         summary,
         personal: &[],
         handler: match reason {
-            "receipt" => |ctx, input| {
+            "receipt" => |ctx, mut input| {
                 Box::pin(async move {
+                    let (day, check_count) =
+                        crate::published::movement_day(&ctx, &mut input).await?;
                     let serials: SerialsTyped = read(input.clone())?;
                     let asked = variant_asked(&input);
                     let moving: Moving = read(input)?;
@@ -140,13 +142,14 @@ pub fn definitions() -> Vec<ActionDef> {
                     let product = product_named(ctx.handle(), &sku).await?;
                     let variant =
                         receipt_variant(ctx.handle(), &product.id, asked.as_deref()).await?;
-                    let rows = receive_with_serials(
+                    let rows = super::lots::receive_checked(
                         ctx.handle(),
                         &ctx.principal().user,
                         moving,
                         serials.serials,
-                        &ctx.today().to_string(),
+                        &day,
                         variant,
+                        check_count,
                     )
                     .await?;
                     xlarge_platform::event::announce(
@@ -180,6 +183,9 @@ pub fn definitions() -> Vec<ActionDef> {
             },
             _ => |ctx, input| {
                 Box::pin(async move {
+                    if input.get("movedOn").is_some() {
+                        return Err(AppError::new("stock.transfer_day").on_field("movedOn"));
+                    }
                     let moving: Moving = read(input)?;
                     let rows = move_stock(
                         ctx.handle(),

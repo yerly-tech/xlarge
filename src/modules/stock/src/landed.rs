@@ -333,7 +333,8 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
                      SET amount = <int>$line.amount;
              }};
              FOR $row IN $products {{
-                 UPDATE stock_cost SET value = value + type::decimal($row.delta)
+                 UPDATE stock_cost SET value = value + type::decimal($row.delta),
+                     last_day = IF last_day > $books_day THEN last_day ELSE $books_day END
                  WHERE id = type::record('stock_cost',
                        IF $row.company = 'the' THEN $row.product
                        ELSE $row.product + ':' + $row.company END)
