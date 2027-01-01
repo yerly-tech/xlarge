@@ -655,7 +655,10 @@ pub(crate) async fn drawn_for(
         let result = answered(api, ctx, &query.action, input.clone(), agent).await?;
         // A list action answers with rows and a cursor; anything else is used
         // as it comes.
-        data.insert(query.key().to_string(), list_answer(&def, query.key(), &result));
+        data.insert(
+            query.key().to_string(),
+            list_answer(&def, query.key(), &result),
+        );
         masked.insert(query.key().to_string());
         // The cursor used to sit at the root of the model under `nextCursor`,
         // where no line of the client read it and a second list would have
@@ -747,7 +750,10 @@ pub(crate) async fn drawn_for(
                 }
                 data.insert(xlarge_catalog::FOLLOW.into(), follow);
             }
-            data.insert(read.key().to_string(), list_answer(&def, read.key(), &result));
+            data.insert(
+                read.key().to_string(),
+                list_answer(&def, read.key(), &result),
+            );
             masked.insert(read.key().to_string());
             if let Some(cursor) = result.get("nextCursor").filter(|cursor| !cursor.is_null()) {
                 more.insert(
@@ -914,7 +920,9 @@ pub(crate) async fn drawn_for(
             });
         }
         if let Some(binding) = binding {
-            component.properties.insert("rows".into(), toml::Value::String(binding));
+            component
+                .properties
+                .insert("rows".into(), toml::Value::String(binding));
         }
         if let Some((action, input)) = request
             && let Some(input) = toml_of(input)
@@ -966,13 +974,16 @@ pub(crate) async fn drawn_for(
 /// rows, keep exactly those names, including absent ones so a later search
 /// can fill or clear them without copying the whole action response.
 fn list_answer(def: &SurfaceDef, key: &str, result: &serde_json::Value) -> serde_json::Value {
-    let Some(rows) = result.get("rows") else { return result.clone() };
+    let Some(rows) = result.get("rows") else {
+        return result.clone();
+    };
     let prefix = format!("/{key}/");
     let mut fields = serde_json::Map::new();
     let mut include = |path: &str| {
         if let Some(rest) = path.strip_prefix(&prefix)
             && let Some(name) = rest.split('/').next()
-            && !name.is_empty() && name.parse::<usize>().is_err()
+            && !name.is_empty()
+            && name.parse::<usize>().is_err()
         {
             fields.insert(name.to_owned(), result[name].clone());
         }
@@ -980,11 +991,16 @@ fn list_answer(def: &SurfaceDef, key: &str, result: &serde_json::Value) -> serde
     for component in &def.components {
         for (prop, value) in &component.properties {
             if let Some(path) = value.as_str()
-                && xlarge_catalog::binds(&component.component_type, &xlarge_catalog::surface::camel_case(prop))
+                && xlarge_catalog::binds(
+                    &component.component_type,
+                    &xlarge_catalog::surface::camel_case(prop),
+                )
             {
                 include(path);
             }
-            if prop == "default" && let Some(default) = value.as_table() {
+            if prop == "default"
+                && let Some(default) = value.as_table()
+            {
                 for name in ["saved", "company", "path"] {
                     if let Some(path) = default.get(name).and_then(toml::Value::as_str) {
                         include(path);
@@ -993,7 +1009,9 @@ fn list_answer(def: &SurfaceDef, key: &str, result: &serde_json::Value) -> serde
             }
         }
     }
-    if fields.is_empty() { return rows.clone() }
+    if fields.is_empty() {
+        return rows.clone();
+    }
     fields.insert("rows".into(), rows.clone());
     serde_json::Value::Object(fields)
 }
@@ -1106,11 +1124,17 @@ mod tests {
     #[test]
     fn a_list_carries_only_the_other_fields_the_screen_reads() {
         use serde_json::json;
-        let def = SurfaceDef::parse(include_str!("../../../modules/accounting/surfaces/balance_sheet.toml")).unwrap();
+        let def = SurfaceDef::parse(include_str!(
+            "../../../modules/accounting/surfaces/balance_sheet.toml"
+        ))
+        .unwrap();
         let answer = json!({"rows":[1], "firstMonth":"07", "company":"south", "differences":[2],
             "excluded":[], "excludedCount":0, "nextCursor":"later", "internal":"private"});
-        assert_eq!(list_answer(&def, "sheet", &answer), json!({"rows":[1], "firstMonth":"07",
-            "company":"south","differences":[2],"excluded":[],"excludedCount":0}));
+        assert_eq!(
+            list_answer(&def, "sheet", &answer),
+            json!({"rows":[1], "firstMonth":"07",
+            "company":"south","differences":[2],"excluded":[],"excludedCount":0})
+        );
         assert_eq!(list_answer(&def, "other", &answer), json!([1]));
     }
 
