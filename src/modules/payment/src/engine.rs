@@ -1115,6 +1115,12 @@ async fn finish(ctx: &Ctx, id: &str) -> Result<Attempt> {
 
 async fn finish_for(ctx: &Ctx, id: &str, mode: Finish) -> Result<Attempt> {
     let row = settled(ctx.handle(), id).await?;
+    if matches!(mode, Finish::Delivery)
+        && row.document_kind == "order"
+        && row.invoice_payment.is_some()
+    {
+        orders::reconsider(ctx, &row.document_id).await?;
+    }
     // Money PayTR gave back waits for a person: nothing is made of it here.
     if !row.can_finish {
         return load(ctx.handle(), id).await;
@@ -1282,12 +1288,22 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<String> {
             err
         }
     })?;
+    confirm_advance(ctx, &order, &row.id).await?;
+    Ok(invoice)
+}
+
+/// A booked payment can complete an edited draft without a second delivery.
+async fn confirm_advance(
+    ctx: &Ctx,
+    order: &xlarge_module_sales::published::OrderPrepay,
+    current: &str,
+) -> Result<()> {
     let asked = order.advance_minor.unwrap_or(0);
-    if asked > 0 && !orders::covered(asked, orders::received(ctx, &order, &row.id).await?) {
-        return Ok(invoice);
+    if asked > 0 && !orders::covered(asked, orders::received(ctx, order, current).await?) {
+        return Ok(());
     }
     let confirmed =
-        xlarge_module_sales::published::settle_prepayment_checked(ctx, &row.document_id, |write| {
+        xlarge_module_sales::published::settle_prepayment_checked(ctx, &order.id, |write| {
             // For a new advance only the receipt clears the refusal.
             // A concurrent refund or manual decision writes this same row.
             write
@@ -1299,31 +1315,41 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<String> {
                         THROW '{{\"code\":\"payment.stale\"}}'
                     }}
                  }};
+                 UPDATE payment_transaction SET state='failed', version+=1,
+                    document_id=IF document_kind='order' THEN string::concat('closed:',document_id,':',record::id(id)) ELSE document_id END
+                 WHERE state='pending' AND (company ?? company:the)=type::record('company',$advance_company)
+                   AND ((document_kind='order' AND document_id=$advance_id)
+                     OR (document_kind='quote' AND document_id=$advance_quote)) {READ_AND};
+                 IF $prepayment != '' {{
                  LET $recorded = (UPDATE type::record('payment_transaction', $prepayment)
                  SET unrecorded = IF advance_due = true THEN unrecorded ELSE NONE END,
                      version += 1 WHERE {CAN_FINISH} RETURN VALUE id);
              IF array::len($recorded) = 0 {{
                  THROW '{{\"code\":\"payment.cannot_move\",\"field\":\"state\"}}'
-             }}",
+             }} }}",
                     orders::KEPT
                 ))
                 .bind("advance_id", &order.id)
                 .bind("advance_currency", &order.currency)
                 .bind("advance_company", &order.company)
+                .bind("advance_quote", order.quote.as_deref().unwrap_or_default())
                 .bind("asked", asked)
-                .bind("prepayment", &row.id)
+                .bind("prepayment", current)
         })
         .await;
     if let Err(ref err) = confirmed
-        && !xlarge_module_sales::published::prepayments_received(ctx.handle(), vec![order.id])
-            .await?
-            .is_empty()
+        && !xlarge_module_sales::published::prepayments_received(
+            ctx.handle(),
+            vec![order.id.clone()],
+        )
+        .await?
+        .is_empty()
     {
         tracing::debug!(reason=%err.code,"another delivery confirmed the order");
     } else {
         confirmed?;
     }
-    Ok(invoice)
+    Ok(())
 }
 
 /// What a write answers when another delivery already named this row's

@@ -799,3 +799,46 @@ async fn a_cancelled_order_keeps_late_money_for_review() -> Result<()> {
     assert!(a.link().await?.is_none());
     Ok(())
 }
+
+async fn booked_part() -> Result<Advance> {
+    let a = Advance::pending("TRY").await?;
+    a.ctx
+        .handle()
+        .guarded("UPDATE payment_transaction SET amount_kurus=2400, version+=1")
+        .run()
+        .await?;
+    a.confirm().await?;
+    assert!(a.link().await?.is_some());
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    Ok(a)
+}
+
+#[tokio::test]
+async fn a_lower_advance_closes_the_request_on_edit_retry_confirm_or_recovery() -> Result<()> {
+    for path in ["edit", "retry", "confirm", "pass"] {
+        let a = booked_part().await?;
+        a.ctx.handle().guarded("UPDATE sales_order SET prepayment_percent=20, version+=1;
+            CREATE payment_transaction:remaining SET provider='transfer',document_kind='order',document_id=$order,link='remaining',amount_kurus=1200,currency='TRY'")
+            .bind("order",&a.order).run().await?;
+        match path {
+            "edit" => engine::refresh_order(&a.ctx, &a.order).await?,
+            "retry" => {
+                a.confirm().await?;
+            }
+            "confirm" => {
+                engine::take_order(&a.ctx, &a.order, 2400, "TRY").await?;
+            }
+            _ => {
+                engine::paytr_ask(&a.ctx).await?;
+            }
+        }
+        assert_eq!(
+            orders::get(&a.ctx, &a.order).await?.row.state,
+            "confirmed",
+            "{path}"
+        );
+        assert_eq!(engine::opened(&a.ctx, "remaining").await?.state, "failed");
+        assert_eq!(a.invoice().await?.payments.len(), 1);
+    }
+    Ok(())
+}

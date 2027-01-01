@@ -23,6 +23,10 @@ pub(super) const KEPT: &str = "document_kind = 'order' AND document_id = $advanc
     AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)";
 
 pub(super) async fn received(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Result<i64> {
+    Ok(receipts(ctx, head, current).await?.0)
+}
+
+async fn receipts(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Result<(i64, Option<String>)> {
     let (open, companies) = super::bound(ctx.handle());
     #[derive(Deserialize, SurrealValue)]
     struct Part {
@@ -46,6 +50,7 @@ pub(super) async fn received(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Re
         .bind(("xl_companies", companies))
         .await?
         .take(0)?;
+    let mut receipt = None;
     let mut total = 0_i64;
     for part in parts {
         // The company session cannot read provider returns. Check that part
@@ -53,11 +58,31 @@ pub(super) async fn received(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Re
         if part.provider == "paytr" && settled(ctx.handle(), &part.id).await?.provider_returned {
             continue;
         }
+        receipt = Some(part.id);
         total = total
             .checked_add(part.amount)
             .ok_or_else(|| AppError::new("sales.amount_too_large"))?;
     }
-    Ok(total)
+    Ok((total, receipt))
+}
+
+pub(super) async fn reconsider(ctx: &Ctx, id: &str) -> Result<()> {
+    if ctx.is_read_only("sales")
+        || ctx.is_read_only("invoice")
+        || xlarge_module_sales::published::prepayments_due(ctx.handle(), vec![id.to_owned()])
+            .await?
+            .is_empty()
+    {
+        return Ok(());
+    }
+    let head = match xlarge_module_sales::published::order_prepay(ctx.handle(), id).await {
+        Err(err) if err.code == "sales.order_has_no_lines" => return Ok(()),
+        other => other?,
+    };
+    if head.state == "draft" && head.advance_minor.is_some_and(|n| n > 0) {
+        super::confirm_advance(ctx, &head, "").await?;
+    }
+    Ok(())
 }
 
 pub(super) fn covered(asked: i64, paid: i64) -> bool {
@@ -178,10 +203,11 @@ pub async fn refresh_order(ctx: &Ctx, order: &str) -> Result<()> {
     let Some(amount) = head.advance_minor.filter(|amount| *amount > 0) else {
         return Ok(());
     };
-    let amount = amount - received(ctx, &head, "").await?;
-    if amount <= 0 {
-        return Ok(());
+    let paid = received(ctx, &head, "").await?;
+    if covered(amount, paid) {
+        return reconsider(ctx, order).await;
     }
+    let amount = amount - paid;
     let Some(id) = order_payment(ctx, order, head.quote.as_deref()).await? else {
         return Ok(());
     };
@@ -260,12 +286,13 @@ async fn take_order_inner(
     let mut replacing = None;
     let amount_kurus = head.advance_minor.unwrap_or(amount_kurus);
     let amount_kurus = if head.advance_minor.is_some() && head.state == "draft" {
-        let paid = received(ctx, &head, "").await?;
+        let (paid, receipt) = receipts(ctx, &head, "").await?;
         if covered(amount_kurus, paid) {
-            amount_kurus
-        } else {
-            amount_kurus - paid
+            let id = receipt.ok_or_else(|| AppError::new("payment.stale"))?;
+            super::confirm_advance(ctx, &head, "").await?;
+            return super::load(ctx.handle(), &id).await;
         }
+        amount_kurus - paid
     } else {
         amount_kurus
     };
