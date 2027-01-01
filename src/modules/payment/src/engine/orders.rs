@@ -6,7 +6,7 @@ use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
-use super::rows::settled;
+use super::rows::{THROUGH_PAYMENT, settled};
 use super::{
     Attempt, CAN_FINISH, Document, READ_AND, begin_with_key, collect, finish, settle_the_order,
 };
@@ -25,7 +25,7 @@ pub(super) const LINKED: &str =
     "document_kind='order' AND document_id=$advance_id AND (invoice_payment!=NONE OR advance_due=false)
     AND (company ?? company:the)=type::record('company',$advance_company)";
 
-use xlarge_module_invoice::published::{ADVANCE_RECEIPTS, advance_bills};
+use xlarge_module_invoice::published::{ADVANCE_BILLS, ADVANCE_RECEIPTS};
 
 /// Once a part has a receipt, only its live balance counts. Before that,
 /// keep the part and show any competing receipt on its bill separately.
@@ -100,8 +100,7 @@ pub(super) async fn balance(
             "SELECT VALUE record::id(id) FROM payment_try WHERE returned_at != NONE
          AND payment.document_kind='order' AND payment.document_id=$order
          AND (payment.company ?? company:the)=type::record('company',$company)
-         AND {THROUGH_PAYMENT}",
-            THROUGH_PAYMENT = super::rows::THROUGH_PAYMENT
+         AND {THROUGH_PAYMENT}"
         ))
         .bind(("order", id.to_owned()))
         .bind(("company", company.to_owned()))
@@ -109,13 +108,12 @@ pub(super) async fn balance(
         .bind(("xl_companies", companies.clone()))
         .await?
         .take(0)?;
-    let bills = advance_bills();
     let mut response = ctx.handle().company_read().conn().query(format!(
         "LET $parts = (SELECT {PARTS} FROM payment_transaction WHERE {KEPT} {READ_AND}
             AND (provider != 'paytr' OR (provider_ref ?? record::id(id)) NOT IN $returned));
          LET $history = (SELECT record::id(id) AS key, invoice_payment FROM payment_transaction WHERE {LINKED} {READ_AND});
          LET $linked = $history.invoice_payment;
-         LET $advance_bills = ({bills});
+         LET $advance_bills = ({ADVANCE_BILLS});
          {UNWRITTEN}; {ADVANCE_RECEIPTS}; {BALANCE};
          RETURN {{ collected: $collected, parts: $parts, total: $total, uncertain: $uncertain, payment: $parts[0].key ?? $history[0].key }}"
     ))

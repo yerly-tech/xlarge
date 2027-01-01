@@ -446,10 +446,18 @@ async fn deduction_exists(handle: &Handle, down_id: &str) -> Result<bool> {
 
 /// The payment engine supplies eligible parts and all previously linked
 /// receipt ids. Restrict both the origin lookup and receipts to this order.
-pub fn advance_bills() -> String {
-    format!("SELECT VALUE id FROM invoice WHERE kind='down_payment' AND state='issued' AND currency=$advance_currency
-    AND sales_order=type::record('sales_order',$advance_id)
-    AND (company ?? company:the)=type::record('company',$advance_company) {READ_AND}")
+pub struct AdvanceBills;
+pub const ADVANCE_BILLS: AdvanceBills = AdvanceBills;
+
+impl std::fmt::Display for AdvanceBills {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            out,
+            "SELECT VALUE id FROM invoice WHERE kind='down_payment' AND state='issued'
+             AND currency=$advance_currency AND sales_order=type::record('sales_order',$advance_id)
+             AND (company ?? company:the)=type::record('company',$advance_company) {READ_AND}"
+        )
+    }
 }
 
 pub const ADVANCE_RECEIPTS: &str = "

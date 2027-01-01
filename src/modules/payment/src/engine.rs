@@ -1325,8 +1325,7 @@ async fn confirm_advance(
     seller_confirmed: bool,
 ) -> Result<()> {
     use orders::{BALANCE, KEPT, LINKED, PARTS, UNWRITTEN};
-    use xlarge_module_invoice::published::{ADVANCE_RECEIPTS, advance_bills};
-    let bills = advance_bills();
+    use xlarge_module_invoice::published::{ADVANCE_BILLS, ADVANCE_RECEIPTS};
     let asked = order.advance_minor.unwrap_or(0);
     if asked > 0 {
         let balance = orders::receipts(ctx, order, current).await?;
@@ -1345,7 +1344,7 @@ async fn confirm_advance(
                  AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)
                  RETURN {PARTS});
                  LET $linked = (SELECT VALUE invoice_payment FROM payment_transaction WHERE {LINKED} {READ_AND});
-                 LET $advance_bills = ({bills});
+                 LET $advance_bills = ({ADVANCE_BILLS});
                  {UNWRITTEN}; {ADVANCE_RECEIPTS}; {BALANCE}"
             ));
             xlarge_module_invoice::published::guard_advance_collections(write)
