@@ -194,7 +194,7 @@ quantities = [
   "quote_extra_page.position", "quote_extra_page.pages",
   "list_price.price",
   "sales_order.version", "sales_order.loyalty_discount",
-  "sales_order.prepayment_percent",
+  "sales_order.prepayment_percent", "sales_order.confirmed_advance",
   "sales_order_line.position", "sales_order_line.qty", "sales_order_line.unit_price",
   "sales_order_line.discount", "sales_order_line.vat_rate", "sales_order_line.version",
   "sales_payment_intent.accepted_version", "sales_payment_intent.amount_minor",
