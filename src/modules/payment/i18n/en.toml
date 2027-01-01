@@ -298,6 +298,7 @@
 "payment.refund.automatic" = "Take it back on a full refund, let the customer keep it on a partial refund"
 "payment.advance_progress" = "Advance requested {asked} {currency} · Received {paid} {currency} · Remaining {left} {currency}"
 "payment.advance_partial" = "Partial advance"
+"payment.late_refunded" = "Part of this payment was refunded. You cannot apply the rest to this order."
 "payment.field.advance" = "Order and advance"
 "payment.action.apply_late" = "Apply to order"
 "payment.advance_paid" = "This order is already paid or confirmed. Review the payment before returning it."

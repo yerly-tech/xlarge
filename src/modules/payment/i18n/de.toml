@@ -298,6 +298,7 @@
 "payment.refund.automatic" = "Bei voller Erstattung zurücknehmen, bei Teilerstattung beim Kunden lassen"
 "payment.advance_progress" = "Angeforderte Anzahlung {asked} {currency} · Erhalten {paid} {currency} · Offen {left} {currency}"
 "payment.advance_partial" = "Teilzahlung"
+"payment.late_refunded" = "Diese Zahlung wurde teilweise erstattet. Sie können den Restbetrag diesem Auftrag nicht zuordnen."
 "payment.field.advance" = "Auftrag und Anzahlung"
 "payment.action.apply_late" = "Auftrag zuordnen"
 "payment.advance_paid" = "Der Auftrag ist bereits bezahlt oder bestätigt. Prüfen Sie die Zahlung vor der Rückerstattung."

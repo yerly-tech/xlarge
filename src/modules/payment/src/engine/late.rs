@@ -56,6 +56,8 @@ pub(super) async fn find(
     let asked = head.advance_minor.unwrap_or(head.gross_minor);
     let refusal = if head.state == "cancelled" {
         Some("payment.order_cancelled")
+    } else if row.state == "partly_refunded" {
+        Some("payment.late_refunded")
     } else if head.state != "draft" || orders::covered(asked, paid) {
         Some("payment.advance_paid")
     } else if head.currency != row.currency {

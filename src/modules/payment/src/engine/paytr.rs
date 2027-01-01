@@ -1363,6 +1363,7 @@ impl LookRow {
                 "payment.ticket_unconfirmed"
                 | "payment.booth_unconfirmed"
                 | "payment.advance_paid"
+                | "payment.late_refunded"
                 | "payment.transfer_retired"
                 | "payment.charge_unknown"
                 | "payment.order_cancelled"

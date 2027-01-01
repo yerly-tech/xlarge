@@ -855,3 +855,15 @@ async fn a_portal_customer_cannot_read_another_orders_balance() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_partly_returned_late_card_has_no_dead_button() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    a.ctx.handle().guarded("CREATE payment_transaction:card SET provider='iyzico',document_kind='order',document_id=$closed,link='card',amount_kurus=2400,currency='TRY',state='partly_refunded',refunded_kurus=600,unrecorded='payment.iyzico_late'")
+     .bind("closed",format!("closed:{}:card",a.order)).run().await?;
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list[0].amount, d("18"));
+    assert_eq!(list[0].apply_id, None);
+    assert_eq!(list[0].why, "payment.late_refunded");
+    Ok(())
+}
