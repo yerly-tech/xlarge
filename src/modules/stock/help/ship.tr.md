@@ -25,3 +25,5 @@ Onaylanan bir satış siparişi için stok, raflardaki malı ayırır ve bir top
 - Çalışma alanının para birimindeki taslakta **Nakliye satırını ekle** ile taşıyıcı seçin. Ücret bir kez eklenir. Ücret kuralı yoksa liste fiyatı geçerlidir. Kurallar henüz ekrandan ayarlanamaz. İrsaliyede taşıyıcı, ağırlık, koli sayısı ve deneme amaçlı takip numarası görünür. Taşıyıcıya talep gitmez.
 
 Malın çıktığı tarihi girin. Bugün çıktıysa tarihi boş bırakabilirsiniz. Ay açık olmalı. Fatura tarihi değişmez. Daha sonra sayım yapıldıysa tekrar kaydetmeden önce bu hareketin sayıma yansıyıp yansımadığını kontrol edin.
+
+Başka bir sipariş için ayrılan ürünler toplama listesine alınmadı.

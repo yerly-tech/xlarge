@@ -643,7 +643,8 @@ pub(super) async fn serial_receipt(
                  WHERE {READ_IN})[0])
              .filter(|$line| $line != NONE);"
         ))
-        .bind("outputs", &rows).bind("check_count", check_count);
+        .bind("outputs", &rows)
+        .bind("check_count", check_count);
     for (key, value) in move_binds(handle, by, day)? {
         write = write.bind(key, value);
     }

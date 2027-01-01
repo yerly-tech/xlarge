@@ -533,3 +533,5 @@
 "stock.check_count" = "Die Inventur {count} wurde später abgeschlossen. Prüfen Sie, ob diese Bewegung von {sku} schon erfasst ist. Speichern Sie nur erneut, wenn der Bestand noch geändert werden muss."
 "stock.count_approval_day" = "Der Monat der Inventur ist abgeschlossen. Offene Differenzen werden am Tag der Freigabe gebucht."
 "stock.transfer_day" = "Umlagerungen gelten am Tag der Bewegung. Lassen Sie das Datum weg."
+"stock.partly_held" = "Für einen anderen Auftrag reservierte Waren fehlen auf der Kommissionierliste."
+"stock.all_held" = "Derzeit ist kein Versand möglich. Die vorhandene Ware ist für einen anderen Auftrag reserviert."

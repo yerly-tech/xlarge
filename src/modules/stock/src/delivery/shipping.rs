@@ -108,7 +108,6 @@ async fn ship(
     the_series(handle).await?;
     let period = series::period_now(handle, SERIES, ctx.timezone()).await?;
     let take = series::taking(SERIES, &period, "code")?;
-    let _one_at_a_time = series::hold(handle).await;
     let id = ids::new_id();
     let hired = crate::carriers::hired(handle, &order.id).await?;
     let (carrier_id, tracking) = if let Some(carrier) = &hired {
@@ -299,10 +298,15 @@ async fn ship_on(
     check_count: Option<bool>,
 ) -> Result<Delivery> {
     let handle = ctx.handle();
+    // Choose actual shelves and serials after the previous note commits.
+    let _turn = series::hold(handle).await;
     let order = order_named(handle, id).await?;
     let states = line_states(handle, &order).await?;
     let mut withheld = None;
-    let picks = pick_list(handle, &order, &states, day, &mut withheld).await?;
+    let (picks, limited) = pick_list(handle, &order, &states, day, &mut withheld).await?;
+    if picks.is_empty() && limited {
+        return Err(AppError::new("stock.all_held").on_field("order"));
+    }
     if order.state == "confirmed"
         && picks.is_empty()
         && let Some(reason) = withheld
@@ -324,6 +328,7 @@ async fn ship_line_on(
     check_count: Option<bool>,
 ) -> Result<Delivery> {
     let handle = ctx.handle();
+    let _turn = series::hold(handle).await;
     let order_id = order_of_line(handle, &input.line).await?;
     let order = order_named(handle, &order_id).await?;
     let line = order

@@ -181,7 +181,7 @@ fn delivery_status(states: &[LineState]) -> &'static str {
 /// writes. `company` is the sales order's company (spec 189). Another company's
 /// shelves are not this order's to promise, and a place with no warehouse
 /// reads as `company:the`.
-async fn free_of(
+pub(super) async fn free_of(
     handle: &Handle,
     product: &str,
     variant: Option<&str>,

@@ -525,3 +525,5 @@
 "stock.check_count" = "{count} sayımı daha sonra kapandı. {sku} için bu hareketin sayıma yansıyıp yansımadığını kontrol edin. Stok hâlâ değişecekse tekrar kaydedin."
 "stock.count_approval_day" = "Sayımın yapıldığı ay kapandı. Bekleyen farklar onaylandıkları gün kayda geçecek."
 "stock.transfer_day" = "Transferler yapıldıkları gün kayda geçer. Tarih girmeyin."
+"stock.partly_held" = "Başka bir sipariş için ayrılan ürünler toplama listesine alınmadı."
+"stock.all_held" = "Şu anda gönderebileceğiniz ürün yok. Eldeki ürünler başka bir sipariş için ayrıldı."

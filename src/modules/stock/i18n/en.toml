@@ -533,3 +533,5 @@
 "stock.check_count" = "Count {count} closed later. Check whether it already included this movement of {sku}. Submit again only if the stock still needs changing."
 "stock.count_approval_day" = "The month of the count is closed. Pending differences will be posted on the day of approval."
 "stock.transfer_day" = "Transfers use the day the goods move. Leave the date out."
+"stock.partly_held" = "The pick list leaves out goods held for another order."
+"stock.all_held" = "Nothing can ship now. The available goods are held for another order."

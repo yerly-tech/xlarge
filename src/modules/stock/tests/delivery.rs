@@ -36,6 +36,10 @@ fn d(text: &str) -> Decimal {
 /// A laboratory on 2 October 2026 with acid on its shelves in three batches —
 /// one expired — a sampling visit it sells as a service, and a customer.
 async fn ready() -> Result<World> {
+    with_lot_c("2026-09-01", "10").await
+}
+
+async fn with_lot_c(expiry: &str, units: &str) -> Result<World> {
     let db = Db::in_memory()
         .await?
         .with_clock(Clock::fixed("2026-10-02T09:00:00Z").expect("an instant"));
@@ -111,7 +115,7 @@ async fn ready() -> Result<World> {
     for (code, expires, qty) in [
         ("A", "2026-12-31", "5"),
         ("B", "2026-11-01", "3"),
-        ("C", "2026-09-01", "10"),
+        ("C", expiry, units),
     ] {
         xlarge_module_stock::actions::find_or_create_lot(
             &handle,
@@ -152,6 +156,10 @@ async fn ready() -> Result<World> {
 
 /// A confirmed order for six of acid and a visit.
 async fn an_order(world: &World, acid: &str) -> Result<Order> {
+    order_with(world, acid, "VISIT").await
+}
+
+async fn order_with(world: &World, acid: &str, extra: &str) -> Result<Order> {
     let order = orders::create(
         &world.ctx,
         NewOrder {
@@ -161,7 +169,7 @@ async fn an_order(world: &World, acid: &str) -> Result<Order> {
         },
     )
     .await?;
-    for (sku, qty) in [("ACID", acid), ("VISIT", "1")] {
+    for (sku, qty) in [("ACID", acid), (extra, "1")] {
         orders::add_line(
             &world.ctx,
             NewLine {
@@ -2768,5 +2776,131 @@ async fn goods_day_own_hold_survives_scrap() -> Result<()> {
             }),
         )
         .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_partial_hold() -> Result<()> {
+    let world = with_lot_c("2026-12-01", "2").await?;
+    let a = an_order(&world, "6").await?;
+    let b = an_order(&world, "8").await?;
+    reserve(&world, &a.row.id).await?;
+    let offer = reserve(&world, &b.row.id).await?;
+    assert!(offer.partly_held);
+    assert_eq!(offer.lines[0].reserved, d("4"));
+    assert_eq!(offer.picks.iter().map(|p| p.qty).sum::<Decimal>(), d("4"));
+    delivery::ship_order(&world.ctx, &b.row.id).await?;
+    let left = delivery::view(&world.handle, &b.row.id, "2026-10-02").await?;
+    assert_eq!(left.lines[0].to_ship, d("4"));
+    assert!(left.all_held);
+    assert!(!left.shippable);
+    delivery::ship_order(&world.ctx, &a.row.id).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_two_shippers() -> Result<()> {
+    let world = with_lot_c("2026-12-01", "2").await?;
+    xlarge_module_stock::actions::add_location(
+        &world.handle,
+        NewLocation {
+            code: "FAR".into(),
+            name: "Far".into(),
+            kind: "internal".into(),
+            issues_to_work: false,
+            parent: Some("STOCK".into()),
+        },
+    )
+    .await?;
+    xlarge_module_stock::actions::move_stock(
+        &world.handle,
+        &world.keeper,
+        "transfer",
+        Moving {
+            sku: "ACID".into(),
+            lot: Some("B".into()),
+            from: "STOCK".into(),
+            to: "FAR".into(),
+            qty: d("3"),
+            unit: None,
+            value: None,
+            reference: None,
+        },
+        "2026-10-02",
+    )
+    .await?;
+
+    let a = an_order(&world, "6").await?;
+    let b = an_order(&world, "8").await?;
+    reserve(&world, &a.row.id).await?;
+    reserve(&world, &b.row.id).await?;
+    let (one, two) = tokio::join!(
+        delivery::ship_order(&world.ctx, &a.row.id),
+        delivery::ship_order(&world.ctx, &b.row.id)
+    );
+    one?;
+    two?;
+    for (id, qty) in [(&a.row.id, "6"), (&b.row.id, "4")] {
+        assert_eq!(
+            delivery::view(&world.handle, id, "2026-10-02").await?.lines[0].shipped,
+            d(qty)
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_all_held_still_sends_serial() -> Result<()> {
+    use xlarge_module_stock::{actions, model::KeepingBySerial};
+    let world = with_lot_c("2026-12-01", "2").await?;
+    let a = an_order(&world, "10").await?;
+    reserve(&world, &a.row.id).await?;
+    xlarge_module_products::actions::create(
+        &world.handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "PUMP".into(),
+            name: "Pump".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: Some("stocked".into()),
+        },
+    )
+    .await?;
+    actions::keep_by_serial(
+        &world.handle,
+        KeepingBySerial {
+            sku: "PUMP".into(),
+            serials: true,
+        },
+    )
+    .await?;
+    actions::receive_with_serials(
+        &world.handle,
+        &world.keeper,
+        Moving {
+            sku: "PUMP".into(),
+            from: "SUPPLIER".into(),
+            to: "STOCK".into(),
+            qty: d("1"),
+            unit: None,
+            lot: None,
+            value: None,
+            reference: None,
+        },
+        Some("S1".into()),
+        "2026-10-02",
+        None,
+    )
+    .await?;
+    let b = order_with(&world, "8", "PUMP").await?;
+    let view = reserve(&world, &b.row.id).await?;
+    assert_eq!(view.picks.len(), 1);
+    assert_eq!(view.picks[0].lot.as_deref(), Some("S1"));
+    delivery::ship_order(&world.ctx, &b.row.id).await?;
+    let left = delivery::view(&world.handle, &b.row.id, "2026-10-02").await?;
+    assert_eq!(left.lines[1].shipped, d("1"));
+    assert!(left.all_held);
+    assert!(!left.shippable);
     Ok(())
 }

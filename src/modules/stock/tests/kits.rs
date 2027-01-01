@@ -399,3 +399,26 @@ async fn a_kit_ships_every_component_when_the_shelf_holds_fewer_of_one() -> Resu
     assert_eq!(shipped, [("BOLT", d("6")), ("NUT", d("3"))]);
     Ok(())
 }
+
+#[tokio::test]
+async fn goods_day_kit_hold() -> Result<()> {
+    let world = ready().await?;
+    onto_shelf(&world, "BOLT", "6").await?;
+    onto_shelf(&world, "NUT", "10").await?;
+    let a = sell(&world, "2").await?;
+    let b = sell(&world, "3").await?;
+    delivery::reserve_order(&world.handle, &a.row.id, "2026-10-02").await?;
+    let view = delivery::reserve_order(&world.handle, &b.row.id, "2026-10-02").await?;
+    assert_eq!(view.lines[0].reserved, d("1"));
+    assert_eq!(
+        view.picks
+            .iter()
+            .filter(|p| p.sku == "BOLT")
+            .map(|p| p.qty)
+            .sum::<Decimal>(),
+        d("2")
+    );
+    delivery::ship_order(&world.ctx, &b.row.id).await?;
+    delivery::ship_order(&world.ctx, &a.row.id).await?;
+    Ok(())
+}
