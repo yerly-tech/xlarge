@@ -904,7 +904,19 @@ DEFINE EVENT OVERWRITE posting_wait_resolved ON TABLE posting_wait
     THEN {
         LET $key = string::concat('accounting.wait:', record::id($before.company), ':', $before.document);
         UPDATE notification SET read_at = read_at ?? time::now(), rule = NONE
-            WHERE rule = $key AND (company = NONE OR company = record::id($before.company));
+            WHERE rule = $key AND params.waits = NONE AND (company = NONE OR company = record::id($before.company));
+        LET $prefix = string::concat('accounting.wait:',record::id($before.company),':');
+        FOR $notice IN (SELECT id, params FROM notification
+            WHERE rule != NONE AND string::starts_with(rule,$prefix)
+              AND (company = NONE OR company = record::id($before.company))
+              AND params.waits.document CONTAINS $before.document) {
+            LET $left = array::filter($notice.params.waits, |$w| $w.document != $before.document);
+            IF array::len($left) = 0 {
+                UPDATE $notice.id SET read_at = read_at ?? time::now(), rule = NONE;
+            } ELSE {
+                UPDATE $notice.id SET params.waits = $left, params.items = array::join($left.label, ', ');
+            };
+        };
     };
 
 -- recompute

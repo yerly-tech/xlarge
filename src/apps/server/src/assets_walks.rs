@@ -221,7 +221,13 @@ async fn year_turn_closed_depreciation_stays_in_the_check() {
         assert_eq!(check["errors"], 1);
     }
 
-    let mut notices=handle.conn().query("SELECT VALUE role FROM notification WHERE code='accounting.alert.findings' ORDER BY role").await.expect("notices");
+    let mut notices = handle
+        .conn()
+        .query(
+            "SELECT VALUE role FROM notification WHERE code='accounting.alert.waits' ORDER BY role",
+        )
+        .await
+        .expect("notices");
     let roles: Vec<String> = notices.take(0).expect("roles");
     assert_eq!(roles, ["accountant", "owner"]);
     handle
@@ -234,7 +240,13 @@ async fn year_turn_closed_depreciation_stays_in_the_check() {
     for _ in 0..2 {
         call(&server, &owner, "accounting.check", json!({})).await;
     }
-    let mut notices=handle.conn().query("SELECT VALUE role FROM notification WHERE code='accounting.alert.findings' ORDER BY role").await.expect("changed waits");
+    let mut notices = handle
+        .conn()
+        .query(
+            "SELECT VALUE role FROM notification WHERE code='accounting.alert.waits' ORDER BY role",
+        )
+        .await
+        .expect("changed waits");
     assert_eq!(
         notices.take::<Vec<String>>(0).expect("roles"),
         ["accountant", "accountant", "owner", "owner"]
@@ -248,10 +260,56 @@ async fn year_turn_closed_depreciation_stays_in_the_check() {
     .await;
     let posted = call(&server, &owner, "assets.depreciate", json!({})).await;
     assert_eq!(posted["posted"], 1);
-    let mut unread=handle.conn().query("SELECT VALUE role FROM notification WHERE code='accounting.alert.findings' AND read_at=NONE").await.expect("bell");
+    let mut unread=handle.conn().query("SELECT VALUE role FROM notification WHERE code='accounting.alert.waits' AND read_at=NONE").await.expect("bell");
     assert!(unread.take::<Vec<String>>(0).expect("roles").is_empty());
     call(&server, &owner, "events.drain", json!({})).await;
     call(&server, &owner, "accounting.post", json!({})).await;
     let findings = call(&server, &owner, "accounting.findings", json!({})).await;
     assert_eq!(findings["rows"], json!([]));
+}
+
+#[tokio::test]
+async fn year_turn_waits_share_a_notice_until_edited() {
+    let server = ready().await;
+    server
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2027-01-10T09:00:00Z").expect("fixed"));
+    for module in ["assets", "accounting"] {
+        entitlement::grant(&server.db, server.tenant.as_str(), module, None, None)
+            .await
+            .expect("grant");
+    }
+    let owner = server.owner().await;
+    let mut assets = vec![];
+    for code in ["DESK", "CHAIR"] {
+        assets.push(call(&server,&owner,"assets.create",json!({"code":code,"name":"Office","category":"computers","acquiredOn":"2026-11-01","cost":"100","lifeMonths":2})).await);
+    }
+    call(
+        &server,
+        &owner,
+        "accounting.close_period",
+        json!({"id":"2026-12"}),
+    )
+    .await;
+    call(&server, &owner, "assets.depreciate", json!({})).await;
+    let handle = server.db.tenant(&server.tenant).await.expect("workspace");
+    for remaining in [2, 1, 0] {
+        let checked = call(&server, &owner, "accounting.check", json!({})).await;
+        assert_eq!(checked["errors"], remaining);
+        let mut notices=handle.conn().query("SELECT VALUE params.items FROM notification WHERE role='owner' AND read_at=NONE AND link='screen:accounting.findings'").await.expect("alerts");
+        let items: Vec<Option<String>> = notices.take(0).expect("items");
+        assert_eq!(items.len(), usize::from(remaining > 0), "{items:?}");
+        if let Some(asset) = assets.pop() {
+            let line = items[0].as_deref().expect("names");
+            assert!(line.contains("DESK (2026-12)"));
+            assert_eq!(line.contains("CHAIR (2026-12)"), remaining == 2);
+            call(
+                &server,
+                &owner,
+                "assets.update",
+                json!({"id":asset["id"],"version":asset["version"],"firstMonth":"2027-01"}),
+            )
+            .await;
+        }
+    }
 }

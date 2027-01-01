@@ -499,3 +499,4 @@
 "accounting.field.first_month" = "Erster Monat des Geschäftsjahres"
 "accounting.bad_first_month" = "Wählen Sie einen Monat von 01 bis 12."
 "accounting.field.carry_difference" = "Eröffnung abzüglich Vortagssaldo"
+"accounting.alert.waits" = "Ausstehende Abschreibungen für geschlossene Monate: {items}"
