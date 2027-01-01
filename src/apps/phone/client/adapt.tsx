@@ -47,7 +47,15 @@ function table(component: Json, width: number): Json {
   // The renderer's own "more" asks for the first page again: it does not read
   // where `/_more` says the list stopped. The shell does, so it pages.
   const { listAction: _action, listInput: _input, ...rest } = component;
-  return width < NARROW && !Array.isArray(rest["buttons"]) ? twoLines(rest) : rest;
+  // Drop incomplete actions before the catalog checks the whole table.
+  if (Array.isArray(rest["buttons"])) {
+    const buttons = rest["buttons"].filter((button) =>
+      isObject(button) && typeof button["action"] === "string" && typeof button["label"] === "string" &&
+      typeof button["field"] === "string" && isObject(button["input"]),
+    );
+    return { ...rest, buttons };
+  }
+  return width < NARROW ? twoLines(rest) : rest;
 }
 
 /** A card keeps its heading and its state on one line that does not wrap, and a
@@ -217,14 +225,6 @@ const detailNeeds =
     return 200 + longest;
   };
 
-function hasRowButtons(props: A2uiComponentProps): boolean {
-  const buttons = props.bridge.prop("buttons")();
-  return Array.isArray(buttons) && buttons.some((button) =>
-    isObject(button) && typeof button["action"] === "string" && typeof button["label"] === "string" &&
-    typeof button["field"] === "string",
-  );
-}
-
 function hasRows(props: A2uiComponentProps): boolean {
   const rows = unwrapBinding(props.bridge.prop("rows")());
   return Array.isArray(rows) && rows.length > 0;
@@ -261,7 +261,7 @@ export function reachable(registry: ComponentRegistry, words: PartWords): Compon
   const table = registry.resolve(CATALOG_ID, "Table");
   if (table !== undefined) {
     registry.register(CATALOG_ID, "Table", (props) => (
-      <If when={hasRowButtons(props) || (windowSize().width < NARROW && onlyRows(props))} else={
+      <If when={Array.isArray(props.bridge.prop("buttons")()) || (windowSize().width < NARROW && onlyRows(props))} else={
         <View>
           {table(props)}
           <If when={!words.pending(props.node.componentId) && !hasRows(props)}>
