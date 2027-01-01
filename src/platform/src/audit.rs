@@ -667,11 +667,10 @@ pub async fn changes_for(
     }
     // IN uses only the kind half of audit_subject. Send one equality per
     // id in a single request so the planner can use both halves each time.
-    let mut query = handle.conn().query(format!("{NEXT_ID} {BY_SUBJECT}"));
-    for _ in 1..ids.len() {
-        query = query.query(format!("{NEXT_ID} {BY_SUBJECT}"));
-    }
-    let mut response = query
+    let each = format!("{NEXT_ID} {BY_SUBJECT};\n").repeat(ids.len());
+    let mut response = handle
+        .conn()
+        .query(each)
         .bind(("i", -1))
         .bind(("ids", ids.to_vec()))
         .bind(("kind", kind.to_owned()))
