@@ -143,8 +143,14 @@ fn statement(books: &str) -> String {
              LET $cost = type::record('stock_cost',
                  IF record::id($share_company) = 'the' THEN $cost_key
                  ELSE $cost_key + ':' + record::id($share_company) END);
-             LET $on_hand = $cost.qty ?? 0dec;
-             LET $worth = $cost.value ?? 0dec;
+             -- The goods may have sold out since the bill's day.
+             LET $prior = (SELECT * FROM stock_move_cost
+                 WHERE product = $product AND variant = $variant AND company = $share_company
+                   AND (moved_on = NONE OR moved_on <= $value_share_day){READ_AND}
+                 ORDER BY moved_on DESC, at DESC, move DESC LIMIT 1)[0];
+             LET $on_hand = $prior.on_hand_qty ?? 0dec;
+             LET $worth = IF $cost.last_day <= $value_share_day THEN $cost.value ?? 0dec
+                          ELSE $prior.on_hand_value ?? 0dec END;
              LET $share = type::decimal($row.share);
              -- What the shelf carries: nothing when it is empty, and a share
              -- below nought only down to nought.

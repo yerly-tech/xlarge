@@ -857,6 +857,29 @@ async fn goods_day_build_carries_the_revised_materials() -> Result<()> {
         )
         .run()
         .await?;
+    let moves = production_moves(
+        h,
+        &world.keeper,
+        "2026-09-06",
+        "the",
+        vec![line("BASE")],
+        vec![line("ACID")],
+        Production::Build { expires_on: None },
+    )
+    .await?;
+    moves
+        .lay
+        .append_to(
+            moves
+                .take
+                .append_to(h.guarded("LET $output_values = ['100']")),
+        )
+        .run()
+        .await?;
     receive("2026-09-03", "200").await?;
-    super::rules::conserved(h, "2026-09-05", 300, 0, 0).await
+    super::rules::conserved(h, "2026-09-05", 300, 0, 0).await?;
+    super::rules::conserved(h, "2026-09-06", 300, 0, 0).await?;
+    // Replaying both builds again must not apply the first delta twice.
+    receive("2026-09-04", "150").await?;
+    super::rules::conserved(h, "2026-09-06", 450, 0, 0).await
 }

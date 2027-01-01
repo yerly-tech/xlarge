@@ -874,10 +874,10 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
                     last_day = $new.moved_on, unvalued = $prior.unvalued ?? 0dec;
                 CREATE type::record('stock_rebuild', $balance);
             };
-            LET $events = array::concat(IF $new.charge = true THEN [] ELSE [$new] END,
-                $later, $charges.filter(|$e| $e.moved_on > $new.moved_on));
-            array::sort($events.map(|$e| [$e.moved_on, $e.at, $e.id, $e]))
-                .map(|$item| $item[3]);
+            -- Database ordering has no array function's output size limit.
+            LET $incoming = IF $new.charge = true THEN [] ELSE [$new] END;
+            LET $extra = SELECT * FROM $charges WHERE moved_on > $new.moved_on;
+            SELECT * FROM $incoming, $later, $extra ORDER BY moved_on, at, id;
         } ELSE [$new] END;
         FOR $m IN $ordered {
             IF $replay AND fn::books_closed($m.moved_on) {

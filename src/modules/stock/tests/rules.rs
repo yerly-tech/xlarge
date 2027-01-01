@@ -4187,6 +4187,19 @@ async fn goods_day_receipt_scale() -> Result<()> {
         }
         times.sort();
         eprintln!("{size} additional movements: median {:?}", times[2]);
+        if size != 0 {
+            let start = std::time::Instant::now();
+            actions::move_stock(
+                &handle,
+                &who,
+                "receipt",
+                moving("ACID-1", "SUPPLIER", "STOCK", "1"),
+                "2026-09-17",
+            )
+            .await?;
+            eprintln!("receipt before {size} movements: {:?}", start.elapsed());
+            conserved(&handle, TODAY, 0, 0, 0).await?;
+        }
     }
     Ok(())
 }
@@ -4438,4 +4451,21 @@ async fn goods_day_upgrade_charge_sets_the_watermark() -> Result<()> {
     priced(&h, &who, "2026-12-03", 200).await?;
     conserved(&h, "2026-12-03", 300, 0, 0).await?;
     conserved(&h, "2026-12-05", 320, 0, 0).await
+}
+
+#[tokio::test]
+async fn goods_day_bill_reaches_goods_that_have_since_sold_out() -> Result<()> {
+    let (_db, h, who) = ready().await?;
+    priced(&h, &who, "2026-12-01", 100).await?;
+    actions::move_stock(
+        &h,
+        &who,
+        "scrap",
+        moving("ACID-1", "STOCK", "SCRAP", "10"),
+        "2026-12-05",
+    )
+    .await?;
+    bill_charge(&h, &who, "2026-12-03").await?;
+    conserved(&h, "2026-12-03", 120, 0, 0).await?;
+    conserved(&h, "2026-12-05", 120, 120, 0).await
 }

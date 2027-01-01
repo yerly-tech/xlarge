@@ -305,22 +305,14 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
     let places =
         xlarge_platform::money::base_places(ctx, xlarge_module_sales::published::places_of).await?;
     let shares = allocate(now.amount, &weights)?;
-    // One added value per product, in minor currency units, and the lines as they will read.
-    let mut per_product: BTreeMap<String, i64> = BTreeMap::new();
-    let mut lines = Vec::new();
-    for (line, share) in now.lines.iter().zip(shares.iter()) {
-        *per_product.entry(line.product.clone()).or_default() += share;
-        lines.push(serde_json::json!({ "id": line.id, "amount": share }));
-    }
-    let products: Vec<serde_json::Value> = per_product
+    // Update every allocation before replaying a product, once per product.
+    let products: std::collections::BTreeSet<_> =
+        now.lines.iter().map(|line| line.product.clone()).collect();
+    let lines: Vec<_> = now
+        .lines
         .iter()
-        .map(|(product, kurus)| {
-            serde_json::json!({
-                "product": product,
-                "company": now.company.clone(),
-                "delta": Decimal::new(*kurus, places).to_string(),
-            })
-        })
+        .zip(shares)
+        .map(|(line, share)| serde_json::json!({ "id": line.id, "amount": share }))
         .collect();
     let total = Decimal::new(now.amount, places);
     let books_day = now.day.clone();
@@ -338,9 +330,9 @@ pub async fn post(ctx: &Ctx, input: At) -> Result<Landed> {
              WHERE {READ_IN};
              LET $charge_day = $books_day;
              LET $variant = NONE;
-             FOR $row IN $products {{
-                 LET $move_company = type::record('company', $row.company);
-                 LET $product = type::record('product', $row.product);
+             LET $move_company = type::record('company', $books_company);
+             FOR $sku_id IN $products {{
+                 LET $product = type::record('product', $sku_id);
                  {charge}
              }};
              LET $books_document = 'stock_landed_cost:' + $id;
