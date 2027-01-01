@@ -76,6 +76,17 @@ function card(component: Json): readonly Json[] {
 
 function laidOut(component: unknown, width: number): readonly unknown[] {
   if (!isObject(component)) return [component];
+  // The renderer understands data bindings, but the saved filter also
+  // names the company to send when the person asks again.
+  const fallback = component["default"];
+  if (component["component"] === "Field" && isObject(fallback)) {
+    if (typeof fallback["saved"] === "string" && typeof fallback["company"] === "string") {
+      return [{ ...component, default: { "@path": fallback["saved"] }, savedCompany: fallback["company"] }];
+    }
+    if (typeof fallback["yearStartOf"] === "string" && typeof fallback["path"] === "string") {
+      return [{ ...component, default: { "@path": fallback["path"] } }];
+    }
+  }
   if (component["component"] === "Card" && width < NARROW) return card(component);
   return [table(component, width)];
 }

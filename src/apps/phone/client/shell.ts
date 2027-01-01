@@ -23,6 +23,7 @@ import { MORE, isObject, type Json, type Refusal } from "./protocol";
 import { answeredBy, typingClock, type Began, type Sending } from "./sending";
 import type { Taken, Unresolved } from "./unresolved";
 import { language, say, sayOf, tell, type Dictionary, type Word } from "./words";
+import { listAnswer, listKey } from "../../web/src/list-answer";
 import { readTyped } from "../../web/src/figures";
 // The web client's own rule of when a write is the same one sent again.
 import { attemptOf, intentSlot, isMade, payloadOf, type Outcome } from "../../web/src/write-key";
@@ -127,7 +128,7 @@ function listWithMore(surface: SurfaceSignalStore, more: unknown): string | unde
     if (component.type !== "Table") continue;
     const rows = component.properties["rows"];
     const path = isObject(rows) ? rows["@path"] : undefined;
-    const key = typeof path === "string" ? path.replace(/^\//, "") : "";
+    const key = typeof path === "string" ? listKey(path) : "";
     if (isObject(more[key])) found = key;
   }
   return found;
@@ -302,7 +303,7 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
         const rows = surface.surface.components.get(id)?.properties["rows"];
         const path = isObject(rows) ? rows["@path"] : undefined;
         if (typeof path !== "string") return false;
-        const key = path.replace(/^\//, "");
+        const key = listKey(path);
         const more = rest();
         return looking()?.key === key || (isObject(more) && isObject(more[key]));
       },
@@ -607,12 +608,12 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
   }
 
   /** Rows a list was asked for, and where they stop, put where it reads them. */
-  function settle(page: Page, key: string, rows: readonly unknown[], rest: Json | null): void {
+  function settle(page: Page, key: string, record: Json, rest: Json | null, append = false): void {
     const model = page.surface.surface.dataModel;
     const left = { ...((model.get(`/${MORE}`) as Json | undefined) ?? {}) } as Record<string, unknown>;
     if (rest === null) delete left[key];
     else left[key] = rest;
-    page.surface.setData(`/${key}`, rows);
+    page.surface.setData(`/${key}`, listAnswer(model.get(`/${key}`), record, append));
     page.surface.setData(`/${MORE}`, left);
   }
 
@@ -719,7 +720,7 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
     const record = await findRows(page, key, name, input, retry, () => mine === page.searchTurn);
     if (record === null || mine !== page.searchTurn) return;
     notice.set(null);
-    settle(page, key, rowsOf(record), restOf(name, input, record));
+    settle(page, key, record, restOf(name, input, record));
   }
 
   async function more(): Promise<void> {
@@ -743,13 +744,13 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       );
       // A search that replaced the rows meanwhile has its own next page.
       if (record === null || (model.get(`/${MORE}`) as Json | undefined)?.[key] !== next) return;
-      const have = model.get(`/${key}`);
       notice.set(null);
       settle(
         page,
         key,
-        [...(Array.isArray(have) ? have : []), ...rowsOf(record)],
+        record,
         restOf(name, input, record),
+        true,
       );
     } finally {
       page.paging = false;
@@ -960,7 +961,17 @@ export function createShell(door: Door, unresolved: Unresolved): Shell {
       const rows = table.properties["rows"];
       const path = isObject(rows) ? rows["@path"] : undefined;
       if (typeof path === "string") {
-        await search(page, path.replace(/^\//, ""), name, context);
+        const input = { ...context };
+        const model = page.surface.surface.dataModel;
+        for (const part of page.surface.surface.components.values()) {
+          const { savedCompany, field, default: fallback } = part.properties;
+          if (typeof savedCompany !== "string" || typeof field !== "string" || !isObject(fallback)) continue;
+          const saved = fallback["@path"];
+          if (typeof saved !== "string" || !saved.startsWith(`/${listKey(path)}/`)) continue;
+          input["company"] = model.get(savedCompany);
+          if (input[field] === model.get(saved)) delete input[field];
+        }
+        await search(page, listKey(path), name, input);
         // What narrows a list stays beside it.
         return false;
       }
