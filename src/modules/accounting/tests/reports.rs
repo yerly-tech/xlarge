@@ -1087,3 +1087,14 @@ async fn year_turn_show_is_read_only_and_an_edit_belongs_to_the_requested_compan
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_a_reversed_later_part_cannot_complete_an_opening() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    turn(ctx, "2025-12-31", "100", "500", "50", "ordinary").await?;
+    turn(ctx, "2026-01-02", "100", "500", "20", "opening").await?;
+    let later = turn(ctx, "2026-01-05", "100", "500", "30", "opening").await?;
+    undo_turn(ctx, later, "2026-01-06").await?;
+    check_turn(ctx, "2026-01-03", "50", "0", "0", true).await
+}

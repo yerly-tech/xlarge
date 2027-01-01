@@ -512,7 +512,11 @@ async fn opening_continues(handle: &Handle, entry: &Entry, at: &str) -> Result<b
             "SELECT VALUE number FROM journal_entry
              WHERE {READ_IN} AND (company ?? company:the) = type::record('company', $company)
                AND (ledger ?? 'VUK') = $ledger AND period = $month AND day > $at
-               AND year_end = 'opening' AND reverses = NONE LIMIT 1"
+               AND year_end = 'opening' AND reverses = NONE
+               AND id NOT IN (SELECT VALUE reverses FROM journal_entry
+                   WHERE {READ_IN} AND (company ?? company:the) = type::record('company', $company)
+                     AND (ledger ?? 'VUK') = $ledger AND reverses != NONE)
+             LIMIT 1"
         ))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
