@@ -3,7 +3,7 @@ id = "approvals.decide"
 module = "approvals"
 lang = "en"
 title = "Approving, and handing it over"
-screens = ["approvals.waiting", "approvals.decide_form", "approvals.delegations"]
+screens = ["approvals.waiting", "approvals.request", "approvals.decide_form", "approvals.delegations"]
 asks = ["where do I sign off pending requests", "on holiday, who approves for me", "turn down an order waiting for my OK"]
 +++
 Some work waits for somebody else's yes: an order above an amount, a stocktake difference. The **Approvals** screen shows what is waiting for your decision.
@@ -11,12 +11,12 @@ Some work waits for somebody else's yes: an order above an amount, a stocktake d
 ## How to do it
 1. Open **Approvals** in the **Daily work** group of the menu.
 2. The list shows **What** is asked, who it was **Asked by** and the role it **Needs**. Open a row.
-3. Approve or reject it in **Decision** and press **Decide**.
+3. On the request card, enter a reason if you wish, choose **Withdraw** for your own request or **Reject** for another request, then confirm. To approve, open **Decide** from the list and select the request and **Approve**.
 4. Going on leave? On **Delegations**, **Lend my approval authority** gives your authority to somebody else for chosen days; **End now** ends it early.
 
 ## Good to know
-- You cannot decide your own direct request. If your action starts an automatic request, the card shows who can decide it. Each step needs a different person. You may decide only if everyone else who could take this step is needed for a later step or nobody else qualifies. The decision history records this exception. Writing a rule or approving a script does not prevent you from deciding a request someone else triggered.
-- You can withdraw your own request. You can reject an automatic request you started or any request where you qualify for a remaining step. If someone leaves, the card shows which role another person needs to continue.
+- You cannot approve your own direct request. If your action starts an automatic request, the card shows who can decide it. Each step needs a different person. You may decide only if everyone else who could take this step is needed for a later step or nobody else qualifies. The decision history records this exception. Writing a rule or approving a script does not prevent you from deciding a request someone else triggered.
+- You can reject a pending request if you started it, signed an earlier step or qualify for any remaining step. If someone leaves, the card shows which role another person needs to continue.
 - If an approved action needs another approval, the same exception applies to everyone who requested or approved it earlier. Only active, unlocked accounts with access to the app in this company count. A visit without a session appears as “A visitor of the website”.
 - A job that nobody started appears as “Automatic request”. For rules and script subscriptions saved before the upgrade, the original requester is unknown.
 - From which amount a yes is needed is set by the owner on **Approval tiers**. A tier may also name any write of the build as its subject, and take its first step from a **rule table**.

@@ -527,6 +527,7 @@
 "approvals.title.waiting" = "Warten auf Ihre Entscheidung"
 "approvals.title.decide" = "Entscheiden"
 "approvals.action.open_inbox" = "Freigaben öffnen"
+"approvals.action.withdraw" = "Zurückziehen"
 "approvals.action.decide" = "Entscheiden"
 "approvals.field.subject" = "Was"
 "approvals.field.requested_by" = "Angefragt von"

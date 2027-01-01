@@ -3,7 +3,7 @@ id = "approvals.decide"
 module = "approvals"
 lang = "de"
 title = "Freigeben, und vertreten lassen"
-screens = ["approvals.waiting", "approvals.decide_form", "approvals.delegations"]
+screens = ["approvals.waiting", "approvals.request", "approvals.decide_form", "approvals.delegations"]
 asks = ["wo genehmige ich offene Anträge", "Urlaubsvertretung für Genehmigungen einrichten", "warum kann ich meinen eigenen Antrag nicht genehmigen"]
 +++
 Manche Arbeit wartet auf das Ja eines anderen: ein Auftrag über einem Betrag, eine Inventurdifferenz. Der Bildschirm **Freigaben** zeigt, was auf Ihre Entscheidung wartet.
@@ -11,12 +11,12 @@ Manche Arbeit wartet auf das Ja eines anderen: ein Auftrag über einem Betrag, e
 ## So geht es
 1. Öffnen Sie **Freigaben** in der Gruppe **Tagesgeschäft**.
 2. Die Liste zeigt **Was** angefragt ist, **Angefragt von** wem und welche Rolle es **Benötigt**. Öffnen Sie eine Zeile.
-3. Geben Sie unter **Entscheidung** frei oder lehnen Sie ab und drücken Sie **Entscheiden**.
+3. Auf der Karte können Sie einen Grund angeben. Wählen Sie für Ihren eigenen Antrag **Zurückziehen**, sonst **Ablehnen**, und bestätigen Sie. Zur Freigabe öffnen Sie in der Liste **Entscheiden**, wählen den Antrag und dann **Freigeben**.
 4. Gehen Sie in Urlaub? Unter **Vertretungen** überträgt **Meine Freigabebefugnis übertragen** Ihre Befugnis für gewählte Tage; **Jetzt beenden** beendet sie früher.
 
 ## Gut zu wissen
-- Über Ihren eigenen Antrag können Sie nicht entscheiden. Löst Ihre Aktion eine automatische Anfrage aus, zeigt die Karte, wer entscheiden kann. Jeder Schritt braucht eine andere Person. Sie dürfen nur entscheiden, wenn sonst niemand infrage kommt oder alle anderen für spätere Schritte gebraucht werden. Diese Ausnahme wird im Verlauf vermerkt. Wer eine Regel erstellt oder ein Skript freigegeben hat, darf über Anfragen entscheiden, die andere ausgelöst haben.
-- Sie können Ihren eigenen Antrag zurückziehen. Sie können einen automatisch ausgelösten Antrag ablehnen, wenn Sie ihn ausgelöst haben oder einen der offenen Schritte übernehmen könnten. Scheidet jemand aus, zeigt die Karte, welche Rolle eine weitere Person braucht.
+- Ihren eigenen Antrag können Sie nicht selbst genehmigen. Löst Ihre Aktion eine automatische Anfrage aus, zeigt die Karte, wer entscheiden kann. Jeder Schritt braucht eine andere Person. Sie dürfen nur entscheiden, wenn sonst niemand infrage kommt oder alle anderen für spätere Schritte gebraucht werden. Diese Ausnahme wird im Verlauf vermerkt. Wer eine Regel erstellt oder ein Skript freigegeben hat, darf über Anfragen entscheiden, die andere ausgelöst haben.
+- Sie können einen offenen Antrag ablehnen, wenn Sie ihn ausgelöst haben, einen früheren Schritt freigegeben haben oder einen der offenen Schritte übernehmen könnten. Scheidet jemand aus, zeigt die Karte, welche Rolle eine weitere Person braucht.
 - Wenn eine freigegebene Aktion eine weitere Freigabe braucht, gilt dieselbe Ausnahme für alle, die sie zuvor beantragt oder genehmigt haben. Nur aktive, nicht gesperrte Konten mit Zugriff auf die App in diesem Unternehmen zählen. Ein Besuch ohne Anmeldung erscheint als „Ein Besucher der Website“.
 - Ein Auftrag, den niemand angestoßen hat, erscheint als „Automatische Anfrage“. Bei Regeln und Skriptabonnements aus der Zeit vor dem Update ist unbekannt, wer sie angefordert hat.
 - Ab welchem Betrag eine Freigabe nötig ist, legt der Inhaber unter **Freigabestufen** fest. Eine Stufe kann auch jede Schreibaktion des Builds als Gegenstand nennen und ihren ersten Schritt aus einer **Regeltabelle** lesen.

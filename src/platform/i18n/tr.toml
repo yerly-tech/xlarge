@@ -524,6 +524,7 @@
 "approvals.title.waiting" = "Kararınızı bekleyenler"
 "approvals.title.decide" = "Karar ver"
 "approvals.action.open_inbox" = "Onayları aç"
+"approvals.action.withdraw" = "Geri çek"
 "approvals.action.decide" = "Karar ver"
 "approvals.field.subject" = "Konu"
 "approvals.field.requested_by" = "İsteyen"

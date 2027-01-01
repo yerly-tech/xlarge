@@ -2085,6 +2085,8 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             let who = person(choices[0]);
             let inbox = call(&world, who, "approvals.inbox", json!({})).await?;
             let row = &inbox["rows"][0];
+            let card = call(&world, who, "approvals.request", json!({"id": row["id"]})).await?;
+            refusal_button(&card, "approvals.decision.rejected");
             if let Some(lender) = case.lender {
                 let refused = call(
                     &world,
@@ -2233,10 +2235,15 @@ async fn direct_asker_can_withdraw_from_the_request_card() -> Result<()> {
         &world,
         &operator,
         "approvals.decide",
-        json!({"step":card["id"],"decision":"rejected"}),
+        json!({"step":card["id"],"decision":"rejected","reason":"Wrong quantity"}),
     )
     .await?;
     assert_eq!(result["outcome"], "rejected");
+    let entries = audit::all(&world.handle).await?;
+    assert_eq!(
+        entries.last().unwrap().input.as_ref().unwrap()["reason"],
+        "Wrong quantity"
+    );
     assert_eq!(
         approval::pending_asked_by(operator.handle(), operator.actor()).await?,
         0
@@ -2420,6 +2427,7 @@ async fn departure_before_or_after_the_first_yes_leaves_a_way_to_say_no() -> Res
         )
         .await?;
         assert_eq!(card["canApprove"], false);
+        refusal_button(&card, "approvals.decision.rejected");
         let result = call(
             &world,
             &owner,
@@ -2450,7 +2458,13 @@ async fn can_stop_own_requests(change: &str) -> Result<()> {
     )
     .await?;
     let operator = world.as_("operator").await?;
-    for ctx in [operator.clone(), operator.as_script("receipt", vec![])] {
+    for (ctx, label) in [
+        (operator.clone(), "approvals.action.withdraw"),
+        (
+            operator.as_script("receipt", vec![]),
+            "approvals.decision.rejected",
+        ),
+    ] {
         let asked = adjusts(ctx, thing("stop")).await?;
         let card = call(
             &world,
@@ -2460,6 +2474,7 @@ async fn can_stop_own_requests(change: &str) -> Result<()> {
         )
         .await?;
         assert_eq!(card["canApprove"], false);
+        refusal_button(&card, label);
         let result = call(
             &world,
             &operator,
@@ -2469,5 +2484,70 @@ async fn can_stop_own_requests(change: &str) -> Result<()> {
         .await?;
         assert_eq!(result["outcome"], "rejected");
     }
+    Ok(())
+}
+
+fn refusal_button(card: &Value, label: &str) {
+    let screen: toml::Value =
+        toml::from_str(include_str!("../surfaces/approvals-request.toml")).unwrap();
+    let components = screen["components"].as_array().unwrap();
+    let forms: Vec<_> = components
+        .iter()
+        .filter(|form| {
+            form["type"].as_str() == Some("Form")
+                && form["submit"].as_str() == Some("approvals.decide")
+                && card[form["when"]
+                    .as_str()
+                    .unwrap()
+                    .strip_prefix("/request/")
+                    .unwrap()]
+                    == true
+        })
+        .collect();
+    assert_eq!(forms.len(), 1, "{card}");
+    let form = forms[0];
+    assert_eq!(form["submit_label"].as_str(), Some(label));
+    assert_eq!(form["context"]["step"].as_str(), Some("/request/id"));
+    assert_eq!(form["context"]["decision"].as_str(), Some("rejected"));
+    assert!(
+        components
+            .iter()
+            .any(|field| field.get("parent") == form.get("id")
+                && field["field"].as_str() == Some("reason"))
+    );
+}
+
+#[tokio::test]
+async fn the_request_card_offers_a_confirmed_no() -> Result<()> {
+    let world = gated(&[]).await?;
+    let operator = world.as_("operator").await?;
+    let asked = adjusts(operator.clone(), thing("withdraw")).await?;
+    for (person, label) in [
+        ("operator", "approvals.action.withdraw"),
+        ("manager", "approvals.decision.rejected"),
+    ] {
+        let who = world.as_(person).await?;
+        let card = call(
+            &world,
+            &who,
+            "approvals.request",
+            json!({"id":asked["request"]}),
+        )
+        .await?;
+        refusal_button(&card, label);
+    }
+    assert!(world.registry.get("approvals.decide")?.confirm);
+    let screen: toml::Value =
+        toml::from_str(include_str!("../surfaces/approvals-decide.toml")).unwrap();
+    let decision = screen["components"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|field| field["id"].as_str() == Some("decision"))
+        .unwrap();
+    assert_ne!(
+        decision.get("default").and_then(toml::Value::as_str),
+        Some("approved")
+    );
     Ok(())
 }

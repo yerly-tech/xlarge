@@ -94,6 +94,8 @@ pub struct Pending {
     /// Who asked, so that a person can see at a glance why this is theirs.
     pub requested_by: String,
     #[serde(skip)]
+    requester: bool,
+    #[serde(skip)]
     prior: Vec<String>,
     #[serde(skip)]
     on_delivery: bool,
@@ -117,6 +119,8 @@ const PREPARE: &str = "LET $roster = fn::approval_roster();
 const PENDING_FIELDS: &str = "record::id(id) AS id,
      record::id(request) AS request,
      request.action AS action,
+     (request.automated != true AND request.on_delivery != true
+        AND request.requested_by = type::record('app_user', $person)) AS requester,
      request.subject AS subject,
      request.about AS about,
      request.amount AS amount,
@@ -324,7 +328,10 @@ pub(super) async fn card(ctx: &crate::context::Ctx, id: &str) -> Result<serde_js
     let row = rows
         .first()
         .ok_or_else(|| AppError::not_found("approvals.no_such_step"))?;
-    shown(ctx, row).await
+    let mut card = shown(ctx, row).await?;
+    card["canWithdraw"] = row.requester.into();
+    card["canReject"] = (!row.requester).into();
+    Ok(card)
 }
 
 /// Never use the policy threshold or the proposed input as display text.
@@ -405,7 +412,7 @@ async fn shown(ctx: &crate::context::Ctx, row: &Pending) -> Result<serde_json::V
             )
         })
     } else {
-        (!row.options.allowed).then(|| say("approvals.refuse_only"))
+        (!row.requester && !row.options.allowed).then(|| say("approvals.refuse_only"))
     };
     if let Some(note) = note {
         answer["label"] =

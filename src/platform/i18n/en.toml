@@ -527,6 +527,7 @@
 "approvals.title.waiting" = "Waiting for your decision"
 "approvals.title.decide" = "Decide"
 "approvals.action.open_inbox" = "Open approvals"
+"approvals.action.withdraw" = "Withdraw"
 "approvals.action.decide" = "Decide"
 "approvals.field.subject" = "What"
 "approvals.field.requested_by" = "Asked by"
