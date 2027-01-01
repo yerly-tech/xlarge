@@ -186,7 +186,14 @@ DEFINE EVENT OVERWRITE stock_lot_version_moves ON TABLE stock_lot
 -- line are append-only, so this migration does not rewrite them: the read
 -- and the rule both treat a missing company as `company:the`. A warehouse
 -- and a picking are filled below.
+-- A till key belongs to a company. Only the transaction creating the key
+-- can see it pending. Record sessions cannot create or reopen keys.
+DEFINE TABLE OVERWRITE stock_counter_sale SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE company ON stock_counter_sale TYPE record<company> READONLY;
+DEFINE FIELD OVERWRITE pending ON stock_counter_sale TYPE bool;
+
 DEFINE TABLE OVERWRITE stock_move SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
+DEFINE FIELD OVERWRITE counter_sale ON stock_move TYPE option<record<stock_counter_sale>> READONLY;
 
 DEFINE FIELD OVERWRITE product ON stock_move TYPE record<product>
     ASSERT record::exists($value);
@@ -482,7 +489,9 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
             };
             UPSERT type::record('stock_serial', record::id($after.lot)) SET units = $units;
         };
-        IF $after.location.kind = 'internal' AND $balance < 0dec {
+        LET $counter = $after.counter_sale != NONE AND $after.reason = 'issue'
+            AND $after.counter_sale.company = $after.company AND $after.counter_sale.pending = true;
+        IF !$counter AND $after.qty < 0dec AND $after.location.kind = 'internal' AND $balance < 0dec {
             LET $short = '"asked":"' + <string>math::abs($after.qty)
                 + '","available":"' + <string>($balance - $after.qty)
                 + '","place":"' + fn::json_text($after.location.code) + '"';
@@ -509,7 +518,7 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
         -- Walk back from today's balance, undoing later days. Every
         -- warehouse and batch is a sum of these disjoint shelf balances.
         -- A row from before this version has no watermark yet.
-        IF $after.location.kind = 'internal' AND $day != NONE AND $after.qty < 0dec
+        IF !$counter AND $after.location.kind = 'internal' AND $day != NONE AND $after.qty < 0dec
            AND ($last = NONE OR $last > $day) {
             LET $later = SELECT moved_on, math::sum(qty) AS change FROM stock_move
                 WHERE product = $product AND company = $after.company
@@ -811,8 +820,10 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
         LET $unpriced = IF $m.value = NONE AND $average = NONE AND $m.qty > 0dec
                         THEN $m.qty ELSE 0dec END;
         LET $nq = $q + $m.qty;
-        -- Nothing left is worth nothing: a remainder of a division is not money.
-        LET $nv = IF $nq <= 0dec THEN 0dec ELSE $v + $moved END;
+        -- A till shortage and its partial receipts carry their signed value.
+        -- Clear only the division remainder on an ordinary final issue.
+        LET $nv = IF $nq = 0dec AND $q > 0dec AND $m.value = NONE
+                  THEN 0dec ELSE $v + $moved END;
         LET $left_unpriced = IF $nq <= 0dec THEN 0dec
                              ELSE ($c.unvalued ?? 0dec) + $unpriced END;
         UPSERT type::record('stock_cost', $stored_cost_key)
@@ -1898,8 +1909,10 @@ FOR $m IN (SELECT * FROM stock_move
         LET $unpriced = IF $m.value = NONE AND $average = NONE AND $m.qty > 0dec
                         THEN $m.qty ELSE 0dec END;
         LET $nq = $q + $m.qty;
-        -- Nothing left is worth nothing: a remainder of a division is not money.
-        LET $nv = IF $nq <= 0dec THEN 0dec ELSE $v + $moved END;
+        -- A till shortage and its partial receipts carry their signed value.
+        -- Clear only the division remainder on an ordinary final issue.
+        LET $nv = IF $nq = 0dec AND $q > 0dec AND $m.value = NONE
+                  THEN 0dec ELSE $v + $moved END;
         LET $left_unpriced = IF $nq <= 0dec THEN 0dec
                              ELSE ($c.unvalued ?? 0dec) + $unpriced END;
         UPSERT type::record('stock_cost', $stored_cost_key)

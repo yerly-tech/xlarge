@@ -461,6 +461,7 @@ fn move_body(books: &str) -> String {
              CREATE type::record('stock_move', $out_id) SET
                  product = $product, variant = $variant, lot = $lot,
                  location = $from, company = $move_company,
+                 counter_sale = $counter_id ?? NONE,
                  qty = -type::decimal($qty), reason = $reason,
                  value = IF $from_is_a_shelf THEN $paid ELSE NONE END,
                  reference = $reference ?? NONE,

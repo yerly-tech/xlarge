@@ -409,6 +409,45 @@ pub async fn sale_moves(
     outward_moves(handle, by, "issue", selling, &to, on_day).await
 }
 
+/// A completed till sale, including all its lines, for the caller's transaction.
+/// The caller supplies a stable sale key within the company. A rollback also
+/// releases the key. Ordinary sales and service jobs still use `sale_moves`.
+pub async fn recorded_sale(
+    handle: &Handle,
+    by: &str,
+    key: &str,
+    lines: Vec<Selling>,
+    sold: chrono::NaiveDate,
+    today: chrono::NaiveDate,
+) -> Result<SaleMoves> {
+    if key.trim().is_empty() || lines.is_empty() {
+        return Err(AppError::new("action.bad_input"));
+    }
+    if sold > today {
+        return Err(AppError::new("stock.bad_movement_day")
+            .with("day", today.to_string())
+            .on_field("movedOn"));
+    }
+    let mut sale = sale_moves(handle, by, lines, &sold.to_string()).await?;
+    sale.binds.push(("counter_key", key.to_owned().into()));
+    sale.binds.push(("counter_today", today.to_string().into()));
+    let moves = sale.statement;
+    sale.statement = format!(
+        "LET $counter_id = type::record('stock_counter_sale', [$writer, $counter_key]);
+         IF !record::exists($counter_id) {{
+             LET $only_company = $writer;
+             LET $on_day = IF fn::books_closed_between($on_day, $counter_today)
+                 THEN $counter_today ELSE $on_day END;
+             LET $books_day = $on_day;
+             CREATE type::record('stock_counter_sale', [$writer, $counter_key])
+                 SET company = type::record('company', $writer), pending = true;
+             {moves}
+             UPDATE type::record('stock_counter_sale', [$writer, $counter_key]) SET pending = false;
+         }};"
+    );
+    Ok(sale)
+}
+
 pub(super) async fn outward_moves(
     handle: &Handle,
     by: &str,

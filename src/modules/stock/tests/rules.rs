@@ -4131,3 +4131,170 @@ async fn goods_day_checks_the_days_between() -> Result<()> {
     Ok(())
 }
 
+/// Each day includes exactly the costs written by then, including charges.
+/// This fixture's scrap and delivery entries are the only goods that left.
+pub(super) async fn conserved(
+    handle: &Handle,
+    day: &str,
+    paid: i64,
+    fifo_out: i64,
+    used: i64,
+) -> Result<()> {
+    use rust_decimal::Decimal;
+    let rows = xlarge_module_stock::worth::on_day(handle, day.parse().unwrap(), "UTC").await?;
+    let amounts: Vec<String> = handle
+        .conn()
+        .query(
+            "SELECT VALUE payload.amount FROM _outbox WHERE name = 'books.entry_due'
+         AND (payload.company ?? 'the') = 'the' AND payload.day <= $day
+         AND payload.kind IN ['stock.scrap', 'delivery.cost']",
+        )
+        .bind(("day", day.to_owned()))
+        .await?
+        .take(0)?;
+    let out: Decimal = amounts.iter().map(|s| s.parse::<Decimal>().unwrap()).sum();
+    let stock: Decimal = rows.iter().map(|r| r.value).sum();
+    assert_eq!(
+        Decimal::from(paid),
+        stock + out + Decimal::from(used),
+        "{day}"
+    );
+    assert_eq!(
+        Decimal::from(paid),
+        rows.iter().map(|r| r.fifo).sum::<Decimal>() + Decimal::from(fifo_out),
+        "FIFO on {day}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_late_receipt_preserves_issued_cost() -> Result<()> {
+    let (_, h, who) = ready().await?;
+    priced(&h, &who, "2026-12-01", 100).await?;
+    actions::move_stock(
+        &h,
+        &who,
+        "scrap",
+        moving("ACID-1", "STOCK", "SCRAP", "4"),
+        "2026-12-04",
+    )
+    .await?;
+    priced(&h, &who, "2026-12-02", 200).await?;
+    bill_charge(&h, &who, "2026-12-03").await?;
+    priced(&h, &who, "2026-12-05", 100).await?;
+    for (day, paid, out) in [
+        ("2026-12-01", 100, 0),
+        ("2026-12-02", 300, 0),
+        ("2026-12-03", 320, 0),
+        ("2026-12-04", 320, 40),
+        ("2026-12-05", 420, 40),
+    ] {
+        conserved(&h, day, paid, out, 0).await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_late_issue_takes_current_average_and_oldest_layer() -> Result<()> {
+    let (_, h, who) = ready().await?;
+    priced(&h, &who, "2026-12-01", 100).await?;
+    priced(&h, &who, "2026-12-03", 300).await?;
+    actions::move_stock(
+        &h,
+        &who,
+        "scrap",
+        moving("ACID-1", "STOCK", "SCRAP", "4"),
+        "2026-12-02",
+    )
+    .await?;
+    for (day, paid, out) in [
+        ("2026-12-01", 100, 0),
+        ("2026-12-02", 100, 40),
+        ("2026-12-03", 400, 40),
+    ] {
+        conserved(&h, day, paid, out, 0).await?;
+    }
+    Ok(())
+}
+async fn priced(handle: &Handle, who: &str, day: &str, value: i64) -> Result<()> {
+    let mut receipt = moving("ACID-1", "SUPPLIER", "STOCK", "10");
+    receipt.value = Some(value.into());
+    actions::move_stock(handle, who, "receipt", receipt, day).await?;
+    Ok(())
+}
+async fn bill_charge(handle: &Handle, who: &str, day: &str) -> Result<()> {
+    use xlarge_module_stock::value_share::{BilledDifference, BilledReceipt, billed};
+    let shares = billed(
+        handle,
+        who,
+        &BilledDifference {
+            bill: "B".into(),
+            reference: "B".into(),
+            company: "the".into(),
+            day: day.into(),
+            difference: 20.into(),
+            places: 2,
+            receipts: vec![BilledReceipt {
+                document: "R".into(),
+                product: product(handle).await?,
+                variant: None,
+                place: "STOCK".into(),
+                qty: 10.into(),
+                value: 100.into(),
+            }],
+        },
+    )?;
+    let mut write = handle.guarded(shares.statement);
+    for (key, value) in shares.binds {
+        write = write.bind(key, value);
+    }
+    write.run().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_counter_sale_and_partial_receipt() -> Result<()> {
+    use xlarge_module_stock::published::{Selling, recorded_sale};
+    let (_, h, who) = ready().await?;
+    h.guarded("CREATE stock_location:customer SET kind='customer',issues_to_work=true,code='CUSTOMER',name='Counter';").run().await?;
+    let line = || Selling {
+        sku: "ACID-1".into(),
+        lot: None,
+        shelf: "STOCK".into(),
+        qty: 2.into(),
+        reference: "T1".into(),
+    };
+    let sold = chrono::NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
+    let sale = async || {
+        recorded_sale(
+            &h,
+            &who,
+            "T1",
+            vec![line(), line()],
+            sold,
+            sold.succ_opt().unwrap(),
+        )
+        .await
+    };
+    let rolled_back = sale()
+        .await?
+        .append_to(h.guarded("LET $other_work = true;"))
+        .and("THROW '{\"code\":\"stock.no_customer_place\"}';")
+        .run()
+        .await;
+    assert!(rolled_back.is_err());
+    for _ in 0..2 {
+        let sale = sale().await?;
+        sale.append_to(h.guarded("LET $other_work = true;"))
+            .run()
+            .await?;
+    }
+    let mut receipt = moving("ACID-1", "SUPPLIER", "STOCK", "1");
+    receipt.value = Some(10.into());
+    actions::move_stock(&h, &who, "receipt", receipt, "2026-12-31").await?;
+    let cost = actions::cost(&h, "ACID-1").await?;
+    assert_eq!(cost.on_hand_qty, rust_decimal::Decimal::from(-3));
+    assert_eq!(cost.on_hand_value, rust_decimal::Decimal::from(10));
+    conserved(&h, "2026-12-30", 0, 0, 0).await?;
+    conserved(&h, "2026-12-31", 10, 0, 0).await
+}
