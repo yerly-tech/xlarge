@@ -36,7 +36,12 @@ async fn partial_refund_keeps_the_question() -> Result<()> {
     assert_eq!(list.len(), 1);
     assert_eq!(list[0].amount, d("18"));
     assert_eq!(list[0].why, "payment.advance_waiting");
-    a.draft_with("18.00 TRY").await
+    a.draft_with("18.00 TRY").await?;
+    engine::resolve_advance(&a.ctx, &a.id, false).await?;
+    let invoice = a.invoice().await?;
+    assert_eq!(invoice.paid, d("30"));
+    assert_eq!(invoice.credit, d("6"));
+    a.draft_with("6.00 TRY").await
 }
 
 #[tokio::test]
@@ -85,6 +90,14 @@ async fn same_money_leaves_only_the_typed_receipt() -> Result<()> {
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].amount, d("12"));
     assert_eq!(rows[0].review_id, None);
+    a.manual("12").await?;
+    a.ctx
+        .handle()
+        .guarded("UPDATE sales_order SET prepayment_percent=20,version+=1")
+        .run()
+        .await?;
+    engine::take_order(&a.ctx, &a.order, 2400, "TRY").await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
     Ok(())
 }
 #[tokio::test]

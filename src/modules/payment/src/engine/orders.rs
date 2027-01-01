@@ -197,11 +197,15 @@ impl Balance {
 
     pub(super) fn summary(&self, ctx: &Ctx, head: &OrderPrepay) -> String {
         let mut summary = progress(ctx, head, self.total);
-        if self.uncertain > 0 && ctx.principal().portal.is_none() {
+        if (self.waiting() || self.uncertain > 0) && ctx.principal().portal.is_none() {
             let warning = xlarge_platform::i18n::say_from(
                 crate::dictionary,
                 ctx.language(),
-                "payment.advance_check",
+                if self.uncertain > 0 {
+                    "payment.advance_check"
+                } else {
+                    "payment.advance_waiting"
+                },
                 &[
                     ("amount", &money_of(self.uncertain, head.places).to_string()),
                     ("currency", &head.currency),
@@ -448,12 +452,17 @@ async fn take_order_inner(
     key: Option<&str>,
 ) -> Result<Attempt> {
     let head = xlarge_module_sales::published::order_prepay(ctx.handle(), order).await?;
-    if head.state == "draft" && head.advance_minor.is_some() {
+    let draft = if head.state == "draft"
+        && let Some(asked) = head.advance_minor
+    {
         let balance = receipts(ctx, &head, "").await?;
-        if balance.waiting() && !covered(head.advance_minor.unwrap_or_default(), balance.total) {
+        if balance.waiting() && !covered(asked, balance.total) {
             return Err(AppError::new("payment.advance_waiting"));
         }
-    }
+        Some(balance)
+    } else {
+        None
+    };
     if let Some(attempt) = carry_payment(ctx, &head).await? {
         return Ok(attempt);
     }
@@ -465,12 +474,12 @@ async fn take_order_inner(
     };
     let mut replacing = None;
     let amount_kurus = head.advance_minor.unwrap_or(amount_kurus);
-    let amount_kurus = if head.advance_minor.is_some() && head.state == "draft" {
-        let Balance {
-            total: paid,
-            payment: receipt,
-            ..
-        } = receipts(ctx, &head, "").await?;
+    let amount_kurus = if let Some(Balance {
+        total: paid,
+        payment: receipt,
+        ..
+    }) = draft
+    {
         if covered(amount_kurus, paid) {
             let id = receipt.ok_or_else(|| AppError::new("payment.stale"))?;
             let seller = !ctx.principal().is_system()

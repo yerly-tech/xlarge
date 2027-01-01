@@ -1329,7 +1329,9 @@ async fn confirm_advance(
     let asked = order.advance_minor.unwrap_or(0);
     if asked > 0 {
         let balance = orders::receipts(ctx, order, current).await?;
-        if !orders::covered(asked, balance.total) || (balance.uncertain > 0 && !seller_confirmed) {
+        if !orders::covered(asked, balance.total)
+            || ((balance.waiting() || balance.uncertain > 0) && !seller_confirmed)
+        {
             return Ok(());
         }
     }
@@ -1346,7 +1348,7 @@ async fn confirm_advance(
             xlarge_module_invoice::published::guard_advance_collections(write)
                 .and(format!(
                     "IF $asked > 0 {{
-                    IF $total <= 0 OR $total < $asked - 1 OR ($uncertain > 0 AND !$seller_confirmed) {{
+                    IF $total <= 0 OR $total < $asked - 1 OR (($uncertain > 0 OR true IN $parts.waiting) AND !$seller_confirmed) {{
                         THROW '{{\"code\":\"payment.stale\"}}'
                     }}
                  }};
