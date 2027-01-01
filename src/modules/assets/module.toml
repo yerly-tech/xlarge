@@ -3,7 +3,7 @@ name = "Fixed assets"
 # The area it belongs to (docs/module-contract.md, "What the folder holds").
 group = "commercial"
 edition = "community"
-schema_version = 4
+schema_version = 5
 # Custody is a staff card's.
 depends_on = ["employees"]
 # How many places the workspace's currency has. The answer is the list the

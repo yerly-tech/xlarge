@@ -911,3 +911,19 @@ async fn year_turn_retirement_removes_the_wait() -> Result<()> {
     assert!(ids.is_empty(), "{ids:?}");
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_a_typed_month_survives_a_purchase_correction() -> Result<()> {
+    let ready = ready().await?;
+    let ctx = &ready.manager;
+    let input=serde_json::from_value(serde_json::json!({"code":"EXPLICIT","name":"Desk","category":"computers","acquiredOn":"2026-12-05","firstMonth":"2026-12","cost":"120","lifeMonths":12})).expect("purchase");
+    let id = register::create(ctx, input).await?.listed.row.id;
+    let moved = register::update(
+        ctx,
+        serde_json::from_value(serde_json::json!({"id":id,"acquiredOn":"2026-03-05"}))
+            .expect("edit"),
+    )
+    .await?;
+    assert_eq!(moved.listed.row.first_month.as_deref(), Some("2026-12"));
+    Ok(())
+}

@@ -26,7 +26,7 @@ use crate::plan;
 pub(crate) const FIELDS: &str = "record::id(id) AS id, code, name, \
      record::id(category) AS category, category.name AS category_name, \
      category.expense_account AS expense_account, \
-     category.depreciation_account AS depreciation_account, acquired_on, first_month, cost, salvage, \
+     category.depreciation_account AS depreciation_account, acquired_on, first_month, first_month_chosen, cost, salvage, \
      life_months, state, retired_on, holder, note, created_at, version";
 
 const STALE: &str = "{\"code\":\"assets.stale\",\"field\":\"version\"}";
@@ -213,7 +213,9 @@ pub async fn create(ctx: &Ctx, input: NewAsset) -> Result<Asset> {
         .ok_or_else(|| AppError::new("assets.name_needed").on_field("name"))?;
     let category = categories::named(handle, &input.category).await?;
     let acquired_on = a_day(&input.acquired_on, "acquiredOn")?;
-    let first_month = tidy(input.first_month).unwrap_or_else(|| acquired_on[..7].to_string());
+    let chosen = tidy(input.first_month);
+    let first_month_chosen = chosen.is_some();
+    let first_month = chosen.unwrap_or_else(|| acquired_on[..7].to_string());
     if first_month.len() != 7
         || plan::a_month(&first_month).is_err()
         || first_month.as_str() < &acquired_on[..7]
@@ -233,7 +235,7 @@ pub async fn create(ctx: &Ctx, input: NewAsset) -> Result<Asset> {
              };
              CREATE type::record('fixed_asset', $id) SET code = $code, name = $name,
                  company = type::record('company', $company),
-                 category = type::record('asset_category', $category), acquired_on = $acquired_on, first_month = $first_month,
+                 category = type::record('asset_category', $category), acquired_on = $acquired_on, first_month = $first_month, first_month_chosen = $first_month_chosen,
                  cost = <decimal> $cost, salvage = <decimal> $salvage, life_months = $life,
                  note = $note ?? NONE, created_by = type::record('app_user', $me);",
         )
@@ -243,6 +245,7 @@ pub async fn create(ctx: &Ctx, input: NewAsset) -> Result<Asset> {
         .bind("name", name)
         .bind("category", category)
         .bind("first_month",first_month)
+        .bind("first_month_chosen",first_month_chosen)
         .bind("acquired_on", acquired_on)
         .bind("cost", input.cost.to_string())
         .bind("salvage", salvage.to_string())
@@ -274,13 +277,18 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
         .map(|day| a_day(day, "acquiredOn"))
         .transpose()?;
     let purchase = &acquired_on.as_deref().unwrap_or(&was.acquired_on)[..7];
-    // A default equal to the old purchase month skipped no depreciation.
+    // Older cards only stored the value. A later month was always chosen.
     // A legacy card with no boundary stays subject to review.
-    let first_month = match tidy(change.first_month) {
+    let chosen = tidy(change.first_month);
+    let first_month_chosen = chosen.is_some()
+        || was.first_month_chosen.unwrap_or_else(|| {
+            was.first_month
+                .as_deref()
+                .is_some_and(|m| m != &was.acquired_on[..7])
+        });
+    let first_month = match chosen {
         Some(month) => Some(month),
-        None if was.first_month.as_deref() == Some(&was.acquired_on[..7]) => {
-            Some(purchase.to_owned())
-        }
+        None if !first_month_chosen && was.first_month.is_some() => Some(purchase.to_owned()),
         None => was.first_month.clone(),
     };
     if let Some(month) = &first_month
@@ -300,6 +308,7 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
                  note = IF $set_note THEN $note ?? NONE ELSE note END,
                  category = IF ($category ?? NONE) = NONE THEN category ELSE type::record('asset_category', $category) END,
                  acquired_on = $acquired_on ?? acquired_on, first_month = $first_month ?? NONE,
+                 first_month_chosen = $first_month_chosen,
                  cost = IF ($cost ?? NONE) = NONE THEN cost ELSE <decimal> $cost END,
                  salvage = IF ($salvage ?? NONE) = NONE THEN salvage ELSE <decimal> $salvage END,
                  life_months = $life ?? life_months,
@@ -316,6 +325,7 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
         .bind("note", tidy(change.note))
         .bind("category", category)
         .bind("first_month", first_month)
+        .bind("first_month_chosen",first_month_chosen)
         .bind("acquired_on", acquired_on)
         .bind("cost", change.cost.map(|cost| cost.to_string()))
         .bind("salvage", change.salvage.map(|salvage| salvage.to_string()))

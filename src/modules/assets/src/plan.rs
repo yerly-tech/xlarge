@@ -505,6 +505,7 @@ mod tests {
             depreciation_account: "257".into(),
             acquired_on: acquired.into(),
             first_month: None,
+            first_month_chosen: None,
             cost: Decimal::from_str_exact(cost).expect("a cost"),
             salvage: Decimal::from_str_exact(salvage).expect("a salvage"),
             life_months: life,

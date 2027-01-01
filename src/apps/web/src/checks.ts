@@ -133,7 +133,10 @@ export function withDefaults(
   for (const field of fields) {
     const props = field.properties ?? {};
     const name = String(props.field);
-    // The same reading as below, so what passes the checks is what is sent.
+    // Leave an untouched derived month to the server. Typing that same
+    // month explicitly pins it even if the purchase date later changes.
+    const fallback = props.default;
+    if (fallback && typeof fallback === "object" && "monthOf" in fallback && draft[draftKey(field)] === undefined) continue;
     const value = draft[draftKey(field)] ?? defaultOf(props, model, draft);
     if (value !== undefined) sent[name] = value;
     const figure = fieldFigure(field, draft);

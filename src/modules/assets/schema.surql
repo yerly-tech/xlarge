@@ -1,4 +1,4 @@
--- assets, schema version 4 (spec 114, spec 189): the fixed-asset register, its
+-- assets, schema version 5 (spec 114, spec 189): the fixed-asset register, its
 -- categories with their accounts, who holds an asset and since when, and the
 -- months of depreciation told to the books. An asset names its company.
 --
@@ -148,6 +148,7 @@ DEFINE EVENT OVERWRITE asset_depreciation_is_kept ON TABLE asset_depreciation
 
 -- No backfill on upgrade. The first automatic run saves its boundary for
 -- pre-existing assets, separately so even retired cards stay untouched.
+DEFINE FIELD OVERWRITE first_month_chosen ON fixed_asset TYPE option<bool>;
 DEFINE FIELD OVERWRITE first_month ON fixed_asset TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-(0[1-9]|1[0-2])$');
 DEFINE TABLE OVERWRITE asset_review SCHEMAFULL PERMISSIONS FOR select WHERE (asset.company ?? company:the) IN $auth.companies;

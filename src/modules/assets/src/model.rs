@@ -59,6 +59,8 @@ pub struct AssetRow {
     pub depreciation_account: String,
     pub acquired_on: String,
     pub first_month: Option<String>,
+    #[serde(skip_serializing)]
+    pub(crate) first_month_chosen: Option<bool>,
     pub cost: Decimal,
     pub salvage: Decimal,
     pub life_months: i64,
