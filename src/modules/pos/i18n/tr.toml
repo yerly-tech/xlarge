@@ -350,3 +350,4 @@
 "pos.date.session" = "Kasadaki satış zamanı {time}. O saatte kasa açık olmadığı için satış {day} tarihine kaydedildi."
 "pos.date.missing" = "Kasa saati {time}. Saat bilgisi eksik olduğu için satış {day} tarihine kaydedildi."
 "pos.text.late_sales" = "Sayımdan sonra toplam {amount} {currency} tutarında satış eklendi. Nakit tutarı {cash} {currency}. Z raporu ve sayılan nakit değişmedi. Düzeltilmiş kasa farkı: {difference} {currency}."
+"pos.text.late_day" = "Günlük hasılatın {amount} {currency} kadarı sonradan eklenen satışlardan geldi."

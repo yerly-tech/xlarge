@@ -350,3 +350,4 @@
 "pos.date.session" = "Die Kasse zeigte {time} an. Die Buchung erfolgte am {day}, weil zu dieser Zeit keine Kassensitzung offen war."
 "pos.date.missing" = "Kassenzeit {time}. Die Buchung erfolgte am {day}, weil die Zeitangaben unvollständig waren."
 "pos.text.late_sales" = "Nach der Zählung kamen Verkäufe über {amount} {currency} hinzu, davon {cash} {currency} in bar. Z-Bericht und gezählter Betrag bleiben unverändert. Korrigierte Differenz: {difference} {currency}."
+"pos.text.late_day" = "Nachträglich erfasste Verkäufe machen {amount} {currency} der Tageseinnahmen aus."

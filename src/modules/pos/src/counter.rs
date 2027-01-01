@@ -68,7 +68,7 @@ const SALE_FIELDS: &str = "record::id(id) AS id, code, local_code, record::id(ti
      (till.discount_percent ?? 0dec) AS default_discount, \
      IF table = NONE THEN NONE ELSE record::id(table) END AS table, \
      IF table = NONE THEN NONE ELSE table.name END AS table_name, \
-     reason, created_at, booked_at, booked_on, till_at, \
+     reason, created_at, after_count, booked_at, booked_on, till_at, \
      IF booked_on != NONE AND completed_on != NONE AND booked_on != completed_on \
          THEN 'closed' ELSE date_reason END AS date_reason, completed_at, completed_on, reversed_at, \
      reversal_finish.at AS reversal_finished_at, \

@@ -161,6 +161,8 @@ pub struct SaleRow {
     pub(crate) booked_on: Option<String>,
     pub till_at: Option<chrono::DateTime<chrono::Utc>>,
     pub date_reason: Option<String>,
+    #[serde(skip)]
+    pub(crate) after_count: Option<bool>,
     pub reversed_at: Option<chrono::DateTime<chrono::Utc>>,
     pub reversal_finished_at: Option<chrono::DateTime<chrono::Utc>>,
     pub goods_already_back: Option<bool>,
@@ -542,6 +544,7 @@ pub struct Cashier {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Day {
+    pub late_gross: Option<Decimal>,
     pub day: String,
     pub sales: usize,
     pub gross: Decimal,

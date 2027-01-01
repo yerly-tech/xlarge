@@ -695,3 +695,53 @@ async fn review_cash_count_is_the_balance() -> Result<()> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn review_late_sale_can_be_returned() -> Result<()> {
+    use xlarge_module_pos::{counter, model::Reversing};
+    let world = ready().await?;
+    after_midnight(&world);
+    let id = counted(&world, "240").await?;
+    let made = offline::flush(
+        &world.owner,
+        dated(&world, "return", "2027-01-07T20:00:00Z"),
+    )
+    .await?;
+    let sale = &made.sales[0].sale;
+    assert!(sale.reversible);
+    counter::reverse(
+        &world.owner,
+        Reversing {
+            id: sale.row.id.clone(),
+            version: sale.row.version,
+            reason: "Returned".into(),
+        },
+    )
+    .await?;
+    assert_eq!(
+        counter::z_report(&world.owner, &id).await?.z.difference,
+        d("240")
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_day_shows_its_late_takings() -> Result<()> {
+    use xlarge_module_pos::{counter, model::SaleFilter};
+    let world = ready().await?;
+    after_midnight(&world);
+    offline::flush(&world.owner, dated(&world, "late", "2027-01-07T20:00:00Z")).await?;
+    let day = counter::day(
+        &world.owner,
+        SaleFilter {
+            day: Some("2026-12-31".into()),
+            till: None,
+        },
+    )
+    .await?;
+    assert_eq!(
+        serde_json::to_value(day).expect("day")["lateGross"],
+        serde_json::json!(d("240.00"))
+    );
+    Ok(())
+}

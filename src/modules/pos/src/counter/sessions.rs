@@ -195,7 +195,7 @@ async fn supplement(
         .query(format!(
             "SELECT {SALE_FIELDS} FROM pos_sale
              WHERE till_session = type::record('pos_session', $session_id)
-               AND state = 'completed' AND after_count = true {READ_AND}"
+               AND state IN ['completed', 'reversed'] AND after_count = true {READ_AND}"
         ))
         .bind(("session_id", session.to_owned()))
         .bind(("xl_open", open))

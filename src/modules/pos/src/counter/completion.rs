@@ -458,7 +458,9 @@ pub(crate) async fn can_reverse(handle: &Handle, sale: &Sale) -> Result<bool> {
         return Ok(true);
     };
     match session_row(handle, id).await {
-        Ok(session) => Ok(session.state == REVERSIBLE_SESSION),
+        Ok(session) => {
+            Ok(session.state == REVERSIBLE_SESSION || sale.row.after_count == Some(true))
+        }
         Err(error) if error.code == "pos.no_such_session" => Ok(false),
         Err(error) => Err(error),
     }
@@ -587,7 +589,9 @@ pub(crate) async fn reverse_with_stock_choice(
     }
     // A closed session's Z report is final: its sales are not reversed (spec
     // 178, A46). It left out a sale that was marked before it closed.
-    let rung_in = if left.is_some() {
+    // A supplement was also left out. Its refund moves cash today,
+    // without undoing the reconciliation of the original count.
+    let rung_in = if left.is_some() || now.row.after_count == Some(true) {
         None
     } else {
         now.row.session.clone()
