@@ -219,6 +219,7 @@ async fn every_read_shows_the_payments_of_the_reader_s_companies_only() -> Resul
     ] {
         for (action, input) in [
             ("payment.settings", json!({})),
+            ("payment.refundable", json!({})),
             ("payment.to_deal_with", json!({})),
             ("payment.to_deal_with", json!({ "search": other.order })),
             (

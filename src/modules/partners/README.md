@@ -9,7 +9,7 @@ previous system thirty-two tables across twenty modules referenced it.
 | Edition | community |
 | Group | master data |
 | Depends on | nothing |
-| Schema version | 15 |
+| Schema version | 16 |
 
 ## What it holds
 

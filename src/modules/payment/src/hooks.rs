@@ -41,3 +41,19 @@ pub fn definitions() -> Vec<HookDef> {
         },
     }]
 }
+
+/// Optional selling modules supply a computed field. The wallet, which
+/// payment already depends on, publishes its expression and write instead.
+pub(crate) const REFUND_USAGE: &str = "company_events_refund ?? trainings_refund";
+pub(crate) use xlarge_module_partners::published::payment::REFUND_USAGE as CREDIT_USAGE;
+
+pub(crate) const REFUND_MAIL: &str = "company_events_refund_mail ?? trainings_refund_mail";
+
+pub(crate) fn return_purchase(
+    write: xlarge_platform::db::Guarded<'_>,
+) -> xlarge_platform::db::Guarded<'_> {
+    xlarge_module_partners::published::payment::return_purchase(write.and(format!(
+        "LET $returned_purchase = (SELECT VALUE document_id FROM ONLY type::record('payment_transaction', $id)
+         WHERE document_kind = 'credit' AND taken_back = true {})", xlarge_platform::company::READ_AND
+    )))
+}

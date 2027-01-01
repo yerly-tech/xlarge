@@ -214,6 +214,7 @@ pub async fn check_in(ctx: &Ctx, code: &str) -> Result<CheckIn> {
     crate::agenda::may_change(ctx, &event)?;
     match was.state.as_str() {
         "checked_in" => Ok(at_the_door(ctx, &was, true)),
+        "refunded" => Err(AppError::new("company_events.ticket_refunded").on_field("code")),
         "cancelled" => Err(AppError::new("company_events.ticket_cancelled").on_field("code")),
         "pending_payment" => Err(AppError::new("company_events.ticket_unpaid").on_field("code")),
         "waiting" => Err(AppError::new("company_events.ticket_not_confirmed").on_field("code")),

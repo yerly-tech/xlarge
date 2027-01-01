@@ -410,6 +410,7 @@ pub struct Pass {
     pub ticket_name: String,
     pub holder: String,
     pub ready: bool,
+    pub refund: Option<xlarge_module_payment::published::Refund>,
     pub cancelled: bool,
     /// The QR, as SVG, only once the place is confirmed.
     pub qr: Option<String>,
@@ -435,6 +436,7 @@ pub async fn pass(handle: &Handle, code: &str) -> Result<Option<Pass>> {
         ticket_name: kind.name,
         holder: row.name,
         ready,
+        refund: xlarge_module_payment::published::returned(handle, row.payment.as_deref()).await?,
         cancelled: row.state == "cancelled",
         qr,
     }))

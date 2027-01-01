@@ -235,7 +235,10 @@ async fn ensure_attempt(
         if opened.state == "failed" {
             pay::release_failed(ctx, payment).await?;
             write_seat(ctx.handle(), &seat.id, None, None, amount, false).await?;
-        } else {
+        } else if pay::returned(ctx.handle(), Some(payment))
+            .await?
+            .is_none_or(|refund| !refund.taken)
+        {
             return Ok(opened);
         }
     }

@@ -103,7 +103,7 @@ fn trial() -> Draft {
     }
 }
 
-async fn demo(db: &Db, key: &str) -> Result<Ctx> {
+pub(crate) async fn demo(db: &Db, key: &str) -> Result<Ctx> {
     plan::keep(db, key, trial()).await?;
     let ctx = Ctx::system(db, &Store::in_memory(), key).await?;
     settings::save(
@@ -128,6 +128,7 @@ async fn demo(db: &Db, key: &str) -> Result<Ctx> {
 
 #[tokio::test]
 async fn two_bookings_cannot_hold_one_booth_and_a_paid_one_uses_the_engine() -> Result<()> {
+    let _demo = crate::DEMO.lock().await;
     engine::clear_script();
     let db = fresh().await?;
     let handle = workspace(&db, "acme").await?;
@@ -318,6 +319,38 @@ async fn two_bookings_cannot_hold_one_booth_and_a_paid_one_uses_the_engine() -> 
     let german = booths::list_html("de", &page, None);
     assert!(german.contains("Stand buchen"), "{german}");
     assert!(german.contains("Gebucht"), "{german}");
+    xlarge_module_company_events::extend(&handle).await?;
+    engine::refund(&payer, &payment, 150_000).await?;
+    assert!(
+        booths::spots(&handle, &event.row.id)
+            .await?
+            .iter()
+            .any(|s| s.id == paid.id && s.state == "free")
+    );
+    assert!(
+        booths::list_html(
+            "en",
+            &booths::listed(&manager, &event.row.id)
+                .await?
+                .expect("paid purchase"),
+            None
+        )
+        .contains("name=\"booth\"")
+    );
+    let again = booths::book(
+        &payer,
+        &paid.id,
+        BookAsk {
+            name: "Bea".into(),
+            email: "bea@example.com".into(),
+            provider: "demo".into(),
+            payer: None,
+            callback: None,
+        },
+    )
+    .await?;
+    assert_eq!(again.state, "booked");
+    assert_ne!(again.payment.as_deref(), Some(payment.as_str()));
     Ok(())
 }
 

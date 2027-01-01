@@ -268,3 +268,8 @@
 "erasure.kind.training_record" = "Eğitim kaydı"
 "erasure.kind.attempt" = "Sınav denemesi"
 "erasure.kind.course_learner_session" = "Kurs oturumu"
+
+"trainings.outside.refunded" = "Ödemeniz iade edildi ve kursa erişiminiz sona erdi."
+"trainings.outside.kept" = "Ödemeniz iade edildi, kursa erişiminiz devam ediyor."
+"trainings.outside.part_kept" = "Kurs ücretinizin bir kısmı iade edildi, kursa erişiminiz devam ediyor."
+"trainings.outside.part_returned" = "Kurs ücretinizin bir kısmı iade edildi ve kursa erişiminiz sona erdi."

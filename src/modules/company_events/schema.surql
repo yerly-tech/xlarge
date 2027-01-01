@@ -1,3 +1,4 @@
+-- company_events, schema version 21: release paid seats and booths on refund.
 -- events, schema version 20 (spec 111; spec 188; spec 190): the company's
 -- events, for everybody, a department or a team, with who is coming; the
 -- ticket types an event sells, who registered for one under its seat limit,
@@ -146,7 +147,7 @@ DEFINE EVENT OVERWRITE event_registration_code_stays ON TABLE event_registration
     WHEN false
     THEN {};
 DEFINE FIELD OVERWRITE state ON event_registration TYPE string DEFAULT 'pending_payment'
-    ASSERT $value IN ['waiting', 'pending_payment', 'confirmed', 'cancelled', 'checked_in'];
+    ASSERT $value IN ['waiting', 'pending_payment', 'confirmed', 'cancelled', 'checked_in', 'refunded'];
 DEFINE FIELD OVERWRITE registered_at ON event_registration TYPE datetime
     DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE confirmed_at ON event_registration TYPE option<datetime>;
@@ -196,7 +197,8 @@ DEFINE EVENT OVERWRITE event_registration_moves ON TABLE event_registration
             ['waiting', 'pending_payment'], ['waiting', 'confirmed'],
             ['waiting', 'cancelled'],
             ['pending_payment', 'confirmed'], ['pending_payment', 'cancelled'],
-            ['confirmed', 'cancelled'], ['confirmed', 'checked_in']
+            ['confirmed', 'cancelled'], ['confirmed', 'checked_in'],
+            ['pending_payment', 'refunded'], ['confirmed', 'refunded'], ['checked_in', 'refunded']
         ] {
             THROW '{"code":"company_events.registration_not_now","field":"state"}' };
     };
@@ -606,7 +608,7 @@ DEFINE EVENT OVERWRITE event_booth_moves ON TABLE event_booth
     THEN {
         IF [$before.state, $after.state] NOTINSIDE [
             ['free', 'reserved'], ['free', 'booked'],
-            ['reserved', 'booked'], ['reserved', 'free']
+            ['reserved', 'booked'], ['reserved', 'free'], ['booked', 'free']
         ] {
             THROW '{"code":"company_events.booth_not_now","field":"state"}' };
     };
@@ -665,7 +667,7 @@ DEFINE EVENT OVERWRITE event_booth_booking_moves ON TABLE event_booth_booking
     WHEN $event = "UPDATE" AND $before.state != $after.state
     THEN {
         IF [$before.state, $after.state] NOTINSIDE [
-            ['pending_payment', 'booked'], ['pending_payment', 'cancelled']
+            ['pending_payment', 'booked'], ['pending_payment', 'cancelled'], ['booked', 'cancelled']
         ] {
             THROW '{"code":"company_events.booth_not_now","field":"state"}' };
     };

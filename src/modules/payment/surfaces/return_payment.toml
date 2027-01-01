@@ -1,0 +1,80 @@
+surface = "payment.return_payment"
+title = "payment.refund.title"
+profile = "full"
+about = "id"
+
+[query]
+action = "payment.refundable"
+key = "payment"
+
+[[components]]
+id = "root"
+type = "Card"
+title = "payment.refund.title"
+heading = "/payment/document"
+
+[[components]]
+id = "review"
+type = "Detail"
+parent = "root"
+record = "/payment"
+rows = [
+  {field = "outcome", label = "payment.refund.status", enum_prefix = "payment.refund."},
+  {field = "refunded", label = "payment.refund.paid"},
+  {field = "remaining", label = "payment.refund.remaining"},
+  {field = "currency", label = "payment.field.currency"},
+  {field = "usage", label = "payment.refund.use", enum_prefix = "payment.refund."},
+]
+
+[[components]]
+id = "explain"
+type = "Text"
+parent = "root"
+when = "/payment/local"
+code = "payment.refund.explain"
+
+[[components]]
+id = "panel"
+type = "Text"
+parent = "root"
+when = "/payment/panel"
+code = "payment.refund.panel"
+
+[[components]]
+id = "decision"
+type = "Text"
+parent = "root"
+when = "/payment/decisionOnly"
+code = "payment.refund.decide"
+
+[[components]]
+id = "refund"
+type = "Form"
+parent = "root"
+when = "/payment/canSubmit"
+context = { recordPanel = "/payment/panel", seenUsage = "/payment/usage", decisionOnly = "/payment/decisionOnly", version = "/payment/version" }
+submit = "payment.refund"
+submit_label = "payment.refund.submit"
+after = "screen:payment.refunds"
+
+[[components]]
+id = "amount"
+type = "Field"
+parent = "refund"
+when = "/payment/local"
+field = "amount"
+example = "1"
+label = "payment.refund.amount"
+input = "money"
+
+[[components]]
+id = "choice"
+type = "Field"
+parent = "refund"
+when = "/payment/choice"
+field = "choice"
+label = "payment.refund.purchase"
+input = "choice"
+options_at = "/payment/choices"
+option_prefix = "payment.refund."
+default = "/payment/defaultChoice"
