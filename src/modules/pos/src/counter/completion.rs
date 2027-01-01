@@ -1,5 +1,5 @@
 use rust_decimal::Decimal;
-use xlarge_platform::books::{self, MONTH_CLOSED};
+use xlarge_platform::books::{self, GUARD_MONTH, MONTH_CLOSED};
 use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
@@ -369,7 +369,8 @@ async fn hand_over(ctx: &Ctx, now: &Sale, fallback: bool) -> Result<()> {
     // into the supplement. Late pay links keep their next-session rule.
     let mut write = handle
         .guarded(format!(
-            "IF $offline AND $today != $current AND {MONTH_CLOSED} {{
+            "IF $offline {{ {GUARD_MONTH} }};
+             IF $offline AND $today != $current AND {MONTH_CLOSED} {{
                  THROW '{{\"code\":\"pos.date.closed\"}}'
              }};
              LET $own = (UPDATE type::record('pos_session', $rung_in) SET version += 1

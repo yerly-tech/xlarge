@@ -24,6 +24,15 @@ pub const MONTH_CLOSED: &str = "{
     IF record::exists($month) THEN $month.state = 'closed' ELSE false END
 }";
 
+/// Share the ledger's write conflict with a concurrent close or reopening.
+/// Bind the business date as for MONTH_CLOSED. Never create accounting
+/// tables in a workspace that has no ledger.
+pub const GUARD_MONTH: &str = "
+    IF schema::table::exists('fiscal_period_key') {
+        UPSERT type::record('fiscal_period_key', string::slice($period_day, 0, 7))
+            SET at = time::now();
+    };";
+
 /// The event: an entry is due in the books.
 pub const DUE: &str = "books.entry_due";
 
