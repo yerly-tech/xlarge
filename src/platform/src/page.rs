@@ -778,7 +778,12 @@ mod tests {
                 newest_first: direction == "DESC",
                 filter: &[],
             };
-            let query = id_page(&source, "", direction, "");
+            let query = id_page(&source, "", direction, "", None);
+            assert_eq!(
+                id_page(&source, "", direction, "", Some("LET $who = 1;")),
+                format!("RETURN {{ LET $who = 1; RETURN {query}; }}"),
+                "a prepared page is the same page, and stops at the same probe"
+            );
             let plan: Option<String> = handle
                 .conn()
                 .query(format!("EXPLAIN {query}"))
