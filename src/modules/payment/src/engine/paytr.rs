@@ -1504,7 +1504,7 @@ pub async fn dealt(ctx: &Ctx) -> Result<Vec<Dealt>> {
         .handle()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS order, dealt_kurus ?? (payment.amount_kurus - (payment.refunded_kurus ?? 0)) ?? 0 AS amount_kurus,
+            "SELECT record::id(id) AS order, dealt_kurus ?? ((payment.amount_kurus ?? 0) - (payment.refunded_kurus ?? 0)) AS amount_kurus,
                     payment.currency ?? 'TRY' AS currency, test, unplaced, refused_notice,
                     {RETURNED} AS returned, true AS over, created_at, dealt_by.name ?? fn::named(dealt_by) AS dealt_by, dealt_at
              FROM payment_try
@@ -1601,7 +1601,7 @@ pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
             "LET $orders = (UPDATE type::record('payment_try', $order) SET
                  dealt_kurus = payment.amount_kurus - (payment.refunded_kurus ?? 0),
                  dealt_at = <datetime>$now, dealt_by = type::record('app_user', $by)
-             WHERE dealt_at = NONE AND {THROUGH_PAYMENT}
+             WHERE dealt_at = NONE AND payment.amount_kurus != NONE AND {THROUGH_PAYMENT}
                    AND (returned_at != NONE
                         OR (state != 'open' AND (unplaced != NONE OR refused_notice != NONE)))
              RETURN VALUE id);

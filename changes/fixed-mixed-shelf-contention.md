@@ -1,0 +1,1 @@
+- Mixed shelves can receive unrelated products concurrently. A storage rule changes for all shelves together. Approvals check the current rule for goods arriving from another shelf or a supplier.

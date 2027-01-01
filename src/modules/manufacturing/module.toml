@@ -2,7 +2,7 @@ key = "manufacturing"
 name = "Manufacturing"
 group = "daily_work"
 edition = "community"
-schema_version = 12
+schema_version = 13
 # Goods made of products, off and onto stock's places.
 depends_on = ["products", "stock"]
 # The conversion cost is an entry where the workspace keeps its books, read
@@ -143,7 +143,7 @@ held = [
   # Completing conserves stock's worth and costs the goods at what went
   # into them; scrap is counted and costs nothing more; the operations'
   # conversion is posted.
-  277, 280, 281, 282, 283, 291, 415,
+  277, 279, 280, 281, 282, 283, 291, 415,
   # A consumption of a batch-kept component names its batch.
   1128,
   # The copy: the operations frozen at confirming, once, with the centre's
@@ -203,7 +203,6 @@ quantities = [
 289 = "a product's lot multiple is its own, one unless it is set (spec 117, decision 1): there is no workspace-wide lot rule for it to fall back to"
 285 = "an operation's minutes are the ones whoever did it says it took (spec 093, decision 1), not the time between its start and its end: a step started before a break and done after it did not take the break"
 278 = "a consumption is costed at the product's moving average of its moment, the cost the books use (spec 079), whatever batch it came from; a batch names which goods were used, not a price of its own"
-279 = "completing is three whole writes, not one, because the moves are stock's and stock writes them: the order out of progress at the version read, the components and the goods through stock, the order done; a step refused puts back what was taken and the order in progress (spec 092)"
 1009 = "this edition has no engineering change orders (parked as never): a bill is edited in place, and an order keeps the copy it took when it was confirmed"
 
 # The fields of a write that hold a record where no form says so (ADR 0033): a

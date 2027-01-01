@@ -1,4 +1,5 @@
--- manufacturing, schema version 12 (spec 092; spec 199): work centres, bills of
+-- manufacturing, schema version 13: correct the description of completion.
+-- Version 12 (spec 092, spec 199) covers work centres, bills of
 -- materials and the orders that make goods by them. Version 3 (spec 116): the
 -- shop floor's runs, the state log and the reasons, at the end. Version 6
 -- (spec 178): a bill's by-products and the copy an order keeps of them.
@@ -14,12 +15,10 @@
 -- scaled to what it makes, and the copy never changes after (docs/
 -- invariants.md 293, 294). An order moves draft → confirmed → in progress →
 -- completing → done, or is cancelled before it is done (304 to 308).
--- Completing is three writes, each whole: the order out of progress at the
--- version read (so two completions at once leave one), each component off
--- the order's shelf through stock's own move and the goods made onto it
--- carrying what they cost, and the order done with the books told what the
--- operations added. A component short puts back the rest and the order back
--- in progress.
+-- One transaction claims the order at the version read, takes the components,
+-- receives the outputs at cost, marks the order done and tells the books
+-- what the operations added. A shortage leaves the order in progress and
+-- the stock unchanged.
 
 DEFINE TABLE OVERWRITE mfg_centre SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
 DEFINE FIELD OVERWRITE company ON mfg_centre TYPE record<company>
