@@ -24,6 +24,7 @@ async function signInAs(page: Page, email: string, password: string) {
   await page.getByLabel(text("auth.field.password")).fill(password);
   await page.getByRole("button", { name: text("auth.action.sign_in"), exact: true }).click();
   await expect(page.getByRole("button", { name: text("shell.account"), exact: true })).toBeVisible();
+  await expect(page.getByLabel(text("auth.field.email"))).toHaveCount(0);
   const token = await page.evaluate(() => window.sessionStorage.getItem("xlarge.session"));
   if (!token) throw new Error("signed in, but the client kept no session");
   await showFullMenu(page, text);
