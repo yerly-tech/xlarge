@@ -442,7 +442,10 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
              AND variant = $after.variant AND lot = $after.lot AND owner = $after.owner
              AND moved_on != NONE GROUP ALL)[0]
             ELSE $held.last_day END;
-        IF $day != NONE AND $after.location.kind = 'internal' AND fn::books_closed($day) {
+        -- Only a person entering a past day answers the count question
+        -- (false until confirmed). Today's goods move even when posting waits.
+        IF $after.count_checked != NONE AND $day != NONE
+           AND $after.location.kind = 'internal' AND fn::books_closed($day) {
             THROW '{"code":"stock.closed_movement_day","field":"movedOn"}'
         };
         -- Below zero is impossible where the goods are on a shelf. Everywhere

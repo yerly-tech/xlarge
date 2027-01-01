@@ -14,4 +14,4 @@ Ein Regal, das nur leer Ware annimmt, nimmt alle Seriennummern eines Wareneingan
 2. Tragen Sie die Seriennummer unter **Charge** ein. Das Feld **Charge** nimmt nur eine bereits erfasste Nummer an, und keine, die schon in einem Regal liegt.
 3. Ist die Nummer neu, nehmen Sie die Einheit über die Zeile der Bestellung an und tragen die Nummer unter **Lieferantencharge** ein.
 
-Geben Sie den Eingangstag ein oder lassen Sie das Datum für heute frei. Der Monat muss offen sein. Das Rechnungsdatum bleibt unverändert.
+Geben Sie den Eingangstag ein oder lassen Sie das Datum für heute frei. Für frühere Tage muss der Monat offen sein. Ist der laufende Monat geschlossen, wird die heutige Warenbewegung erfasst und die Buchung wartet auf die Wiedereröffnung. Das Rechnungsdatum bleibt unverändert.

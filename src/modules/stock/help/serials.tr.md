@@ -14,4 +14,4 @@ Yalnızca boşken ürün kabul eden bir rafa aynı girişteki tüm seri numaral�
 2. **Parti** alanına seri numarasını yazın. **Parti** yalnız kayıtlı numarayı kabul eder; rafta bulunan bir seri tekrar alınamaz.
 3. Numara yeniyse birimi satın alma siparişinin satırından teslim alın ve numarayı **Tedarikçi partisi** alanına yazın.
 
-Malın geldiği tarihi girin. Bugün geldiyse tarihi boş bırakabilirsiniz. Ay açık olmalı. Tedarikçi faturasının tarihi değişmez.
+Malın geldiği tarihi girin. Bugün geldiyse tarihi boş bırakabilirsiniz. Geçmiş bir tarih için ayın açık olması gerekir. Bu ay kapalıysa bugünkü stok hareketi kaydedilir, muhasebe kaydı ay açılana kadar bekler. Tedarikçi faturasının tarihi değişmez.

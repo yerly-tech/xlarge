@@ -672,6 +672,9 @@ pub async fn movement_day(
             .filter(|d| d.to_string() == s && s.len() == 10),
         _ => None,
     };
+    if day == Some(today) {
+        return Ok((today.to_string(), None));
+    }
     let mut usable = today;
     loop {
         let mut response = ctx
@@ -685,10 +688,10 @@ pub async fn movement_day(
             .map_err(AppError::from)?;
         let closed: Option<bool> = response.take(0).map_err(AppError::from)?;
         if let Some(date) = day
-            && date <= today
+            && date < today
             && closed == Some(false)
         {
-            return Ok((date.to_string(), (date < today).then_some(checked)));
+            return Ok((date.to_string(), Some(checked)));
         }
         let unavailable: Option<bool> = response.take(1).map_err(AppError::from)?;
         if unavailable != Some(true) {

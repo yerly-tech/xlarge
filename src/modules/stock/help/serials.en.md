@@ -14,4 +14,4 @@ An empty-only shelf accepts all serial numbers in one receipt together. If any u
 2. Enter the serial number in **Batch**. **Batch** takes only a number that is already registered, and not one that is on a shelf.
 3. If the number is new, receive the unit from its purchase order line and enter the number in **Supplier's batch**.
 
-Enter the day the goods arrived or leave the date blank for today. The month must be open. The supplier’s bill keeps its own date.
+Enter the day the goods arrived or leave the date blank for today. A past date needs an open month. If this month is closed, today’s goods still move and the accounting entry waits until it reopens. The supplier’s bill keeps its own date.

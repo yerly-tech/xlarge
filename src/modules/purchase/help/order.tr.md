@@ -24,4 +24,4 @@ Satın alma siparişi, bir tedarikçiden ne aldığınızı söyler. Taslak olar
 - Bir varyantın (örneğin bir bedenin) malı geldiğinde o varyantta sayılır; tedarikçiye iade de onu o varyanttan düşer. Ürünün kendisine yazılmış satır ürünün kendisinde sayılır.
 - Başka para birimindeki sipariş için o para biriminin kuru önceden girilmiş olmalıdır.
 
-Malın geldiği tarihi girin. Bugün geldiyse tarihi boş bırakabilirsiniz. Ay açık olmalı. Tedarikçi faturasının tarihi değişmez.
+Malın geldiği tarihi girin. Bugün geldiyse tarihi boş bırakabilirsiniz. Geçmiş bir tarih için ayın açık olması gerekir. Bu ay kapalıysa bugünkü stok hareketi kaydedilir, muhasebe kaydı ay açılana kadar bekler. Tedarikçi faturasının tarihi değişmez.

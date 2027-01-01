@@ -2398,3 +2398,24 @@ fn shelf_message(language: &str, error: &AppError) -> String {
         ],
     )
 }
+
+#[tokio::test]
+async fn goods_day_closed_today() -> Result<()> {
+    let (_, h, keeper, _) = december().await?;
+    h.conn()
+        .query("CREATE type::record('fiscal_period','2026-12') SET state='closed'")
+        .await?
+        .check()?;
+    let receive = |day| serde_json::json!({"sku":"ACID","from":"SUPPLIER","to":"STOCK","qty":"1","movedOn":day});
+    let actions = registry()?;
+    actions
+        .call(&keeper, "stock.receive", receive("2026-12-30"))
+        .await?;
+    let err = actions
+        .call(&keeper, "stock.receive", receive("2026-12-29"))
+        .await
+        .expect_err("past");
+    assert_eq!(err.code, "stock.bad_movement_day");
+    assert_eq!(err.params["day"], "2026-11-30");
+    Ok(())
+}
