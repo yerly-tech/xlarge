@@ -1150,7 +1150,10 @@ async fn distinct_loader_and_starter_reach_a_proposed_decision() -> Result<()> {
         ["third", "manager", "fourth", "second"]
     );
     assert_eq!(
-        chained(&world, "imports.commit").await?.last().unwrap(),
+        chained(&world, "imports.commit")
+            .await?
+            .last()
+            .expect("import audit entry"),
         &["third", "manager", "fourth", "second"]
     );
     Ok(())
@@ -1265,7 +1268,7 @@ async fn takeout_restores_old_and_new_entries() -> Result<()> {
     assert_eq!(entries[3].asked_by, Some(vec![manager.actor().to_string()]));
     assert_eq!(
         entries[3].hash,
-        audit::head(&world.handle).await?.unwrap().hash
+        audit::head(&world.handle).await?.expect("audit head").hash
     );
     Ok(())
 }
@@ -1733,7 +1736,7 @@ async fn only_decider_is_recorded_on_card_and_decision() -> Result<()> {
     assert!(
         inbox["rows"][0]["label"]
             .as_str()
-            .unwrap()
+            .expect("card text")
             .contains("Only you")
     );
     assert_eq!(yes_as(&world, &owner).await?["onlyDecider"], true);
@@ -1765,7 +1768,7 @@ async fn the_initiator_can_see_who_else_can_decide() -> Result<()> {
         json!({"id":reply["request"]}),
     )
     .await?;
-    let label = card["label"].as_str().unwrap();
+    let label = card["label"].as_str().expect("card label");
     assert!(
         label.contains("second@example.com") && !label.contains("operator@example.com"),
         "{label}"
@@ -1797,7 +1800,7 @@ async fn a_legacy_machine_request_is_unknown_and_decidable() -> Result<()> {
     assert!(!identity::migrate(&world.handle).await?);
     let owner = world.as_("owner").await?;
     let inbox = call(&world, &owner, "approvals.inbox", json!({})).await?;
-    let rows = inbox["rows"].as_array().unwrap();
+    let rows = inbox["rows"].as_array().expect("inbox rows");
     assert_eq!(rows.len(), 2);
     for row in rows {
         assert_eq!(row["requestedBy"], "Original requester unknown");
@@ -1967,7 +1970,7 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
         },
         receipt,
     ] {
-        let clock = Clock::fixed("2026-09-19T10:00:00Z").unwrap();
+        let clock = Clock::fixed("2026-09-19T10:00:00Z").expect("fixed clock");
         let gates: &[&str] = match case.source {
             Source::Direct => &["things.adjust"],
             Source::Rule(_) => &["things.set_note"],
@@ -2014,7 +2017,13 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             }
             people.push((*name, world.as_(name).await?));
         }
-        let person = |name: &str| &people.iter().find(|(who, _)| *who == name).unwrap().1;
+        let person = |name: &str| {
+            &people
+                .iter()
+                .find(|(who, _)| *who == name)
+                .expect("participant")
+                .1
+        };
         let starter = person(case.starter);
         if let Some(lender) = case.lender {
             world
@@ -2075,7 +2084,7 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
                 let inbox = call(&world, ctx, "approvals.inbox", json!({})).await?;
                 assert_eq!(
                     approval::waiting_for(ctx.handle(), ctx.actor()).await?,
-                    inbox["rows"].as_array().unwrap().len()
+                    inbox["rows"].as_array().expect("inbox rows").len()
                 );
                 if inbox["rows"][0]["canApprove"] == true {
                     allowed.push(*name);
@@ -2100,7 +2109,7 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
                 let raw = world.handle.conn().query("UPDATE type::record('approval_step',$step)
                     SET decided_by=type::record('app_user',$actor), on_behalf_of=type::record('app_user',$lender),
                         decision='approved', only_decider=true")
-                    .bind(("step",row["id"].as_str().unwrap().to_owned()))
+                    .bind(("step",row["id"].as_str().expect("step id").to_owned()))
                     .bind(("actor",starter.actor().to_string()))
                     .bind(("lender",person(lender).actor().to_string())).await?.check()
                     .expect_err("the event must ignore the signature being checked");
@@ -2108,7 +2117,10 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             }
             let exception = choices[0] == case.starter;
             assert_eq!(
-                row["label"].as_str().unwrap().contains("Only you"),
+                row["label"]
+                    .as_str()
+                    .expect("step label")
+                    .contains("Only you"),
                 exception
             );
             assert_eq!(yes_as(&world, who).await?["onlyDecider"], exception);
@@ -2124,7 +2136,7 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
         if !matches!(case.source, Source::Rule(_)) {
             assert_eq!(
                 made(&world, "receipt").await?[0],
-                case.choices.last().unwrap()[0]
+                case.choices.last().expect("last step")[0]
             );
         } else {
             assert_eq!(
@@ -2177,7 +2189,7 @@ async fn departure_cannot_trap_a_waiting_request() -> Result<()> {
     );
     let page = call(&world, &owner, "approvals.inbox", json!({})).await?;
     let row = &page["rows"][0];
-    let label = row["label"].as_str().unwrap();
+    let label = row["label"].as_str().expect("step label");
     assert!(
         label.contains("Manager") && label.contains("assign"),
         "{label}"
@@ -2241,7 +2253,12 @@ async fn direct_asker_can_withdraw_from_the_request_card() -> Result<()> {
     assert_eq!(result["outcome"], "rejected");
     let entries = audit::all(&world.handle).await?;
     assert_eq!(
-        entries.last().unwrap().input.as_ref().unwrap()["reason"],
+        entries
+            .last()
+            .expect("decision entry")
+            .input
+            .as_ref()
+            .expect("decision input")["reason"],
         "Wrong quantity"
     );
     assert_eq!(
@@ -2369,9 +2386,9 @@ async fn one_people_read_per_inbox_or_count() -> Result<()> {
     }
     // Instrument the actual function at the people SELECT, after preflight.
     let select = "LET $people = (SELECT id, fn::role_rank(role)";
-    let (before, after) = identity::SCHEMA.split_once(select).unwrap();
-    let start = before.rfind("DEFINE FUNCTION").unwrap();
-    let end = after.find("\n};").unwrap();
+    let (before, after) = identity::SCHEMA.split_once(select).expect("schema query");
+    let start = before.rfind("DEFINE FUNCTION").expect("function start");
+    let end = after.find("\n};").expect("function end");
     query(
         &world,
         &format!(
@@ -2488,9 +2505,9 @@ async fn can_stop_own_requests(change: &str) -> Result<()> {
 }
 
 fn refusal_button(card: &Value, label: &str) {
-    let screen: toml::Value =
-        toml::from_str(include_str!("../surfaces/approvals-request.toml")).unwrap();
-    let components = screen["components"].as_array().unwrap();
+    let screen: toml::Value = toml::from_str(include_str!("../surfaces/approvals-request.toml"))
+        .expect("request surface");
+    let components = screen["components"].as_array().expect("components");
     let forms: Vec<_> = components
         .iter()
         .filter(|form| {
@@ -2498,9 +2515,9 @@ fn refusal_button(card: &Value, label: &str) {
                 && form["submit"].as_str() == Some("approvals.decide")
                 && card[form["when"]
                     .as_str()
-                    .unwrap()
+                    .expect("visibility condition")
                     .strip_prefix("/request/")
-                    .unwrap()]
+                    .expect("request path")]
                     == true
         })
         .collect();
@@ -2537,14 +2554,14 @@ async fn the_request_card_offers_a_confirmed_no() -> Result<()> {
         refusal_button(&card, label);
     }
     assert!(world.registry.get("approvals.decide")?.confirm);
-    let screen: toml::Value =
-        toml::from_str(include_str!("../surfaces/approvals-decide.toml")).unwrap();
+    let screen: toml::Value = toml::from_str(include_str!("../surfaces/approvals-decide.toml"))
+        .expect("decision surface");
     let decision = screen["components"]
         .as_array()
-        .unwrap()
+        .expect("components")
         .iter()
         .find(|field| field["id"].as_str() == Some("decision"))
-        .unwrap();
+        .expect("decision field");
     assert_ne!(
         decision.get("default").and_then(toml::Value::as_str),
         Some("approved")
