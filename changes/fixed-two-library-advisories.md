@@ -1,0 +1,1 @@
+- Updated two libraries with published fixes: the one that cleans the HTML people write, and one behind signatures. Neither fault could be reached in this product.
