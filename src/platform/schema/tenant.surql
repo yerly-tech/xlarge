@@ -1260,6 +1260,7 @@ DEFINE FUNCTION OVERWRITE fn::approval_choices($company: record<company>, $actio
     LET $later = array::slice($needs, 1);
     LET $people = (SELECT id, fn::role_rank(role) AS rank, email FROM app_user
         WHERE state IN ['active', 'invited'] AND role != 'staff'
+          AND (modules = NONE OR string::split($action, '.')[0] IN modules)
           AND id != $direct AND id NOT IN $held AND fn::in_company(id, $company)
         ORDER BY email);
     LET $others = array::filter($people, |$p| $p.id NOT IN $behind);

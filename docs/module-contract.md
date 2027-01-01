@@ -1099,7 +1099,8 @@ A direct asker always needs somebody else. For a machine request, the
 initiator may take a step only if no independent choice leaves enough
 people for every remaining role. Each person can sign once. A loan
 uses both the delegate and the lender. Refuse a request before queuing
-it if the company cannot fill all the steps. Being away does not
+it if the company cannot fill all the steps. An account limited to other
+apps cannot decide or lend authority for this action. Being away does not
 remove authority. The initiator's card names the alternatives or explains
 the exception, which the step and decision history record as well.
 

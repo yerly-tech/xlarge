@@ -1865,6 +1865,7 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
         people: &'static [&'static str],
         starter: &'static str,
         source: Source,
+        limited: bool,
         roles: &'static [&'static str],
         choices: &'static [&'static [&'static str]],
     }
@@ -1872,6 +1873,7 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
         people: &["manager", "owner"],
         starter: "manager",
         source: Source::Receipt,
+        limited: false,
         roles: &["manager", "owner"],
         choices: &[&["manager"], &["owner"]],
     };
@@ -1881,6 +1883,15 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             starter: "owner",
             roles: &["manager"],
             choices: &[&["owner"]],
+            ..receipt
+        },
+        // Leaders cannot be narrowed. An operator may be limited to Stock.
+        Case {
+            people: &["operator", "owner"],
+            starter: "owner",
+            roles: &["operator"],
+            choices: &[&["owner"]],
+            limited: true,
             ..receipt
         },
         receipt,
@@ -1903,6 +1914,13 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             ),
         )
         .await?;
+        if case.limited {
+            query(
+                &world,
+                "UPDATE app_user SET modules=['stock'], version += 1 WHERE role='operator'",
+            )
+            .await?;
+        }
         let mut people = Vec::new();
         for name in case.people {
             people.push((*name, world.as_(name).await?));
