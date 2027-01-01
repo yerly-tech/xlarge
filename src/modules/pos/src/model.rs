@@ -591,6 +591,7 @@ pub struct SessionRow {
 pub struct Session {
     pub late_gross: Option<Decimal>,
     pub late_cash: Option<Decimal>,
+    pub corrected_difference: Option<Decimal>,
     #[serde(flatten)]
     pub row: SessionRow,
     /// True while the session can still take a sale. A closed session is
@@ -677,6 +678,7 @@ pub struct ZRow {
 pub struct ZReport {
     pub late_gross: Option<Decimal>,
     pub late_cash: Option<Decimal>,
+    pub corrected_difference: Option<Decimal>,
     pub session: SessionRow,
     pub z: ZRow,
 }

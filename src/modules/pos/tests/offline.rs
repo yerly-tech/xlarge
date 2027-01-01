@@ -479,6 +479,10 @@ async fn sale_day_adds_a_supplement_to_a_counted_session() -> Result<()> {
     ] {
         assert_eq!(value["lateGross"], serde_json::json!(d("240.00")));
         assert_eq!(value["lateCash"], serde_json::json!(d("150.00")));
+        assert_eq!(
+            value["correctedDifference"],
+            serde_json::json!(d("-150.00"))
+        );
     }
     Ok(())
 }
@@ -604,5 +608,90 @@ async fn review_month_closes_after_numbering() -> Result<()> {
         .await?,
         2
     );
+    Ok(())
+}
+
+async fn counted(world: &World, cash: &str) -> Result<String> {
+    use xlarge_module_pos::{counter, model::Closing};
+    let ctx = &world.owner;
+    let row = counter::current_session(ctx, &world.till)
+        .await?
+        .expect("session")
+        .row;
+    counter::close_session(
+        ctx,
+        Closing {
+            id: row.id.clone(),
+            version: row.version,
+            counted_cash: d(cash),
+            pin: None,
+        },
+    )
+    .await?;
+    Ok(row.id)
+}
+
+#[tokio::test]
+async fn review_cash_count_is_the_balance() -> Result<()> {
+    use xlarge_module_pos::counter;
+    for (counted_cash, card, corrected) in
+        [("480", "0", "0"), ("0", "0", "-480"), ("180", "120", "-60")]
+    {
+        let world = ready().await?;
+        after_midnight(&world);
+        let id = counted(&world, counted_cash).await?;
+        xlarge_module_accounting::posting::run(&world.owner).await?;
+        for key in ["a", "b"] {
+            let mut batch = dated(&world, key, "2027-01-07T20:00:00Z");
+            batch.sales[0].card = Some(d(card));
+            offline::flush(&world.owner, batch.clone()).await?;
+            offline::flush(&world.owner, batch).await?;
+        }
+        let events:Vec<serde_json::Value>=world.handle.conn().query(
+            "SELECT VALUE payload FROM _outbox WHERE name = 'books.entry_due' AND payload.kind IN ['counter.cash','counter.over','counter.short']").await?.take(0)?;
+        let mut balance = Decimal::ZERO;
+        let mut difference = Decimal::ZERO;
+        for event in events {
+            let amount = d(event["amount"].as_str().expect("amount"));
+            match event["kind"].as_str() {
+                Some("counter.cash") => balance += amount,
+                Some("counter.short") => difference -= amount,
+                _ => difference += amount,
+            }
+        }
+        assert_eq!(balance + difference, d(counted_cash));
+        assert_eq!(difference, d(corrected));
+        xlarge_module_accounting::posting::run(&world.owner).await?;
+        xlarge_module_accounting::posting::run(&world.owner).await?;
+        let entries: Vec<String> = world
+            .handle
+            .conn()
+            .query("SELECT VALUE record::id(id) FROM journal_entry WHERE (ledger ?? 'VUK') = 'VUK'")
+            .await?
+            .take(0)?;
+        let mut cash = Decimal::ZERO;
+        let mut over = Decimal::ZERO;
+        let mut short = Decimal::ZERO;
+        for entry in entries {
+            for line in xlarge_module_accounting::ledger::entry(&world.handle, &entry)
+                .await?
+                .lines
+            {
+                match line.account.as_str() {
+                    "100" => cash += line.debit - line.credit,
+                    "397" => over += line.credit - line.debit,
+                    "197" => short += line.debit - line.credit,
+                    _ => {}
+                }
+            }
+        }
+        assert_eq!(cash, d(counted_cash));
+        assert_eq!(over, Decimal::ZERO);
+        assert_eq!(short, -d(corrected));
+        assert_eq!(
+            counter::z_report(&world.owner, &id).await?.z.difference,
+            d(counted_cash)
+        );
+    }
     Ok(())
 }

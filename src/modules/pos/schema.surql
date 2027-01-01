@@ -134,6 +134,12 @@ DEFINE EVENT OVERWRITE pos_session_is_kept ON TABLE pos_session
     WHEN $event = "DELETE"
     THEN { THROW '{"code":"pos.kept"}' };
 
+-- A single writer per counted session, even when several queues arrive
+-- together. Its cash is separate from the signed count and the Z report.
+DEFINE TABLE OVERWRITE pos_late_cash SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE company ON pos_late_cash TYPE record<company> READONLY;
+DEFINE FIELD OVERWRITE cash ON pos_late_cash TYPE decimal ASSERT $value >= 0dec;
+
 -- The Z report: totals by payment method and by VAT rate, the number of
 -- receipts, the first and last receipt number. Written by the close, never
 -- changed afterwards.

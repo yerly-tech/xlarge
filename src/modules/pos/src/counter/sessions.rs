@@ -223,6 +223,7 @@ pub async fn session(ctx: &Ctx, id: &str) -> Result<Session> {
         let open = row.state == "open";
         let (late_gross, late_cash) = supplement(ctx.handle(), id, places).await?;
         return Ok(Session {
+            corrected_difference: late_cash.map(|cash| z.difference - cash),
             late_gross,
             late_cash,
             open,
@@ -247,6 +248,7 @@ pub async fn session(ctx: &Ctx, id: &str) -> Result<Session> {
     Ok(Session {
         late_gross: None,
         late_cash: None,
+        corrected_difference: None,
         open,
         row: SessionRow {
             receipts: Some(figures.receipts),
@@ -601,6 +603,7 @@ pub async fn z_report(ctx: &Ctx, session: &str) -> Result<ZReport> {
     let (_, places) = currency(ctx).await?;
     let (late_gross, late_cash) = supplement(ctx.handle(), session, places).await?;
     Ok(ZReport {
+        corrected_difference: late_cash.map(|cash| z.difference - cash),
         session: row,
         z,
         late_gross,

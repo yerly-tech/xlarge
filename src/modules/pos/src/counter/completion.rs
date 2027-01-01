@@ -254,6 +254,45 @@ pub(crate) async fn finish_sale(ctx: &Ctx, now: &Sale) -> Result<Sale> {
     }
 }
 
+/// The count has already debited cash for an overage, or credited it for
+/// a shortage. Offset exactly the late cash, first reducing the overage
+/// and then increasing the shortage. Each leg has its own retry identity.
+fn reconcile_count() -> String {
+    let entry = the_books("$adjust_");
+    format!(
+        "IF $supplement AND <decimal>$cash_amount > 0dec {{
+             LET $shift = (SELECT difference, company FROM type::record('pos_session', $rung_in)
+                 WHERE state = 'closed'{READ_AND})[0];
+             IF $shift = NONE OR ($shift.company ?? company:the) != type::record('company', $cash_company) {{
+                 THROW '{{\"code\":\"pos.no_such_session\"}}'
+             }};
+             LET $late = type::record('pos_late_cash', [$cash_company, $rung_in]);
+             LET $before_cash = $late.cash ?? 0dec;
+             LET $received = <decimal>$cash_amount;
+             UPSERT $late SET company = type::record('company', $cash_company),
+                 cash = $before_cash + $received;
+             LET $remaining = $shift.difference - $before_cash;
+             LET $over = IF $remaining <= 0dec THEN 0dec
+                         ELSE IF $remaining < $received THEN $remaining ELSE $received END;
+             LET $adjust_day = $cash_day;
+             LET $adjust_company = $cash_company;
+             LET $adjust_reference = $rung_in;
+             IF $over > 0dec {{
+                 LET $adjust_document = $cash_document + ':over';
+                 LET $adjust_kind = 'counter.over';
+                 LET $adjust_amount = 0dec - $over;
+                 {entry};
+             }};
+             IF $received > $over {{
+                 LET $adjust_document = $cash_document + ':short';
+                 LET $adjust_kind = 'counter.short';
+                 LET $adjust_amount = $received - $over;
+                 {entry};
+             }};
+         }};"
+    )
+}
+
 /// One transaction: the sale completed, its goods off the shelf, and the books
 /// told. A line the shelf has not got refuses all of it.
 async fn hand_over(ctx: &Ctx, now: &Sale, fallback: bool) -> Result<()> {
@@ -323,6 +362,7 @@ async fn hand_over(ctx: &Ctx, now: &Sale, fallback: bool) -> Result<()> {
         "gross": now.due.to_string(),
         "day": today,
     });
+    let adjustment = reconcile_count();
     let moves = &goods.statement;
     let (open, companies) = company::bound(handle);
     // Write the session whose figures change, so a concurrent close must
@@ -353,6 +393,7 @@ async fn hand_over(ctx: &Ctx, now: &Sale, fallback: bool) -> Result<()> {
                  THROW '{{\"code\":\"pos.stale\",\"field\":\"version\"}}'
              }};
              {moves};
+             {adjustment}
              IF <decimal>$cash_amount > 0dec {{ {cash_books}; }};
              IF <decimal>$card_amount > 0dec {{ {card_books}; }};
              IF <decimal>$transfer_amount > 0dec {{ {transfer_books}; }};
