@@ -19,6 +19,7 @@ export default defineConfig({
   testMatch: /passkey\.spec\.ts/,
   timeout: 120_000,
   workers: 1,
+  reporter: [[process.env.CI ? "dot" : "list"], ["./tests/fixtures/server-lines.ts"]],
   use: {
     baseURL: clientUrl,
     locale: "tr-TR",
