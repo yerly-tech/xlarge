@@ -217,6 +217,14 @@ const detailNeeds =
     return 200 + longest;
   };
 
+function hasRowButtons(props: A2uiComponentProps): boolean {
+  const buttons = props.bridge.prop("buttons")();
+  return Array.isArray(buttons) && buttons.some((button) =>
+    isObject(button) && typeof button["action"] === "string" && typeof button["label"] === "string" &&
+    typeof button["field"] === "string",
+  );
+}
+
 function hasRows(props: A2uiComponentProps): boolean {
   const rows = unwrapBinding(props.bridge.prop("rows")());
   return Array.isArray(rows) && rows.length > 0;
@@ -253,7 +261,7 @@ export function reachable(registry: ComponentRegistry, words: PartWords): Compon
   const table = registry.resolve(CATALOG_ID, "Table");
   if (table !== undefined) {
     registry.register(CATALOG_ID, "Table", (props) => (
-      <If when={Array.isArray(props.bridge.prop("buttons")()) || (windowSize().width < NARROW && onlyRows(props))} else={
+      <If when={hasRowButtons(props) || (windowSize().width < NARROW && onlyRows(props))} else={
         <View>
           {table(props)}
           <If when={!words.pending(props.node.componentId) && !hasRows(props)}>
