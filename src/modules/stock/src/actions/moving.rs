@@ -514,6 +514,7 @@ fn move_body(books: &str) -> String {
                  location = $to, company = $move_company, guard_slot = $stock_slot, check_count = $check_count,
                  qty = type::decimal($qty), reason = $reason,
                  books_kind = IF $to_is_a_shelf THEN $books_kind ELSE NONE END,
+                 cost_sources = $sources, source_value = $source_value,
                  value = IF $to_is_a_shelf THEN $paid ELSE NONE END,
                  reference = $reference ?? NONE,
                  by = type::record('app_user', $by), moved_on = $on_day,
@@ -734,6 +735,8 @@ fn each_move(reference: &'static str, books_reference: &'static str) -> String {
              LET $qty = $m.qty;
              LET $unit_id = $m.unit_id;
              LET $paid_value = $m.paid_value;
+             LET $sources = $m.cost_sources ?? NONE;
+             LET $source_value = $m.source_value ?? NONE;
              LET $reason = $m.reason;
              LET $reference = {reference};
              LET $rate_currency = $m.rate_currency;

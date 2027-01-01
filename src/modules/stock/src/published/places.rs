@@ -300,7 +300,9 @@ pub async fn production_moves(
         ));
         statement.push_str(
             "LET $outputs = array::map($outputs, |$row, $i|
-                object::extend($row, {paid_value: $output_values[$i]}));",
+                object::extend($row, {paid_value: $output_values[$i],
+                    cost_sources: IF $i = 0 THEN $issued ELSE NONE END,
+                    source_value: IF $i = 0 THEN $materials ELSE NONE END}));",
         );
     }
     statement.push_str(&crate::actions::production_outputs_statement());

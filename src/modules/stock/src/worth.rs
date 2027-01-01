@@ -121,6 +121,8 @@ fn added_after(last: &Last, added: &[Added], product: &str, company: &str) -> De
 
 #[derive(Debug, Deserialize, SurrealValue)]
 struct Layer {
+    movement: String,
+    sources: Vec<String>,
     movement_day: String,
     entered: String,
     on_hand_qty: Decimal,
@@ -171,6 +173,8 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
              -- Keep departures too so we know how many units that was.
              SELECT record::id(product) AS product,
                     record::id(company ?? type::record('company', 'the')) AS company,
+                    record::id(move) AS movement,
+                    (move.cost_sources ?? []).map(|$source| record::id($source)) AS sources,
                     qty, value, on_hand_qty, time::format(at, '%+') AS entered,
                     moved_on ?? time::format(at, '%Y-%m-%d') AS movement_day
                  FROM stock_move_cost
@@ -243,13 +247,6 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
     // Every layer belongs to one product and company: grouping once turns the
     // old scan of all layers for every product into one pass over them,
     // so the work grows with the moves, not their square.
-    let mut layers_by: HashMap<(String, String), Vec<Layer>> = HashMap::new();
-    for layer in layers {
-        layers_by
-            .entry((layer.product.clone(), layer.company.clone()))
-            .or_default()
-            .push(layer);
-    }
     let mut added_by: HashMap<(String, String), Vec<Added>> = HashMap::new();
     for row in added {
         added_by
@@ -260,6 +257,42 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
     // The arithmetic is the CPU's, not a Tokio worker's: a large workspace's
     // day must not hold the server's async threads while it is worked out.
     tokio::task::spawn_blocking(move || {
+        // Only builds and transfers need the difference between the two
+        // costs of a departure. Its output follows the same source links.
+        let needed: std::collections::HashSet<_> = layers
+            .iter()
+            .flat_map(|l| l.sources.iter().cloned())
+            .collect();
+        let mut differences = HashMap::new();
+        let mut layers_by: HashMap<(String, String), Vec<Layer>> = HashMap::new();
+        for mut layer in layers.into_iter().rev() {
+            let key = (layer.product.clone(), layer.company.clone());
+            let own = layers_by.entry(key.clone()).or_default();
+            for source in &layer.sources {
+                layer.value += differences
+                    .get(&(layer.company.clone(), source.clone()))
+                    .copied()
+                    .unwrap_or(Decimal::ZERO);
+            }
+            if needed.contains(&layer.movement) {
+                let charges = added_by
+                    .get(&key)
+                    .into_iter()
+                    .flatten()
+                    .filter(|c| (&c.day, &c.posted_at) < (&layer.movement_day, &layer.entered))
+                    .collect::<Vec<_>>();
+                let balance = |qty| {
+                    fifo(own, &layer.product, &layer.company, qty)
+                        + fifo_charges(own, charges.iter().copied(), qty)
+                };
+                let issued = balance(layer.on_hand_qty - layer.qty) - balance(layer.on_hand_qty);
+                differences.insert(
+                    (layer.company.clone(), layer.movement.clone()),
+                    issued + layer.value,
+                );
+            }
+            own.push(layer);
+        }
         let mut out: Vec<Worth> = held
             .into_iter()
             .filter_map(|row| {
@@ -275,7 +308,7 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
                     // A cheaper bill can take off more than the newest layers
                     // alone are worth; goods on a shelf are never below nought.
                     fifo: (fifo(own, &row.product, &row.company, last.on_hand_qty)
-                        + fifo_charges(own, own_added, last.on_hand_qty))
+                        + fifo_charges(own, own_added.iter(), last.on_hand_qty))
                     .max(Decimal::ZERO),
                     product: row.product,
                     company: row.company,
@@ -310,12 +343,15 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
 
 /// FIFO consumes older units first. Of the units held when freight or
 /// a bill was recorded, only those behind all newer arrivals remain.
-fn fifo_charges(layers: &[Layer], charges: &[Added], qty: Decimal) -> Decimal {
+fn fifo_charges<'a>(
+    layers: &[Layer],
+    charges: impl Iterator<Item = &'a Added>,
+    qty: Decimal,
+) -> Decimal {
     charges
-        .iter()
         .map(|charge| {
             let mut left = qty;
-            for layer in layers {
+            for layer in layers.iter().rev() {
                 if (&layer.movement_day, &layer.entered) <= (&charge.day, &charge.posted_at) {
                     return if layer.on_hand_qty > Decimal::ZERO {
                         charge.value * left.min(layer.on_hand_qty) / layer.on_hand_qty
@@ -339,7 +375,7 @@ fn fifo_charges(layers: &[Layer], charges: &[Added], qty: Decimal) -> Decimal {
 fn fifo(layers: &[Layer], product: &str, company: &str, qty: Decimal) -> Decimal {
     let mut left = qty;
     let mut worth = Decimal::ZERO;
-    for layer in layers.iter().filter(|layer| {
+    for layer in layers.iter().rev().filter(|layer| {
         layer.qty > Decimal::ZERO && layer.product == product && layer.company == company
     }) {
         if left <= Decimal::ZERO {
@@ -428,6 +464,8 @@ mod tests {
     fn fifo_keeps_the_newest_layers() {
         let layers = vec![
             Layer {
+                movement: String::new(),
+                sources: vec![],
                 entered: String::new(),
                 movement_day: String::new(),
                 on_hand_qty: Decimal::ZERO,
@@ -437,6 +475,8 @@ mod tests {
                 value: d("30"),
             },
             Layer {
+                movement: String::new(),
+                sources: vec![],
                 entered: String::new(),
                 movement_day: String::new(),
                 on_hand_qty: Decimal::ZERO,
@@ -446,6 +486,8 @@ mod tests {
                 value: d("20"),
             },
             Layer {
+                movement: String::new(),
+                sources: vec![],
                 entered: String::new(),
                 movement_day: String::new(),
                 on_hand_qty: Decimal::ZERO,
@@ -455,6 +497,8 @@ mod tests {
                 value: d("500"),
             },
             Layer {
+                movement: String::new(),
+                sources: vec![],
                 entered: String::new(),
                 movement_day: String::new(),
                 on_hand_qty: Decimal::ZERO,
@@ -464,6 +508,7 @@ mod tests {
                 value: d("1000"),
             },
         ];
+        let layers: Vec<_> = layers.into_iter().rev().collect();
         // Newest first: 10 at 3, then 10 at 2. Fifteen on hand: 10×3 + 5×2.
         assert_eq!(fifo(&layers, "p", "a", d("15")), d("40"));
         assert_eq!(fifo(&layers, "p", "a", d("25")), d("50"));

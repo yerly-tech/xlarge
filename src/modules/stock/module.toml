@@ -213,7 +213,7 @@ quantities = [
   # A value is a fact of the receipt, like the quantity; a unit cost is a
   # derivation, and the previous system stored the derivation, could not correct
   # it after a reversing move, and watched it drift (ADR 0019).
-  "stock_move.value",
+  "stock_move.value", "stock_move.source_value",
   # Derived, and stored anyway — the one exception in this module, with its
   # reason: it is the single key every move for one product, lot and place must
   # touch, and that is what makes two writers collide. Without it, two people

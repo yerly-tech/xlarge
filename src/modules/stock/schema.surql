@@ -236,6 +236,10 @@ DEFINE FIELD OVERWRITE unit ON stock_move TYPE option<record<uom>> READONLY;
 -- carrying a negative value, and the average moves back by itself. The guard
 -- below refuses the other sign: money against its quantity.
 -- The entry that consumed this cost, for subsequent corrections.
+-- Links point strictly backwards to the shelf lines that supplied a
+-- transfer or build. The original price and source total never change.
+DEFINE FIELD OVERWRITE cost_sources ON stock_move TYPE option<array<record<stock_move>>> READONLY;
+DEFINE FIELD OVERWRITE source_value ON stock_move TYPE option<decimal> READONLY;
 DEFINE FIELD OVERWRITE books_partner ON stock_move TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE books_kind ON stock_move TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE value ON stock_move TYPE option<decimal>;
@@ -823,46 +827,58 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
             array::max([$movement ?? '', $bill ?? '', $freight ?? '']);
         } ELSE $running.last_day END;
         LET $replay = $new.charge = true OR ($new.moved_on != NONE AND $last_day != NONE AND $new.moved_on < $last_day);
-        LET $later = IF $replay THEN
-            (SELECT * FROM stock_move WHERE product = $new.product AND variant = $new.variant
-                AND company = $new.company AND location.kind = 'internal' AND owner = NONE
-                AND moved_on > $new.moved_on ORDER BY moved_on, at, id)
-            ELSE [] END;
+        -- Visit outputs once, in creation order. Even when two products
+        -- are made from each other, their individual moves form a finite chain.
+        LET $keys = IF $replay THEN {
+            LET $links = SELECT product, variant, cost_sources FROM stock_move
+                WHERE company = $new.company AND moved_on > $new.moved_on
+                  AND cost_sources != NONE ORDER BY moved_on, at, id;
+            array::fold($links, [[$new.product, $new.variant]], |$seen, $link|
+                IF $link.cost_sources.any(|$src| [$src.product, $src.variant] IN $seen) THEN
+                    array::union($seen, [[$link.product, $link.variant]]) ELSE $seen END);
+        } ELSE [] END;
+        LET $balances = $keys.map(|$k| type::record('stock_cost',
+            record::id($k[1] ?? $k[0]) + IF $new.company = company:the THEN ''
+            ELSE ':' + record::id($new.company) END));
         LET $ordered = IF $replay THEN {
-            LET $prior = (SELECT * FROM stock_move_cost WHERE product = $new.product
-                AND variant = $new.variant AND (company ?? company:the) = $new.company
-                AND (moved_on = NONE OR moved_on <= $new.moved_on)
-                ORDER BY moved_on DESC, at DESC, move DESC LIMIT 1)[0];
-            UPDATE type::record('stock_cost', record::id($running)) SET
-                qty = $prior.on_hand_qty ?? 0dec, value = $prior.on_hand_value ?? 0dec,
-                unvalued = $prior.unvalued ?? 0dec;
-            CREATE type::record('stock_rebuild', $running);
-            -- Start just after the opening snapshot. A bill or landed
-            -- charge already carried by that row must not be added again.
-            LET $start = [$prior.moved_on ?? '', $prior.at];
-            LET $shares = SELECT day AS moved_on, at, value AS added, id FROM stock_value_share
-                WHERE product = $new.product AND variant = $new.variant
-                  AND (company ?? company:the) = $new.company
-                  AND [day, at] > $start AND value != 0dec;
-            LET $landed = IF $new.variant = NONE THEN
-                (SELECT landed.day AS moved_on, landed.posted_at AS at, id,
+            LET $later = SELECT * FROM stock_move WHERE company = $new.company
+                AND [product, variant] IN $keys AND location.kind = 'internal' AND owner = NONE
+                AND moved_on > $new.moved_on;
+            LET $shares = SELECT day AS moved_on, at, value AS added, id, product, variant FROM stock_value_share
+                WHERE [product, variant] IN $keys AND (company ?? company:the) = $new.company
+                  AND value != 0dec;
+            LET $landed = SELECT landed.day AS moved_on, landed.posted_at AS at, id, product,
                     <decimal>amount / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS added
-                 FROM stock_landed_cost_line WHERE product = $new.product
-                    AND (landed.company ?? company:the) = $new.company AND landed.state = 'posted'
-                    AND [landed.day, landed.posted_at] > $start)
-                ELSE [] END;
-            LET $events = array::concat(IF $new.charge = true THEN [] ELSE [$new] END, $later, $shares, $landed);
+                 FROM stock_landed_cost_line WHERE [product, NONE] IN $keys
+                    AND (landed.company ?? company:the) = $new.company AND landed.state = 'posted';
+            LET $charges = array::concat($shares, $landed);
+            FOR $k IN $keys {
+                LET $prior = (SELECT * FROM stock_move_cost WHERE product = $k[0]
+                    AND variant = $k[1] AND (company ?? company:the) = $new.company
+                    AND (moved_on = NONE OR moved_on <= $new.moved_on)
+                    ORDER BY moved_on DESC, at DESC, move DESC LIMIT 1)[0];
+                LET $start = [$prior.moved_on ?? '', $prior.at];
+                LET $opening = $charges.filter(|$e| [$e.product, $e.variant] = $k
+                    AND [$e.moved_on, $e.at] > $start AND $e.moved_on <= $new.moved_on);
+                LET $balance = $balances[array::find_index($keys, $k)];
+                UPDATE type::record('stock_cost', record::id($balance)) SET
+                    qty = $prior.on_hand_qty ?? 0dec,
+                    value = ($prior.on_hand_value ?? 0dec) + math::sum($opening.map(|$e| $e.added)),
+                    last_day = $new.moved_on, unvalued = $prior.unvalued ?? 0dec;
+                CREATE type::record('stock_rebuild', $balance);
+            };
+            LET $events = array::concat(IF $new.charge = true THEN [] ELSE [$new] END,
+                $later, $charges.filter(|$e| $e.moved_on > $new.moved_on));
             array::sort($events.map(|$e| [$e.moved_on, $e.at, $e.id, $e]))
                 .map(|$item| $item[3]);
         } ELSE [$new] END;
         FOR $m IN $ordered {
-            -- Earlier charges complete the opening balance. Only the
-            -- inserted day and the suffix it changes must be open.
-            IF $replay AND $m.moved_on >= $new.moved_on AND fn::books_closed($m.moved_on) {
+            IF $replay AND fn::books_closed($m.moved_on) {
                 THROW '{"code":"stock.closed_movement_day","field":"movedOn"}'
             };
             IF $m.added != NONE {
-                UPDATE type::record('stock_cost', record::id($running))
+                LET $balance = $balances[array::find_index($keys, [$m.product, $m.variant])];
+                UPDATE type::record('stock_cost', record::id($balance))
                     SET value += $m.added, last_day = $m.moved_on;
             } ELSE {
         -- a line costed: begin
@@ -875,7 +891,11 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
         LET $v = $c.value ?? 0dec;
         -- No average while all there is carries no price: unknown, not free.
         LET $average = IF $q > ($c.unvalued ?? 0dec) THEN $v / $q ELSE NONE END;
-        LET $moved = IF $m.value != NONE THEN <decimal>$m.value
+        LET $moved = IF $m.cost_sources != NONE THEN {
+                         LET $sources = SELECT VALUE math::abs(value) FROM stock_move_cost
+                             WHERE move IN $m.cost_sources AND company = $company;
+                         ($m.value ?? 0dec) + math::sum($sources) - $m.source_value;
+                     } ELSE IF $m.value != NONE THEN <decimal>$m.value
                      ELSE IF $average != NONE THEN $m.qty * $average
                      ELSE 0dec END;
         LET $unpriced = IF $m.value = NONE AND $average = NONE AND $m.qty > 0dec
@@ -893,7 +913,7 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
         LET $old = IF $replay = true AND $m.id != $new.id THEN
             (SELECT VALUE value FROM stock_move_cost WHERE move = $move_id AND company = $company)[0]
             ELSE NONE END;
-        FOR $row IN (SELECT VALUE id FROM stock_move_cost WHERE move = $move_id) {
+        FOR $row IN (SELECT VALUE id FROM stock_move_cost WHERE move = $move_id AND (company ?? company:the) = $company) {
             DELETE type::record('stock_move_cost', record::id($row));
         };
         CREATE stock_move_cost SET move = $m.id, product = $m.product, variant = $m.variant,
@@ -908,8 +928,8 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
         -- a line costed: end
             };
         };
-        IF $replay {
-            DELETE type::record('stock_rebuild', $running);
+        FOR $balance IN $balances {
+            DELETE type::record('stock_rebuild', $balance);
         };
         -- valuation: end
     };
@@ -1973,7 +1993,11 @@ FOR $m IN (SELECT * FROM stock_move
         LET $v = $c.value ?? 0dec;
         -- No average while all there is carries no price: unknown, not free.
         LET $average = IF $q > ($c.unvalued ?? 0dec) THEN $v / $q ELSE NONE END;
-        LET $moved = IF $m.value != NONE THEN <decimal>$m.value
+        LET $moved = IF $m.cost_sources != NONE THEN {
+                         LET $sources = SELECT VALUE math::abs(value) FROM stock_move_cost
+                             WHERE move IN $m.cost_sources AND company = $company;
+                         ($m.value ?? 0dec) + math::sum($sources) - $m.source_value;
+                     } ELSE IF $m.value != NONE THEN <decimal>$m.value
                      ELSE IF $average != NONE THEN $m.qty * $average
                      ELSE 0dec END;
         LET $unpriced = IF $m.value = NONE AND $average = NONE AND $m.qty > 0dec
@@ -1991,7 +2015,7 @@ FOR $m IN (SELECT * FROM stock_move
         LET $old = IF $replay = true AND $m.id != $new.id THEN
             (SELECT VALUE value FROM stock_move_cost WHERE move = $move_id AND company = $company)[0]
             ELSE NONE END;
-        FOR $row IN (SELECT VALUE id FROM stock_move_cost WHERE move = $move_id) {
+        FOR $row IN (SELECT VALUE id FROM stock_move_cost WHERE move = $move_id AND (company ?? company:the) = $company) {
             DELETE type::record('stock_move_cost', record::id($row));
         };
         CREATE stock_move_cost SET move = $m.id, product = $m.product, variant = $m.variant,

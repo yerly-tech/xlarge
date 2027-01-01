@@ -443,18 +443,18 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
                  -- a receipt that happened while they were in transit moved
                  -- that average, and the goods kept their own price.
                  LET $left_at = IF $into = 'to' THEN
-                     (SELECT VALUE value FROM stock_move_cost
+                     (SELECT * FROM stock_move_cost
                       WHERE reference = $code AND reason = 'transit'
                             AND product = $product AND location = $from
-                            AND qty = -$qty AND average != NONE
+                            AND company = $move_company AND move.lot = $lot AND qty = -$qty AND average != NONE
                       ORDER BY at, move LIMIT 1)[0]
                  ELSE NONE END;
                  -- Only with the arriving line's sign. Goods that left at a
                  -- negative average left at a positive cost, and turned round
                  -- it is money against the quantity: they arrive with none of
                  -- their own, at the average of the moment they arrive.
-                 LET $carried = IF $left_at = NONE OR $left_at > 0dec THEN NONE
-                                ELSE -$left_at END;
+                 LET $carried = IF $left_at = NONE OR $left_at.value > 0dec THEN NONE
+                                ELSE 0dec - $left_at.value END;
                  CREATE stock_move SET product = $product, lot = $lot, location = $out,
                      company = $move_company,
                      qty = -$qty, reason = 'transit', reference = $code,
@@ -463,7 +463,8 @@ async fn step(ctx: &Ctx, id: &str, to_state: &str) -> Result<Transfer> {
                  CREATE stock_move SET product = $product, lot = $lot, location = $in,
                      company = $move_company, guard_slot = $stock_slot,
                      qty = $qty, reason = 'transit', reference = $code,
-                     value = $carried,
+                     value = $carried, source_value = $carried,
+                     cost_sources = IF $carried != NONE THEN [$left_at.move] ELSE NONE END,
                      by = type::record('app_user', $by), moved_on = $today,
                      unit = type::record('uom', $line.unit);
              }};"

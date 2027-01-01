@@ -2465,3 +2465,56 @@ async fn goods_day_revalues_a_delivery_entered_before_upgrade() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn goods_day_transfer_revalues_both_shelves() -> Result<()> {
+    let (db, handle, keeper, _) = december().await?;
+    xlarge_module_products::actions::create(
+        &handle,
+        xlarge_module_products::model::NewRecord {
+            sku: "MOVED".into(),
+            name: "Moved goods".into(),
+            barcode: None,
+            customs_code: None,
+            unit: "KG".into(),
+            kind: None,
+        },
+    )
+    .await?;
+    let priced = async |day: &str, value: &str| -> Result<()> {
+        actions::move_stock(
+            &handle,
+            &keeper.principal().user,
+            "receipt",
+            Moving {
+                sku: "MOVED".into(),
+                lot: None,
+                from: "SUPPLIER".into(),
+                to: "STOCK".into(),
+                qty: d("10"),
+                unit: None,
+                value: Some(d(value)),
+                reference: None,
+            },
+            day,
+        )
+        .await?;
+        Ok(())
+    };
+    priced("2026-12-26", "100").await?;
+    let transfer = transfers::new_transfer(
+        &keeper,
+        transfers::NewTransfer {
+            from: "STOCK".into(),
+            to: "LAB".into(),
+            note: None,
+        },
+    )
+    .await?;
+    transfers::add_line(&keeper, line(&transfer.id, "MOVED", "10")).await?;
+    transfers::send(&keeper, &transfer.id).await?;
+    db.advance_days(1);
+    transfers::receive(&keeper, &transfer.id).await?;
+    priced("2026-12-28", "200").await?;
+    super::rules::conserved(&handle, "2026-12-31", 300, 0, 0).await
+}

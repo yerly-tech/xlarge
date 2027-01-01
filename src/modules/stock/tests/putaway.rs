@@ -800,3 +800,63 @@ async fn two_outputs_can_name_the_finished_batch() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn goods_day_build_carries_the_revised_materials() -> Result<()> {
+    use xlarge_module_stock::{
+        actions,
+        model::Moving,
+        published::{Production, Selling, production_moves},
+    };
+    let world = world().await?;
+    let h = &world.handle;
+    let receive = async |day: &str, value: &str| -> Result<()> {
+        actions::move_stock(
+            h,
+            &world.keeper,
+            "receipt",
+            Moving {
+                sku: "ACID".into(),
+                lot: None,
+                from: "SUPPLIER".into(),
+                to: "STOCK".into(),
+                qty: d("10"),
+                unit: None,
+                value: Some(d(value)),
+                reference: None,
+            },
+            day,
+        )
+        .await?;
+        Ok(())
+    };
+    receive("2026-09-01", "100").await?;
+    let line = |sku: &str| Selling {
+        sku: sku.into(),
+        lot: None,
+        shelf: "STOCK".into(),
+        qty: d("10"),
+        reference: "BUILD-1".into(),
+    };
+    let moves = production_moves(
+        h,
+        &world.keeper,
+        "2026-09-05",
+        "the",
+        vec![line("ACID")],
+        vec![line("BASE")],
+        Production::Build { expires_on: None },
+    )
+    .await?;
+    moves
+        .lay
+        .append_to(
+            moves
+                .take
+                .append_to(h.guarded("LET $output_values = ['100']")),
+        )
+        .run()
+        .await?;
+    receive("2026-09-03", "200").await?;
+    super::rules::conserved(h, "2026-09-05", 300, 0, 0).await
+}
