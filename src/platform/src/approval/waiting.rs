@@ -133,7 +133,15 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
         ELSE IF request.triggered_by = 'guest:' THEN 'approvals.guest'
         ELSE IF request.triggered_by = 'public' THEN 'approvals.visitor' ELSE NONE END AS visitor,
      (request.automated = NONE) AS legacy,
-     fn::approval_card(request, id, type::record('app_user', $person), $roster) AS options,
+     -- An independent person who can finish alone needs neither a search
+     -- for alternatives nor a plan for later steps. A loan or another step
+     -- still needs the full company roster.
+     IF array::len($authority.loans) = 0
+        AND type::record('app_user', $person) NOT IN fn::behind(request)
+        AND type::record('app_user', $person) IN fn::step_choices(request, id, false, $authority).choices.person
+        THEN { allowed: true }
+        ELSE fn::approval_card(request, id, type::record('app_user', $person), $roster)
+     END AS options,
      request.created_at AS requested_at";
 
 /// What `WAITING` compares a request's company with: whether the caller sees
