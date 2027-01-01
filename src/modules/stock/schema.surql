@@ -840,7 +840,11 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
         LET $average = IF $q > ($c.unvalued ?? 0dec) THEN $v / $q ELSE NONE END;
         -- A supplier credit keeps its face value on the movement. Only
         -- stock still on hand can carry it. The rest adjusts cost of sales.
-        LET $moved = IF $m.reason = 'return' AND $m.qty < 0dec AND $m.value != NONE
+        -- On the final issue the written cost must include the division
+        -- remainder too. The day report sums costs, not closing balances.
+        LET $moved = IF $q > 0dec AND $q + $m.qty = 0dec AND $m.value = NONE
+                     THEN 0dec - $v
+                     ELSE IF $m.reason = 'return' AND $m.qty < 0dec AND $m.value != NONE
                          AND ($q + $m.qty = 0dec OR $v + $m.value < 0dec)
                      THEN 0dec - $v
                      ELSE IF $m.value != NONE THEN <decimal>$m.value
@@ -850,9 +854,7 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
                         THEN $m.qty ELSE 0dec END;
         LET $nq = $q + $m.qty;
         -- A till shortage and its partial receipts carry their signed value.
-        -- Clear only the division remainder on an ordinary final issue.
-        LET $nv = IF $nq = 0dec AND $q > 0dec AND $m.value = NONE
-                  THEN 0dec ELSE $v + $moved END;
+        LET $nv = $v + $moved;
         LET $left_unpriced = IF $nq <= 0dec THEN 0dec
                              ELSE ($c.unvalued ?? 0dec) + $unpriced END;
         UPSERT type::record('stock_cost', $stored_cost_key)
@@ -1936,7 +1938,11 @@ FOR $m IN (SELECT * FROM stock_move
         LET $average = IF $q > ($c.unvalued ?? 0dec) THEN $v / $q ELSE NONE END;
         -- A supplier credit keeps its face value on the movement. Only
         -- stock still on hand can carry it. The rest adjusts cost of sales.
-        LET $moved = IF $m.reason = 'return' AND $m.qty < 0dec AND $m.value != NONE
+        -- On the final issue the written cost must include the division
+        -- remainder too. The day report sums costs, not closing balances.
+        LET $moved = IF $q > 0dec AND $q + $m.qty = 0dec AND $m.value = NONE
+                     THEN 0dec - $v
+                     ELSE IF $m.reason = 'return' AND $m.qty < 0dec AND $m.value != NONE
                          AND ($q + $m.qty = 0dec OR $v + $m.value < 0dec)
                      THEN 0dec - $v
                      ELSE IF $m.value != NONE THEN <decimal>$m.value
@@ -1946,9 +1952,7 @@ FOR $m IN (SELECT * FROM stock_move
                         THEN $m.qty ELSE 0dec END;
         LET $nq = $q + $m.qty;
         -- A till shortage and its partial receipts carry their signed value.
-        -- Clear only the division remainder on an ordinary final issue.
-        LET $nv = IF $nq = 0dec AND $q > 0dec AND $m.value = NONE
-                  THEN 0dec ELSE $v + $moved END;
+        LET $nv = $v + $moved;
         LET $left_unpriced = IF $nq <= 0dec THEN 0dec
                              ELSE ($c.unvalued ?? 0dec) + $unpriced END;
         UPSERT type::record('stock_cost', $stored_cost_key)
