@@ -89,6 +89,7 @@ pub(super) struct Settled {
     pub(super) test: Option<bool>,
     pub(super) version: i64,
     pub(super) can_finish: bool,
+    pub(super) provider_returned: bool,
 }
 
 /// Read on the editor connection: whether it can be finished asks its order
@@ -100,7 +101,8 @@ pub(super) async fn settled(handle: &Handle, id: &str) -> Result<Settled> {
         .query(format!(
             "SELECT record::id(id) AS id, state, amount_kurus - refunded_kurus AS amount_kurus, currency, fee_kurus, provider,
                     document_kind, document_id, advance_due, invoice_payment, fee_profile, fee_posted,
-                    done_on, test, version, ({CAN_FINISH}) AS can_finish
+                    done_on, test, version, ({CAN_FINISH}) AS can_finish,
+                    (provider = 'paytr' AND type::record('payment_try', provider_ref ?? record::id(id)).returned_at != NONE) AS provider_returned
              FROM type::record('payment_transaction', $id) WHERE {READ_IN}"
         ))
         .bind(("id", id.trim().to_string()))

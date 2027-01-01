@@ -11,9 +11,96 @@ use super::{
     Attempt, CAN_FINISH, Document, READ_AND, begin_with_key, collect, finish, settle_the_order,
 };
 
+use xlarge_module_sales::published::{OrderPrepay, money_of};
+
+/// Eligible money, in the order currency's minor units. A linked part
+/// remains eligible after a partial refund even though it cannot be delivered again.
+pub(super) const KEPT: &str = "document_kind = 'order' AND document_id = $advance_id
+    AND currency = $advance_currency AND (company ?? company:the) = type::record('company', $advance_company)
+    AND state IN ['done','partly_refunded'] AND dealt_at = NONE
+    AND (invoice_payment != NONE OR advance_due != NONE OR record::id(id) = $prepayment)
+    AND (unrecorded ?? '') NOTINSIDE ['payment.paytr_given_back','payment.iyzico_late','payment.iyzico_twice','payment.iyzico_amount','payment.iyzico_no_place']
+    AND (provider != 'paytr' OR type::record('payment_try', provider_ref ?? record::id(id)).returned_at = NONE)";
+
+pub(super) async fn received(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Result<i64> {
+    let (open, companies) = super::bound(ctx.handle());
+    #[derive(Deserialize, SurrealValue)]
+    struct Part {
+        id: String,
+        amount: i64,
+        provider: String,
+    }
+    let parts: Vec<Part> = ctx
+        .handle()
+        .company_read()
+        .conn()
+        .query(format!(
+            "SELECT record::id(id) AS id, amount_kurus - refunded_kurus AS amount, provider
+             FROM payment_transaction WHERE {KEPT} {READ_AND}"
+        ))
+        .bind(("advance_id", head.id.clone()))
+        .bind(("advance_company", head.company.clone()))
+        .bind(("advance_currency", head.currency.clone()))
+        .bind(("prepayment", current.to_owned()))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(0)?;
+    let mut total = 0_i64;
+    for part in parts {
+        // The company session cannot read provider returns. Check that part
+        // through the same scoped lookup as delivery before counting it.
+        if part.provider == "paytr" && settled(ctx.handle(), &part.id).await?.provider_returned {
+            continue;
+        }
+        total = total
+            .checked_add(part.amount)
+            .ok_or_else(|| AppError::new("sales.amount_too_large"))?;
+    }
+    Ok(total)
+}
+
+pub(super) fn covered(asked: i64, paid: i64) -> bool {
+    paid > 0 && asked.saturating_sub(paid) <= 1
+}
+
+pub(super) fn progress(ctx: &Ctx, head: &OrderPrepay, paid: i64) -> String {
+    let asked = head.advance_minor.unwrap_or(head.gross_minor);
+    let amount = |value| money_of(value, head.places).to_string();
+    xlarge_platform::i18n::say_from(
+        crate::dictionary,
+        ctx.language(),
+        "payment.advance_progress",
+        &[
+            ("asked", &amount(asked)),
+            ("paid", &amount(paid)),
+            ("left", &amount((asked - paid).max(0))),
+            ("currency", &head.currency),
+        ],
+    )
+}
+
 /// Payment instructions remain on the order while its advance is due.
 pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>> {
     let head = xlarge_module_sales::published::order_prepay(ctx.handle(), order).await?;
+    let paid = received(ctx, &head, "").await?;
+    let text = remaining_instructions(ctx, order, &head, paid).await?;
+    if paid == 0 || head.advance_minor.is_none() {
+        return Ok(text);
+    }
+    let summary = progress(ctx, &head, paid);
+    Ok(Some(match text {
+        Some(text) => format!("{summary} · {text}"),
+        None => summary,
+    }))
+}
+
+async fn remaining_instructions(
+    ctx: &Ctx,
+    order: &str,
+    head: &OrderPrepay,
+    paid: i64,
+) -> Result<Option<String>> {
     let payment = order_payment(ctx, order, head.quote.as_deref()).await?;
     if let Some(id) = payment {
         let attempt = super::load(ctx.handle(), &id).await?;
@@ -23,7 +110,7 @@ pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>
             && (attempt.currency != head.currency
                 || head
                     .advance_minor
-                    .is_some_and(|amount| amount != attempt.amount_kurus))
+                    .is_some_and(|amount| amount - paid != attempt.amount_kurus))
         {
             let code = if ctx.principal().portal.is_some() {
                 "payment.advance_stale"
@@ -56,7 +143,7 @@ pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>
         ctx,
         &head.company,
         &head.currency,
-        head.advance_minor.unwrap_or(head.gross_minor),
+        head.advance_minor.unwrap_or(head.gross_minor) - paid,
         true,
     )
     .await?
@@ -91,6 +178,10 @@ pub async fn refresh_order(ctx: &Ctx, order: &str) -> Result<()> {
     let Some(amount) = head.advance_minor.filter(|amount| *amount > 0) else {
         return Ok(());
     };
+    let amount = amount - received(ctx, &head, "").await?;
+    if amount <= 0 {
+        return Ok(());
+    }
     let Some(id) = order_payment(ctx, order, head.quote.as_deref()).await? else {
         return Ok(());
     };
@@ -124,7 +215,7 @@ pub async fn refresh_order(ctx: &Ctx, order: &str) -> Result<()> {
 }
 
 /// Take a prepayment on an order: begin it, and collect it when it is still
-/// pending. One order has one transaction. A finished one settles again,
+/// pending. One order has one open request. A finished one settles again,
 /// which issues the down-payment invoice once. When that invoice is refused
 /// after the money was taken, the refusal is the answer and the money stays
 /// marked `unrecorded`: asking again finishes it.
@@ -168,6 +259,16 @@ async fn take_order_inner(
     };
     let mut replacing = None;
     let amount_kurus = head.advance_minor.unwrap_or(amount_kurus);
+    let amount_kurus = if head.advance_minor.is_some() && head.state == "draft" {
+        let paid = received(ctx, &head, "").await?;
+        if covered(amount_kurus, paid) {
+            amount_kurus
+        } else {
+            amount_kurus - paid
+        }
+    } else {
+        amount_kurus
+    };
     let mut current = None;
     if let Some(id) = super::existing_document(ctx.handle(), "order", order).await? {
         let payment = super::load(ctx.handle(), &id).await?;
@@ -199,8 +300,10 @@ async fn take_order_inner(
         let mut key = key.filter(|key| replacing.as_ref().is_none_or(|old| old.id != *key));
         if let Some(original) = key
             && let Ok(row) = settled(ctx.handle(), original).await
-            && row.state == "failed"
-            && row.document_id == format!("closed:{order}:{original}")
+            && (row.document_id == format!("closed:{order}:{original}")
+                || (row.document_kind == "order"
+                    && row.document_id == order
+                    && row.state != "pending"))
         {
             key = None;
         }
@@ -371,10 +474,11 @@ async fn carry_payment(
         return finish(ctx, &id).await.map(Some);
     }
     if payment.state == "pending" {
+        let paid = received(ctx, head, "").await?;
         let attempt = super::load(ctx.handle(), &id).await?;
         if head
             .advance_minor
-            .is_some_and(|amount| amount != payment.amount_kurus)
+            .is_some_and(|amount| amount - paid != payment.amount_kurus)
             || head.currency != payment.currency
             || !super::enabled(ctx.handle(), &payment.provider).await?
         {
@@ -411,7 +515,8 @@ pub(super) async fn place_quote(ctx: &Ctx, row: &super::Settled, posted: bool) -
         || quote.currency != row.currency
         || order.gross_minor < row.amount_kurus
         || super::minor_of(quote.gross, quote.places)? < row.amount_kurus
-        || super::existing_document(h, "order", &id).await?.is_some()
+        || (order.advance_minor.is_none()
+            && super::existing_document(h, "order", &id).await?.is_some())
     {
         return Err(review());
     }

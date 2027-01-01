@@ -330,3 +330,28 @@ fn the_refund_box_accepts_a_decimal_and_shows_the_actual_default() {
     );
     assert_eq!(field("panel")["when"].as_str(), Some("/payment/panel"));
 }
+
+#[tokio::test]
+async fn upgrade_releases_only_finished_order_requests_twice() -> Result<()> {
+    let h = ready().await?;
+    ran(&h,"DEFINE FIELD OVERWRITE document_slot ON payment_transaction TYPE option<string>
+         VALUE string::concat($this.document_kind, ':', $this.document_id);
+         CREATE payment_transaction:old SET document_kind='order',document_id='one',provider='transfer',
+         amount_kurus=100,currency='TRY',link='old',state='done';
+         UPDATE _schema_version:payment SET version=22,fingerprint=NONE").await?;
+    xlarge_module_payment::migrate(&h).await?;
+    let next = row("next", "one", "pending", 200, 0, 0).replace("'invoice'", "'order'");
+    ran(&h, &next).await?;
+    xlarge_module_payment::migrate(&h).await?;
+    assert_eq!(
+        refused(&h, &next.replace("next", "third")).await.code,
+        "db.duplicate"
+    );
+    let amounts: Vec<i64> = h
+        .conn()
+        .query("SELECT VALUE amount_kurus FROM payment_transaction ORDER BY amount_kurus")
+        .await?
+        .take(0)?;
+    assert_eq!(amounts, [100, 200]);
+    Ok(())
+}

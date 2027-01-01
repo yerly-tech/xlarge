@@ -121,6 +121,8 @@ pub fn split_gross(gross_minor: i64, rate_percent: Decimal) -> (i64, i64) {
 /// What an invoice needs of the order the prepayment belongs to.
 #[derive(Debug, Clone)]
 pub struct Head {
+    pub version: i64,
+    pub code: String,
     pub state: String,
     pub quote: Option<String>,
     pub gross_minor: i64,
@@ -179,6 +181,8 @@ pub async fn head(handle: &Handle, id: &str) -> Result<Head> {
     let who = who.ok_or_else(|| AppError::not_found("sales.order_not_found"))?;
     let gross_minor = minor_of(order.gross, places)?;
     Ok(Head {
+        version: order.row.version,
+        code: order.row.code,
         gross_minor,
         advance_minor: order
             .row
@@ -331,6 +335,20 @@ pub async fn quote_instructions(ctx: &Ctx, quote: &str, partner: &str) -> Result
         }
     }
     Ok(None)
+}
+
+/// Claim late money against exactly the draft the seller can still see.
+pub fn require_waiting_order<'a>(
+    write: xlarge_platform::db::Guarded<'a>,
+    order: &Head,
+) -> xlarge_platform::db::Guarded<'a> {
+    write
+        .and(format!(
+            "LET $waiting = (UPDATE type::record('sales_order',$target) SET version+=1
+          WHERE state='draft' AND version=$order_version {READ_AND} RETURN VALUE id);
+         IF array::len($waiting)=0 {{ THROW '{{\"code\":\"sales.stale\"}}' }}"
+        ))
+        .bind("order_version", order.version)
 }
 
 /// Numbering an advance and cancelling the draft both write the order.

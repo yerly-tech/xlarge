@@ -659,6 +659,10 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
   // the box scrolls from the keyboard. A header breaks between words. The
   // roles are written out because a phone draws the rows as cards, and a
   // browser that is told a row is a grid can forget it is a row.
+  // A surface may offer a write on individual rows. Only a row with
+  // an id in the named field gets the button.
+  const buttonField = () => String(p().buttonId ?? "");
+  const hasButtons = () => Boolean(p().buttonAction && rows().some((row) => row[buttonField()]));
   const rowsTable = () => (
     <table role="table" class="xl-list-table w-full border-collapse text-sm">
       <thead role="rowgroup">
@@ -676,6 +680,9 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
               </th>
             )}
           </For>
+          <Show when={hasButtons()}>
+            <th role="columnheader" class="sr-only">{props.ctx.t(String(p().buttonLabel))}</th>
+          </Show>
         </tr>
       </thead>
       <tbody role="rowgroup">
@@ -758,6 +765,23 @@ function Table(props: { component: Component; ctx: RenderContext }): JSX.Element
                     );
                   }}
                 </For>
+                <Show when={hasButtons()}>
+                  <td role="cell" class="xl-cell-line">
+                    <Show when={row()[buttonField()]}>
+                      <button
+                        type="button"
+                        class="xl-button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          const surface = props.ctx.surface();
+                          void props.ctx.send(String(p().buttonAction), { id: row()[buttonField()] }, surface ? `screen:${surface}` : undefined);
+                        }}
+                      >
+                        {props.ctx.t(String(p().buttonLabel))}
+                      </button>
+                    </Show>
+                  </td>
+                </Show>
               </tr>
             );
           }}

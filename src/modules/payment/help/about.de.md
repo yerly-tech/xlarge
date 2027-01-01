@@ -47,3 +47,4 @@ Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Ware
 Geben Sie für 15 Lira **15** oder **15,00** ein. Öffnen Sie bei Erstattungen des Zahlungsanbieters die Zahlung mit dem Hinweis **Ihre Entscheidung steht aus**. Beim Speichern Ihrer Wahl wird kein weiteres Geld überwiesen. Hat sich die Nutzung geändert, öffnen Sie die Erstattung erneut und prüfen Sie den aktuellen Stand.
 
 Erfassen Sie nur eine Erstattung, die Sie bereits beim Zahlungsanbieter vorgenommen haben. Beim Speichern wird kein Geld überwiesen.
+- Auftrag und Prüfliste zeigen die angeforderte, erhaltene und noch offene Anzahlung. Bis zur Bestätigung erhöht eine Rückerstattung den offenen Betrag. Geht Geld nach Abschluss der Zahlungsanforderung ein, prüfen Sie den Auftrag und wählen Sie **Auftrag zuordnen**. Wurde der Auftrag storniert oder bezahlt, prüfen Sie den Eingang vor der Rückerstattung.

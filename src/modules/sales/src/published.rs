@@ -606,4 +606,4 @@ pub fn loyalty_discount_statement(kind: &str) -> Option<&'static str> {
     crate::actions::loyalty_discount_statement(kind)
 }
 
-pub use crate::prepay::require_active_order;
+pub use crate::prepay::{require_active_order, require_waiting_order};

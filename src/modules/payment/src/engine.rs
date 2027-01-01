@@ -8,7 +8,9 @@
 //! from it.
 
 mod checkout;
+mod late;
 mod links;
+pub use late::apply_late;
 mod money;
 mod notice;
 mod orders;
@@ -507,6 +509,14 @@ async fn begin_with_key(
         && document.replacing.is_none_or(|old| old.id != existing)
     {
         return load(ctx.handle(), &existing).await;
+    }
+    if let Some(key) = key
+        && document_kind == "order"
+        && let Ok(previous) = settled(ctx.handle(), key).await
+        && previous.document_kind == "order"
+        && previous.document_id == document_id
+    {
+        return load(ctx.handle(), key).await;
     }
     let kind = kind_of(provider)?;
     let currency = currency.trim().to_ascii_uppercase();
@@ -1272,21 +1282,47 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<String> {
             err
         }
     })?;
-    xlarge_module_sales::published::settle_prepayment_checked(ctx, &row.document_id, |write| {
-        // For a new advance only the receipt clears the refusal.
-        // A concurrent refund or manual decision writes this same row.
-        write
-            .and(format!(
-                "LET $recorded = (UPDATE type::record('payment_transaction', $prepayment)
+    let asked = order.advance_minor.unwrap_or(0);
+    if asked > 0 && !orders::covered(asked, orders::received(ctx, &order, &row.id).await?) {
+        return Ok(invoice);
+    }
+    let confirmed =
+        xlarge_module_sales::published::settle_prepayment_checked(ctx, &row.document_id, |write| {
+            // For a new advance only the receipt clears the refusal.
+            // A concurrent refund or manual decision writes this same row.
+            write
+                .and(format!(
+                    "IF $asked > 0 {{
+                    LET $parts = (UPDATE payment_transaction SET version += 1
+                        WHERE {} {READ_AND} RETURN VALUE amount_kurus - refunded_kurus);
+                    IF array::len($parts) = 0 OR math::sum($parts) < $asked - 1 {{
+                        THROW '{{\"code\":\"payment.stale\"}}'
+                    }}
+                 }};
+                 LET $recorded = (UPDATE type::record('payment_transaction', $prepayment)
                  SET unrecorded = IF advance_due = true THEN unrecorded ELSE NONE END,
                      version += 1 WHERE {CAN_FINISH} RETURN VALUE id);
              IF array::len($recorded) = 0 {{
                  THROW '{{\"code\":\"payment.cannot_move\",\"field\":\"state\"}}'
-             }}"
-            ))
-            .bind("prepayment", &row.id)
-    })
-    .await?;
+             }}",
+                    orders::KEPT
+                ))
+                .bind("advance_id", &order.id)
+                .bind("advance_currency", &order.currency)
+                .bind("advance_company", &order.company)
+                .bind("asked", asked)
+                .bind("prepayment", &row.id)
+        })
+        .await;
+    if let Err(ref err) = confirmed
+        && !xlarge_module_sales::published::prepayments_received(ctx.handle(), vec![order.id])
+            .await?
+            .is_empty()
+    {
+        tracing::debug!(reason=%err.code,"another delivery confirmed the order");
+    } else {
+        confirmed?;
+    }
     Ok(invoice)
 }
 
@@ -1469,14 +1505,21 @@ pub(crate) async fn existing_document(
     id: &str,
 ) -> Result<Option<String>> {
     let (open, companies) = bound(handle);
+    let waiting = kind == "order"
+        && !xlarge_module_sales::published::prepayments_due(handle, vec![id.to_owned()])
+            .await?
+            .is_empty();
     let mut response = handle
         .company_read()
         .conn()
         .query(format!(
             "SELECT VALUE record::id(id) FROM payment_transaction
              WHERE document_kind = $kind AND document_id = $id AND ($kind != 'invoice' OR state='pending')
-               AND ($kind != 'course' OR taken_back != true) {READ_AND} ORDER BY id LIMIT 1"
+               AND ($kind != 'course' OR taken_back != true)
+               AND (!$waiting OR state = 'pending' OR advance_due = true)
+               {READ_AND} ORDER BY id LIMIT 1"
         ))
+        .bind(("waiting", waiting))
         .bind(("kind", kind.to_string()))
         .bind(("id", id.to_string()))
         .bind(("xl_open", open))

@@ -294,6 +294,9 @@ id = "look_at_rows"
 type = "Table"
 parent = "look_at"
 rows = "/shown/lookAt"
+button_action = "payment.apply_late"
+button_label = "payment.action.apply_late"
+button_id = "applyId"
 
 [[components.columns]]
 field = "openedAt"
@@ -322,6 +325,11 @@ format = "flag"
 field = "why"
 label = "payment.field.note"
 enum_prefix = ""
+
+[[components.columns]]
+field = "advance"
+label = "payment.field.advance"
+grow = true
 
 [[components]]
 id = "look_at_cut"

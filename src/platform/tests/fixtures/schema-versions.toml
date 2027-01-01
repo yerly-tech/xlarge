@@ -234,8 +234,8 @@ extends_sha256 = "024ff1d31e83de45db421dde4f5dce053156836f553cbc0ed9b6aa5bb0df99
 
 [[module]]
 key = "payment"
-schema_version = 22
-schema_sha256 = "715057e7ceffd4e5ca9d5f5949b14c02445861cfd91ff494eb7849020f434788"
+schema_version = 23
+schema_sha256 = "6fc485bbdbdc0ea656bc9e236d5ad43257b6254b28c9738f608f075ecf7a41d1"
 extends_sha256 = "3753e6bee0a001e22a055dba7fddef74675653400a255049ebb636b8feb8238f"
 
 [[module]]

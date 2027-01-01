@@ -680,3 +680,122 @@ async fn a_draft_can_retry_when_sales_reopens() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_short_advance_is_booked_but_waits_for_the_rest() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    a.ctx
+        .handle()
+        .guarded("UPDATE payment_transaction SET amount_kurus = 3598, version += 1")
+        .run()
+        .await?;
+    a.confirm().await?;
+    assert!(a.link().await?.is_some());
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    let text = engine::order_instructions(&a.ctx, &a.order).await?.unwrap();
+    for value in ["36.00", "35.98", "0.02"] {
+        assert!(text.contains(value), "{text}");
+    }
+    assert_eq!(
+        engine::look_at(&a.ctx).await?[0].why,
+        "payment.advance_partial"
+    );
+    engine::refund(&a.ctx, &a.id, 1000).await?;
+    assert!(
+        engine::order_instructions(&a.ctx, &a.order)
+            .await?
+            .unwrap()
+            .contains("10.02")
+    );
+    a.ctx.handle().guarded("CREATE payment_transaction:rest SET provider='transfer',document_kind='order',document_id=$order,link='rest',amount_kurus=1001,currency='TRY'").bind("order",&a.order).run().await?;
+    engine::confirm(&a.ctx, "rest").await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
+    assert!(engine::look_at(&a.ctx).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_retired_transfer_identifies_the_waiting_order() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    assert!(
+        engine::take_order(&a.ctx, &a.order, 3600, "TRY")
+            .await
+            .is_err()
+    );
+    a.confirm().await?;
+    let listed = serde_json::to_value(engine::look_at(&a.ctx).await?).unwrap();
+    assert_eq!(listed[0]["salesOrder"], a.order);
+    assert_eq!(listed[0]["applyId"], a.id);
+    engine::paytr_ask(&a.ctx).await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    a.ctx
+        .handle()
+        .guarded(
+            "CREATE payment_transaction:replacement SET provider='transfer',document_kind='order',
+            document_id=$order,link='new',amount_kurus=3600,currency='TRY'",
+        )
+        .bind("order", &a.order)
+        .run()
+        .await?;
+    let apply = || engine::apply_late(&a.ctx, &a.id);
+    let (left, right) = tokio::join!(apply(), apply());
+    left?;
+    right?;
+    apply().await?;
+    assert_eq!(engine::opened(&a.ctx, "replacement").await?.state, "failed");
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
+    assert_eq!(a.invoice().await?.payments.len(), 1);
+    assert!(engine::look_at(&a.ctx).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn simultaneous_parts_confirm_once() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    let h = a.ctx.handle();
+    h.guarded("UPDATE payment_transaction SET amount_kurus=1600,state='done',advance_due=true, version+=1;
+      CREATE payment_transaction:second SET provider='transfer',document_kind='order',document_id=$order,link='second',amount_kurus=2000,currency='TRY',state='done',advance_due=true")
+      .bind("order",&a.order).run().await?;
+    let (one, two) = tokio::join!(a.confirm(), engine::confirm(&a.ctx, "second"));
+    one?;
+    two?;
+    engine::paytr_ask(&a.ctx).await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
+    let receipts: Vec<String> = h
+        .conn()
+        .query("SELECT VALUE invoice_payment FROM payment_transaction")
+        .await?
+        .take(0)?;
+    assert_eq!(receipts.len(), 2);
+    assert_ne!(receipts[0], receipts[1]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancelled_order_keeps_late_money_for_review() -> Result<()> {
+    let a = Advance::pending("TRY").await?;
+    assert!(
+        engine::take_order(&a.ctx, &a.order, 3600, "TRY")
+            .await
+            .is_err()
+    );
+    a.confirm().await?;
+    let before = orders::get(&a.ctx, &a.order).await?;
+    orders::cancel(
+        &a.ctx,
+        At {
+            id: a.order.clone(),
+            version: before.row.version,
+        },
+    )
+    .await?;
+    let err = engine::apply_late(&a.ctx, &a.id)
+        .await
+        .expect_err("no longer waiting");
+    assert_eq!(err.code, "payment.order_cancelled");
+    let list = engine::look_at(&a.ctx).await?;
+    assert_eq!(list[0].why, "payment.order_cancelled");
+    assert_eq!(list[0].apply_id, None);
+    assert!(a.link().await?.is_none());
+    Ok(())
+}
