@@ -72,6 +72,7 @@ async function signInAs(page: Page, email: string, password: string): Promise<Wo
   await expect(page.getByRole("button", { name: text("shell.account"), exact: true })).toBeVisible({
     timeout: 15_000,
   });
+  await expect(page.getByLabel(text("auth.field.email"))).toHaveCount(0);
   return text;
 }
 
