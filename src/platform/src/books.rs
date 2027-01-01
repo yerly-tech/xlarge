@@ -42,6 +42,15 @@ pub const TRACK_WAIT: &str = "
         };
     };";
 
+/// A retirement cancels outstanding depreciation from that month on.
+/// The caller has just retired $asset under the company and version guard.
+pub const RETIRE_WAITS: &str = "
+    IF schema::table::exists('posting_wait') {
+        LET $prefix = string::concat('fixed_asset:', $id, ':');
+        DELETE posting_wait WHERE company = ($asset.company ?? company:the)
+            AND string::starts_with(document, $prefix) AND day >= $retired_month;
+    };";
+
 /// The event: an entry is due in the books.
 pub const DUE: &str = "books.entry_due";
 

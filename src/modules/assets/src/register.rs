@@ -386,6 +386,7 @@ pub async fn retire(ctx: &Ctx, retiring: Retiring) -> Result<Asset> {
         return Err(AppError::new("assets.retired_before_acquired").on_field("day"));
     }
     let (open, companies) = company::bound(handle);
+    let clear_waits = xlarge_platform::books::RETIRE_WAITS;
     handle
         .guarded(format!(
             "LET $asset = type::record('fixed_asset', $id);
@@ -393,6 +394,7 @@ pub async fn retire(ctx: &Ctx, retiring: Retiring) -> Result<Asset> {
                  version = version + 1
                  WHERE version = $version AND state IN ['active', 'in_repair']{READ_AND} RETURN VALUE id);
              IF array::len($moved) = 0 {{ THROW '{STALE}' }};
+             {clear_waits}
              UPDATE asset_custody SET until_day = IF from_day > $day THEN from_day ELSE $day END
                  WHERE asset = $asset AND until_day = NONE;"
         ))
@@ -400,6 +402,7 @@ pub async fn retire(ctx: &Ctx, retiring: Retiring) -> Result<Asset> {
         .bind("xl_companies", companies)
         .bind("id", &was.id)
         .bind("version", retiring.version)
+        .bind("retired_month", &day[..7])
         .bind("day", day)
         .run()
         .await?;

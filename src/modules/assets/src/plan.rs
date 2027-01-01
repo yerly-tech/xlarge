@@ -426,6 +426,9 @@ async fn run(ctx: &Ctx, asked: Depreciating, only: Option<&str>) -> Result<Depre
                  IF record::exists(type::record('asset_depreciation', $key)) {{
                      THROW '{{\"code\":\"assets.posted_already\",\"field\":\"month\"}}'
                  }};
+                 LET $current = (SELECT VALUE version FROM type::record('fixed_asset',$asset)
+                    WHERE (company ?? company:the) = type::record('company',$books_company) AND {READ_IN})[0];
+                 IF $current != $version {{ THROW '{{\"code\":\"assets.stale\",\"field\":\"version\"}}' }};
                  {check}
                  {track}
                  IF !$month_closed {{
@@ -437,6 +440,9 @@ async fn run(ctx: &Ctx, asked: Depreciating, only: Option<&str>) -> Result<Depre
                  RETURN $month_closed;"
                 ))
                 .bind("asset", &row.id)
+                .bind("version", row.version)
+                .bind("xl_open",open)
+                .bind("xl_companies",company::bound(handle).1)
                 .bind("month", &month)
                 .bind("books_document", format!("fixed_asset:{}:{month}", row.id))
                 .bind("books_kind", books::kind::ASSET_DEPRECIATION)
