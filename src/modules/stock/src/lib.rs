@@ -288,8 +288,11 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
         &[("stock_reorder_rule", "company")],
     )
     .await?;
-    let give = reorder::give_old_rules_a_company(handle);
-    schema::backfill(handle, &manifest, 1, give).await?;
+    schema::backfill(handle, &manifest, 2, async {
+        reorder::give_old_rules_a_company(handle).await?;
+        worth::checkpoint::upgrade(handle).await
+    })
+    .await?;
     Ok(applied)
 }
 

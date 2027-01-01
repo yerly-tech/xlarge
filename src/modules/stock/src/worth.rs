@@ -14,6 +14,8 @@ use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 use xlarge_platform::page::{Cursor, Listing, Page};
 
+pub(crate) mod checkpoint;
+
 /// One product's stock on a day, as the value screen lists it.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -60,6 +62,7 @@ pub fn day_of(period: Option<&serde_json::Value>, today: NaiveDate) -> NaiveDate
 
 #[derive(Debug, Deserialize, SurrealValue)]
 struct Held {
+    revision: Option<String>,
     product: String,
     company: String,
     sku: Option<String>,
@@ -78,7 +81,7 @@ struct Change {
     unvalued: Option<Decimal>,
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 struct Pool {
     layers: std::collections::VecDeque<(Decimal, Decimal)>,
     units: Decimal,
@@ -137,7 +140,7 @@ impl Pool {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Serialize, Deserialize)]
 struct Amounts {
     qty: Decimal,
     value: Decimal,
@@ -152,65 +155,15 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
         timezone: timezone.to_string(),
     }
     .ends_at();
-    let (open, companies) = company::bound(handle);
-    let timeout = xlarge_platform::db::read_timeout_clause();
-    let mut response = handle.conn().query(format!(
-        "SELECT record::id(product) AS product,
-                record::id(company ?? type::record('company', 'the')) AS company,
-                product.sku AS sku, product.name AS name
-         FROM stock_cost WHERE {READ_IN} {timeout};
-         SELECT record::id(product) AS product,
-                record::id(company ?? type::record('company', 'the')) AS company,
-                IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant, time::format(at, '%+') AS at,
-                moved_on AS day, qty, value, unvalued
-         FROM stock_move_cost WHERE reason NOT IN ['transit', 'transfer']
-            {READ_AND} ORDER BY at, id {timeout};
-         SELECT record::id(product) AS product,
-                record::id(company ?? type::record('company', 'the')) AS company,
-                IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant, time::format(at, '%+') AS at,
-                day, 0dec AS qty, value
-         FROM stock_value_share WHERE value != 0dec {READ_AND} {timeout};
-         SELECT record::id(product) AS product,
-                record::id(landed.company ?? type::record('company', 'the')) AS company,
-                time::format(landed.posted_at ?? landed.at, '%+') AS at,
-                landed.day AS day, 0dec AS qty,
-                <decimal>amount / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS value
-         FROM stock_landed_cost_line WHERE landed.state = 'posted'
-            AND ($xl_open = true OR record::id(landed.company ?? type::record('company', 'the')) IN $xl_companies)
-            {timeout};"
-    )).bind(("xl_open", open)).bind(("xl_companies", companies)).await?.check()?;
-    let held: Vec<Held> = response.take(0)?;
-    let mut changes: Vec<Change> = response.take(1)?;
-    changes.extend(response.take::<Vec<Change>>(2)?);
-    changes.extend(response.take::<Vec<Change>>(3)?);
+    let held = checkpoint::products(handle).await?;
+    if held.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut sums = match checkpoint::read(handle, &held, &day.to_string(), day_end, false).await? {
+        Some(sums) => sums,
+        None => unversioned(handle, day, day_end).await?,
+    };
     tokio::task::spawn_blocking(move || {
-        changes.sort_by_cached_key(|line| chrono::DateTime::parse_from_rfc3339(&line.at).ok());
-        let mut pools = HashMap::new();
-        let mut sums = HashMap::new();
-        let day = day.to_string();
-        for line in changes {
-            let pool = pools
-                .entry((
-                    line.company.clone(),
-                    line.product.clone(),
-                    line.variant.clone(),
-                ))
-                .or_insert_with(Pool::default);
-            let (fifo, unvalued) = pool.apply(&line);
-            let included = match &line.day {
-                Some(date) => date <= &day,
-                None => chrono::DateTime::parse_from_rfc3339(&line.at).is_ok_and(|at| at < day_end),
-            };
-            if included {
-                let sum = sums
-                    .entry((line.company, line.product))
-                    .or_insert_with(Amounts::default);
-                sum.qty += line.qty;
-                sum.value += line.value;
-                sum.fifo += fifo;
-                sum.unvalued += unvalued;
-            }
-        }
         let mut out: Vec<Worth> = held
             .into_iter()
             .filter_map(|row| {
@@ -239,6 +192,73 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
                 .then_with(|| a.product.cmp(&b.product))
         });
         out
+    })
+    .await
+    .map_err(|_| AppError::internal("stock.value_task_failed"))
+}
+
+// Imports can expose unversioned rows before the upgrade checkpoint.
+// A single batch read still answers from immutable changes in that case.
+async fn unversioned(
+    handle: &Handle,
+    day: NaiveDate,
+    day_end: chrono::DateTime<chrono::Utc>,
+) -> Result<HashMap<(String, String), Amounts>> {
+    let (open, companies) = company::bound(handle);
+    let timeout = xlarge_platform::db::read_timeout_clause();
+    let mut response = handle.conn().query(format!(
+        "SELECT record::id(product) AS product,
+                record::id(company ?? type::record('company', 'the')) AS company,
+                IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant, time::format(at, '%+') AS at,
+                moved_on AS day, qty, value, unvalued
+         FROM stock_move_cost WHERE reason NOT IN ['transit', 'transfer']
+            {READ_AND} ORDER BY at, id {timeout};
+         SELECT record::id(product) AS product,
+                record::id(company ?? type::record('company', 'the')) AS company,
+                IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant, time::format(at, '%+') AS at,
+                day, 0dec AS qty, value
+         FROM stock_value_share WHERE value != 0dec {READ_AND} {timeout};
+         SELECT record::id(product) AS product,
+                record::id(landed.company ?? type::record('company', 'the')) AS company,
+                time::format(landed.posted_at ?? landed.at, '%+') AS at,
+                landed.day AS day, 0dec AS qty,
+                <decimal>amount / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS value
+         FROM stock_landed_cost_line WHERE landed.state = 'posted'
+            AND ($xl_open = true OR record::id(landed.company ?? type::record('company', 'the')) IN $xl_companies)
+            {timeout};"
+    )).bind(("xl_open", open)).bind(("xl_companies", companies)).await?.check()?;
+    let mut changes: Vec<Change> = response.take(0)?;
+    changes.extend(response.take::<Vec<Change>>(1)?);
+    changes.extend(response.take::<Vec<Change>>(2)?);
+    tokio::task::spawn_blocking(move || {
+        changes.sort_by_cached_key(|line| chrono::DateTime::parse_from_rfc3339(&line.at).ok());
+        let mut pools = HashMap::new();
+        let mut sums = HashMap::new();
+        let day = day.to_string();
+        for line in changes {
+            let pool = pools
+                .entry((
+                    line.company.clone(),
+                    line.product.clone(),
+                    line.variant.clone(),
+                ))
+                .or_insert_with(Pool::default);
+            let (fifo, unvalued) = pool.apply(&line);
+            let included = match &line.day {
+                Some(date) => date <= &day,
+                None => chrono::DateTime::parse_from_rfc3339(&line.at).is_ok_and(|at| at < day_end),
+            };
+            if included {
+                let sum = sums
+                    .entry((line.company, line.product))
+                    .or_insert_with(Amounts::default);
+                sum.qty += line.qty;
+                sum.value += line.value;
+                sum.fifo += fifo;
+                sum.unvalued += unvalued;
+            }
+        }
+        sums
     })
     .await
     .map_err(|_| AppError::internal("stock.value_task_failed"))

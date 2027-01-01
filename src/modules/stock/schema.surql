@@ -737,8 +737,7 @@ DEFINE EVENT OVERWRITE stock_on_hand_keys_never_change ON TABLE stock_on_hand
 -- runs again (the guard is the record itself, ADR 0014), and `stock_move_cost`
 -- is what one line cost at its moment, frozen there for the books to post (a
 -- delivery's cost of goods sold) and for a day's value to be read back. Moves
--- are never backdated and never changed, so what a moment cost never changes
--- either.
+-- keep their original cost even when their business day is earlier.
 DEFINE TABLE OVERWRITE stock_cost SCHEMAFULL PERMISSIONS FOR select, create, update, delete WHERE (company ?? type::record('company', 'the')) IN $auth.companies;
 -- The move's warehouse company (spec 199). An old running row is rebuilt from
 -- its moves below; one with no source reads as the first company meanwhile.
@@ -753,6 +752,19 @@ DEFINE FIELD OVERWRITE value ON stock_cost TYPE decimal;
 -- What went onto a shelf while there was no average to put it in at: a count
 -- that found goods nothing was ever paid for. Said, never counted as nothing.
 DEFINE FIELD OVERWRITE unvalued ON stock_cost TYPE decimal DEFAULT 0dec;
+-- A revision invalidates only this product's derived report. Charges and
+-- movements both update stock_cost in the same transaction as their source.
+DEFINE FIELD OVERWRITE revision ON stock_cost TYPE option<string> VALUE rand::ulid();
+
+-- Disposable report data. The daily amounts and the open FIFO layers are
+-- separate so reading the report never loads every unsold receipt.
+DEFINE TABLE OVERWRITE stock_day SCHEMAFULL PERMISSIONS NONE;
+DEFINE FIELD OVERWRITE company ON stock_day TYPE record<company>;
+DEFINE FIELD OVERWRITE product ON stock_day TYPE record<product>;
+DEFINE FIELD OVERWRITE revision ON stock_day TYPE string;
+DEFINE FIELD OVERWRITE days ON stock_day TYPE string;
+DEFINE FIELD OVERWRITE layers ON stock_day TYPE string;
+DEFINE INDEX OVERWRITE stock_day_product ON stock_day FIELDS company, product UNIQUE;
 DEFINE INDEX OVERWRITE stock_cost_company_product ON stock_cost FIELDS company, product, variant;
 DEFINE EVENT OVERWRITE stock_cost_is_the_moves_to_write ON TABLE stock_cost
     WHEN $event = "DELETE"
@@ -1729,6 +1741,7 @@ DEFINE FIELD OVERWRITE amount ON stock_landed_cost_line TYPE int DEFAULT 0 ASSER
 DEFINE INDEX OVERWRITE stock_landed_cost_line_place ON stock_landed_cost_line FIELDS landed, position UNIQUE;
 DEFINE INDEX OVERWRITE stock_landed_cost_line_move ON stock_landed_cost_line FIELDS landed, move UNIQUE;
 DEFINE INDEX OVERWRITE stock_landed_cost_line_landed ON stock_landed_cost_line FIELDS landed;
+DEFINE INDEX OVERWRITE stock_landed_cost_product ON stock_landed_cost_line FIELDS product;
 DEFINE EVENT OVERWRITE stock_landed_cost_line_is_a_drafts ON TABLE stock_landed_cost_line
     WHEN ($event = "CREATE" AND $after.landed.state != 'draft')
          OR ($event = "UPDATE" AND $before.landed.state = 'posted')
@@ -1763,6 +1776,7 @@ DEFINE FIELD OVERWRITE by ON stock_value_share TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE at ON stock_value_share TYPE datetime DEFAULT time::now() READONLY;
 -- A receipt takes one share of a bill.
 DEFINE INDEX OVERWRITE stock_value_share_once ON stock_value_share FIELDS bill, document UNIQUE;
+DEFINE INDEX OVERWRITE stock_value_share_product ON stock_value_share FIELDS product, at;
 DEFINE EVENT OVERWRITE stock_value_share_is_written_once ON TABLE stock_value_share
     WHEN $event = "UPDATE" OR $event = "DELETE"
     THEN { THROW '{"code":"stock.cost_is_derived"}' };
