@@ -111,7 +111,6 @@ DEFINE EVENT OVERWRITE quote_frozen_once_sent ON TABLE quote
              OR $before.valid_until != $after.valid_until OR $before.note != $after.note
              OR (type::is_decimal($before.loyalty_discount) != true
              AND $before.loyalty_discount != $after.loyalty_discount)
-             OR ($before.confirmed_advance ?? NONE) != ($after.confirmed_advance ?? NONE)
              OR ($before.prepayment_percent ?? NONE) != ($after.prepayment_percent ?? NONE))
     THEN { THROW '{"code":"sales.quote_not_draft","field":"state","params":{"state":"'
         + 'sales.quote_state.' + $before.state + '"}}' };
@@ -281,6 +280,7 @@ DEFINE EVENT OVERWRITE sales_order_frozen_once_confirmed ON TABLE sales_order
              OR $before.note != $after.note
              OR (type::is_decimal($before.loyalty_discount) != true
              AND $before.loyalty_discount != $after.loyalty_discount)
+             OR ($before.confirmed_advance ?? NONE) != ($after.confirmed_advance ?? NONE)
              OR ($before.prepayment_percent ?? NONE) != ($after.prepayment_percent ?? NONE)
              OR ($before.prepayment_state ?? NONE) != ($after.prepayment_state ?? NONE)
              OR ($before.salesperson ?? NONE) != ($after.salesperson ?? NONE))
