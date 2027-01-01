@@ -841,23 +841,20 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
                 WHERE company = $new.company AND moved_on > $new.moved_on
                   AND cost_sources != NONE ORDER BY moved_on, at, id;
             array::fold($links, [[$new.product, $new.variant]], |$seen, $link|
-                IF $link.cost_sources.any(|$src| [$src.product, $src.variant] IN $seen) THEN
+                IF array::any($link.cost_sources, |$src| [$src.product, $src.variant] IN $seen) THEN
                     array::union($seen, [[$link.product, $link.variant]]) ELSE $seen END);
         } ELSE [] END;
         LET $balances = $keys.map(|$k| type::record('stock_cost',
             record::id($k[1] ?? $k[0]) + IF $new.company = company:the THEN ''
             ELSE ':' + record::id($new.company) END));
         LET $ordered = IF $replay THEN {
-            LET $later = SELECT * FROM stock_move WHERE company = $new.company
-                AND [product, variant] IN $keys AND location.kind = 'internal' AND owner = NONE
-                AND moved_on > $new.moved_on;
             LET $shares = SELECT day AS moved_on, at, value AS added, id, product, variant FROM stock_value_share
                 WHERE [product, variant] IN $keys AND (company ?? company:the) = $new.company
-                  AND value != 0dec;
+                  AND day <= $new.moved_on AND value != 0dec;
             LET $landed = SELECT landed.day AS moved_on, landed.posted_at AS at, id, product,
                     <decimal>amount / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS added
                  FROM stock_landed_cost_line WHERE [product, NONE] IN $keys
-                    AND (landed.company ?? company:the) = $new.company AND landed.state = 'posted';
+                    AND (landed.company ?? company:the) = $new.company AND landed.state = 'posted' AND landed.day <= $new.moved_on;
             LET $charges = array::concat($shares, $landed);
             FOR $k IN $keys {
                 LET $prior = (SELECT * FROM stock_move_cost WHERE product = $k[0]
@@ -875,9 +872,22 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
                 CREATE type::record('stock_rebuild', $balance);
             };
             -- Database ordering has no array function's output size limit.
-            LET $incoming = IF $new.charge = true THEN [] ELSE [$new] END;
-            LET $extra = SELECT * FROM $charges WHERE moved_on > $new.moved_on;
-            SELECT * FROM $incoming, $later, $extra ORDER BY moved_on, at, id;
+            SELECT *, moved_on ?? day ?? landed.day AS moved_on,
+                at ?? landed.posted_at AS at,
+                IF record::tb(id) = 'stock_value_share' THEN value
+                ELSE IF record::tb(id) = 'stock_landed_cost_line' THEN
+                    <decimal>amount / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2]
+                ELSE NONE END AS added
+            FROM stock_move, stock_value_share, stock_landed_cost_line
+            WHERE [product, variant] IN $keys AND (
+                (record::tb(id) = 'stock_move' AND company = $new.company
+                    AND (id = $new.id OR moved_on > $new.moved_on)
+                    AND owner = NONE AND location.kind = 'internal')
+                OR (record::tb(id) = 'stock_value_share' AND (company ?? company:the) = $new.company
+                    AND day > $new.moved_on AND value != 0dec)
+                OR (record::tb(id) = 'stock_landed_cost_line' AND landed.state = 'posted'
+                    AND (landed.company ?? company:the) = $new.company AND landed.day > $new.moved_on))
+            ORDER BY moved_on, at, id;
         } ELSE [$new] END;
         FOR $m IN $ordered {
             IF $replay AND fn::books_closed($m.moved_on) {
