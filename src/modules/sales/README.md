@@ -13,7 +13,7 @@ lead or a deal.
 | Group | commercial |
 | Depends on | partners, products, tax, currency |
 | Uses | lab_methods, where the workspace has it (spec 081) |
-| Schema version | 22 |
+| Schema version | 24 |
 
 ## The rules the database keeps
 
@@ -93,8 +93,11 @@ lead or a deal.
   A replacement and the closing of the old request commit together. A refused
   replacement leaves the edit saved and hides outdated instructions. Confirming
   the order tries again. Money received in another currency waits for review.
-  Once the down-payment invoice is issued, the order stays confirmed even if
-  recording the payment needs another attempt.
+  Each receipt can have its own down-payment invoice. A draft waits for the
+  full advance, including separate payments on those invoices and less any
+  refunds. Line edits move the waiting order's version so confirmation checks
+  the current price. Once confirmed, the order stays confirmed even if a
+  receipt needs another attempt or the customer receives a refund.
 - What a product and a test panel sell for is sales' own table,
   `list_price`, hung in their screens as a card (`sales.product_price`,
   `sales.panel_price`): a module reads only what it owns (contract rule 10).
