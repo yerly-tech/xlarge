@@ -72,7 +72,7 @@ DEFINE FIELD OVERWRITE day ON journal_entry TYPE string READONLY
 DEFINE FIELD OVERWRITE period ON journal_entry TYPE string READONLY
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE year_end ON journal_entry TYPE option<string> READONLY
-    ASSERT $value = NONE OR $value IN ['closing', 'opening'];
+    ASSERT $value = NONE OR $value IN ['closing', 'opening', 'initial'];
 DEFINE FIELD OVERWRITE description ON journal_entry TYPE string READONLY
     ASSERT string::len(string::trim($value)) > 0;
 -- Written by hand, posted from a document, adjusted in one ledger, or reversed.
@@ -794,7 +794,7 @@ DEFINE TABLE OVERWRITE journal_draft SCHEMAFULL PERMISSIONS FOR select, create, 
 DEFINE FIELD OVERWRITE day ON journal_draft TYPE string
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE year_end ON journal_draft TYPE option<string> READONLY
-    ASSERT $value = NONE OR $value IN ['closing', 'opening'];
+    ASSERT $value = NONE OR $value IN ['closing', 'opening', 'initial'];
 DEFINE FIELD OVERWRITE description ON journal_draft TYPE string
     ASSERT string::len(string::trim($value)) > 0;
 DEFINE FIELD OVERWRITE journal ON journal_draft TYPE string DEFAULT 'general'

@@ -192,6 +192,24 @@ pub(crate) fn tidy(text: Option<String>) -> Option<String> {
         .filter(|text| !text.is_empty())
 }
 
+/// Suggest first balances before the first posting in the company being
+/// written to, independently of the journal page, search and cursor.
+pub(crate) async fn year_end_choices(
+    handle: &Handle,
+    ledger: LedgerKind,
+) -> Result<Vec<&'static str>> {
+    let company = company::write_company(handle, None)?;
+    let mut response=handle.company_read().conn().query(
+        "SELECT VALUE day FROM journal_entry WHERE (company ?? company:the)=type::record('company',$company) AND (ledger ?? 'VUK')=$ledger LIMIT 1"
+    ).bind(("company",company)).bind(("ledger",ledger.as_str().to_owned())).await?;
+    let days: Vec<String> = response.take(0)?;
+    Ok(if days.is_empty() {
+        vec!["ordinary", "closing", "initial"]
+    } else {
+        vec!["ordinary", "closing", "opening", "initial"]
+    })
+}
+
 /// The form offers an explicit way to clear the mark. Ordinary entries keep no mark.
 pub(crate) fn year_end(mark: Option<String>) -> Option<String> {
     tidy(mark).filter(|value| value != "ordinary")

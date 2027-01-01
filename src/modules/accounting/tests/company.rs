@@ -898,6 +898,49 @@ async fn the_group_trial_balance_adds_every_company() -> Result<()> {
         .await
         .expect_err("the handler refuses the same person");
     assert_eq!(direct.code, "accounting.not_the_group");
+
+    // Only the first company closes and carries 10. Its TFRS books
+    // actually moved 12, and the subsidiary moved 30 (35 in TFRS).
+    for (day, mark) in [("2026-12-31", "closing"), ("2027-01-01", "opening")] {
+        let mut entry = sized("Year end", 10);
+        entry.day = Some(day.into());
+        entry.year_end = Some(mark.into());
+        if mark == "closing" {
+            entry.lines[0].account = "102".into();
+            entry.lines[1].account = "100".into();
+        }
+        ledger::add_entry(&in_the, entry).await?;
+    }
+    for (ledger, own, group) in [(LedgerKind::VUK, 10, 40), (LedgerKind::TfrsIfrs, 12, 47)] {
+        for (ctx, cash) in [(&manager_ctx, own), (&owner_ctx, group)] {
+            let sheet = statements::balance_sheet(
+                ctx,
+                statements::At {
+                    at: Some("2027-01-01".into()),
+                    ledger,
+                    ..Default::default()
+                },
+            )
+            .await?;
+            assert_eq!(
+                (sheet.assets, sheet.sources),
+                (Decimal::ZERO, Decimal::ZERO)
+            );
+            assert_eq!(
+                sheet
+                    .rows
+                    .iter()
+                    .find(|r| r.code == "100")
+                    .expect("cash")
+                    .amount,
+                Decimal::from(cash)
+            );
+            assert_eq!(
+                sheet.differences.len(),
+                usize::from(ledger == LedgerKind::TfrsIfrs)
+            );
+        }
+    }
     Ok(())
 }
 

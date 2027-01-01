@@ -42,7 +42,7 @@ parent = "add"
 field = "yearEnd"
 label = "accounting.field.year_end"
 input = "choice"
-options = ["ordinary", "closing", "opening"]
+options_at = "/entries/yearEndChoices"
 default = "ordinary"
 option_prefix = "accounting.year_end."
 
@@ -120,7 +120,7 @@ parent = "hold"
 field = "yearEnd"
 label = "accounting.field.year_end"
 input = "choice"
-options = ["ordinary", "closing", "opening"]
+options_at = "/entries/yearEndChoices"
 default = "ordinary"
 option_prefix = "accounting.year_end."
 

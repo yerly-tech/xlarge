@@ -129,6 +129,17 @@ pub struct Entry {
     pub created_by: String,
 }
 
+pub(crate) fn counts_in_balance(mark: Option<&str>) -> bool {
+    matches!(mark, None | Some("initial"))
+}
+
+impl Entry {
+    /// Closing and carry entries repeat movements already in the books.
+    pub(crate) fn counts_in_balance(&self) -> bool {
+        counts_in_balance(self.year_end.as_deref())
+    }
+}
+
 /// A line to write: the account by its code, the partner by id.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -849,7 +849,7 @@ async fn year_turn_marked_spending_still_counts() -> Result<()> {
     let office = an_account(&world, "770.01", "expense").await?;
     let made = a_budget(&world, "Office 2026", "block").await?;
     a_line(&world, &made.id, &office, "100").await?;
-    for mark in ["closing", "opening"] {
+    for mark in ["closing", "opening", "initial"] {
         let input=serde_json::from_value(serde_json::json!({"day":"2026-12-31","description":"Expense","yearEnd":mark,"debitAccount":"770.01","creditAccount":"100","amount":"110"})).expect("entry");
         assert_eq!(
             ledger::add_simple_entry(&world.ctx, input)
@@ -859,5 +859,22 @@ async fn year_turn_marked_spending_still_counts() -> Result<()> {
             "accounting.budget_exceeded"
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_budget_balance_ignores_repeated_cash() -> Result<()> {
+    let world = ready().await?;
+    let cash = ledger::by_code(&world.handle, "100")
+        .await?
+        .expect("cash")
+        .id;
+    let made = a_budget(&world, "Cash 2026", "warn").await?;
+    a_line(&world, &made.id, &cash, "100").await?;
+    for (day, mark) in [("2025-12-31", "ordinary"), ("2026-01-01", "opening")] {
+        let input=serde_json::from_value(serde_json::json!({"day":day,"description":"Cash","yearEnd":mark,"debitAccount":"100","creditAccount":"500","amount":"50"})).expect("entry");
+        ledger::add_simple_entry(&world.ctx, input).await?;
+    }
+    assert_eq!(lines(&world).await?[0].actual, d("0"));
     Ok(())
 }

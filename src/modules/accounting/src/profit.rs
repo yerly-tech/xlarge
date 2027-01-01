@@ -203,8 +203,8 @@ pub async fn profitability_in(
 /// What customers owed at the end of a day: the balance of 120.
 async fn owed_on(handle: &Handle, day: &str) -> Result<Decimal> {
     let mut owed = Decimal::ZERO;
-    let (entries, _, _) = crate::statements::balances(ledger::entries_in(handle, None, day).await?);
-    for entry in entries {
+    let entries = ledger::entries_in(handle, None, day).await?;
+    for entry in entries.into_iter().filter(|e| e.counts_in_balance()) {
         for line in &entry.lines {
             if under(&line.account, "120") {
                 owed += line.debit - line.credit;

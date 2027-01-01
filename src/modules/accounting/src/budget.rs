@@ -187,7 +187,7 @@ struct FlatLine {
 #[derive(Debug, Deserialize, SurrealValue)]
 struct EntryLines {
     day: String,
-    marked: bool,
+    year_end: Option<String>,
     reversal: bool,
     lines: Vec<FlatLine>,
 }
@@ -220,8 +220,14 @@ fn usage(line: &StoredLine, flat: &[EntryLines], places: u32) -> Decimal {
         .flat_map(|entry| {
             entry.lines.iter().filter(move |item| {
                 item.account == line.account
-                    && (!entry.marked
-                        || (sign * (item.debit - item.credit) > Decimal::ZERO) != entry.reversal)
+                    && if line.budget_action == "block" {
+                        // Limit consumption matches the schema guard even for
+                        // a charge someone marked as a closing or carry.
+                        entry.year_end.is_none()
+                            || (sign * (item.debit - item.credit) > Decimal::ZERO) != entry.reversal
+                    } else {
+                        crate::model::counts_in_balance(entry.year_end.as_deref())
+                    }
             })
         });
     match &line.analytic {
@@ -303,7 +309,7 @@ pub async fn list(ctx: &Ctx, page: Page, filter: Filter) -> Result<Listing<Line>
                 .company_read()
                 .conn()
                 .query(format!(
-                    "SELECT day, year_end != NONE AS marked, reverses != NONE AS reversal,
+                    "SELECT day, year_end, reverses != NONE AS reversal,
                      array::map(lines, |$l| {{
                          account: record::id($l.account), debit: $l.debit, credit: $l.credit,
                          analytic: $l.analytic ?? []

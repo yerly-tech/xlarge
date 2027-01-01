@@ -7,8 +7,8 @@
 
 [[module]]
 key = "accounting"
-schema_version = 48
-schema_sha256 = "4dd8167e2ec93b0efca14dc2e1971d595c9b5014e8ebbb9c917b5e79729c2831"
+schema_version = 49
+schema_sha256 = "526ef51607e6bb0434ca0688df2101c891ac2fac98b466e9fc587429e4158944"
 extends_sha256 = "d33969d828d373e43846a5e447071a6ab3b1859bd5026c08cabfc0aaae3b6682"
 
 [[module]]

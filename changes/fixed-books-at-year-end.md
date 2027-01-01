@@ -1,4 +1,4 @@
-- Opening and closing entries stay in the journal and trial balance without cancelling income. The balance sheet warns when an opening arrives before the closing. Partner balances follow the same cutoff. The balance sheet separates this year's result from prior years.
+- The balance sheet and partner balances count ordinary entries and initial balances. Carries and closings never change them. The sheet shows carry differences and splits earnings by financial year. The income statement excludes all three marks.
 - Expenses and VAT use the earlier of month end and approval while the month is open. The claim shows the posting date.
 - Nightly depreciation catches up from the first local month. Earlier gaps on existing assets wait for review. Closed months appear in the ledger check. A blocked deferral identifies the schedule and reason while other schedules continue.
 - Blocking budgets cover the workspace, including marked charges. An asset’s first month can be corrected before posting. Closed depreciation months notify once per change and stop waiting on retirement.

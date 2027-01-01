@@ -111,7 +111,14 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let ask: ledger::EntryAsk = read(input)?;
-                    out(&ledger::entries_page_in_ledger(ctx.handle(), ask.page, ask.ledger).await?)
+                    let mut page =
+                        out(
+                            &ledger::entries_page_in_ledger(ctx.handle(), ask.page, ask.ledger)
+                                .await?,
+                        )?;
+                    page["yearEndChoices"] =
+                        out(&ledger::year_end_choices(ctx.handle(), ask.ledger).await?)?;
+                    Ok(page)
                 })
             },
         },

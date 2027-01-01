@@ -44,11 +44,30 @@ default = "VUK"
 checks = ["required"]
 
 [[components]]
-id = "early_opening"
-type = "Text"
+id = "first_month"
+type = "Field"
+parent = "filter"
+field = "firstMonth"
+label = "accounting.field.first_month"
+input = "choice"
+options = ["01","02","03","04","05","06","07","08","09","10","11","12"]
+default = "01"
+
+[[components]]
+id = "differences"
+type = "Table"
 parent = "root"
-code = "accounting.early_opening"
-when = "/sheet/earlyOpening"
+rows = "/sheet/differences"
+when = "/sheet/differences/0"
+
+[[components.columns]]
+field = "number"
+label = "accounting.field.number"
+
+[[components.columns]]
+field = "difference"
+label = "accounting.field.carry_difference"
+grow = true
 
 [[components]]
 id = "table"
