@@ -204,6 +204,7 @@ impl Registry {
             && let (Some(step), Some(decision)) =
                 (input["step"].as_str(), input["decision"].as_str())
         {
+            crate::approval::may_say(&ctx, decision)?;
             ctx = crate::approval::prepare_decision(&ctx, step, decision).await?;
         }
         if def.name == "imports.commit"
