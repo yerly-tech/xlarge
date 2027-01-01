@@ -23,6 +23,10 @@ struct Till {
 
 impl Till {
     async fn open() -> Self {
+        Self::open_at(None).await
+    }
+
+    async fn open_at(when: Option<&str>) -> Self {
         let server = ready().await;
         entitlement::grant(&server.db, server.tenant.as_str(), "pos", None, None)
             .await
@@ -45,6 +49,11 @@ impl Till {
         let till = json!({ "name": "Front counter", "shelf": "STOCK" });
         let till = desk.call("pos.add_till", till).await;
         desk.till = till["id"].as_str().expect("an id").to_string();
+        if let Some(at) = when {
+            desk.server
+                .db
+                .set_clock(xlarge_platform::clock::Clock::fixed(at).expect("opening"));
+        }
         let session = json!({ "till": desk.till, "openingCash": "0" });
         desk.call("pos.open_session", session).await;
         desk
@@ -380,5 +389,37 @@ async fn a_cafe_and_its_copy_keep_the_till_grant_during_a_hold() -> Result<()> {
     }
     entitlement::hold_back("pos", false);
     assert!(entitlement::live(&db, "limited").await?.contains("pos"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn review_approval_keeps_the_arrival_clock() -> Result<()> {
+    use xlarge_platform::clock::Clock;
+    let desk = Till::open_at(Some("2026-12-31T18:00:00Z")).await;
+    desk.gated().await;
+    let db = &desk.server.db;
+    db.set_clock(Clock::fixed("2026-12-31T22:00:00Z").expect("arrival"));
+    desk.call(
+        "pos.flush_offline",
+        json!({"till":desk.till,"tillNow":"2027-01-07T22:00:00Z",
+        "sales":[{"key":"wait","localCode":"L-wait","cash":"120","soldAt":"2027-01-07T20:00:00Z",
+        "lines":[{"product":"PAPER","qty":"1"}]}]}),
+    )
+    .await;
+    db.set_clock(Clock::fixed("2027-01-02T10:00:00Z").expect("decision"));
+    desk.decide(&desk.inbox().await[0], "approved").await;
+    let rows: Vec<Value> = db
+        .tenant(&desk.server.tenant)
+        .await?
+        .conn()
+        .query(
+            "SELECT completed_on, time::format(completed_at, '%H:%M') AS moment, code
+                FROM pos_sale WHERE local_code = 'L-wait'",
+        )
+        .await?
+        .take(0)?;
+    assert_eq!(rows[0]["completed_on"], "2026-12-31");
+    assert_eq!(rows[0]["moment"], "20:00");
+    assert_eq!(rows[0]["code"], "SAT-2026-0001");
     Ok(())
 }

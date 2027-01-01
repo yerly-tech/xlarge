@@ -54,6 +54,7 @@ const WRITE_REQUESTS: &str = "
         LET $request = type::record('approval_request', $ask.id);
         CREATE type::record('approval_request', $ask.id) SET
             subject = $ask.subject,
+            created_at = type::datetime($ask.received),
             -- `?? NONE`, because a Rust `None` crosses the driver as NULL and an
             -- `option<string>` column takes NONE and refuses NULL. Two words for
             -- absence, and the column only knows one of them.

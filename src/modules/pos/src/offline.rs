@@ -187,7 +187,7 @@ pub async fn flush(ctx: &Ctx, queue: OfflineQueue) -> Result<Flushed> {
         return Err(AppError::new("pos.offline_empty").on_field("sales"));
     }
     let sent = Transmission {
-        received: ctx.now(),
+        received: ctx.received_at(),
         till_now: queue.till_now,
     };
     let till = counter::till(ctx.handle(), &queue.till).await?;
