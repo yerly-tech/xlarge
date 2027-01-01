@@ -1,4 +1,8 @@
 # manufacturing (spec 092): iş merkezleri, ürün ağaçları ve emirler.
+"manufacturing.batch_expiry_kept" = "{batch} partisinin son kullanma tarihi değişmedi ({expiry})."
+"manufacturing.batch_restricted" = "Ürünler şu partilere eklendi. Karantinadaki partiler: {held}. Geri çağrılan partiler: {recalled}."
+"manufacturing.batch_expiry_and_restriction" = "{batch} partisinin son kullanma tarihi değişmedi ({expiry}). Ürünler şu partilere eklendi. Karantinadaki partiler: {held}. Geri çağrılan partiler: {recalled}."
+"manufacturing.no_batch_expiry" = "tarih girilmemiş"
 "manufacturing.module_name" = "Üretim"
 "manufacturing.module_about" = "İş merkezleri, ürün ağaçları ve onlarla mal üreten emirler: bileşenler kullanılır, mamul maliyetiyle girer, muhasebeye bildirilir."
 "manufacturing.nav.orders" = "Üretim emirleri"

@@ -1,4 +1,8 @@
 # manufacturing (spec 092): Arbeitsplätze, Stücklisten und Aufträge.
+"manufacturing.batch_expiry_kept" = "Das ursprüngliche Verfallsdatum der Charge {batch} bleibt bestehen ({expiry})."
+"manufacturing.batch_restricted" = "Die Ware wurde diesen Chargen zugeordnet. Gesperrt: {held}. Zurückgerufen: {recalled}."
+"manufacturing.batch_expiry_and_restriction" = "Das ursprüngliche Verfallsdatum der Charge {batch} bleibt bestehen ({expiry}). Die Ware wurde diesen Chargen zugeordnet. Gesperrt: {held}. Zurückgerufen: {recalled}."
+"manufacturing.no_batch_expiry" = "kein Datum erfasst"
 "manufacturing.module_name" = "Fertigung"
 "manufacturing.module_about" = "Arbeitsplätze, Stücklisten und die Aufträge, die danach fertigen: Komponenten verbraucht, Ware zu ihren Kosten eingebucht, die Buchhaltung informiert."
 "manufacturing.nav.orders" = "Fertigungsaufträge"

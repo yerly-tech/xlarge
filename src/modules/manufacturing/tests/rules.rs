@@ -3700,7 +3700,7 @@ async fn one_write_checks_both_outputs_together() -> Result<()> {
             "id": world.bill.id, "version": world.bill.version, "product": "OFFCUT",
             "qty": "1", "share": "25"
         }))
-        .unwrap(),
+        .expect("a by-product"),
     )
     .await?;
     let order = started(&world, "10").await?;
@@ -3803,5 +3803,59 @@ async fn one_write_only_one_order_can_replace_the_same_parts() -> Result<()> {
     let (a, b) = tokio::join!(finish(&world, &a), finish(&world, &b));
     assert_ne!(a.is_ok(), b.is_ok(), "{a:?} {b:?}");
     assert_eq!(on_the_shelf(&world.handle, "KIT").await?, d("10"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_write_reports_the_batch_day_and_current_restrictions() -> Result<()> {
+    use xlarge_module_stock::{actions, model::NewLotEvent};
+    let world = ready().await?;
+    let h = &world.handle;
+    let join = async |day: &str| {
+        let order = started(&world, "10").await?;
+        let mut input = completing(&order, Some("A=B-LATE"), "0");
+        input.lot = Some("SHARED".into());
+        input.expires_on = Some(day.into());
+        making::complete(&world.owner, input)
+            .await
+            .map(|done| json!(done))
+    };
+    assert!(join("2027-01-01").await?["said"].is_null());
+    let answer = join("2027-02-01").await?;
+    let day_notice = answer["said"]["params"]["expiry"].clone();
+    let lot: Vec<String> = h
+        .conn()
+        .query(
+            "SELECT VALUE record::id(id) FROM stock_lot WHERE product.sku='KIT' AND code='SHARED'",
+        )
+        .await?
+        .take(0)?;
+    for (what, field) in [
+        ("quarantined", "held"),
+        ("recalled", "recalled"),
+        ("released", ""),
+    ] {
+        actions::record_lot_event(
+            h,
+            &world.owner.principal().user,
+            NewLotEvent {
+                lot: lot[0].clone(),
+                what: what.into(),
+                note: None,
+            },
+        )
+        .await?;
+        let answer = join("2027-01-01").await?;
+        if field.is_empty() {
+            assert!(answer["said"].is_null());
+        } else {
+            assert_eq!(answer["said"]["params"][field], "KIT / SHARED");
+        }
+    }
+    let batches =
+        xlarge_module_stock::published::batches_on(h, "KIT", "STOCK", "2026-10-13").await?;
+    assert_eq!(batches[0].expires_on.as_deref(), Some("2027-01-01"));
+    assert_eq!(batches[0].qty, d("50"));
+    assert_eq!(day_notice, "2027-01-01");
     Ok(())
 }

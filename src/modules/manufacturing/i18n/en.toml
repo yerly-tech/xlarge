@@ -1,4 +1,8 @@
 # manufacturing (spec 092): work centres, bills and orders.
+"manufacturing.batch_expiry_kept" = "Batch {batch} kept its original expiry date ({expiry})."
+"manufacturing.batch_restricted" = "Goods joined these batches. On hold: {held}. Recalled: {recalled}."
+"manufacturing.batch_expiry_and_restriction" = "Batch {batch} kept its original expiry date ({expiry}). Goods joined these batches. On hold: {held}. Recalled: {recalled}."
+"manufacturing.no_batch_expiry" = "no date recorded"
 "manufacturing.module_name" = "Manufacturing"
 "manufacturing.module_about" = "Work centres, bills of materials and the orders that make goods by them: components used, goods made at what they cost, the books told."
 "manufacturing.nav.orders" = "Manufacturing orders"

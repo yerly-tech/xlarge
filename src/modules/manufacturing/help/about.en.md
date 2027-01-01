@@ -26,7 +26,7 @@ A manager or the owner sets up work centres and bills of materials and can creat
 - Use **Split** to divide a draft or **Merge** to choose another draft by number with the same bill and shelf. The order shows how much of each component is on hand.
 - The product's screen shows the bills that make it and the ones that use it.
 - The shelf rule counts what remains after the order takes its parts or, when you take it apart, its finished goods. It checks the finished goods and by-products together, or all returned parts together when you take an order apart. A refusal leaves the order and stock unchanged.
-- Two orders can use the same batch code for the same product. Each adds its own quantity and cost to that batch.
+- Two orders can use the same batch code for the same product. Each adds its own quantity and cost to that batch. When you join a batch, its expiry date stays the same. You will see a message if you entered a different date or the batch is on hold or recalled.
 
 ## The batch record
 A batch procedure is a numbered list of steps. Release appears after the first step. A released procedure takes no more steps. On **Batch records**, open a record against a manufacturing order's code: the steps are copied, and the procedure's code and version stay on the record. Choose a step by number and instruction, then enter its reading. Only another person can verify a recorded step. Verified steps stay fixed. Finish appears once every required step has a number. The record is not deleted.
