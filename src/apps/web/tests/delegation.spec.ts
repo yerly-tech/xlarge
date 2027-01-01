@@ -123,6 +123,7 @@ for (const [width, height, name] of [
     await expect(page.getByRole("button", { name: text("shell.account"), exact: true })).toBeVisible({
       timeout: 15_000,
     });
+    await expect(page.getByLabel(text("auth.field.email"))).toHaveCount(0);
     await menu(page, text("identity.nav.people"));
     await page.getByPlaceholder(text("list.search")).fill(email);
     await page.getByRole("cell", { name: email, exact: true }).click();

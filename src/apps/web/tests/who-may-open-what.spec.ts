@@ -116,6 +116,7 @@ for (const [width, height, name] of [
     await expect(page.getByRole("button", { name: text("shell.account"), exact: true })).toBeVisible({
       timeout: 15_000,
     });
+    await expect(page.getByLabel(text("auth.field.email"))).toHaveCount(0);
     await showFullMenu(page, text);
     // A phone keeps the menu in a drawer; at a desk Account is in its own
     // group's panel beside the rail (spec 213). Account is not on the short
