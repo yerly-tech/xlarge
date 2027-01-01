@@ -92,6 +92,7 @@ async fn confirm_inner<'a>(
     // same shape the confirmed order will show, and published with the write
     // so loyalty learns of it after the fact (spec 178, A54).
     let before = get(ctx, &at.id).await?;
+    let advance = crate::prepay::requested(&before)?;
     let payload = serde_json::json!({
         "order": before.row.id,
         "code": before.row.code,
@@ -103,7 +104,7 @@ async fn confirm_inner<'a>(
     let write = handle
         .guarded(format!(
             "LET $moved = (UPDATE type::record('sales_order', $id)
-                 SET state = 'confirmed', confirmed_on = $today,
+                 SET state = 'confirmed', confirmed_on = $today, confirmed_advance = $confirmed_advance ?? NONE,
                      prepayment_state = IF $paid THEN 'paid' ELSE prepayment_state END,
                      version = version + 1
              WHERE version = $version AND {READ_IN} RETURN VALUE record::id(id));
@@ -118,6 +119,7 @@ async fn confirm_inner<'a>(
         .bind("version", at.version)
         .bind("today", ctx.today().to_string())
         .bind("paid", settling)
+        .bind("confirmed_advance", advance)
         .bind("event_name", "sales.order_confirmed")
         .bind("event_payload", payload)
         .bind("script_depth", i64::from(event::script_depth()));

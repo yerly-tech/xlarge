@@ -138,6 +138,15 @@ pub struct Head {
     pub vat_rate: Decimal,
 }
 
+pub(crate) fn requested(order: &Order) -> Result<Option<i64>> {
+    let places = u32::try_from(order.places).unwrap_or(2);
+    order
+        .row
+        .prepayment_percent
+        .map(|percent| minor_of(order.gross, places).map(|gross| prepaid_minor(gross, percent)))
+        .transpose()
+}
+
 /// The order, and the rate on the line with the greatest gross. The earliest
 /// line wins a tie. An order with no lines is refused.
 pub async fn head(handle: &Handle, id: &str) -> Result<Head> {
@@ -160,6 +169,7 @@ pub async fn head(handle: &Handle, id: &str) -> Result<Head> {
     let line = &order.lines[index];
     #[derive(Deserialize, SurrealValue)]
     struct Who {
+        confirmed_advance: Option<i64>,
         salesperson: String,
         company: String,
     }
@@ -168,7 +178,7 @@ pub async fn head(handle: &Handle, id: &str) -> Result<Head> {
         .company_read()
         .conn()
         .query(format!(
-            "SELECT record::id(salesperson ?? created_by) AS salesperson,
+            "SELECT confirmed_advance, record::id(salesperson ?? created_by) AS salesperson,
                     record::id(company ?? type::record('company', 'the')) AS company
              FROM type::record('sales_order', $id) WHERE {READ_IN}"
         ))
@@ -180,14 +190,18 @@ pub async fn head(handle: &Handle, id: &str) -> Result<Head> {
     let who: Option<Who> = response.take(0).map_err(AppError::from)?;
     let who = who.ok_or_else(|| AppError::not_found("sales.order_not_found"))?;
     let gross_minor = minor_of(order.gross, places)?;
+    let advance_minor = if order.row.prepayment_state.as_deref() != Some("paid") {
+        requested(&order)?
+    } else {
+        // Older confirmations have no snapshot. Today's lines cannot
+        // tell us that the customer paid too little back then.
+        who.confirmed_advance
+    };
     Ok(Head {
         version: order.row.version,
         code: order.row.code,
         gross_minor,
-        advance_minor: order
-            .row
-            .prepayment_percent
-            .map(|percent| prepaid_minor(gross_minor, percent)),
+        advance_minor,
         quote: order.row.quote,
         state: order.row.state,
         id: order.row.id,

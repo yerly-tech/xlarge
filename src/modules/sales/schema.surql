@@ -111,6 +111,7 @@ DEFINE EVENT OVERWRITE quote_frozen_once_sent ON TABLE quote
              OR $before.valid_until != $after.valid_until OR $before.note != $after.note
              OR (type::is_decimal($before.loyalty_discount) != true
              AND $before.loyalty_discount != $after.loyalty_discount)
+             OR ($before.confirmed_advance ?? NONE) != ($after.confirmed_advance ?? NONE)
              OR ($before.prepayment_percent ?? NONE) != ($after.prepayment_percent ?? NONE))
     THEN { THROW '{"code":"sales.quote_not_draft","field":"state","params":{"state":"'
         + 'sales.quote_state.' + $before.state + '"}}' };
@@ -240,6 +241,10 @@ DEFINE FIELD OVERWRITE loyalty_discount ON sales_order TYPE int DEFAULT 0
 -- whether that prepayment is still due. A hand-written order has neither.
 DEFINE FIELD OVERWRITE prepayment_percent ON sales_order TYPE option<int>
     ASSERT $value = NONE OR ($value >= 1 AND $value <= 100);
+-- The amount the seller asked for at confirmation. Later lines change
+-- the sale, but do not reopen its advance.
+DEFINE FIELD OVERWRITE confirmed_advance ON sales_order TYPE option<int>
+    ASSERT $value = NONE OR $value >= 0;
 DEFINE FIELD OVERWRITE prepayment_state ON sales_order TYPE option<string>
     ASSERT $value = NONE OR $value IN ['due', 'paid'];
 
