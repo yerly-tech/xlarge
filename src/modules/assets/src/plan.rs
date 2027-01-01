@@ -266,6 +266,7 @@ struct Review {
 async fn review(handle: &Handle, id: &str) -> Result<Option<Review>> {
     let (open, companies) = company::bound(handle);
     let mut response = handle
+        .company_read()
         .conn()
         .query(format!(
             "SELECT cutoff, decision FROM type::record('asset_review',$id)
