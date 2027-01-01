@@ -313,3 +313,4 @@
 "audit.action.payment.resolve_advance" = "Anzahlung geprüft"
 "payment.advance_short" = "Der Auftrag ist bestätigt, aber bei der Anzahlung fehlen {amount} {currency}."
 "payment.refund_replacement" = "Der ursprüngliche Beleg wurde storniert. Erstatten Sie die Kartenzahlung im Portal des Zahlungsanbieters. Stornieren Sie den Ersatzbeleg auf der Anzahlungsrechnung und erfassen Sie den einbehaltenen Betrag neu."
+"payment.advance_separate" = "Bereits als weitere Zahlung gekennzeichnet. Beide Belege zählen."

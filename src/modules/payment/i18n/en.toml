@@ -313,3 +313,4 @@
 "audit.action.payment.resolve_advance" = "Advance payment reviewed"
 "payment.advance_short" = "The order is confirmed but the advance is short by {amount} {currency}."
 "payment.refund_replacement" = "The original receipt was voided. Refund the card in the payment provider’s panel. Void the replacement receipt on the advance invoice and record any amount kept."
+"payment.advance_separate" = "Already marked as a separate payment. Both receipts count."

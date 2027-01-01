@@ -13,8 +13,11 @@ pub async fn resolve_advance(ctx: &Ctx, id: &str, same: bool) -> Result<()> {
     }
     super::ask_before_the_money(ctx, "order")?;
     let row = rows::settled(ctx.handle(), id).await?;
+    if let Some(result) = answered(&row, same) {
+        return result;
+    }
     if row.document_kind != "order" || row.advance_due != Some(false) || row.amount_kurus <= 0 {
-        return Ok(());
+        return Err(AppError::conflict("payment.stale"));
     }
     let company = super::transaction_company(ctx, id).await?;
     let invoice = xlarge_module_invoice::published::advance_invoice(
@@ -64,16 +67,25 @@ pub async fn resolve_advance(ctx: &Ctx, id: &str, same: bool) -> Result<()> {
             }
             Ok(())
         }
-        Err(err) if err.code == "payment.stale" && !waiting(ctx, id).await? => Ok(()),
-        Err(err) => Err(err),
+        // Both the transaction and its invoice can have changed while
+        // the seller was answering. Only a matching answer is a retry.
+        Err(err) => answered(&rows::settled(ctx.handle(), id).await?, same).unwrap_or(Err(err)),
     }
 }
 
-async fn waiting(ctx: &Ctx, id: &str) -> Result<bool> {
-    let (open, companies) = bound(ctx.handle());
-    let ids:Vec<String>=ctx.handle().company_read().conn().query(format!(
-        "SELECT VALUE record::id(id) FROM type::record('payment_transaction',$id)
-         WHERE advance_due=false AND dealt_at=NONE AND state IN ['done','partly_refunded'] {READ_AND}"
-    )).bind(("id",id.to_owned())).bind(("xl_open",open)).bind(("xl_companies",companies)).await?.take(0)?;
-    Ok(!ids.is_empty())
+fn answered(row: &rows::Settled, same: bool) -> Option<Result<()>> {
+    if row.document_kind != "order" {
+        return None;
+    }
+    let closed = row.advance_due == Some(false) && row.dealt;
+    if !closed && row.invoice_payment.is_none() {
+        return None;
+    }
+    Some(if closed == same {
+        Ok(())
+    } else if closed {
+        Err(AppError::conflict("payment.advance_same"))
+    } else {
+        Err(AppError::conflict("payment.advance_separate"))
+    })
 }

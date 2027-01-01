@@ -67,7 +67,13 @@ async fn another_payment_leaves_credit_once() -> Result<()> {
     let (first, second) = tokio::join!(resolve(), resolve());
     first?;
     second?;
-    engine::resolve_advance(&a.ctx, &a.id, true).await?;
+    assert_eq!(
+        engine::resolve_advance(&a.ctx, &a.id, true)
+            .await
+            .unwrap_err()
+            .code,
+        "payment.advance_separate"
+    );
     let bill = a.invoice().await?;
     assert_eq!(bill.paid, d("36"));
     assert_eq!(bill.credit, d("12"));
@@ -81,9 +87,16 @@ async fn another_payment_leaves_credit_once() -> Result<()> {
 #[tokio::test]
 async fn same_money_leaves_only_the_typed_receipt() -> Result<()> {
     let a = waiting_payment("12").await?;
-    for same in [true, true, false] {
-        engine::resolve_advance(&a.ctx, &a.id, same).await?;
+    for _ in 0..2 {
+        engine::resolve_advance(&a.ctx, &a.id, true).await?;
     }
+    assert_eq!(
+        engine::resolve_advance(&a.ctx, &a.id, false)
+            .await
+            .unwrap_err()
+            .code,
+        "payment.advance_same"
+    );
     a.draft_with("24.00 TRY").await?;
     assert_eq!(a.invoice().await?.paid, d("12"));
     let rows = engine::look_at(&a.ctx).await?;

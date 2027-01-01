@@ -80,6 +80,7 @@ pub(super) struct Settled {
     pub(super) document_id: String,
     /// True while the receipt is due, false when covered by hand.
     pub(super) advance_due: Option<bool>,
+    pub(super) dealt: bool,
     pub(super) invoice_payment: Option<String>,
     pub(super) fee_profile: Option<String>,
     pub(super) fee_posted: bool,
@@ -99,7 +100,7 @@ pub(super) async fn settled(handle: &Handle, id: &str) -> Result<Settled> {
         .conn()
         .query(format!(
             "SELECT record::id(id) AS id, state, amount_kurus - refunded_kurus AS amount_kurus, currency, fee_kurus, provider,
-                    document_kind, document_id, advance_due, invoice_payment, fee_profile, fee_posted,
+                    document_kind, document_id, advance_due, dealt_at != NONE AS dealt, invoice_payment, fee_profile, fee_posted,
                     done_on, test, version, ({CAN_FINISH}) AS can_finish
              FROM type::record('payment_transaction', $id) WHERE {READ_IN}"
         ))
