@@ -25,6 +25,8 @@ Manager oder Inhaber richten Arbeitsplätze und Stücklisten ein. Sie können Au
 - Ein fertiger Auftrag kann einmal **zerlegt** werden. Die Ware verlässt das Lager und die Komponenten kehren in den Chargen zurück, aus denen sie kamen. Die Buchung der Arbeitsgänge wird einmal um denselben Betrag zurückgebucht. Die Komponentenbewegungen tragen keinen Wert. Nebenprodukte bleiben, wo sie sind.
 - Mit **Teilen** teilen Sie einen Entwurf, mit **Zusammenlegen** wählen Sie den zweiten Entwurf mit derselben Stückliste am selben Lagerort nach Nummer. Der Auftrag zeigt den Bestand je Komponente.
 - Die Seite des Produkts zeigt die Stücklisten, die es fertigen, und die, die es verwenden.
+- Für die Regalregel zählt der Bestand vor der ersten Bewegung des Auftrags. Das fertige Produkt und die Nebenprodukte werden zusammen geprüft, beim Zerlegen alle zurückgegebenen Teile. Bei einer Ablehnung bleiben Auftrag und Bestand unverändert.
+- Zwei Aufträge können für dasselbe Produkt denselben Chargencode verwenden. Jeder Auftrag bringt seine eigene Menge und seine Kosten in die Charge ein.
 
 ## Der Chargenbericht
 Eine Chargenanweisung ist eine nummerierte Liste von Schritten. Die Freigabe erscheint nach dem ersten Schritt. Nach der Freigabe lässt sich kein weiterer Schritt hinzufügen. Unter **Chargenberichte** wird ein Bericht gegen den Code eines Fertigungsauftrags geöffnet: die Schritte werden kopiert, und Code und Fassung der Anweisung bleiben auf dem Bericht. Wählen Sie den Schritt anhand von Nummer und Anweisung und geben Sie den Messwert ein. Nur eine andere Person kann den erfassten Schritt prüfen. Geprüfte Schritte bleiben unverändert. Die Schaltfläche zum Abschließen erscheint erst, wenn jeder erforderliche Schritt eine Zahl hat. Der Bericht wird nicht gelöscht.

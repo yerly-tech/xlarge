@@ -1,0 +1,1 @@
+- An empty shelf can take all outputs of one production order together. Shelf refusals identify the shelf and goods and explain how to proceed. Orders making the same batch at once each add their quantity and cost once. A refused repair or subcontracting step leaves the parts where they were.

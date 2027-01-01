@@ -35,7 +35,7 @@ pub use publishing::{SUBJECTS, definitions};
 pub(crate) use lots::{lot_by_code, product_named, receipt_variant, return_variant};
 pub(crate) use moving::{
     Named, move_binds, moves_statement, prepared, prepared_named, production_output,
-    production_outputs_statement, return_moves_statement,
+    production_outputs_statement, production_shelves, return_moves_statement,
 };
 pub(crate) use moving::{SHELF_RULE, move_stock_booked, shelf_loads};
 #[cfg(test)]

@@ -3607,10 +3607,109 @@ async fn finishing_explains_why_the_orders_shelf_is_reserved() -> Result<()> {
             .await
             .unwrap_err();
         assert_eq!(failure.code, expected);
+        assert_eq!(failure.params["place"], "STOCK");
+        assert_eq!(failure.params["sku"], "KIT");
+        assert_eq!(failure.params["next"], "stock.shelf_fixed");
         assert_eq!(
             making::order_row(h, &order.id).await?.version,
             order.version
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_write_two_orders_join_the_same_new_batch() -> Result<()> {
+    let world = ready().await?;
+    let first = started(&world, "10").await?;
+    let second = started(&world, "10").await?;
+    let finish = |order: &OrderRow| {
+        let mut input = completing(order, Some("A=B-LATE"), "0");
+        input.lot = Some("SHARED".into());
+        making::complete(&world.owner, input)
+    };
+    let (a, b) = tokio::join!(finish(&first), finish(&second));
+    assert_eq!(a?.row.state, "done");
+    assert_eq!(b?.row.state, "done");
+    let h = &world.handle;
+    let batches =
+        xlarge_module_stock::published::batches_on(h, "KIT", "STOCK", "2026-10-13").await?;
+    assert_eq!(batches.len(), 1);
+    assert_eq!(batches[0].qty, d("20"));
+    let cost = xlarge_module_stock::actions::cost(h, "KIT").await?;
+    assert_eq!(cost.on_hand_value, d("168"));
+    for order in [first, second] {
+        assert_eq!(
+            due_for(h, &format!("mfg_order:{}", order.id)).await?.len(),
+            1
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn one_write_checks_both_outputs_together() -> Result<()> {
+    use xlarge_module_stock::{
+        actions,
+        model::NewLocation,
+        published::{Production, Selling, production_moves},
+        putaway,
+    };
+    let world = ready().await?;
+    let h = &world.handle;
+    actions::add_location(
+        h,
+        NewLocation {
+            code: "BIN".into(),
+            name: "Bin".into(),
+            kind: "internal".into(),
+            issues_to_work: false,
+            parent: Some("STOCK".into()),
+        },
+    )
+    .await?;
+    let cat = putaway::add_storage_category(
+        h,
+        putaway::NewStorageCategory {
+            name: "Strict".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    putaway::set_storage(h, "BIN", &cat.id).await?;
+    putaway::set_allow_new(h, &cat.id, "empty").await?;
+    let line = |sku: &str, shelf: &str| Selling {
+        sku: sku.into(),
+        shelf: shelf.into(),
+        lot: None,
+        qty: Decimal::ONE,
+        reference: "TEST".into(),
+    };
+    let write = || async {
+        let moves = production_moves(
+            h,
+            &world.owner.principal().user,
+            "2026-10-13",
+            "the",
+            vec![line("B", "STOCK")],
+            vec![line("KIT", "BIN"), line("B", "BIN")],
+            Production::Build { expires_on: None },
+        )
+        .await?;
+        moves
+            .lay
+            .append_to(
+                moves
+                    .take
+                    .append_to(h.guarded("LET $output_values = ['3','1'];")),
+            )
+            .run()
+            .await
+    };
+    write().await?;
+    let err = write().await.err().expect("second write refused");
+    assert_eq!(err.code, "stock.shelf_not_empty");
+    assert_eq!(err.params["place"], "BIN");
+    assert_eq!(on_the_shelf(h, "KIT").await?, Decimal::ONE);
     Ok(())
 }

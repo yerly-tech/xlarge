@@ -739,75 +739,49 @@ pub async fn repair(ctx: &Ctx, at: At) -> Result<Order> {
     }
     let company = company_of(handle, &at.id).await?;
     let handle = &handle.working_in(&company)?;
-    handle
+    let claim = handle
         .guarded(
             "LET $moved = (UPDATE type::record('repair_order', $id) SET state = 'repairing',
-                 version = version + 1 WHERE version = $version AND state = 'under_repair' RETURN VALUE id);
+                 version = version + 1 WHERE version = $version AND state = 'under_repair'
+                 AND (company ?? company:the) = type::record('company', $company) RETURN VALUE id);
              IF array::len($moved) = 0 { THROW '{\"code\":\"repair.stale\",\"field\":\"version\"}' };",
         )
         .bind("id", &at.id)
         .bind("version", at.version)
-        .run()
-        .await?;
-    let by = ctx.principal().user.clone();
+        .bind("company", &company);
     let day = today(ctx);
-    let mut taken: Vec<(xlarge_module_stock::published::Selling, Decimal, bool)> = Vec::new();
-    let mut refused = None;
-    for line in order.used.iter().filter(|line| line.kind == "part") {
-        let part = xlarge_module_stock::published::Selling {
-            sku: line.sku.clone().unwrap_or_default(),
-            lot: line.lot.clone(),
-            shelf: order.shelf.clone(),
-            qty: line.qty,
-            reference: order.code.clone(),
-        };
-        match xlarge_module_stock::published::consume(handle, &by, part.clone(), &day).await {
-            Ok(cost) => taken.push((part, cost, line.chargeable)),
-            Err(err) => {
-                refused = Some(err);
-                break;
-            }
-        }
-    }
-    if let Some(err) = refused {
-        for (part, cost, _) in &taken {
-            xlarge_module_stock::published::put_back_from_production(
-                handle,
-                &by,
-                part.clone(),
-                *cost,
-                &day,
+    let parts: Vec<_> = order
+        .used
+        .iter()
+        .filter(|line| line.kind == "part")
+        .map(|line| {
+            (
+                xlarge_module_stock::published::Selling {
+                    sku: line.sku.clone().unwrap_or_default(),
+                    lot: line.lot.clone(),
+                    shelf: order.shelf.clone(),
+                    qty: line.qty,
+                    reference: order.code.clone(),
+                },
+                line.chargeable,
             )
-            .await?;
-        }
-        handle
-            .guarded("UPDATE type::record('repair_order', $id) SET state = 'under_repair', version = version + 1;")
-            .bind("id", &at.id)
-            .run()
-            .await?;
-        return Err(err);
-    }
-    let charged: Decimal = taken
-        .iter()
-        .filter(|(_, _, c)| *c)
-        .map(|(_, cost, _)| *cost)
-        .sum();
-    let free: Decimal = taken
-        .iter()
-        .filter(|(_, _, c)| !*c)
-        .map(|(_, cost, _)| *cost)
-        .sum();
+        })
+        .collect();
+    let write = if parts.is_empty() {
+        claim.and("LET $charged_amount = 0dec; LET $free_amount = 0dec;")
+    } else {
+        xlarge_module_stock::published::repair_parts(handle, ctx.actor(), &day, &company, parts)
+            .await?
+            .append_to(claim)
+    };
     let (charged_books, free_books) = (the_books("$charged_"), the_books("$free_"));
-    handle
-        .guarded(format!(
+    write.and(format!(
             "UPDATE type::record('repair_order', $id) SET state = 'repaired',
-                 parts_cost = <decimal>$parts_cost, repaired_at = time::now(), repaired_on = $day,
-                 version = version + 1;
+                 parts_cost = $charged_amount + $free_amount, repaired_at = time::now(), repaired_on = $day,
+                 version = version + 1 WHERE (company ?? company:the) = type::record('company', $company);
              IF <decimal>$charged_amount > 0dec {{ {charged_books}; }};
              IF <decimal>$free_amount > 0dec {{ {free_books}; }};"
         ))
-        .bind("id", &at.id)
-        .bind("parts_cost", (charged + free).to_string())
         .bind("day", &day)
         .bind(
             "charged_document",
@@ -819,13 +793,11 @@ pub async fn repair(ctx: &Ctx, at: At) -> Result<Order> {
         .bind("charged_day", &day)
         .bind("charged_reference", &order.code)
         .bind("charged_partner", Option::<String>::None)
-        .bind("charged_amount", charged.to_string())
         .bind("free_document", format!("repair_order:{}:free", at.id))
         .bind("free_kind", books::kind::REPAIR_WARRANTY)
         .bind("free_day", &day)
         .bind("free_reference", &order.code)
         .bind("free_partner", Option::<String>::None)
-        .bind("free_amount", free.to_string())
         .run()
         .await?;
     self::order(ctx, &at.id).await

@@ -687,6 +687,17 @@ async fn a_part_the_shelf_has_not_got_refuses_the_repair_and_moves_nothing() -> 
         .expect("a part"),
     )
     .await?;
+    // A refusal must not need a second delivery to restore the first part.
+    world
+        .handle
+        .conn()
+        .query(
+            "CREATE stock_storage_category:strict SET name='Strict',allow_new='empty';
+        UPDATE stock_location SET version += 1, storage_category=stock_storage_category:strict
+        WHERE code='STOCK' AND (warehouse.company ?? company:the)=company:the",
+        )
+        .await?
+        .check()?;
     let refused = orders::repair(&world.owner, at(&with.row))
         .await
         .expect_err("short");
@@ -698,6 +709,7 @@ async fn a_part_the_shelf_has_not_got_refuses_the_repair_and_moves_nothing() -> 
     );
     let now = orders::order_row(&world.owner, &order.id).await?;
     assert_eq!(now.state, "under_repair");
+    assert_eq!(now.version, with.row.version);
     Ok(())
 }
 

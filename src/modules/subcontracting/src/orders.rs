@@ -3,9 +3,8 @@
 //! A subcontractor is a supplier registered once, with an internal place of
 //! stock's it holds for each company that sends to it: what is sent there is
 //! still the sender's, on hand and worth what it was. An order is so many of a bill's product at a fee a unit. Sending
-//! and receiving each move the order first, at the version read, so two at
-//! once leave one; then the components move, and a component short puts back
-//! what moved and the order where it was. Receiving takes the components out
+//! and receiving each commit the order, goods and fee together at the
+//! version read. Receiving takes the components out
 //! of the subcontractor's place into production at what they cost, makes the
 //! goods onto the shelf carrying that cost and the fee, and tells the books
 //! the fee in the order's last write (`subcontract.fee`: 153 against 320 for
@@ -14,6 +13,7 @@
 use std::collections::BTreeMap;
 
 use rust_decimal::{Decimal, RoundingStrategy};
+use xlarge_module_stock::published as stock;
 use xlarge_platform::books;
 use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
@@ -79,20 +79,17 @@ async fn fee_product(handle: &Handle) -> Result<Option<String>> {
     Ok(Some(found.id))
 }
 
-/// The purchase order for this order's fee, of the order's own company. The
-/// line is the service, at the fee a unit, for the quantity sent.
-async fn raise_fee(ctx: &Ctx, was: &OrderRow, company: &str) -> Result<String> {
-    ensure_fee_product(ctx.handle()).await?;
-    xlarge_module_purchase::published::raise_service(
-        ctx,
-        &was.partner,
-        FEE_SKU,
-        was.qty,
-        was.fee,
-        &was.id,
-        company,
-    )
-    .await
+fn components_on(parts: &[SentPart], shelf: &str, code: &str) -> Vec<stock::Selling> {
+    parts
+        .iter()
+        .map(|part| stock::Selling {
+            sku: part.sku.clone(),
+            lot: part.lot.clone(),
+            shelf: shelf.to_string(),
+            qty: part.qty,
+            reference: code.to_string(),
+        })
+        .collect()
 }
 
 const SUB_FIELDS: &str = "record::id(id) AS id, record::id(partner) AS partner, \
@@ -603,8 +600,7 @@ async fn a_batch(
         .unwrap_or(BatchPick::Split))
 }
 
-/// The components sent to the subcontractor's place: the order sending first
-/// at the version read, then each component, put back if one is short.
+/// Send all components and order the fee in one numbered transaction.
 pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
     let handle = ctx.handle();
     let was = row(handle, &at.id).await?;
@@ -677,138 +673,43 @@ pub async fn send(ctx: &Ctx, at: At) -> Result<Order> {
             .with("sku", sku)
             .on_field("state"));
     }
-    mark(
+    let goods = stock::transfer_moves(
         handle,
-        &was.id,
-        at.version,
-        "draft",
-        "sending",
-        "note = note",
-        Vec::new(),
+        ctx.actor(),
+        components_on(&parts, &was.shelf, &was.code),
+        &place,
+        &day,
+        &company,
     )
     .await?;
-    let by = ctx.actor().to_string();
-    let mut moved: Vec<&SentPart> = Vec::new();
-    let mut refused = None;
-    for part in &parts {
-        let sent = xlarge_module_stock::published::send_to(
-            handle,
-            &by,
-            xlarge_module_stock::published::Selling {
-                sku: part.sku.clone(),
-                lot: part.lot.clone(),
-                shelf: was.shelf.clone(),
-                qty: part.qty,
-                reference: was.code.clone(),
-            },
-            &place,
-            &day,
-        )
-        .await;
-        match sent {
-            Ok(()) => moved.push(part),
-            Err(err) => {
-                refused = Some(err);
-                break;
-            }
-        }
-    }
-    if let Some(err) = refused {
-        for part in moved {
-            xlarge_module_stock::published::send_to(
-                handle,
-                &by,
-                xlarge_module_stock::published::Selling {
-                    sku: part.sku.clone(),
-                    lot: part.lot.clone(),
-                    shelf: place.clone(),
-                    qty: part.qty,
-                    reference: was.code.clone(),
-                },
-                &was.shelf,
-                &day,
-            )
-            .await?;
-        }
-        mark(
-            handle,
-            &was.id,
-            at.version + 1,
-            "sending",
-            "draft",
-            "note = note",
-            Vec::new(),
-        )
-        .await?;
-        return Err(err);
-    }
-    // After the components have moved. A short send never writes a purchase
-    // order. A fee that cannot be raised puts the components back and the
-    // order to draft, the same way a short component does.
-    let purchase_order = match raise_fee(ctx, &was, &company).await {
-        Ok(id) => id,
-        Err(err) => {
-            for part in &parts {
-                xlarge_module_stock::published::send_to(
-                    handle,
-                    &by,
-                    xlarge_module_stock::published::Selling {
-                        sku: part.sku.clone(),
-                        lot: part.lot.clone(),
-                        shelf: place.clone(),
-                        qty: part.qty,
-                        reference: was.code.clone(),
-                    },
-                    &was.shelf,
-                    &day,
-                )
-                .await?;
-            }
-            mark(
-                handle,
-                &was.id,
-                at.version + 1,
-                "sending",
-                "draft",
-                "note = note",
-                Vec::new(),
-            )
-            .await?;
-            return Err(err);
-        }
-    };
-    // Each part's values bound by its place in the list: what the body holds
-    // of them is this code's own names.
-    let listed: Vec<String> = (0..parts.len())
-        .map(|n| format!("{{ sku: $sku{n}, lot: $lot{n} ?? NONE, qty: <decimal> $qty{n} }}"))
-        .collect();
-    let mut with = vec![
-        ("day".to_string(), serde_json::json!(day)),
-        ("place".to_string(), serde_json::json!(place)),
-        (
-            "purchase_order".to_string(),
-            serde_json::json!(purchase_order),
-        ),
-    ];
-    for (n, part) in parts.iter().enumerate() {
-        with.push((format!("sku{n}"), serde_json::json!(part.sku)));
-        with.push((format!("lot{n}"), serde_json::json!(part.lot)));
-        with.push((format!("qty{n}"), serde_json::json!(part.qty.to_string())));
-    }
-    mark(
-        handle,
+    ensure_fee_product(ctx.handle()).await?;
+    let (purchase, fee) = xlarge_module_purchase::published::prepare_service(
+        ctx,
+        &was.partner,
+        FEE_SKU,
+        was.qty,
+        was.fee,
         &was.id,
-        at.version + 1,
-        "sending",
-        "sent",
-        &format!(
-            "parts = [{}], place = $place, sent_on = $day,
-             purchase_order = $purchase_order ?? NONE",
-            listed.join(", ")
-        ),
-        with,
+        &company,
     )
     .await?;
+    let send = fee.and(format!(
+        "LET $claimed = (UPDATE type::record('subcontract_order', $sub) SET state = 'sending',
+            version += 1 WHERE state = 'draft' AND version = $version
+            AND (company ?? company:the) = type::record('company', $only_company) RETURN VALUE id);
+         IF array::len($claimed) = 0 {{ THROW '{STALE}' }};"
+    ));
+    let write = goods.append_to(send).and(
+        "UPDATE type::record('subcontract_order', $sub) SET state = 'sent', version += 1,
+            parts = array::map($parts, |$p| { sku: $p.sku, lot: $p.lot ?? NONE, qty: <decimal>$p.qty }),
+            place = $place, sent_on = $on_day, purchase_order = $purchase
+            WHERE (company ?? company:the) = type::record('company', $only_company);"
+    ).bind("sub",&was.id).bind("version",at.version).bind("parts",parts)
+        .bind("place",place).bind("purchase",purchase);
+    {
+        let _one_at_a_time = series::hold(handle).await;
+        write.run().await?;
+    }
     order(ctx, &was.id).await
 }
 
@@ -830,114 +731,48 @@ pub async fn receive(ctx: &Ctx, at: At) -> Result<Order> {
     let handle = &handle.working_in(&company)?;
     let place = their_place(handle, &was, &company).await?;
     let fee = fee_total(ctx, &was).await?;
-    mark(
-        handle,
-        &was.id,
-        at.version,
-        "sent",
-        "receiving",
-        "note = note",
-        Vec::new(),
-    )
-    .await?;
-    let by = ctx.actor().to_string();
     let day = today(ctx);
-    let mut taken: Vec<(&SentPart, Decimal)> = Vec::new();
-    let mut refused = None;
-    for part in &was.parts {
-        let used = xlarge_module_stock::published::consume(
-            handle,
-            &by,
-            xlarge_module_stock::published::Selling {
-                sku: part.sku.clone(),
-                lot: part.lot.clone(),
-                shelf: place.clone(),
-                qty: part.qty,
-                reference: was.code.clone(),
-            },
-            &day,
-        )
-        .await;
-        match used {
-            Ok(cost) => taken.push((part, cost)),
-            Err(err) => {
-                refused = Some(err);
-                break;
-            }
-        }
-    }
-    let materials: Decimal = taken.iter().map(|(_, cost)| *cost).sum();
-    let mut lot = None;
-    if refused.is_none() {
-        let goods = |lot: Option<String>| xlarge_module_stock::published::Producing {
+    let goods = stock::production_moves(
+        handle,
+        ctx.actor(),
+        &day,
+        &company,
+        components_on(&was.parts, &place, &was.code),
+        vec![stock::Selling {
             sku: was.sku.clone(),
-            lot,
-            produced_on: Some(day.clone()),
-            expires_on: None,
+            lot: None,
             shelf: was.shelf.clone(),
             qty: was.qty,
-            value: materials + fee,
             reference: was.code.clone(),
-        };
-        let mut made =
-            xlarge_module_stock::published::produce(handle, &by, goods(None), &day).await;
-        if made
-            .as_ref()
-            .is_err_and(|err| err.code == "stock.lot_required")
-        {
-            lot = Some(was.code.clone());
-            made = xlarge_module_stock::published::produce(handle, &by, goods(lot.clone()), &day)
-                .await;
-        }
-        if let Err(err) = made {
-            refused = Some(err);
-        }
-    }
-    if let Some(err) = refused {
-        for (part, cost) in taken {
-            xlarge_module_stock::published::put_back_from_production(
-                handle,
-                &by,
-                xlarge_module_stock::published::Selling {
-                    sku: part.sku.clone(),
-                    lot: part.lot.clone(),
-                    shelf: place.clone(),
-                    qty: part.qty,
-                    reference: was.code.clone(),
-                },
-                cost,
-                &day,
-            )
-            .await?;
-        }
-        mark(
-            handle,
-            &was.id,
-            at.version + 1,
-            "receiving",
-            "sent",
-            "note = note",
-            Vec::new(),
-        )
-        .await?;
-        return Err(err);
-    }
+        }],
+        stock::Production::Build { expires_on: None },
+    )
+    .await?;
+    let claim = handle.guarded(format!(
+        "LET $claimed = (UPDATE type::record('subcontract_order', $id) SET state = 'receiving',
+            version += 1 WHERE state = 'sent' AND version = $version
+            AND (company ?? company:the) = type::record('company', $only_company) RETURN VALUE id);
+         IF array::len($claimed) = 0 {{ THROW '{STALE}' }};"
+    ));
+    let valued = goods.take.append_to(claim).and(
+        "LET $worth = $materials + <decimal>$fee;
+         LET $output_values = [$worth];",
+    );
     let entry = books::statement();
-    handle
-        .guarded(format!(
-            "LET $moved = (UPDATE type::record('subcontract_order', $id) SET state = 'received',
-                 materials = <decimal> $materials, worth = <decimal> $worth, lot = $lot ?? NONE,
-                 posted_fee = <decimal> $fee, received_on = $books_day, version = version + 1
-                 WHERE version = $version AND state = 'receiving' RETURN VALUE id);
-             IF array::len($moved) = 0 {{ THROW '{STALE}' }};
+    goods
+        .lay
+        .append_to(valued)
+        .and(format!(
+            "UPDATE type::record('subcontract_order', $id) SET state = 'received',
+                 materials = $materials, worth = $worth, lot = $lot ?? NONE,
+                 posted_fee = <decimal> $fee, received_on = $books_day, version += 1
+                 WHERE (company ?? company:the) = type::record('company', $only_company);
              LET $books_amount = <decimal> $fee;
              IF $books_amount > 0dec {{ {entry}; }};"
         ))
         .bind("id", &was.id)
-        .bind("version", at.version + 1)
-        .bind("materials", materials.to_string())
-        .bind("worth", (materials + fee).to_string())
-        .bind("lot", lot)
+        .bind("version", at.version)
+        .bind("lot", goods.lot)
         .bind("fee", fee.to_string())
         .bind("books_document", format!("subcontract_order:{}", was.id))
         .bind("books_company", company)

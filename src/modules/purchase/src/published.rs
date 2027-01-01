@@ -182,6 +182,10 @@ pub async fn raise_dropship(
     Ok(Some(order.row.code))
 }
 
+/// Include the fee in the transaction sending the goods. Hold the series
+/// while running the returned write, just as in [`raise_service`].
+pub use crate::orders::prepare_service;
+
 /// A purchase order for one subcontracting fee (spec 178, C27).
 ///
 /// One service line at the fee given, in the workspace's currency. The
@@ -197,7 +201,10 @@ pub async fn raise_service(
     origin: &str,
     company: &str,
 ) -> Result<String> {
-    crate::orders::raise_service(ctx, partner, sku, qty, unit_price, origin, company).await
+    let (id, write) = prepare_service(ctx, partner, sku, qty, unit_price, origin, company).await?;
+    let _one_at_a_time = xlarge_platform::series::hold(ctx.handle()).await;
+    write.run().await?;
+    Ok(id)
 }
 
 /// Store the supplier's e-despatch number on a dropship order (spec 178, C18).
