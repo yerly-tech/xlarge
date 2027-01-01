@@ -25,6 +25,8 @@ pub struct Waiting {
     #[serde(skip)]
     pub(crate) askers: Vec<String>,
     #[serde(skip)]
+    pub(crate) approval_chain: Vec<String>,
+    #[serde(skip)]
     pub(crate) unknown_origin: bool,
     /// The company the request belongs to.
     pub company: String,
@@ -43,10 +45,12 @@ pub async fn waiting_on(handle: &Handle, step: &str) -> Result<Waiting> {
                     IF $every OR (record::id(request.company ?? company:the) IN $mine
                         AND (string::starts_with(request.subject, 'action:') = false
                              OR record::id(request.company ?? company:the) = $here))
-                    THEN array::concat(request.asked_before ?? request.recovered_askers ?? [],
-                        IF request.on_delivery = true THEN [] ELSE [request.requested_by] END)
+                    THEN array::concat(array::concat(request.asked_before ?? request.recovered_askers ?? [],
+                        IF request.on_delivery = true THEN [] ELSE [request.requested_by] END), fn::prior_signers(request))
                         .map(|$one| record::id($one))
                     ELSE [] END AS askers,
+                    IF $every OR record::id(request.company ?? company:the) IN $mine
+                    THEN fn::approval_chain(request) ELSE [] END AS approval_chain,
                     request.unknown_origin ?? false AS unknown_origin,
                     record::id(request.company ?? type::record('company', 'the')) AS company
              FROM type::record('approval_step', $step)",
@@ -115,7 +119,8 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
         ELSE IF request.triggered_by = 'guest:' THEN 'approvals.guest'
         ELSE IF request.triggered_by = 'public' THEN 'approvals.visitor' ELSE NONE END AS visitor,
      (request.automated = NONE) AS legacy,
-     IF request.automated = true AND request.triggered_by = $person
+     IF type::record('app_user', $person) IN fn::behind(request)
+        AND (request.automated = true OR record::id(request.requested_by) != $person)
         THEN array::filter(fn::step_choices(request, id).person, |$one| record::id($one) != $person).map(|$one| fn::named($one))
         ELSE NONE END AS alternatives,
      request.created_at AS requested_at";
@@ -299,7 +304,7 @@ pub(super) async fn card(ctx: &crate::context::Ctx, id: &str) -> Result<serde_js
     let rows: Vec<Pending> = handle.conn().query(format!(
         "SELECT {PENDING_FIELDS}, position FROM approval_step
          WHERE (request = type::record('approval_request', $id) OR id = type::record('approval_step', $id))
-         AND (({WAITING}) OR (((request.on_delivery != true AND request.requested_by = type::record('app_user', $person)) OR request.triggered_by = $person)
+         AND (({WAITING}) OR (((request.on_delivery != true AND request.requested_by = type::record('app_user', $person)) OR type::record('app_user', $person) IN fn::behind(request))
             AND ($every OR record::id(request.company ?? type::record('company', 'the')) IN $mine)
             AND decision = NONE AND request.state = 'pending'))
          ORDER BY position LIMIT 1"

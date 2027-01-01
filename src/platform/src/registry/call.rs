@@ -541,6 +541,7 @@ impl Registry {
         };
         let ctx = &ctx
             .also_asked_by(write.asked_by)
+            .with_approval_chain(write.approval_chain)
             .with_missing_history(write.unknown_origin);
         let run = Box::pin(self.call_once(ctx, &write.action, write.input, Some(&write.company)));
         // Asked from an assistant's card: held to what that card showed, now

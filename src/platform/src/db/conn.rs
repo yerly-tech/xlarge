@@ -20,6 +20,7 @@ pub struct Conn {
     // on the pooled connection shared with other requests.
     pub(super) event_origin: Arc<Vec<String>>,
     // The initiator is independent of the ordered contributor list.
+    pub(crate) approval_chain: Arc<Vec<String>>,
     pub(crate) triggered_by: Option<String>,
     pub(crate) unknown_origin: bool,
 }
@@ -36,6 +37,7 @@ impl From<Arc<Surreal<Any>>> for Conn {
             shared,
             closed: None,
             event_origin: Default::default(),
+            approval_chain: Default::default(),
             triggered_by: None,
             unknown_origin: false,
         }
@@ -62,6 +64,7 @@ impl Conn {
             shared,
             closed: self.closed.clone(),
             event_origin: self.event_origin.clone(),
+            approval_chain: self.approval_chain.clone(),
             triggered_by: self.triggered_by.clone(),
             unknown_origin: self.unknown_origin,
         }
@@ -79,6 +82,7 @@ impl Conn {
             shared: self.shared.clone(),
             closed,
             event_origin: self.event_origin.clone(),
+            approval_chain: self.approval_chain.clone(),
             triggered_by: self.triggered_by.clone(),
             unknown_origin: self.unknown_origin,
         }
@@ -99,6 +103,7 @@ impl Conn {
                 let query = self.shared.query(text);
                 query
                     .bind(("event_origin", self.event_origin.as_ref().clone()))
+                    .bind(("event_approvals", self.approval_chain.as_ref().clone()))
                     .bind(("event_trigger", self.triggered_by.clone()))
                     .bind(("event_origin_unknown", self.unknown_origin))
             }

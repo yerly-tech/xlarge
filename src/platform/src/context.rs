@@ -614,6 +614,15 @@ impl Ctx {
         askers
     }
 
+    /// Reuse only the approval participants for separation of duties.
+    /// The audit list also includes people who configured the work.
+    pub(crate) fn with_approval_chain(mut self, people: Vec<String>) -> Self {
+        self.handle = self
+            .handle
+            .with_approval_chain(Self::asking_accounts(people));
+        self
+    }
+
     /// Preserve known accounts even when an older setup has no requester list.
     pub fn with_missing_history(mut self, missing: bool) -> Self {
         if missing {
@@ -659,6 +668,7 @@ impl Ctx {
             handle: self
                 .handle
                 .clone()
+                .with_approval_chain(Vec::new())
                 .with_unknown_origin(false)
                 .with_trigger(trigger.or_else(|| origin.last().cloned())),
             ..self.clone()

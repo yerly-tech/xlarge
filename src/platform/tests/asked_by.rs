@@ -575,11 +575,21 @@ async fn an_effect_is_told_everybody_who_asked() -> Result<()> {
         [vec!["second"], vec!["third", "manager", "second"]]
     );
 
-    // The second person started this request. The first can now decide.
+    // Neither participant can decide while a third person can.
     call(&world, &manager, "things.adjust", json!({ "code": "back" })).await?;
     yes(&world, "second").await?;
     let second = world.as_("second").await?;
-    let inbox = call(&world, &manager, "approvals.inbox", json!({})).await?;
+    let third = world.as_("third").await?;
+    let inbox = call(&world, &third, "approvals.inbox", json!({})).await?;
+    let first = call(
+        &world,
+        &manager,
+        "approvals.decide",
+        json!({"step":inbox["rows"][0]["id"],"decision":"approved"}),
+    )
+    .await
+    .expect_err("first asker");
+    assert_eq!(first.code, "approvals.asker_cannot_decide");
     let denied = call(
         &world,
         &second,
@@ -589,7 +599,11 @@ async fn an_effect_is_told_everybody_who_asked() -> Result<()> {
     .await
     .expect_err("current asker");
     assert_eq!(denied.code, "approvals.asker_cannot_decide");
-    yes_as(&world, &manager).await?;
+    // Once the other accounts are disabled the original asker is the
+    // only eligible person. The direct requester still cannot sign.
+    query(&world,"UPDATE app_user SET state='disabled', version += 1 WHERE email IN ['third@example.com','fourth@example.com'];
+        UPDATE app_user SET locked_until=d'2099-01-01T00:00:00Z', version += 1 WHERE role='owner'").await?;
+    assert_eq!(yes_as(&world, &manager).await?["onlyDecider"], true);
     assert_eq!(made(&world, "back").await?, ["manager", "second"]);
     Ok(())
 }
@@ -1612,13 +1626,13 @@ async fn a_script_approver_can_decide_a_staff_trigger() -> Result<()> {
 }
 
 #[tokio::test]
-async fn a_second_request_excludes_only_the_person_who_made_it() -> Result<()> {
+async fn a_second_request_can_finish_when_only_the_original_asker_remains() -> Result<()> {
     let world = gated(&["things.adjust"]).await?;
     query(&world, "UPDATE app_user SET state = 'disabled', version += 1 WHERE email NOT IN ['owner@example.com','second@example.com']").await?;
     let owner = world.as_("owner").await?;
     call(&world, &owner, "things.adjust", thing("again")).await?;
     assert_eq!(yes(&world, "second").await?["ran"], "waiting");
-    yes_as(&world, &owner).await?;
+    assert_eq!(yes_as(&world, &owner).await?["onlyDecider"], true);
     assert_eq!(made(&world, "again").await?, ["owner", "second"]);
     Ok(())
 }
@@ -1860,6 +1874,8 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
     #[derive(Clone, Copy)]
     enum Source {
         Receipt,
+        Direct,
+        Rule(&'static str),
     }
     struct Case {
         people: &'static [&'static str],
@@ -1920,10 +1936,38 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             choices: &[&["owner"]],
             ..receipt
         },
+        Case {
+            people: &["owner", "manager", "second"],
+            starter: "owner",
+            roles: &["manager"],
+            source: Source::Direct,
+            choices: &[&["manager", "second"], &["second"]],
+            ..receipt
+        },
+        Case {
+            people: &["owner", "manager"],
+            starter: "owner",
+            roles: &["manager"],
+            source: Source::Direct,
+            choices: &[&["manager"], &["owner"]],
+            ..receipt
+        },
+        Case {
+            people: &["manager", "third", "owner", "second"],
+            starter: "manager",
+            roles: &["manager"],
+            source: Source::Rule("third"),
+            choices: &[&["third", "owner", "second"]],
+            ..receipt
+        },
         receipt,
     ] {
         let clock = Clock::fixed("2026-09-19T10:00:00Z").unwrap();
-        let gates: &[&str] = &[];
+        let gates: &[&str] = match case.source {
+            Source::Direct => &["things.adjust"],
+            Source::Rule(_) => &["things.set_note"],
+            Source::Receipt => &[],
+        };
         let world = gated_on(Db::in_memory().await?.with_clock(clock), gates).await?;
         let emails: Vec<_> = case
             .people
@@ -1983,6 +2027,20 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
                 .check()?;
         }
         match case.source {
+            Source::Direct => {
+                call(&world, starter, "things.adjust", thing("receipt")).await?;
+            }
+            Source::Rule(author) => {
+                call(
+                    &world,
+                    person(author),
+                    "automation.put",
+                    json!({"name":"New card","model":"card","when":"created",
+                    "actions":[{"kind":"write","field":"note","value":"set"}]}),
+                )
+                .await?;
+                call(&world, starter, "things.card", json!({})).await?;
+            }
             Source::Receipt => {
                 event::publish(starter.handle(), "things.sent", json!({})).await?;
                 let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
@@ -2051,10 +2109,17 @@ async fn every_accepted_request_has_a_path_to_completion() -> Result<()> {
             .await?
             .is_empty()
         );
-        assert_eq!(
-            made(&world, "receipt").await?[0],
-            case.choices.last().unwrap()[0]
-        );
+        if !matches!(case.source, Source::Rule(_)) {
+            assert_eq!(
+                made(&world, "receipt").await?[0],
+                case.choices.last().unwrap()[0]
+            );
+        } else {
+            assert_eq!(
+                read(&world, "SELECT note FROM card").await?[0]["note"],
+                "set"
+            );
+        }
     }
     Ok(())
 }

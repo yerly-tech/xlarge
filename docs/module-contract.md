@@ -1091,12 +1091,14 @@ Draining events or passing over waiting rules adds nobody. Pressing
 `jobs.run_now` adds the caller to that run. A timer adds nobody.
 
 A website visit without a session carries only a public visitor label.
-The waiting card names the known accounts behind the request. Only the person
-who triggered this request must stand aside, including through lent authority.
+The waiting card names the known accounts behind the request. The person
+who triggered it and everyone who requested or approved a preceding
+approval must stand aside, including through lent authority. Keep these
+accounts separate from setup authors through events and retries.
 A rule or script author may decide another person's trigger. Without an
 external trigger the rule author or script setup account stands behind it.
-A direct asker always needs somebody else. For a machine request, the
-initiator may take a step only if no independent choice leaves enough
+A direct asker always needs somebody else. An initiator or earlier
+participant may take a step only if no independent choice leaves enough
 people for every remaining role. Each person can sign once. A loan
 uses both the delegate and the lender. Refuse a request before queuing
 it if the company cannot fill all the steps. An account limited to other

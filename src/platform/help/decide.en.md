@@ -16,6 +16,7 @@ Some work waits for somebody else's yes: an order above an amount, a stocktake d
 
 ## Good to know
 - You cannot decide your own direct request. If your action starts an automatic request, the card shows who can decide it. Each step needs a different person. You may decide only if everyone else who could take this step is needed for a later step or nobody else qualifies. The decision history records this exception. Writing a rule or approving a script does not prevent you from deciding a request someone else triggered.
+- If an approved action needs another approval, the same exception applies to everyone who requested or approved it earlier. Only active, unlocked accounts with access to the app in this company count. A visit without a session appears as “A visitor of the website”.
 - A job that nobody started appears as “Automatic request”. For rules and script subscriptions saved before the upgrade, the original requester is unknown.
 - From which amount a yes is needed is set by the owner on **Approval tiers**. A tier may also name any write of the build as its subject, and take its first step from a **rule table**.
 - Every approval and rejection stays in the audit log with who decided it.

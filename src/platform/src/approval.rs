@@ -73,7 +73,7 @@ const WRITE_REQUESTS: &str = "
             company = type::record('company', $ask.company),
             action = $ask.action, input = $ask.input,
             reviewed = $ask.reviewed ?? NONE,
-            triggered_by = $ask.trigger ?? NONE, automated = $ask.automated ?? NONE,
+            approval_chain = $ask.approval_chain, triggered_by = $ask.trigger ?? NONE, automated = $ask.automated ?? NONE,
             on_delivery = $ask.on_delivery ?? NONE, unknown_origin = $ask.unknown_origin ?? NONE,
             -- An explicit empty list needs no legacy link recovery.
             asked_before = $ask.asked_before.map(|$one| type::record('app_user', $one));
@@ -220,6 +220,7 @@ pub(crate) async fn prepare_decision(ctx: &Ctx, step: &str, decision: &str) -> R
     let mut prepared =
         if decision == "approved" && gated_write(&asked.subject) != Some(&asked.action) {
             ctx.also_asked_by(asked.askers.iter().cloned())
+                .with_approval_chain(asked.approval_chain.clone())
                 .with_missing_history(asked.unknown_origin)
         } else {
             ctx.clone()

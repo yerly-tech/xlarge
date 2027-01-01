@@ -185,6 +185,7 @@ pub(super) async fn checked(
         "reviewed": crate::review::seen(asking.action),
         "steps": steps,
         "asked_before": ctx.askers(),
+        "approval_chain": handle.conn().approval_chain.as_ref(),
         "trigger": trigger, "automated": automated,
         "on_delivery": ctx.on_delivery(),
         "unknown_origin": handle.conn().unknown_origin,
@@ -269,6 +270,7 @@ pub struct ApprovedWrite {
     /// Everybody who had a hand in asking for it, the first to ask first and
     /// the request's own asker last.
     pub asked_by: Vec<String>,
+    pub(crate) approval_chain: Vec<String>,
     pub(crate) unknown_origin: bool,
 }
 
@@ -291,7 +293,8 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
     let mut response = handle
         .conn()
         .query(format!(
-            "SELECT subject, action, input, reviewed, unknown_origin, {ASKED_BY},
+            "SELECT subject, action, input, reviewed, unknown_origin, {ASKED_BY}, fn::approval_chain(id) AS participants,
+                    fn::prior_signers(id).map(|$p| record::id($p)) AS signers,
                     record::id(company ?? company:the) AS company
              FROM type::record('approval_request', $request)
              WHERE state = 'approved' AND ran = NONE
@@ -312,7 +315,12 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
             action: action.to_string(),
             input: row["input"].clone(),
             reviewed: row["reviewed"].as_str().map(str::to_string),
-            asked_by: ids_in(&row["asked_by"]),
+            asked_by: Ctx::asking_accounts(
+                ids_in(&row["asked_by"])
+                    .into_iter()
+                    .chain(ids_in(&row["signers"])),
+            ),
+            approval_chain: ids_in(&row["participants"]),
             unknown_origin: row["unknown_origin"] == true,
         })
     }))
@@ -378,7 +386,7 @@ pub(crate) async fn asked_again(ctx: &Ctx, request: &str) -> Result<String> {
                  subject = $old.subject, about = $old.about, transition = $old.transition,
                  amount = $old.amount, requested_by = $old.requested_by,
                  company = $old.company, action = $old.action, input = $old.input,
-                 triggered_by = $old.triggered_by, automated = $old.automated,
+                 approval_chain = $old.approval_chain, triggered_by = $old.triggered_by, automated = $old.automated,
                  reviewed = $old.reviewed, on_delivery = $old.on_delivery, unknown_origin = $old.unknown_origin,
                  asked_before = $people.map(|$one| type::record('app_user', $one));
              FOR $at IN $steps {

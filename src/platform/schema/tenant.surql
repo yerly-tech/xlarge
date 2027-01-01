@@ -807,6 +807,7 @@ DEFINE FIELD OVERWRITE updated_by ON branding TYPE option<string>;
 -- infrastructure table belongs with the other infrastructure tables, made by the
 -- migration, before anything can write to it.
 DEFINE TABLE OVERWRITE _outbox SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE approval_chain ON _outbox TYPE option<array<string>> READONLY;
 DEFINE FIELD OVERWRITE triggered_by ON _outbox TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE unknown_origin ON _outbox TYPE option<bool> READONLY;
 
@@ -1079,6 +1080,7 @@ DEFINE EVENT OVERWRITE approval_policy_version_moves ON TABLE approval_policy
 
 -- One thing waiting to be decided.
 DEFINE TABLE OVERWRITE approval_request SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE approval_chain ON approval_request TYPE option<array<string>> READONLY;
 DEFINE FIELD OVERWRITE triggered_by ON approval_request TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE automated ON approval_request TYPE option<bool> READONLY;
 DEFINE FIELD OVERWRITE unknown_origin ON approval_request TYPE option<bool> READONLY;
@@ -1286,7 +1288,20 @@ DEFINE FUNCTION OVERWRITE fn::held_steps($r: record<approval_request>, $step: re
 
 DEFINE FUNCTION OVERWRITE fn::behind($r: record<approval_request>) -> array {
     IF $r.automated = NONE { RETURN IF $r.on_delivery = true THEN [] ELSE [$r.requested_by] END };
-    RETURN IF $r.triggered_by = NONE THEN [] ELSE [type::record('app_user', $r.triggered_by)] END;
+    LET $prior = ($r.approval_chain ?? []).map(|$who| type::record('app_user', $who));
+    RETURN IF $r.triggered_by = NONE THEN $prior
+        ELSE array::union($prior, [type::record('app_user', $r.triggered_by)]) END;
+};
+
+-- A later request inherits earlier askers and signatures, independently
+-- of the wider list that credits rule authors and script setup.
+DEFINE FUNCTION OVERWRITE fn::prior_signers($r: record<approval_request>) -> array {
+    RETURN SELECT VALUE decided_by FROM approval_step
+        WHERE request = $r AND decision = 'approved' ORDER BY position;
+};
+
+DEFINE FUNCTION OVERWRITE fn::approval_chain($r: record<approval_request>) -> array {
+    RETURN array::union(fn::behind($r), fn::prior_signers($r)).map(|$p| record::id($p));
 };
 
 DEFINE FUNCTION OVERWRITE fn::step_choices($r: record<approval_request>, $step: record<approval_step>) -> array {
@@ -3042,6 +3057,7 @@ DEFINE INDEX OVERWRITE automation_run_once ON automation_run FIELDS rule, event_
 -- The next pass of `automation.due` runs them. The record is JSON, bounded,
 -- and the row is deleted once that pass has considered it.
 DEFINE TABLE OVERWRITE automation_wait SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE approval_chain ON automation_wait TYPE option<array<string>> READONLY;
 DEFINE FIELD OVERWRITE triggered_by ON automation_wait TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE unknown_origin ON automation_wait TYPE option<bool> READONLY;
 DEFINE FIELD OVERWRITE model ON automation_wait TYPE string

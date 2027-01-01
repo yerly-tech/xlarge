@@ -16,6 +16,7 @@ Manche Arbeit wartet auf das Ja eines anderen: ein Auftrag über einem Betrag, e
 
 ## Gut zu wissen
 - Über Ihren eigenen Antrag können Sie nicht entscheiden. Löst Ihre Aktion eine automatische Anfrage aus, zeigt die Karte, wer entscheiden kann. Jeder Schritt braucht eine andere Person. Sie dürfen nur entscheiden, wenn sonst niemand infrage kommt oder alle anderen für spätere Schritte gebraucht werden. Diese Ausnahme wird im Verlauf vermerkt. Wer eine Regel erstellt oder ein Skript freigegeben hat, darf über Anfragen entscheiden, die andere ausgelöst haben.
+- Wenn eine freigegebene Aktion eine weitere Freigabe braucht, gilt dieselbe Ausnahme für alle, die sie zuvor beantragt oder genehmigt haben. Nur aktive, nicht gesperrte Konten mit Zugriff auf die App in diesem Unternehmen zählen. Ein Besuch ohne Anmeldung erscheint als „Ein Besucher der Website“.
 - Ein Auftrag, den niemand angestoßen hat, erscheint als „Automatische Anfrage“. Bei Regeln und Skriptabonnements aus der Zeit vor dem Update ist unbekannt, wer sie angefordert hat.
 - Ab welchem Betrag eine Freigabe nötig ist, legt der Inhaber unter **Freigabestufen** fest. Eine Stufe kann auch jede Schreibaktion des Builds als Gegenstand nennen und ihren ersten Schritt aus einer **Regeltabelle** lesen.
 - Jede Freigabe und Ablehnung bleibt mit der entscheidenden Person im Prüfprotokoll.
