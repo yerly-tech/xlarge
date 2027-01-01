@@ -36,12 +36,11 @@ open, repaired once with the books told and invoiced once.
   added while under warranty start not charged.
 - The expected cost of an open order is its parts at today's moving average
   (stock's `moving_average`).
-- Repairing is three whole writes: the order out of repair at the version
-  read (two at once leave one, 1076); each part into production through
-  stock's `consume` (215), refused below nought, answering its cost; and the
-  order repaired with its moment (1120) and the books told: charged parts
-  `repair.cost` (621), the others `repair.warranty` (770), both out of 153
-  (417). A part short puts back the rest and the order under repair.
+- Repairing claims the order at the version read (1076), issues all parts
+  into production (215), records the repair time (1120) and tells the books
+  in one transaction. Charged parts go to `repair.cost` (621), the others to
+  `repair.warranty` (770), both out of 153 (417). A shortage leaves the
+  parts on the shelf and the order under repair at its original version.
 - The invoice: a repaired order's charged lines as an invoice draft for its
   customer through invoice's
   `draft_in_company`, then marked at the version read;

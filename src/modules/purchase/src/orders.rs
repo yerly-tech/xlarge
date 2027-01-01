@@ -44,9 +44,10 @@ mod lines;
 mod receiving;
 mod report;
 
-pub(crate) use changes::{OrderDraft, create_in, prepare_order, raise_service, write_order};
+pub(crate) use changes::{OrderDraft, create_in, prepare_order, write_order};
 pub use changes::{
-    cancel, create, lock, note_despatch, set_billing, submit, unlock, update, withdraw,
+    cancel, create, lock, note_despatch, prepare_service, set_billing, submit, unlock, update,
+    withdraw,
 };
 pub use lines::{add_line, line, remove_line, update_line};
 pub(crate) use receiving::receive_on;

@@ -213,6 +213,40 @@ pub async fn consumption_move(
     super::receiving::outward_moves(handle, by, "issue", vec![part], &to, on_day).await
 }
 
+fn add_issue_costs(take: &mut super::SaleMoves) {
+    take.statement.push_str(&format!(
+            "LET $issued = $moves.map(|$m| type::record('stock_move', $m.out_id));
+             LET $costs = SELECT move, math::abs(value) AS amount FROM stock_move_cost
+                 WHERE move IN $issued AND company = type::record('company', $only_company) {READ_AND};
+             IF array::len($costs) != array::len($issued) {{ THROW '{{\"code\":\"stock.no_shelf_line\"}}' }};
+             LET $materials = <decimal>math::sum($costs.amount);"
+        ));
+}
+
+/// Take repair parts in line order and split their actual issue cost in
+/// the same transaction, even when a part occurs on both sides.
+pub async fn repair_parts(
+    handle: &Handle,
+    by: &str,
+    day: &str,
+    company: &str,
+    lines: Vec<(Selling, bool)>,
+) -> Result<super::SaleMoves> {
+    let handle = &handle.only_in(company)?;
+    let place = production_place(handle, Some(company)).await?;
+    let (parts, charged): (Vec<_>, Vec<_>) = lines.into_iter().unzip();
+    let mut take = super::receiving::outward_moves(handle, by, "issue", parts, &place, day).await?;
+    take.binds.push(("only_company", company.into()));
+    take.binds.push(("chargeable", charged.into()));
+    add_issue_costs(&mut take);
+    take.statement.push_str(
+        "LET $charged = array::map($issued, |$line, $i| IF $chargeable[$i] THEN $line ELSE NONE END);
+         LET $charged_amount = <decimal>math::sum($costs.filter(|$c| $c.move IN $charged).map(|$c| $c.amount));
+         LET $free_amount = $materials - $charged_amount;"
+    );
+    Ok(take)
+}
+
 /// The two groups of moves in a build or an unbuild, ready for the order's
 /// transaction. The first sets $materials from the actual shelf lines. For
 /// a build, the caller splits that cost into $output_values before the second.
@@ -225,6 +259,30 @@ pub struct ProductionMoves {
 pub enum Production {
     Build { expires_on: Option<String> },
     Unbuild,
+}
+
+/// The batch facts that applied when these outputs reached stock. A later
+/// production event does not release a hold or cancel a recall.
+#[derive(SurrealValue)]
+pub struct OutputBatch {
+    pub sku: String,
+    pub code: String,
+    pub expiry: Option<String>,
+    pub restriction: Option<String>,
+}
+
+pub fn output_batches() -> String {
+    format!(
+        "RETURN $outputs.map(|$row| (SELECT product.sku AS sku, lot.code AS code,
+             lot.expires_on AS expiry,
+             {{ LET $batch = $this.lot;
+                (SELECT what, at, id FROM stock_lot_event WHERE lot = $batch
+                 AND what IN ['quarantined','released','recalled']
+                 ORDER BY at DESC, id DESC LIMIT 1)[0].what }} AS restriction
+             FROM type::record('stock_move', $row.in_id) WHERE lot != NONE
+               AND company = type::record('company', $only_company) {READ_AND})[0])
+             .filter(|$batch| $batch != NONE);"
+    )
 }
 
 /// A serial needs an explicit number even where batches default to
@@ -255,7 +313,6 @@ pub async fn production_moves(
         super::receiving::outward_moves(handle, by, "issue", inputs, &place, day).await?;
     take.binds.push(("only_company", company.into()));
     let mut rows = Vec::with_capacity(outputs.len());
-    let mut batches = std::collections::HashMap::new();
     let mut lot = None;
     for (index, mut line) in outputs.into_iter().enumerate() {
         let mut batch = None;
@@ -284,26 +341,17 @@ pub async fn production_moves(
             value: None,
             reference: Some(line.reference),
         };
-        rows.push(
-            crate::actions::production_output(handle, reason, moving, batch, day, &mut batches)
-                .await?,
-        );
+        rows.push(crate::actions::batch_output(handle, reason, moving, batch, day).await?);
     }
-    let mut statement = String::new();
+    let mut statement = crate::actions::production_shelves();
     if matches!(kind, Production::Build { .. }) {
-        take.statement.push_str(&format!(
-            "LET $issued = $moves.map(|$m| type::record('stock_move', $m.out_id));
-             LET $costs = SELECT VALUE math::abs(value) FROM stock_move_cost
-                 WHERE move IN $issued AND company = type::record('company', $only_company) {READ_AND};
-             IF array::len($costs) != array::len($issued) {{ THROW '{{\"code\":\"stock.no_shelf_line\"}}' }};
-             LET $materials = <decimal>math::sum($costs);"
-        ));
+        add_issue_costs(&mut take);
         statement.push_str(
             "LET $outputs = array::map($outputs, |$row, $i|
                 object::extend($row, {paid_value: $output_values[$i]}));",
         );
     }
-    statement.push_str(&crate::actions::production_outputs_statement());
+    statement.push_str(&crate::actions::batch_outputs_statement());
     let lay = super::SaleMoves {
         statement,
         binds: vec![("outputs", rows.into())],

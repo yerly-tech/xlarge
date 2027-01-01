@@ -345,6 +345,7 @@ pub async fn order(ctx: &Ctx, id: &str) -> Result<Order> {
         });
     }
     Ok(Order {
+        said: None,
         draft: row.state == "draft",
         confirmed: row.state == "confirmed",
         in_progress: row.state == "in_progress",

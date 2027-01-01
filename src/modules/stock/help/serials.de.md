@@ -7,6 +7,7 @@ screens = ["stock.lot", "stock.receive"]
 asks = ["wie führe ich ein Produkt nach Seriennummer", "warum wird eine Seriennummer abgelehnt", "wie nehme ich Einheiten mit Seriennummern an"]
 +++
 Jede Einheit hat eine eigene Seriennummer. Die Seriennummernverfolgung lässt sich hier noch nicht einschalten. Für mehrere Einheiten lassen Sie **Charge** leer und tragen unter **Seriennummern** für jede Einheit eine Nummer pro Zeile ein.
+Ein Regal, das nur leer Ware annimmt, nimmt alle Seriennummern eines Wareneingangs zusammen an. Wird eine Einheit abgelehnt, wird keine gebucht.
 
 ## Eine Einheit annehmen
 1. Geben Sie im **Wareneingang** die Menge 1 ein.

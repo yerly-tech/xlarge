@@ -7,6 +7,7 @@ screens = ["stock.lot", "stock.receive"]
 asks = ["Bir ürünü seri numarasıyla nasıl tutarım?", "Bir seri neden reddediliyor?", "Seri numaralı birimleri nasıl teslim alırım?"]
 +++
 Her birimin ayrı seri numarası vardır. Seri takibi henüz ekrandan açılamaz. Birden çok birim için **Parti** alanını boş bırakın. **Seri numaraları** alanına her birimin numarasını ayrı satıra yazın.
+Yalnızca boşken ürün kabul eden bir rafa aynı girişteki tüm seri numaralı ürünleri birlikte koyabilirsiniz. Tek bir ürün bile reddedilirse hiçbirinin girişi yapılmaz.
 
 ## Bir birim teslim almak
 1. **Mal kabul** ekranında miktarı 1 girin.

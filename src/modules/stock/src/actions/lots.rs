@@ -307,43 +307,7 @@ pub(super) async fn receive_checked(
             .with("serials", named.len())
             .on_field("serials"));
     }
-    let each = moving.value.map(|value| value / moving.qty);
-    let mut rows = Vec::new();
-    let last = named.len() - 1;
-    let mut remaining = moving.value;
-    for (index, serial) in named.into_iter().enumerate() {
-        let lot = find_or_create_lot_on(
-            handle,
-            NewLot {
-                sku: moving.sku.clone(),
-                code: serial,
-                produced_on: None,
-                expires_on: None,
-            },
-            Some(on_day),
-        )
-        .await?;
-        // Keep the remainder on the last unit so the cost of the
-        // receipt survives a split into thirds.
-        let value = if index == last { remaining } else { each };
-        if let (Some(left), Some(cost)) = (&mut remaining, value) {
-            *left -= cost;
-        }
-        let mut row = super::moving::prepared(
-            handle,
-            "receipt",
-            Moving {
-                lot: Some(lot.code),
-                qty: Decimal::ONE,
-                value,
-                ..moving.clone()
-            },
-        )
-        .await?;
-        row["variant_id"] = serde_json::json!(variant);
-        rows.push(row);
-    }
-    super::moving::receive_units(handle, by, on_day, rows, check_count).await
+    super::moving::serial_receipt(handle, by, moving, named, on_day, variant, check_count).await
 }
 
 /// One receipt, with the variant it shelves. Issue and transfer do not come

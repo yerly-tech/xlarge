@@ -307,3 +307,56 @@ async fn goods_day_a_refused_serial_rolls_back_the_whole_receipt() -> Result<()>
     assert_eq!(units(&handle, "NEW").await?, Decimal::ZERO);
     Ok(())
 }
+
+#[tokio::test]
+async fn one_write_receives_serials_together_or_none() -> Result<()> {
+    use xlarge_module_stock::putaway;
+    let (h, by) = ready().await?;
+    let cat = putaway::add_storage_category(
+        &h,
+        putaway::NewStorageCategory {
+            name: "Empty".into(),
+            max_qty: None,
+        },
+    )
+    .await?;
+    putaway::set_storage(&h, "STOCK", &cat.id).await?;
+    putaway::set_allow_new(&h, &cat.id, "empty").await?;
+    let mut input = receipt("PUMP-1", "3", "STOCK");
+    input.value = Some(Decimal::from(100));
+    let rows =
+        receive_with_serials(&h, &by, input, Some("A,B,C".into()), "2026-10-13", None).await?;
+    assert_eq!(rows.len(), 6);
+    for serial in ["A", "B", "C"] {
+        assert_eq!(units(&h, serial).await?, Decimal::ONE);
+    }
+    assert_eq!(
+        actions::cost(&h, "PUMP-1").await?.on_hand_value,
+        Decimal::from(100)
+    );
+    let err = receive_with_serials(
+        &h,
+        &by,
+        receipt("PUMP-1", "1", "STOCK"),
+        Some("D".into()),
+        "2026-10-13",
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, "stock.shelf_not_empty");
+    putaway::set_allow_new(&h, &cat.id, "mixed").await?;
+    let err = receive_with_serials(
+        &h,
+        &by,
+        receipt("PUMP-1", "2", "STOCK"),
+        Some("D,B".into()),
+        "2026-10-13",
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.code, "stock.serial_on_a_shelf");
+    assert_eq!(units(&h, "D").await?, Decimal::ZERO);
+    Ok(())
+}

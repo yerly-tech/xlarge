@@ -24,3 +24,5 @@ Eine Umlagerung bringt Ware in zwei Schritten von einem Regal zu einem anderen: 
 - **Versendet** und **Empfangen** zeigen den Tag des jeweiligen Schritts.
 - Eine Umlagerung gehört zum Unternehmen des Regals, aus dem sie kommt, und nur Personen dieses Unternehmens sehen oder bewegen sie. Sie starten eine nur von einem Regal eines Unternehmens, in dem Sie arbeiten.
 - Beide Regale müssen zum selben Unternehmen gehören. Zwischen den Regalen zweier Unternehmen wird eine Umlagerung beim Start und bei jedem Schritt abgelehnt, ebenso eine Bewegung von Hand. Ein Regal ohne Lager zählt zum ersten Unternehmen. Um Ware von einem Unternehmen an das andere zu geben, verkaufen Sie sie.
+- Ein Regal, das leer sein muss, nimmt alle Positionen einer Lieferung oder Umlagerung zusammen auf. Sobald die Umlagerung unterwegs ist, ist das Regal dafür reserviert. Bei der Inventur wird weiterhin der tatsächliche Bestand erfasst.
+- Verhindert die Regalregel eine Genehmigung, bleibt der Antrag offen. Wer den Bestand bearbeiten darf, kann die Regel ändern. Versuchen Sie erneut, denselben Antrag zu genehmigen, sobald die Ware ins Regal darf.

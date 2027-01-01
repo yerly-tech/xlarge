@@ -197,15 +197,15 @@ pub(crate) async fn prepare_order<'a>(
 /// line's VAT rate is a placeholder of nought (`KDV0A`): the supplier's
 /// invoice carries the VAT. The fee typed in is kept. A blanket or a
 /// supplier price does not replace it. The order is `company`'s. Answers its id.
-pub(crate) async fn raise_service(
-    ctx: &Ctx,
+pub async fn prepare_service<'a>(
+    ctx: &'a Ctx,
     partner: &str,
     sku: &str,
     qty: Decimal,
     unit_price: Decimal,
     origin: &str,
     company: &str,
-) -> Result<String> {
+) -> Result<(String, xlarge_platform::db::Guarded<'a>)> {
     if qty <= Decimal::ZERO {
         return Err(AppError::new("purchase.quantity_must_be_positive").on_field("qty"));
     }
@@ -226,7 +226,8 @@ pub(crate) async fn raise_service(
     let price = money(unit_price, places);
     let unit = xlarge_module_products::published::unit_code(handle, &product.id).await?;
     let vat = vat_named(handle, "KDV0A").await?;
-    let id = write_order(
+    let id = ids::new_id();
+    let order = prepare_order(
         ctx,
         OrderDraft {
             partner: &partner,
@@ -237,41 +238,26 @@ pub(crate) async fn raise_service(
             origin: Some(origin.to_string()),
             company: Some(company),
         },
+        &id,
     )
     .await?;
-    let line = ids::new_id();
-    let written = handle
-        .guarded(
-            "CREATE type::record('purchase_order_line', $id) SET
-                 purchase_order = type::record('purchase_order', $order), position = 1,
+    let write = order
+        .and(
+            "CREATE purchase_order_line SET
+                 purchase_order = type::record('purchase_order', $id), position = 1,
                  product = type::record('product', $product), description = $description,
                  qty = type::decimal($qty), unit = $unit ?? NONE,
                  unit_price = type::decimal($unit_price), discount = 0dec,
                  vat_code = $vat_code, vat_rate = type::decimal($vat_rate);",
         )
-        .bind("id", line)
-        .bind("order", id.clone())
         .bind("product", product.id)
         .bind("description", format!("{} {}", product.sku, product.name))
         .bind("qty", qty.to_string())
         .bind("unit", unit)
         .bind("unit_price", price.to_string())
         .bind("vat_code", vat.code)
-        .bind("vat_rate", vat.rate.to_string())
-        .run()
-        .await;
-    if let Err(err) = written {
-        let _ = cancel(
-            ctx,
-            At {
-                id: id.clone(),
-                version: 1,
-            },
-        )
-        .await;
-        return Err(err);
-    }
-    Ok(id)
+        .bind("vat_rate", vat.rate.to_string());
+    Ok((id, write))
 }
 
 /// Change an order's supplier, currency or note: on a draft, or on an approved

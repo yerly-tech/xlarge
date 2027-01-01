@@ -221,6 +221,8 @@ pub struct PartToUse {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Order {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub said: Option<serde_json::Value>,
     #[serde(flatten)]
     pub row: OrderRow,
     #[serde(rename = "items")]
