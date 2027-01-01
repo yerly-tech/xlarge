@@ -24,6 +24,14 @@ enum_prefix = "pos.state."
 tones = { draft = "info", completing = "warning", completed = "success", failed = "danger", reversed = "neutral" }
 
 [[components]]
+id = "date_note"
+type = "Text"
+parent = "root"
+when = "/sale/dateNote"
+code = "pos.text.date_note"
+params = { note = "/sale/dateNote" }
+
+[[components]]
 id = "receipt"
 type = "Button"
 parent = "root"

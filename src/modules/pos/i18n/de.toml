@@ -342,3 +342,11 @@
 "pos.example.sms_template" = "Belegnummer, Betrag, Währung und Kasse"
 "erasure.kind.pos_cashier" = "Kassenpersonal"
 "approvals.subject.pos.discount" = "Rabatt an der Kasse"
+
+"pos.text.date_note" = "{note}"
+"pos.date.future" = "Die Kasse zeigte {time} an. Die Buchung erfolgte am {day}, weil die korrigierte Zeit in der Zukunft lag."
+"pos.date.old" = "Die Kasse zeigte {time} an. Die Buchung erfolgte am {day}, weil der Verkauf mehr als 30 Tage zurücklag."
+"pos.date.closed" = "Die Kasse zeigte {time} an. Die Buchung erfolgte am {day}, weil der Monat abgeschlossen war."
+"pos.date.session" = "Die Kasse zeigte {time} an. Die Buchung erfolgte am {day}, weil zu dieser Zeit keine Kassensitzung offen war."
+"pos.date.missing" = "Kassenzeit {time}. Die Buchung erfolgte am {day}, weil die Zeitangaben unvollständig waren."
+"pos.text.late_sales" = "Nach der Zählung kamen Verkäufe über {amount} {currency} hinzu, davon {cash} {currency} in bar. Z-Bericht und gezählter Betrag bleiben unverändert."

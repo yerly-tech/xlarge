@@ -36,6 +36,14 @@ rows = [
 ]
 
 [[components]]
+id = "late_sales"
+type = "Text"
+parent = "root"
+when = "/session/lateGross"
+code = "pos.text.late_sales"
+params = { amount = "/session/lateGross", cash = "/session/lateCash", currency = "/session/currency" }
+
+[[components]]
 id = "close"
 type = "Form"
 parent = "root"

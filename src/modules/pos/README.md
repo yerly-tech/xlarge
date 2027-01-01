@@ -16,7 +16,7 @@ PIN signs in to the till, and the session and each receipt carry who it was.
 | Group | commercial |
 | Depends on | partners, products, tax, currency, sales, stock |
 | Uses where the workspace has it | invoice (the receipt's fiscal identity, and an e-Archive draft from a sale) |
-| Schema version | 16 |
+| Schema version | 19 |
 
 ## The rules the database keeps
 
@@ -31,8 +31,13 @@ PIN signs in to the till, and the session and each receipt carry who it was.
   cash; a closed session and its Z report are never changed; a sale belongs to
   the session it was rung up in and never moves.
 - Completion checks the session again with the stock moves and book entries.
-  A closed session refuses an ordinary sale, even on an offline retry. The
-  till can send the same key again in a new session.
+  A closed session refuses ordinary sales. A queued sale carries its own
+  `soldAt` and the batch carries `tillNow`. The server subtracts their
+  difference from receipt time and uses the workspace day and matching
+  session. Missing or invalid clocks, future sales, sales over 30 days old,
+  unmatched sessions and closed months use the arrival day with a reason.
+  Receipts arriving after a count appear separately beside the frozen Z
+  figures, including the cash net of change.
 - A sale numbered with a paid link can finish after its session closes.
   The till checks the payment again when handing over the goods, including
   when it resumes after a stop. Its receipt and money are in the Z report of the session the till closes

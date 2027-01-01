@@ -2468,6 +2468,7 @@ async fn an_offline_queue_sent_twice_writes_each_sale_once() -> Result<()> {
 
     let world = ready().await?;
     let item = QueuedSale {
+        sold_at: None,
         key: "till-front-1".into(),
         local_code: "T1-1".into(),
         partner: None,
@@ -2489,6 +2490,7 @@ async fn an_offline_queue_sent_twice_writes_each_sale_once() -> Result<()> {
     );
     assert_eq!(printed["localCode"], "T1-1");
     let queue = OfflineQueue {
+        till_now: None,
         till: world.till.clone(),
         sales: vec![item.clone()],
     };

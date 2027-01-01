@@ -309,6 +309,11 @@ pub async fn earn(ctx: &Ctx, input: Earn) -> Result<Card> {
         None => return Err(AppError::new("loyalty.points_overflow").on_field("card")),
     };
     if earned > 0 {
+        let sold_at = if kind == "sale" {
+            xlarge_module_pos::published::offline_moment(ctx, &input.document).await?
+        } else {
+            None
+        };
         let by = ctx.principal().user.clone();
         // The same card and document earn once. The look and the add are one
         // transaction, so a retry finds the row the first one wrote.
@@ -325,6 +330,7 @@ pub async fn earn(ctx: &Ctx, input: Earn) -> Result<Card> {
                          company = type::record('company', $company),
                          program = type::record('loyalty_program', $program),
                          card = type::record('loyalty_card', $id), kind = 'earn',
+                         at = IF $sold_at THEN type::datetime($sold_at) ELSE time::now() END,
                          points = $points, document_kind = $document_kind,
                          document = $document, by = type::record('app_user', $by);
                  };",
@@ -332,6 +338,7 @@ pub async fn earn(ctx: &Ctx, input: Earn) -> Result<Card> {
             .bind("id", card.id.clone())
             .bind("company", company_id)
             .bind("points", earned)
+            .bind("sold_at", sold_at)
             .bind("program", card.program.clone())
             .bind("document_kind", kind)
             .bind("document", input.document)

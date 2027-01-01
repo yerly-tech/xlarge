@@ -20,6 +20,7 @@ fn queued(key: &str, qty: &str) -> QueuedSale {
     };
     // Two lines, so that a stop can come between them.
     QueuedSale {
+        sold_at: None,
         key: key.into(),
         local_code: format!("L-{key}"),
         partner: None,
@@ -33,7 +34,15 @@ fn queued(key: &str, qty: &str) -> QueuedSale {
 async fn flush(ctx: &Ctx, till: &str, sales: &[QueuedSale]) -> Result<Flushed> {
     let till = till.to_string();
     let sales = sales.to_vec();
-    offline::flush(ctx, OfflineQueue { till, sales }).await
+    offline::flush(
+        ctx,
+        OfflineQueue {
+            till,
+            sales,
+            till_now: None,
+        },
+    )
+    .await
 }
 
 async fn stock_up(world: &World, qty: &str) -> Result<()> {
@@ -311,5 +320,226 @@ async fn a_key_left_without_its_sale_finds_it_or_starts_again() -> Result<()> {
     let ours = flush(&world.owner, &world.till, &[lost]).await?;
     assert!(!ours.sales[0].repeated);
     assert_ne!(ours.sales[0].sale.row.id, theirs.sales[0].sale.row.id);
+    Ok(())
+}
+
+fn dated(world: &World, key: &str, at: &str) -> OfflineQueue {
+    let mut sale = serde_json::to_value(queued(key, "1")).expect("queued sale");
+    sale["soldAt"] = at.into();
+    serde_json::from_value(serde_json::json!({
+        "till": world.till, "sales": [sale], "tillNow": "2027-01-07T22:00:00Z"
+    }))
+    .expect("queue")
+}
+
+fn after_midnight(world: &World) {
+    world
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2026-12-31T22:00:00Z").expect("arrival"));
+}
+
+#[tokio::test]
+async fn sale_day_follows_the_till_across_new_year() -> Result<()> {
+    let world = ready().await?;
+    after_midnight(&world);
+    let ctx = &world.owner;
+    let mut batch = dated(&world, "today", "2027-01-07T21:30:00Z");
+    batch
+        .sales
+        .extend(dated(&world, "yesterday", "2027-01-07T20:00:00Z").sales);
+    let made = offline::flush(ctx, batch.clone()).await?;
+    let row = &made.sales[1].sale.row;
+    assert_eq!(row.completed_on.as_deref(), Some("2026-12-31"));
+    assert_eq!(
+        row.completed_at.expect("sale moment").to_rfc3339(),
+        "2026-12-31T20:00:00+00:00"
+    );
+    assert_eq!(row.code.as_deref(), Some("SAT-2026-0001"));
+    assert_eq!(
+        made.sales[0].sale.row.code.as_deref(),
+        Some("SAT-2027-0001")
+    );
+    assert_eq!(
+        count(
+            &world,
+            "SELECT id FROM stock_move WHERE moved_on = '2026-12-31' AND qty < 0dec"
+        )
+        .await?,
+        2
+    );
+    for name in ["books.entry_due", "pos.sale_completed"] {
+        assert!(
+            count(
+                &world,
+                &format!(
+                    "SELECT id FROM _outbox WHERE name = '{name}' AND payload.day = '2026-12-31'"
+                )
+            )
+            .await?
+                > 0
+        );
+    }
+    assert_eq!(
+        xlarge_module_pos::counter::day(
+            ctx,
+            xlarge_module_pos::model::SaleFilter {
+                till: None,
+                day: None
+            }
+        )
+        .await?
+        .gross,
+        d("240")
+    );
+    world
+        .db
+        .set_clock(xlarge_platform::clock::Clock::fixed("2027-01-02T22:00:00Z").expect("retry"));
+    batch.sales.reverse();
+    let again = offline::flush(ctx, batch).await?;
+    assert_eq!(again.sales[0].sale.row.code, row.code);
+    assert_eq!(again.sales[0].sale.row.completed_on, row.completed_on);
+    assert_eq!(completed(&world).await?, 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sale_day_explains_unusable_times() -> Result<()> {
+    let world = ready().await?;
+    after_midnight(&world);
+    stock_up(&world, "20").await?;
+    world
+        .handle
+        .conn()
+        .query("CREATE type::record('fiscal_period','2026-12') SET state = 'closed'")
+        .await?
+        .check()?;
+    for (reason, at) in [
+        ("future", "2027-01-08T00:00:00Z"),
+        ("old", "2026-11-01T00:00:00Z"),
+        ("closed", "2027-01-07T20:00:00Z"),
+        ("missing", ""),
+    ] {
+        let sale = offline::flush(&world.owner, dated(&world, reason, at)).await?;
+        let row = serde_json::to_value(&sale.sales[0]).expect("sale response");
+        assert_eq!(row["completedOn"], "2027-01-01");
+        assert_eq!(row["dateReason"], reason);
+        let note = row["dateNote"].as_str().expect("date explanation");
+        assert!(note.contains("2027-01-01") && !note.contains('{'), "{note}");
+        if !at.is_empty() {
+            assert!(note.contains(&at[..10]), "{note}");
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn sale_day_adds_a_supplement_to_a_counted_session() -> Result<()> {
+    use xlarge_module_pos::{counter, model::Closing};
+    let world = ready().await?;
+    after_midnight(&world);
+    let ctx = &world.owner;
+    let row = counter::current_session(ctx, &world.till)
+        .await?
+        .expect("session")
+        .row;
+    let id = row.id.clone();
+    counter::close_session(
+        ctx,
+        Closing {
+            id: id.clone(),
+            version: row.version,
+            counted_cash: Decimal::ZERO,
+            pin: None,
+        },
+    )
+    .await?;
+    let mut batch = dated(&world, "late", "2027-01-07T20:00:00Z");
+    batch.sales[0].cash = Some(d("200"));
+    batch.sales[0].card = Some(d("60"));
+    batch.sales[0].transfer = Some(d("30"));
+    for _ in 0..2 {
+        offline::flush(ctx, batch.clone()).await?;
+    }
+    for kind in ["counter.cash", "counter.card", "counter.transfer"] {
+        let due = format!(
+            "SELECT id FROM _outbox WHERE name = 'books.entry_due'
+            AND payload.day = '2026-12-31' AND payload.kind = '{kind}'"
+        );
+        assert_eq!(count(&world, &due).await?, 1);
+    }
+    let report = counter::z_report(ctx, &id).await?;
+    assert_eq!(report.z.gross, Decimal::ZERO);
+    for value in [
+        serde_json::to_value(report).expect("Z report"),
+        serde_json::to_value(counter::session(ctx, &id).await?).expect("session response"),
+    ] {
+        assert_eq!(value["lateGross"], serde_json::json!(d("240.00")));
+        assert_eq!(value["lateCash"], serde_json::json!(d("150.00")));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn sale_day_is_local_to_each_till_and_leaves_a_reservation_alone() -> Result<()> {
+    use xlarge_module_pos::{
+        counter,
+        model::{NewSession, NewTill},
+    };
+    let world = ready().await?;
+    after_midnight(&world);
+    let ctx = &world.owner;
+    let product: Vec<String> = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM product WHERE sku = 'PAPER'")
+        .await?
+        .take(0)?;
+    xlarge_module_stock::delivery::hold(&world.handle, "other", "held", &product[0], None, d("1"))
+        .await?;
+    let till = counter::add_till(
+        &world.handle,
+        NewTill {
+            name: "Second counter".into(),
+            shelf: "STOCK".into(),
+            discount_limit: None,
+            discount_percent: None,
+            discount_product: None,
+            sms_template: None,
+        },
+    )
+    .await?
+    .id;
+    counter::open_session(
+        ctx,
+        NewSession {
+            till: till.clone(),
+            opening_cash: None,
+            pin: None,
+        },
+    )
+    .await?;
+    let first = dated(&world, "first", "2027-01-07T20:00:00Z");
+    let mut other = dated(&world, "second", "2027-01-07T20:00:00Z");
+    other.till = till;
+    let (a, b) = tokio::join!(offline::flush(ctx, first), offline::flush(ctx, other));
+    let a = a?;
+    let b = b?;
+    assert_eq!(
+        a.sales[0].sale.row.completed_on.as_deref(),
+        Some("2026-12-31")
+    );
+    assert_eq!(
+        b.sales[0].sale.row.completed_on.as_deref(),
+        Some("2027-01-01")
+    );
+    assert_eq!(
+        serde_json::to_value(&b.sales[0]).expect("second sale")["dateReason"],
+        "session"
+    );
+    assert_eq!(
+        count(&world, "SELECT id FROM stock_reservation WHERE qty = 1dec").await?,
+        1
+    );
+    assert_eq!(completed(&world).await?, 2);
     Ok(())
 }

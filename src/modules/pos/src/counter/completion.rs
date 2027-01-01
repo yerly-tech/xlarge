@@ -11,7 +11,7 @@ use super::{SERIES, at_places, currency, document_company, sale, session_row, st
 use crate::model::{Paying, Reversing, Sale};
 
 /// The series, made the first time a sale is completed.
-async fn the_series(handle: &Handle) -> Result<()> {
+async fn the_series(handle: &Handle) -> Result<series::Series> {
     series::ensure(
         handle,
         series::NewSeries {
@@ -23,7 +23,6 @@ async fn the_series(handle: &Handle) -> Result<()> {
         },
     )
     .await
-    .map(|_| ())
 }
 
 /// The books' two statements, for the cash and the card halves of one sale:
@@ -65,7 +64,7 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
         .clone()
         .ok_or_else(|| AppError::new("pos.no_open_session"))?;
     let late = session_row(handle, &session).await?.state != "open";
-    if late && !already_paid {
+    if late && !already_paid && now.row.booked_at.is_none() {
         return Err(AppError::new("pos.session_closed"));
     }
     if now.row.lines.is_empty() {
@@ -95,10 +94,28 @@ async fn completed(ctx: &Ctx, paying: Paying, already_paid: bool) -> Result<Sale
     ctx.refuse_read_only("stock", "pos.complete")?;
 
     // The number and the money, in the step that leaves the draft.
-    the_series(handle).await?;
-    let period = series::period_now(handle, SERIES, ctx.timezone()).await?;
+    let numbering = the_series(handle).await?;
+    let period = numbering.reset()?.period_of(
+        now.row.booked_at.unwrap_or_else(|| ctx.now()),
+        ctx.timezone(),
+    );
     let take = series::taking(SERIES, &period, "code")?;
     let _one_at_a_time = series::hold(handle).await;
+    if now.row.booked_at.is_some() {
+        series::resume(handle, SERIES, &period, async {
+            handle
+                .company_read()
+                .conn()
+                .query(format!(
+                    "SELECT VALUE code FROM pos_sale WHERE code != NONE {READ_AND}"
+                ))
+                .bind(("xl_open", open))
+                .bind(("xl_companies", companies.clone()))
+                .await?
+                .check()
+        })
+        .await?;
+    }
     let mut taken = handle
         .guarded(format!(
             "{take}
@@ -225,7 +242,11 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
         .code
         .clone()
         .ok_or_else(|| AppError::internal("pos.not_numbered"))?;
-    let today = ctx.today().date.format("%Y-%m-%d").to_string();
+    let today = now
+        .row
+        .booked_on
+        .clone()
+        .unwrap_or_else(|| ctx.today().date.to_string());
     let (_, places) = currency(ctx).await?;
     let selling = now
         .row
@@ -279,13 +300,14 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
     let moves = &goods.statement;
     let (open, companies) = company::bound(handle);
     // Write the session whose figures change, so a concurrent close must
-    // read them again. Only the link marked paid with the number can carry a
-    // sale across a close, including when we resume after losing a reply.
+    // read them again. An offline receipt arriving after the count goes
+    // into the supplement. Late pay links keep their next-session rule.
     let mut write = handle
         .guarded(format!(
             "LET $own = (UPDATE type::record('pos_session', $rung_in) SET version += 1
                  WHERE state = 'open'{READ_AND} RETURN VALUE id);
-             IF array::len($own) = 0 {{
+             LET $supplement = array::len($own) = 0 AND $offline;
+             IF array::len($own) = 0 AND $offline = false {{
                  IF array::len(SELECT id FROM pos_pay_link
                      WHERE sale = type::record('pos_sale', $id) AND state = 'paid'
                        AND payment = $paid_by) = 0 {{
@@ -295,7 +317,8 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
                  WHERE till = type::record('pos_till', $till) AND state = 'open'{READ_AND}
              }};
              LET $moved = (UPDATE type::record('pos_sale', $id) SET state = 'completed',
-                 completed_at = time::now(), completed_on = $today, version = version + 1
+                 completed_at = booked_at ?? time::now(), completed_on = $today,
+                 after_count = $supplement, version = version + 1
              WHERE state = 'completing'{READ_AND} RETURN VALUE id);
              IF array::len($moved) = 0 {{
                  THROW '{{\"code\":\"pos.stale\",\"field\":\"version\"}}'
@@ -307,6 +330,7 @@ async fn hand_over(ctx: &Ctx, now: &Sale) -> Result<()> {
              {outbox};"
         ))
         .bind("id", id)
+        .bind("offline", now.row.booked_at.is_some())
         .bind("paid_by", now.paid_by.as_deref().unwrap_or_default())
         .bind("rung_in", now.row.session.clone().unwrap_or_default())
         .bind("till", &now.row.till)

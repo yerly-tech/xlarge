@@ -29,6 +29,12 @@ pub async fn document_gross(ctx: &Ctx, id: &str) -> Result<Option<Decimal>> {
     }
 }
 
+/// When an offline sale earned its points, including a fallback date.
+pub async fn offline_moment(ctx: &Ctx, id: &str) -> Result<Option<chrono::DateTime<chrono::Utc>>> {
+    let sale = counter::sale(ctx, id).await?;
+    Ok(sale.row.booked_at.and(sale.row.completed_at))
+}
+
 /// The till's own currency places: a sale is always in the workspace's own
 /// currency, so a loyalty amount is converted at these places (spec 200).
 pub async fn document_places(ctx: &Ctx, _id: &str) -> Result<u32> {

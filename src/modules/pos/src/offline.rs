@@ -11,7 +11,9 @@
 //! So a reply that was lost, or a server that stopped, leaves nothing the next
 //! flush does not settle.
 
+use chrono::{DateTime, Duration, Utc};
 use rust_decimal::Decimal;
+use xlarge_platform::clock::LocalDay;
 use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::error::{AppError, Result};
@@ -80,24 +82,123 @@ pub(crate) async fn owns(ctx: &Ctx, id: &str) -> Result<bool> {
     Ok(!found.is_empty())
 }
 
+const MAX_OFFLINE_AGE: Duration = Duration::days(30);
+
+/// One server sample per transmission. Subtracting the till's elapsed time
+/// cancels a constant clock error, even across a local midnight or DST change.
+#[derive(Clone, Copy)]
+struct Transmission {
+    received: DateTime<Utc>,
+    till_now: Option<DateTime<Utc>>,
+}
+
+pub(crate) struct Booking {
+    pub session: String,
+    pub at: DateTime<Utc>,
+    pub day: String,
+    pub till_at: Option<DateTime<Utc>>,
+    pub reason: Option<&'static str>,
+}
+
+impl Transmission {
+    fn corrected(
+        self,
+        sold: Option<DateTime<Utc>>,
+    ) -> std::result::Result<DateTime<Utc>, &'static str> {
+        let age = self.till_now.ok_or("missing")? - sold.ok_or("missing")?;
+        if age < Duration::zero() {
+            return Err("future");
+        }
+        if age > MAX_OFFLINE_AGE {
+            return Err("old");
+        }
+        self.received.checked_sub_signed(age).ok_or("old")
+    }
+
+    async fn book(self, ctx: &Ctx, till: &str, sold: Option<DateTime<Utc>>) -> Result<Booking> {
+        let mut candidate = self.corrected(sold);
+        if let Ok(at) = candidate {
+            let day = LocalDay::of(at, ctx.timezone()).date.to_string();
+            if xlarge_platform::books::month_closed(ctx.handle(), &day[..7]).await? {
+                candidate = Err("closed");
+            }
+        }
+        let handle = ctx.handle();
+        let (open, companies) = company::bound(handle);
+        // A counted shift still owns sales rung up during its interval. When
+        // there is no match use the current drawer, or the last counted one
+        // if the shop has closed for the night.
+        let mut answer = handle
+            .company_read()
+            .conn()
+            .query(format!(
+                "SELECT record::id(id) AS id, opened_at, closed_at FROM pos_session
+             WHERE till = type::record('pos_till', $till) AND opened_at <= type::datetime($at)
+             AND (closed_at = NONE OR (counted_at ?? closed_at) >= type::datetime($at)){READ_AND}
+             ORDER BY opened_at DESC LIMIT 1;
+             SELECT record::id(id) AS id, opened_at FROM pos_session
+             WHERE till = type::record('pos_till', $till){READ_AND}
+             ORDER BY opened_at DESC LIMIT 1"
+            ))
+            .bind(("till", till.to_owned()))
+            .bind(("at", candidate.unwrap_or(self.received).to_rfc3339()))
+            .bind(("xl_open", open))
+            .bind(("xl_companies", companies))
+            .await?;
+        #[derive(surrealdb::types::SurrealValue)]
+        struct Shift {
+            id: String,
+        }
+        let matched: Vec<Shift> = answer.take(0)?;
+        let latest: Vec<Shift> = answer.take(1)?;
+        let session = if let Some(shift) = matched.into_iter().next() {
+            shift.id
+        } else {
+            candidate = candidate.and(Err("session"));
+            latest
+                .into_iter()
+                .next()
+                .ok_or_else(|| AppError::new("pos.no_open_session"))?
+                .id
+        };
+        let at = candidate.unwrap_or(self.received);
+        Ok(Booking {
+            session,
+            at,
+            day: LocalDay::of(at, ctx.timezone()).date.to_string(),
+            till_at: sold,
+            reason: candidate.err(),
+        })
+    }
+}
+
 /// Send the till's queued sales. A key already kept answers the sale it
 /// wrote, and writes nothing.
 pub async fn flush(ctx: &Ctx, queue: OfflineQueue) -> Result<Flushed> {
     if queue.sales.is_empty() {
         return Err(AppError::new("pos.offline_empty").on_field("sales"));
     }
+    let sent = Transmission {
+        received: ctx.now(),
+        till_now: queue.till_now,
+    };
     let till = counter::till(ctx.handle(), &queue.till).await?;
     if !till.active {
         return Err(AppError::new("pos.till_closed").on_field("till"));
     }
     let mut sales = Vec::new();
     for item in queue.sales {
-        sales.push(flush_one(ctx, &till.id, item).await?);
+        sales.push(flush_one(ctx, &till.id, item, sent).await?);
     }
     Ok(Flushed { sales })
 }
 
-async fn flush_one(ctx: &Ctx, till: &str, item: QueuedSale) -> Result<FlushedSale> {
+async fn flush_one(
+    ctx: &Ctx,
+    till: &str,
+    item: QueuedSale,
+    sent: Transmission,
+) -> Result<FlushedSale> {
     let key = item.key.trim();
     if key.is_empty() || key.len() > once::LONGEST_KEY || !key.chars().all(|c| c.is_ascii_graphic())
     {
@@ -142,6 +243,7 @@ async fn flush_one(ctx: &Ctx, till: &str, item: QueuedSale) -> Result<FlushedSal
     }
     let id = ids::new_id();
     let queued = Queued {
+        booking: sent.book(ctx, till, item.sold_at).await?,
         key,
         local,
         left: kept.sale.as_deref(),

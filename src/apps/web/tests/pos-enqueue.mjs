@@ -69,3 +69,41 @@ indexedDB.opening = async () => {
 await till.append(named, () => held);
 assert.equal(held, false);
 assert.deepEqual(await till.list(), []);
+
+// The clock sample belongs to this transmission, even after a lost reply.
+const clock = Date.now;
+try {
+  const dated = memoryStore();
+  Date.now = () => Date.parse("2026-12-31T20:00:00Z");
+  await enqueue(dated, sale);
+  for (const hour of ["22", "23"]) {
+    const sentAt = `2026-12-31T${hour}:00:00.000Z`;
+    Date.now = () => Date.parse(sentAt);
+    await replay(dated, async (body) => {
+      assert.equal(body.sales[0].soldAt, "2026-12-31T20:00:00.000Z");
+      assert.equal(body.tillNow, sentAt);
+      return false;
+    });
+  }
+} finally {
+  Date.now = clock;
+}
+
+const { joinLine, notStored, storeLine } = await import("../src/pos-line.ts");
+const backup = new Map();
+globalThis.window = {
+  localStorage: {
+    get length() { return backup.size; },
+    key: (i) => [...backup.keys()][i],
+    setItem: (key, value) => backup.set(key, value),
+    getItem: (key) => backup.get(key) ?? null,
+    removeItem: (key) => backup.delete(key),
+  },
+  removeEventListener() {},
+};
+Date.now = () => Date.parse("2026-12-31T20:00:00Z");
+joinLine(named);
+Date.now = clock;
+assert.equal(notStored()[0].soldAt, "2026-12-31T20:00:00.000Z");
+await storeLine(till);
+assert.equal((await till.list())[0].soldAt, "2026-12-31T20:00:00.000Z");

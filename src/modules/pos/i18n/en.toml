@@ -342,3 +342,11 @@
 "pos.example.sms_template" = "Receipt number, amount, currency and till"
 "erasure.kind.pos_cashier" = "Cashier"
 "approvals.subject.pos.discount" = "Point-of-sale discount"
+
+"pos.text.date_note" = "{note}"
+"pos.date.future" = "The till showed {time}. The sale was recorded on {day} because the corrected time was in the future."
+"pos.date.old" = "The till showed {time}. The sale was recorded on {day} because it was more than 30 days old."
+"pos.date.closed" = "The till showed {time}. The sale was recorded on {day} because the month was closed."
+"pos.date.session" = "The till showed {time}. The sale was recorded on {day} because no session covered that time."
+"pos.date.missing" = "Till time {time}. The sale was recorded on {day} because the clock information was incomplete."
+"pos.text.late_sales" = "Sales added after the count total {amount} {currency}, including {cash} {currency} in cash. The Z report and counted cash are unchanged."

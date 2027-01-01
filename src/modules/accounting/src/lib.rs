@@ -31,6 +31,9 @@ use xlarge_platform::{db::Handle, schema};
 
 /// This module's declaration, parsed from the file next to the code.
 pub fn manifest() -> Result<ModuleManifest> {
+    xlarge_platform::books::register_month_check(|handle, period| {
+        Box::pin(published::month_is_closed(handle, period))
+    });
     ModuleManifest::parse(include_str!("../module.toml"))
 }
 

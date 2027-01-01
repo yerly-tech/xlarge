@@ -33,3 +33,5 @@ A counter sale is sold in one step: you add what the customer buys, take the pay
 - The receipt prints in your screen language.
 - A counter kiosk is the menu with no table. The guest chooses eat in or take away, pays by the pay-link code or at the counter, and is given an order number. The order waits for staff. The screen returns to idle after ninety seconds.
 - While a sale's pay link is open, or has expired without being cancelled, the sale is held: no line is added or taken off, no discount or tip is given, and the bill is not split. The guest is paying the amount the link shows. With Payment connected, **Payment received** checks even an expired link. Once the link is cancelled, the sale can be changed again.
+
+- Offline sales use the workspace date after correcting the till clock. If the time is missing, in the future, over 30 days old, outside a session or in a closed month, the sale shows why it took the day it arrived. The session shows sales received after the count separately.

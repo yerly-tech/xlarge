@@ -1,0 +1,1 @@
+- Offline till sales keep their local sale day when the connection returns. The sale explains any use of the arrival day, and the session shows late receipts separately from the original count.

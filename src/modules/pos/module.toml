@@ -2,7 +2,7 @@ key = "pos"
 name = "Point of sale"
 group = "commercial"
 edition = "community"
-schema_version = 18
+schema_version = 19
 # A till sells a shelf's goods at their list price and VAT rate, to a partner
 # where one is named, in the workspace's currency.
 depends_on = ["partners", "products", "tax", "currency", "sales", "stock"]

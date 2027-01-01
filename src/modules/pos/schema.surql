@@ -103,6 +103,9 @@ DEFINE FIELD OVERWRITE state ON pos_session TYPE string DEFAULT 'open'
     ASSERT $value IN ['open', 'closed'];
 DEFINE FIELD OVERWRITE closed_by ON pos_session TYPE option<record<app_user>>
     ASSERT $value = NONE OR record::exists($value);
+-- Business clock for offline receipts. closed_at remains the database
+-- ordering point used by deferred pay links.
+DEFINE FIELD OVERWRITE counted_at ON pos_session TYPE option<datetime>;
 DEFINE FIELD OVERWRITE closed_at ON pos_session TYPE option<datetime>;
 DEFINE FIELD OVERWRITE counted_cash ON pos_session TYPE option<decimal>
     ASSERT $value = NONE OR $value >= 0dec;
@@ -423,6 +426,13 @@ DEFINE FIELD OVERWRITE by ON pos_sale TYPE record<app_user> READONLY;
 DEFINE FIELD OVERWRITE cashier ON pos_sale TYPE option<record<app_user>> READONLY
     ASSERT $value = NONE OR record::exists($value);
 DEFINE FIELD OVERWRITE created_at ON pos_sale TYPE datetime DEFAULT time::now() READONLY;
+-- The offline decision survives a stop after numbering. Older rows have none.
+DEFINE FIELD OVERWRITE booked_at ON pos_sale TYPE option<datetime> READONLY;
+DEFINE FIELD OVERWRITE booked_on ON pos_sale TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE till_at ON pos_sale TYPE option<datetime> READONLY;
+DEFINE FIELD OVERWRITE date_reason ON pos_sale TYPE option<string> READONLY
+    ASSERT $value = NONE OR $value IN ['missing', 'old', 'future', 'closed', 'session'];
+DEFINE FIELD OVERWRITE after_count ON pos_sale TYPE option<bool>;
 DEFINE FIELD OVERWRITE completed_at ON pos_sale TYPE option<datetime>;
 DEFINE FIELD OVERWRITE completed_on ON pos_sale TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
