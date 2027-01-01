@@ -94,6 +94,17 @@ describe("on a phone 320 points wide", () => {
   });
 });
 
+describe("the bar at the top", () => {
+  test("has a button that stays in it, at the largest text too", async () => {
+    for (const fontScale of [1, 2, 3]) {
+      const app = await list({ fontScale });
+      // The system's bar is 44 points high and draws a button's shape itself.
+      expect(app.layout("id:sign-out")?.height ?? 0).toBe(44);
+      expect(app.viewStyle("id:sign-out")?.borderWidths).toBeUndefined();
+    }
+  });
+});
+
 describe("the look", () => {
   test("follows the phone into the dark, on the design's own colours", async () => {
     const { light, dark } = manifest.theme.cssVars;
