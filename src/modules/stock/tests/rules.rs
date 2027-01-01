@@ -4168,6 +4168,26 @@ pub(super) async fn conserved(
 }
 
 #[tokio::test]
+async fn goods_day_upgrade_keeps_the_old_bill_once() -> Result<()> {
+    let (_, h, who) = ready().await?;
+    priced(&h, &who, "2026-12-01", 100).await?;
+    bill_charge(&h, &who, "2026-12-02").await?;
+    for _ in 0..2 {
+        xlarge_platform::schema::carried_before(&h, &["stock".to_owned()]).await?;
+        xlarge_module_stock::migrate(&h).await?;
+        let days: Vec<String> = h.conn().query(
+            "SELECT VALUE days FROM stock_day WHERE company = company:the AND product.sku = 'ACID-1'"
+        ).await?.take(0)?;
+        assert_eq!(days.len(), 1);
+        conserved(&h, "2026-12-01", 100, 0, 0).await?;
+        conserved(&h, "2026-12-02", 120, 0, 0).await?;
+    }
+    priced(&h, &who, "2026-12-01", 200).await?;
+    conserved(&h, "2026-12-01", 300, 0, 0).await?;
+    conserved(&h, "2026-12-02", 320, 0, 0).await
+}
+
+#[tokio::test]
 async fn goods_day_late_receipt_preserves_issued_cost() -> Result<()> {
     let (_, h, who) = ready().await?;
     priced(&h, &who, "2026-12-01", 100).await?;
