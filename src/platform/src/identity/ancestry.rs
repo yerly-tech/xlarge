@@ -123,7 +123,7 @@ pub(super) async fn recover(handle: &Handle) -> Result<()> {
         if targets.is_empty() {
             continue;
         }
-        // The existing (job, state) index skips all ordinary rows. Checkpoint
+        // The (job, state, n) index follows the cursor in row order. Checkpoint
         // only after all links on the page are durable. A replay is harmless.
         let mut after = job.ancestry_after.unwrap_or_default();
         loop {

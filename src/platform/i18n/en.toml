@@ -132,7 +132,7 @@
 "approvals.can_decide" = "Who can decide this step: {people}"
 "approvals.automatic" = "Automatic request"
 "approvals.unknown_origin" = "Original requester unknown"
-"approvals.asker_cannot_decide" = "You asked for this, so somebody else decides it: a person with the {role} role or above."
+"approvals.asker_cannot_decide" = "You started this request. Someone else with the {role} role or above must decide it."
 "approvals.a_person_decides" = "An approval is a person's decision, made in their own session. An agent or scheduled work cannot make it, whoever it acts for."
 "approvals.effect_not_for_this_subject" = "This request was raised under a different kind of approval from the one this work needs, so approving it cannot run it. Raise it again as what it is."
 "approvals.action_of_another_module" = "Something went wrong at our end: this request asked one part of the product to approve another part's work."

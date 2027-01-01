@@ -1102,7 +1102,8 @@ the exception, which the step and decision history record as well.
 
 Rules and script subscriptions saved before version 120 have no record
 of who requested their setup. Keep any known author and trigger accounts
-and show the missing history as unknown. An unattended timer with no
+and show the missing history as unknown. Older machine and script requests
+with no stored people also show unknown. An unattended timer with no
 account behind it is an automatic request. Never infer a requester from
 the queue runner, payload or current owner.
 

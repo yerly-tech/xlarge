@@ -89,6 +89,8 @@ pub struct Pending {
     #[serde(skip)]
     unknown_origin: bool,
     #[serde(skip)]
+    legacy: bool,
+    #[serde(skip)]
     alternatives: Option<Vec<String>>,
     pub requested_at: chrono::DateTime<chrono::Utc>,
 }
@@ -107,6 +109,7 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
      (request.asked_before ?? request.recovered_askers ?? []).map(|$one| fn::named($one) ?? 'identity.state.deleted') AS prior,
      request.on_delivery ?? false AS on_delivery,
      request.unknown_origin ?? false AS unknown_origin,
+     (request.automated = NONE) AS legacy,
      IF request.automated = true AND request.triggered_by = $person
         THEN fn::other_deciders(request, needs_role).map(|$one| fn::named($one))
         ELSE NONE END AS alternatives,
@@ -402,7 +405,7 @@ async fn shown(ctx: &crate::context::Ctx, row: &Pending) -> Result<serde_json::V
             people.push(name);
         }
     }
-    if row.unknown_origin {
+    if row.unknown_origin || (row.legacy && people.is_empty()) {
         people.push(say("approvals.unknown_origin"));
     } else if people.is_empty() {
         people.push(say("approvals.automatic"));

@@ -132,7 +132,7 @@
 "approvals.can_decide" = "Über diesen Schritt entscheiden können: {people}"
 "approvals.automatic" = "Automatische Anfrage"
 "approvals.unknown_origin" = "Ursprünglicher Antragsteller unbekannt"
-"approvals.asker_cannot_decide" = "Sie haben dies angefragt, daher entscheidet jemand anderes darüber: eine Person mit der Rolle {role} oder höher."
+"approvals.asker_cannot_decide" = "Sie haben diese Anfrage ausgelöst. Eine andere Person mit der Rolle {role} oder höher muss entscheiden."
 "approvals.a_person_decides" = "Eine Freigabe ist die Entscheidung einer Person, getroffen in ihrer eigenen Sitzung. Ein Agent oder eine geplante Aufgabe kann sie nicht treffen, für wen auch immer er handelt."
 "approvals.effect_not_for_this_subject" = "Diese Anfrage wurde unter einer anderen Art von Freigabe gestellt als der, die diese Arbeit braucht, daher kann ihre Freigabe sie nicht ausführen. Stellen Sie sie erneut als das, was sie ist."
 "approvals.action_of_another_module" = "Bei uns ist etwas schiefgelaufen: Diese Anfrage verlangte von einem Teil des Produkts, die Arbeit eines anderen Teils freizugeben."

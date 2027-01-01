@@ -1741,3 +1741,50 @@ async fn the_initiator_can_see_who_else_can_decide() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_legacy_machine_request_is_unknown_and_decidable() -> Result<()> {
+    let world = gated(&[]).await?;
+    query(&world,"FOR $actor IN ['system','script:old'] {
+        LET $request = type::record('approval_request',$actor);
+        CREATE $request SET subject='things.adjustment', action='things.post', requested_by=type::record('app_user',$actor), input={code:'old'};
+        CREATE type::record('approval_step',$actor) SET request=$request, position=0, needs_role='manager'
+    };").await?;
+    query(
+        &world,
+        &format!(
+            "UPDATE type::record('{}', 'identity') SET version = 121, fingerprint = NONE",
+            schema::VERSION_TABLE
+        ),
+    )
+    .await?;
+    assert!(identity::migrate(&world.handle).await?);
+    assert!(!identity::migrate(&world.handle).await?);
+    let owner = world.as_("owner").await?;
+    let inbox = call(&world, &owner, "approvals.inbox", json!({})).await?;
+    let rows = inbox["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for row in rows {
+        assert_eq!(row["requestedBy"], "Original requester unknown");
+        call(
+            &world,
+            &owner,
+            "approvals.decide",
+            json!({"step":row["id"],"decision":"rejected"}),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+#[test]
+fn recovery_can_page_in_row_order_for_one_job_and_state() {
+    assert!(include_str!("../schema/tenant.surql").contains("ON import_row FIELDS job, state, n"));
+}
+
+#[test]
+fn refusal_covers_an_indirect_trigger_too() {
+    let say = |lang, key| xlarge_platform::i18n::say(lang, key, &[]);
+    assert!(!say("en", "approvals.asker_cannot_decide").contains("You asked"));
+    assert!(say("tr", "approvals.automatic").contains("talep"));
+}

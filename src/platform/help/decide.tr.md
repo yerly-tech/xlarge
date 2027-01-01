@@ -16,7 +16,7 @@ Bazı işler başkasının onayını bekler: bir tutarın üstündeki bir sipari
 
 ## Bilmeniz gerekenler
 - Kendi talebiniz hakkında karar veremezsiniz. Yaptığınız bir işlem otomatik bir talep oluşturursa kartta kimlerin karar verebileceğini görürsünüz. Bu adımda şirketinizde karar verebilecek başka kimse yoksa kararı siz verebilirsiniz. Bu istisna karar geçmişine kaydedilir. Kuralı siz yazmış veya betiği siz onaylamış olsanız da başkasının işlemiyle oluşan talep hakkında karar verebilirsiniz.
-- Kimsenin başlatmadığı işler kartta “Otomatik istek” olarak görünür. Güncellemeden önce kaydedilen kuralları ve betik aboneliklerini kimin istediği bilinmiyor.
+- Kimsenin başlatmadığı işler kartta “Otomatik talep” olarak görünür. Güncellemeden önce kaydedilen kuralları ve betik aboneliklerini kimin istediği bilinmiyor.
 - Hangi tutardan sonra onay gerektiğini **Onay kademeleri** ekranında sahip belirler. Bir kademe, derlemenin herhangi bir yazmasını da konu alabilir ve ilk adımını bir **kural tablosu**ndan okuyabilir.
 - Onay ve red kararları denetim günlüğünde kimin verdiğiyle birlikte kalır.
 - Stok çıkışı da bir onayı bekleyebilir: **Onay kademeleri** ekranında **Stok çıkışı**na, onay gereken miktardan başlayan bir kademe verin. Altında ve kademe yokken stok hemen çıkar.
