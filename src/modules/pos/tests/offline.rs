@@ -631,6 +631,34 @@ async fn counted(world: &World, cash: &str) -> Result<String> {
     Ok(row.id)
 }
 
+async fn posted_cash(world: &World) -> Result<(Decimal, Decimal, Decimal)> {
+    xlarge_module_accounting::posting::run(&world.owner).await?;
+    xlarge_module_accounting::posting::run(&world.owner).await?;
+    let entries: Vec<String> = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM journal_entry WHERE (ledger ?? 'VUK') = 'VUK'")
+        .await?
+        .take(0)?;
+    let mut cash = Decimal::ZERO;
+    let mut over = Decimal::ZERO;
+    let mut short = Decimal::ZERO;
+    for entry in entries {
+        for line in xlarge_module_accounting::ledger::entry(&world.handle, &entry)
+            .await?
+            .lines
+        {
+            match line.account.as_str() {
+                "100" => cash += line.debit - line.credit,
+                "397" => over += line.credit - line.debit,
+                "197" => short += line.debit - line.credit,
+                _ => {}
+            }
+        }
+    }
+    Ok((cash, over, short))
+}
+
 #[tokio::test]
 async fn review_cash_count_is_the_balance() -> Result<()> {
     use xlarge_module_pos::counter;
@@ -661,30 +689,7 @@ async fn review_cash_count_is_the_balance() -> Result<()> {
         }
         assert_eq!(balance + difference, d(counted_cash));
         assert_eq!(difference, d(corrected));
-        xlarge_module_accounting::posting::run(&world.owner).await?;
-        xlarge_module_accounting::posting::run(&world.owner).await?;
-        let entries: Vec<String> = world
-            .handle
-            .conn()
-            .query("SELECT VALUE record::id(id) FROM journal_entry WHERE (ledger ?? 'VUK') = 'VUK'")
-            .await?
-            .take(0)?;
-        let mut cash = Decimal::ZERO;
-        let mut over = Decimal::ZERO;
-        let mut short = Decimal::ZERO;
-        for entry in entries {
-            for line in xlarge_module_accounting::ledger::entry(&world.handle, &entry)
-                .await?
-                .lines
-            {
-                match line.account.as_str() {
-                    "100" => cash += line.debit - line.credit,
-                    "397" => over += line.credit - line.debit,
-                    "197" => short += line.debit - line.credit,
-                    _ => {}
-                }
-            }
-        }
+        let (cash, over, short) = posted_cash(&world).await?;
         assert_eq!(cash, d(counted_cash));
         assert_eq!(over, Decimal::ZERO);
         assert_eq!(short, -d(corrected));
@@ -784,5 +789,106 @@ async fn review_sold_out_stock_leaves_the_queue_retryable() -> Result<()> {
     }
     assert_eq!(completed(&world).await?, 2);
     assert_eq!(on_the_shelf(&world.handle).await?, Decimal::ZERO);
+    Ok(())
+}
+
+#[tokio::test]
+async fn second_handover_touches_the_ledger_month_key() -> Result<()> {
+    let world = ready().await?;
+    after_midnight(&world);
+    let guard = "SELECT id FROM fiscal_period_key WHERE record::id(id)='2026-12'";
+    assert_eq!(count(&world, guard).await?, 0);
+    offline::flush(&world.owner, dated(&world, "key", "2027-01-07T20:00:00Z")).await?;
+    assert_eq!(count(&world, guard).await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn second_difference_and_its_correction_share_the_close_day() -> Result<()> {
+    let world = ready().await?;
+    after_midnight(&world);
+    counted(&world, "240").await?;
+    offline::flush(&world.owner, dated(&world, "count", "2027-01-07T20:00:00Z")).await?;
+    assert_eq!(count(&world,"SELECT id FROM _outbox WHERE name='books.entry_due' AND payload.kind='counter.over' AND payload.day='2027-01-01'").await?,2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn second_refund_leaves_only_the_current_drawer() -> Result<()> {
+    use xlarge_module_pos::{
+        counter,
+        model::{NewSession, NewTill, Reversing},
+    };
+    for (shift, card) in [(2, "0"), (3, "120"), (1, "0"), (2, "240")] {
+        let world = ready().await?;
+        after_midnight(&world);
+        let ctx = &world.owner;
+        let cash = d("240") - d(card);
+        if shift > 1 {
+            counted(&world, &cash.to_string()).await?;
+        }
+        let mut batch = dated(&world, "returned", "2027-01-07T20:00:00Z");
+        batch.sales[0].card = Some(d(card));
+        let sale = offline::flush(ctx, batch).await?.sales.remove(0).sale;
+        assert_eq!(posted_cash(&world).await?.0, cash);
+        for i in 2..=shift {
+            world.db.advance_days(1);
+            counter::open_session(
+                ctx,
+                NewSession {
+                    till: world.till.clone(),
+                    opening_cash: Some(cash),
+                    pin: None,
+                },
+            )
+            .await?;
+            if i < shift {
+                counted(&world, &cash.to_string()).await?;
+            }
+        }
+        let other = counter::add_till(
+            &world.handle,
+            NewTill {
+                name: "Other".into(),
+                shelf: "STOCK".into(),
+                discount_limit: None,
+                discount_percent: None,
+                discount_product: None,
+                sms_template: None,
+            },
+        )
+        .await?
+        .id;
+        counter::open_session(
+            ctx,
+            NewSession {
+                till: other.clone(),
+                opening_cash: None,
+                pin: None,
+            },
+        )
+        .await?;
+        counter::reverse(
+            ctx,
+            Reversing {
+                id: sale.row.id,
+                version: sale.row.version,
+                reason: "Returned".into(),
+            },
+        )
+        .await?;
+        assert_eq!(
+            counter::current_session(ctx, &other)
+                .await?
+                .expect("other")
+                .cash,
+            Decimal::ZERO
+        );
+        let id = counted(&world, "0").await?;
+        let z = counter::z_report(ctx, &id).await?.z;
+        assert_eq!(posted_cash(&world).await?.0, Decimal::ZERO);
+        assert_eq!(z.expected_cash, Decimal::ZERO);
+        assert_eq!(z.difference, Decimal::ZERO);
+    }
     Ok(())
 }
