@@ -323,8 +323,8 @@ extends_sha256 = "c0481db9b1949242b1a6a40bdaed0c9fb14abb4e8f9db7a7603534657731c6
 
 [[module]]
 key = "sales"
-schema_version = 23
-schema_sha256 = "2cf4a67aa847797ff95b7aa302977bc6951d0205c8ab5f6bfa6651e0d58f8d7f"
+schema_version = 24
+schema_sha256 = "35887d51a379ebbca9284bebd61d1693eda1cffc669ae0f7ffbd23b7133e3f72"
 extends_sha256 = "385c20264557c942951b5fea9b4e95d20918582864af5a9d6d379c4fa1eec287"
 
 [[module]]

@@ -2,7 +2,7 @@ key = "sales"
 name = "Sales"
 group = "commercial"
 edition = "community"
-schema_version = 23
+schema_version = 24
 # Partners are who a quote is for; products are what it offers; tax gives
 # each line its VAT rate and currency the quote its currency.
 depends_on = ["partners", "products", "tax", "currency"]

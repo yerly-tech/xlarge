@@ -1,4 +1,4 @@
--- sales, schema version 23: a draft line edit and automatic confirmation
+-- sales, schema version 24: a draft line edit and automatic confirmation
 -- contend on the same order. Installing the event changes no existing rows.
 --
 -- sales, schema version 22 (spec 189): a team named on a record belongs to the
@@ -381,7 +381,7 @@ DEFINE EVENT OVERWRITE sales_order_line_only_on_a_draft ON TABLE sales_order_lin
 DEFINE EVENT OVERWRITE sales_order_line_moves_advance ON TABLE sales_order_line
     WHEN $event IN ['CREATE','UPDATE','DELETE'] THEN {
         LET $parent_order = IF $event = 'DELETE' THEN $before.sales_order ELSE $after.sales_order END;
-        UPDATE $parent_order SET version += 1 WHERE state = 'draft' AND prepayment_state = 'due';
+        UPDATE type::record('sales_order',record::id($parent_order)) SET version += 1 WHERE state = 'draft' AND prepayment_state = 'due';
     };
 DEFINE INDEX OVERWRITE sales_order_line_order ON sales_order_line FIELDS sales_order, position;
 

@@ -444,26 +444,55 @@ async fn deduction_exists(handle: &Handle, down_id: &str) -> Result<bool> {
     Ok(found.unwrap_or(false))
 }
 
-/// Receipts on issued advances other than the payments the caller already
-/// counted. The caller supplies the order, currency and company bindings.
-pub fn advance_collections(linked: &str) -> String {
-    format!(
-        "SELECT invoice, held FROM invoice_payment
-       WHERE invoice IN (SELECT VALUE id FROM invoice
-          WHERE kind='down_payment' AND state='issued' AND currency=$advance_currency
-          AND sales_order=type::record('sales_order',$advance_id)
-          AND (company ?? company:the)=type::record('company',$advance_company) {READ_AND})
-       AND record::id(id) NOT IN ({linked}) AND held>0dec"
-    )
+/// Invoice credits and price notes are not payments. Read only live
+/// receipts on this order, net of their own refunds and voids.
+const ADVANCE_RECEIPTS: &str = "SELECT invoice, held FROM invoice_payment
+    WHERE invoice IN $advance_bills AND held>0dec AND record::id(id) NOT IN $linked";
+const ADVANCE_FILTER: &str = "kind='down_payment' AND state='issued' AND currency=$advance_currency
+    AND sales_order=type::record('sales_order',$advance_id)
+    AND (company ?? company:the)=type::record('company',$advance_company)";
+
+pub async fn advance_collections(
+    handle: &Handle,
+    order: &xlarge_module_sales::published::OrderPrepay,
+    linked: Vec<String>,
+) -> Result<i64> {
+    #[derive(Deserialize, SurrealValue)]
+    struct Receipt {
+        held: Decimal,
+    }
+    let (open, companies) = company::bound(handle);
+    let receipts: Vec<Receipt> = handle
+        .company_read()
+        .conn()
+        .query(format!(
+            "LET $advance_bills=(SELECT VALUE id FROM invoice WHERE {ADVANCE_FILTER} {READ_AND});
+        {ADVANCE_RECEIPTS}"
+        ))
+        .bind(("advance_id", order.id.clone()))
+        .bind(("advance_currency", order.currency.clone()))
+        .bind(("advance_company", order.company.clone()))
+        .bind(("linked", linked))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .take(1)?;
+    receipts.into_iter().try_fold(0_i64, |total, payment| {
+        let amount = xlarge_module_sales::published::minor_of(payment.held, order.places)?;
+        total
+            .checked_add(amount)
+            .ok_or_else(|| AppError::new("sales.amount_too_large"))
+    })
 }
 
 /// A concurrent void or refund writes the same invoice. Only invoices
 /// contributing a separate collection need this additional guard.
-pub fn guard_advance_collections() -> String {
-    format!(
-        "UPDATE invoice SET version+=1 WHERE id IN $topups.invoice
-        AND (company ?? company:the)=type::record('company',$advance_company) {READ_AND}"
-    )
+pub fn guard_advance_collections(write: Guarded<'_>) -> Guarded<'_> {
+    write.and(format!("LET $advance_bills=(SELECT VALUE id FROM invoice WHERE {ADVANCE_FILTER} {READ_AND});
+        LET $topups=({ADVANCE_RECEIPTS});
+        IF array::len($topups)>0 {{
+            UPDATE invoice SET version+=1 WHERE id IN $topups.invoice AND {ADVANCE_FILTER} {READ_AND};
+        }}"))
 }
 
 pub async fn advance_order(handle: &Handle, invoice: &str) -> Result<Option<String>> {
