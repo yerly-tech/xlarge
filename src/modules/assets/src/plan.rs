@@ -275,10 +275,11 @@ async fn review(handle: &Handle, id: &str) -> Result<Option<Review>> {
     // The table is private. Keep the reader's company predicate on the server connection.
     let mut response = handle
         .conn()
-        .query(format!(
-            "SELECT cutoff, decision FROM type::record('asset_review',$id)
-            WHERE asset IN (SELECT VALUE id FROM type::record('fixed_asset',$id) WHERE {READ_IN})"
-        ))
+        .query(
+            "SELECT cutoff, decision FROM type::record('asset_review', $id)
+             WHERE asset = type::record('fixed_asset', $id)
+               AND ($xl_open OR record::id(asset.company ?? type::record('company', 'the')) IN $xl_companies)",
+        )
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
         .bind(("id", id.to_owned()))
