@@ -399,9 +399,10 @@ async fn hand_over(ctx: &Ctx, now: &Sale, fallback: bool) -> Result<()> {
              {outbox};"
         ))
         .bind("id", id)
-        .bind("current",current)
-        .bind("fallback",fallback)
-        .bind("instant",instant)
+        .bind("period_day", &today)
+        .bind("current", current)
+        .bind("fallback", fallback)
+        .bind("instant", instant)
         .bind("offline", now.row.booked_at.is_some())
         .bind("paid_by", now.paid_by.as_deref().unwrap_or_default())
         .bind("rung_in", now.row.session.clone().unwrap_or_default())
