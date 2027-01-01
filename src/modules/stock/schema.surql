@@ -506,21 +506,26 @@ DEFINE EVENT OVERWRITE stock_move_guard ON TABLE stock_move
                     LET $sent = SELECT VALUE id FROM stock_transfer
                         WHERE to_location = $shelf AND state = 'sent'
                           AND (company ?? company:the) = $place_company;
-                    LET $refusal = IF array::len($sent) > 0 AND ($rule = 'empty' OR array::len(
+                    LET $shelf_details = '"place":"' + fn::json_text($shelf.code)
+                        + '","sku":"' + fn::json_text($after.product.sku)
+                        + '","next":"stock.shelf_approval"';
+                    IF array::len($sent) > 0 AND ($rule = 'empty' OR array::len(
                         SELECT VALUE id FROM stock_transfer_line
                         WHERE transfer IN $sent AND product != $after.product LIMIT 1
                     ) > 0) {
-                        IF $rule = 'empty' THEN 'stock.incoming_needs_empty' ELSE 'stock.incoming_needs_same' END
-                    } ELSE IF array::len(SELECT VALUE id FROM stock_on_hand
+                        IF $rule = 'empty' {
+                            THROW '{"code":"stock.incoming_needs_empty","field":"to","params":{' + $shelf_details + '}}'
+                        };
+                        THROW '{"code":"stock.incoming_needs_same","field":"to","params":{' + $shelf_details + '}}'
+                    };
+                    IF array::len(SELECT VALUE id FROM stock_on_hand
                         WHERE location = $shelf AND qty > 0dec
                           AND (location.warehouse.company ?? company:the) = $place_company
                           AND ($rule = 'empty' OR product != $after.product) LIMIT 1) > 0 {
-                        IF $rule = 'empty' THEN 'stock.shelf_not_empty' ELSE 'stock.shelf_same_product' END
-                    };
-                    IF $refusal != NONE {
-                        THROW '{"code":"' + $refusal + '","field":"to","params":{"place":"'
-                            + fn::json_text($shelf.code) + '","sku":"' + fn::json_text($after.product.sku)
-                            + '","next":"stock.shelf_approval"}}'
+                        IF $rule = 'empty' {
+                            THROW '{"code":"stock.shelf_not_empty","field":"to","params":{' + $shelf_details + '}}'
+                        };
+                        THROW '{"code":"stock.shelf_same_product","field":"to","params":{' + $shelf_details + '}}'
                     };
                 };
             };

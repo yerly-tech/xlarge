@@ -329,23 +329,34 @@ pub(crate) fn shelf_loads() -> String {
 /// that load from one with the goods already here or arriving together.
 pub(crate) const SHELF_RULE: &str = r#"LET $sent = $loads.filter(|$load| $load.to_location = $to).map(|$load| $load.id);
          LET $held = $stocked.filter(|$row| $row.location = $to).map(|$row| $row.product);
-         LET $rule = $strict.filter(|$s| $s.id = $to)[0].rule;
-         LET $refusal = IF $rule = 'empty' {
-             IF array::len($sent) > 0 {
-                 IF $order_shelf = true THEN 'stock.incoming_needs_empty' ELSE 'stock.shelf_in_transit' END
-             } ELSE IF array::len($held) > 0 { 'stock.shelf_not_empty' }
-         } ELSE IF $rule = 'same' {
-             LET $expected = $awaited.filter(|$row| $row.transfer IN $sent).map(|$row| $row.product);
-             IF array::len($expected) > 0 AND array::len(array::distinct(array::concat($expected, $incoming))) > 1 {
-                 IF $order_shelf = true THEN 'stock.incoming_needs_same' ELSE 'stock.shelf_in_transit' END
-             } ELSE IF array::len(array::distinct(array::concat($held, $incoming))) > 1 { 'stock.shelf_same_product' }
-         };
-         IF $refusal != NONE {
+         LET $shelf_details = IF array::len($strict) > 0 {
              LET $goods = array::join(array::distinct($incoming).map(|$item| $item.sku), ', ');
              LET $next = IF $order_shelf = true THEN 'stock.shelf_fixed' ELSE 'stock.shelf_choose' END;
-             THROW '{"code":"' + $refusal + '","field":"to","params":{"place":"'
-                 + fn::json_text($to.code) + '","sku":"' + fn::json_text($goods)
-                 + '","next":"' + $next + '"}}'
+             '"place":"' + fn::json_text($to.code) + '","sku":"' + fn::json_text($goods)
+                 + '","next":"' + $next + '"'
+         };
+         IF $to IN $strict.filter(|$s| $s.rule = 'empty').map(|$s| $s.id) {
+             IF array::len($sent) > 0 {
+                 IF $order_shelf = true {
+                     THROW '{"code":"stock.incoming_needs_empty","field":"to","params":{' + $shelf_details + '}}'
+                 };
+                 THROW '{"code":"stock.shelf_in_transit","field":"to","params":{' + $shelf_details + '}}'
+             };
+             IF array::len($held) > 0 {
+                 THROW '{"code":"stock.shelf_not_empty","field":"to","params":{' + $shelf_details + '}}'
+             };
+         };
+         IF $to IN $strict.filter(|$s| $s.rule = 'same').map(|$s| $s.id) {
+             LET $expected = $awaited.filter(|$row| $row.transfer IN $sent).map(|$row| $row.product);
+             IF array::len($expected) > 0 AND array::len(array::distinct(array::concat($expected, $incoming))) > 1 {
+                 IF $order_shelf = true {
+                     THROW '{"code":"stock.incoming_needs_same","field":"to","params":{' + $shelf_details + '}}'
+                 };
+                 THROW '{"code":"stock.shelf_in_transit","field":"to","params":{' + $shelf_details + '}}'
+             };
+             IF array::len(array::distinct(array::concat($held, $incoming))) > 1 {
+                 THROW '{"code":"stock.shelf_same_product","field":"to","params":{' + $shelf_details + '}}'
+             };
          };"#;
 
 /// The statements that write one move: its two lines, the guard's checks about
