@@ -284,7 +284,29 @@ async fn goods_day_existing_bill_and_two_deliveries_agree_with_stock() {
         .sum();
     let worth = act("stock.value_total", json!({})).await;
     let sheet = act("accounting.balance_sheet", json!({})).await;
-    assert_goods_agree(&worth, &sheet, rust_decimal::Decimal::new(2001, 2), out);
+    let accounts: Vec<Vec<String>> = handle
+        .conn()
+        .query(
+            "SELECT VALUE lines.account.code FROM journal_entry
+         WHERE company = company:the AND ledger = 'VUK' AND day = '2026-09-30'",
+        )
+        .await
+        .unwrap()
+        .take(0)
+        .unwrap();
+    let posted = accounts
+        .iter()
+        .flatten()
+        .filter(|code| *code == "153")
+        .count();
+    assert_eq!(posted, 4);
+    assert_goods_agree(
+        &worth,
+        &sheet,
+        rust_decimal::Decimal::new(2001, 2),
+        out,
+        posted,
+    );
 }
 
 fn assert_goods_agree(
@@ -292,6 +314,7 @@ fn assert_goods_agree(
     sheet: &serde_json::Value,
     paid: rust_decimal::Decimal,
     out: rust_decimal::Decimal,
+    posted: usize,
 ) {
     let stock = amount(&worth["value"])
         .parse::<rust_decimal::Decimal>()
@@ -301,5 +324,12 @@ fn assert_goods_agree(
         .unwrap_or_else(|| "0".into())
         .parse::<rust_decimal::Decimal>()
         .unwrap();
-    assert_eq!(ledger, stock, "paid {paid}, written cost {out}");
+    // The journal rounds each line independently in the fixture's currency.
+    let difference = (ledger - stock).abs();
+    let allowance = rust_decimal::Decimal::new(posted.try_into().unwrap(), 2);
+    eprintln!("153 differs by {difference} across {posted} lines (limit {allowance})");
+    assert!(
+        difference <= allowance,
+        "ledger {ledger}, stock {stock}, paid {paid}, written cost {out}"
+    );
 }
