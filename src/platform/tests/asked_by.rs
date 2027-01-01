@@ -575,22 +575,22 @@ async fn an_effect_is_told_everybody_who_asked() -> Result<()> {
         [vec!["second"], vec!["third", "manager", "second"]]
     );
 
-    // The first asker cannot give the last yes, even by step id.
+    // The second person started this request. The first can now decide.
     call(&world, &manager, "things.adjust", json!({ "code": "back" })).await?;
     yes(&world, "second").await?;
-    let third = world.as_("third").await?;
-    let inbox = call(&world, &third, "approvals.inbox", json!({})).await?;
+    let second = world.as_("second").await?;
+    let inbox = call(&world, &manager, "approvals.inbox", json!({})).await?;
     let denied = call(
         &world,
-        &manager,
+        &second,
         "approvals.decide",
         json!({"step":inbox["rows"][0]["id"],"decision":"approved"}),
     )
     .await
-    .expect_err("first asker");
+    .expect_err("current asker");
     assert_eq!(denied.code, "approvals.asker_cannot_decide");
-    yes_as(&world, &third).await?;
-    assert_eq!(made(&world, "back").await?, ["third", "manager", "second"]);
+    yes_as(&world, &manager).await?;
+    assert_eq!(made(&world, "back").await?, ["manager", "second"]);
     Ok(())
 }
 
@@ -1558,5 +1558,137 @@ async fn a_stopped_import_upgrade_resumes_after_the_last_complete_page() -> Resu
     );
     yes(&world, "third").await?;
     assert_eq!(made(&world, "last").await?, ["third", "manager", "second"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_author_can_decide_another_persons_trigger() -> Result<()> {
+    let world = gated(&["things.set_note"]).await?;
+    let author = world.as_("third").await?;
+    call(
+        &world,
+        &author,
+        "automation.put",
+        json!({"name":"New card","model":"card","when":"created",
+        "actions":[{"kind":"write","field":"note","value":"set"}]}),
+    )
+    .await?;
+    let manager = world.as_("manager").await?;
+    call(&world, &manager, "things.card", json!({})).await?;
+    assert_eq!(
+        approval::waiting_for(author.handle(), author.actor()).await?,
+        1
+    );
+    assert_eq!(
+        approval::waiting_for(manager.handle(), manager.actor()).await?,
+        0
+    );
+    yes_as(&world, &author).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_script_approver_can_decide_a_staff_trigger() -> Result<()> {
+    let world = gated(&[]).await?;
+    let owner = world.as_("owner").await?;
+    let staff = world.as_("operator").await?;
+    let script = staff.as_configured_script("receipt", vec![], vec![owner.actor().into()]);
+    adjusts(script, thing("receipt")).await?;
+    let inbox = call(&world, &owner, "approvals.inbox", json!({})).await?;
+    let names = inbox["rows"][0]["requestedBy"]
+        .as_str()
+        .expect("owner can decide");
+    assert!(names.contains(&owner.principal().email) && names.contains(&staff.principal().email));
+    yes_as(&world, &owner).await?;
+    assert_eq!(made(&world, "receipt").await?, ["owner", "operator"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_request_excludes_only_the_person_who_made_it() -> Result<()> {
+    let world = gated(&["things.adjust"]).await?;
+    query(&world, "UPDATE app_user SET state = 'disabled', version += 1 WHERE email NOT IN ['owner@example.com','second@example.com']").await?;
+    let owner = world.as_("owner").await?;
+    call(&world, &owner, "things.adjust", thing("again")).await?;
+    assert_eq!(yes(&world, "second").await?["ran"], "waiting");
+    yes_as(&world, &owner).await?;
+    assert_eq!(made(&world, "again").await?, ["owner", "second"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_bulk_request_excludes_the_script_runner() -> Result<()> {
+    let mut world = gated(&[]).await?;
+    world.registry.add([def("things.many", notes)])?;
+    world.registry.acting_on_many(crate::approvals::effects());
+    query(&world,"CREATE approval_policy SET subject = 'platform.bulk', from_amount = 2dec, steps = ['manager']").await?;
+    let manager = world.as_("manager").await?;
+    let owner = world.as_("owner").await?;
+    let script = manager.as_configured_script(
+        "batch",
+        vec!["things.many".into()],
+        vec![owner.actor().into()],
+    );
+    call(&world, &script, "things.many", json!({"ids":["one","two"]})).await?;
+    assert_eq!(
+        approval::waiting_for(manager.handle(), manager.actor()).await?,
+        0
+    );
+    yes_as(&world, &owner).await?;
+    assert_eq!(made(&world, "bulk").await?, ["owner", "manager"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn accepting_an_agent_proposal_starts_the_gated_request() -> Result<()> {
+    let world = gated(&["things.confirmed"]).await?;
+    let manager = world.as_("manager").await?;
+    let second = world.as_("second").await?;
+    let proposal = call(
+        &world,
+        &manager.as_an_agent(),
+        "things.confirmed",
+        thing("agent"),
+    )
+    .await?;
+    let result = call(
+        &world,
+        &second,
+        "agents.proposal_approve",
+        json!({"proposal":proposal["proposal"]}),
+    )
+    .await?;
+    assert_eq!(result["ran"], "waiting");
+    assert_eq!(
+        approval::waiting_for(second.handle(), second.actor()).await?,
+        0
+    );
+    yes_as(&world, &manager).await?;
+    assert_eq!(made(&world, "agent").await?, ["manager", "second"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_rule_author_stands_aside_on_own_and_unattended_runs() -> Result<()> {
+    for unattended in [false, true] {
+        let world = gated(&["things.set_note"]).await?;
+        let author = world.as_("third").await?;
+        call(
+            &world,
+            &author,
+            "automation.put",
+            json!({"name":"New card","model":"card","when":"created",
+        "actions":[{"kind":"write","field":"note","value":"set"}]}),
+        )
+        .await?;
+        let machine = Ctx::system(&world.db, &Store::in_memory(), "acme").await?;
+        let ctx = if unattended { &machine } else { &author };
+        call(&world, ctx, "things.card", json!({})).await?;
+        assert_eq!(
+            approval::waiting_for(author.handle(), author.actor()).await?,
+            0
+        );
+        yes(&world, "second").await?;
+    }
     Ok(())
 }

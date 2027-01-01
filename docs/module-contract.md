@@ -1090,8 +1090,10 @@ A subscriber sees this origin even if one of those people drains the queue.
 Draining events or passing over waiting rules adds nobody. Pressing
 `jobs.run_now` adds the caller to that run. A timer adds nobody.
 
-The waiting card names the known accounts behind the request. They cannot
-approve or reject it, including through lent authority. A direct asker
+The waiting card names the known accounts behind the request. Only the person
+who triggered this request must stand aside, including through lent authority.
+A rule or script author may decide another person's trigger. Without an
+external trigger the author of the rule or the script setup stands behind it. A direct asker
 always needs somebody else. Where the workspace has only one account that
 can sign in, that person can still decide a machine request. The inbox
 and the decision check use the same rule.

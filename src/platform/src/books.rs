@@ -271,7 +271,7 @@ pub fn statement() -> &'static str {
              contra: $books_contra ?? NONE, company: $books_company ?? NONE
          },
          at = time::now(), attempts = 0, delivered = [], delivered_at = NONE,
-         last_error = NONE, asked_by = $event_origin, unknown_origin = $event_origin_unknown, script_depth = $script_depth"
+         last_error = NONE, asked_by = $event_origin, triggered_by = $event_trigger ?? NONE, unknown_origin = $event_origin_unknown, script_depth = $script_depth"
 }
 
 /// How long before and after its moment a document's entry is looked for.

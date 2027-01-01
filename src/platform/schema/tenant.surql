@@ -807,6 +807,7 @@ DEFINE FIELD OVERWRITE updated_by ON branding TYPE option<string>;
 -- infrastructure table belongs with the other infrastructure tables, made by the
 -- migration, before anything can write to it.
 DEFINE TABLE OVERWRITE _outbox SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE triggered_by ON _outbox TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE unknown_origin ON _outbox TYPE option<bool> READONLY;
 
 -- `<module>.<what_happened>`, in the past tense: `stock.received`.
@@ -1078,6 +1079,8 @@ DEFINE EVENT OVERWRITE approval_policy_version_moves ON TABLE approval_policy
 
 -- One thing waiting to be decided.
 DEFINE TABLE OVERWRITE approval_request SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE triggered_by ON approval_request TYPE option<string> READONLY;
+DEFINE FIELD OVERWRITE automated ON approval_request TYPE option<bool> READONLY;
 DEFINE FIELD OVERWRITE unknown_origin ON approval_request TYPE option<bool> READONLY;
 
 DEFINE FIELD OVERWRITE subject ON approval_request TYPE string
@@ -1241,17 +1244,11 @@ DEFINE FUNCTION OVERWRITE fn::sole_account() -> bool {
     RETURN count(SELECT id FROM app_user WHERE state IN ['active', 'invited'] LIMIT 2) = 1;
 };
 
--- A queue runner supplies authority, not a request. In a workspace with
--- just one account a machine request remains decidable. Direct requests
--- still need a different person.
+-- Contributors stay on the request. Only its initiator stands aside.
 DEFINE FUNCTION OVERWRITE fn::excluded_askers($r: record<approval_request>) -> array {
-    LET $direct = IF $r.on_delivery = true THEN [] ELSE [$r.requested_by] END;
-    LET $prior = $r.asked_before ?? $r.recovered_askers ?? [];
-    IF array::len($prior) = 0 { RETURN $direct };
-    IF fn::sole_account() {
-        RETURN $direct
-    };
-    RETURN array::concat($prior, $direct);
+    IF $r.automated = NONE { RETURN IF $r.on_delivery = true THEN [] ELSE [$r.requested_by] END };
+    IF $r.triggered_by = NONE OR ($r.automated AND fn::sole_account()) { RETURN [] };
+    RETURN [type::record('app_user', $r.triggered_by)];
 };
 
 -- The rule the previous system kept in one `if`, kept here instead.
@@ -2995,6 +2992,7 @@ DEFINE INDEX OVERWRITE automation_run_once ON automation_run FIELDS rule, event_
 -- The next pass of `automation.due` runs them. The record is JSON, bounded,
 -- and the row is deleted once that pass has considered it.
 DEFINE TABLE OVERWRITE automation_wait SCHEMAFULL PERMISSIONS FOR select FULL;
+DEFINE FIELD OVERWRITE triggered_by ON automation_wait TYPE option<string> READONLY;
 DEFINE FIELD OVERWRITE unknown_origin ON automation_wait TYPE option<bool> READONLY;
 DEFINE FIELD OVERWRITE model ON automation_wait TYPE string
     ASSERT $value = /^[a-z][a-z0-9_]{0,40}$/;

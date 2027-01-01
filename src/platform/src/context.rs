@@ -139,6 +139,7 @@ impl Ctx {
             tenant,
             handle: handle
                 .closed_to(OUTSIDE_A_CALL, read_only.clone())
+                .with_trigger(principal.account().map(str::to_owned))
                 .with_origin(principal.account().into_iter().map(str::to_owned).collect()),
             db: db.clone(),
             files: files.clone(),
@@ -181,6 +182,7 @@ impl Ctx {
             tenant,
             handle: handle
                 .closed_to(OUTSIDE_A_CALL, read_only.clone())
+                .with_trigger(principal.account().map(str::to_owned))
                 .with_origin(principal.account().into_iter().map(str::to_owned).collect()),
             db: db.clone(),
             files: files.clone(),
@@ -351,7 +353,13 @@ impl Ctx {
         Ok(Self {
             entitled: Arc::new(reachable(&self.workspace, &principal)),
             principal,
-            handle,
+            handle: handle.with_trigger(
+                self.handle
+                    .conn()
+                    .triggered_by
+                    .clone()
+                    .or_else(|| Some(user.to_owned())),
+            ),
             askers: Arc::new(self.set_going_by()),
             delivering: false,
             before: Arc::new(Mutex::new(None)),
@@ -643,11 +651,15 @@ impl Ctx {
 
     /// Keep the authority and company scope of the pass. Its caller and
     /// anyone who requested the pass are unrelated to the queued write.
-    pub(crate) fn for_delivery(&self, origin: Vec<String>) -> Self {
+    pub(crate) fn for_delivery(&self, origin: Vec<String>, trigger: Option<String>) -> Self {
         Self {
             askers: Default::default(),
             delivering: true,
-            handle: self.handle.clone().with_unknown_origin(false),
+            handle: self
+                .handle
+                .clone()
+                .with_unknown_origin(false)
+                .with_trigger(trigger.or_else(|| origin.last().cloned())),
             ..self.clone()
         }
         .also_asked_by(origin)
@@ -758,7 +770,15 @@ impl Ctx {
     /// Workspace scripts carry the setup of their approved version as
     /// well as the run or event that triggered it.
     pub fn as_configured_script(&self, id: &str, grants: Vec<String>, setup: Vec<String>) -> Self {
-        self.as_script(id, grants).also_asked_by(setup)
+        let trigger = self
+            .handle
+            .conn()
+            .triggered_by
+            .clone()
+            .or_else(|| setup.last().cloned());
+        let mut ctx = self.as_script(id, grants).also_asked_by(setup);
+        ctx.handle = ctx.handle.with_trigger(trigger);
+        ctx
     }
 
     /// The same person, with an agent holding the authority (spec 033).

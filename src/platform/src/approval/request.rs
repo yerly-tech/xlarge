@@ -128,17 +128,21 @@ pub(super) async fn checked(
     let company = crate::company::write_company(handle, company)?;
     let policy = policy_for(ctx, asking.subject, asking.transition, asking.amount).await?;
 
+    let automated = ctx.on_delivery()
+        || matches!(
+            ctx.principal().kind.as_str(),
+            "automation" | "script" | "system"
+        );
+    let trigger = if automated {
+        handle.conn().triggered_by.as_deref()
+    } else {
+        Some(asker.as_str())
+    };
     for (position, needs) in policy.steps.iter().enumerate() {
         let needs: Role = needs.parse()?;
-        if who_could_decide(
-            handle,
-            needs,
-            (!ctx.on_delivery()).then_some(asker.as_str()),
-            ctx.askers(),
-            &company,
-        )
-        .await?
-        .is_empty()
+        if who_could_decide(handle, needs, trigger, automated, &company)
+            .await?
+            .is_empty()
         {
             return Err(AppError::forbidden("approvals.nobody_could_decide_this")
                 .with("subject", asking.subject)
@@ -174,6 +178,7 @@ pub(super) async fn checked(
         "reviewed": crate::review::seen(asking.action),
         "steps": steps,
         "asked_before": ctx.askers(),
+        "trigger": trigger, "automated": automated,
         "on_delivery": ctx.on_delivery(),
         "unknown_origin": handle.conn().unknown_origin,
     });
@@ -366,6 +371,7 @@ pub(crate) async fn asked_again(ctx: &Ctx, request: &str) -> Result<String> {
                  subject = $old.subject, about = $old.about, transition = $old.transition,
                  amount = $old.amount, requested_by = $old.requested_by,
                  company = $old.company, action = $old.action, input = $old.input,
+                 triggered_by = $old.triggered_by, automated = $old.automated,
                  reviewed = $old.reviewed, on_delivery = $old.on_delivery, unknown_origin = $old.unknown_origin,
                  asked_before = $people.map(|$one| type::record('app_user', $one));
              FOR $at IN $steps {

@@ -215,7 +215,8 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 121 distinguishes the execution principal of a queue pass from
 /// the accounts that asked for a subsequent approval or import.
 /// 122 checks indirect requesters and distinguishes missing setup history.
-pub const SCHEMA_VERSION: u32 = 122;
+/// 123 records the initiator separately from the people involved.
+pub const SCHEMA_VERSION: u32 = 123;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

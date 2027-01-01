@@ -1,6 +1,11 @@
 use super::*;
 
 impl Handle {
+    pub(crate) fn with_trigger(mut self, person: Option<String>) -> Self {
+        self.conn.triggered_by = person;
+        self
+    }
+
     pub(crate) fn with_origin(mut self, accounts: Vec<String>) -> Self {
         self.conn.event_origin = Arc::new(accounts);
         self

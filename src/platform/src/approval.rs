@@ -73,6 +73,7 @@ const WRITE_REQUESTS: &str = "
             company = type::record('company', $ask.company),
             action = $ask.action, input = $ask.input,
             reviewed = $ask.reviewed ?? NONE,
+            triggered_by = $ask.trigger ?? NONE, automated = $ask.automated ?? NONE,
             on_delivery = $ask.on_delivery ?? NONE, unknown_origin = $ask.unknown_origin ?? NONE,
             -- An explicit empty list needs no legacy link recovery.
             asked_before = $ask.asked_before.map(|$one| type::record('app_user', $one));

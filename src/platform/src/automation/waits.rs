@@ -41,13 +41,14 @@ pub(super) async fn remember_wait(
         .query(
             "CREATE automation_wait SET
                  model = $model, record_id = $id, before_json = $before,
-                 after_json = $after, at = $at, asked_by = $asked_by, unknown_origin = $unknown_origin",
+                 after_json = $after, at = $at, asked_by = $asked_by, triggered_by = $trigger ?? NONE, unknown_origin = $unknown_origin",
         )
         .bind(("model", model.to_string()))
         .bind(("id", id.to_string()))
         .bind(("before", before_json))
         .bind(("after", after_json))
         .bind(("at", ctx.now()))
+        .bind(("trigger", ctx.handle().conn().triggered_by.clone()))
         .bind(("asked_by", ctx.set_going_by())).bind(("unknown_origin",ctx.handle().conn().unknown_origin))
         .await
         .and_then(|response| response.check())
@@ -64,6 +65,7 @@ pub(super) async fn drain_waits(registry: &Registry, ctx: &Ctx) -> Result<()> {
         before_json: Option<String>,
         after_json: String,
         asked_by: Vec<String>,
+        triggered_by: Option<String>,
         unknown_origin: bool,
     }
     let mut response = ctx
@@ -71,7 +73,7 @@ pub(super) async fn drain_waits(registry: &Registry, ctx: &Ctx) -> Result<()> {
         .conn()
         .query(
             "SELECT record::id(id) AS id, model, record_id, before_json, after_json,
-                    asked_by ?? [] AS asked_by, unknown_origin ?? (asked_by = NONE) AS unknown_origin
+                    asked_by ?? [] AS asked_by, triggered_by, unknown_origin ?? (asked_by = NONE) AS unknown_origin
              FROM automation_wait ORDER BY at ASC LIMIT 50",
         )
         .await
@@ -97,7 +99,7 @@ pub(super) async fn drain_waits(registry: &Registry, ctx: &Ctx) -> Result<()> {
         };
         // The pass is the machine's; the write it finishes was not.
         let ctx = &ctx
-            .for_delivery(row.asked_by)
+            .for_delivery(row.asked_by, row.triggered_by)
             .with_missing_history(row.unknown_origin);
         if let Err(err) = Box::pin(after_write(
             registry,
