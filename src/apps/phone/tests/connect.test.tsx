@@ -133,6 +133,23 @@ describe("our own server", () => {
     expect(app.texts()).toContain(en["fault.address"]);
   });
 
+  test("our server in another version is not called a wrong address", async () => {
+    for (const [version, catalogId] of [
+      ["2.0", "tech.yerly.xlarge/v1"],
+      ["1.0", "tech.yerly.xlarge/v2"],
+    ] as const) {
+      const server = new FakeServer(ERP, { key: "acme" });
+      server.screens.set("screen:auth.sign-in", [
+        { version, createSurface: { surfaceId: "auth.sign-in", catalogId } },
+      ]);
+      const app = await xl([server]);
+      await toOwnServer(app, "erp.example.com", "acme");
+      await app.waitFor("id:refused");
+      expect(app.texts()).toContain(en["fault.version"]);
+      expect(app.storage()).toEqual({});
+    }
+  });
+
   test("the question before signing in carries no name and no token", async () => {
     const app = await xl([new FakeServer(ERP, { key: "acme" })]);
     await toOwnServer(app, "erp.example.com", "nope");
