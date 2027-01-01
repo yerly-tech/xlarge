@@ -1,3 +1,4 @@
+-- trainings, schema version 12: withdraw access when a course is refunded.
 -- trainings, schema version 11: discard codes marked as spent before version 9.
 -- trainings, schema version 10 (comments only): a note names the rule it
 -- keeps, not an internal review id. Versions 1 to 9 stay.

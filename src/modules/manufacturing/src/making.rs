@@ -3,17 +3,11 @@
 //! Confirming an order copies its bill, scaled to the quantity: each
 //! component's quantity and each operation's minutes times the quantity over
 //! what one run yields (281, 293), with the work centre's name and rate as
-//! they were (292). Completing is three writes, each whole: the order out of
-//! progress at the version read; the components off its shelf through
-//! stock's `consume`, which refuses a shelf going below nought and answers
-//! what each cost at the moving average of its moment, and the goods made
-//! onto the shelf through stock's `produce`, carrying the components' cost
-//! plus what the operations added, less what the by-products take; and the
-//! order done, the books told what the operations added
-//! (`production.conversion`, 153 against 373). The
-//! components' cost leaves 153 and comes back on the goods, so it needs no
-//! entry (277, 279, 282, 283). A component short, or goods that cannot go on
-//! the shelf, put back what was taken and the order back in progress.
+//! they were (292). Completion claims the order at the version read,
+//! issues the parts, costs the outputs and posts the conversion in one
+//! transaction. The materials move from the components to the outputs at
+//! the moving average. Only the operations add to account 153 (277, 279,
+//! 282, 283). A refusal leaves the order in progress at its original version.
 
 use rust_decimal::{Decimal, RoundingStrategy};
 use xlarge_platform::context::Ctx;

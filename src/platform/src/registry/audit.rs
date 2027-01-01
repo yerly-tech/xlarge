@@ -44,7 +44,7 @@ pub(super) async fn open(
             Some(serde_json::json!({ "asked": fields })),
         )
     };
-    crate::audit::open(
+    crate::audit::open_asked(
         ctx.handle(),
         crate::audit::Record {
             tenant: ctx.tenant().as_str(),
@@ -55,8 +55,18 @@ pub(super) async fn open(
             after: None,
             subject,
         },
+        &asked_by(ctx, def),
     )
     .await
+}
+
+/// Who the chain says asked for this write. Nobody for one sent without a
+/// name, which says no account at all.
+fn asked_by(ctx: &Ctx, def: &ActionDef) -> Vec<String> {
+    if is_unnamed(def.name) {
+        return Vec::new();
+    }
+    ctx.asked_by()
 }
 
 /// Leave the entry that says this happened, and close the open write with it.
@@ -145,7 +155,7 @@ pub(super) async fn record(
     let told = entry.subject.clone();
     let earlier = entry.before.clone();
     let later = entry.after.clone();
-    if let Err(err) = crate::audit::write_opened(opened, entry).await {
+    if let Err(err) = crate::audit::write_opened_asked(opened, entry, &asked_by(ctx, def)).await {
         // The write is still open, so the chain takes it in as unfinished;
         // what it answered is here, because the chain will not have it.
         tracing::error!(

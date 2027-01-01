@@ -378,6 +378,18 @@ pub fn definitions() -> Vec<ActionDef> {
             },
         },
         ActionDef {
+            name: "payment.refundable",
+            permission: "payment.write",
+            kind: ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "Review a payment and any use of the purchase before refunding it",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move { engine::returns::preview(&ctx, input["id"].as_str()).await })
+            },
+        },
+        ActionDef {
             name: "payment.refund",
             permission: "payment.write",
             kind: ActionKind::Write,
@@ -387,19 +399,7 @@ pub fn definitions() -> Vec<ActionDef> {
             summary: "Record the kuruş given back on a payment",
             personal: &[],
             handler: |ctx, input| {
-                Box::pin(async move {
-                    #[derive(serde::Deserialize)]
-                    #[serde(rename_all = "camelCase")]
-                    struct Asked {
-                        id: String,
-                        amount_kurus: i64,
-                    }
-                    let asked: Asked =
-                        serde_json::from_value(input).map_err(|err| AppError::bad_input(&err))?;
-                    let attempt = engine::refund(&ctx, &asked.id, asked.amount_kurus).await?;
-                    serde_json::to_value(attempt)
-                        .map_err(|_| AppError::internal("action.bad_output"))
-                })
+                Box::pin(async move { engine::returns::submit(&ctx, input).await })
             },
         },
         // Stored cards and the till's terminal (spec 192, group F): the card

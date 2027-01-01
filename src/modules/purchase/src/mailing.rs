@@ -75,7 +75,7 @@ pub async fn send_order(ctx: &Ctx, id: &str) -> Result<Sent> {
 /// address answers the mark already written.
 pub async fn send_rfq(ctx: &Ctx, input: ToSupplier) -> Result<Sent> {
     let handle = ctx.handle();
-    let rfq = crate::rfqs::get(handle, &input.id).await?;
+    let rfq = crate::rfqs::get(ctx, &input.id).await?;
     if !rfq.mailable {
         return Err(AppError::new("purchase.rfq_not_sendable").on_field("state"));
     }

@@ -131,6 +131,21 @@ code = "attendance.text.delegation_ends_with_it"
 when = "/leave/mayDelegate"
 
 [[components]]
+id = "missing_holidays"
+type = "Text"
+parent = "root"
+code = "attendance.text.missing_holidays"
+params = { years = "/leave/missingHolidayYears" }
+when = "/leave/missingHolidayYears"
+
+[[components]]
+id = "check_carry"
+type = "Text"
+parent = "root"
+code = "attendance.text.check_carry"
+when = "/leave/balance/checkCarry"
+
+[[components]]
 id = "granted"
 type = "Metric"
 parent = "root"

@@ -14,7 +14,7 @@ person to check.
 | Edition | community |
 | Group | commercial |
 | Depends on | tax, products, partners, sales, invoice |
-| Schema version | 8 |
+| Schema version | 9 |
 
 ## The rules the database keeps
 

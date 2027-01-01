@@ -56,7 +56,8 @@ pub(super) async fn execute(
         return Err(AppError::new("scripts.digest_mismatch"));
     }
     let registry = registry()?;
-    let script_ctx = ctx.as_script(script_id, version.grants.clone());
+    let setup = version.authors.clone().unwrap_or_default();
+    let script_ctx = ctx.as_configured_script(script_id, version.grants.clone(), setup);
     let handle = tokio::runtime::Handle::current();
     let door = Door {
         handle: handle.clone(),
@@ -151,7 +152,14 @@ pub(super) async fn write_run(ctx: &Ctx, row: &Recorded<'_>) -> Result<()> {
         .bind("id", row.id)
         .bind("script", row.script)
         .bind("n", row.n)
-        .bind("who", ctx.actor())
+        .bind(
+            "who",
+            if row.event.is_empty() {
+                ctx.actor()
+            } else {
+                "system"
+            },
+        )
         .bind("input", &row.input)
         .bind("answer", &row.answer)
         .bind("log", row.log)

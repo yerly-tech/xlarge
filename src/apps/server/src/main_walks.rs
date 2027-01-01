@@ -447,7 +447,7 @@ async fn the_seeds_are_there_afterwards_and_are_there_once() -> Result<()> {
 
 /// How many tables a workspace's database has. A database that is not
 /// there answers with nothing.
-async fn tables_in(db: &Db, key: &str) -> usize {
+pub(crate) async fn tables_in(db: &Db, key: &str) -> usize {
     let looked = db
         .tenant_as_server(&TenantId::parse(key).expect("a key"))
         .await

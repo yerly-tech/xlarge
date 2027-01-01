@@ -2,7 +2,7 @@ key = "documents"
 name = "Documents"
 group = "quality"
 edition = "community"
-schema_version = 5
+schema_version = 6
 # A document may concern a partner, and a contract is with one, in a
 # currency the workspace offers.
 depends_on = ["partners", "currency"]
@@ -22,7 +22,7 @@ actions = [
   "documents.people", "documents.hand", "documents.my_reading", "documents.acknowledge",
   "documents.request_signature", "documents.signature", "documents.sign", "documents.decline",
   "documents.contracts", "documents.contract", "documents.new_contract", "documents.update_contract",
-  "documents.activate_contract", "documents.expire_contract", "documents.renew_contract",
+  "documents.activate_contract", "documents.expire_contract", "documents.renew_contract", "documents.renew_due",
   "documents.terminate_contract", "documents.delete_contract", "documents.partner_contracts",
   "documents.stock_images", "documents.save_stock_image",
   "documents.dispatches", "documents.post_letter", "documents.print_order",
@@ -128,6 +128,7 @@ quantities = [
   "dispatch.version",
   # What a contract is worth, as its terms said before a change, and its counters.
   "contract.value", "contract.version", "contract_amendment.value",
+  "contract.renewal_months", "contract_amendment.renewal_months",
   "contract_amendment.replaced_in_version",
 ]
 

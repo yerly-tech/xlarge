@@ -6,7 +6,10 @@
 
 use std::sync::{Arc, Once, OnceLock};
 
-use aws_lc_rs::signature::{ED25519, KeyPair, UnparsedPublicKey};
+use aws_lc_rs::signature::{
+    ECDSA_P384_SHA384_FIXED, ECDSA_P384_SHA384_FIXED_SIGNING, EcdsaKeyPair, KeyPair, ML_DSA_65,
+    ML_DSA_65_SIGNING, PqdsaKeyPair,
+};
 use base64::Engine;
 use xlarge_module_esign::matrix;
 use xlarge_module_esign::model::{Grant, Sign};
@@ -69,7 +72,7 @@ const CERTIFICATE: &str = "COA-1";
 
 static FAKE: FakeReports = FakeReports;
 
-fn totp_key() -> &'static Key {
+pub(crate) fn totp_key() -> &'static Key {
     static KEY: OnceLock<Key> = OnceLock::new();
     KEY.get_or_init(Key::generate)
 }
@@ -98,7 +101,7 @@ pub(crate) struct Desk {
     report: String,
 }
 
-async fn person(db: &Db, handle: &Handle, email: &str) -> Result<Ctx> {
+pub(crate) async fn person(db: &Db, handle: &Handle, email: &str) -> Result<Ctx> {
     person_as(db, handle, email, Role::Manager).await
 }
 
@@ -116,7 +119,7 @@ async fn person_as(db: &Db, handle: &Handle, email: &str, role: Role) -> Result<
     signed_in(db, email).await
 }
 
-fn grant_role(kind: &str, meaning: &str, role: &str) -> Grant {
+pub(crate) fn grant_role(kind: &str, meaning: &str, role: &str) -> Grant {
     Grant {
         document_kind: kind.into(),
         meaning: meaning.into(),
@@ -135,9 +138,19 @@ async fn signed_in(db: &Db, email: &str) -> Result<Ctx> {
     Ctx::open(db, &Store::in_memory(), "acme", &grant.token).await
 }
 
-/// One workspace, one manager with the right to sign a report as reviewed,
-/// and the fake source's one report.
-pub(crate) async fn ready() -> Result<Desk> {
+/// The bytes of one part of a line, `<name>:<base64>`.
+fn part(line: &str, name: &str) -> Vec<u8> {
+    let text = line
+        .split(' ')
+        .find_map(|part| part.strip_prefix(name)?.strip_prefix(':'))
+        .expect(name);
+    base64::engine::general_purpose::STANDARD
+        .decode(text)
+        .expect("base64")
+}
+
+/// A workspace with nobody in it and no table of this module.
+pub(crate) async fn empty() -> Result<(Db, Handle)> {
     arm();
     let db = Db::in_memory().await?;
     tenant::create(
@@ -153,6 +166,13 @@ pub(crate) async fn ready() -> Result<Desk> {
     .await?;
     let handle = db.tenant(&TenantId::parse("acme")?).await?;
     identity::migrate(&handle).await?;
+    Ok((db, handle))
+}
+
+/// One workspace, one manager with the right to sign a report as reviewed,
+/// and the fake source's one report.
+pub(crate) async fn ready() -> Result<Desk> {
+    let (db, handle) = empty().await?;
     xlarge_module_esign::migrate(&handle).await?;
     xlarge_module_esign::extend(&handle).await?;
 
@@ -195,14 +215,15 @@ async fn a_signed_report_keeps_its_digest_and_its_chain() -> Result<()> {
     let desk = ready().await?;
     let signer = signed_in(&desk.db, "analyst@example.com").await?;
     let made = signing::generate(&signer).await?;
-    assert_eq!(made.algorithm, "ed25519");
+    assert_eq!(made.algorithm, "ecdsa-p384-sha384+ml-dsa-65");
     let again = signing::generate(&signer).await.expect_err("one key");
     assert_eq!(again.code, "esign.key_exists");
 
     let mut stored = desk
         .handle
         .conn()
-        .query("SELECT public_key, private_sealed FROM type::record('signing_key', 'the')")
+        .query("SELECT public_key, private_sealed FROM type::record('signing_key', $id)")
+        .bind(("id", made.id.clone()))
         .await
         .map_err(AppError::from)?;
     let rows: Vec<serde_json::Value> = stored.take(0).map_err(AppError::from)?;
@@ -214,16 +235,31 @@ async fn a_signed_report_keeps_its_digest_and_its_chain() -> Result<()> {
         .as_ref()
         .expect("the sealing key");
     let opened = sealing.open(private_sealed)?;
-    assert_eq!(opened.len(), 32);
-    assert!(
-        !private_sealed.contains(&hex::encode(&opened)),
-        "the seed is in the table in the clear"
+    let opened = String::from_utf8(opened).expect("a line of text");
+    assert_eq!(public_key, made.public_key);
+    let halves = [
+        part(&opened, "ecdsa-p384-sha384"),
+        part(&opened, "ml-dsa-65"),
+    ];
+    for half in &halves {
+        let clear = base64::engine::general_purpose::STANDARD.encode(half);
+        assert!(
+            !private_sealed.contains(&hex::encode(half)) && !private_sealed.contains(&clear),
+            "a private half is in the table in the clear"
+        );
+    }
+    let restored = EcdsaKeyPair::from_pkcs8(&ECDSA_P384_SHA384_FIXED_SIGNING, &halves[0])
+        .expect("the opened half");
+    assert_eq!(
+        restored.public_key().as_ref(),
+        part(public_key, "ecdsa-p384-sha384")
     );
-    let restored = aws_lc_rs::signature::Ed25519KeyPair::from_seed_unchecked(&opened)
-        .expect("the opened seed");
-    let restored_public =
-        base64::engine::general_purpose::STANDARD.encode(restored.public_key().as_ref());
-    assert_eq!(restored_public, public_key);
+    let restored =
+        PqdsaKeyPair::from_pkcs8(&ML_DSA_65_SIGNING, &halves[1]).expect("the opened half");
+    assert_eq!(
+        restored.public_key().as_ref(),
+        part(public_key, "ml-dsa-65")
+    );
 
     let attempts = identity::get_by_id(&desk.handle, signer.actor())
         .await?
@@ -260,18 +296,69 @@ async fn a_signed_report_keeps_its_digest_and_its_chain() -> Result<()> {
     );
     assert!(!shown.contains(signer.actor()), "no account id");
 
-    let public = base64::engine::general_purpose::STANDARD
-        .decode(checked.public_key.as_bytes())
-        .expect("public key");
-    let sig = base64::engine::general_purpose::STANDARD
-        .decode(checked.signature.as_bytes())
-        .expect("signature");
-    let key = UnparsedPublicKey::new(&ED25519, &public);
-    assert!(key.verify(&bytes, &sig).is_ok(), "the public key checks it");
-    assert!(
-        key.verify(&flipped, &sig).is_err(),
-        "a changed byte does not"
+    // A check with no server: the published halves over the published text,
+    // which names the document's digest.
+    let statement = checked.statement.as_deref().expect("what was signed");
+    let said: serde_json::Value = serde_json::from_str(statement).expect("json");
+    assert_eq!(said["digest"], signing::digest(&bytes));
+    assert_eq!(said["digestAlgorithm"], "sha256");
+    assert_eq!(said["algorithm"], "ecdsa-p384-sha384+ml-dsa-65");
+    assert_eq!(said["key"], made.id);
+    assert_eq!(said["kind"], "ordinary");
+    let scoped = |id: &str| signing::digest(format!("{}\n{id}", signed.id).as_bytes());
+    assert_eq!(said["signerAccountIdSha256"], scoped(signer.actor()));
+    assert_eq!(said["companyIdSha256"], scoped("the"));
+    assert!(!shown.contains("\"the\""));
+    assert!(!shown.contains(&signed.chain));
+    // The field order, spelling and time precision are part of the format.
+    // A reader built later must reconstruct these exact bytes.
+    assert_eq!(
+        statement,
+        format!(
+            concat!(
+                r#"{{"format":"xlarge-signature/2","id":"{}","kind":"ordinary","key":"{}","#,
+                r#""algorithm":"ecdsa-p384-sha384+ml-dsa-65","digestAlgorithm":"sha256","#,
+                r#""digest":"{}","documentKind":"report","documentId":"well-water","#,
+                r#""companyIdSha256":"{}","companyName":"Water Works","#,
+                r#""signerAccountIdSha256":"{}","signerName":"Somebody","#,
+                r#""meaning":"reviewed","at":"{}"}}"#,
+            ),
+            signed.id,
+            made.id,
+            signing::digest(&bytes),
+            scoped("the"),
+            scoped(signer.actor()),
+            signed.at.format("%Y-%m-%dT%H:%M:%S%.9fZ"),
+        )
     );
+    assert_eq!(made.id, signing::digest(checked.public_key.as_bytes()));
+    let flipped_statement = statement.replacen("reviewed", "approved", 1);
+    let halves: [(&str, &dyn aws_lc_rs::signature::VerificationAlgorithm); 2] = [
+        ("ecdsa-p384-sha384", &ECDSA_P384_SHA384_FIXED),
+        ("ml-dsa-65", &ML_DSA_65),
+    ];
+    for (name, algorithm) in halves {
+        let sig = part(&checked.signature, name);
+        let public = part(&checked.public_key, name);
+        let checks = |text: &str| {
+            aws_lc_rs::signature::VerificationAlgorithm::verify_sig(
+                algorithm,
+                &public,
+                text.as_bytes(),
+                &sig,
+            )
+        };
+        assert!(checks(statement).is_ok(), "the public key checks it");
+        assert!(
+            checks(&flipped_statement).is_err(),
+            "a changed byte does not"
+        );
+    }
+    signing::check(&signer, &signed.id, &bytes).await?;
+    let other = signing::check(&signer, &signed.id, &flipped)
+        .await
+        .expect_err("another document");
+    assert_eq!(other.code, "esign.does_not_hold");
 
     assert!(audit::verify(&desk.handle).await?.is_whole());
     let mut chain = desk
@@ -305,10 +392,11 @@ async fn a_signed_report_keeps_its_digest_and_its_chain() -> Result<()> {
     .await?;
     kept_refused(
         &desk.handle,
-        "UPDATE type::record('signing_key', 'the') SET public_key = 'changed-and-still-the-wrong-length-but-legal-aaaa'",
+        "UPDATE signing_key SET public_key = 'changed-and-still-the-wrong-length-but-legal-aaaa'",
     )
     .await?;
-    kept_refused(&desk.handle, "DELETE type::record('signing_key', 'the')").await?;
+    kept_refused(&desk.handle, "DELETE signing_key").await?;
+    kept_refused(&desk.handle, "DELETE signing_key_in_use").await?;
     Ok(())
 }
 

@@ -25,3 +25,4 @@ Kendi izinlerinizi, vardiyalarınızı ve mesai kayıtlarınızı görebilirsini
 - **Vardiya planı**'nda **Devir notu yaz** ile not bırakın. Başka biri **Devir notunu onayla** ile notu bir kez onaylayabilir.
 - On bir saatten uzun bir mola, başladığı anda vardiyayı bitirmiştir. Ertesi gün **Giriş yap** ya da **Moladan dön**'e basın: ikisi de yeni bir vardiya başlatır.
 - Pazartesiden pazara kadar olan haftanın fazla mesaisi pazar günü sayılır. Son sözleşme bittiğinde bordro o haftayı erken ödeyebilir.
+- Kullanmadığınız yıllık izin sonraki yıla devreder. Yöneticiniz yıllık izin günlerinizi yeniden girerse devreden günler bu sayıya dahildir. İzin talebinde resmî tatil uyarısı görürseniz tarihleri kontrol edin. Eksi bakiye de devreder. Eksik günleri eklemeden önce eski kayıtları kontrol edin.

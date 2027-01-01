@@ -391,6 +391,7 @@
 "invoice.intercompany_unwired" = "Aktivieren Sie Einkauf, um die Rechnung der anderen Gesellschaft zu aktualisieren."
 "invoice.company_has_no_partner" = "Diese Gesellschaft hat noch keinen Partner."
 "invoice.line.down_payment" = "Anzahlung"
+"invoice.advance_line_stays" = "Diese Zeile zieht eine bezahlte Anzahlung ab. Löschen Sie den Entwurf, um die Anzahlung wieder freizugeben."
 "invoice.down_payment_deducted" = "Diese Anzahlung ist bereits abgezogen."
 "invoice.down_payment_is_one_line" = "Eine Anzahlungsrechnung hat eine Zeile."
 "invoice.kind.down_payment" = "Anzahlung"

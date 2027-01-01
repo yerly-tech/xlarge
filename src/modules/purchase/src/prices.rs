@@ -32,7 +32,7 @@ struct Existing {
 }
 
 /// The price a purchase line takes, when a row covers it. None leaves the
-/// price the line was given: a quote, a last purchase, or a figure typed in.
+/// price the line was given: a last purchase, or a figure typed in.
 pub async fn for_line(
     handle: &Handle,
     product: &str,

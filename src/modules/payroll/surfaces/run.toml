@@ -33,6 +33,38 @@ params = { weeks = "/run/weeksToCheck" }
 when = "/run/weeksToCheck"
 
 [[components]]
+id = "left_before_month"
+type = "Text"
+parent = "root"
+code = "payroll.text.left_before_month"
+params = { names = "/run/leftBeforeMonth" }
+when = "/run/leftBeforeMonth"
+
+[[components]]
+id = "unavailable"
+type = "Text"
+parent = "root"
+code = "payroll.text.unavailable"
+params = { names = "/run/unavailable" }
+when = "/run/unavailable"
+
+[[components]]
+id = "no_pay_card"
+type = "Text"
+parent = "root"
+code = "payroll.text.no_pay_card"
+params = { names = "/run/noPayCard" }
+when = "/run/noPayCard"
+
+[[components]]
+id = "missing_holidays"
+type = "Text"
+parent = "root"
+code = "payroll.text.missing_holidays"
+params = { year = "/run/missingHolidayYear" }
+when = "/run/missingHolidayYear"
+
+[[components]]
 id = "work_out"
 type = "Button"
 parent = "root"

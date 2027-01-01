@@ -263,6 +263,11 @@ pub(crate) fn hint(err: &AppError) -> Option<String> {
         "tenant.not_served" => Some(format!(
             "this tenant is not open. Reopen it: xlarge-server admin tenant state --tenant {tenant} --to active"
         )),
+        // The words a screen would say, in the terminal's language.
+        "tenant.deleted" | "esign.no_key" | "esign.seal_wrong_key" | "esign.seal_unfinished" => {
+            let words = crate::modules::dictionary("en").ok()?;
+            Some(words[err.code.as_str()].as_str()?.to_string())
+        }
         "tenant.illegal_transition" => {
             Some("a tenant cannot move that way. xlarge-server admin tenant list shows where it is".into())
         }

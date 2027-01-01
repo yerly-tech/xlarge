@@ -1,11 +1,13 @@
-//! esign: a workspace's signing key, and a signature that is never changed
-//! (spec 098).
+//! esign: a workspace's signing keys, and a signature made two ways that is
+//! never changed (spec 098).
 
 pub mod actions;
 pub mod approvals;
 mod company;
 pub mod events;
+pub mod halves;
 pub mod hooks;
+mod keys;
 pub mod matrix;
 pub mod model;
 pub mod published;

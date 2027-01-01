@@ -29,10 +29,11 @@ pub(super) async fn subscribe(ctx: &Ctx, asked: Subscribing) -> Result<serde_jso
     ctx.handle()
         .guarded(
             "CREATE type::record('script_subscription', $id) SET
-                 script = $script, event = $event;",
+                 script = $script, event = $event, asked_by = $askers;",
         )
         .bind("id", xlarge_platform::ids::new_id())
         .bind("script", &asked.id)
+        .bind("askers", ctx.set_going_by())
         .bind("event", event)
         .run()
         .await?;
@@ -87,7 +88,7 @@ async fn deliver(ctx: &Ctx, event: Event) -> Result<()> {
     let mut found = ctx
         .handle()
         .conn()
-        .query("SELECT script FROM script_subscription WHERE event = $event")
+        .query("SELECT script, asked_by FROM script_subscription WHERE event = $event")
         .bind(("event", event.name.clone()))
         .await
         .map_err(AppError::from)?;
@@ -105,7 +106,7 @@ async fn deliver(ctx: &Ctx, event: Event) -> Result<()> {
         let Some(script) = row.get("script").and_then(serde_json::Value::as_str) else {
             continue;
         };
-        let Ok(version) = approved(ctx.handle(), script).await else {
+        let Ok(mut version) = approved(ctx.handle(), script).await else {
             continue;
         };
         if !claim(ctx.handle(), script, &event.id).await? {
@@ -130,6 +131,13 @@ async fn deliver(ctx: &Ctx, event: Event) -> Result<()> {
             .await?;
             fill_claim(ctx.handle(), script, &event.id, &run_id, "depth").await?;
             continue;
+        }
+        if let Some(people) = row["asked_by"].as_array() {
+            version.authors.get_or_insert_default().extend(
+                people
+                    .iter()
+                    .filter_map(|id| id.as_str().map(str::to_owned)),
+            );
         }
         match execute(
             ctx,

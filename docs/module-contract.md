@@ -413,6 +413,8 @@ says so, which is the whole failure this extension point exists to avoid.
 
 **It asks before the money.** Whoever starts something that ends in a payment calls `Ctx::ask_before_the_money` with every module that has to write to finish it, before a payment, a pay link or a pending transaction exists. The payment module holds that list for each kind of document it takes money for (`payment::published::ask_before_the_money`); a door with work of its own around the payment, the till or the shop's cart, adds its own modules. A module the work does not need is not asked for: a cart with no code is paid while loyalty is read-only. Check again before opening a provider page from a saved link, using the cart's stored code.
 
+**Refunds follow the purchase.** A selling module can extend `payment_transaction` with a computed usage field and a database event. Check the document and its payment together. Handle only the first transition to `taken_back = true` and preserve any record of use. The event runs in the transaction that records the refund. Register the usage field in the payment hooks so the preview and the write use the same rule.
+
 **What was paid is finished once.** Keep the provider's notice even while another module is read-only. A job or a retry can finish the document when that module reopens. Use payment's published check in the transaction that delivers the document. A payment a person dealt with, a refund or a return reported by PayTR stops automatic delivery, including on a repeated notice. A prepayment claims its invoice in the same transaction that creates the draft. A pass also clears a refusal left behind after confirmation.
 
 **A document and its goods move together.** Stock can prepare the moves and add them to the caller's guarded write. A repair uses this for the customer's goods and for parts taken off. Sales prepares priced lines the same way for a carrier charge or expenses added to an order. When staff accept a kiosk order the same write also attaches the guest's payment link.
@@ -1062,6 +1064,40 @@ Whoever counts what was done (a job, an import, a runner) uses `dispatch` and
 counts `approval` as waiting. A call made in a context of its own
 (`Ctx::for_one_call`, or a task of its own) is not the caller's to wait for.
 
+**Who asked for a write.** An approved write runs as the person who gave the
+last yes. `ctx.asked_by()` returns the other accounts involved, once each,
+first asker first. For a direct write it is empty. To keep checking separate
+from entering, record the actor as well as the accounts that asked.
+
+```rust
+let me = &ctx.principal().user;
+let entered = [vec![me.clone()], ctx.asked_by()].concat(); // none of these may check it
+```
+
+The registry resolves the list before guards run. The handler, hooks, audit
+entry and recovery of an unfinished write use that list. A decision that runs
+a module effect passes it as `$asked_by`, an array of `app_user` records.
+`$asker` is still the direct requester. If A asks, B's agent proposes the
+decision and C approves, the effect gets A and B. A gated action executed
+after the decision has its own call and entry. Nested writes inherit the
+accounts, including those behind proposals, import starts and loads.
+
+A rule runs as its author and carries the accounts behind its setup and
+the triggering write. A workspace script carries its version's writers,
+approval and subscription accounts plus the trigger. An event stores the
+raising write's accounts, including its human actor, outside the payload.
+A subscriber sees this origin even if one of those people drains the queue.
+Draining events or passing over waiting rules adds nobody. Pressing
+`jobs.run_now` adds the caller to that run. A timer adds nobody.
+
+Script, portal, guest and machine identities remain audit actors. Modules
+get no separate indication of a non-account asker. Only platform records
+supply these lists. The workspace-wide audit reader has the same access
+as before. Deleted accounts retain their ids and display as deleted.
+
+At upgrade, waiting requests and imports keep their direct asker and recover earlier accounts only from surviving links within the company. Old events have no origin.
+Rules and script subscriptions created before the upgrade have no record of who requested them.
+
 Use `approval::outcomes(ctx.handle(), &ids)` to read the requests your
 module raised. One query follows further approvals, with a budget of 200
 distinct ids including follow-ups. Only the requested ids appear in the map.
@@ -1524,7 +1560,7 @@ leaves the claim. Taking it back does the same thing twice.
     row does, or says why the order the two writes land in cannot matter.
 
     **An approval effect** uses only what the platform hands it — `$input`,
-    `$about`, `$asker`, `$request_id`, `$decider`, `$today` — and its own `LET`s, and is
+    `$about`, `$asker`, `$asked_by`, `$request_id`, `$decider`, `$today` — and its own `LET`s, and is
     bound to the one subject whose policy decides it. A request asks only for
     its own module's work: its subject and action start with the same key.
 

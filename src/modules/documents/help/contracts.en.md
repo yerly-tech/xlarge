@@ -22,3 +22,4 @@ Customer and supplier contracts are kept here with their dates, value and how th
 - Only an Owner or a Manager can terminate a contract.
 - A partner's contracts are also listed on that partner's own screen.
 - Managers get a warning for contracts in force ending in 30 days or less, including overdue ones.
+- After choosing automatic renewal, confirm the term in months on the contract screen. Enter 12 for one year. Contracts without a term stay on the review list. Missed renewals catch up on the next run. The previous end stays in the history. Review overdue contracts under **Ending soon**. Moving a draft start to another year assigns a new number and reserves the old one.

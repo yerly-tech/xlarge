@@ -94,6 +94,7 @@ struct Try {
     asks: i64,
     /// PayTR said that money of it was given back.
     returned: bool,
+    returns_known: Option<bool>,
 }
 
 /// What a payment is listed by: PayTR's order number. An iyzico payment goes by
@@ -109,7 +110,7 @@ const REVIEWABLE: &str =
                        'payment.booth_unconfirmed','payment.transfer_retired'])";
 
 const TRY_FIELDS: &str = "record::id(id) AS order, record::id(payment) AS payment, state, \
-     test, page, created_at, closes_at, asks, returned_at != NONE AS returned";
+     test, page, created_at, closes_at, asks, returns_known, returned_at != NONE AS returned";
 
 async fn try_of(handle: &Handle, order: &str) -> Result<Option<Try>> {
     let (open, companies) = bound(handle);
@@ -186,6 +187,7 @@ impl Standing {
 /// One payment, as its public page shows it.
 #[derive(Clone)]
 pub struct PayPage {
+    pub refund: Option<crate::published::Refund>,
     pub standing: Standing,
     pub document_kind: String,
     /// What the payer knows the document by.
@@ -405,6 +407,7 @@ pub async fn pay_page(ctx: &Ctx, link: &str) -> Result<PayPage> {
         Err(err) => return Err(err),
     };
     Ok(PayPage {
+        refund: crate::published::returned(ctx.handle(), Some(&row.id)).await?,
         seller,
         standing,
         document_kind: row.document_kind,
@@ -927,6 +930,7 @@ impl Settling<'_> {
                  UPSERT type::record('payment_try', $order) SET
                      payment = type::record('payment_transaction', $id),
                      state = 'paid', holds = NONE, page = NONE,
+                     returns_known = true, returns_checked = IF $noticed {{ NONE }} ELSE {{ <datetime>$checked }},
                      next_ask_at = IF $given_back {{ $kept.next_ask_at }} ELSE {{ NONE }},
                      trouble = NONE, reason = NONE, refused_notice = NONE,
                      dealt_at = IF $given_back {{ $kept.dealt_at }} ELSE {{ NONE }},
@@ -940,6 +944,7 @@ impl Settling<'_> {
             .bind("id", self.payment)
             .bind("test", self.test)
             .bind("noticed", self.noticed)
+            .bind("checked", ctx.now().to_rfc3339())
             .bind("day", self.day)
             .bind("payment", payment)
             .bind("refused", refused)
@@ -1029,6 +1034,7 @@ pub async fn paytr_ask(ctx: &Ctx) -> Result<AskedAbout> {
     let mut came_to = AskedAbout::default();
     crate::cards::recover(ctx).await?;
     finish_what_is_left(ctx, &mut came_to).await?;
+    check_returns(ctx, &mut came_to).await?;
     let due = open_tries(ctx.handle(), ctx.principal().is_system().then_some(now)).await?;
     if due.is_empty() {
         return Ok(came_to);
@@ -1498,7 +1504,7 @@ pub async fn dealt(ctx: &Ctx) -> Result<Vec<Dealt>> {
         .handle()
         .conn()
         .query(format!(
-            "SELECT record::id(id) AS order, dealt_kurus ?? (payment.amount_kurus - (payment.refunded_kurus ?? 0)) ?? 0 AS amount_kurus,
+            "SELECT record::id(id) AS order, dealt_kurus ?? ((payment.amount_kurus ?? 0) - (payment.refunded_kurus ?? 0)) AS amount_kurus,
                     payment.currency ?? 'TRY' AS currency, test, unplaced, refused_notice,
                     {RETURNED} AS returned, true AS over, created_at, dealt_by.name ?? fn::named(dealt_by) AS dealt_by, dealt_at
              FROM payment_try
@@ -1595,7 +1601,7 @@ pub async fn dealt_with(ctx: &Ctx, order: &str) -> Result<()> {
             "LET $orders = (UPDATE type::record('payment_try', $order) SET
                  dealt_kurus = payment.amount_kurus - (payment.refunded_kurus ?? 0),
                  dealt_at = <datetime>$now, dealt_by = type::record('app_user', $by)
-             WHERE dealt_at = NONE AND {THROUGH_PAYMENT}
+             WHERE dealt_at = NONE AND payment.amount_kurus != NONE AND {THROUGH_PAYMENT}
                    AND (returned_at != NONE
                         OR (state != 'open' AND (unplaced != NONE OR refused_notice != NONE)))
              RETURN VALUE id);
@@ -1649,4 +1655,91 @@ pub(super) async fn of_document(ctx: &Ctx, link: &str) -> Result<(PayPage, Optio
         .map_err(AppError::from)?;
     let unplaced: Vec<String> = response.take(0).map_err(AppError::from)?;
     Ok((page, unplaced.into_iter().next()))
+}
+
+/// Keep paid orders separate from the missing-notice queue. A status
+/// answer covers all returns on one order, not just its most recent one.
+async fn check_returns(ctx: &Ctx, counts: &mut AskedAbout) -> Result<()> {
+    let (open, companies) = bound(ctx.handle());
+    // A successful status read already included the order's returns.
+    let due = ctx.now() - Duration::hours(1);
+    let mut response = ctx
+        .handle()
+        .conn()
+        .query(format!(
+            "SELECT {TRY_FIELDS}, returns_checked, id FROM payment_try
+         WHERE state = 'paid' AND returned_at = NONE AND unplaced = NONE
+           AND payment.provider = 'paytr' AND payment.provider_ref = record::id(id)
+           AND payment.state IN ['done','partly_refunded'] AND {THROUGH_PAYMENT}
+           AND (returns_checked = NONE OR returns_checked <= $due)
+         ORDER BY returns_checked, id LIMIT {MOST_AT_ONCE}"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies.clone()))
+        .bind(("due", due))
+        .await?;
+    let rows: Vec<Try> = response.take(0)?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let Ok(provider) = providers::paytr(ctx.handle(), xlarge_platform::egress::current()).await
+    else {
+        return Ok(());
+    };
+    for row in rows {
+        ctx.handle()
+            .guarded(format!(
+                "UPDATE type::record('payment_try', $order)
+                 SET returns_checked = <datetime>$now WHERE {THROUGH_PAYMENT}"
+            ))
+            .bind("xl_open", open)
+            .bind("xl_companies", companies.clone())
+            .bind("order", row.order.clone())
+            .bind("now", ctx.now().to_rfc3339())
+            .run()
+            .await?;
+        match check_return(ctx, &provider, &row).await {
+            Ok(true) => counts.finished += 1,
+            Ok(false) => {}
+            Err(err) => {
+                tracing::warn!(payment=%row.payment,code=%err.code,"could not reconcile a provider return")
+            }
+        }
+    }
+    Ok(())
+}
+
+async fn check_return(ctx: &Ctx, provider: &PayTr, row: &Try) -> Result<bool> {
+    let Some((answer, total)) = provider.returns(&row.order).await? else {
+        return Ok(false);
+    };
+    same_money(&answer, row.test)?;
+    let attempt = load(ctx.handle(), &row.payment).await?;
+    same_sum(ctx, &attempt, &answer).await?;
+    let places = xlarge_module_sales::published::places_of(ctx.handle(), &attempt.currency).await?;
+    if total == 0 {
+        if row.returns_known != Some(true) {
+            let (open, companies) = bound(ctx.handle());
+            ctx.handle().guarded(format!("UPDATE type::record('payment_try',$order) SET returns_known=true WHERE {THROUGH_PAYMENT}"))
+                .bind("order",row.order.clone()).bind("xl_open",open).bind("xl_companies",companies).run().await?;
+        }
+        return Ok(false);
+    }
+    let total = crate::units::read("paytr", total, &attempt.currency, places)?;
+    if total <= attempt.refunded_kurus {
+        return Ok(false);
+    }
+    super::refund_with(
+        ctx,
+        &row.payment,
+        total - attempt.refunded_kurus,
+        super::returns::Decision {
+            version: Some(attempt.version),
+            provider: true,
+            legacy: row.returns_known != Some(true),
+            ..Default::default()
+        },
+    )
+    .await?;
+    Ok(true)
 }

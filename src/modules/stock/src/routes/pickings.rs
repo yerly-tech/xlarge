@@ -2,15 +2,15 @@
 //! validating one.
 
 use rust_decimal::Decimal;
-use xlarge_platform::company;
+use xlarge_platform::company::{self, READ_AND};
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
 
 use super::reads::{picking_by_code, picking_by_id};
 use super::rules::{route_rules, to_rules};
-use super::{Need, Outcome, Picking, PickingLine, Supply, lines_of, plan, receipt_rules};
+use super::{Need, Outcome, Picking, Supply, lines_of, plan, receipt_rules};
 use crate::model::Moving;
-use crate::warehouses;
+use crate::{PLACE_AND, actions, warehouses};
 
 /// Walk the warehouse's receipt route, one ledger move per step. With no
 /// route yet, that is the one step every receipt already was.
@@ -174,22 +174,44 @@ pub async fn validate(
     let mut moves = Vec::new();
     if done > Decimal::ZERO {
         let reason = reason_between(handle, &picking.source, &picking.destination).await?;
-        if lines.len() == 1 {
-            moves.push(move_line(handle, &picking, &lines[0], done, reason).await?);
-        } else {
-            for line in &lines {
-                moves.push(move_line(handle, &picking, line, line.qty, reason).await?);
+        let from = actions::location_by_code(handle, &picking.source, "from").await?;
+        let destination = actions::location_by_code(handle, &picking.destination, "to").await?;
+        let mut plan = crate::putaway::Plan::load(handle, &picking.destination).await?;
+        for line in &lines {
+            let qty = if lines.len() == 1 { done } else { line.qty };
+            let to = plan.place(&line.product, line.category.as_deref(), qty);
+            let to = to.map_or(destination.as_str(), |(_, id)| id);
+            if from == to {
+                return Err(AppError::new("stock.same_place").on_field("to"));
             }
+            let named = actions::Named {
+                product: line.product.clone(),
+                from: from.clone(),
+                to: to.to_string(),
+                qty,
+                lot: None,
+                unit: line.unit.clone().ok_or_else(|| {
+                    AppError::not_found("stock.no_such_product").on_field("product")
+                })?,
+            };
+            moves.push(actions::prepared_named(
+                named,
+                reason,
+                Some(picking.code.clone()),
+                picking.code.clone(),
+                None,
+            ));
         }
     }
     let mut binds = crate::actions::move_binds(handle, by, on_day)?;
     binds.push(("moves", serde_json::Value::Array(moves)));
     let closing = format!(
         "LET $closed = (UPDATE type::record('stock_picking', $id) SET state = 'done'
-             WHERE state = 'draft' RETURN VALUE id);
+             WHERE state = 'draft' {READ_AND} RETURN VALUE record::id(company ?? type::record('company', 'the')));
          IF array::len($closed) = 0 {{
              THROW '{{\"code\":\"stock.picking_closed\",\"field\":\"id\"}}'
          }};
+         LET $only_company = $closed[0];
          {}",
         crate::actions::moves_statement()
     );
@@ -256,41 +278,17 @@ async fn reason_between(handle: &Handle, source: &str, destination: &str) -> Res
 }
 
 async fn place_kind_of(handle: &Handle, code: &str) -> Result<Option<String>> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .conn()
-        .query("SELECT VALUE kind FROM stock_location WHERE code = $code LIMIT 1")
+        .query(format!(
+            "SELECT VALUE kind FROM stock_location WHERE code = $code {PLACE_AND} LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("code", code.to_string()))
         .await
         .map_err(AppError::from)?;
     let rows: Vec<String> = response.take(0).map_err(AppError::from)?;
     Ok(rows.into_iter().next())
-}
-
-/// One line's move, checked and named, for the validation's transaction.
-async fn move_line(
-    handle: &Handle,
-    picking: &Picking,
-    line: &PickingLine,
-    qty: Decimal,
-    reason: &str,
-) -> Result<serde_json::Value> {
-    let product = xlarge_module_products::published::by_id(handle, &line.product)
-        .await?
-        .ok_or_else(|| AppError::not_found("stock.no_such_product").on_field("product"))?;
-    let to = crate::putaway::land(handle, &product.id, &picking.destination, qty).await?;
-    crate::actions::prepared(
-        handle,
-        reason,
-        Moving {
-            sku: product.sku,
-            lot: None,
-            from: picking.source.clone(),
-            to,
-            qty,
-            unit: None,
-            value: None,
-            reference: Some(picking.code.clone()),
-        },
-    )
-    .await
 }

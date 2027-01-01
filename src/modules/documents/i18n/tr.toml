@@ -254,3 +254,8 @@
 "documents.dispatch_state.accepted" = "Kabul edildi"
 "documents.dispatch_state.created" = "Oluşturuldu"
 "documents.dispatch_state.sent" = "Gönderildi"
+"audit.action.documents.renew_due" = "Otomatik yenilenecek sözleşmeler kontrol edildi"
+"documents.field.renewal_months" = "Yenileme süresi (ay)"
+"documents.action.set_term" = "Süreyi kaydet"
+"documents.text.missing_term" = "Yenileme süresi girilmediği için sözleşme otomatik olarak uzamaz."
+"documents.term_requires_automatic" = "Süre girmek için önce otomatik yenilemeyi seçin."

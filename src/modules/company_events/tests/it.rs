@@ -17,3 +17,6 @@ mod rules;
 mod sessions;
 mod tickets;
 mod types;
+
+// Demo has one process-wide queue of scripted payment answers.
+static DEMO: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());

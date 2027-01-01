@@ -57,6 +57,9 @@ fn billing_received() -> String {
 pub struct OrderLine {
     pub id: String,
     pub position: i64,
+    /// Only on a line raised from an award. True when the offer left its price blank.
+    #[serde(default)]
+    pub list_price_used: Option<bool>,
     /// The product's SKU.
     pub product: String,
     /// The variant this line buys, as an id. The product's default when none
@@ -449,11 +452,12 @@ pub struct Quote {
     pub rfq_code: String,
     pub partner: String,
     pub partner_name: String,
-    pub unit_price: Decimal,
+    pub unit_price: Option<Decimal>,
+    pub discount: Decimal,
     /// A unit price for each further line, in order. Empty when the request
     /// is one product and this price is `unit_price`.
     #[serde(default)]
-    pub line_prices: Vec<Decimal>,
+    pub line_prices: Vec<Option<Decimal>>,
     pub currency: String,
     pub lead_days: Option<i64>,
     pub note: Option<String>,
@@ -484,9 +488,12 @@ pub struct Rfq {
     /// The cheapest offer's supplier and price, worked out.
     pub cheapest_name: Option<String>,
     pub cheapest_price: Option<Decimal>,
+    pub comparison_currency: String,
+    pub missing_rate: bool,
     pub openable: bool,
     pub closable: bool,
     pub quotable: bool,
+    pub needs_vat: bool,
     pub orderable: bool,
     /// It may be e-mailed to a supplier: open for offers.
     pub mailable: bool,
@@ -525,10 +532,14 @@ pub struct NewQuote {
     pub id: String,
     /// The supplier, by id.
     pub partner: String,
-    pub unit_price: Decimal,
+    #[serde(default)]
+    pub currency: Option<String>,
+    pub unit_price: Option<Decimal>,
+    #[serde(default)]
+    pub discount: Option<Decimal>,
     /// One price per further line, in order. Empty on a one-product request.
     #[serde(default)]
-    pub line_prices: Vec<Decimal>,
+    pub line_prices: Vec<Option<Decimal>>,
     #[serde(default, deserialize_with = "xlarge_platform::wire::mentioned_whole")]
     pub lead_days: Option<i64>,
     #[serde(default)]
@@ -544,6 +555,8 @@ pub struct LineQuote {
     pub qty: Decimal,
     pub partner_name: String,
     pub unit_price: Decimal,
+    pub currency: String,
+    pub discount: Decimal,
     /// The lowest price given for this line. The earlier offer wins a tie.
     pub cheapest: bool,
 }

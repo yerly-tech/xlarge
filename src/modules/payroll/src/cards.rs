@@ -82,8 +82,7 @@ fn not_below_nought(value: Option<Decimal>, field: &str) -> Result<Decimal> {
     Ok(value)
 }
 
-/// A card for an employee of this workspace who is here, from a day; one a
-/// person and a day.
+/// One card per employee and day, including late entries through departure.
 pub async fn create(ctx: &Ctx, input: NewCard) -> Result<CardRow> {
     let handle = ctx.handle();
     let employee = if ctx.workspace_has("employees") {
@@ -91,11 +90,19 @@ pub async fn create(ctx: &Ctx, input: NewCard) -> Result<CardRow> {
     } else {
         None
     };
+    let from = day_text(a_day(&input.from_on, "fromOn")?);
     let employee = match employee {
-        Some(card) if !card.archived => card.id,
+        Some(card)
+            if !card.archived
+                || xlarge_module_employees::published::left_on_or_after(
+                    handle, &card.id, &from,
+                )
+                .await? =>
+        {
+            card.id
+        }
         _ => return Err(AppError::not_found("payroll.no_such_employee").on_field("employee")),
     };
-    let from = day_text(a_day(&input.from_on, "fromOn")?);
     if input.gross <= Decimal::ZERO {
         return Err(AppError::new("payroll.bad_amount").on_field("gross"));
     }

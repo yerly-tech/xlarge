@@ -26,3 +26,4 @@ The owner or a manager prepares payroll using rates the owner has accepted. Each
 - Pay cards and payslips are kept 10 years, even if the person asks to be erased.
 - Weekly overtime normally goes on the payslip for the month containing Sunday. Enter the last day of a departing employee’s final contract before working out payroll to include that week in their final month. The next payslip includes any balance, even after a skipped month.
 - If the run lists names and Mondays, check those weeks against the old payslips before closing. Include any unpaid amount in the extra pay.
+- Employees remain on payroll through the month they leave. Before review, check the names and reasons for exclusions. If the year has no public holidays, verify meal and travel days on each line. Pay runs through the last day of employment and excludes gaps before a return. Typed meal and travel days are kept. A warning appears if they exceed the calendar days covered.

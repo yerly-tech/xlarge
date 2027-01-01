@@ -51,6 +51,31 @@ pub struct EmployeeRef {
     pub archived: bool,
 }
 
+#[derive(Deserialize, SurrealValue)]
+pub struct Service {
+    pub hired_at: Option<String>,
+    pub left_at: String,
+}
+
+/// Payroll needs the leaving day even after the employee has been archived.
+#[derive(Deserialize, SurrealValue)]
+pub struct PayrollEmployee {
+    pub previous_service: Option<Vec<Service>>,
+    pub id: String,
+    pub name: String,
+    pub archived: bool,
+    pub left_at: Option<String>,
+    pub hired_at: Option<String>,
+}
+
+pub async fn payroll_staff(handle: &Handle) -> Result<Vec<PayrollEmployee>> {
+    let mut found = handle
+        .conn()
+        .query("SELECT record::id(id) AS id, name, archived, left_at, hired_at, previous_service FROM employees")
+        .await?;
+    Ok(found.take(0)?)
+}
+
 /// The service facts annual-leave accrual needs, without opening the staff card.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, SurrealValue)]
 pub struct AnnualLeaveEmployee {
@@ -131,6 +156,17 @@ pub async fn card(handle: &Handle, id: &str) -> Result<Option<EmployeeRef>> {
         .map_err(AppError::from)?;
     let found: Option<EmployeeRef> = response.take(0).map_err(AppError::from)?;
     Ok(found)
+}
+
+/// A late pay card may cover days up to and including the departure.
+pub async fn left_on_or_after(handle: &Handle, id: &str, from: &str) -> Result<bool> {
+    let mut found = handle
+        .conn()
+        .query("SELECT VALUE left_at FROM ONLY type::record('employees',$id)")
+        .bind(("id", id.to_owned()))
+        .await?;
+    let left: Option<String> = found.take(0)?;
+    Ok(left.as_deref().is_some_and(|day| day >= from))
 }
 
 /// The cards named, in one read. An id that is not a card is absent, as
@@ -253,6 +289,16 @@ pub async fn hour_costs_on(
     employees: &[String],
     on: &str,
 ) -> Result<std::collections::HashMap<String, i64>> {
+    hour_costs_through(handle, employees, on, &std::collections::HashMap::new()).await
+}
+
+/// As above, capped at the last paid day for each departing employee.
+pub async fn hour_costs_through(
+    handle: &Handle,
+    employees: &[String],
+    on: &str,
+    through: &std::collections::HashMap<String, String>,
+) -> Result<std::collections::HashMap<String, i64>> {
     if employees.is_empty() {
         return Ok(std::collections::HashMap::new());
     }
@@ -263,7 +309,7 @@ pub async fn hour_costs_on(
         .conn()
         .query(
             "LET $cards = $ids.map(|$id| type::record('employees', $id));
-             SELECT record::id(employee) AS employee, kurus FROM employee_hour_cost
+             SELECT record::id(employee) AS employee, kurus, valid_from FROM employee_hour_cost
              WHERE employee IN $cards
                AND valid_from <= $on
              ORDER BY valid_from DESC",
@@ -278,11 +324,17 @@ pub async fn hour_costs_on(
     struct Row {
         employee: String,
         kurus: i64,
+        valid_from: String,
     }
     let rows: Vec<Row> = response.take(1).map_err(AppError::from)?;
     let mut out = std::collections::HashMap::new();
     for row in rows {
-        out.entry(row.employee).or_insert(row.kurus);
+        if through
+            .get(&row.employee)
+            .is_none_or(|end| row.valid_from <= *end)
+        {
+            out.entry(row.employee).or_insert(row.kurus);
+        }
     }
     Ok(out)
 }

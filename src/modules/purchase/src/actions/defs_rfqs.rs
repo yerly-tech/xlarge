@@ -30,7 +30,7 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&rfqs::get(ctx.handle(), &at.id).await?)
+                    out(&rfqs::get(&ctx, &at.id).await?)
                 })
             },
         },
@@ -45,7 +45,7 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             handler: |ctx, input| {
                 Box::pin(async move {
                     let at: ById = read(input)?;
-                    out(&rfqs::quote(ctx.handle(), &at.id).await?)
+                    out(&rfqs::quote(&ctx, &at.id).await?)
                 })
             },
         },
@@ -159,8 +159,14 @@ pub(super) fn definitions() -> Vec<ActionDef> {
             personal: &[],
             handler: |ctx, input| {
                 Box::pin(async move {
-                    let at: ById = read(input)?;
-                    let made = rfqs::order(&ctx, &at.id).await?;
+                    #[derive(serde::Deserialize)]
+                    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+                    struct FromOffer {
+                        id: String,
+                        vat_code: Option<String>,
+                    }
+                    let at: FromOffer = read(input)?;
+                    let made = rfqs::order(&ctx, &at.id, at.vat_code.as_deref()).await?;
                     leading_to(&made, "screen:purchase.order", &made.row.id.clone())
                 })
             },

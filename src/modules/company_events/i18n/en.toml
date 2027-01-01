@@ -355,3 +355,6 @@
 "erasure.from.counted_at" = "The day they were counted"
 "erasure.from.registered_at" = "The day they registered"
 "company_events.booths.cancelled" = "This event was cancelled. Return any transfer you received."
+
+"company_events.registration.refunded" = "Refunded"
+"company_events.ticket_refunded" = "This ticket was refunded and is no longer valid."

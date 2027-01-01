@@ -239,6 +239,11 @@ label = "attendance.field.days"
 format = "decimal"
 
 [[components.columns]]
+field = "carried"
+label = "attendance.field.carried"
+format = "decimal"
+
+[[components.columns]]
 field = "hours"
 label = "attendance.field.hours"
 format = "decimal"

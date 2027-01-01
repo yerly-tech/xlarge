@@ -1,0 +1,1 @@
+- A refused production order keeps its parts and can be finished again. Taking an order apart also moves everything in one transaction.

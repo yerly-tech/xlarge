@@ -212,6 +212,15 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
     if previous.is_some_and(|version| version < APPROVAL_COMPANY_VERSION) {
         crate::approval::assign_companies(handle).await?;
     }
+    // New imports already carry their askers. Only an upgrade or restore
+    // needs to follow old links, including after a stop after definitions.
+    crate::schema::finish_upgrade(
+        handle,
+        "identity",
+        SCHEMA_VERSION,
+        super::ancestry::recover(handle),
+    )
+    .await?;
     // The figures mail, once a day. A workspace that already has the job
     // keeps when it is next due.
     crate::digest::prepare(handle).await?;

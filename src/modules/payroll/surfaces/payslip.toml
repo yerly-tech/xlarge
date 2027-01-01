@@ -23,6 +23,13 @@ parent = "root"
 code = "payroll.text.check_with_accountant"
 
 [[components]]
+id = "check_days"
+type = "Text"
+parent = "root"
+code = "payroll.text.check_meal_days"
+when = "/payslip/checkMealDays"
+
+[[components]]
 id = "change"
 type = "Form"
 parent = "root"

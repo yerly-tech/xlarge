@@ -1,0 +1,1 @@
+- Review a purchase before refunding it. A full refund releases unused places, tickets, booths, course access and credits. For partial refunds and purchases already used, the seller chooses what the customer keeps.

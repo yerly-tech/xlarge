@@ -92,6 +92,7 @@ pub async fn write(
                  version = (version ?? 0) + 1;
              UPSERT type::record('leave_balance', [$person, $year]) SET
                  person = type::record('app_user', $person), year = $year,
+                 manual = IF days = NONE THEN false ELSE manual END,
                  days = (days ?? 0dec) + <decimal>$days;",
         )
         .bind("person", person)
@@ -252,6 +253,7 @@ pub async fn correct(
                  version = (version ?? 0) + 1;
              UPSERT type::record('leave_balance', [$person, $year]) SET
                  person = type::record('app_user', $person), year = $year,
+                 manual = IF days = NONE THEN false ELSE manual END,
                  days = (days ?? 0dec) + <decimal>$delta;",
         )
         .bind("from_days", grant.days)

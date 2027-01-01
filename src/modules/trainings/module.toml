@@ -3,7 +3,7 @@ name = "Trainings"
 # The area it belongs to (docs/module-contract.md, "What the folder holds").
 group = "organisation"
 edition = "community"
-schema_version = 11
+schema_version = 12
 # Each record and award is a staff card's.
 depends_on = ["employees"]
 # A course may name a method, where the laboratory's methods are on (spec
@@ -14,7 +14,7 @@ uses = ["lab_methods", "payment"]
 # All ten extension points, declared even where empty, so a reader never has
 # to wonder whether this module reaches into something.
 [extends]
-schema = []       # fields this module adds to another module's tables
+schema = ["payment_transaction"]       # fields this module adds to another module's tables
 actions = ["trainings.catalogue", "trainings.create", "trainings.update", "trainings.archive", "trainings.restore", "trainings.records", "trainings.add_record", "trainings.of_card", "trainings.badges", "trainings.add_badge", "trainings.rename_badge", "trainings.award", "trainings.revoke", "trainings.figures", "trainings.course_editor", "trainings.course_draft", "trainings.course_save", "trainings.course_publish", "trainings.course_archive", "trainings.lesson_save", "trainings.lesson_remove", "trainings.lessons", "trainings.course", "trainings.open_lessons", "trainings.open_questions", "trainings.question_save", "trainings.question_remove", "trainings.attempt_start", "trainings.attempt_finish", "trainings.attempt", "trainings.assign", "trainings.my_training", "trainings.course_results", "trainings.assignments", "trainings.competence", "trainings.add_competence", "trainings.offer_outside"]
 hooks = []        # other modules' actions this one runs before or after
 events = []       # domain events this module subscribes to

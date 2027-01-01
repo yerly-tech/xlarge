@@ -34,6 +34,8 @@ const THINGS: &str = "
     DEFINE FIELD OVERWRITE kind ON thing TYPE option<string>;
     DEFINE FIELD OVERWRITE phone ON thing TYPE option<string>;
     DEFINE FIELD OVERWRITE created_by ON thing TYPE record<app_user>;
+    -- Who the write says asked for it (`Ctx::asked_by`), read by `asked_by.rs`.
+    DEFINE FIELD OVERWRITE asked ON thing TYPE option<array<string>>;
     DEFINE INDEX OVERWRITE thing_code ON thing FIELDS code UNIQUE;
 ";
 
@@ -48,7 +50,7 @@ struct NewThing {
     phone: Option<String>,
 }
 
-fn create_thing(ctx: Ctx, input: serde_json::Value) -> ActionResult {
+pub(crate) fn create_thing(ctx: Ctx, input: serde_json::Value) -> ActionResult {
     Box::pin(async move {
         let new: NewThing = xlarge_platform::wire::read(input)?;
         if new.name == "Start peer" {
@@ -63,7 +65,7 @@ fn create_thing(ctx: Ctx, input: serde_json::Value) -> ActionResult {
             .conn()
             .query(
                 "CREATE thing SET code = $code, name = $name, kind = $kind, phone = $phone,
-                     created_by = type::record('app_user', $by)
+                     created_by = type::record('app_user', $by), asked = $asked
                  RETURN record::id(id) AS id, code, name",
             )
             .bind(("code", new.code.clone()))
@@ -71,6 +73,7 @@ fn create_thing(ctx: Ctx, input: serde_json::Value) -> ActionResult {
             .bind(("kind", new.kind))
             .bind(("phone", new.phone))
             .bind(("by", ctx.principal().user.clone()))
+            .bind(("asked", ctx.asked_by()))
             .await
             .map_err(AppError::from)?;
         if new.name == "Carry depth" {
@@ -113,7 +116,7 @@ fn refuses_by_name(_: Ctx, input: serde_json::Value, _: Option<serde_json::Value
     })
 }
 
-fn things() -> Vec<ActionDef> {
+pub(crate) fn things() -> Vec<ActionDef> {
     vec![
         ActionDef {
             name: "things.create",
@@ -168,12 +171,17 @@ fn test_registry() -> Result<Registry> {
         summary: "Refuses a name for a test",
         handler: refuses_by_name,
     }])?;
-    registry.add(import::definitions(Build {
+    registry.add(import_actions())?;
+    Ok(registry)
+}
+
+/// The import's own actions, for a test that builds a registry of its own.
+pub(crate) fn import_actions() -> Vec<ActionDef> {
+    import::definitions(Build {
         registry: test_registry,
         targets: test_targets,
         words: test_words,
-    }))?;
-    Ok(registry)
+    })
 }
 
 fn column(field: &str, required: bool) -> Column {
@@ -233,6 +241,11 @@ fn test_targets() -> Result<Vec<Target>> {
             title: "things.title.copy".into(),
             columns: columns(),
         },
+        Target {
+            action: "things.confirmed".into(),
+            title: "things.title.confirmed".into(),
+            columns: columns(),
+        },
     ])
 }
 
@@ -240,7 +253,7 @@ fn test_targets() -> Result<Vec<Target>> {
 
 pub(crate) struct World {
     key: String,
-    db: Db,
+    pub(crate) db: Db,
     pub(crate) handle: Handle,
     store: Store,
     pub(crate) registry: Registry,
@@ -251,7 +264,7 @@ impl World {
         Self::on(Db::in_memory().await?, key).await
     }
 
-    async fn on(db: Db, key: &str) -> Result<Self> {
+    pub(crate) async fn on(db: Db, key: &str) -> Result<Self> {
         tenant::create(
             &db,
             NewTenant {
@@ -304,7 +317,7 @@ impl World {
     }
 
     /// Signed in on a database whose clock may be another.
-    async fn as_on(&self, db: &Db, who: &str) -> Result<Ctx> {
+    pub(crate) async fn as_on(&self, db: &Db, who: &str) -> Result<Ctx> {
         let grant = identity::sign_in(
             &self.handle,
             &format!("{who}@example.com"),

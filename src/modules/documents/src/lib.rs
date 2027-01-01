@@ -153,6 +153,20 @@ pub async fn seed(handle: &Handle) -> Result<Option<usize>> {
     // change (`notify::ensure_rule`).
     documents::review_rule(handle).await?;
     contracts::ending_rule(handle).await?;
+    xlarge_platform::jobs::ensure(
+        handle,
+        xlarge_platform::jobs::NewJob {
+            key: "documents.renew_due".into(),
+            action: "documents.renew_due".into(),
+            input: None,
+            schedule: xlarge_platform::jobs::Schedule::Daily,
+            every_seconds: None,
+            at_hour: Some(1),
+            at_minute: Some(10),
+        },
+        "UTC",
+    )
+    .await?;
     // The lock two folder moves meet on. Once per workspace: a later boot
     // must not move its clock. A workspace that already had the module gets
     // the row from the schema recompute instead.

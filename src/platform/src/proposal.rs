@@ -78,13 +78,26 @@ pub struct Proposal {
     pub resolved_at: Option<DateTime<Utc>>,
     pub entry: Option<i64>,
     pub ran: Option<String>,
+    /// Who asked for the write this was proposed from inside of, when there
+    /// was one: an agent carrying on somebody else's import.
+    pub asked_before: Vec<String>,
+}
+
+impl Proposal {
+    /// Everybody who had a hand in asking, the first to ask first.
+    pub(crate) fn askers(&self) -> Vec<String> {
+        let mut askers = self.asked_before.clone();
+        askers.push(self.proposed_by.clone());
+        askers
+    }
 }
 
 const FIELDS: &str = "record::id(id) AS id, action, permission, gate, input, reason,
      record::id(proposed_by) AS proposed_by, lending, connector, workspace, company,
      created_at, expires_at, state,
      IF decided_by = NONE THEN NONE ELSE record::id(decided_by) END AS decided_by,
-     resolved_at, entry, ran";
+     resolved_at, entry, ran,
+     (asked_before ?? []).map(|$one| record::id($one)) AS asked_before";
 
 /// The reason out of the input: its first line, trimmed, at most
 /// [`REASON_LONGEST`] characters, and empty when the agent gave none.
@@ -111,7 +124,7 @@ pub async fn propose(ctx: &Ctx, def: &ActionDef, gate: &str, input: Value) -> Re
     let now = ctx.now();
     let mut expires = now + chrono::Duration::days(DAYS);
     let lending = principal.lendings.first().map(|lent| &lent.id);
-    let key = crate::identity::digest_of(&crate::audit::canonical(Some(&json!([
+    let mut same = json!([
         principal.user,
         lending,
         principal.connector,
@@ -121,7 +134,15 @@ pub async fn propose(ctx: &Ctx, def: &ActionDef, gate: &str, input: Value) -> Re
         gate,
         input,
         reason
-    ]))));
+    ]);
+    // One proposed from inside somebody else's work is not the same card as
+    // one nobody else asked for.
+    if let Some(parts) = same.as_array_mut()
+        && !ctx.askers().is_empty()
+    {
+        parts.push(json!(ctx.askers()));
+    }
+    let key = crate::identity::digest_of(&crate::audit::canonical(Some(&same)));
     let mut id = crate::ids::new_id();
     loop {
         let created = ctx
@@ -138,6 +159,8 @@ pub async fn propose(ctx: &Ctx, def: &ActionDef, gate: &str, input: Value) -> Re
                 connector = $connector ?? NONE,
                 workspace = $workspace,
                 company = $company ?? NONE,
+                asked_before = IF array::len($asked_before) = 0 THEN NONE
+                    ELSE $asked_before.map(|$one| type::record('app_user', $one)) END,
                 created_at = type::datetime($now),
                 expires_at = type::datetime($expires)",
             )
@@ -153,6 +176,7 @@ pub async fn propose(ctx: &Ctx, def: &ActionDef, gate: &str, input: Value) -> Re
             .bind("connector", principal.connector.clone())
             .bind("workspace", ctx.tenant().as_str())
             .bind("company", ctx.current_company())
+            .bind("asked_before", ctx.askers())
             .bind("now", now)
             .bind("expires", expires)
             .run()
@@ -192,7 +216,7 @@ pub async fn propose(ctx: &Ctx, def: &ActionDef, gate: &str, input: Value) -> Re
     // called with is shown as the chain shows any input: no secret, no
     // personal value.
     let shown = crate::registry::conceal(def.personal, crate::registry::redact(input));
-    let entry = crate::audit::write(
+    let entry = crate::audit::write_asked(
         ctx.handle(),
         crate::audit::Record {
             tenant: ctx.tenant().as_str(),
@@ -208,6 +232,7 @@ pub async fn propose(ctx: &Ctx, def: &ActionDef, gate: &str, input: Value) -> Re
             })),
             subject: Some(subject(&id)),
         },
+        &ctx.asked_by(),
     )
     .await?;
     ctx.handle()
@@ -392,10 +417,14 @@ async fn decide(ctx: &Ctx, input: Value, decision: &'static str, name: &str) -> 
 /// The action an approved proposal runs and what it is called with, once:
 /// none for a proposal not approved, or one already run.
 pub async fn to_run(handle: &Handle, id: &str) -> Result<Option<(String, Value)>> {
+    let found = approved(handle, id).await?;
+    Ok(found.map(|found| (found.action, found.input)))
+}
+
+/// The proposal [`to_run`] answers for, whole.
+pub(crate) async fn approved(handle: &Handle, id: &str) -> Result<Option<Proposal>> {
     let found = read(handle, id).await?;
-    Ok(found
-        .filter(|found| found.state == "approved" && found.ran.is_none())
-        .map(|found| (found.action, found.input)))
+    Ok(found.filter(|found| found.state == "approved" && found.ran.is_none()))
 }
 
 /// Say on an approved proposal how its run went: `done`, `waiting` (a second

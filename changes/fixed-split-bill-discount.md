@@ -1,0 +1,1 @@
+- Splitting a bill keeps the receipt's discount on both bills, so together they come to what the one did.

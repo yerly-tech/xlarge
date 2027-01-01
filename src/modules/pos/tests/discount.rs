@@ -1,8 +1,8 @@
 //! The till's default discount and its discount product (spec 196).
 
 use serde_json::json;
-use xlarge_module_pos::counter;
-use xlarge_module_pos::model::{Discounting, TillChange};
+use xlarge_module_pos::model::{Discounting, NewLine, Splitting, TillChange};
+use xlarge_module_pos::{counter, restaurant};
 
 use crate::rules::{a_sale_of, code, d, ready};
 use xlarge_platform::error::Result;
@@ -115,5 +115,78 @@ async fn a_missing_discount_product_and_a_strange_sms_are_refused() -> Result<()
     .await
     .expect_err("bad template");
     assert_eq!(code(&strange), "pos.bad_sms_template");
+    Ok(())
+}
+
+/// A bill split in two takes the receipt's discount with it, on both halves,
+/// and names the product it was booked to on both.
+#[tokio::test]
+async fn two_bills_of_a_discounted_one_come_to_what_it_did() -> Result<()> {
+    let world = ready().await?;
+    let product = xlarge_module_products::actions::create(
+        &world.handle,
+        serde_json::from_value(json!({ "sku": "DISC", "name": "Discount", "unit": "PCS" }))
+            .expect("a product"),
+    )
+    .await?;
+    let till = counter::till(&world.handle, &world.till).await?;
+    counter::change_till(
+        &world.handle,
+        TillChange {
+            id: till.id,
+            version: Some(till.version),
+            name: None,
+            active: None,
+            discount_limit: Some(d("100")),
+            discount_percent: Some(d("10")),
+            discount_product: Some(product.id),
+            sms_template: None,
+        },
+    )
+    .await?;
+    let sale = a_sale_of(&world, "1").await?;
+    let sale = counter::add_line(
+        &world.clerk,
+        NewLine {
+            id: sale.row.id.clone(),
+            version: sale.row.version,
+            product: "PAPER".into(),
+            qty: d("2"),
+            price: None,
+        },
+    )
+    .await?;
+    counter::discount(
+        &world.clerk,
+        Discounting {
+            id: sale.row.id.clone(),
+            version: sale.row.version,
+            scope: "receipt".into(),
+            position: None,
+            percent: None,
+        },
+    )
+    .await?;
+    let sale = counter::sale(&world.clerk, &sale.row.id).await?;
+    assert_eq!(sale.gross, d("324.00"));
+    let split = restaurant::split(
+        &world.owner,
+        Splitting {
+            id: sale.row.id.clone(),
+            version: sale.row.version,
+            positions: vec![2],
+        },
+    )
+    .await?;
+    assert_eq!(
+        (split.original.gross, split.split.gross),
+        (d("108.00"), d("216.00"))
+    );
+    assert_eq!(split.split.row.discount, sale.row.discount);
+    assert_eq!(split.split.row.discount_product, sale.row.discount_product);
+    assert_eq!(
+        split.split.row.discount_product_name.as_deref(),
+        Some("Discount")
+    );
     Ok(())
 }

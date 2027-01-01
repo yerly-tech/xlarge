@@ -25,3 +25,4 @@ You can see your own leave, shifts and clock entries. Managers and the owner can
 - Use **Write a handover** in **Roster** to leave a note. Someone else can confirm it once with **Acknowledge a handover**.
 - A break longer than eleven hours ended the shift when it began. The next day press **Clock in** or **Back from the break**: either one starts a new shift.
 - Overtime for Monday through Sunday counts on Sunday. Payroll can pay the final week early when the last contract ends.
+- Unused annual leave carries forward. If a manager enters a new annual balance, it replaces the total including carryover. Check the dates on the request if any year has no public holidays. A negative balance carries forward too. Check older totals before adding any missing days.

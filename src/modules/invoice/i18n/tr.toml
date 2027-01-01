@@ -391,6 +391,7 @@
 "invoice.intercompany_unwired" = "Diğer şirketin faturasını güncellemek için Satın alma modülünü açın."
 "invoice.company_has_no_partner" = "Bu şirketin cari kartı yok."
 "invoice.line.down_payment" = "Avans"
+"invoice.advance_line_stays" = "Bu satır, ödenmiş avansı faturadan düşüyor. Avansı serbest bırakmak için taslağı silin."
 "invoice.down_payment_deducted" = "Bu avans zaten düşülmüş."
 "invoice.down_payment_is_one_line" = "Avans faturasında bir satır vardır."
 "invoice.kind.down_payment" = "Avans"
