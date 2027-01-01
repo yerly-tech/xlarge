@@ -370,7 +370,9 @@ pub async fn messages_page(
         ("roles", serde_json::json!([])),
     ];
     crate::company::extend_binds(handle, &mut binds);
-    crate::page::read(
+    // On the editor connection, as the two lists above: the row names who sent
+    // it, and a company session does not read people.
+    crate::page::read_editor(
         handle,
         crate::page::Source {
             table: "notification",
