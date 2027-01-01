@@ -217,6 +217,12 @@ fn usage(line: &StoredLine, flat: &[EntryLines], places: u32) -> Decimal {
     let own = flat
         .iter()
         .filter(|entry| entry.day >= line.first_day && entry.day <= line.last_day)
+        // Only balance sheet accounts carry forward. An expense labelled
+        // opening is still a charge against a blocking budget.
+        .filter(|entry| {
+            entry.year_end.as_deref() != Some("opening")
+                || matches!(line.account_kind.as_str(), "income" | "expense")
+        })
         .flat_map(|entry| {
             entry.lines.iter().filter(move |item| {
                 item.account == line.account

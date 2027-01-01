@@ -12,7 +12,7 @@ the ledger's card on the management overview.
 | Edition | community |
 | Group | commercial |
 | Depends on | partners, tax, currency, invoice |
-| Schema version | 52 |
+| Schema version | 53 |
 
 ## What it holds
 
@@ -61,7 +61,7 @@ the ledger's card on the management overview.
   Schema 52 keeps the last financial year start month per company for both statements.
   Schema 49 distinguishes initial balances from carries. Only ordinary entries and initial balances contribute to balances. The sheet groups first-month carries against the preceding year end in each company and ledger. Its first month selects the business year. Earnings include prior distributions and transfers in 570/580/590/591. Both statements list omitted entries.
   Income and profitability exclude both marks. Schema 47 enforces each
-  blocking budget across the workspace. A marked charge still consumes
+  blocking budget across the workspace. Schema 53 excludes carried assets, liabilities and equity. A marked charge still consumes
   the limit. Clearing the account at year end does not restore it.
   Schema 43 stores the last seal and its number on `journal_watermark` for
   each company, ledger and journal. The first posting recovers older chains

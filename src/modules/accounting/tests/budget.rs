@@ -878,3 +878,24 @@ async fn year_turn_budget_balance_ignores_repeated_cash() -> Result<()> {
     assert_eq!(lines(&world).await?[0].actual, d("0"));
     Ok(())
 }
+
+#[tokio::test]
+async fn year_turn_block_ignores_carried_cash() -> Result<()> {
+    let world = ready().await?;
+    let cash = ledger::by_code(&world.handle, "100")
+        .await?
+        .expect("cash")
+        .id;
+    let made = a_budget(&world, "Cash 2026", "block").await?;
+    a_line(&world, &made.id, &cash, "100").await?;
+    for (day, mark, amount) in [
+        ("2025-12-31", "ordinary", "110"),
+        ("2026-01-01", "opening", "110"),
+        ("2026-01-02", "ordinary", "90"),
+    ] {
+        let input=serde_json::from_value(serde_json::json!({"day":day,"description":"Cash","yearEnd":mark,"debitAccount":"100","creditAccount":"500","amount":amount})).expect("entry");
+        ledger::add_simple_entry(&world.ctx, input).await?;
+    }
+    assert_eq!(lines(&world).await?[0].actual, d("90"));
+    Ok(())
+}

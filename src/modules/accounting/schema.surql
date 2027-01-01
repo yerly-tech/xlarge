@@ -262,6 +262,8 @@ DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_ent
     THEN {
         FOR $line IN $after.lines {
             LET $account = type::record('account', record::id($line.account));
+            LET $balance_sheet = $account.kind IN ['asset','liability','equity'];
+            IF $balance_sheet AND $after.year_end = 'opening' { CONTINUE };
             LET $sign = IF $account.kind IN ['income', 'liability', 'equity']
                 THEN -1dec ELSE 1dec END;
             FOR $hit IN (SELECT id, record::id(budget) AS budget, amount, places,
@@ -290,6 +292,7 @@ DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_ent
                     ELSE IF reverses = NONE THEN array::filter(lines, |$l| $sign * ($l.debit - $l.credit) > 0dec)
                     ELSE array::filter(lines, |$l| $sign * ($l.debit - $l.credit) < 0dec) END
                     FROM journal_entry WHERE day >= $hit.first_day AND day <= $hit.last_day
+                      AND (!$balance_sheet OR year_end != 'opening')
                       AND (ledger ?? 'VUK') = 'VUK' AND id != $after.id));
                 LET $mine = array::filter($flat, |$l| $l.account = $line.account);
                 LET $prior_balance = IF $hit.analytic = NONE
