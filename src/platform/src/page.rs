@@ -678,11 +678,9 @@ async fn read_with<T: SurrealValue>(
             source.fields, source.table,
         ))
     } else if source.sort_key == SortKey::Id && source.order_by == "id" {
-        let sql = id_page(&source, &where_clause, direction, &timeout);
-        reading.conn().query(match mode {
-            ReadMode::Prepared(prepare) => format!("RETURN {{ {prepare} RETURN {sql}; }}"),
-            _ => sql,
-        })
+        reading
+            .conn()
+            .query(id_page(&source, &where_clause, direction, &timeout, mode))
     } else {
         reading.conn().query(format!(
             "SELECT {} FROM {} {where_clause} ORDER BY {} {direction}{tiebreak} LIMIT $limit {timeout}",
@@ -730,11 +728,21 @@ async fn read_with<T: SurrealValue>(
 // Sorting by the projected string (record::id(id) AS id) sorts the
 // whole result. Order by the record itself so the scan can stop at the
 // probe. OMIT keeps this private sort column out of every response.
-fn id_page(source: &Source<'_>, filter: &str, direction: &str, timeout: &str) -> String {
-    format!(
+fn id_page(
+    source: &Source<'_>,
+    filter: &str,
+    direction: &str,
+    timeout: &str,
+    mode: ReadMode,
+) -> String {
+    let sql = format!(
         "SELECT {}, id AS __page_id OMIT __page_id FROM {} {filter} ORDER BY __page_id {direction} LIMIT $limit {timeout}",
         source.fields, source.table
-    )
+    );
+    match mode {
+        ReadMode::Prepared(prepare) => format!("RETURN {{ {prepare} RETURN {sql}; }}"),
+        _ => sql,
+    }
 }
 
 #[cfg(test)]
@@ -760,7 +768,7 @@ mod tests {
                 newest_first: direction == "DESC",
                 filter: &[],
             };
-            let query = id_page(&source, "", direction, "");
+            let query = id_page(&source, "", direction, "", ReadMode::Default);
             let plan: Option<String> = handle
                 .conn()
                 .query(format!("EXPLAIN {query}"))
