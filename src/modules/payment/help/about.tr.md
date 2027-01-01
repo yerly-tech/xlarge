@@ -3,7 +3,7 @@ id = "payment.about"
 module = "payment"
 lang = "tr"
 title = "Tahsilat almak"
-screens = ["payment.settings"]
+screens = ["payment.settings", "payment.refunds", "payment.return_payment"]
 asks = ["ödeme sağlayıcısını nasıl açarım", "iyzico anahtarı nerede durur", "iyzico'ya hangi adresi vereceğim", "ödeme neden iyzico bekleniyor", "PayTR için ne gerekir", "PayTR'ye hangi adresi vereceğim", "müşterim PayTR ile nasıl öder", "ödeme neden PayTR bekleniyor diyor"]
 +++
 Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir kursta kendi sağlayıcısıyla tahsilat alır. Kart buraya yazılmaz. Kartlar ve terminal ekranında kayıtlı kartı adı ve son dört rakamıyla seçin. Yalnızca ayarlı sağlayıcılar görünür, kredi alırken de sadece paket bedelini tahsil edebilenler listelenir. Terminalde sadece lira ile ödeme başlatılır.
@@ -41,3 +41,9 @@ Bir çalışma alanı, teklif, fatura, mağaza sepeti veya herkese açık bir ku
 - Bir havale hazırlandığı IBAN'ı korur. Yeni IBAN yalnızca değişiklik onaylandıktan sonra hazırlanan havalelerde görünür.
 - **Komisyon profili**, sağlayıcının komisyonunu taşıyacak kayıt profilidir. O profil bir hesap adlandırana kadar komisyon saklanır ve kaydedilmez.
 - Bir fatura ödemesinin iadesi, parayı geri verdiğiniz güne ve o günün kuruyla kaydedilir; ödemenin kendisi olduğu gibi kalır. Faturasından başka bir para birimiyle alınan ödeme buradan iade edilemez, çünkü çevrim yapılmaz. İşlem yarıda kaldıysa iadeden önce tahsilat ilk işlem tarihiyle kaydedilir. Fatura iptal edilmişse veya ödeme açık tutarı aşıyorsa iade yalnızca ödeme işlemine kaydedilir.
+
+**İadeler** bölümünde ödemeyi seçip kalan tutarı kontrol edin. Son parçayla birlikte tutarın tamamını iade ettiğinizde kullanılmamış bilet iptal edilir, yer ve stant boşalır, kursa erişim kapanır ve kullanılmamış krediler düşülür. Kısmi iadede veya müşteri ürünü ya da hizmeti kullandıysa **Geri al** ya da **Müşteride kalsın** seçeneğini seçin. Giriş kayıtları, kursta kaydedilen ilerleme ve harcanan krediler korunur. Stok ve kasa iadelerini kendi ekranlarından yapın.
+
+15 lira için **15** veya **15,00** yazın. Ödeme kuruluşunun yaptığı iadelerde **Kararınız bekleniyor** yazan ödemeyi açın. Seçiminizi kaydettiğinizde müşteriye ikinci kez para gönderilmez. Kullanım durumu değiştiyse iadeyi yeniden açıp son durumu kontrol edin.
+
+Yalnızca ödeme kuruluşunun panelinde daha önce yaptığınız iadeyi kaydedin. Buradan müşteriye para gönderilmez.

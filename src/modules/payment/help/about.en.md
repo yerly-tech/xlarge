@@ -3,7 +3,7 @@ id = "payment.about"
 module = "payment"
 lang = "en"
 title = "Taking a payment"
-screens = ["payment.settings"]
+screens = ["payment.settings", "payment.refunds", "payment.return_payment"]
 asks = ["how do I turn on a payment provider", "where is the iyzico key stored", "which address do I give iyzico", "why does a payment wait for iyzico", "what does PayTR need", "which address do I give PayTR", "how does my customer pay with PayTR", "why does a payment say waiting for PayTR"]
 +++
 A workspace takes a payment on a quote, an invoice, a shop cart or a public course with its own provider. The card is never typed here. On **Cards and terminal**, choose a saved card by its name and last four digits. Only configured providers appear, and credit purchases offer only those that can take payment for the package. The terminal starts payments in lira only.
@@ -41,3 +41,9 @@ A workspace takes a payment on a quote, an invoice, a shop cart or a public cour
 - A transfer keeps the IBAN it was prepared with. A new IBAN shows only on transfers prepared after the change is approved.
 - **Fee profile** is the posting profile that will carry the provider's fee. Until that profile names an account, the fee is kept and not posted.
 - A refund of an invoice's payment is recorded on the day you give the money back, at that day's rate, and the payment itself stays as it was. A payment taken in another currency than its invoice's cannot be refunded here, because nothing is converted. If settlement was interrupted, a refund first records the payment on its original day. If the invoice was cancelled or the payment exceeds its open balance, the refund is recorded on the transaction alone.
+
+Open **Refunds**, select the payment and check how much is left. A full refund, including the last of several parts, releases unused tickets, booths and course access and removes unused credits. For a partial refund or a purchase already used, choose **Take it back** or **The customer keeps it**. Scans, course progress and credits already spent stay on record. Stock and till returns stay separate.
+
+For 15 lira, enter **15** or **15.00**. For refunds made by the provider, open the payment marked **Your decision is needed**. Saving your choice sends no more money. If usage changed, reopen the refund and check the latest activity.
+
+Only record a refund you already made in the provider’s panel. Saving here sends no money.

@@ -1,0 +1,46 @@
+surface = "payment.refunds"
+title = "payment.refund.title"
+profile = "full"
+
+[query]
+action = "payment.refundable"
+key = "payments"
+
+[[components]]
+id = "root"
+type = "Card"
+title = "payment.refund.title"
+
+[[components]]
+id = "payments"
+type = "Table"
+parent = "root"
+rows = "/payments"
+row_action = "screen:payment.return_payment"
+
+[[components.columns]]
+field = "document"
+label = "payment.refund.purchase"
+grow = true
+
+[[components.columns]]
+field = "remaining"
+label = "payment.refund.remaining"
+
+[[components.columns]]
+field = "refunded"
+label = "payment.refund.paid"
+
+[[components.columns]]
+field = "outcome"
+label = "payment.refund.status"
+enum_prefix = "payment.refund."
+
+[[components.columns]]
+field = "currency"
+label = "payment.field.currency"
+
+[[components.columns]]
+field = "usage"
+label = "payment.refund.use"
+enum_prefix = "payment.refund."

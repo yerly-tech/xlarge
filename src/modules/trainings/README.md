@@ -11,7 +11,7 @@ people.
 | Edition | community |
 | Group | organisation |
 | Depends on | employees |
-| Schema version | 11 |
+| Schema version | 12 |
 
 ## The rules the database keeps
 

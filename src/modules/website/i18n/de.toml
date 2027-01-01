@@ -408,3 +408,8 @@
 "erasure.from.requested_at" = "Tag der Anfrage"
 "erasure.from.touched_at" = "Tag der letzten Änderung"
 "website.event.transfer" = "Überweisung"
+
+"website.event.ticket_refunded" = "Ihr Ticket wurde erstattet und ist nicht mehr gültig."
+"website.event.ticket_kept" = "Sie haben eine Erstattung erhalten und Ihr Ticket bleibt gültig."
+"website.event.part_kept" = "Ein Teil des Ticketpreises wurde erstattet und Ihr Ticket bleibt gültig."
+"website.event.part_returned" = "Ein Teil des Ticketpreises wurde erstattet und Ihr Ticket ist nicht mehr gültig."

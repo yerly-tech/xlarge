@@ -3,7 +3,7 @@ id = "payment.about"
 module = "payment"
 lang = "de"
 title = "Eine Zahlung annehmen"
-screens = ["payment.settings"]
+screens = ["payment.settings", "payment.refunds", "payment.return_payment"]
 asks = ["wie schalte ich einen Zahlungsanbieter ein", "wo liegt der iyzico-Schlüssel", "welche Adresse gebe ich iyzico", "warum wartet eine Zahlung auf iyzico", "was braucht PayTR", "welche Adresse gebe ich PayTR", "wie bezahlt mein Kunde mit PayTR", "warum steht bei einer Zahlung, dass auf PayTR gewartet wird"]
 +++
 Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Warenkorb oder einen öffentlichen Kurs mit dem eigenen Anbieter an. Die Karte wird hier nie eingetippt. Wählen Sie unter Karten und Terminal die gespeicherte Karte anhand des Namens und der letzten vier Ziffern. Es erscheinen nur eingerichtete Anbieter, beim Guthabenkauf nur solche, die den Paketpreis einziehen können. Am Terminal starten Sie Zahlungen nur in Lira.
@@ -41,3 +41,9 @@ Ein Arbeitsbereich nimmt eine Zahlung auf ein Angebot, eine Rechnung, einen Ware
 - Eine Überweisung behält die IBAN, mit der sie vorbereitet wurde. Eine neue IBAN zeigen nur Überweisungen, die nach der Freigabe vorbereitet werden.
 - **Gebührenprofil** ist das Buchungsprofil, das die Gebühr des Anbieters tragen wird. Bis dieses Profil ein Konto nennt, bleibt die Gebühr unverbucht.
 - Die Erstattung einer Rechnungszahlung wird an dem Tag erfasst, an dem Sie das Geld zurückgeben, zum Kurs dieses Tages; die Zahlung selbst bleibt, wie sie war. Eine Zahlung in einer anderen Währung als ihre Rechnung lässt sich hier nicht erstatten, denn umgerechnet wird nicht. Nach einem Abbruch wird vor der Erstattung zuerst die Zahlung mit dem ursprünglichen Datum erfasst. Wurde die Rechnung storniert oder übersteigt die Zahlung den offenen Betrag, wird die Erstattung nur im Zahlungsvorgang erfasst.
+
+Öffnen Sie **Erstattungen**, wählen Sie die Zahlung und prüfen Sie den Restbetrag. Eine vollständige Erstattung, auch in mehreren Teilen, gibt ungenutzte Plätze und Stände frei, sperrt Tickets und Kurszugänge und zieht ungenutztes Guthaben ab. Bei Teilerstattung oder bereits erfolgter Nutzung wählen Sie **Zurücknehmen** oder **Der Kunde behält es**. Einlass, Lernfortschritt und verbrauchtes Guthaben bleiben dokumentiert. Waren- und Kassenrückgaben bleiben getrennt.
+
+Geben Sie für 15 Lira **15** oder **15,00** ein. Öffnen Sie bei Erstattungen des Zahlungsanbieters die Zahlung mit dem Hinweis **Ihre Entscheidung steht aus**. Beim Speichern Ihrer Wahl wird kein weiteres Geld überwiesen. Hat sich die Nutzung geändert, öffnen Sie die Erstattung erneut und prüfen Sie den aktuellen Stand.
+
+Erfassen Sie nur eine Erstattung, die Sie bereits beim Zahlungsanbieter vorgenommen haben. Beim Speichern wird kein Geld überwiesen.

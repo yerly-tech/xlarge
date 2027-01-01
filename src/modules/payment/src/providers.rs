@@ -826,7 +826,7 @@ impl Adapter {
     /// decimals; `err_no` 004 is "no successful payment by this order number".
     /// The page says nothing of a payment still under way, so 004 is not read
     /// as a refusal. It also names the card (`masked_pan`), which is not read.
-    async fn paytr_ask(&self, order: &str) -> Result<Option<PayTrTold>> {
+    async fn paytr_ask(&self, order: &str, settled: bool) -> Result<Option<(PayTrTold, i64)>> {
         let store = self.paytr_store()?;
         let token = self.paytr_token(&format!(
             "{}{order}{}",
@@ -865,7 +865,7 @@ impl Adapter {
             serde_json::Value::String(text) => !text.trim().is_empty() && text.trim() != "[]",
             _ => false,
         };
-        if given_back {
+        if given_back && !settled {
             return Err(AppError::new("payment.paytr_given_back")
                 .with("returns", digest_of_returns(&row.returns)));
         }
@@ -885,18 +885,42 @@ impl Adapter {
         if asked > total {
             return Err(AppError::new("payment.not_settled").on_field("status"));
         }
-        Ok(Some(PayTrTold {
-            event: Event {
-                provider: self.provider(),
-                reference: order.to_string(),
-                units: asked,
-                currency: lira_named(&row.currency),
-                state: "done".into(),
+        // Only a settled order can be matched to a return. Ignore no part
+        // of the list: one unreadable line makes the entire total unknown.
+        let returned = if given_back {
+            row.returns
+                .as_array()
+                .ok_or_else(bad)?
+                .iter()
+                .try_fold(0_i64, |sum, line| {
+                    if line.get("status").is_some_and(|status| status != "success") {
+                        return Err(bad());
+                    }
+                    let amount = hundredths(&text_of(&line["return_amount"]))
+                        .filter(|n| *n > 0)
+                        .ok_or_else(bad)?;
+                    sum.checked_add(amount)
+                        .filter(|n| *n <= asked)
+                        .ok_or_else(bad)
+                })?
+        } else {
+            0
+        };
+        Ok(Some((
+            PayTrTold {
+                event: Event {
+                    provider: self.provider(),
+                    reference: order.to_string(),
+                    units: asked,
+                    currency: lira_named(&row.currency),
+                    state: "done".into(),
+                },
+                test,
+                unmarked: text_of(&row.test_mode).is_empty(),
+                reason: None,
             },
-            test,
-            unmarked: text_of(&row.test_mode).is_empty(),
-            reason: None,
-        }))
+            returned,
+        )))
     }
 }
 
@@ -1040,7 +1064,11 @@ impl PayTr {
     /// What PayTR's status page says of one order; `None` when it knows no
     /// successful payment by that number.
     pub async fn ask(&self, order: &str) -> Result<Option<PayTrTold>> {
-        self.0.paytr_ask(order).await
+        Ok(self.0.paytr_ask(order, false).await?.map(|(told, _)| told))
+    }
+
+    pub(crate) async fn returns(&self, order: &str) -> Result<Option<(PayTrTold, i64)>> {
+        self.0.paytr_ask(order, true).await
     }
 
     /// The form PayTR posts, once its signature is checked.

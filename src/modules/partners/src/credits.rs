@@ -442,3 +442,23 @@ pub async fn purchase(handle: &Handle, id: &str) -> Result<Purchase> {
     let row: Option<Purchase> = response.take(0).map_err(AppError::from)?;
     row.ok_or_else(|| AppError::not_found("partners.credits_unknown").on_field("id"))
 }
+
+/// Used in the seller's preview and again under the payment version guard.
+/// Only the purchase this transaction paid for may affect the decision.
+pub const REFUND_USAGE: &str = "IF document_kind = 'credit' {
+    LET $purchase = type::record('credit_purchase', $this.document_id);
+    IF $purchase.transaction = record::id($this.id) AND $purchase.state = 'paid' {
+        IF $purchase.unused < $purchase.credits { 'spent' } ELSE { 'unused' }
+    } ELSE { NONE }
+} ELSE { NONE }";
+
+/// The caller binds the original payment id and selects its returned purchase
+/// into $returned_purchase. The state guard makes subsequent refunds harmless.
+pub fn return_purchase(write: Guarded<'_>) -> Guarded<'_> {
+    write.and(
+        "IF $returned_purchase != NONE {
+        UPDATE type::record('credit_purchase', $returned_purchase)
+        SET state = 'refunded', version += 1 WHERE transaction = $id AND state = 'paid';
+    }",
+    )
+}

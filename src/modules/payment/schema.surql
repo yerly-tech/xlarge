@@ -1,3 +1,5 @@
+-- payment, schema version 22: review provider returns and release withdrawn courses.
+-- payment, schema version 21: refund decisions and provider reconciliation.
 -- payment, schema version 20: a payment keeps the balance when a review closes.
 -- Version 19: a stored card charge records who closed
 -- its review and when. Earlier reviews have no such record.
@@ -124,6 +126,13 @@ DEFINE FIELD OVERWRITE amount_kurus ON payment_transaction TYPE int
     ASSERT $value > 0;
 DEFINE FIELD OVERWRITE fee_kurus ON payment_transaction TYPE int DEFAULT 0
     ASSERT $value >= 0;
+-- The first refund taking back a purchase is its only return. The document
+-- owner supplies a computed usage field and handles this edge in extends.
+DEFINE FIELD OVERWRITE taken_back ON payment_transaction TYPE option<bool>;
+DEFINE FIELD OVERWRITE refund_pending ON payment_transaction TYPE option<bool>;
+DEFINE EVENT OVERWRITE payment_return_stays ON TABLE payment_transaction
+    WHEN $event = 'UPDATE' AND $before.taken_back = true AND $after.taken_back != true
+    THEN { THROW '{"code":"payment.refund_state"}' };
 DEFINE FIELD OVERWRITE refunded_kurus ON payment_transaction TYPE int DEFAULT 0
     ASSERT $value >= 0;
 DEFINE FIELD OVERWRITE currency ON payment_transaction TYPE string
@@ -198,10 +207,11 @@ DEFINE FIELD OVERWRITE dealt_by ON payment_transaction TYPE option<record<app_us
 DEFINE FIELD OVERWRITE created_at ON payment_transaction TYPE datetime DEFAULT time::now() READONLY;
 DEFINE FIELD OVERWRITE version ON payment_transaction TYPE int DEFAULT 1;
 DEFINE INDEX OVERWRITE payment_transaction_link ON payment_transaction FIELDS link UNIQUE;
--- Only an invoice releases its place when a payment ends. Earlier links
+-- An invoice or a withdrawn course releases its place. Earlier links
 -- and provider notices still address the original transaction.
 DEFINE FIELD OVERWRITE document_slot ON payment_transaction TYPE option<string>
-    VALUE IF $this.document_kind = 'invoice' AND $this.state != 'pending' THEN NONE
+    VALUE IF ($this.document_kind = 'invoice' AND $this.state != 'pending')
+          OR ($this.document_kind = 'course' AND $this.taken_back = true) THEN NONE
           ELSE string::concat($this.document_kind, ':', $this.document_id) END;
 DEFINE INDEX OVERWRITE payment_transaction_document ON payment_transaction
     FIELDS document_slot UNIQUE;
@@ -314,6 +324,10 @@ DEFINE FIELD OVERWRITE created_at ON payment_try TYPE datetime DEFAULT time::now
 DEFINE FIELD OVERWRITE closes_at ON payment_try TYPE option<datetime>;
 -- When PayTR is next asked about an open order, how often it was, and the code
 -- of what came of the last question. NONE for the next: no more by itself.
+-- Orders already paid at upgrade have no baseline until the provider
+-- confirms the old total. Never silently withdraw a historic purchase.
+DEFINE FIELD OVERWRITE returns_known ON payment_try TYPE option<bool>;
+DEFINE FIELD OVERWRITE returns_checked ON payment_try TYPE option<datetime>;
 DEFINE FIELD OVERWRITE next_ask_at ON payment_try TYPE option<datetime>;
 DEFINE FIELD OVERWRITE asks ON payment_try TYPE int DEFAULT 0
     ASSERT $value >= 0;

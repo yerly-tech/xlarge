@@ -1032,7 +1032,11 @@ async fn walk_every_field_of_every_form() {
         .expect("a handle")
         .conn()
         .query(
-            "CREATE payment_transaction:twice SET provider = 'paytr', document_kind = 'cart',
+            "CREATE credit_purchase:package SET credits = 100, amount_kurus = 1200, currency = 'TRY',
+                 state = 'paid', transaction = 'refundable';
+             CREATE payment_transaction:refundable SET provider = 'transfer', document_kind = 'credit',
+                 document_id = 'package', state = 'done', amount_kurus = 1200, currency = 'TRY', link = 'paid-package';
+             CREATE payment_transaction:twice SET provider = 'paytr', document_kind = 'cart',
                  document_id = 'cart-1', amount_kurus = 1200, currency = 'TRY', link = 'taken-twice';
              CREATE type::record('payment_try', '01TAKENTWICE') SET payment = payment_transaction:twice,
                  state = 'paid', unplaced = 'payment.paytr_paid_twice'",
@@ -2250,6 +2254,7 @@ async fn walk_every_field_of_every_form() {
         "qms.risk" => qms_risk.clone(),
         "qms.objective" => qms_objective.clone(),
         "qms.survey" => qms_survey.clone(),
+        "payment.return_payment" => "refundable".to_string(),
         "invoice.payment" => payment.clone(),
         "bank.account" | "bank.cheque_book" => bank_account.clone(),
         "bank.line" => bank_line.clone(),
@@ -3620,10 +3625,18 @@ async fn walk_every_field_of_every_form() {
                 fields.retain(|(name, _)| name != "serials");
             }
             context.extend(fields.iter().cloned());
+            // Setting up the forms can outlast the owner's recent sign-in.
+            let fresh;
+            let signer = if xlarge_platform::identity::needs_step_up(submit) {
+                fresh = server.owner().await;
+                &fresh
+            } else {
+                &owner
+            };
             let (status, saved) = server
             .post(
                 serde_json::json!({ "surfaceId": opened, "action": submit, "context": context }),
-                Some(&owner),
+                Some(signer),
             )
             .await;
             assert_eq!(status, 200, "{surface}: {saved}");
@@ -3634,6 +3647,17 @@ async fn walk_every_field_of_every_form() {
             // The chosen activity returns its real id and the new version.
             // Removals return the remaining week or an acknowledgement.
             match submit {
+                "payment.refund" => {
+                    assert_eq!(saved["id"], context["id"]);
+                    assert_eq!(context["amount"], "1");
+                    assert_eq!(saved["refundedKurus"], 100);
+                    assert_eq!(context["seenUsage"], "spent");
+                    assert_eq!(context["choice"], "keep");
+                    assert_eq!(saved["takenBack"], false);
+                    assert_eq!(saved["state"], "partly_refunded");
+                    forms += 1;
+                    continue;
+                }
                 "crm.done_activity" => {
                     let (id, version) = context["id"]
                         .as_str()
