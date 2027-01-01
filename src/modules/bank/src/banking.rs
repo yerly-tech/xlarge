@@ -763,6 +763,11 @@ pub async fn undo(ctx: &Ctx, at: At) -> Result<Line> {
         }
         open_again(ctx, &found, None).await?;
     }
+    if found.direction == "in"
+        && let Some(invoice) = &found.invoice
+    {
+        xlarge_module_invoice::published::refresh_paid_advance(ctx, invoice).await;
+    }
     line(handle, &found.id).await
 }
 

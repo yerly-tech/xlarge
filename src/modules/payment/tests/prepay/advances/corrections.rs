@@ -83,7 +83,7 @@ async fn matched_replacement_counts_once() -> Result<()> {
         },
     )
     .await?;
-    banking::confirm(
+    let matched = banking::confirm(
         &a.ctx,
         bank::Matching {
             id: line.id,
@@ -92,7 +92,26 @@ async fn matched_replacement_counts_once() -> Result<()> {
         },
     )
     .await?;
-    a.draft_with("12.00").await
+    a.draft_with("12.00").await?;
+    let request = engine::take_order(&a.ctx, &a.order, 3600, "TRY").await?;
+    assert_eq!(request.amount_kurus, 1200);
+    banking::undo(
+        &a.ctx,
+        bank::At {
+            id: matched.id,
+            version: matched.version,
+        },
+    )
+    .await?;
+    let amounts: Vec<i64> = a
+        .ctx
+        .handle()
+        .conn()
+        .query("SELECT VALUE amount_kurus FROM payment_transaction WHERE state='pending'")
+        .await?
+        .take(0)?;
+    assert_eq!(amounts, [3600]);
+    Ok(())
 }
 
 #[tokio::test]
@@ -177,5 +196,25 @@ async fn cancelled_void_leaves_review() -> Result<()> {
     let a = corrected().await?;
     a.cancel_order().await?;
     assert!(engine::look_at(&a.ctx).await?.is_empty());
+    Ok(())
+}
+#[tokio::test]
+async fn void_top_up_replaces_the_open_request() -> Result<()> {
+    wire_refresh();
+    let a = booked_part().await?;
+    a.transfers().await?;
+    engine::refund(&a.ctx, &a.id, 600).await?;
+    let extra = a.manual("6").await?;
+    let request = engine::take_order(&a.ctx, &a.order, 3600, "TRY").await?;
+    assert_eq!(request.amount_kurus, 1200);
+    a.void(extra).await?;
+    let amounts: Vec<i64> = a
+        .ctx
+        .handle()
+        .conn()
+        .query("SELECT VALUE amount_kurus FROM payment_transaction WHERE state='pending'")
+        .await?
+        .take(0)?;
+    assert_eq!(amounts, [1800]);
     Ok(())
 }

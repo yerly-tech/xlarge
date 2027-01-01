@@ -205,7 +205,9 @@ pub async fn void_payment(ctx: &Ctx, input: Voiding) -> Result<Payment> {
         .bind("xl_companies", companies)
         .run()
         .await?;
-    payment(handle, &id).await
+    let voided = payment(handle, &id).await?;
+    crate::down::refresh_paid_advance(ctx, &voided.invoice).await;
+    Ok(voided)
 }
 
 /// The payment voided and its invoice's version moved, read as
