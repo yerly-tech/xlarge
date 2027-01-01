@@ -13,7 +13,7 @@ lead or a deal.
 | Group | commercial |
 | Depends on | partners, products, tax, currency |
 | Uses | lab_methods, where the workspace has it (spec 081) |
-| Schema version | 22 |
+| Schema version | 27 |
 
 ## The rules the database keeps
 

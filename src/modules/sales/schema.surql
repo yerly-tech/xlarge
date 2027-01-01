@@ -1,3 +1,6 @@
+-- sales, schema version 27: confirmation saves and freezes the requested
+-- advance in minor units. Existing orders keep their recorded values.
+--
 -- sales, schema version 24: a draft line edit and automatic confirmation
 -- contend on the same order. Installing the event changes no existing rows.
 --

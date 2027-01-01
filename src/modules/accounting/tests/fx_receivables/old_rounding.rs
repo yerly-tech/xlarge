@@ -917,7 +917,7 @@ async fn upgraded_from(older: i64, without: &str) -> Result<()> {
             applied
         );
         let version = xlarge_platform::schema::current_version(&world.handle, "invoice").await?;
-        assert_eq!(version, Some(43));
+        assert_eq!(version, Some(44));
         let mut fields = conn
             .query(
                 "RETURN object::keys((INFO FOR TABLE invoice).fields);
