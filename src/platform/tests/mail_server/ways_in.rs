@@ -350,10 +350,12 @@ fn every_change() -> Vec<(Role, Change)> {
 #[test]
 fn every_way_in_is_held_or_lost_as_the_document_says() {
     deep(|| async {
-        let ready = ready().await?;
-        let registry = ends::with_connectors(&ready).await?;
         let mut wrong = Vec::new();
         for (n, (was, change)) in every_change().into_iter().enumerate() {
+            // Each direct or approved change needs a fresh sign-in. The whole
+            // matrix can outlive the owner's proof on a slow machine.
+            let ready = ready().await?;
+            let registry = ends::with_connectors(&ready).await?;
             let column = kind_of(was, change) as usize;
             for (way, holder, held) in after(&ready, &registry, was, change, n).await? {
                 let row = TABLE.iter().find(|row| row.0 == way && row.1 == holder);
