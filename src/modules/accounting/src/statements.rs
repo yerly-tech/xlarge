@@ -500,10 +500,32 @@ fn accumulate<'a>(totals: &mut Totals<'a>, entry: &'a Entry, names: &BTreeMap<St
     }
 }
 
+/// An as-of sheet can fall between parts of one opening. Look only for
+/// another part, never bringing later amounts into the report.
+async fn opening_continues(handle: &Handle, entry: &Entry, at: &str) -> Result<bool> {
+    let mut response = handle
+        .company_read()
+        .conn()
+        .query(
+            "SELECT VALUE number FROM journal_entry
+         WHERE (company ?? company:the) = type::record('company', $company)
+           AND (ledger ?? 'VUK') = $ledger AND period = $month AND day > $at
+           AND year_end = 'opening' AND reverses = NONE LIMIT 1",
+        )
+        .bind(("company", entry.company.clone()))
+        .bind(("ledger", entry.ledger.as_str()))
+        .bind(("month", entry.period.clone()))
+        .bind(("at", at.to_owned()))
+        .await?;
+    let later: Vec<String> = response.take(0)?;
+    Ok(!later.is_empty())
+}
+
 /// Walk the included postings in day order once, stopping before each
 /// carry date. Reversed carries no longer make a claim about the balances.
 async fn differences(
     ctx: &Ctx,
+    at: &str,
     included: &[Entry],
     excluded: &[Entry],
     years: &BTreeMap<&str, String>,
@@ -576,6 +598,9 @@ async fn differences(
             })
             .collect();
         if !parts.is_empty() {
+            if day == &at[..7] && opening_continues(ctx.handle(), group[0], at).await? {
+                continue;
+            }
             // The company comes only from a carry in this reader's ledger scope.
             let company_name = if several {
                 Some(
@@ -676,7 +701,7 @@ pub async fn balance_sheet(ctx: &Ctx, at: At) -> Result<BalanceSheet> {
             slot.insert(year_start(&day, &month)?);
         }
     }
-    let differences = differences(ctx, &entries, &excluded, &years, &names).await?;
+    let differences = differences(ctx, &day, &entries, &excluded, &years, &names).await?;
     let mut prior_result: Decimal = entries
         .iter()
         .filter(|e| e.day < years[e.company.as_str()])
