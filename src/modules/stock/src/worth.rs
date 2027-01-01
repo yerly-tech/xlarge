@@ -121,6 +121,9 @@ fn added_after(last: &Last, added: &[Added], product: &str, company: &str) -> De
 
 #[derive(Debug, Deserialize, SurrealValue)]
 struct Layer {
+    movement_day: String,
+    entered: String,
+    on_hand_qty: Decimal,
     product: String,
     company: String,
     qty: Decimal,
@@ -164,18 +167,16 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
                  WHERE ((moved_on IS NOT NONE AND moved_on <= $day) OR (moved_on IS NONE AND at < type::datetime($day_end)))
                    {READ_AND}
                  GROUP BY product, company {timeout};
-             LET $internal = (SELECT VALUE id FROM stock_location WHERE kind = 'internal' {timeout});
-             -- The layers FIFO keeps: every priced line onto a shelf, newest
-             -- first, up to that day.
+             -- A charge is shared by the units still there on its day.
+             -- Keep departures too so we know how many units that was.
              SELECT record::id(product) AS product,
                     record::id(company ?? type::record('company', 'the')) AS company,
-                    qty, <decimal>value AS value,
+                    qty, value, on_hand_qty, time::format(at, '%+') AS entered,
                     moved_on ?? time::format(at, '%Y-%m-%d') AS movement_day
-                 FROM stock_move
-                 WHERE location IN $internal AND value != NONE AND qty > 0dec
-                   AND ((moved_on IS NOT NONE AND moved_on <= $day) OR (moved_on IS NONE AND at < type::datetime($day_end)))
+                 FROM stock_move_cost
+                 WHERE ((moved_on IS NOT NONE AND moved_on <= $day) OR (moved_on IS NONE AND at < type::datetime($day_end)))
                    {READ_AND}
-                 ORDER BY movement_day DESC, at DESC, id DESC {timeout};
+                 ORDER BY movement_day DESC, at DESC, move DESC {timeout};
              -- What suppliers' bills added to the goods on the shelf, or took
              -- off them, on the days the books put it on 153.
              SELECT record::id(product) AS product,
@@ -197,8 +198,8 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
         .into_iter()
         .map(|line| ((line.product, line.company), line.last))
         .collect();
-    let layers: Vec<Layer> = response.take(3).map_err(AppError::from)?;
-    let mut added: Vec<Added> = response.take(4).map_err(AppError::from)?;
+    let layers: Vec<Layer> = response.take(2).map_err(AppError::from)?;
+    let mut added: Vec<Added> = response.take(3).map_err(AppError::from)?;
     // A landed line has no company of its own. The editor connection can name
     // the document's company; the predicate is the wall. A company session is
     // not granted that graph, and a missing parent must not read as
@@ -273,8 +274,9 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
                 Some(Worth {
                     // A cheaper bill can take off more than the newest layers
                     // alone are worth; goods on a shelf are never below nought.
-                    fifo: (fifo(own, &row.product, &row.company, last.on_hand_qty) + extra)
-                        .max(Decimal::ZERO),
+                    fifo: (fifo(own, &row.product, &row.company, last.on_hand_qty)
+                        + fifo_charges(own, own_added, last.on_hand_qty))
+                    .max(Decimal::ZERO),
                     product: row.product,
                     company: row.company,
                     sku: row.sku.unwrap_or_default(),
@@ -306,16 +308,40 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
     .map_err(|_| AppError::internal("stock.value_task_failed"))
 }
 
+/// FIFO consumes older units first. Of the units held when freight or
+/// a bill was recorded, only those behind all newer arrivals remain.
+fn fifo_charges(layers: &[Layer], charges: &[Added], qty: Decimal) -> Decimal {
+    charges
+        .iter()
+        .map(|charge| {
+            let mut left = qty;
+            for layer in layers {
+                if (&layer.movement_day, &layer.entered) <= (&charge.day, &charge.posted_at) {
+                    return if layer.on_hand_qty > Decimal::ZERO {
+                        charge.value * left.min(layer.on_hand_qty) / layer.on_hand_qty
+                    } else {
+                        Decimal::ZERO
+                    };
+                }
+                left -= layer.qty.max(Decimal::ZERO);
+                if left <= Decimal::ZERO {
+                    break;
+                }
+            }
+            Decimal::ZERO
+        })
+        .sum()
+}
+
 /// What `qty` on hand is worth first in, first out: the newest priced layers
 /// cover it, since the oldest went first. Stock no layer covers counts at
 /// nothing, as it does at the average.
 fn fifo(layers: &[Layer], product: &str, company: &str, qty: Decimal) -> Decimal {
     let mut left = qty;
     let mut worth = Decimal::ZERO;
-    for layer in layers
-        .iter()
-        .filter(|layer| layer.product == product && layer.company == company)
-    {
+    for layer in layers.iter().filter(|layer| {
+        layer.qty > Decimal::ZERO && layer.product == product && layer.company == company
+    }) {
         if left <= Decimal::ZERO {
             break;
         }
@@ -402,24 +428,36 @@ mod tests {
     fn fifo_keeps_the_newest_layers() {
         let layers = vec![
             Layer {
+                entered: String::new(),
+                movement_day: String::new(),
+                on_hand_qty: Decimal::ZERO,
                 product: "p".into(),
                 company: "a".into(),
                 qty: d("10"),
                 value: d("30"),
             },
             Layer {
+                entered: String::new(),
+                movement_day: String::new(),
+                on_hand_qty: Decimal::ZERO,
                 product: "p".into(),
                 company: "a".into(),
                 qty: d("10"),
                 value: d("20"),
             },
             Layer {
+                entered: String::new(),
+                movement_day: String::new(),
+                on_hand_qty: Decimal::ZERO,
                 product: "q".into(),
                 company: "a".into(),
                 qty: d("5"),
                 value: d("500"),
             },
             Layer {
+                entered: String::new(),
+                movement_day: String::new(),
+                on_hand_qty: Decimal::ZERO,
                 product: "p".into(),
                 company: "b".into(),
                 qty: d("10"),

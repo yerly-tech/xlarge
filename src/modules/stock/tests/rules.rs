@@ -4249,3 +4249,143 @@ async fn goods_day_bill_difference_is_applied_once_during_replay() -> Result<()>
     }
     Ok(())
 }
+
+/// Compare money paid with the two valuations and the actual signed postings.
+pub(super) async fn conserved(
+    handle: &Handle,
+    day: &str,
+    paid: i64,
+    fifo_out: i64,
+    used: i64,
+) -> Result<()> {
+    let rows =
+        xlarge_module_stock::worth::on_day(handle, day.parse().expect("fixed day"), "UTC").await?;
+    let amounts: Vec<String> = handle
+        .conn()
+        .query(
+            "SELECT VALUE payload.amount FROM _outbox WHERE name = 'books.entry_due'
+         AND (payload.company ?? 'the') = 'the' AND payload.day <= $day
+         AND payload.kind IN ['stock.scrap', 'delivery.cost']",
+        )
+        .bind(("day", day.to_owned()))
+        .await
+        .map_err(AppError::from)?
+        .take(0)
+        .map_err(AppError::from)?;
+    let booked: rust_decimal::Decimal = amounts
+        .iter()
+        .map(|s| s.parse::<rust_decimal::Decimal>().expect("money"))
+        .sum();
+    let paid = rust_decimal::Decimal::from(paid);
+    assert_eq!(
+        paid,
+        rows.iter().map(|r| r.value).sum::<rust_decimal::Decimal>()
+            + booked
+            + rust_decimal::Decimal::from(used)
+    );
+    assert_eq!(
+        paid,
+        rows.iter().map(|r| r.fifo).sum::<rust_decimal::Decimal>()
+            + rust_decimal::Decimal::from(fifo_out)
+    );
+    Ok(())
+}
+
+async fn priced(handle: &Handle, who: &str, day: &str, value: i64) -> Result<()> {
+    let mut receipt = moving("ACID-1", "SUPPLIER", "STOCK", "10");
+    receipt.value = Some(value.into());
+    actions::move_stock(handle, who, "receipt", receipt, day).await?;
+    Ok(())
+}
+
+async fn bill_charge(handle: &Handle, who: &str, day: &str) -> Result<()> {
+    use xlarge_module_stock::value_share::{BilledDifference, BilledReceipt, billed};
+    let shares = billed(
+        handle,
+        who,
+        &BilledDifference {
+            bill: "B".into(),
+            reference: "B".into(),
+            company: "the".into(),
+            day: day.into(),
+            difference: 20.into(),
+            places: 2,
+            receipts: vec![BilledReceipt {
+                document: "R".into(),
+                product: product(handle).await?,
+                variant: None,
+                place: "STOCK".into(),
+                qty: 10.into(),
+                value: 100.into(),
+            }],
+        },
+    )?;
+    let mut write = handle.guarded(shares.statement);
+    for (key, value) in shares.binds {
+        write = write.bind(key, value);
+    }
+    write.run().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_closed_charge_is_in_the_opening_balance() -> Result<()> {
+    let (_db, h, who) = ready().await?;
+    priced(&h, &who, "2026-11-20", 100).await?;
+    bill_charge(&h, &who, "2026-11-25").await?;
+    h.guarded("CREATE type::record('fiscal_period', '2026-11') SET state = 'closed';")
+        .run()
+        .await?;
+    actions::move_stock(
+        &h,
+        &who,
+        "scrap",
+        moving("ACID-1", "STOCK", "SCRAP", "4"),
+        "2026-12-15",
+    )
+    .await?;
+    priced(&h, &who, "2026-12-10", 120).await?;
+    conserved(&h, "2026-11-30", 120, 0, 0).await?;
+    conserved(&h, "2026-12-15", 240, 48, 0).await
+}
+
+async fn till_sale(h: &Handle, who: &str, day: &str) -> Result<()> {
+    use xlarge_module_stock::published::{Selling, sale_moves};
+    h.guarded("CREATE stock_location:customer SET kind='customer',issues_to_work=true,code='CUSTOMER',name='Counter';")
+        .run()
+        .await?;
+    let sale = Selling {
+        sku: "ACID-1".into(),
+        lot: None,
+        shelf: "STOCK".into(),
+        qty: 3.into(),
+        reference: "T1".into(),
+    };
+    sale_moves(h, who, vec![sale], day)
+        .await?
+        .append_to(h.guarded("LET $counter = true"))
+        .run()
+        .await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn goods_day_closed_charge_before_till() -> Result<()> {
+    let (_db, h, who) = ready().await?;
+    priced(&h, &who, "2026-11-20", 100).await?;
+    bill_charge(&h, &who, "2026-11-25").await?;
+    h.guarded("CREATE type::record('fiscal_period', '2026-11') SET state = 'closed';")
+        .run()
+        .await?;
+    actions::move_stock(
+        &h,
+        &who,
+        "scrap",
+        moving("ACID-1", "STOCK", "SCRAP", "4"),
+        "2026-12-15",
+    )
+    .await?;
+    till_sale(&h, &who, "2026-12-10").await?;
+    conserved(&h, "2026-12-10", 120, 36, 0).await?;
+    conserved(&h, "2026-12-15", 120, 84, 0).await
+}

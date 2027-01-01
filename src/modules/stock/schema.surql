@@ -847,7 +847,9 @@ DEFINE EVENT OVERWRITE stock_move_costs ON TABLE stock_move
                 .map(|$item| $item[3]);
         } ELSE [$new] END;
         FOR $m IN $ordered {
-            IF $replay AND fn::books_closed($m.moved_on) {
+            -- Earlier charges complete the opening balance. Only the
+            -- inserted day and the suffix it changes must be open.
+            IF $replay AND $m.moved_on >= $new.moved_on AND fn::books_closed($m.moved_on) {
                 THROW '{"code":"stock.closed_movement_day","field":"movedOn"}'
             };
             IF $m.added != NONE {
