@@ -303,3 +303,4 @@
 "payment.action.apply_late" = "Apply to order"
 "payment.advance_paid" = "This order is already paid or confirmed. Review the payment before returning it."
 "audit.action.payment.apply_late" = "Late payment applied"
+"payment.advance_check" = "The invoice also shows {amount} {currency}. Check whether this is the same payment. Only the payment counts until you review the receipt. If the advance is covered, confirm the order."

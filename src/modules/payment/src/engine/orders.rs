@@ -26,51 +26,50 @@ pub(super) const LINKED: &str =
     "document_kind='order' AND document_id=$advance_id AND invoice_payment!=NONE
     AND (company ?? company:the)=type::record('company',$advance_company)";
 
-pub(super) async fn received(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Result<i64> {
-    Ok(receipts(ctx, head, current).await?.0)
+use xlarge_module_invoice::published::{ADVANCE_BILLS, ADVANCE_RECEIPTS};
+
+/// Once a part has a receipt, only its live balance counts. Before that,
+/// keep the part and show any competing receipt on its bill separately.
+pub(super) const PARTS: &str = "record::id(id) AS key, invoice_payment AS receipt,
+    amount_kurus - refunded_kurus AS amount, created_at, test ?? false AS test";
+pub(super) const UNWRITTEN: &str = "LET $unwritten = array::filter($parts, |$p| $p.receipt = NONE)";
+pub(super) const BALANCE: &str = "
+    LET $collected = array::filter($live, |$r| !$r.uncertain);
+    LET $uncertain = math::sum(array::filter($live, |$r| $r.uncertain).amount);
+    LET $total = math::sum($unwritten.amount) + math::sum($collected.amount)";
+
+#[derive(Deserialize, SurrealValue)]
+pub(super) struct Balance {
+    pub total: i64,
+    pub uncertain: i64,
+    payment: Option<String>,
 }
 
-async fn receipts(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Result<(i64, Option<String>)> {
+pub(super) async fn received(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Result<i64> {
+    Ok(receipts(ctx, head, current).await?.total)
+}
+
+pub(super) async fn receipts(ctx: &Ctx, head: &OrderPrepay, current: &str) -> Result<Balance> {
     let (open, companies) = super::bound(ctx.handle());
-    #[derive(Deserialize, SurrealValue)]
-    struct Part {
-        id: String,
-        amount: i64,
-        provider: String,
-    }
-    let mut response = ctx
-        .handle()
-        .company_read()
-        .conn()
-        .query(format!(
-            "SELECT record::id(id) AS id, amount_kurus - refunded_kurus AS amount, provider
-             FROM payment_transaction WHERE {KEPT} {READ_AND};
-             SELECT VALUE invoice_payment FROM payment_transaction WHERE {LINKED} {READ_AND}"
-        ))
+    // Like settled(), use the scoped editor lookup for provider returns.
+    let mut response = ctx.handle().conn().query(format!(
+        "LET $parts = (SELECT {PARTS} FROM payment_transaction WHERE {KEPT} {READ_AND});
+         LET $linked = (SELECT VALUE invoice_payment FROM payment_transaction WHERE {LINKED} {READ_AND});
+         LET $advance_bills = ({ADVANCE_BILLS} {READ_AND});
+         {UNWRITTEN}; {ADVANCE_RECEIPTS}; {BALANCE};
+         RETURN {{ total: $total, uncertain: $uncertain, payment: $parts[0].key }}"
+    ))
         .bind(("advance_id", head.id.clone()))
         .bind(("advance_company", head.company.clone()))
         .bind(("advance_currency", head.currency.clone()))
+        .bind(("factor",10i64.saturating_pow(head.places)))
         .bind(("prepayment", current.to_owned()))
         .bind(("xl_open", open))
         .bind(("xl_companies", companies))
-        .await?;
-    let parts: Vec<Part> = response.take(0)?;
-    let linked: Vec<String> = response.take(1)?;
-    let mut receipt = None;
-    let mut total =
-        xlarge_module_invoice::published::advance_collections(ctx.handle(), head, linked).await?;
-    for part in parts {
-        // The company session cannot read provider returns. Check that part
-        // through the same scoped lookup as delivery before counting it.
-        if part.provider == "paytr" && settled(ctx.handle(), &part.id).await?.provider_returned {
-            continue;
-        }
-        receipt = Some(part.id);
-        total = total
-            .checked_add(part.amount)
-            .ok_or_else(|| AppError::new("sales.amount_too_large"))?;
-    }
-    Ok((total, receipt))
+        .await?.check()?;
+    response
+        .take::<Option<Balance>>(response.num_statements() - 1)?
+        .ok_or_else(|| AppError::new("payment.stale"))
 }
 
 pub(super) async fn reconsider(ctx: &Ctx, id: &str) -> Result<()> {
@@ -87,7 +86,7 @@ pub(super) async fn reconsider(ctx: &Ctx, id: &str) -> Result<()> {
         other => other?,
     };
     if head.state == "draft" && head.advance_minor.is_some_and(|n| n > 0) {
-        super::confirm_advance(ctx, &head, "").await?;
+        super::confirm_advance(ctx, &head, "", false).await?;
     }
     Ok(())
 }
@@ -112,6 +111,26 @@ pub(super) fn progress(ctx: &Ctx, head: &OrderPrepay, paid: i64) -> String {
     )
 }
 
+impl Balance {
+    pub(super) fn summary(&self, ctx: &Ctx, head: &OrderPrepay) -> String {
+        let mut summary = progress(ctx, head, self.total);
+        if self.uncertain > 0 && ctx.principal().portal.is_none() {
+            let warning = xlarge_platform::i18n::say_from(
+                crate::dictionary,
+                ctx.language(),
+                "payment.advance_check",
+                &[
+                    ("amount", &money_of(self.uncertain, head.places).to_string()),
+                    ("currency", &head.currency),
+                ],
+            );
+            summary.push_str(" · ");
+            summary.push_str(&warning);
+        }
+        summary
+    }
+}
+
 /// Payment instructions remain on the order while its advance is due.
 pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>> {
     let head = xlarge_module_sales::published::order_prepay(ctx.handle(), order).await?;
@@ -123,12 +142,13 @@ pub async fn order_instructions(ctx: &Ctx, order: &str) -> Result<Option<String>
     {
         return Ok(None);
     }
-    let paid = received(ctx, &head, "").await?;
+    let balance = receipts(ctx, &head, "").await?;
+    let paid = balance.total;
     let text = remaining_instructions(ctx, order, &head, paid).await?;
     if paid == 0 || head.advance_minor.is_none() {
         return Ok(text);
     }
-    let summary = progress(ctx, &head, paid);
+    let summary = balance.summary(ctx, &head);
     Ok(Some(match text {
         Some(text) => format!("{summary} · {text}"),
         None => summary,
@@ -310,10 +330,19 @@ async fn take_order_inner(
     let mut replacing = None;
     let amount_kurus = head.advance_minor.unwrap_or(amount_kurus);
     let amount_kurus = if head.advance_minor.is_some() && head.state == "draft" {
-        let (paid, receipt) = receipts(ctx, &head, "").await?;
+        let Balance {
+            total: paid,
+            payment: receipt,
+            ..
+        } = receipts(ctx, &head, "").await?;
         if covered(amount_kurus, paid) {
             let id = receipt.ok_or_else(|| AppError::new("payment.stale"))?;
-            super::confirm_advance(ctx, &head, "").await?;
+            let seller = !ctx.principal().is_system()
+                && ctx.principal().portal.is_none()
+                && key.is_none_or(|value| {
+                    value == ctx.handle().keyed_digest("sales.order-prepayment", order)
+                });
+            super::confirm_advance(ctx, &head, "", seller).await?;
             return super::load(ctx.handle(), &id).await;
         }
         amount_kurus - paid

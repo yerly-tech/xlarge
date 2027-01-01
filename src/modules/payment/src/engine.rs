@@ -1301,7 +1301,7 @@ async fn settle_the_order(ctx: &Ctx, row: &Settled) -> Result<String> {
     let order =
         xlarge_module_sales::published::order_prepay(ctx.handle(), &row.document_id).await?;
     if order.state == "draft" && order.currency == row.currency {
-        confirm_advance(ctx, &order, &row.id).await?;
+        confirm_advance(ctx, &order, &row.id, false).await?;
     }
     Ok(invoice)
 }
@@ -1311,26 +1311,31 @@ async fn confirm_advance(
     ctx: &Ctx,
     order: &xlarge_module_sales::published::OrderPrepay,
     current: &str,
+    seller_confirmed: bool,
 ) -> Result<()> {
+    use orders::{BALANCE, KEPT, LINKED, PARTS, UNWRITTEN};
+    use xlarge_module_invoice::published::{ADVANCE_BILLS, ADVANCE_RECEIPTS};
     let asked = order.advance_minor.unwrap_or(0);
-    if asked > 0 && !orders::covered(asked, orders::received(ctx, order, current).await?) {
-        return Ok(());
+    if asked > 0 {
+        let balance = orders::receipts(ctx, order, current).await?;
+        if !orders::covered(asked, balance.total) || (balance.uncertain > 0 && !seller_confirmed) {
+            return Ok(());
+        }
     }
     let confirmed =
         xlarge_module_sales::published::settle_priced_prepayment(ctx, &order.id,order.version, |write| {
-            // For a new advance only the receipt clears the refusal.
-            // A concurrent refund or manual decision writes this same row.
+            // Lock the contributing payments and bills against concurrent
+            // refunds and voids, and recompute inside the order write.
             let write=write.and(format!(
-                "LET $linked=(SELECT VALUE invoice_payment FROM payment_transaction WHERE {} {READ_AND})",
-                orders::LINKED
+                "LET $parts = (UPDATE payment_transaction SET version+=1 WHERE {KEPT} {READ_AND} RETURN {PARTS});
+                 LET $linked = (SELECT VALUE invoice_payment FROM payment_transaction WHERE {LINKED} {READ_AND});
+                 LET $advance_bills = ({ADVANCE_BILLS} {READ_AND});
+                 {UNWRITTEN}; {ADVANCE_RECEIPTS}; {BALANCE}"
             ));
             xlarge_module_invoice::published::guard_advance_collections(write)
                 .and(format!(
                     "IF $asked > 0 {{
-                    LET $parts = (UPDATE payment_transaction SET version += 1
-                        WHERE {} {READ_AND} RETURN VALUE amount_kurus - refunded_kurus);
-                    LET $total=math::sum($parts) + math::sum($topups.held) * $factor;
-                    IF $total <= 0 OR $total < $asked - 1 {{
+                    IF $total <= 0 OR $total < $asked - 1 OR ($uncertain > 0 AND !$seller_confirmed) {{
                         THROW '{{\"code\":\"payment.stale\"}}'
                     }}
                  }};
@@ -1346,8 +1351,8 @@ async fn confirm_advance(
              IF array::len($recorded) = 0 {{
                  THROW '{{\"code\":\"payment.cannot_move\",\"field\":\"state\"}}'
              }} }}",
-                    orders::KEPT
                 ))
+                .bind("seller_confirmed",seller_confirmed)
                 .bind("advance_id", &order.id)
                 .bind("advance_currency", &order.currency)
                 .bind("advance_company", &order.company)

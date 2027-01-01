@@ -46,13 +46,28 @@ fn trial() -> Draft {
 /// Begins the order payment and does not collect it, so the order stays a draft.
 struct BeginOnly;
 
+// Sales stores one port for the process. Each current-thread test chooses
+// whether its own order edits should refresh a request.
+thread_local! {
+    static REFRESH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn wire_refresh() {
+    xlarge_module_sales::prepay::wire(&BEGIN);
+    REFRESH.set(true);
+}
+
 impl xlarge_module_sales::prepay::Take for BeginOnly {
     fn refresh<'a>(
         &'a self,
         ctx: &'a Ctx,
         order: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<()>> + Send + 'a>> {
-        Box::pin(engine::refresh_order(ctx, order))
+        if REFRESH.get() {
+            Box::pin(engine::refresh_order(ctx, order))
+        } else {
+            Box::pin(async { Ok(()) })
+        }
     }
 
     fn take<'a>(

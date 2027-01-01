@@ -1,0 +1,1 @@
+- Voiding or replacing an advance receipt updates the balance. When a receipt may duplicate a payment awaiting booking, the order waits for the seller to check both amounts.

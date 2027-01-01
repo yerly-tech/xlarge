@@ -1077,7 +1077,7 @@ async fn an_invoice_top_up_completes_the_advance_once() -> Result<()> {
             .run()
             .await?;
         if manual {
-            xlarge_module_sales::prepay::wire(&BEGIN);
+            wire_refresh();
             a.manual("6").await?;
         } else {
             a.ctx.handle().guarded("CREATE payment_transaction:extra SET provider='transfer',document_kind='invoice',document_id=$bill,link='extra',amount_kurus=600,currency='TRY'")
@@ -1096,3 +1096,5 @@ async fn an_invoice_top_up_completes_the_advance_once() -> Result<()> {
     }
     Ok(())
 }
+
+mod corrections;
