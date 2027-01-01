@@ -23,3 +23,5 @@ Some work waits for somebody else's yes: an order above an amount, a stocktake d
 - From which amount a yes is needed is set by the owner on **Approval tiers**. A tier may also name any write of the build as its subject, and take its first step from a **rule table**.
 - Every approval and rejection stays in the audit log with who decided it.
 - Stock given out can wait for a yes too: on **Approval tiers**, give **Stock given out** a tier from the quantity that needs one. Below it, and with no tier, stock goes out at once.
+
+My requests lists work you requested or set in motion. Completed requests stay on the list for 30 days. You can also open the list from an import while rows need approval.

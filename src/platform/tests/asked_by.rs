@@ -2666,3 +2666,58 @@ async fn loading_ones_own_import_is_a_direct_request() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn my_requests_include_triggers_and_recent_outcomes() -> Result<()> {
+    let world = gated(&[]).await?;
+    let who = world.as_("operator").await?;
+    let other = world.as_("manager").await?;
+    let direct = adjusts(who.clone(), thing("mine")).await?;
+    let automatic = adjusts(who.as_script("receipt", vec![]), thing("auto")).await?;
+    let mine = async || call(&world, &who, "approvals.mine", json!({})).await;
+    let first = mine().await?;
+    assert_eq!(first["rows"].as_array().expect("requests").len(), 2);
+    assert_eq!(first["rows"][0]["request"], automatic["request"]);
+    assert_eq!(first["rows"][0]["needsRole"], "manager");
+    assert_eq!(
+        call(&world, &other, "approvals.mine", json!({})).await?["rows"],
+        json!([])
+    );
+    let card = call(
+        &world,
+        &who,
+        "approvals.request",
+        json!({"id":first["rows"][0]["id"]}),
+    )
+    .await?;
+    assert_eq!(card["canWithdraw"], true);
+    call(
+        &world,
+        &who,
+        "approvals.decide",
+        json!({"step":card["id"],"decision":"rejected"}),
+    )
+    .await?;
+    let page = mine().await?;
+    assert_eq!(page["rows"][0]["request"], direct["request"]);
+    assert_eq!(page["rows"][1]["state"], "withdrawn");
+    let closed = call(
+        &world,
+        &who,
+        "approvals.request",
+        json!({"id":automatic["request"]}),
+    )
+    .await?;
+    assert_eq!(closed["canWithdraw"], false);
+    assert!(
+        call(
+            &world,
+            &other,
+            "approvals.request",
+            json!({"id":automatic["request"]})
+        )
+        .await
+        .is_err()
+    );
+    Ok(())
+}

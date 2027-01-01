@@ -23,3 +23,5 @@ Manche Arbeit wartet auf das Ja eines anderen: ein Auftrag über einem Betrag, e
 - Ab welchem Betrag eine Freigabe nötig ist, legt der Inhaber unter **Freigabestufen** fest. Eine Stufe kann auch jede Schreibaktion des Builds als Gegenstand nennen und ihren ersten Schritt aus einer **Regeltabelle** lesen.
 - Jede Freigabe und Ablehnung bleibt mit der entscheidenden Person im Prüfprotokoll.
 - Auch eine Lagerausgabe kann auf ein Ja warten: Geben Sie unter **Freigabestufen** der **Lagerausgabe** eine Stufe ab der Menge, die eines braucht. Darunter und ohne Stufe geht die Ware sofort hinaus.
+
+Unter Meine Anträge finden Sie Ihre eigenen Anträge und die Anträge, die Sie ausgelöst haben. Abgeschlossene Anträge bleiben 30 Tage in der Liste. Solange Zeilen auf Genehmigung warten, erreichen Sie die Liste auch über den Import.

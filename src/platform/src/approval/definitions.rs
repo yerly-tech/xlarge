@@ -86,6 +86,21 @@ pub fn definitions(effects: &'static [EffectDef]) -> Vec<crate::registry::Action
             },
         },
         crate::registry::ActionDef {
+            name: "approvals.mine",
+            permission: "approvals.read",
+            kind: crate::registry::ActionKind::Read,
+            confirm: false,
+            script_safe: false,
+            summary: "Requests I made or triggered, including recent decisions",
+            personal: &[],
+            handler: |ctx, input| {
+                Box::pin(async move {
+                    let page = crate::wire::read(input)?;
+                    crate::page::answer(super::waiting::mine(&ctx, page).await?).await
+                })
+            },
+        },
+        crate::registry::ActionDef {
             name: "approvals.inbox",
             permission: "approvals.read",
             kind: crate::registry::ActionKind::Read,

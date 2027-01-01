@@ -3191,3 +3191,10 @@
 "support.module_name" = "Support"
 "workspace.module_name" = "Arbeitsbereich"
 "identity.permission.configure" = "Konfigurieren"
+
+"approvals.title.mine" = "Meine Anträge"
+"approvals.field.resolved" = "Abgeschlossen am"
+"approvals.state.pending" = "Ausstehend"
+"approvals.state.approved" = "Genehmigt"
+"approvals.state.rejected" = "Abgelehnt"
+"approvals.state.withdrawn" = "Zurückgezogen"

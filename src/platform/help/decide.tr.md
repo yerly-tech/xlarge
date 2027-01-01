@@ -23,3 +23,5 @@ Bazı işler başkasının onayını bekler: bir tutarın üstündeki bir sipari
 - Hangi tutardan sonra onay gerektiğini **Onay kademeleri** ekranında sahip belirler. Bir kademe, derlemenin herhangi bir yazmasını da konu alabilir ve ilk adımını bir **kural tablosu**ndan okuyabilir.
 - Onay ve red kararları denetim günlüğünde kimin verdiğiyle birlikte kalır.
 - Stok çıkışı da bir onayı bekleyebilir: **Onay kademeleri** ekranında **Stok çıkışı**na, onay gereken miktardan başlayan bir kademe verin. Altında ve kademe yokken stok hemen çıkar.
+
+Taleplerim bölümünde kendi taleplerinizi ve yaptığınız işlemlerle başlayan talepleri görebilirsiniz. Sonuçlanan talepler 30 gün boyunca listede kalır. Onay bekleyen satırlar varsa içe aktarma ekranından da bu listeye ulaşabilirsiniz.

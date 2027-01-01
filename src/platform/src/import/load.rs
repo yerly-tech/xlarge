@@ -263,7 +263,8 @@ pub(super) async fn finish(ctx: &Ctx, id: &str) -> Result<Job> {
         .guarded(
             "LET $job = type::record('import_job', $id);
              LET $made = (SELECT VALUE id FROM import_row
-                          WHERE job = $job AND state IN ['done', 'sent', 'unknown']
+                          WHERE job = $job AND (state IN ['done', 'sent']
+                              OR (state = 'unknown' AND !$all_refused))
                           ORDER BY id LIMIT 1);
              UPDATE $job SET file = NONE,
                  companies = IF companies = NONE AND claim != NONE
@@ -273,6 +274,10 @@ pub(super) async fn finish(ctx: &Ctx, id: &str) -> Result<Job> {
              DELETE type::record('import_claim', [$job.action, $job.checksum]);",
         )
         .bind("id", id)
+        .bind(
+            "all_refused",
+            !now.cancelled && now.done + now.awaiting_approval + now.unknown == 0,
+        )
         .attempts(8)
         .run()
         .await?;
@@ -475,7 +480,8 @@ pub async fn cancel(ctx: &Ctx, input: ById) -> Result<Job> {
             // may be arriving as this is decided.
             "LET $job = type::record('import_job', $id);
              LET $made = (SELECT VALUE id FROM import_row
-                          WHERE job = $job AND state IN ['done', 'sent', 'unknown']
+                          WHERE job = $job AND (state IN ['done', 'sent']
+                              OR (state = 'unknown' AND !$all_refused))
                           ORDER BY id LIMIT 1);
              UPDATE $job SET cancelled = true,
                  companies = IF companies = NONE AND claim != NONE

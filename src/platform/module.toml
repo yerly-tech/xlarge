@@ -51,7 +51,7 @@ not_a_tool = [
   "identity.link_ldap_account",
   "calendar.month",
   "approvals.add_policy", "approvals.candidates", "approvals.decide",
-  "approvals.delegations", "approvals.end_delegation", "approvals.inbox", "approvals.request",
+  "approvals.delegations", "approvals.end_delegation", "approvals.inbox", "approvals.mine", "approvals.request",
   "approvals.lend", "approvals.policies", "approvals.policy",
   "approvals.remove_policy", "approvals.subjects", "approvals.update_policy",
   "imports.cancel", "imports.commit", "imports.list", "imports.problems",

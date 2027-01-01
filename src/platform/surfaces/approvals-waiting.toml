@@ -13,6 +13,11 @@ key = "inbox"
 # grows with every stocktake is the whole of it.
 page_size = 50
 
+[[reads]]
+action = "approvals.mine"
+key = "mine"
+page_size = 50
+
 [[components]]
 id = "root"
 type = "Card"
@@ -51,4 +56,47 @@ enum_prefix = "identity.role."
 [[components.columns]]
 field = "requestedAt"
 label = "approvals.field.requested_at"
+format = "datetime"
+
+[[components]]
+id = "own"
+type = "Card"
+parent = "root"
+title = "approvals.title.mine"
+
+[[components]]
+id = "requests"
+type = "Table"
+parent = "own"
+rows = "/mine"
+row_action = "screen:approvals.request"
+
+[[components.columns]]
+field = "subject"
+label = "approvals.field.subject"
+enum_prefix = "approvals.subject."
+
+[[components.columns]]
+field = "label"
+label = "approvals.field.step"
+grow = true
+
+[[components.columns]]
+field = "needsRole"
+label = "approvals.field.needs_role"
+enum_prefix = "identity.role."
+
+[[components.columns]]
+field = "requestedAt"
+label = "approvals.field.requested_at"
+format = "datetime"
+
+[[components.columns]]
+field = "state"
+label = "approvals.field.decision"
+enum_prefix = "approvals.state."
+
+[[components.columns]]
+field = "resolvedAt"
+label = "approvals.field.resolved"
 format = "datetime"

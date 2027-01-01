@@ -96,6 +96,8 @@ pub struct Pending {
     #[serde(skip)]
     requester: bool,
     #[serde(skip)]
+    personal: bool,
+    #[serde(skip)]
     prior: Vec<String>,
     #[serde(skip)]
     on_delivery: bool,
@@ -107,6 +109,8 @@ pub struct Pending {
     legacy: bool,
     #[serde(skip)]
     options: Options,
+    pub state: String,
+    pub resolved_at: Option<chrono::DateTime<chrono::Utc>>,
     pub requested_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -121,6 +125,7 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
      request.action AS action,
      (request.automated != true AND request.on_delivery != true
         AND request.requested_by = type::record('app_user', $person)) AS requester,
+     (type::record('app_user', $person) IN fn::behind(request)) AS personal,
      request.subject AS subject,
      request.about AS about,
      request.amount AS amount,
@@ -134,6 +139,9 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
         ELSE IF request.triggered_by = 'public' THEN 'approvals.visitor' ELSE NONE END AS visitor,
      (request.automated = NONE) AS legacy,
      fn::approval_card(request, id, type::record('app_user', $person), $roster) AS options,
+     IF decision = 'rejected' AND decided_by IN fn::behind(request)
+        THEN 'withdrawn' ELSE request.state END AS state,
+     request.resolved_at AS resolved_at,
      request.created_at AS requested_at";
 
 /// What `WAITING` compares a request's company with: whether the caller sees
@@ -159,12 +167,11 @@ pub(super) fn of_their_companies(handle: &Handle, asked: &Waiting) -> bool {
 /// and `$here` from [`companies_here`].
 ///
 /// The schema selects the current step and checks every remaining role.
-const OPEN: &str = "decision = NONE
-     AND request.state = 'pending'
-     AND ($every = true
+const COMPANY: &str = "($every = true
           OR (record::id(request.company ?? type::record('company', 'the')) IN $mine
               AND (string::starts_with(request.subject, 'action:') = false
-                   OR record::id(request.company ?? type::record('company', 'the')) = $here)))
+                   OR record::id(request.company ?? type::record('company', 'the')) = $here)))";
+const OPEN: &str = "decision = NONE AND request.state = 'pending'
      AND type::record('app_user', $person) IN fn::step_choices(request, id, true, $authority).choices.person";
 
 // Direct requests are counted separately. Their cards use the same
@@ -216,7 +223,7 @@ async fn filtered_page(
     page: &crate::page::Page,
     descriptions: bool,
 ) -> Result<crate::page::Listing<Pending>> {
-    let mut filter = vec![INBOX, OPEN];
+    let mut filter = vec![INBOX, COMPANY, OPEN];
     if page.searched().is_some() {
         // The two searches are disjoint. A match on both a requester and
         // the document should be offered only once.
@@ -264,7 +271,7 @@ pub async fn waiting_for(handle: &Handle, person: &str) -> Result<usize> {
     let mut response = handle
         .conn()
         .query(format!(
-            "RETURN {{ {PREPARE} RETURN count(SELECT id FROM approval_step WHERE {INBOX} AND {OPEN}); }}"
+            "RETURN {{ {PREPARE} RETURN count(SELECT id FROM approval_step WHERE {INBOX} AND {COMPANY} AND {OPEN}); }}"
         ))
         .bind(("every", every))
         .bind(("mine", mine))
@@ -289,7 +296,7 @@ pub async fn inbox(handle: &Handle, person: &str) -> Result<Vec<Pending>> {
         .conn()
         .query(format!(
             "RETURN {{ {PREPARE} RETURN SELECT {PENDING_FIELDS} FROM approval_step
-             WHERE {INBOX} AND {OPEN}
+             WHERE {INBOX} AND {COMPANY} AND {OPEN}
              ORDER BY id ASC; }}"
         ))
         .bind(("every", every))
@@ -313,15 +320,69 @@ pub async fn current_role(handle: &Handle, request: &str) -> Result<Option<Strin
         .map(str::to_owned))
 }
 
-/// A document links by request, an inbox row by step. Never widen the
-/// decision query. The requester may also read their own pending card.
+// Only the last decided step represents a closed request.
+const CLOSED: &str = "request.state IN ['approved', 'rejected']
+    AND request.resolved_at >= time::now() - 30d AND decision != NONE
+    AND id = (SELECT VALUE id FROM approval_step WHERE request = $parent.request
+              AND decision != NONE ORDER BY position DESC LIMIT 1)[0]";
+const MINE: &str = "type::record('app_user', $person) IN fn::behind(request)";
+
+/// Order the open and closed groups separately by the sortable step key.
+/// The cursor records which group the reader reached.
+pub(super) async fn mine(
+    ctx: &crate::context::Ctx,
+    page: crate::page::Page,
+) -> Result<crate::page::Listing<serde_json::Value>> {
+    use crate::page::{Cursor, Listing};
+    let (every, mine, here) = companies_here(ctx.handle());
+    let after = page.cursor.as_deref().map(Cursor::decode).transpose()?;
+    let rows: Vec<Pending> = ctx
+        .handle()
+        .conn()
+        .query(format!(
+        "RETURN {{ {PREPARE} RETURN SELECT {PENDING_FIELDS}, (request.state = 'pending') AS active
+          FROM approval_step WHERE {COMPANY} AND {MINE} AND (
+            (({OPEN}) AND $closed = false AND ($after = '' OR record::id(id) < $after))
+            OR (({CLOSED}) AND ($closed = false OR record::id(id) < $after)))
+          ORDER BY active DESC, id DESC LIMIT $probe; }}"
+    ))
+        .bind(("person", ctx.actor().to_owned()))
+        .bind(("every", every))
+        .bind(("mine", mine))
+        .bind(("here", here))
+        .bind(("probe", page.probe()))
+        .bind((
+            "closed",
+            after
+                .as_ref()
+                .is_some_and(|c| c.sort.as_deref() != Some("pending")),
+        ))
+        .bind(("after", after.map(|c| c.id).unwrap_or_default()))
+        .await?
+        .take(0)?;
+    let listing = Listing::from_probe(rows, &page, |row| Cursor::at(&row.state, &row.id));
+    let mut rows = Vec::new();
+    for row in listing.rows {
+        let mut item = shown(ctx, &row).await?;
+        // Follow the request even if the next signature lands before opening.
+        item["id"] = format!("mine:{}", row.request).into();
+        rows.push(item);
+    }
+    Ok(Listing {
+        rows,
+        next_cursor: listing.next_cursor,
+    })
+}
+
 pub(super) async fn card(ctx: &crate::context::Ctx, id: &str) -> Result<serde_json::Value> {
+    let personal = id.strip_prefix("mine:");
+    let id = personal.unwrap_or(id);
     let handle = ctx.handle();
     let (every, mine, here) = companies_here(handle);
     let rows: Vec<Pending> = handle.conn().query(format!(
         "RETURN {{ {PREPARE} RETURN SELECT {PENDING_FIELDS}, position FROM approval_step
          WHERE (request = type::record('approval_request', $id) OR id = type::record('approval_step', $id))
-         AND {OPEN}
+         AND {COMPANY} AND (({OPEN}) OR (({MINE}) AND ({CLOSED})))
          ORDER BY position LIMIT 1; }}"
     )).bind(("id",id.to_owned())).bind(("person",ctx.principal().user.clone()))
         .bind(("every",every)).bind(("mine",mine)).bind(("here",here)).await?.take(0)?;
@@ -329,8 +390,10 @@ pub(super) async fn card(ctx: &crate::context::Ctx, id: &str) -> Result<serde_js
         .first()
         .ok_or_else(|| AppError::not_found("approvals.no_such_step"))?;
     let mut card = shown(ctx, row).await?;
-    card["canWithdraw"] = row.requester.into();
-    card["canReject"] = (!row.requester).into();
+    let open = row.state == "pending";
+    let withdraw = row.requester || (personal.is_some() && row.personal);
+    card["canWithdraw"] = (open && withdraw).into();
+    card["canReject"] = (open && !withdraw).into();
     Ok(card)
 }
 
@@ -393,6 +456,11 @@ async fn shown(ctx: &crate::context::Ctx, row: &Pending) -> Result<serde_json::V
         format!("{words} · {requested}")
     }
     .into();
+    if row.state != "pending" {
+        answer["canApprove"] = false.into();
+        answer["needsRole"] = serde_json::Value::Null;
+        return Ok(answer);
+    }
     answer["canApprove"] = row.options.allowed.into();
     let note = if let Some(role) = &row.options.missing {
         let role = say(&format!("identity.role.{role}"));

@@ -463,8 +463,30 @@ pub async fn start(ctx: &Ctx, input: Starting) -> Result<serde_json::Value> {
         .map_err(AppError::from)?
         .take(0)
         .map_err(AppError::from)?;
-    if let Some(job) = already.into_iter().next() {
-        return Err(already_loaded(handle, &job).await?);
+    if let Some(holder) = already.into_iter().next() {
+        // Decisions may have settled since the last load. A refused row
+        // still says unknown on disk. Follow its whole approval chain first.
+        if !sees(handle, &holder).await? {
+            return Err(already_loaded(handle, &holder).await?);
+        }
+        let previous = job(handle, &holder).await?;
+        if previous.cancelled
+            || previous.waiting + previous.done + previous.unknown + previous.awaiting_approval > 0
+            || previous.failed == 0
+        {
+            return Err(already_loaded(handle, &holder).await?);
+        }
+        finish(ctx, &holder).await?;
+        // A non-partial load may already have removed the original file.
+        handle
+            .guarded(
+                "UPDATE type::record('import_job', $holder) SET claim = NONE
+            WHERE file = NONE AND claim IN $held",
+            )
+            .bind("holder", holder)
+            .bind("held", held.clone())
+            .run()
+            .await?;
     }
     let chosen_sheet = input
         .sheet

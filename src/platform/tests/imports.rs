@@ -1857,6 +1857,11 @@ async fn a_row_that_asks_for_an_approval_waits_and_is_not_done() -> Result<()> {
         serde_json::json!("imports.waits_approval"),
     );
     assert_eq!(problems().await?, vec![waits.clone(), waits]);
+    let page = world
+        .registry
+        .call(&manager, "imports.problems", serde_json::json!({"job":id}))
+        .await?;
+    assert_eq!(page["awaitingApproval"], true);
 
     for decision in ["approved", "rejected"] {
         let inbox = world
@@ -2095,5 +2100,43 @@ async fn a_repeat_is_not_told_what_another_company_decided() -> Result<()> {
         .await?;
         assert_eq!(press(key).await?.became, became, "{key}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn withdrawing_every_row_releases_the_file() -> Result<()> {
+    let world = World::new("acme").await?;
+    let manager = world.as_("manager").await?;
+    world.handle.conn().query("CREATE approval_policy SET subject='action:things.create', from_amount=0dec, steps=['manager']").await?.check()?;
+    let start = async || {
+        let file = world
+            .upload(&manager, "again.csv", "code,name\nW-1,One\n")
+            .await?;
+        world
+            .registry
+            .call(
+                &manager,
+                "imports.start",
+                serde_json::json!({"file":file,"action":"things.create","partial":true}),
+            )
+            .await
+    };
+    let id = id_of(&start().await?);
+    world.commit(&manager, &id).await?;
+    let steps: Vec<String> = world
+        .handle
+        .conn()
+        .query("SELECT VALUE record::id(id) FROM approval_step")
+        .await?
+        .take(0)?;
+    world
+        .registry
+        .call(
+            &manager,
+            "approvals.decide",
+            serde_json::json!({"step":steps[0],"decision":"rejected"}),
+        )
+        .await?;
+    assert_ne!(id_of(&start().await?), id);
     Ok(())
 }

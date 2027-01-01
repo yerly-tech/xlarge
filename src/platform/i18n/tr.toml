@@ -3187,3 +3187,10 @@
 "support.module_name" = "Destek"
 "workspace.module_name" = "Çalışma alanı"
 "identity.permission.configure" = "Yapılandır"
+
+"approvals.title.mine" = "Taleplerim"
+"approvals.field.resolved" = "Sonuçlanma zamanı"
+"approvals.state.pending" = "Onay bekliyor"
+"approvals.state.approved" = "Onaylandı"
+"approvals.state.rejected" = "Reddedildi"
+"approvals.state.withdrawn" = "Geri çekildi"
