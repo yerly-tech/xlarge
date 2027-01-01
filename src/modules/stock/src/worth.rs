@@ -1,12 +1,8 @@
 //! What stock is worth on a day (spec 079).
 //!
-//! The moving weighted average is kept by the database as goods move
-//! (`stock_move_costs` in `schema.surql`): every line at a shelf leaves a
-//! `stock_move_cost` row with what that company held of the product right
-//! after it and what that was worth. A day's value is the company's last such
-//! row of the day, so nothing is folded again here. FIFO is a report beside it,
-//! from the receipts' own layers: the books stay on the average, since the
-//! warehouse issues by expiry (ADR 0019).
+//! A movement keeps the cost it had at entry. Its date determines when
+//! that signed amount appears in the report. The books use moving average.
+//! FIFO consumes the oldest available layers in entry order (ADR 0019).
 
 use chrono::NaiveDate;
 use rust_decimal::Decimal;
@@ -71,218 +67,168 @@ struct Held {
 }
 
 #[derive(Debug, Deserialize, SurrealValue)]
-struct Closing {
+struct Change {
     product: String,
     company: String,
-    last: Last,
-}
-
-#[derive(Debug, Deserialize, SurrealValue)]
-struct Last {
-    on_hand_qty: Decimal,
-    on_hand_value: Decimal,
-    average: Option<Decimal>,
-    unvalued: Decimal,
-    /// The moment of the line, so a landed cost or a bill's difference posted
-    /// after it is added once and a later move already carries it.
+    variant: Option<String>,
     at: String,
-}
-
-#[derive(Debug, Deserialize, SurrealValue)]
-struct Added {
-    product: String,
-    company: String,
-    value: Decimal,
-    posted_at: String,
-}
-
-/// What landed costs and suppliers' bills added to a product's value, or took
-/// off it, after the last move the product had: one posted before that move is
-/// already in its average, and adding it again would count it twice.
-fn added_after(last: &Last, added: &[Added], product: &str, company: &str) -> Decimal {
-    let Ok(last_at) = chrono::DateTime::parse_from_rfc3339(&last.at) else {
-        return Decimal::ZERO;
-    };
-    added
-        .iter()
-        .filter(|row| {
-            row.product == product
-                && row.company == company
-                && chrono::DateTime::parse_from_rfc3339(&row.posted_at)
-                    .is_ok_and(|posted| posted > last_at)
-        })
-        .fold(Decimal::ZERO, |sum, row| sum + row.value)
-}
-
-#[derive(Debug, Deserialize, SurrealValue)]
-struct Layer {
-    product: String,
-    company: String,
+    day: Option<String>,
     qty: Decimal,
     value: Decimal,
+    unvalued: Option<Decimal>,
 }
 
-/// Every product with stock on `day`, its value at the moving average and
-/// FIFO, by SKU.
+#[derive(Default)]
+struct Pool {
+    layers: std::collections::VecDeque<(Decimal, Decimal)>,
+    units: Decimal,
+    charges: Decimal,
+    unvalued: Decimal,
+}
+
+impl Pool {
+    /// Apply in entry order. The date selects the bucket for the resulting
+    /// cost, never the layers available when a delivery was entered.
+    fn apply(&mut self, change: &Change) -> (Decimal, Decimal) {
+        self.move_units(change.qty, change.value, change.unvalued)
+    }
+
+    fn move_units(
+        &mut self,
+        qty: Decimal,
+        value: Decimal,
+        unvalued: Option<Decimal>,
+    ) -> (Decimal, Decimal) {
+        let old = self.unvalued;
+        self.unvalued = unvalued.unwrap_or(old);
+        let unvalued = self.unvalued - old;
+        if qty.is_zero() {
+            self.charges += value;
+            return (value, unvalued);
+        }
+        if qty > Decimal::ZERO {
+            self.layers.push_back((qty, value));
+            self.units += qty;
+            return (value, unvalued);
+        }
+        let mut needed = (-qty).min(self.units);
+        let mut issued = if needed == self.units {
+            self.charges
+        } else {
+            self.charges * needed / self.units
+        };
+        self.charges -= issued;
+        self.units -= needed;
+        while needed > Decimal::ZERO {
+            let Some((units, cost)) = self.layers.pop_front() else {
+                break;
+            };
+            if units <= needed {
+                issued += cost;
+                needed -= units;
+            } else {
+                let share = cost * needed / units;
+                issued += share;
+                self.layers.push_front((units - needed, cost - share));
+                break;
+            }
+        }
+        (-issued, unvalued)
+    }
+}
+
+#[derive(Default)]
+struct Amounts {
+    qty: Decimal,
+    value: Decimal,
+    fifo: Decimal,
+    unvalued: Decimal,
+}
+
+/// Every product with stock or outstanding value on the requested day.
 pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<Vec<Worth>> {
-    // A line written before moves carried their day falls on the day its
-    // moment is, where the workspace is: in UTC it can be the day before.
     let day_end = xlarge_platform::clock::LocalDay {
         date: day,
         timezone: timezone.to_string(),
     }
     .ends_at();
-    let day = day.format("%Y-%m-%d").to_string();
     let (open, companies) = company::bound(handle);
-    // A read over a workspace's data carries the platform's read deadline,
-    // the database's own TIMEOUT, and the arithmetic runs on the CPU pool, not
-    // on a Tokio worker.
     let timeout = xlarge_platform::db::read_timeout_clause();
-    let mut response = handle
-        .company_read()
-        .conn()
-        .query(format!(
-            // Pick the last line per product and company in one pass.
-            // The pair (at, id) breaks ties as ORDER BY at DESC, id DESC
-            // did, without a separate query for each running balance.
-            "SELECT record::id(product) AS product,
-                    record::id(company ?? type::record('company', 'the')) AS company,
-                    product.sku AS sku, product.name AS name
-                 FROM stock_cost WHERE {READ_IN} {timeout};
-             SELECT record::id(product) AS product,
-                    record::id(company ?? type::record('company', 'the')) AS company,
-                    array::max([at, id, {{
-                        on_hand_qty: on_hand_qty, on_hand_value: on_hand_value,
-                        average: average, unvalued: unvalued, at: time::format(at, '%+')
-                    }}])[2] AS last
-                 FROM stock_move_cost
-                 WHERE ((moved_on IS NOT NONE AND moved_on <= $day) OR (moved_on IS NONE AND at < type::datetime($day_end)))
-                   {READ_AND}
-                 GROUP BY product, company {timeout};
-             LET $internal = (SELECT VALUE id FROM stock_location WHERE kind = 'internal' {timeout});
-             -- The layers FIFO keeps: every priced line onto a shelf, newest
-             -- first, up to that day.
-             SELECT record::id(product) AS product,
-                    record::id(company ?? type::record('company', 'the')) AS company,
-                    qty, <decimal>value AS value
-                 FROM stock_move
-                 WHERE location IN $internal AND value != NONE AND qty > 0dec
-                   AND ((moved_on IS NOT NONE AND moved_on <= $day) OR (moved_on IS NONE AND at < type::datetime($day_end)))
-                   {READ_AND}
-                 ORDER BY at DESC, id DESC {timeout};
-             -- What suppliers' bills added to the goods on the shelf, or took
-             -- off them, on the days the books put it on 153.
-             SELECT record::id(product) AS product,
-                    record::id(company ?? type::record('company', 'the')) AS company,
-                    value, time::format(at, '%+') AS posted_at
-                 FROM stock_value_share
-                 WHERE day <= $day AND value != 0dec {READ_AND} {timeout};",
-        ))
-        .bind(("day", day.clone()))
-        .bind(("day_end", day_end.to_rfc3339()))
-        .bind(("xl_open", open))
-        .bind(("xl_companies", companies.clone()))
-        .await
-        .and_then(|response| response.check())
-        .map_err(AppError::from)?;
-    let held: Vec<Held> = response.take(0).map_err(AppError::from)?;
-    let closing: Vec<Closing> = response.take(1).map_err(AppError::from)?;
-    let mut last_by: HashMap<_, _> = closing
-        .into_iter()
-        .map(|line| ((line.product, line.company), line.last))
-        .collect();
-    let layers: Vec<Layer> = response.take(3).map_err(AppError::from)?;
-    let mut added: Vec<Added> = response.take(4).map_err(AppError::from)?;
-    // A landed line has no company of its own. The editor connection can name
-    // the document's company; the predicate is the wall. A company session is
-    // not granted that graph, and a missing parent must not read as
-    // `company:the`.
-    #[derive(Deserialize, SurrealValue)]
-    struct Posted {
-        product: String,
-        company: String,
-        minor: i64,
-        places: u32,
-        posted_at: String,
-    }
-    let mut landed = handle
-        .conn()
-        .query(
-            "SELECT record::id(product) AS product,
-                    record::id(landed.company ?? type::record('company', 'the')) AS company,
-                    math::sum(amount) AS minor,
-                    landed.places ?? 2 AS places,
-                    time::format(landed.posted_at, '%+') AS posted_at
-             FROM stock_landed_cost_line
-             WHERE landed.state = 'posted' AND landed.day <= $day
-               AND ($xl_open = true OR \
-                    record::id(landed.company ?? type::record('company', 'the')) IN $xl_companies)
-             GROUP BY product, company, places, posted_at;",
-        )
-        .bind(("day", day))
-        .bind(("xl_open", open))
-        .bind(("xl_companies", companies))
-        .await
-        .map_err(AppError::from)?;
-    let landed: Vec<Posted> = landed.take(0).map_err(AppError::from)?;
-    added.extend(landed.into_iter().map(|row| Added {
-        product: row.product,
-        company: row.company,
-        value: Decimal::new(row.minor, row.places),
-        posted_at: row.posted_at,
-    }));
-    // Every layer belongs to one product and company: grouping once turns the
-    // old scan of all layers for every product into one pass over them,
-    // so the work grows with the moves, not their square.
-    let mut layers_by: HashMap<(String, String), Vec<Layer>> = HashMap::new();
-    for layer in layers {
-        layers_by
-            .entry((layer.product.clone(), layer.company.clone()))
-            .or_default()
-            .push(layer);
-    }
-    let mut added_by: HashMap<(String, String), Vec<Added>> = HashMap::new();
-    for row in added {
-        added_by
-            .entry((row.product.clone(), row.company.clone()))
-            .or_default()
-            .push(row);
-    }
-    // The arithmetic is the CPU's, not a Tokio worker's: a large workspace's
-    // day must not hold the server's async threads while it is worked out.
+    let mut response = handle.conn().query(format!(
+        "SELECT record::id(product) AS product,
+                record::id(company ?? type::record('company', 'the')) AS company,
+                product.sku AS sku, product.name AS name
+         FROM stock_cost WHERE {READ_IN} {timeout};
+         SELECT record::id(product) AS product,
+                record::id(company ?? type::record('company', 'the')) AS company,
+                IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant, time::format(at, '%+') AS at,
+                moved_on AS day, qty, value, unvalued
+         FROM stock_move_cost WHERE reason NOT IN ['transit', 'transfer']
+            {READ_AND} ORDER BY at, id {timeout};
+         SELECT record::id(product) AS product,
+                record::id(company ?? type::record('company', 'the')) AS company,
+                IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant, time::format(at, '%+') AS at,
+                day, 0dec AS qty, value
+         FROM stock_value_share WHERE value != 0dec {READ_AND} {timeout};
+         SELECT record::id(product) AS product,
+                record::id(landed.company ?? type::record('company', 'the')) AS company,
+                time::format(landed.posted_at ?? landed.at, '%+') AS at,
+                landed.day AS day, 0dec AS qty,
+                <decimal>amount / [1dec,10dec,100dec,1000dec,10000dec][landed.places ?? 2] AS value
+         FROM stock_landed_cost_line WHERE landed.state = 'posted'
+            AND ($xl_open = true OR record::id(landed.company ?? type::record('company', 'the')) IN $xl_companies)
+            {timeout};"
+    )).bind(("xl_open", open)).bind(("xl_companies", companies)).await?.check()?;
+    let held: Vec<Held> = response.take(0)?;
+    let mut changes: Vec<Change> = response.take(1)?;
+    changes.extend(response.take::<Vec<Change>>(2)?);
+    changes.extend(response.take::<Vec<Change>>(3)?);
     tokio::task::spawn_blocking(move || {
+        changes.sort_by_cached_key(|line| chrono::DateTime::parse_from_rfc3339(&line.at).ok());
+        let mut pools = HashMap::new();
+        let mut sums = HashMap::new();
+        let day = day.to_string();
+        for line in changes {
+            let pool = pools
+                .entry((
+                    line.company.clone(),
+                    line.product.clone(),
+                    line.variant.clone(),
+                ))
+                .or_insert_with(Pool::default);
+            let (fifo, unvalued) = pool.apply(&line);
+            let included = match &line.day {
+                Some(date) => date <= &day,
+                None => chrono::DateTime::parse_from_rfc3339(&line.at).is_ok_and(|at| at < day_end),
+            };
+            if included {
+                let sum = sums
+                    .entry((line.company, line.product))
+                    .or_insert_with(Amounts::default);
+                sum.qty += line.qty;
+                sum.value += line.value;
+                sum.fifo += fifo;
+                sum.unvalued += unvalued;
+            }
+        }
         let mut out: Vec<Worth> = held
             .into_iter()
             .filter_map(|row| {
-                let key = (row.product.clone(), row.company.clone());
-                let last = last_by
-                    .remove(&key)
-                    .filter(|last| last.on_hand_qty > Decimal::ZERO)?;
-                let own = layers_by.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-                let own_added = added_by.get(&key).map(Vec::as_slice).unwrap_or(&[]);
-                let extra = added_after(&last, own_added, &row.product, &row.company);
-                let value = last.on_hand_value + extra;
+                let sum = sums.remove(&(row.company.clone(), row.product.clone()))?;
+                if sum.qty.is_zero() && sum.value.is_zero() && sum.fifo.is_zero() {
+                    return None;
+                }
                 Some(Worth {
-                    // A cheaper bill can take off more than the newest layers
-                    // alone are worth; goods on a shelf are never below nought.
-                    fifo: (fifo(own, &row.product, &row.company, last.on_hand_qty) + extra)
-                        .max(Decimal::ZERO),
-                    product: row.product,
                     company: row.company,
+                    product: row.product,
                     sku: row.sku.unwrap_or_default(),
                     name: row.name.unwrap_or_default(),
-                    qty: last.on_hand_qty,
-                    // Bills and freight can change the value between moves.
-                    // Keep an unknown cost unknown on an unpriced shelf.
-                    average: last.average.map(|known| {
-                        if extra.is_zero() {
-                            known
-                        } else {
-                            value / last.on_hand_qty
-                        }
-                    }),
-                    value,
-                    unvalued: last.unvalued,
+                    qty: sum.qty,
+                    value: sum.value,
+                    fifo: sum.fifo,
+                    average: (sum.qty > Decimal::ZERO && sum.qty > sum.unvalued)
+                        .then(|| sum.value / sum.qty),
+                    unvalued: sum.unvalued,
                 })
             })
             .collect();
@@ -298,24 +244,33 @@ pub async fn on_day(handle: &Handle, day: NaiveDate, timezone: &str) -> Result<V
     .map_err(|_| AppError::internal("stock.value_task_failed"))
 }
 
+#[cfg(test)]
+#[derive(Debug, Deserialize, SurrealValue)]
+struct Layer {
+    product: String,
+    company: String,
+    qty: Decimal,
+    value: Decimal,
+}
+
+#[cfg(test)]
 /// What `qty` on hand is worth first in, first out: the newest priced layers
 /// cover it, since the oldest went first. Stock no layer covers counts at
 /// nothing, as it does at the average.
 fn fifo(layers: &[Layer], product: &str, company: &str, qty: Decimal) -> Decimal {
-    let mut left = qty;
+    let mut pool = Pool::default();
     let mut worth = Decimal::ZERO;
     for layer in layers
         .iter()
+        .rev()
         .filter(|layer| layer.product == product && layer.company == company)
     {
-        if left <= Decimal::ZERO {
-            break;
-        }
-        let taken = layer.qty.min(left);
-        worth += layer.value * taken / layer.qty;
-        left -= taken;
+        worth += pool.move_units(layer.qty, layer.value, None).0;
     }
     worth
+        + pool
+            .move_units((qty - pool.units).min(Decimal::ZERO), Decimal::ZERO, None)
+            .0
 }
 
 /// A page of a day's stock, by SKU.
