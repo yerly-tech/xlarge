@@ -136,3 +136,61 @@ test("an invoice issued in company B stays visible to its owner after switching 
   // The owner is a member of both companies, so the list still shows the invoice.
   await expect(screen.getByRole("row").filter({ hasText: customer })).toContainText(issued);
 });
+
+test("Show keeps the sheet's company and refreshes the opening warning", async ({ page, context }) => {
+  const token = await signIn(page);
+  const text = await labels(page);
+  const call = await caller(page, token);
+  const stamp = unique();
+  const south = `south${stamp}`;
+  const north = `north${stamp}`;
+  for (const id of [south, north]) await call("identity.add_company", { id, name: id });
+  await call("shell.set_company", { company: south });
+  await call("accounting.balance_sheet", { firstMonth: "07" });
+  const debitAccount = `100.${stamp.slice(-6)}`;
+  const creditAccount = `500.${stamp.slice(-6)}`;
+  await call("accounting.add_account", { code: debitAccount, name: south, kind: "asset" });
+  await call("accounting.add_account", { code: creditAccount, name: north, kind: "equity" });
+  await call("accounting.add_simple_entry", {
+    description: south, day: "2025-07-01", yearEnd: "opening", debitAccount, creditAccount, amount: "123.45",
+  });
+  await page.reload();
+  await openEntry(page, text("accounting.nav.balance_sheet"));
+  const month = page.getByRole("combobox", { name: text("accounting.field.first_month"), exact: true });
+  await expect(month).toHaveValue("07");
+  const warning = page.getByText(text("accounting.correct_opening"), { exact: false }).filter({ hasText: south });
+  await expect(warning).toBeVisible();
+
+  // Share the session just as a duplicated tab does.
+  const other = await context.newPage();
+  await other.addInitScript((session) => sessionStorage.setItem("xlarge.session", session), token);
+  await other.goto("/");
+  const company = other.getByRole("combobox", { name: text("shell.company"), exact: true });
+  await expect(company).toHaveValue(south);
+  const switched = other.waitForResponse((r) => !!r.request().postData()?.includes("shell.set_company") && r.ok());
+  await company.selectOption(north);
+  await switched;
+  await openEntry(other, text("accounting.nav.balance_sheet"));
+  await expect(other.getByLabel(text("accounting.field.first_month"), { exact: true })).toHaveValue("01");
+
+  const show = async (day: string, edit?: string) => {
+    await page.getByLabel(text("accounting.field.at"), { exact: true }).fill(day);
+    const response = page.waitForResponse((r) => r.request().postDataJSON()?.action?.name === "accounting.balance_sheet");
+    await page.getByRole("button", { name: text("accounting.action.show_sheet"), exact: true }).click();
+    const answer = await response;
+    expect(answer.ok()).toBeTruthy();
+    const sent = answer.request().postDataJSON().action.context;
+    expect(sent.company).toBe(south);
+    expect(sent.firstMonth).toBe(edit);
+  };
+  await show("2025-06-30");
+  await expect(warning).toHaveCount(0);
+  await month.selectOption("01");
+  await show("2025-07-01", "01");
+  await expect(warning).toBeVisible();
+  await month.selectOption("04");
+  await show("2025-07-01", "04");
+  await show("2025-07-01");
+  expect((await call("accounting.balance_sheet", { company: south })).firstMonth).toBe("04");
+  expect((await call("accounting.balance_sheet", { company: north })).firstMonth).toBe("01");
+});
