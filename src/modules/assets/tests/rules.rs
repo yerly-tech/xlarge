@@ -336,6 +336,7 @@ async fn a_month_is_posted_once_by_the_plan_and_none_once_retired() -> Result<()
                 note: None,
                 category: None,
                 acquired_on: None,
+                first_month: None,
                 cost: Some(d("13000")),
                 salvage: None,
                 life_months: None,
@@ -354,6 +355,7 @@ async fn a_month_is_posted_once_by_the_plan_and_none_once_retired() -> Result<()
             note: None,
             category: None,
             acquired_on: None,
+            first_month: None,
             cost: None,
             salvage: None,
             life_months: None,
@@ -873,6 +875,9 @@ async fn year_turn_correct_purchase_and_transfer() -> Result<()> {
         plan::depreciate(ctx, Depreciating::default()).await?.posted,
         6
     );
+    let posted = register::asset(ctx, &id).await?;
+    assert_eq!(posted.listed.pending, 3);
+    assert_eq!(plan::decide(ctx, at(&posted), true).await?.posted, 3);
     refused_with(
         register::update(ctx, change(serde_json::json!({"firstMonth":"2026-04"}))).await,
         "assets.posted_already",

@@ -12,7 +12,7 @@ the books once per asset and month.
 | Group | commercial |
 | Depends on | employees |
 | Uses | currency |
-| Schema version | 3 |
+| Schema version | 4 |
 
 ## The rules the database keeps
 
@@ -46,7 +46,8 @@ the books once per asset and month.
   accumulated depreciation), the month's row and the entry due in one
   transaction.
 - New assets default to the acquisition month as the first local posting
-  month. Earlier amounts stay in the plan but belong to the opening balances.
+  month. It follows purchase date corrections until a different month is
+  chosen. After posting, earlier gaps go to review before any catch-up.
   For existing assets the first automatic run preserves the old schedule
   and saves its month as the cutoff. Earlier gaps on the card need one
   decision per asset, including for retired assets.

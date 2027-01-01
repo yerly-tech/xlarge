@@ -172,6 +172,7 @@ pub struct AssetChange {
     pub category: Option<String>,
     #[serde(default)]
     pub acquired_on: Option<String>,
+    pub first_month: Option<String>,
     #[serde(default)]
     pub cost: Option<Decimal>,
     #[serde(default)]

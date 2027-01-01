@@ -273,6 +273,21 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
         .as_deref()
         .map(|day| a_day(day, "acquiredOn"))
         .transpose()?;
+    let purchase = &acquired_on.as_deref().unwrap_or(&was.acquired_on)[..7];
+    // A default equal to the old purchase month skipped no depreciation.
+    // A legacy card with no boundary stays subject to review.
+    let first_month = match tidy(change.first_month) {
+        Some(month) => Some(month),
+        None if was.first_month.as_deref() == Some(&was.acquired_on[..7]) => {
+            Some(purchase.to_owned())
+        }
+        None => was.first_month.clone(),
+    };
+    if let Some(month) = &first_month
+        && (month.len() != 7 || plan::a_month(month).is_err() || month.as_str() < purchase)
+    {
+        return Err(AppError::new("assets.bad_month").on_field("firstMonth"));
+    }
     let cost = change.cost.unwrap_or(was.cost);
     let salvage = change.salvage.unwrap_or(was.salvage);
     let life = change.life_months.unwrap_or(was.life_months);
@@ -284,7 +299,7 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
                  name = $name ?? name,
                  note = IF $set_note THEN $note ?? NONE ELSE note END,
                  category = IF ($category ?? NONE) = NONE THEN category ELSE type::record('asset_category', $category) END,
-                 acquired_on = $acquired_on ?? acquired_on,
+                 acquired_on = $acquired_on ?? acquired_on, first_month = $first_month ?? NONE,
                  cost = IF ($cost ?? NONE) = NONE THEN cost ELSE <decimal> $cost END,
                  salvage = IF ($salvage ?? NONE) = NONE THEN salvage ELSE <decimal> $salvage END,
                  life_months = $life ?? life_months,
@@ -300,6 +315,7 @@ pub async fn update(ctx: &Ctx, change: AssetChange) -> Result<Asset> {
         .bind("set_note", change.note.is_some())
         .bind("note", tidy(change.note))
         .bind("category", category)
+        .bind("first_month", first_month)
         .bind("acquired_on", acquired_on)
         .bind("cost", change.cost.map(|cost| cost.to_string()))
         .bind("salvage", change.salvage.map(|salvage| salvage.to_string()))

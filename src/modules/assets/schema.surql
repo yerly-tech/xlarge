@@ -1,4 +1,4 @@
--- assets, schema version 3 (spec 114, spec 189): the fixed-asset register, its
+-- assets, schema version 4 (spec 114, spec 189): the fixed-asset register, its
 -- categories with their accounts, who holds an asset and since when, and the
 -- months of depreciation told to the books. An asset names its company.
 --
@@ -94,7 +94,7 @@ DEFINE EVENT OVERWRITE fixed_asset_plan_kept_once_posted ON TABLE fixed_asset
          AND ($after.cost != $before.cost OR $after.salvage != $before.salvage
               OR $after.life_months != $before.life_months
               OR $after.acquired_on != $before.acquired_on
-              OR $after.category != $before.category)
+              OR $after.first_month != $before.first_month OR $after.category != $before.category)
          AND array::len(SELECT VALUE id FROM asset_depreciation WHERE asset = $after.id LIMIT 1) > 0
     THEN { THROW '{"code":"assets.posted_already","field":"cost"}' };
 DEFINE EVENT OVERWRITE fixed_asset_version_moves ON TABLE fixed_asset
@@ -148,7 +148,7 @@ DEFINE EVENT OVERWRITE asset_depreciation_is_kept ON TABLE asset_depreciation
 
 -- No backfill on upgrade. The first automatic run saves its boundary for
 -- pre-existing assets, separately so even retired cards stay untouched.
-DEFINE FIELD OVERWRITE first_month ON fixed_asset TYPE option<string> READONLY
+DEFINE FIELD OVERWRITE first_month ON fixed_asset TYPE option<string>
     ASSERT $value = NONE OR string::matches($value, '^[0-9]{4}-(0[1-9]|1[0-2])$');
 DEFINE TABLE OVERWRITE asset_review SCHEMAFULL PERMISSIONS FOR select WHERE (asset.company ?? company:the) IN $auth.companies;
 DEFINE FIELD OVERWRITE asset ON asset_review TYPE record<fixed_asset> READONLY;

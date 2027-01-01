@@ -143,7 +143,7 @@ rows = [
   { field = "name", label = "assets.field.name", edit = { input = "text", checks = ["required"], example = "assets.example.name" } },
   { field = "category_name", label = "assets.field.category", enum_prefix = "", edit = { input = "record", field = "category", from = "assets.category_choices", show = "name", value = "id", option_prefix = "", checks = ["required"] } },
   { field = "acquired_on", label = "assets.field.acquired_on", format = "date", edit = { input = "date", field = "acquiredOn", checks = ["required"], example = "2026-10-01" } },
-  { field = "first_month", label = "assets.field.first_month" },
+  { field = "first_month", label = "assets.field.first_month", edit = { input = "text", field = "firstMonth", example = "2026-10" } },
   { field = "cost", label = "assets.field.cost", format = "decimal", edit = { input = "money", checks = ["required"], example = "12000" } },
   { field = "salvage", label = "assets.field.salvage", format = "decimal", edit = { input = "money", example = "0" } },
   { field = "life_months", label = "assets.field.life_months", edit = { input = "number", field = "lifeMonths", checks = ["required"], example = "36" } },

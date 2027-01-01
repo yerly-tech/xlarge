@@ -19,8 +19,8 @@ extends_sha256 = "ba1cf37d703bb7532828e9dea5b8d66bec5d82ca61e8897700c402a6aa3b39
 
 [[module]]
 key = "assets"
-schema_version = 3
-schema_sha256 = "37110bbc8fcb63b877d864448e61acd21edd09c4828a9289e71c6e025842815d"
+schema_version = 4
+schema_sha256 = "cfa2a7bbaf75fc3c71023cb6cd84ee0c641b8a94fa1597faf5fb7ae11d4839ad"
 extends_sha256 = "13ce359cac5b0fa235c22b50f331f9e68d98602241a899e1ea6b821eedb0fe4f"
 
 [[module]]

@@ -16,7 +16,7 @@ A fixed asset is something the business owns and uses for years: a machine, a ve
 
 ## Good to know
 - Depreciation starts the month after acquisition. The plan spreads cost less salvage value over the useful life. The last unposted month takes the remaining amount so rounding does not change the total.
-- The first month defaults to the purchase month. Existing assets continue from the last completed month. Review earlier gaps in the plan on each asset card. Post the flagged months together or confirm they are already in the books. To avoid posting months already in the opening entry again, choose the first month after them.
+- The first month follows the purchase date unless you choose a different month. You can correct it until the first posting. After that, review any earlier gaps on the asset card. Existing assets continue from the last completed month. Review earlier gaps in the plan on each asset card. Post the flagged months together or confirm they are already in the books. To avoid posting months already in the opening entry again, choose the first month after them.
 - Each night XL posts all missing months that have ended, once each on the last day of that month. Closed months appear in the ledger check by asset. The owner and accountant are notified once a day. Posting resumes after reopening. The category sets the accounts (770 and 257 by default). For a month that has ended, the owner or a manager can use **Post a month's depreciation** in **Asset categories**.
 - Depreciation stops in the month of retirement. After the first posting you can change only the name and note. A retired asset opens read-only.
 - Within one company, codes ignore letter case. DB-001 and db-001 are the same asset.

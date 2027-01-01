@@ -281,10 +281,16 @@ async fn review(handle: &Handle, id: &str) -> Result<Option<Review>> {
 }
 
 pub(crate) async fn classify(ctx: &Ctx, row: &AssetRow, months: &mut [PlanMonth]) -> Result<usize> {
-    if row.first_month.is_none() {
+    if row.first_month.is_none()
+        || (months.iter().any(|m| m.posted) && months.iter().any(|m| m.carried))
+    {
         let review = review(ctx.handle(), &row.id).await?;
         let fallback = month_ended(&register::today(ctx));
-        let cutoff = review.as_ref().map_or(&fallback, |r| &r.cutoff);
+        let cutoff = row
+            .first_month
+            .as_ref()
+            .or_else(|| review.as_ref().map(|r| &r.cutoff))
+            .unwrap_or(&fallback);
         let decision = review.as_ref().and_then(|r| r.decision.as_deref());
         for m in months.iter_mut().filter(|m| !m.posted && m.month < *cutoff) {
             m.review = decision.is_none();
@@ -300,12 +306,13 @@ async fn start_review(ctx: &Ctx, row: &AssetRow) -> Result<()> {
     handle
         .guarded(format!(
             "LET $asset = type::record('fixed_asset', $id);
-        IF !record::exists(type::record('asset_review',$id)) AND array::len(SELECT VALUE id FROM $asset WHERE first_month = NONE AND {READ_IN}) > 0 {{
+        IF !record::exists(type::record('asset_review',$id)) AND array::len(SELECT VALUE id FROM $asset WHERE version=$version AND {READ_IN}) > 0 {{
             CREATE type::record('asset_review',$id) SET asset=$asset, cutoff=$cutoff;
         }};"
         ))
         .bind("id",&row.id)
-        .bind("cutoff",month_ended(&register::today(ctx)))
+        .bind("version",row.version)
+        .bind("cutoff",row.first_month.clone().unwrap_or_else(||month_ended(&register::today(ctx))))
         .bind("xl_open",open)
         .bind("xl_companies",companies)
         .run().await?;
@@ -317,7 +324,9 @@ async fn start_review(ctx: &Ctx, row: &AssetRow) -> Result<()> {
 pub async fn decide(ctx: &Ctx, at: crate::model::At, post: bool) -> Result<Depreciated> {
     let handle = ctx.handle();
     let row = register::row(handle, &at.id).await?;
-    if row.first_month.is_some() || row.version != at.version {
+    if row.version != at.version
+        || (row.first_month.is_some() && !register::asset(ctx, &row.id).await?.needs_review)
+    {
         return Err(AppError::new("assets.stale").on_field("version"));
     }
     start_review(ctx, &row).await?;
