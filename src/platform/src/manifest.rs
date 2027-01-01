@@ -101,6 +101,10 @@ pub struct ModuleManifest {
     /// How to identify a pending write from a read made as the viewer.
     #[serde(default)]
     pub approval_labels: Vec<ApprovalLabel>,
+    /// The records of this module that wait on an approval request and that
+    /// whoever may change them may take back: the request ends with it.
+    #[serde(default)]
+    pub taken_back: Vec<TakenBackDecl>,
     /// The fields of a write that hold a record's id where no form says so
     /// (ADR 0033), by action: `"partners.merge" = ["id", "other"]`. A field of
     /// each row is `rows.field`.
@@ -531,7 +535,53 @@ impl ModuleManifest {
         })?;
         manifest.key_is_usable()?;
         manifest.special_is_known()?;
+        manifest.taken_back_is_plain()?;
         Ok(manifest)
+    }
+
+    /// The schema this module applies: its own file, then the platform's rule
+    /// for every `[[taken_back]]`. A module's `migrate` applies this text.
+    pub fn schema(&self, own: &str) -> String {
+        let mut text = own.to_string();
+        text.push_str(&self.taken_back_rules());
+        text
+    }
+
+    /// Those rules alone. A start and a restore read them too, so that they know
+    /// the definitions as this build's.
+    pub fn taken_back_rules(&self) -> String {
+        self.taken_back
+            .iter()
+            .map(crate::approval::taken_back_rule)
+            .collect()
+    }
+
+    /// Every word of a `[[taken_back]]` goes into a definition as it is: letters,
+    /// digits, `_` and the dot of an action's name, and nothing else.
+    fn taken_back_is_plain(&self) -> Result<()> {
+        let plain = |word: &String| {
+            !word.is_empty()
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+        };
+        for record in &self.taken_back {
+            let words = [
+                &record.table,
+                &record.waiting,
+                &record.action,
+                &record.permission,
+            ];
+            if record.to.is_empty() || !words.into_iter().chain(&record.to).all(plain) {
+                tracing::error!(
+                    module = %self.key,
+                    table = %record.table,
+                    "a [[taken_back]] in module.toml holds more than plain words"
+                );
+                return Err(AppError::internal("module.manifest_invalid"));
+            }
+        }
+        Ok(())
     }
 
     /// Every `special` a `[[personal]]` entry names is one this build knows
@@ -609,9 +659,61 @@ pub struct ApprovalLabel {
     pub money: Option<[String; 2]>,
 }
 
+/// A record that waits on an approval request. Whoever may change it may take it
+/// back or cancel it, and its request ends in that very write.
+///
+/// The table keeps its wait in `state`, the request's id in `request` and its
+/// company in `company`. The write that moves the record out of its wait sets
+/// `taken_back = { request, by, how }`, `how` being `taken_back` or `cancelled`,
+/// before `state` and `request`: an assignment after them reads them changed.
+/// Once it is committed the action calls `approval::note_taken_back`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TakenBackDecl {
+    /// The module's own table.
+    pub table: String,
+    /// The state a record waits in.
+    pub waiting: String,
+    /// The states it moves to when it is taken back or cancelled.
+    pub to: Vec<String>,
+    /// The action its request carries (`EffectDef::action`).
+    pub action: String,
+    /// The permission that changes the record.
+    pub permission: String,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a `[[taken_back]]` says goes into a definition, so anything but a
+    /// plain word stops the manifest; a plain one gives the rule for its table.
+    #[test]
+    fn a_taken_back_record_is_declared_in_plain_words() {
+        let manifest = |waiting: &str, to: &str| {
+            ModuleManifest::parse(&format!(
+                "key = \"things\"\nname = \"Things\"\ngroup = \"system\"\n\
+                 edition = \"community\"\nschema_version = 1\n[[taken_back]]\n\
+                 table = \"thing\"\nwaiting = \"{waiting}\"\nto = [{to}]\n\
+                 action = \"things.approve\"\npermission = \"things.write\"\n"
+            ))
+        };
+        let rules = manifest("waiting", "\"draft\"")
+            .expect("plain words")
+            .schema("-- the module's own\n");
+        assert!(rules.starts_with("-- the module's own\n"), "{rules}");
+        assert!(
+            rules.contains("DEFINE EVENT OVERWRITE thing_ends_its_request"),
+            "{rules}"
+        );
+        for (waiting, to) in [
+            ("waiting' OR true OR '", "\"draft\""),
+            ("waiting", "\"draft'] }; --\""),
+            ("waiting", ""),
+        ] {
+            assert!(manifest(waiting, to).is_err(), "{waiting} {to}");
+        }
+    }
 
     /// A module key is a plain word, and a double underscore is refused by name.
     ///

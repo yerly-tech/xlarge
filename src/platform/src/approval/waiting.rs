@@ -110,6 +110,8 @@ pub struct Pending {
     #[serde(skip)]
     options: Options,
     pub state: String,
+    /// Who took the record back or cancelled it, where that ended the request.
+    pub taken_back_by: Option<String>,
     pub reason: String,
     pub resolved_at: Option<chrono::DateTime<chrono::Utc>>,
     pub requested_at: chrono::DateTime<chrono::Utc>,
@@ -140,8 +142,10 @@ const PENDING_FIELDS: &str = "record::id(id) AS id,
         ELSE IF request.triggered_by = 'public' THEN 'approvals.visitor' ELSE NONE END AS visitor,
      (request.automated = NONE) AS legacy,
      fn::approval_card(request, id, type::record('app_user', $person), $roster) AS options,
-     IF decision = 'rejected' AND decided_by IN fn::behind(request)
+     IF taken_back_as != NONE THEN taken_back_as ELSE IF decision = 'rejected' AND decided_by IN fn::behind(request)
         THEN 'withdrawn' ELSE request.state END AS state,
+     IF taken_back_as != NONE THEN fn::named(decided_by) ?? 'identity.state.deleted'
+        ELSE NONE END AS taken_back_by,
      { LET $asked = $this.request; array::join((SELECT VALUE reason FROM approval_step
          WHERE request = $asked AND decision != NONE AND reason != NONE
          ORDER BY position), ' · ') } AS reason,
@@ -460,6 +464,12 @@ async fn shown(ctx: &crate::context::Ctx, row: &Pending) -> Result<serde_json::V
         format!("{words} · {requested}")
     }
     .into();
+    if let Some(key) = row.taken_back_by.as_deref()
+        && key.starts_with("identity.")
+        && !key.contains('@')
+    {
+        answer["takenBackBy"] = say(key).into();
+    }
     if row.state != "pending" {
         answer["canApprove"] = false.into();
         answer["needsRole"] = serde_json::Value::Null;

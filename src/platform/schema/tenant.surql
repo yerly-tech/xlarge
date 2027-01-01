@@ -1207,6 +1207,13 @@ DEFINE FIELD OVERWRITE decided_at ON approval_step TYPE option<datetime>;
 DEFINE FIELD OVERWRITE on_behalf_of ON approval_step TYPE option<record<app_user>>
     ASSERT $value = NONE OR record::exists($value);
 
+-- Version 136: the record whose own write ended this request, and what became of
+-- it. Whoever may change a record may take it back, and its request ends
+-- because of that: neither a refusal nor the asker's withdrawal.
+DEFINE FIELD OVERWRITE taken_back ON approval_step TYPE option<record>;
+DEFINE FIELD OVERWRITE taken_back_as ON approval_step TYPE option<string>
+    ASSERT $value = NONE OR $value IN ['taken_back', 'cancelled'];
+
 DEFINE INDEX OVERWRITE approval_step_order ON approval_step FIELDS request, position UNIQUE;
 
 -- A decision is given once, and a step is kept. Nothing in the product changes
@@ -1383,16 +1390,23 @@ DEFINE EVENT OVERWRITE approval_stopped ON TABLE approval_step
         LET $r = $after.request;
         LET $company = $r.company ?? company:the;
         LET $behind = fn::behind($r);
-        LET $withdrawn = $after.decided_by IN $behind;
-        LET $people = IF $withdrawn THEN array::union(fn::prior_signers($r),
+        LET $record = $after.taken_back_as;
+        LET $withdrawn = $record = NONE AND $after.decided_by IN $behind;
+        LET $waited = IF $withdrawn OR $record != NONE THEN array::union(fn::prior_signers($r),
             fn::step_choices($r, $after.id, false, fn::approval_roster()).choices.person)
-            ELSE $behind END;
+            ELSE [] END;
+        -- A record taken back concerns both sides: whoever asked, and
+        -- whoever had signed or was waited for.
+        LET $people = IF $record != NONE THEN array::union($behind, $waited)
+            ELSE IF $withdrawn THEN $waited ELSE $behind END;
         FOR $person IN array::distinct($people) {
             IF $person != $after.decided_by AND record::exists($person) AND fn::in_company($person, $company) {
                 CREATE type::record('notification', record::id($after.id) + '-' + record::id($person)) SET
                     user = record::id($person), sender = record::id($after.decided_by),
                     company = record::id($company), link = 'approvals.waiting',
-                    code = IF $withdrawn THEN 'approvals.notice.withdrawn'
+                    code = IF $record = 'cancelled' THEN 'approvals.notice.cancelled'
+                        ELSE IF $record != NONE THEN 'approvals.notice.taken_back'
+                        ELSE IF $withdrawn THEN 'approvals.notice.withdrawn'
                         ELSE IF $after.reason != NONE THEN 'approvals.notice.refused'
                         ELSE 'approvals.notice.rejected' END,
                     params = { reason: $after.reason ?? '', subject: $r.subject }
@@ -1407,8 +1421,11 @@ DEFINE EVENT OVERWRITE approval_stopped ON TABLE approval_step
 -- (`ADR 0014` idiom 12). And an `ASSERT` on an `option` does not run at all
 -- when the value is NONE (idiom 13), which is exactly the shape the legacy's
 -- NULL slipped through.
+--
+-- A step that says its record was taken back is held to that instead, below.
 DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE approval_step
     WHEN $event != "DELETE" AND $after.decided_by != NONE
+        AND $after.taken_back = NONE AND $after.taken_back_as = NONE
     THEN {
         -- Segregation of duties (docs/invariants.md 128). The asker cannot be
         -- the decider, whatever their role would otherwise allow.
@@ -1484,6 +1501,69 @@ DEFINE EVENT OVERWRITE approval_step_is_not_decided_by_whoever_asked ON TABLE ap
         };
         IF array::len($valid) = 0 {
             THROW '{"code":"approvals.not_senior_enough","field":"decidedBy"}'
+        };
+    };
+
+-- Whoever may change a record may take it back, and its waiting request ends
+-- with it. One road for every module: the record's table carries
+-- `taken_back` ({ request, by, how }), the module's write sets it as the record
+-- leaves its wait, and the event the platform puts on that table
+-- (`[[taken_back]]` in its module.toml, docs/module-contract.md) asks this function which step
+-- ends, and ends it with its request in the same transaction. The function
+-- judges and writes nothing, as every function here.
+--
+-- `$left` says that this write took the record out of its wait.
+-- The mark is refused in any other write, so a mark that names a request is the
+-- proof that the request ended where the mark was written. That is why a mark
+-- naming a request still open is never left behind: one this function cannot
+-- end is refused.
+DEFINE FUNCTION OVERWRITE fn::record_taken_back($before: option<object>, $after: object, $left: bool,
+    $action: string, $permission: string) -> option<record<approval_step>> {
+    LET $mark = $after.taken_back;
+    IF $left != true OR $mark.request = NONE OR $mark.request != $before.request
+        OR $mark.how NOT IN ['taken_back', 'cancelled'] {
+        THROW '{"code":"approvals.not_taken_back"}'
+    };
+    -- Somebody of the record's company who may change it: by their role, or by
+    -- this very permission added to their account, in an app they may open.
+    LET $who = (SELECT role, state, added, modules FROM $mark.by)[0];
+    LET $app = string::split($permission, '.')[0];
+    IF $who = NONE OR $who.state != 'active'
+        OR fn::in_company($mark.by, $before.company ?? company:the) = false
+        OR (fn::role_rank($who.role) <= 1 AND $permission NOT IN ($who.added ?? []))
+        OR ($who.modules != NONE AND $app NOT IN $who.modules) {
+        THROW '{"code":"approvals.cannot_take_back"}'
+    };
+    LET $r = (SELECT id, state, action, about FROM type::record('approval_request', $mark.request))[0];
+    -- A record may wait on a request that is gone or already ended. It is taken
+    -- back all the same, and nothing is left to end.
+    IF $r = NONE OR $r.state != 'pending' { RETURN NONE };
+    IF $r.action != $action OR $r.about != record::id($after.id) {
+        THROW '{"code":"approvals.not_taken_back"}'
+    };
+    RETURN (SELECT VALUE id FROM approval_step
+        WHERE request = $r.id AND decision = NONE ORDER BY position LIMIT 1)[0];
+};
+
+-- A step ends this way only while its request waits and only when the record the
+-- request is about carries the mark of it: who, how, and this very request.
+-- The step is written before its request is resolved, so a mark from an earlier
+-- write finds its request ended and opens nothing.
+DEFINE EVENT OVERWRITE approval_step_ends_with_its_record ON TABLE approval_step
+    WHEN $event != "DELETE" AND ($after.taken_back != NONE OR $after.taken_back_as != NONE)
+    THEN {
+        LET $r = (SELECT id, state, about, company FROM $after.request)[0];
+        LET $mark = IF $after.taken_back = NONE THEN NONE
+            ELSE (SELECT VALUE taken_back FROM $after.taken_back)[0] END;
+        IF $mark = NONE OR $r.state != 'pending' OR $after.decision != 'rejected'
+            OR $after.on_behalf_of != NONE
+            OR record::id($after.taken_back) != $r.about
+            OR $mark.request != record::id($r.id)
+            OR $mark.by != $after.decided_by OR $mark.how != $after.taken_back_as {
+            THROW '{"code":"approvals.not_taken_back"}'
+        };
+        IF fn::in_company($after.decided_by, $r.company ?? company:the) = false {
+            THROW '{"code":"approvals.of_another_company","field":"decidedBy"}'
         };
     };
 

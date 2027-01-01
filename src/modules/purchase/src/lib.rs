@@ -183,7 +183,7 @@ pub async fn migrate(handle: &Handle) -> Result<bool> {
         handle,
         &manifest.key,
         manifest.schema_version,
-        SCHEMA,
+        &manifest.schema(SCHEMA),
         &[("material_request", "company")],
     )
     .await?;

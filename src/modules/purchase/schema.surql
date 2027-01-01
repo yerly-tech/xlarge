@@ -1,3 +1,7 @@
+-- purchase, schema version 35: whoever may change a waiting order takes it back
+-- or cancels it, and its approval request ends in that write. Optional, and no
+-- old row is rewritten.
+--
 -- purchase, schema version 34: an offer may name its own currency. Older
 -- offers use the currency of their request.
 --
@@ -71,6 +75,9 @@ DEFINE FIELD OVERWRITE state ON purchase_order TYPE string DEFAULT 'draft'
 -- The approval request it waits on, when it does, and when it was sent.
 DEFINE FIELD OVERWRITE request ON purchase_order TYPE option<string>;
 DEFINE FIELD OVERWRITE submitted_at ON purchase_order TYPE option<datetime>;
+-- How its last wait ended when somebody took the order back is `taken_back`,
+-- which the platform defines here with the event that ends the request
+-- (`[[taken_back]]` in module.toml, applied behind this file).
 -- Who said yes and when (docs/invariants.md 325); nobody, with the time,
 -- when the order was below every tier and approved as it was sent (335).
 DEFINE FIELD OVERWRITE approved_at ON purchase_order TYPE option<datetime>;

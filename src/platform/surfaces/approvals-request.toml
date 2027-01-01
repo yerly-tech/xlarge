@@ -29,6 +29,16 @@ rows = [
 ]
 
 [[components]]
+id = "taken_back"
+type = "Detail"
+parent = "root"
+record = "/request"
+when = "/request/takenBackBy"
+rows = [
+  { field = "taken_back_by", label = "approvals.field.taken_back_by" },
+]
+
+[[components]]
 id = "withdraw"
 type = "Form"
 parent = "root"

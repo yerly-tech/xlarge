@@ -24,7 +24,7 @@ pub(super) struct World {
     pub(super) handle: Handle,
     pub(super) buyer: Ctx,
     pub(super) manager: Ctx,
-    boss: Ctx,
+    pub(super) boss: Ctx,
     pub(super) supplier: String,
 }
 
@@ -122,13 +122,13 @@ pub(super) async fn ready_in(currency: &str) -> Result<World> {
     })
 }
 
-async fn acting_as(db: &Db, handle: &Handle, email: &str) -> Result<Ctx> {
+pub(super) async fn acting_as(db: &Db, handle: &Handle, email: &str) -> Result<Ctx> {
     let grant = identity::sign_in(handle, email, "a long enough password").await?;
     Ctx::open(db, &Store::in_memory(), "acme", &grant.token).await
 }
 
 /// A draft for the supplier with one line: `qty` of acid in `unit` at `price`.
-async fn an_order(world: &World, qty: &str, unit: &str, price: &str) -> Result<Order> {
+pub(super) async fn an_order(world: &World, qty: &str, unit: &str, price: &str) -> Result<Order> {
     let order = orders::create(
         &world.buyer,
         NewOrder {
@@ -165,7 +165,7 @@ pub(super) fn at(order: &Order) -> At {
 }
 
 /// The step a request waits on.
-async fn step_of(handle: &Handle, order: &str) -> Result<String> {
+pub(super) async fn step_of(handle: &Handle, order: &str) -> Result<String> {
     let steps: Vec<String> = handle
         .conn()
         .query(

@@ -229,7 +229,9 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 134 keeps decision reasons and notifies participants when a request stops.
 /// 135 keeps the import rows' index as it was: the recovery of older links
 /// reads rows by their own key, and an upgrade rebuilds no index for it.
-pub const SCHEMA_VERSION: u32 = 135;
+/// 136 ends a waiting request with the record it is about, when somebody who may
+/// change the record takes it back.
+pub const SCHEMA_VERSION: u32 = 136;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

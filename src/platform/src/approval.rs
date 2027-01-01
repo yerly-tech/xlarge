@@ -205,9 +205,9 @@ pub struct EffectDef {
     /// Inside it `$input`, `$about`, `$asker`, `$request_id`, `$decider` (who
     /// ended it) and `$today` are what they are in `body`; there is no
     /// `$asked_by`. It names the request in its own `WHERE`, because the
-    /// document may have moved on and be waiting on a newer one. A module that
-    /// takes its own document back ends the request with [`WITHDRAW_REQUEST`]
-    /// and writes the document itself: this does not run for it.
+    /// document may have moved on and be waiting on a newer one. It does not run
+    /// when the document itself is taken back: that write moves the document and
+    /// ends the request with it ([`note_taken_back`]).
     pub stopped: &'static str,
 }
 
@@ -640,20 +640,101 @@ async fn delegations_cleared_by(
     Ok(dropped)
 }
 
-/// End the linked request in the transaction taking a document out of
-/// waiting. The caller has already checked the document and its version.
-/// The step event checks the person's right to stop this request as usual.
-pub const WITHDRAW_REQUEST: &str = "
-    IF $withdraw != NONE {
-        LET $linked = (SELECT id FROM type::record('approval_request', $withdraw)
-            WHERE state = 'pending' AND action = $approval_action AND about = $id
-              AND record::id(company ?? company:the) = $approval_company)[0];
-        IF $linked != NONE {
-            LET $open_step = (SELECT VALUE id FROM approval_step
-                WHERE request = $linked.id AND decision = NONE ORDER BY position LIMIT 1)[0];
-            UPDATE type::record('approval_step', record::id($open_step)) SET decision = 'rejected',
-                decided_by = type::record('app_user', $withdraw_by), decided_at = time::now();
-            UPDATE type::record('approval_request', $withdraw) SET state = 'rejected',
-                resolved_at = time::now();
-        };
-    };";
+/// The rule behind a module's `[[taken_back]]`
+/// (`manifest::ModuleManifest::schema`): the field the record's own write sets, and
+/// the event that ends the request in that very write.
+///
+/// A change to this text raises the `schema_version` of every module that
+/// declares one, as a change to its own file does.
+pub(crate) fn taken_back_rule(record: &crate::manifest::TakenBackDecl) -> String {
+    let crate::manifest::TakenBackDecl {
+        table,
+        waiting,
+        to,
+        action,
+        permission,
+    } = record;
+    let to = to.join("', '");
+    format!(
+        "
+DEFINE FIELD OVERWRITE taken_back ON {table} TYPE option<object>;
+DEFINE FIELD OVERWRITE taken_back.request ON {table} TYPE option<string>;
+DEFINE FIELD OVERWRITE taken_back.by ON {table} TYPE option<record<app_user>>;
+DEFINE FIELD OVERWRITE taken_back.how ON {table} TYPE option<string>;
+DEFINE EVENT OVERWRITE {table}_ends_its_request ON TABLE {table}
+    WHEN $event != 'DELETE' AND $after.taken_back != NONE
+        AND $after.taken_back != $before.taken_back
+    THEN {{
+        LET $step = fn::record_taken_back($before, $after,
+            $before.state = '{waiting}' AND $after.state IN ['{to}'],
+            '{action}', '{permission}');
+        IF $step != NONE {{
+            UPDATE type::record('approval_step', record::id($step)) SET
+                decision = 'rejected', decided_by = $after.taken_back.by,
+                decided_at = time::now(), taken_back = $after.id,
+                taken_back_as = $after.taken_back.how;
+            UPDATE type::record('approval_request', $after.taken_back.request) SET
+                state = 'rejected', resolved_at = time::now();
+        }};
+    }};
+"
+    )
+}
+
+/// Write the chain's own entry of a request that ended because its record was
+/// taken back or cancelled: which of the two, which record, and by whom. Call it
+/// after the write that moved the record, with the request the record waited on.
+///
+/// The end itself is the database's, in the record's own write (`[[taken_back]]`
+/// in `module.toml`). A request that had already ended gets no second entry, and an entry that
+/// cannot be written does not fail a change already made.
+pub async fn note_taken_back(ctx: &Ctx, request: &str) {
+    if let Err(err) = write_taken_back(ctx, request).await {
+        tracing::error!(request, code = %err.code, "a request taken back has no entry of its own");
+    }
+}
+
+async fn write_taken_back(ctx: &Ctx, request: &str) -> Result<()> {
+    let ended: Vec<serde_json::Value> = ctx
+        .handle()
+        .conn()
+        .query(
+            "SELECT taken_back_as AS how, request.about AS about, request.subject AS subject
+             FROM approval_step
+             WHERE request = type::record('approval_request', $request)
+                   AND taken_back_as != NONE AND decided_by = type::record('app_user', $by)",
+        )
+        .bind(("request", request.to_owned()))
+        .bind(("by", ctx.actor().to_owned()))
+        .await?
+        .take(0)?;
+    let Some(ended) = ended.into_iter().next() else {
+        return Ok(());
+    };
+    let action = match ended["how"].as_str() {
+        Some("cancelled") => "approvals.cancelled",
+        _ => "approvals.taken_back",
+    };
+    crate::audit::write_asked(
+        ctx.handle(),
+        crate::audit::Record {
+            tenant: ctx.tenant().as_str(),
+            action,
+            principal: ctx.principal(),
+            input: None,
+            before: Some(serde_json::json!({ "state": "pending" })),
+            after: Some(serde_json::json!({
+                "state": ended["how"],
+                "about": ended["about"],
+                "subject": ended["subject"],
+            })),
+            subject: Some(crate::audit::Subject {
+                kind: "approval_request".into(),
+                id: request.to_owned(),
+            }),
+        },
+        &ctx.asked_by(),
+    )
+    .await?;
+    Ok(())
+}
