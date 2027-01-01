@@ -1725,15 +1725,15 @@ async fn sent_goods_count_before_the_next_departure() -> Result<()> {
         for (language, advice) in [
             (
                 "en",
-                "A transfer to shelf LAB prevents it from taking BASE. Choose another shelf if possible, or ask someone with stock write access to review the rule.",
+                "A transfer to shelf LAB prevents it from taking BASE. Choose another shelf if possible. If you have stock write access, you can change the shelf rule.",
             ),
             (
                 "tr",
-                "LAB rafına ürün geliyor. Bu yüzden BASE bu rafa konamaz. Mümkünse başka bir raf seçin veya stokları düzenleme yetkisi olan birinden raf kuralını gözden geçirmesini isteyin.",
+                "LAB rafına ürün geliyor. Bu yüzden BASE bu rafa konamaz. Mümkünse başka bir raf seçin. Stokları düzenleme yetkiniz varsa raf kuralını değiştirebilirsiniz.",
             ),
             (
                 "de",
-                "Eine Umlagerung zu Regal LAB verhindert die Einlagerung von BASE. Wählen Sie nach Möglichkeit ein anderes Regal oder bitten Sie jemanden mit Schreibrechten für den Bestand, die Regel zu prüfen.",
+                "Eine Umlagerung zu Regal LAB verhindert die Einlagerung von BASE. Wählen Sie nach Möglichkeit ein anderes Regal. Mit Schreibrechten für den Bestand können Sie die Regalregel ändern.",
             ),
         ] {
             assert_eq!(shelf_message(language, &error), advice);
@@ -2150,17 +2150,17 @@ async fn an_issue_approval_explains_the_fixed_shelf_rule() -> Result<()> {
         (
             "empty",
             [
-                "Shelf LAB must be empty to take BASE, and a transfer is on its way. The request is still pending. Someone with stock write access can change the rule. Try approving again when the goods fit.",
-                "BASE için LAB rafının boş olması gerekiyor ama rafa ürün geliyor. Talep hâlâ onay bekliyor. Stokları düzenleme yetkisi olan biri raf kuralını değiştirebilir. Raf uygun olduğunda yeniden onaylamayı deneyin.",
-                "Regal LAB muss für BASE leer sein. Eine Umlagerung ist bereits unterwegs. Der Antrag wartet weiterhin auf Genehmigung. Wer den Bestand bearbeiten darf, kann die Regel ändern. Versuchen Sie die Genehmigung erneut, sobald die Ware ins Regal darf.",
+                "Shelf LAB must be empty to take BASE, and a transfer is on its way. The request is still pending. If you have stock write access, you can change the shelf rule. Try approving again when the goods fit.",
+                "BASE için LAB rafının boş olması gerekiyor ama rafa ürün geliyor. Talep hâlâ onay bekliyor. Stokları düzenleme yetkiniz varsa raf kuralını değiştirebilirsiniz. Raf uygun olduğunda yeniden onaylamayı deneyin.",
+                "Regal LAB muss für BASE leer sein. Eine Umlagerung ist bereits unterwegs. Der Antrag wartet weiterhin auf Genehmigung. Mit Schreibrechten für den Bestand können Sie die Regalregel ändern. Versuchen Sie die Genehmigung erneut, sobald die Ware ins Regal darf.",
             ],
         ),
         (
             "same",
             [
-                "Shelf LAB holds only one product. The transfer on its way conflicts with BASE. The request is still pending. Someone with stock write access can change the rule. Try approving again when the goods fit.",
-                "LAB rafına yalnızca tek çeşit ürün konabilir. Yoldaki ürünle BASE aynı rafa konamaz. Talep hâlâ onay bekliyor. Stokları düzenleme yetkisi olan biri raf kuralını değiştirebilir. Raf uygun olduğunda yeniden onaylamayı deneyin.",
-                "Regal LAB darf nur eine Produktart aufnehmen. Die Ware unterwegs passt nicht mit BASE zusammen. Der Antrag wartet weiterhin auf Genehmigung. Wer den Bestand bearbeiten darf, kann die Regel ändern. Versuchen Sie die Genehmigung erneut, sobald die Ware ins Regal darf.",
+                "Shelf LAB holds only one product. The transfer on its way conflicts with BASE. The request is still pending. If you have stock write access, you can change the shelf rule. Try approving again when the goods fit.",
+                "LAB rafına yalnızca tek çeşit ürün konabilir. Yoldaki ürünle BASE aynı rafa konamaz. Talep hâlâ onay bekliyor. Stokları düzenleme yetkiniz varsa raf kuralını değiştirebilirsiniz. Raf uygun olduğunda yeniden onaylamayı deneyin.",
+                "Regal LAB darf nur eine Produktart aufnehmen. Die Ware unterwegs passt nicht mit BASE zusammen. Der Antrag wartet weiterhin auf Genehmigung. Mit Schreibrechten für den Bestand können Sie die Regalregel ändern. Versuchen Sie die Genehmigung erneut, sobald die Ware ins Regal darf.",
             ],
         ),
     ] {
