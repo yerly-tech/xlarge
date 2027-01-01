@@ -1,1 +1,1 @@
-- After a prepared step is pressed, the assistant goes on without reading the names of every earlier step's record again. On a busy server that reading was most of the wait, and it grew with each step.
+- After a prepared step is pressed, the assistant goes on without reading the names of every earlier step's record again. On a busy server that reading was most of the wait, and it grew with each step. The workspace's names, which are kept from a model before every answer, are read in a few requests instead of one for each table.

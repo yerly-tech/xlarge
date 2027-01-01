@@ -401,6 +401,48 @@ async fn a_name_equal_to_a_protocol_word_is_not_guarded() {
     assert!(matches!(run.hit("Ada Kafe"), Some(Hit::Name)));
 }
 
+/// A workspace has hundreds of tables, and its names are read before every
+/// answer of a model. They are asked for together, not one table at a time, and
+/// none is left out: of a table every company shares, and of one each record of
+/// which says its company.
+#[tokio::test]
+async fn the_names_of_every_table_are_read_in_a_few_requests() {
+    let db = crate::db::Db::in_memory().await.expect("a database");
+    let handle = db
+        .tenant(&crate::db::TenantId::parse("acme").expect("a tenant"))
+        .await
+        .expect("a workspace");
+    assert!(crate::company::tagged("quote"), "a table of each kind");
+    let rows: String = (0..250)
+        .map(|n| format!("CREATE shelf_{n}:one SET name = 'Shelf number {n}';"))
+        .chain(["CREATE quote:one SET name = 'Quote of Ada';".into()])
+        .collect();
+    handle
+        .conn()
+        .query(rows)
+        .await
+        .expect("the rows")
+        .check()
+        .expect("the rows");
+    let before = names::REQUESTS.with(std::cell::Cell::get);
+    let run = Run::start(&handle, Level::Blind, true, Utc::now())
+        .await
+        .expect("the name index");
+    let sent = names::REQUESTS.with(std::cell::Cell::get) - before;
+    let names = run.known_names();
+    for n in 0..250 {
+        let (kind, display) = (format!("shelf_{n}"), format!("Shelf number {n}"));
+        assert!(
+            names
+                .iter()
+                .any(|name| name.kind == kind && name.display == display && name.id == "one"),
+            "{display} is not guarded"
+        );
+    }
+    assert!(names.iter().any(|name| name.display == "Quote of Ada"));
+    assert!(sent <= 5, "{sent} requests for 251 tables");
+}
+
 /// A name index that cannot be read at all is not a failed ask: the run
 /// starts with no names (the patterns still guard the call), and the
 /// failure is logged rather than shown to the person.
