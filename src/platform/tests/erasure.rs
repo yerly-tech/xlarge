@@ -35,7 +35,9 @@ async fn ready() -> Result<(Db, Handle)> {
                 email: email.into(),
                 name: email.into(),
                 role,
-                password: None,
+                // Somebody who could decide a request: an invitation alone
+                // is nobody who can.
+                password: Some("a long enough password".into()),
             },
         )
         .await?;
