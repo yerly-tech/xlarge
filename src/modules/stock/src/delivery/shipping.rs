@@ -188,7 +188,7 @@ async fn ship(
                  }};
                  CREATE stock_move SET product = $product, variant = $variant, lot = $lot, location = $from,
                      company = $move_company,
-                     qty = -$qty, reason = 'issue', count_checked = $check_count, reference = $code,
+                     qty = -$qty, reason = 'issue', count_checked = $check_count ?? NONE, reference = $code,
                      by = type::record('app_user', $by), moved_on = $today,
                      unit = type::record('uom', $pick.unit);
                  CREATE stock_move SET product = $product, variant = $variant, lot = $lot, location = $to,

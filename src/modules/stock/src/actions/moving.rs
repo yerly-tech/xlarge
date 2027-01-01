@@ -448,7 +448,8 @@ fn move_body(books: &str) -> String {
              -- costed, so for any other move the order changes nothing.
              CREATE type::record('stock_move', $in_id) SET
                  product = $product, variant = $variant, lot = $lot,
-                 location = $to, company = $move_company, guard_slot = $stock_slot, count_checked = $check_count,
+                 location = $to, company = $move_company, guard_slot = $stock_slot,
+                 count_checked = $check_count ?? NONE,
                  qty = type::decimal($qty), reason = $reason,
                  value = IF $to_is_a_shelf THEN $paid ELSE NONE END,
                  reference = $reference ?? NONE,
