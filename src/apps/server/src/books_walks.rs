@@ -220,18 +220,18 @@ async fn stock_on_the_balance_sheet_is_the_valuation_and_its_cost_reaches_the_in
 async fn goods_day_existing_bill_and_two_deliveries_agree_with_stock() {
     use serde_json::json;
     let fixture = ready().await;
-    fixture
-        .db
-        .set_clock(xlarge_platform::clock::Clock::fixed("2026-09-30T09:00:00Z").unwrap());
+    fixture.db.set_clock(
+        xlarge_platform::clock::Clock::fixed("2026-09-30T09:00:00Z").expect("fixed clock"),
+    );
     let token = fixture.owner().await;
-    let handle = fixture.db.tenant(&fixture.tenant).await.unwrap();
+    let handle = fixture.db.tenant(&fixture.tenant).await.expect("workspace");
     handle
         .conn()
         .query("DELETE approval_policy WHERE subject IN ['purchase.order', 'stock.issuing']")
         .await
-        .unwrap()
+        .expect("approval query")
         .check()
-        .unwrap();
+        .expect("direct purchase approval");
     let act = async |action: &str, input| call(&fixture, &token, action, input).await;
     act(
         "products.create",
@@ -275,12 +275,12 @@ async fn goods_day_existing_bill_and_two_deliveries_agree_with_stock() {
         ran["refused"].as_array().is_some_and(Vec::is_empty),
         "{ran}"
     );
-    let mut response = handle.conn().query("SELECT VALUE <string>value FROM stock_move_cost WHERE company = company:the AND product.sku = 'PAPER' AND reason = 'issue'").await.unwrap();
-    let costs: Vec<String> = response.take(0).unwrap();
+    let mut response = handle.conn().query("SELECT VALUE <string>value FROM stock_move_cost WHERE company = company:the AND product.sku = 'PAPER' AND reason = 'issue'").await.expect("delivery query");
+    let costs: Vec<String> = response.take(0).expect("delivery rows");
     assert_eq!(costs.len(), 2);
     let out: rust_decimal::Decimal = costs
         .iter()
-        .map(|c| -c.parse::<rust_decimal::Decimal>().unwrap())
+        .map(|c| -c.parse::<rust_decimal::Decimal>().expect("cost"))
         .sum();
     let worth = act("stock.value_total", json!({})).await;
     let sheet = act("accounting.balance_sheet", json!({})).await;
@@ -291,9 +291,9 @@ async fn goods_day_existing_bill_and_two_deliveries_agree_with_stock() {
          WHERE company = company:the AND ledger = 'VUK' AND day = '2026-09-30'",
         )
         .await
-        .unwrap()
+        .expect("journal query")
         .take(0)
-        .unwrap();
+        .expect("journal rows");
     let posted = accounts
         .iter()
         .flatten()
@@ -318,15 +318,15 @@ fn assert_goods_agree(
 ) {
     let stock = amount(&worth["value"])
         .parse::<rust_decimal::Decimal>()
-        .unwrap();
+        .expect("stock amount");
     assert_eq!(paid, stock + out);
     let ledger = row_of(sheet, "153")
         .unwrap_or_else(|| "0".into())
         .parse::<rust_decimal::Decimal>()
-        .unwrap();
+        .expect("ledger amount");
     // The journal rounds each line independently in the fixture's currency.
     let difference = (ledger - stock).abs();
-    let allowance = rust_decimal::Decimal::new(posted.try_into().unwrap(), 2);
+    let allowance = rust_decimal::Decimal::new(posted.try_into().expect("line count"), 2);
     eprintln!("153 differs by {difference} across {posted} lines (limit {allowance})");
     assert!(
         difference <= allowance,
@@ -340,9 +340,9 @@ fn assert_goods_agree(
 async fn goods_day_receipt_after_production_repair_and_dispatch() {
     use serde_json::json;
     let server = ready().await;
-    server
-        .db
-        .set_clock(xlarge_platform::clock::Clock::fixed("2026-09-28T09:00:00Z").unwrap());
+    server.db.set_clock(
+        xlarge_platform::clock::Clock::fixed("2026-09-28T09:00:00Z").expect("fixed clock"),
+    );
     for module in [
         "repair",
         "subcontracting",
@@ -354,17 +354,17 @@ async fn goods_day_receipt_after_production_repair_and_dispatch() {
     ] {
         xlarge_platform::entitlement::grant(&server.db, server.tenant.as_str(), module, None, None)
             .await
-            .unwrap();
+            .expect("module grant");
     }
     let owner = server.owner().await;
-    let handle = server.db.tenant(&server.tenant).await.unwrap();
+    let handle = server.db.tenant(&server.tenant).await.expect("workspace");
     handle
         .conn()
         .query("DELETE approval_policy WHERE subject = 'purchase.order'")
         .await
-        .unwrap()
+        .expect("approval query")
         .check()
-        .unwrap();
+        .expect("direct purchase approval");
     let act = async |action: &str, input| call(&server, &owner, action, input).await;
     let at = |row: &serde_json::Value| json!({"id":row["id"],"version":row["version"]});
     for sku in ["PART", "KIT", "PUMP"] {
@@ -374,7 +374,7 @@ async fn goods_day_receipt_after_production_repair_and_dispatch() {
         )
         .await;
         if sku == "PART" {
-            act("sales.set_price",json!({"id":format!("product:{}",p["id"].as_str().unwrap()),"price":"40","vat":"KDV20"})).await;
+            act("sales.set_price",json!({"id":format!("product:{}",p["id"].as_str().expect("part id")),"price":"40","vat":"KDV20"})).await;
         }
     }
     let supplier = act(
@@ -405,7 +405,7 @@ async fn goods_day_receipt_after_production_repair_and_dispatch() {
     server.db.advance_days(1);
     let receipts: Vec<String> = handle.conn().query(
         "SELECT VALUE record::id(id) FROM stock_move WHERE company = company:the AND reason = 'receipt' AND qty > 0dec"
-    ).await.unwrap().take(0).unwrap();
+    ).await.expect("receipt query").take(0).expect("receipt rows");
     let freight = act(
         "stock.add_landed_cost",
         json!({"code":"F1","kind":"freight","method":"equal","amount":2000,"moves":receipts}),
@@ -479,9 +479,9 @@ async fn goods_day_receipt_after_production_repair_and_dispatch() {
             WHERE company = company:the AND reason != 'receipt' ORDER BY at,id",
             )
             .await
-            .unwrap()
+            .expect("cost query")
             .take(0)
-            .unwrap()
+            .expect("written costs")
     };
     let before = written().await;
     server.db.advance_days(1);
@@ -513,9 +513,9 @@ async fn goods_day_receipt_after_production_repair_and_dispatch() {
             )
             .bind(("day", day))
             .await
-            .unwrap()
+            .expect("journal query")
             .take(0)
-            .unwrap();
+            .expect("journal rows");
         let lines = accounts
             .iter()
             .flatten()

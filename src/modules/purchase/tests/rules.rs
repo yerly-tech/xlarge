@@ -504,9 +504,9 @@ async fn goods_day_receipt_uses_the_rate_before_the_change() -> Result<()> {
 
 async fn dollar_receipt(late: bool) -> Result<()> {
     let world = ready().await?;
-    world
-        .db
-        .set_clock(xlarge_platform::clock::Clock::fixed("2026-12-29T09:00:00Z").unwrap());
+    world.db.set_clock(
+        xlarge_platform::clock::Clock::fixed("2026-12-29T09:00:00Z").expect("fixed December clock"),
+    );
     let today = world.buyer.today().to_string();
     xlarge_module_currency::actions::set_rate(
         &world.handle,
@@ -553,7 +553,7 @@ async fn dollar_receipt(late: bool) -> Result<()> {
         xlarge_module_currency::actions::set_rate(
             &world.handle,
             serde_json::from_value(serde_json::json!({"currency":"USD","day":entered,"rate":"50"}))
-                .unwrap(),
+                .expect("USD rate input"),
             "TRY",
             &entered,
             &world.buyer.principal().user,
@@ -562,7 +562,7 @@ async fn dollar_receipt(late: bool) -> Result<()> {
         let receive = xlarge_module_purchase::actions::definitions()
             .into_iter()
             .find(|a| a.name == "purchase.receive")
-            .unwrap();
+            .expect("purchase.receive action");
         (receive.handler)(
             world.buyer.clone(),
             serde_json::json!({
@@ -4887,7 +4887,7 @@ async fn goods_day_purchase_keeps_the_receipt_and_its_entry_together() -> Result
     let receive = xlarge_module_purchase::actions::definitions()
         .into_iter()
         .find(|action| action.name == "purchase.receive")
-        .unwrap();
+        .expect("purchase.receive action");
     (receive.handler)(
         world.buyer.clone(),
         serde_json::json!({

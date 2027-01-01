@@ -4141,7 +4141,9 @@ pub(super) async fn conserved(
     used: i64,
 ) -> Result<()> {
     use rust_decimal::Decimal;
-    let rows = xlarge_module_stock::worth::on_day(handle, day.parse().unwrap(), "UTC").await?;
+    let rows =
+        xlarge_module_stock::worth::on_day(handle, day.parse().expect("valuation day"), "UTC")
+            .await?;
     let amounts: Vec<String> = handle
         .conn()
         .query(
@@ -4152,7 +4154,10 @@ pub(super) async fn conserved(
         .bind(("day", day.to_owned()))
         .await?
         .take(0)?;
-    let out: Decimal = amounts.iter().map(|s| s.parse::<Decimal>().unwrap()).sum();
+    let out: Decimal = amounts
+        .iter()
+        .map(|s| s.parse::<Decimal>().expect("written cost"))
+        .sum();
     let stock: Decimal = rows.iter().map(|r| r.value).sum();
     assert_eq!(
         Decimal::from(paid),
@@ -4315,7 +4320,7 @@ async fn goods_day_counter_sale_and_partial_receipt() -> Result<()> {
         qty: 2.into(),
         reference: "T1".into(),
     };
-    let sold = chrono::NaiveDate::from_ymd_opt(2026, 12, 30).unwrap();
+    let sold = chrono::NaiveDate::from_ymd_opt(2026, 12, 30).expect("sale day");
     let sale = async || {
         recorded_sale(
             &h,
@@ -4323,7 +4328,7 @@ async fn goods_day_counter_sale_and_partial_receipt() -> Result<()> {
             "T1",
             vec![line(), line()],
             sold,
-            sold.succ_opt().unwrap(),
+            sold.succ_opt().expect("day after sale"),
         )
         .await
     };
