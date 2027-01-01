@@ -578,6 +578,9 @@ fn row_buttons_name_an_action_a_label_and_an_id_field() {
             r#"
 surface = "products.list"
 title = "products.title.list"
+[query]
+action = "products.list"
+key = "products"
 [[components]]
 id = "root"
 type = "Table"
@@ -592,7 +595,8 @@ buttons = [{{ {button} }}]
     assert!(def.references().contains(&"products.save".to_string()));
     for bad in [
         good.replace("saveId", ""),
-        good.replace("products.save", ""),
+        good.replace("action = \"products.save\"", "action = \"\""),
+        good.replace("label = \"products.save\"", "label = \"\""),
         good.replace("input = {}", "input = false"),
     ] {
         assert!(refused(&table(&bad)).contains("buttons"));
