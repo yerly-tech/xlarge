@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 use surrealdb::types::SurrealValue;
+use xlarge_platform::company::{self, READ_IN};
 use xlarge_platform::context::Ctx;
 use xlarge_platform::db::Handle;
 use xlarge_platform::error::{AppError, Result};
@@ -503,15 +504,18 @@ fn accumulate<'a>(totals: &mut Totals<'a>, entry: &'a Entry, names: &BTreeMap<St
 /// An as-of sheet can fall between parts of one opening. Look only for
 /// another part, never bringing later amounts into the report.
 async fn opening_continues(handle: &Handle, entry: &Entry, at: &str) -> Result<bool> {
+    let (open, companies) = company::bound(handle);
     let mut response = handle
         .company_read()
         .conn()
-        .query(
+        .query(format!(
             "SELECT VALUE number FROM journal_entry
-         WHERE (company ?? company:the) = type::record('company', $company)
-           AND (ledger ?? 'VUK') = $ledger AND period = $month AND day > $at
-           AND year_end = 'opening' AND reverses = NONE LIMIT 1",
-        )
+             WHERE {READ_IN} AND (company ?? company:the) = type::record('company', $company)
+               AND (ledger ?? 'VUK') = $ledger AND period = $month AND day > $at
+               AND year_end = 'opening' AND reverses = NONE LIMIT 1"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
         .bind(("company", entry.company.clone()))
         .bind(("ledger", entry.ledger.as_str()))
         .bind(("month", entry.period.clone()))
