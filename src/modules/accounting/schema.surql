@@ -1,3 +1,4 @@
+-- accounting, schema version 46: one workspace limit across companies.
 -- accounting, schema version 45: closed posting waits and year-end budget exclusions.
 -- accounting, schema version 44: optional closing and opening marks.
 --
@@ -256,7 +257,7 @@ DEFINE EVENT OVERWRITE journal_entry_is_kept ON TABLE journal_entry
 -- to one budget line at the same moment collide on it and the one run again
 -- reads the other's write.
 DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_entry
-    WHEN $event = "CREATE" AND $after.year_end = NONE AND ($after.ledger ?? 'VUK') = 'VUK'
+    WHEN $event = "CREATE" AND ($after.ledger ?? 'VUK') = 'VUK'
     THEN {
         FOR $line IN $after.lines {
             LET $account = type::record('account', record::id($line.account));
@@ -278,10 +279,17 @@ DEFINE EVENT OVERWRITE journal_entry_respects_block_budgets ON TABLE journal_ent
                     ELSE math::sum(array::map(
                         array::filter($line.analytic ?? [], |$p| <string> $hit.analytic = $p.account),
                         |$p| $p.kurus)) / $scale END;
-                IF $own = 0dec { CONTINUE };
-                LET $flat = array::flatten((SELECT VALUE lines FROM journal_entry
-                    WHERE day >= $hit.first_day AND day <= $hit.last_day
-                      AND (ledger ?? 'VUK') = 'VUK' AND year_end = NONE AND (company ?? company:the) = ($after.company ?? company:the) AND id != $after.id));
+                -- A transfer out does not replenish the limit. A marked
+                -- charge still uses it, and its reversal undoes that charge.
+                IF $own = 0dec OR ($after.year_end != NONE AND
+                    ($sign * $own > 0dec) != ($after.reverses = NONE)) { CONTINUE };
+                -- The block is workspace-wide. Only the aggregate is used.
+                LET $flat = array::flatten((SELECT VALUE
+                    IF year_end = NONE THEN lines
+                    ELSE IF reverses = NONE THEN array::filter(lines, |$l| $sign * ($l.debit - $l.credit) > 0dec)
+                    ELSE array::filter(lines, |$l| $sign * ($l.debit - $l.credit) < 0dec) END END
+                    FROM journal_entry WHERE day >= $hit.first_day AND day <= $hit.last_day
+                      AND (ledger ?? 'VUK') = 'VUK' AND id != $after.id));
                 LET $mine = array::filter($flat, |$l| $l.account = $line.account);
                 LET $prior_balance = IF $hit.analytic = NONE
                     THEN (math::sum(array::map($mine, |$l| $l.debit)) ?? 0dec)
