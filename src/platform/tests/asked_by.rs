@@ -1591,7 +1591,14 @@ async fn a_rule_author_can_decide_another_persons_trigger() -> Result<()> {
 async fn a_script_approver_can_decide_a_staff_trigger() -> Result<()> {
     let world = gated(&[]).await?;
     let owner = world.as_("owner").await?;
+    query(
+        &world,
+        "UPDATE app_user SET state = 'disabled', version += 1 WHERE role = 'manager';
+                  UPDATE app_user SET role = 'staff', version += 1 WHERE role = 'operator'",
+    )
+    .await?;
     let staff = world.as_("operator").await?;
+    assert_eq!(staff.principal().role, Role::Staff);
     let script = staff.as_configured_script("receipt", vec![], vec![owner.actor().into()]);
     adjusts(script, thing("receipt")).await?;
     let inbox = call(&world, &owner, "approvals.inbox", json!({})).await?;
@@ -1711,6 +1718,15 @@ async fn only_decider_is_recorded_on_card_and_decision() -> Result<()> {
             .contains("Only you")
     );
     assert_eq!(yes_as(&world, &owner).await?["onlyDecider"], true);
+    let entries = audit::all(&world.handle).await?;
+    let decision = entries
+        .iter()
+        .find(|e| e.action == "approvals.decide")
+        .expect("decision");
+    assert_eq!(
+        decision.after.as_ref().expect("decision history")["onlyDecider"],
+        true
+    );
     assert_eq!(
         read(&world, "SELECT only_decider FROM approval_step").await?[0]["only_decider"],
         true
