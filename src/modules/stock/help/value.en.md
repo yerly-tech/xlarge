@@ -22,3 +22,5 @@ The **Stock value** screen lists every product in stock on a day with what is on
 - Approved stocktake differences and scrap are posted at cost. A manual receipt without a supplier or an ordinary issue to scrap makes no entry. The stock screens can’t record scrap yet.
 - The management overview shows the value at the end of its period against the end of the period before.
 - A day's total includes all movements and charges through that day. A late receipt changes the average when you enter it. A late shipment uses the cost known when you enter it. Earlier deliveries keep their costs.
+
+The daily stock check compares saved totals with movements and charges. If they differ, it rebuilds the totals and lists the product in the audit log and the ledger check.

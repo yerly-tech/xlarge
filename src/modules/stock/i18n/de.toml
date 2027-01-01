@@ -535,3 +535,4 @@
 "stock.transfer_day" = "Umlagerungen gelten am Tag der Bewegung. Lassen Sie das Datum weg."
 "stock.partly_held" = "Für einen anderen Auftrag reservierte Waren fehlen auf der Kommissionierliste."
 "stock.all_held" = "Derzeit ist kein Versand möglich. Die vorhandene Ware ist für einen anderen Auftrag reserviert."
+"audit.action.stock.rebuilt_days" = "Tägliche Bestandswerte neu berechnet"

@@ -2050,3 +2050,31 @@ async fn withheld_price_profiles_keep_the_owners_accounts_when_seeded_again() ->
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn goods_day_ledger_check_reports_rebuilt_days() -> Result<()> {
+    let world = ready().await?;
+    let ctx = &world.ctx;
+    xlarge_platform::audit::write(
+        &world.handle,
+        xlarge_platform::audit::Record {
+            tenant: ctx.tenant().as_str(),
+            principal: ctx.principal(),
+            action: "stock.rebuilt_days",
+            input: None,
+            before: None,
+            subject: None,
+            after: Some(
+                serde_json::json!({"company":"the","sku":"ACID","day":ctx.today().to_string()}),
+            ),
+        },
+    )
+    .await?;
+    let found = check::findings(ctx).await?;
+    assert!(
+        found
+            .iter()
+            .any(|f| f.kind == "stock_rebuilt" && f.severity == "info" && f.reference == "ACID")
+    );
+    Ok(())
+}

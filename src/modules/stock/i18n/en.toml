@@ -535,3 +535,4 @@
 "stock.transfer_day" = "Transfers use the day the goods move. Leave the date out."
 "stock.partly_held" = "The pick list leaves out goods held for another order."
 "stock.all_held" = "Nothing can ship now. The available goods are held for another order."
+"audit.action.stock.rebuilt_days" = "Daily stock totals rebuilt"

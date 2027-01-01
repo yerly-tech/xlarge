@@ -2904,3 +2904,37 @@ async fn goods_day_all_held_still_sends_serial() -> Result<()> {
     assert!(!left.shippable);
     Ok(())
 }
+
+#[tokio::test]
+async fn goods_day_night_repairs_daily_totals() -> Result<()> {
+    let world = ready().await?;
+    let h = &world.handle;
+    let day = world.ctx.today().date;
+    let before = xlarge_module_stock::worth::on_day(h, day, "UTC").await?;
+    assert_eq!(before[0].qty, d("18"));
+    h.conn()
+        .query(
+            "UPDATE stock_day SET days = $bad WHERE company = company:the AND product.sku = 'ACID'",
+        )
+        .bind((
+            "bad",
+            r#"{"2026-08-01":{"qty":"2","value":"0","fifo":"0","unvalued":"0"}}"#,
+        ))
+        .await?
+        .check()?;
+    let mut registry = Registry::new();
+    registry.add(xlarge_module_stock::actions::definitions())?;
+    for repaired in [1, 0] {
+        let report = registry
+            .call(&world.ctx, "stock.tell_low", serde_json::json!({}))
+            .await?;
+        assert_eq!(report["rebuilt"], repaired);
+        assert_eq!(
+            xlarge_module_stock::worth::on_day(h, day, "UTC").await?,
+            before
+        );
+    }
+    let logged:Vec<String>=h.conn().query("SELECT VALUE after.sku FROM audit WHERE action='stock.rebuilt_days' AND after.company='the'").await?.take(0)?;
+    assert_eq!(logged, ["ACID"]);
+    Ok(())
+}

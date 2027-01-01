@@ -527,3 +527,4 @@
 "stock.transfer_day" = "Transferler yapıldıkları gün kayda geçer. Tarih girmeyin."
 "stock.partly_held" = "Başka bir sipariş için ayrılan ürünler toplama listesine alınmadı."
 "stock.all_held" = "Şu anda gönderebileceğiniz ürün yok. Eldeki ürünler başka bir sipariş için ayrıldı."
+"audit.action.stock.rebuilt_days" = "Günlük stok toplamları yeniden hesaplandı"

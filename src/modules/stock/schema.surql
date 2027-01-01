@@ -769,6 +769,9 @@ DEFINE TABLE OVERWRITE stock_day SCHEMAFULL PERMISSIONS NONE;
 DEFINE FIELD OVERWRITE company ON stock_day TYPE record<company>;
 DEFINE FIELD OVERWRITE product ON stock_day TYPE record<product>;
 DEFINE FIELD OVERWRITE revision ON stock_day TYPE string;
+-- A product with newer rows is always read through to the live tail.
+DEFINE FIELD OVERWRITE pending ON stock_day TYPE option<bool>;
+DEFINE FIELD OVERWRITE checked ON stock_day TYPE option<string>;
 DEFINE FIELD OVERWRITE days ON stock_day TYPE string;
 DEFINE FIELD OVERWRITE layers ON stock_day TYPE string;
 DEFINE INDEX OVERWRITE stock_day_product ON stock_day FIELDS company, product UNIQUE;

@@ -8,10 +8,12 @@ struct Saved {
     company: String,
     product: String,
     revision: String,
+    pending: Option<bool>,
+    checked: Option<String>,
     days: String,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize, PartialEq)]
 struct State {
     pools: HashMap<String, Pool>,
     through: Option<String>,
@@ -28,14 +30,44 @@ fn encode<T: Serialize>(value: &T) -> Result<String> {
     serde_json::to_string(value).map_err(|_| AppError::internal("stock.value_task_failed"))
 }
 
-/// One product, all its variants. The wall is checked before this call as
-/// well as on the source rows. The checkpoint never writes to a source.
-async fn advance(handle: &Handle, key: &Key, revision: &str, days: &mut Days) -> Result<()> {
+impl State {
+    fn add(&mut self, days: &mut Days, line: Change) {
+        let pool = self
+            .pools
+            .entry(line.variant.clone().unwrap_or_default())
+            .or_default();
+        let (fifo, unvalued) = pool.apply(&line);
+        let sum = days
+            .entry(line.day.unwrap_or_else(|| line.at.clone()))
+            .or_default();
+        sum.qty += line.qty;
+        sum.value += line.value;
+        sum.fifo += fifo;
+        sum.unvalued += unvalued;
+        self.through = Some(line.at);
+    }
+}
+
+fn instant(at: &str) -> Result<chrono::DateTime<chrono::FixedOffset>> {
+    chrono::DateTime::parse_from_rfc3339(at)
+        .map_err(|_| AppError::internal("stock.value_task_failed"))
+}
+
+/// A write can start before another and commit after it. Only advance
+/// through rows older than an hour on the same clock that stamped them.
+/// A check replays the saved prefix independently, including FIFO layers.
+async fn advance(
+    handle: &Handle,
+    key: &Key,
+    revision: &str,
+    days: &mut Days,
+    check: bool,
+) -> Result<bool> {
     let (company, product) = key;
     let mut response = handle
         .conn()
         .query(
-            "SELECT days, layers FROM stock_day WHERE company = type::record('company', $company)
+            "SELECT days, layers, pending FROM stock_day WHERE company = type::record('company', $company)
              AND product = type::record('product', $product) LIMIT 1",
         )
         .bind(("company", company.clone()))
@@ -46,10 +78,11 @@ async fn advance(handle: &Handle, key: &Key, revision: &str, days: &mut Days) ->
     struct Previous {
         days: String,
         layers: String,
+        pending: Option<bool>,
     }
     let previous: Vec<Previous> = response.take(0)?;
     let mut state = State::default();
-    if let Some(prior) = previous.first() {
+    if !check && let Some(prior) = previous.first().filter(|row| row.pending.is_some()) {
         *days = decode(&prior.days)?;
         state = decode(&prior.layers)?;
     }
@@ -61,6 +94,7 @@ async fn advance(handle: &Handle, key: &Key, revision: &str, days: &mut Days) ->
             "LET $p = type::record('product', $product);
          LET $c = type::record('company', $company);
          LET $since = type::datetime($through);
+         RETURN time::format(time::now() - 1h, '%+');
          SELECT record::id(product) AS product, $company AS company,
                 IF variant = NONE THEN NONE ELSE record::id(variant) END AS variant,
                 time::format(at, '%+') AS at, moved_on AS day, qty, value, unvalued
@@ -94,25 +128,38 @@ async fn advance(handle: &Handle, key: &Key, revision: &str, days: &mut Days) ->
         ))
         .await?
         .check()?;
-    let mut changes: Vec<Change> = response.take(3)?;
-    changes.extend(response.take::<Vec<Change>>(4)?);
+    let cutoff: Option<String> = response.take(3)?;
+    let cutoff = instant(cutoff.as_deref().unwrap_or_default())?;
+    let mut changes: Vec<Change> = response.take(4)?;
     changes.extend(response.take::<Vec<Change>>(5)?);
+    changes.extend(response.take::<Vec<Change>>(6)?);
     changes.sort_by_cached_key(|line| chrono::DateTime::parse_from_rfc3339(&line.at).ok());
-    for line in changes {
-        let pool = state
-            .pools
-            .entry(line.variant.clone().unwrap_or_default())
-            .or_default();
-        let (fifo, unvalued) = pool.apply(&line);
-        let day = line.day.unwrap_or_else(|| line.at.clone());
-        let sum = days.entry(day).or_default();
-        sum.qty += line.qty;
-        sum.value += line.value;
-        sum.fifo += fifo;
-        sum.unvalued += unvalued;
-        state.through = Some(line.at);
+    let mut changes = changes.into_iter().peekable();
+    let mut differs = false;
+    if check && let Some(prior) = previous.first() {
+        let saved = decode::<State>(&prior.layers).ok();
+        let through = saved
+            .as_ref()
+            .and_then(|s| s.through.as_deref())
+            .and_then(|at| instant(at).ok());
+        while let Some(line) = changes.peek() {
+            let at = instant(&line.at)?;
+            if at >= cutoff || Some(at) > through {
+                break;
+            }
+            state.add(days, changes.next().expect("peeked change"));
+        }
+        differs = saved.as_ref() != Some(&state)
+            || decode::<Days>(&prior.days).as_ref().ok() != Some(days);
     }
-    handle
+    while let Some(line) = changes.peek() {
+        if instant(&line.at)? >= cutoff {
+            break;
+        }
+        state.add(days, changes.next().expect("peeked change"));
+    }
+    let pending = changes.peek().is_some();
+    let mut saved = handle
         .guarded(
             "LET $c = type::record('company', $company);
          LET $p = type::record('product', $product);
@@ -120,18 +167,60 @@ async fn advance(handle: &Handle, key: &Key, revision: &str, days: &mut Days) ->
               WHERE (company ?? type::record('company','the')) = $c AND product = $p);
          IF $now = $revisions {
              UPSERT type::record('stock_day', [$c,$p]) SET company = $c, product = $p,
-                 revision = $revision, days = $days, layers = $layers;
-         };",
+                 revision = $revision, days = $days, layers = $layers, pending = $pending,
+                 checked = IF $check AND !$pending THEN $revision ELSE NONE END;
+         };
+         RETURN $now = $revisions;",
         )
         .bind("company", company)
         .bind("product", product)
         .bind("revision", revision)
         .bind("revisions", revision.split(',').collect::<Vec<_>>())
+        .bind("check", check)
+        .bind("pending", pending)
         .bind("days", encode(days)?)
         .bind("layers", encode(&state)?)
         .run()
         .await?;
-    Ok(())
+    let committed: Option<bool> = saved.answer()?;
+    for change in changes {
+        state.add(days, change);
+    }
+    Ok(committed == Some(true) && differs)
+}
+
+async fn checkpoints(handle: &Handle) -> Result<HashMap<Key, Saved>> {
+    let (open, companies) = company::bound(handle);
+    let timeout = xlarge_platform::db::read_timeout_clause();
+    let mut response = handle
+        .conn()
+        .query(format!(
+            "SELECT record::id(company) AS company, record::id(product) AS product, revision, days, pending, checked
+         FROM stock_day WHERE {READ_IN} {timeout}"
+        ))
+        .bind(("xl_open", open))
+        .bind(("xl_companies", companies))
+        .await?
+        .check()?;
+    let saved: Vec<Saved> = response.take(0)?;
+    Ok(saved
+        .into_iter()
+        .map(|s| ((s.company.clone(), s.product.clone()), s))
+        .collect())
+}
+
+fn revisions(held: &[Held]) -> impl Iterator<Item = (Key, String)> {
+    let mut revisions = HashMap::<Key, Vec<String>>::new();
+    for item in held {
+        revisions
+            .entry((item.company.clone(), item.product.clone()))
+            .or_default()
+            .push(item.revision.clone().unwrap_or_else(|| "old".to_string()));
+    }
+    revisions.into_iter().map(|(key, mut versions)| {
+        versions.sort();
+        (key, versions.join(","))
+    })
 }
 
 pub(super) async fn read(
@@ -141,45 +230,22 @@ pub(super) async fn read(
     midnight: chrono::DateTime<chrono::Utc>,
     upgrade: bool,
 ) -> Result<Option<HashMap<Key, Amounts>>> {
-    let (open, companies) = company::bound(handle);
-    let timeout = xlarge_platform::db::read_timeout_clause();
-    let mut response = handle
-        .conn()
-        .query(format!(
-            "SELECT record::id(company) AS company, record::id(product) AS product, revision, days
-         FROM stock_day WHERE {READ_IN} {timeout}"
-        ))
-        .bind(("xl_open", open))
-        .bind(("xl_companies", companies))
-        .await?
-        .check()?;
-    let saved: Vec<Saved> = response.take(0)?;
+    let mut saved = checkpoints(handle).await?;
     // Unversioned rows can also be read during import before backfill.
     if !upgrade && saved.is_empty() && held.iter().all(|h| h.revision.is_none()) {
         return Ok(None);
     }
-    let mut saved: HashMap<_, _> = saved
-        .into_iter()
-        .map(|s| ((s.company, s.product), (s.revision, s.days)))
-        .collect();
-    let mut revisions = HashMap::<Key, Vec<String>>::new();
-    for item in held {
-        revisions
-            .entry((item.company.clone(), item.product.clone()))
-            .or_default()
-            .push(item.revision.clone().unwrap_or_else(|| "old".to_string()));
-    }
     let mut sums = HashMap::new();
-    for (key, mut versions) in revisions {
-        versions.sort();
-        let revision = versions.join(",");
+    for (key, revision) in revisions(held) {
         let prior = saved.remove(&key);
-        let mut days: Days = match &prior {
-            Some((_, text)) => decode(text)?,
-            None => Days::new(),
-        };
-        if prior.is_none_or(|(old, _)| old != revision) {
-            advance(handle, &key, &revision, &mut days).await?;
+        let mut days = Days::new();
+        if let Some(prior) = prior
+            && prior.revision == revision
+            && prior.pending == Some(false)
+        {
+            days = decode(&prior.days)?;
+        } else {
+            advance(handle, &key, &revision, &mut days, false).await?;
         }
         let mut sum = Amounts::default();
         for (day, delta) in days {
@@ -226,4 +292,42 @@ pub(crate) async fn upgrade(handle: &Handle) -> Result<()> {
         read(handle, &held, "", chrono::DateTime::UNIX_EPOCH, true).await?;
     }
     Ok(())
+}
+
+/// Verify products that moved since the last complete check. Comparing
+/// revisions also catches old dates entered since a missed or delayed job.
+pub(crate) async fn check(ctx: &xlarge_platform::context::Ctx) -> Result<usize> {
+    use xlarge_platform::audit;
+    let handle = ctx.handle();
+    let held = products(handle).await?;
+    let saved = checkpoints(handle).await?;
+    let mut rebuilt = 0;
+    for (key, revision) in revisions(&held) {
+        if saved.get(&key).and_then(|s| s.checked.as_deref()) == Some(&revision)
+            || !advance(handle, &key, &revision, &mut Days::new(), true).await?
+        {
+            continue;
+        }
+        let sku = held
+            .iter()
+            .find(|h| h.company == key.0 && h.product == key.1)
+            .and_then(|h| h.sku.as_deref())
+            .unwrap_or(&key.1);
+        let after = serde_json::json!({"company":key.0,"sku":sku,"day":ctx.today().to_string()});
+        audit::write(
+            handle,
+            audit::Record {
+                tenant: ctx.tenant().as_str(),
+                principal: ctx.principal(),
+                action: "stock.rebuilt_days",
+                input: None,
+                before: None,
+                subject: None,
+                after: Some(after),
+            },
+        )
+        .await?;
+        rebuilt += 1;
+    }
+    Ok(rebuilt)
 }

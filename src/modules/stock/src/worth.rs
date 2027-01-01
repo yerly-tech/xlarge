@@ -81,7 +81,7 @@ struct Change {
     unvalued: Option<Decimal>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize, PartialEq)]
 struct Pool {
     layers: std::collections::VecDeque<(Decimal, Decimal)>,
     units: Decimal,
@@ -140,7 +140,7 @@ impl Pool {
     }
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize, PartialEq)]
 struct Amounts {
     qty: Decimal,
     value: Decimal,

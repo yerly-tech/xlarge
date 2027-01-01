@@ -488,3 +488,4 @@
 "audit.action.accounting.restore_budget" = "Budget zurückgeholt"
 "audit.action.accounting.add_budget_line" = "Budgetposition hinzugefügt"
 "audit.action.accounting.update_budget_line" = "Betrag einer Budgetposition geändert"
+"accounting.finding.stock_rebuilt" = "Tägliche Bestandswerte neu berechnet"

@@ -22,3 +22,5 @@ asks = ["Stoğum ne kadar ediyor?", "Belli bir gündeki stok değeri", "Deponun 
 - Onaylanan sayım farkları ve hurda kayıtları maliyet bedeliyle deftere geçer. Tedarikçisiz elle mal kabulünde ve hurdaya normal stok çıkışında kayıt oluşmaz. Stok ekranlarından henüz hurda kaydı yapılamaz.
 - Yönetim özeti, dönem sonundaki değeri bir önceki dönemin sonuyla karşılaştırarak gösterir.
 - Gün sonu stok değerine o güne kadar yapılan tüm stok hareketleri ve ek masraflar dahildir. Geç girdiğiniz mal kabulü, ortalama maliyeti kaydı yaptığınız anda değiştirir. Geç girdiğiniz sevkiyatta o anda bilinen maliyet kullanılır. Önceki sevkiyatların maliyeti değişmez.
+
+Her gün kayıtlı stok toplamları hareketlerle ve masraflarla karşılaştırılır. Fark varsa toplamlar yeniden hesaplanır. Ürünü işlem geçmişinde ve defter denetiminde görebilirsiniz.

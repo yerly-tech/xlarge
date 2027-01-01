@@ -4354,3 +4354,22 @@ async fn goods_day_counter_sale_and_partial_receipt() -> Result<()> {
     conserved(&h, "2026-12-30", 0, 0, 0).await?;
     conserved(&h, "2026-12-31", 10, 0, 0).await
 }
+
+#[tokio::test]
+async fn goods_day_later_commit() -> Result<()> {
+    let (_, h, who) = ready().await?;
+    let id = product(&h).await?;
+    // Two variants write independent balances. Hold the first transaction
+    // open until the second has committed and the report has read it.
+    let early = surrealdb::Surreal::clone(h.conn()).begin().await?;
+    early.query("CREATE stock_move SET product = type::record('product',$product),
+          variant = (SELECT VALUE id FROM product_variant WHERE product = type::record('product',$product) LIMIT 1)[0],
+          location=stock_location:stock, qty=1dec, value=20dec, reason='receipt',
+          by=type::record('app_user',$by), moved_on='2026-12-01';")
+        .bind(("product",id)).bind(("by",who.clone())).await?.check()?;
+    priced(&h, &who, "2026-12-02", 100).await?;
+    conserved(&h, "2026-12-02", 100, 0, 0).await?;
+    early.commit().await?;
+    conserved(&h, "2026-12-01", 20, 0, 0).await?;
+    conserved(&h, "2026-12-02", 120, 0, 0).await
+}

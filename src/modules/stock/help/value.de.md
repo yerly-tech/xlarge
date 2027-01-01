@@ -22,3 +22,5 @@ Der Bildschirm **Lagerwert** listet jedes Produkt, das an einem Tag auf Lager is
 - Freigegebene Inventurdifferenzen und Ausschuss werden zu Einstandskosten gebucht. Manuelle Eingänge ohne Lieferanten und normale Lagerausgänge zum Ausschuss lösen keine Buchung aus. In den Lageransichten lässt sich Ausschuss noch nicht erfassen.
 - Die Management-Übersicht zeigt den Wert am Ende ihres Zeitraums gegenüber dem Ende des Zeitraums davor.
 - Der Tageswert enthält alle Bewegungen und Kosten bis einschließlich dieses Tages. Ein nachgetragener Eingang ändert den Durchschnitt bei der Erfassung. Für eine nachgetragene Lieferung gelten die bei der Erfassung bekannten Kosten. Die Kosten früherer Lieferungen bleiben gleich.
+
+Die tägliche Bestandsprüfung vergleicht die gespeicherten Summen mit Warenbewegungen und Kosten. Bei Abweichungen berechnet sie die Summen neu und meldet den Artikel im Protokoll und in der Buchungsprüfung.

@@ -723,6 +723,7 @@ pub fn definitions() -> Vec<ActionDef> {
             handler: |ctx, _input| {
                 Box::pin(async move {
                     out(&serde_json::json!({
+                        "rebuilt": crate::worth::checkpoint::check(&ctx).await?,
                         "told": tell_low(ctx.handle(), &ctx.today().date.format("%Y-%m-%d").to_string()).await?
                     }))
                 })

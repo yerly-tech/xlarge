@@ -488,3 +488,4 @@
 "audit.action.accounting.restore_budget" = "Bütçe geri alındı"
 "audit.action.accounting.add_budget_line" = "Bütçe satırı eklendi"
 "audit.action.accounting.update_budget_line" = "Bütçe satırının tutarı değiştirildi"
+"accounting.finding.stock_rebuilt" = "Günlük stok toplamları yeniden hesaplandı"
