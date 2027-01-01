@@ -220,7 +220,8 @@ pub const SCHEMA: &str = include_str!("../schema/tenant.surql");
 /// 125 checks approval authority within the account’s apps.
 /// 126 counts only active, unlocked approval accounts.
 /// 127 carries earlier requesters and signers separately from setup authors.
-pub const SCHEMA_VERSION: u32 = 127;
+/// 128 adds the recovery index without replacing the live state index.
+pub const SCHEMA_VERSION: u32 = 128;
 
 /// The identity schema that first stores an approval request's company.
 pub const APPROVAL_COMPANY_VERSION: u32 = 102;

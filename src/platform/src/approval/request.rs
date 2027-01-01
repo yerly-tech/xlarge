@@ -310,16 +310,16 @@ pub async fn approved_write(handle: &Handle, request: &str) -> Result<Option<App
         let subject = row["subject"].as_str()?;
         let action = row["action"].as_str()?;
         let company = row["company"].as_str()?;
+        // The final signer runs the write. They already travel as its
+        // actor and a read-only retry must not turn them into an asker.
+        let mut prior = ids_in(&row["signers"]);
+        prior.pop();
         (gated_write(subject) == Some(action)).then(|| ApprovedWrite {
             company: company.to_owned(),
             action: action.to_string(),
             input: row["input"].clone(),
             reviewed: row["reviewed"].as_str().map(str::to_string),
-            asked_by: Ctx::asking_accounts(
-                ids_in(&row["asked_by"])
-                    .into_iter()
-                    .chain(ids_in(&row["signers"])),
-            ),
+            asked_by: Ctx::asking_accounts(ids_in(&row["asked_by"]).into_iter().chain(prior)),
             approval_chain: ids_in(&row["participants"]),
             unknown_origin: row["unknown_origin"] == true,
         })
