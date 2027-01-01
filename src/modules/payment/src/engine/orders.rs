@@ -60,6 +60,8 @@ pub(super) struct Balance {
     pub parts: Vec<Part>,
     pub total: i64,
     pub uncertain: i64,
+    // Confirm returns an existing attempt even if only replacement
+    // receipts hold money. A historical id contributes no value.
     payment: Option<String>,
 }
 
@@ -91,10 +93,11 @@ pub(super) async fn balance(
     // Like settled(), use the scoped editor lookup for provider returns.
     let mut response = ctx.handle().conn().query(format!(
         "LET $parts = (SELECT {PARTS} FROM payment_transaction WHERE {KEPT} {READ_AND});
-         LET $linked = (SELECT VALUE invoice_payment FROM payment_transaction WHERE {LINKED} {READ_AND});
+         LET $history = (SELECT record::id(id) AS key, invoice_payment FROM payment_transaction WHERE {LINKED} {READ_AND});
+         LET $linked = $history.invoice_payment;
          LET $advance_bills = ({ADVANCE_BILLS} {READ_AND});
          {UNWRITTEN}; {ADVANCE_RECEIPTS}; {BALANCE};
-         RETURN {{ collected: $collected, parts: $parts, total: $total, uncertain: $uncertain, payment: $parts[0].key }}"
+         RETURN {{ collected: $collected, parts: $parts, total: $total, uncertain: $uncertain, payment: $parts[0].key ?? $history[0].key }}"
     ))
         .bind(("advance_id", id.to_owned()))
         .bind(("advance_company", company.to_owned()))

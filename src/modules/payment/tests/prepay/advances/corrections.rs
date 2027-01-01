@@ -218,3 +218,34 @@ async fn void_top_up_replaces_the_open_request() -> Result<()> {
     assert_eq!(amounts, [1800]);
     Ok(())
 }
+
+#[tokio::test]
+async fn confirm_after_all_parts_refunded_and_replaced() -> Result<()> {
+    wire_refresh();
+    let mut a = booked_part().await?;
+    a.ctx
+        .handle()
+        .guarded("UPDATE sales_order SET prepayment_percent=20,version+=1")
+        .run()
+        .await?;
+    engine::refund(&a.ctx, &a.id, 2400).await?;
+    let token = identity::sign_in(a.ctx.handle(), "owner@acme.test", PASSWORD)
+        .await?
+        .token;
+    xlarge_platform::entitlement::mark_read_only(
+        &a.db.platform().await?,
+        "acme",
+        &["sales".into()],
+    )
+    .await?;
+    let seller = Ctx::open(&a.db, &Store::in_memory(), "acme", &token).await?;
+    assert!(seller.is_read_only("sales"));
+    a.ctx = seller;
+    a.manual("24").await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "draft");
+    xlarge_platform::entitlement::grant(&a.db, "acme", "sales", None, None).await?;
+    a.ctx = Ctx::open(&a.db, &Store::in_memory(), "acme", &token).await?;
+    engine::take_order(&a.ctx, &a.order, 2400, "TRY").await?;
+    assert_eq!(orders::get(&a.ctx, &a.order).await?.row.state, "confirmed");
+    Ok(())
+}
