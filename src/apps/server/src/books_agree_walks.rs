@@ -799,6 +799,14 @@ impl Year {
         assert_eq!(rows(&down["payments"]).len(), 1);
         assert_eq!(down["payments"][0]["method"], "transfer");
         assert_eq!(down["payable"], false);
+        if matches!(case, AdvanceCase::Manual) {
+            // Replaying the transfer cannot decide whether the receipt is
+            // the same money. The seller checks the draft before invoicing.
+            let waiting = self.required("sales.order", json!({"id": order})).await;
+            assert_eq!(waiting["state"], "draft");
+            let confirmed = self.required("sales.confirm_order", at(&waiting)).await;
+            assert_eq!(confirmed["state"], "confirmed");
+        }
         let draft = self
             .required("invoice.from_order", json!({"salesOrder": order}))
             .await;
