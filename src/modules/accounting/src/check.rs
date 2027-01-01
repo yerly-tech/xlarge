@@ -193,6 +193,15 @@ pub async fn check(ctx: &Ctx) -> Result<Checked> {
 async fn tell_waits(ctx: &Ctx, company: &str, rows: &[&Finding]) -> Result<()> {
     let handle = ctx.handle();
     let members = identity::people_of_company(handle, company).await?;
+    let items: Vec<_> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.document.as_str(),
+                format!("{} ({})", row.reference, &row.day[..7]),
+            )
+        })
+        .collect();
     for user in identity::list_users(handle).await? {
         if user.state != "active"
             || !matches!(user.role()?, Role::Owner | Role::Accountant)
@@ -200,38 +209,9 @@ async fn tell_waits(ctx: &Ctx, company: &str, rows: &[&Finding]) -> Result<()> {
         {
             continue;
         }
-        // Acknowledging a notice does not release the waits. The posting_wait
-        // event removes each document when it changes or stops waiting.
-        let rule = format!("accounting.waits:{company}:{}", user.id);
-        let mut response=handle.conn().query("SELECT VALUE params.active FROM notification WHERE company=$company AND user=$user AND rule=$rule")
-            .bind(("company",company.to_owned())).bind(("user",user.id.clone())).bind(("rule",rule.clone())).await?;
-        let batches: Vec<Vec<String>> = response.take(0)?;
-        let active: std::collections::BTreeSet<_> = batches.into_iter().flatten().collect();
-        let fresh: Vec<_> = rows
-            .iter()
-            .filter(|row| !active.contains(&row.document))
-            .collect();
-        let Some(first) = fresh.first() else { continue };
-        let items = fresh
-            .iter()
-            .take(10)
-            .map(|row| format!("{} ({})", row.reference, &row.day[..7]))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let more = fresh.len().saturating_sub(10);
-        let code = if more == 0 {
-            "accounting.alert.waits"
-        } else {
-            "accounting.alert.more_waits"
-        };
-        let documents: Vec<_> = fresh.iter().map(|row| &row.document).collect();
-        let message = notify::Message::to(notify::To::Person(user.id), code)
-            .at(notify::Level::Danger)
-            .with(serde_json::json!({"items":items,"more":more,"active":documents}))
-            .pointing_at("screen:accounting.findings")
-            .in_company(company)
-            .once_about(rule, &first.document);
-        notify::raise(handle, message).await?;
+        xlarge_platform::books::WAITS
+            .tell(handle, company, &user.id, &items)
+            .await?;
     }
     Ok(())
 }

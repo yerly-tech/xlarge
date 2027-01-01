@@ -26,6 +26,39 @@ pub const CHECK_MONTH: &str = "
         (SELECT VALUE state FROM type::record('fiscal_period', $month))[0] = 'closed'
     } ELSE { false };";
 
+/// One running list of the closed months a producer still owes the books.
+pub const WAITS: crate::notify::ItemList = crate::notify::ItemList {
+    rule: "accounting.waits",
+    code: "accounting.alert.waits",
+    more_code: "accounting.alert.more_waits",
+    link: "screen:accounting.findings",
+    level: crate::notify::Level::Danger,
+};
+
+/// Install only after the ledger creates posting_wait. A workspace without
+/// books must not acquire that table merely by installing the platform.
+pub async fn install_wait_notices(handle: &crate::db::Handle) -> Result<()> {
+    let settle = WAITS.settle(
+        "SELECT VALUE string::concat(reference, ' (', string::slice(day, 0, 7), ')')
+        FROM posting_wait WHERE company = $before.company AND document IN $remaining
+        ORDER BY day, document LIMIT 10",
+    );
+    let event = format!("DEFINE EVENT OVERWRITE posting_wait_resolved ON TABLE posting_wait
+        WHEN $event = 'DELETE' OR ($event = 'UPDATE' AND
+            ($before.amount != $after.amount OR $before.day != $after.day OR $before.reference != $after.reference))
+        THEN {{
+            LET $company = record::id($before.company);
+            LET $item = $before.document;
+            {settle}
+            -- Release individual notices created by earlier versions too.
+            LET $key = string::concat('accounting.wait:', $company, ':', $item);
+            UPDATE notification SET read_at = read_at ?? time::now(), rule = NONE
+                WHERE rule = $key AND (company = NONE OR company = $company);
+        }};");
+    crate::schema::apply_when_changed(handle, "books__wait_notices", &event).await?;
+    Ok(())
+}
+
 /// Keep one finding while a producer has to retry a closed period. Use
 /// after CHECK_MONTH with the same bindings as statement(). The fiscal
 /// period key serializes reopening, retry and removal of the finding.

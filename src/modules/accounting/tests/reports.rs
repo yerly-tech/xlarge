@@ -1036,6 +1036,7 @@ async fn year_turn_split_opening() -> Result<()> {
     turn(ctx, "2026-01-02", "100", "500", "20", "opening").await?;
     turn(ctx, "2026-01-03", "100", "600", "10", "ordinary").await?;
     turn(ctx, "2026-01-05", "100", "500", "30", "opening").await?;
+    check_turn(ctx, "2026-01-03", "60", "10", "0", false).await?;
     check_turn(ctx, "2026-01-05", "60", "10", "0", false).await
 }
 

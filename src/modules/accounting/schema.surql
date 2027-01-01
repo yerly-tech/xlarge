@@ -899,35 +899,6 @@ DEFINE FIELD OVERWRITE day ON posting_wait TYPE string
     ASSERT string::matches($value, '^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
 DEFINE FIELD OVERWRITE amount ON posting_wait TYPE decimal ASSERT $value > 0dec;
 DEFINE FIELD OVERWRITE company ON posting_wait TYPE record<company> READONLY;
--- Keep the history, release the unique notice key and clear the bell.
--- Repeated retries with identical facts leave even a read notice alone.
-DEFINE EVENT OVERWRITE posting_wait_resolved ON TABLE posting_wait
-    WHEN $event = 'DELETE' OR ($event = 'UPDATE' AND
-        ($before.amount != $after.amount OR $before.day != $after.day OR $before.reference != $after.reference))
-    THEN {
-        LET $company = record::id($before.company);
-        FOR $notice IN (SELECT id, params.active AS pending FROM notification
-            WHERE company = $company AND code IN ['accounting.alert.waits', 'accounting.alert.more_waits']
-                AND $before.document IN params.active) {
-            LET $remaining = array::filter($notice.pending, |$doc| $doc != $before.document);
-            LET $count = array::len($remaining);
-            IF $count = 0 {
-                UPDATE $notice.id SET read_at = read_at ?? time::now(), rule = NONE, params.active = [];
-            } ELSE {
-                LET $items = (SELECT VALUE string::concat(reference, ' (', string::slice(day, 0, 7), ')')
-                    FROM posting_wait WHERE company = $before.company AND document IN $remaining
-                    ORDER BY day, document LIMIT 10);
-                UPDATE $notice.id SET params.active = $remaining, about = $remaining[0],
-                    params.items = array::join($items, ', '),
-                    params.more = IF $count > 10 THEN $count - 10 ELSE 0 END,
-                    code = IF $count > 10 THEN 'accounting.alert.more_waits' ELSE 'accounting.alert.waits' END;
-            };
-        };
-        -- Release individual notices created by earlier versions too.
-        LET $key = string::concat('accounting.wait:', record::id($before.company), ':', $before.document);
-        UPDATE notification SET read_at = read_at ?? time::now(), rule = NONE
-            WHERE rule = $key AND (company = NONE OR company = record::id($before.company));
-    };
 
 -- The last financial year selected for this company's statements.
 DEFINE TABLE OVERWRITE statement_year SCHEMAFULL PERMISSIONS FOR select WHERE company IN $auth.companies;

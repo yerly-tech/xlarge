@@ -199,6 +199,129 @@ pub async fn roles_to_tell(handle: &Handle, company: &str, roles: &[Role]) -> Re
         .collect())
 }
 
+/// A personal notice about an ordered list. The rule is scoped to the
+/// company and reader. Reading the notice never settles any of its items.
+pub struct ItemList {
+    pub rule: &'static str,
+    pub code: &'static str,
+    pub more_code: &'static str,
+    pub link: &'static str,
+    pub level: Level,
+}
+
+impl ItemList {
+    /// Give the complete outstanding list, as (stable key, display text).
+    /// Only additions ring again. Older workspaces can have several batches
+    /// for one reader, so keep keys already named in other batches there.
+    pub async fn tell(
+        &self,
+        handle: &Handle,
+        company: &str,
+        user: &str,
+        items: &[(&str, String)],
+    ) -> Result<()> {
+        let rule = format!("{}:{company}:{user}", self.rule);
+        let mut response = handle
+            .conn()
+            .query(
+                "SELECT VALUE params.active FROM notification
+            WHERE company=$company AND user=$user AND rule=$rule ORDER BY created_at",
+            )
+            .bind(("company", company.to_owned()))
+            .bind(("user", user.to_owned()))
+            .bind(("rule", rule.clone()))
+            .await?;
+        let batches: Vec<Vec<String>> = response.take(0)?;
+        let mut batches = batches.iter();
+        let current = batches.next();
+        let others: std::collections::BTreeSet<_> = batches.flatten().map(String::as_str).collect();
+        let pending: Vec<_> = items
+            .iter()
+            .filter(|(key, _)| !others.contains(key))
+            .collect();
+        if pending.is_empty()
+            || current.is_some_and(|old| {
+                pending
+                    .iter()
+                    .all(|(key, _)| old.iter().any(|id| id == key))
+            })
+        {
+            return Ok(());
+        }
+        let active: Vec<_> = pending.iter().map(|(key, _)| *key).collect();
+        let labels = pending
+            .iter()
+            .take(10)
+            .map(|(_, label)| label.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let more = active.len().saturating_sub(10);
+        let code = if more == 0 { self.code } else { self.more_code };
+        let params = serde_json::json!({"items":labels,"more":more,"active":active});
+        if let Some(old) = current {
+            let mut response = handle
+                .conn()
+                .query(format!(
+                    "UPDATE notification SET params=$params,
+                code=$code, read_at=NONE, about=$first
+                WHERE company=$company AND user=$user AND rule=$rule AND params.active=$old
+                RETURN {FIELDS}"
+                ))
+                .bind(("company", company.to_owned()))
+                .bind(("user", user.to_owned()))
+                .bind(("rule", rule))
+                .bind(("old", old.clone()))
+                .bind(("first", active[0].to_owned()))
+                .bind(("params", params))
+                .bind(("code", code))
+                .await?;
+            let updated: Vec<Notification> = response.take(0)?;
+            for notice in updated {
+                push(handle, &notice).await;
+            }
+        } else {
+            let message = Message::to(To::Person(user.to_owned()), code)
+                .at(self.level)
+                .with(params)
+                .pointing_at(self.link)
+                .in_company(company)
+                .once_about(rule, active[0]);
+            raise(handle, message).await?;
+        }
+        Ok(())
+    }
+
+    /// Inside the source record's event, release $item for $company.
+    /// The source supplies the ordered labels of the first ten $remaining keys.
+    pub(crate) fn settle(&self, labels: &str) -> String {
+        let Self {
+            code, more_code, ..
+        } = self;
+        format!("
+        FOR $notice IN (SELECT id, params.active AS pending FROM notification
+            WHERE company = $company AND code IN ['{code}', '{more_code}']
+                AND $item IN params.active) {{
+            LET $remaining = array::filter($notice.pending, |$doc| $doc != $item);
+            LET $count = array::len($remaining);
+            IF $count = 0 {{
+                UPDATE $notice.id SET read_at = read_at ?? time::now(), rule = NONE, params.active = [];
+            }} ELSE {{
+                LET $items = ({labels});
+                UPDATE $notice.id SET params.active = $remaining, about = $remaining[0],
+                    params.items = array::join($items, ', '),
+                    params.more = IF $count > 10 THEN $count - 10 ELSE 0 END,
+                    code = IF $count > 10 THEN '{more_code}' ELSE '{code}' END;
+            }};
+        }};")
+    }
+}
+
+async fn push(handle: &Handle, notice: &Notification) {
+    if let Err(err) = crate::web_push::deliver(handle, notice).await {
+        tracing::warn!(code = %err.code, "a notice was not pushed");
+    }
+}
+
 /// Raise one notification. Returns nothing when the same rule has already said
 /// the same thing about the same record, which is what keeps a bell useful.
 pub async fn raise(handle: &Handle, message: Message<'_>) -> Result<Option<Notification>> {
@@ -255,9 +378,7 @@ pub async fn raise(handle: &Handle, message: Message<'_>) -> Result<Option<Notif
             // The network is asked only when a browser is subscribed. Asking
             // before that would claim this process's egress and stop a test
             // that still has to stand one in (spec 178, B47).
-            if let Err(err) = crate::web_push::deliver(handle, &notice).await {
-                tracing::warn!(code = %err.code, "a notice was not pushed");
-            }
+            push(handle, &notice).await;
             Ok(Some(notice))
         }
         Ok(None) => Ok(None),

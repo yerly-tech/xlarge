@@ -941,6 +941,58 @@ async fn the_group_trial_balance_adds_every_company() -> Result<()> {
             );
         }
     }
+    // September belongs to different financial years on the March sheet.
+    handle
+        .conn()
+        .query("CREATE statement_year:the SET company=company:the, first_month='07'")
+        .await?
+        .check()?;
+    for (ctx, amount) in [(&in_the, 11), (&in_sub, 17)] {
+        let mut sale = sized("September sale", amount);
+        sale.lines[1].account = "600".into();
+        ledger::add_entry(ctx, sale).await?;
+    }
+    for ctx in [&in_the, &in_sub] {
+        let sheet = statements::balance_sheet(
+            ctx,
+            statements::At {
+                at: Some("2027-03-31".into()),
+                ..Default::default()
+            },
+        )
+        .await?;
+        assert_eq!(
+            (sheet.result, sheet.prior_result),
+            (Decimal::from(11), Decimal::from(17))
+        );
+    }
+    handle
+        .conn()
+        .query("DELETE statement_year:the WHERE company=company:the")
+        .await?
+        .check()?;
+    // One tab is still showing the first company after the session switched.
+    let for_first = json!({"at":"2027-03-31","company":"the","firstMonth":"07"});
+    let saved = registry
+        .call(&in_sub, "accounting.balance_sheet", for_first)
+        .await?;
+    assert_eq!(saved["company"], "the");
+    for (ctx, month) in [(&in_the, "07"), (&in_sub, "01")] {
+        let read = registry
+            .call(ctx, "accounting.balance_sheet", json!({"at":"2027-03-31"}))
+            .await?;
+        assert_eq!(read["firstMonth"], month);
+    }
+    assert!(
+        registry
+            .call(
+                &books_ctx,
+                "accounting.balance_sheet",
+                json!({"company":"subsidiary","firstMonth":"06"})
+            )
+            .await
+            .is_err()
+    );
     Ok(())
 }
 
@@ -1168,5 +1220,77 @@ async fn year_turn_partial_wait_release() -> Result<()> {
     assert_eq!(check::check(&world.ctx).await?.errors, 1);
     let items:Vec<String>=handle.conn().query("SELECT VALUE params.items FROM notification WHERE company='the' AND code='accounting.alert.waits' AND read_at=NONE").await?.take(0)?;
     assert_eq!(items, ["Van (2026-12)"]);
+    handle
+        .conn()
+        .query(
+            "CREATE posting_wait:Car SET reference='Car', day='2026-12-31', amount=10dec,
+        company=company:the, document='fixed_asset:Car:2026-12'",
+        )
+        .await?
+        .check()?;
+    for _ in 0..2 {
+        assert_eq!(check::check(&world.ctx).await?.errors, 2);
+    }
+    let items:Vec<String>=handle.conn().query("SELECT VALUE params.items FROM notification WHERE company='the' AND code='accounting.alert.waits' AND read_at=NONE").await?.take(0)?;
+    assert_eq!(items, ["Car (2026-12), Van (2026-12)"]);
+    handle
+        .conn()
+        .query("DELETE posting_wait WHERE company=company:the")
+        .await?
+        .check()?;
+    let live: Vec<String> = handle
+        .conn()
+        .query("SELECT VALUE user FROM notification WHERE company='the' AND read_at=NONE")
+        .await?
+        .take(0)?;
+    assert!(live.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn year_turn_wait_readers_follow_membership() -> Result<()> {
+    let world = ready().await?;
+    let handle = &world.handle;
+    xlarge_module_currency::migrate(handle).await?;
+    xlarge_module_currency::actions::seed(handle).await?;
+    xlarge_module_invoice::migrate(handle).await?;
+    posting::seed(handle).await?;
+    let owner = &world.ctx.principal().user;
+    handle
+        .conn()
+        .query(
+            "CREATE company:south SET name='South';
+        CREATE type::record('fiscal_period','2026-12') SET state='closed';
+        CREATE posting_wait:Desk SET reference='Desk', day='2026-12-31', amount=10dec,
+        company=company:the, document='fixed_asset:Desk:2026-12'",
+        )
+        .await?
+        .check()?;
+    identity::add_company_member(handle, "south", owner).await?;
+    let notices = || async {
+        let rows:Vec<String>=handle.conn().query("SELECT VALUE params.items FROM notification WHERE company='the' AND user=$user AND read_at=NONE")
+            .bind(("user",owner.clone())).await?.take(0)?;
+        Ok::<_, xlarge_platform::error::AppError>(rows)
+    };
+    check::check(&world.ctx).await?;
+    assert_eq!(notices().await?.len(), 1);
+    identity::add_company_member(handle, "the", owner).await?;
+    check::check(&world.ctx).await?;
+    assert!(notices().await?[0].contains(&identity::company_of(handle, "the").await?.name));
+    let books = identity::create_user(
+        handle,
+        NewUser {
+            email: "books@example.com".into(),
+            name: "Books".into(),
+            role: Role::Accountant,
+            password: Some("a long enough password".into()),
+        },
+    )
+    .await?;
+    identity::add_company_member(handle, "the", &books.id).await?;
+    handle.conn().query("DELETE company_member WHERE company=company:the AND user=type::record('app_user',$user)").bind(("user",owner.clone())).await?.check()?;
+    assert!(notices().await?.is_empty());
+    check::check(&world.ctx).await?;
+    assert!(notices().await?.is_empty());
     Ok(())
 }
