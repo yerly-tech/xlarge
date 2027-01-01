@@ -234,8 +234,8 @@ extends_sha256 = "024ff1d31e83de45db421dde4f5dce053156836f553cbc0ed9b6aa5bb0df99
 
 [[module]]
 key = "payment"
-schema_version = 23
-schema_sha256 = "6fc485bbdbdc0ea656bc9e236d5ad43257b6254b28c9738f608f075ecf7a41d1"
+schema_version = 24
+schema_sha256 = "7274da5c886152eae2728028772ad5ec93b70ce97e3029396b380f2534dedbde"
 extends_sha256 = "3753e6bee0a001e22a055dba7fddef74675653400a255049ebb636b8feb8238f"
 
 [[module]]
@@ -323,8 +323,8 @@ extends_sha256 = "c0481db9b1949242b1a6a40bdaed0c9fb14abb4e8f9db7a7603534657731c6
 
 [[module]]
 key = "sales"
-schema_version = 24
-schema_sha256 = "35887d51a379ebbca9284bebd61d1693eda1cffc669ae0f7ffbd23b7133e3f72"
+schema_version = 25
+schema_sha256 = "539bfd0dd5264294b4c5b3f943bb7611d6dfa95d79e83dcb03545b65205fc338"
 extends_sha256 = "385c20264557c942951b5fea9b4e95d20918582864af5a9d6d379c4fa1eec287"
 
 [[module]]
